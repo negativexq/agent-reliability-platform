@@ -466,10 +466,10 @@ export function ErrorState({ error }: { error: unknown }) {
   );
 }
 
-export function Empty({ title, children }: { title: string; children?: ReactNode }) {
+export function Empty({ title, children, icon: IconC = Inbox }: { title: string; children?: ReactNode; icon?: React.ComponentType<{ size?: number; className?: string; weight?: "duotone" }> }) {
   return (
     <div className="flex flex-col items-center justify-center gap-1.5 px-6 py-10 text-center text-muted">
-      <span className="mb-1 grid h-9 w-9 place-items-center rounded-lg border border-line bg-subtle"><Inbox size={16} className="text-faint" /></span>
+      <span className="mb-1 grid h-9 w-9 place-items-center rounded-lg border border-line bg-subtle"><IconC size={16} className="text-faint" /></span>
       <div className="font-medium text-fg">{title}</div>
       {children && <div className="max-w-md text-xs">{children}</div>}
     </div>

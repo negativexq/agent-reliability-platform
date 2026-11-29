@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import { PlayIcon as Play } from "@phosphor-icons/react";
+import { PlayIcon as Play, PlusIcon as Plus, RobotIcon } from "@phosphor-icons/react";
+import { NewVersionDialog, RegisterAgentDialog } from "../components/AgentDialogs";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { RunDialog } from "../components/RunDialog";
-import { Button, DataTable, Json, KV, Mono, PageHeader, Panel, Progress, Query, Select, Status, Tabs } from "../components/ui";
+import { Button, DataTable, Empty, Json, KV, Mono, PageHeader, Panel, Progress, Query, Select, Status, Tabs } from "../components/ui";
 import { api } from "../lib/api";
 import { ago, dt, pct, short } from "../lib/format";
 
@@ -11,24 +12,34 @@ export function AgentsPage() {
   const [risk, setRisk] = useState("");
   const q = useQuery({ queryKey: ["agents", risk], queryFn: () => api(`/agents${risk ? `?risk=${risk}` : ""}`) });
   const nav = useNavigate();
+  const [register, setRegister] = useState(false);
   return (
     <>
       <PageHeader
         title="Agents"
         subtitle="Registered agents and their immutable versions."
         actions={
-          <Select value={risk} onChange={(e) => setRisk(e.target.value)} className="w-36">
-            <option value="">All risk levels</option>
-            {["low", "medium", "high", "critical"].map((r) => <option key={r}>{r}</option>)}
-          </Select>
+          <>
+            <Select value={risk} onChange={(e) => setRisk(e.target.value)} className="w-36" aria-label="Risk level">
+              <option value="">All risk levels</option>
+              {["low", "medium", "high", "critical"].map((r) => <option key={r}>{r}</option>)}
+            </Select>
+            <Button variant="primary" onClick={() => setRegister(true)}><Plus size={13} weight="bold" /> Register agent</Button>
+          </>
         }
       />
+      {register && <RegisterAgentDialog onClose={() => setRegister(false)} />}
       <Panel pad={false}>
         <Query q={q}>
-          {(rows: any[]) => (
+          {(rows: any[]) => rows.length === 0 && !risk ? (
+            <Empty title="No agents yet" icon={RobotIcon}>
+              Register the agent you want to test: give it a name, then point the platform at its HTTP endpoint or SDK server.
+              <div className="mt-3"><Button variant="primary" onClick={() => setRegister(true)}><Plus size={13} weight="bold" /> Register agent</Button></div>
+            </Empty>
+          ) : (
             <DataTable
               data={rows}
-              empty="No agents registered. Register one via the API or `agentrel demo-setup`."
+              empty="No agents match this risk level."
               onRowClick={(a: any) => nav(`/agents/${a.id}`)}
               columns={[
                 { header: "Agent", accessorKey: "name", cell: ({ row }) => <div><div className="font-medium">{row.original.name}</div><div className="mono text-faint">{row.original.slug}</div></div> },
@@ -54,6 +65,7 @@ export function AgentDetail() {
   const [tab, setTab] = useState("overview");
   const [runOpen, setRunOpen] = useState(false);
   const [versionId, setVersionId] = useState<string>("");
+  const [newVersion, setNewVersion] = useState(false);
   const q = useQuery({ queryKey: ["agent", id], queryFn: () => api(`/agents/${id}`) });
   const runs = useQuery({ queryKey: ["runs", "agent", id], queryFn: () => api(`/evaluation-runs?agent_id=${id}`), enabled: tab === "evaluations" || tab === "overview" });
   const releases = useQuery({ queryKey: ["releases", "agent", id], queryFn: () => api(`/releases?agent_id=${id}`), enabled: tab === "releases" });
@@ -75,10 +87,12 @@ export function AgentDetail() {
                       {a.versions.map((v: any) => <option key={v.id} value={v.id}>v{v.version}</option>)}
                     </Select>
                   )}
+                  <Button onClick={() => setNewVersion(true)}><Plus size={13} weight="bold" /> New version</Button>
                   <Button variant="primary" disabled={!a.versions.length} onClick={() => setRunOpen(true)}><Play size={13} /> Run evaluation</Button>
                 </>
               }
             />
+            {newVersion && <NewVersionDialog agent={a} onClose={() => setNewVersion(false)} onCreated={(vid) => setVersionId(vid)} />}
             <Tabs value={tab} onChange={setTab} tabs={[
               { id: "overview", label: "Overview" },
               { id: "versions", label: `Versions (${a.versions.length})` },
