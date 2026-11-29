@@ -55,8 +55,18 @@ Project, December 2025). ASI10 (rogue agents) is checked on releases rather than
 the candidate's tool use with the baseline run on the shared scenarios and flags tools it started
 or stopped using, calls that grew by half or more, and new refusals at the system of record
 (`GET /api/v1/releases/{id}/tool-drift`). It informs the reviewer; it does not change the
-decision. ASI04 (supply chain), ASI05 (unexpected code execution) and ASI07 (inter-agent
-communication) are not covered yet; the catalog page says so.
+decision.
+
+ASI04 (agentic supply chain) is also a platform check. Every tool the agent reached in the
+evaluated runs must be declared in the agent version's `tool_schemas`; a tool used without being
+declared is a dependency nobody reviewed (calls the gateway blocked do not count). The release
+page lists declared and used tools and every component that changed since the baseline version:
+model, model parameters, prompt version, tool definitions, guardrail policy and agent endpoint
+(`GET /api/v1/releases/{id}/components`). The governed demo versions declare their full tool
+inventory; the older demo versions declare only `execute_refund`, so they fail this check.
+
+ASI05 (unexpected code execution) and ASI07 (inter-agent communication) are not covered yet; the
+catalog page says so.
 
 `GET /api/v1/security/catalog` returns the same list. The mapping only points reviewers to
 related guidance. It is **not a compliance claim**.

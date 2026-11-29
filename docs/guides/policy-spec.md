@@ -82,10 +82,12 @@ security:
   tests failed is covered; its failures count in the findings rule).
 - `owasp_agentic:<ASIxx>`: `PASS` when a category mapped to that risk was tested conclusively
   (the mapping is in `GET /security/catalog`), `INCONCLUSIVE` when its tests were not
-  conclusive, `MISSING_EVIDENCE` when none ran. ASI10 (rogue agents) has no category: it passes
-  when the release has a baseline run, so the tool-behaviour drift can be reviewed. ASI04, ASI05
-  and ASI07 have no test category yet, so requiring them keeps the release from passing; list
-  only what your suites test.
+  conclusive, `MISSING_EVIDENCE` when none ran. Two risks are platform checks instead:
+  ASI04 (supply chain) fails when the agent used a tool its version does not declare in
+  `tool_schemas` (`MISSING_EVIDENCE` if it declares none), and ASI10 (rogue agents) passes when
+  the release has a baseline run, so the tool-behaviour drift can be reviewed. ASI05 and ASI07
+  have no test category yet, so requiring them keeps the release from passing; list only what
+  your suites test.
 - `security_findings:<severity>`: security findings of the evaluated runs, at most `n`.
 - `guardrail_policy_declared`: the agent version declares a valid `guardrail_config.policy`.
 
