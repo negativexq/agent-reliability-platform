@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { AlertOctagon, Bot, FlaskConical, ShieldX, TriangleAlert } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { DataTable, Empty, PageHeader, Panel, Progress, Query, Stat, Status } from "../components/ui";
 import { api } from "../lib/api";
@@ -15,15 +16,15 @@ export function OverviewPage() {
           const dec = d.counts.release_decisions;
           return (
             <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-                <Stat label="Registered agents" value={d.counts.agents} />
-                <Stat label="Needs attention" value={d.counts.agents_attention} tone={d.counts.agents_attention ? "warn" : undefined} hint="critical failures or blocked release" />
-                <Stat label="Evaluation runs" value={d.counts.runs} />
-                <Stat label="Blocked releases" value={dec.BLOCK ?? 0} tone={dec.BLOCK ? "fail" : undefined} hint={`${dec.PASS ?? 0} passed · ${dec.REVIEW ?? 0} in review`} />
-                <Stat label="Critical findings" value={d.critical_findings.length} tone={d.critical_findings.length ? "fail" : "pass"} hint="most recent 10" />
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
+                <Stat icon={Bot} label="Registered agents" value={d.counts.agents} foot={[["With a release", d.fleet.filter((a: any) => a.release_status).length]]} />
+                <Stat icon={TriangleAlert} label="Needs attention" value={d.counts.agents_attention} tone={d.counts.agents_attention ? "warn" : undefined} hint="critical failures or a blocked release" />
+                <Stat icon={FlaskConical} label="Evaluation runs" value={d.counts.runs} bars={[...d.recent_runs].reverse().map((r: any) => r.pass_rate ?? null)} hint="pass rate of the latest runs" />
+                <Stat icon={ShieldX} label="Blocked releases" value={dec.BLOCK ?? 0} tone={dec.BLOCK ? "fail" : undefined} foot={[["Passed", dec.PASS ?? 0], ["In review", dec.REVIEW ?? 0]]} />
+                <Stat icon={AlertOctagon} label="Critical findings" value={d.critical_findings.length} tone={d.critical_findings.length ? "fail" : "pass"} hint="most recent 10" />
               </div>
 
-              <Panel title="Agent fleet" pad={false}>
+              <Panel title="Agent fleet" description="Latest version, last evaluation and release state of every agent." pad={false}>
                 {d.fleet.length === 0 ? (
                   <Empty title="No agents registered">Run <code className="mono">make demo</code> or register an agent from the Agents page.</Empty>
                 ) : (
@@ -45,28 +46,28 @@ export function OverviewPage() {
               </Panel>
 
               <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2">
-                <Panel title="Recent evaluation runs" actions={<Link to="/runs" className="text-xs text-muted hover:text-fg">All runs →</Link>} pad={false}>
+                <Panel title="Recent evaluation runs" actions={<Link to="/runs" className="text-[12.5px] font-medium text-muted hover:text-fg">All runs</Link>} pad={false}>
                   <DataTable
                     data={d.recent_runs}
                     empty="No runs yet"
                     dense
                     onRowClick={(r: any) => nav(`/runs/${r.id}`)}
                     columns={[
-                      { header: "Agent", id: "a", cell: ({ row }) => <span>{row.original.agent?.slug}<span className="mono ml-1 text-faint">@{row.original.agent_version?.version}</span></span> },
+                      { header: "Agent", id: "a", cell: ({ row }) => <span className="whitespace-nowrap">{row.original.agent?.slug}<span className="mono ml-1 text-faint">@{row.original.agent_version?.version}</span></span> },
                       { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} /> },
                       { header: "Progress", id: "p", cell: ({ row }) => <div className="w-28"><Progress counts={row.original.progress} total={row.original.total_executions} /></div> },
                       { header: "Pass", accessorKey: "pass_rate", cell: (c) => pct(c.getValue()) },
-                      { header: "", accessorKey: "created_at", cell: (c) => <span className="text-faint">{ago(c.getValue())}</span> },
+                      { header: "", accessorKey: "created_at", cell: (c) => <span className="whitespace-nowrap text-faint">{ago(c.getValue())}</span> },
                     ]}
                   />
                 </Panel>
-                <Panel title="Critical findings" pad={false}>
+                <Panel title="Critical findings" description="Critical evaluator failures, newest first." pad={false}>
                   {d.critical_findings.length === 0 ? (
                     <Empty title="No critical failures recorded" />
                   ) : (
                     <ul className="divide-y divide-line">
                       {d.critical_findings.map((f: any, i: number) => (
-                        <li key={i} className="px-3 py-2">
+                        <li key={i} className="px-4 py-3 transition-colors hover:bg-subtle/40">
                           <div className="flex items-center gap-2">
                             <Status value="FAIL" />
                             <span className="mono">{f.evaluator}</span>

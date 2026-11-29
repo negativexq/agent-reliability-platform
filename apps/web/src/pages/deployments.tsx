@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, HeartPulse, Rocket, Server, Undo2 } from "lucide-react";
+import { ChevronRight, HeartPulse, Lock, Rocket, Server, Undo2 } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
@@ -43,17 +43,25 @@ export function EnvironmentsPage() {
       />
       <Query q={envs} empty={(rows: any[]) => (rows.length ? null : <Panel><Empty title="No environments">An administrator creates environments and points each at a deployment target configured by the operator (<span className="mono">infra/deploy-targets.yaml</span>). The demo creates them with <span className="mono">agentrel demo-release-setup</span>.</Empty></Panel>)}>
         {(rows: any[]) => (
-          <div className="mb-4 flex flex-wrap items-stretch gap-2">
-            {rows.map((e, i) => (
-              <div key={e.id} className="flex items-stretch gap-2">
-                {i > 0 && <div className="flex items-center text-faint"><ArrowRight size={16} /></div>}
-                <EnvCard env={e} onDeploy={() => setDeployTo(e.slug)} />
-              </div>
-            ))}
-          </div>
+          <section className="dot-grid mb-5 overflow-x-auto rounded-xl border border-line bg-panel p-4 shadow-[var(--shadow-card)]" aria-label="Promotion pipeline">
+            <div className="flex flex-wrap items-stretch gap-y-4">
+              {rows.map((e, i) => (
+                <div key={e.id} className="flex items-stretch">
+                  {i > 0 && (
+                    <div className="flex w-10 items-center" aria-hidden>
+                      <span className="h-px flex-1 bg-line-strong" />
+                      <span className="grid h-5 w-5 place-items-center rounded-full border border-line bg-panel text-faint"><ChevronRight size={12} /></span>
+                      <span className="h-px flex-1 bg-line-strong" />
+                    </div>
+                  )}
+                  <EnvCard env={e} onDeploy={() => setDeployTo(e.slug)} />
+                </div>
+              ))}
+            </div>
+          </section>
         )}
       </Query>
-      <Panel title="Deployments" pad={false}>
+      <Panel title="Deployments" description="Every deployment request, refused or not, with the checks that decided it." pad={false}>
         <Query q={deps}>
           {(rows: any[]) => (
             <DataTable data={rows} empty="No deployments yet" onRowClick={(r: any) => nav(`/deployments/${r.id}`)} columns={[
@@ -74,27 +82,56 @@ export function EnvironmentsPage() {
   );
 }
 
+function envTone(env: any): string {
+  const a = env.active;
+  if (!a) return "bg-line-strong";
+  if (a.status === "UNHEALTHY" || a.status === "FAILED") return "bg-fail";
+  if (a.status === "HEALTHY") return "bg-pass";
+  if (IN_FLIGHT.has(a.status)) return "bg-info";
+  return "bg-faint";
+}
+
 function EnvCard({ env, onDeploy }: { env: any; onDeploy: () => void }) {
   const t = env.target;
+  const a = env.active;
   return (
-    <div className={cx("flex w-[250px] flex-col rounded-lg border bg-panel p-3", env.active?.status === "UNHEALTHY" ? "border-fail/40" : "border-line")}>
-      <div className="flex items-center gap-2">
-        <Server size={14} className="text-muted" />
-        <Link to={`/environments/${env.slug}`} className="font-semibold hover:underline">{env.name}</Link>
-        <span className="ml-auto text-xs text-faint">{env.kind}</span>
+    <div className={cx("relative flex w-[248px] flex-col overflow-hidden rounded-xl border bg-panel shadow-[0_1px_3px_oklch(0.2_0.02_240/0.06)]", a?.status === "UNHEALTHY" ? "border-fail/40" : "border-line")}>
+      <span className={cx("absolute inset-y-0 left-0 w-[3px]", envTone(env))} aria-hidden />
+      <div className="flex items-start gap-2 px-4 pt-3.5">
+        <Server size={14} className="mt-0.5 shrink-0 text-faint" />
+        <Link to={`/environments/${env.slug}`} className="leading-snug font-semibold tracking-tight hover:underline">{env.name}</Link>
+        <span className="mt-0.5 ml-auto shrink-0 text-xs text-faint">{env.kind}</span>
       </div>
-      <div className="mt-1.5 flex flex-wrap gap-1">
-        <Badge tone={env.gate === "release" ? "info" : "neutral"}>{env.gate === "release" ? "release gate" : "no gate"}</Badge>
+      <div className="mt-2 flex flex-wrap gap-1 px-4">
+        {env.gate === "release" ? <Badge tone="info"><Lock size={10} /> release gate</Badge> : <Badge>no gate</Badge>}
         {env.promote_from && <Badge>from {env.promote_from}</Badge>}
         <Badge>{env.required_role}+</Badge>
       </div>
-      <div className="mt-2 text-xs text-muted">
-        {t.missing ? <span className="text-fail">target {t.name} not configured</span> : <>{t.name} · {t.adapter}{t.endpoint && <> · <span className="mono">{t.endpoint.replace("http://", "")}</span></>}</>}
+      <div className="mx-4 mt-3 rounded-lg border border-line bg-subtle/50 px-3 py-2.5">
+        {a ? (
+          <>
+            <Link to={`/deployments/${a.id}`} className="block truncate hover:underline">
+              <span className="font-medium">{a.agent?.slug}</span>
+            </Link>
+            <div className="mt-0.5 flex items-center justify-between gap-2">
+              <span className="mono text-[15px] font-semibold text-fg">{a.agent_version?.version}</span>
+              <span className="flex items-center gap-1">
+                <Status value={a.status} />
+                {a.kind === "rollback" && <Badge tone="warn"><Undo2 size={10} /> rollback</Badge>}
+              </span>
+            </div>
+            {a.health_status !== "healthy" && a.status !== "HEALTHY" && <div className="mt-1"><Status value={a.health_status} /></div>}
+            <div className="mt-1.5 text-xs text-faint">since {ago(a.deployed_at)} · <span className="mono">{short(a.artifact_digest, 10)}</span></div>
+          </>
+        ) : (
+          <div className="py-2 text-center text-[12.5px] text-faint">Nothing deployed</div>
+        )}
       </div>
-      <div className="mt-2 min-h-[22px] text-sm"><Serving d={env.active} /></div>
-      {env.active && <div className="mt-0.5 text-xs text-faint">since {ago(env.active.deployed_at)} · <span className="mono">{short(env.active.artifact_digest, 10)}</span></div>}
-      {env.last && env.last.id !== env.active?.id && <div className="mt-1 text-xs text-muted">last request: <Link className="hover:underline" to={`/deployments/${env.last.id}`}>{env.last.agent_version?.version} <Status value={env.last.status} /></Link></div>}
-      <div className="mt-auto pt-3"><Button onClick={onDeploy} disabled={!!t.missing}>Deploy here</Button></div>
+      <div className="mt-2.5 space-y-0.5 px-4 text-xs text-muted">
+        {t.missing ? <span className="text-fail">Target {t.name} is not configured</span> : <div className="truncate">{t.name} · {t.adapter}{t.endpoint && <> · <span className="mono">{t.endpoint.replace("http://", "")}</span></>}</div>}
+        {env.last && env.last.id !== a?.id && <div className="flex items-center gap-1">Last request <Link className="mono hover:underline" to={`/deployments/${env.last.id}`}>{env.last.agent_version?.version}</Link> <Status value={env.last.status} /></div>}
+      </div>
+      <div className="mt-auto px-4 pt-3 pb-3.5"><Button className="w-full" onClick={onDeploy} disabled={!!t.missing}><Rocket size={13} /> Deploy here</Button></div>
     </div>
   );
 }

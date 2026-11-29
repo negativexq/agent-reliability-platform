@@ -1,52 +1,64 @@
 import { useQuery } from "@tanstack/react-query";
-import { Activity, Bot, Boxes, Bug, Cpu, Database, FileClock, FlaskConical, Gauge, Gavel, GitCompare, Inbox, ListChecks, Moon, Rocket, Scale, Server, Settings, ShieldAlert, ShieldCheck, SlidersHorizontal, Stamp, Sun, Waypoints, Zap } from "lucide-react";
-import { useEffect, useState } from "react";
-import { NavLink, Outlet } from "react-router-dom";
+import { Activity, Bot, Boxes, Bug, ChevronRight, Cpu, Database, FileClock, FlaskConical, Gauge, Gavel, GitCompare, Inbox, ListChecks, Moon, PanelLeft, Rocket, Scale, Search, Server, Settings, ShieldAlert, ShieldCheck, SlidersHorizontal, Stamp, Sun, Waypoints, Zap } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { api, config } from "../lib/api";
 import { cx } from "./ui";
 
+type NavItem = { to: string; label: string; icon: any; hint?: string };
+
 // Only implemented modules are listed (§35). Future modules live in docs/product/backlog.md.
-const NAV: { group: string; items: { to: string; label: string; icon: any }[] }[] = [
+const NAV: { group: string; items: NavItem[] }[] = [
   { group: "Workspace", items: [
-    { to: "/", label: "Overview", icon: Gauge },
-    { to: "/agents", label: "Agents", icon: Bot },
+    { to: "/", label: "Overview", icon: Gauge, hint: "fleet health and recent decisions" },
+    { to: "/agents", label: "Agents", icon: Bot, hint: "registered agents and versions" },
   ] },
-  { group: "Evaluation", items: [
+  { group: "Evaluate", items: [
     { to: "/datasets", label: "Datasets", icon: Database },
-    { to: "/suites", label: "Test Suites", icon: ListChecks },
-    { to: "/runs", label: "Evaluation Runs", icon: FlaskConical },
+    { to: "/suites", label: "Test suites", icon: ListChecks },
+    { to: "/runs", label: "Evaluation runs", icon: FlaskConical },
     { to: "/experiments", label: "Experiments", icon: GitCompare },
     { to: "/evaluators", label: "Evaluators", icon: Boxes },
-    { to: "/review", label: "Review Queue", icon: Inbox },
+    { to: "/review", label: "Review queue", icon: Inbox },
   ] },
   { group: "Judges", items: [
-    { to: "/judges", label: "LLM Judges", icon: Gavel },
+    { to: "/judges", label: "LLM judges", icon: Gavel },
     { to: "/calibration", label: "Calibration", icon: SlidersHorizontal },
-    { to: "/model-providers", label: "Model Providers", icon: Cpu },
+    { to: "/model-providers", label: "Model providers", icon: Cpu },
   ] },
   { group: "Reliability", items: [
     { to: "/policies", label: "Policies", icon: Scale },
-    { to: "/chaos", label: "Chaos Lab", icon: Zap },
-    { to: "/mutations", label: "Mutation Lab", icon: Bug },
+    { to: "/chaos", label: "Chaos lab", icon: Zap },
+    { to: "/mutations", label: "Mutation lab", icon: Bug },
   ] },
-  { group: "Security & Governance", items: [
+  { group: "Security & governance", items: [
     { to: "/security", label: "Security", icon: ShieldAlert },
     { to: "/guardrails", label: "Guardrails", icon: ShieldCheck },
     { to: "/approvals", label: "Approvals", icon: Stamp },
   ] },
-  { group: "Operations", items: [
+  { group: "Ship", items: [
+    { to: "/releases", label: "Releases", icon: Rocket, hint: "release decisions and reviews" },
+    { to: "/environments", label: "Environments", icon: Server, hint: "deployments, promotion, rollback" },
     { to: "/traces", label: "Traces", icon: Waypoints },
-    { to: "/releases", label: "Releases", icon: Rocket },
-    { to: "/environments", label: "Environments", icon: Server },
   ] },
   { group: "Administration", items: [
-    { to: "/audit", label: "Audit Logs", icon: FileClock },
+    { to: "/audit", label: "Audit log", icon: FileClock },
     { to: "/settings", label: "Settings", icon: Settings },
   ] },
 ];
+const ALL = NAV.flatMap((g) => g.items.map((i) => ({ ...i, group: g.group })));
+
+function current(pathname: string) {
+  const exact = ALL.find((i) => i.to === pathname);
+  if (exact) return exact;
+  return ALL.filter((i) => i.to !== "/" && pathname.startsWith(i.to)).sort((a, b) => b.to.length - a.to.length)[0] ?? ALL[0]!;
+}
 
 function useTheme() {
-  const [dark, setDark] = useState(() => localStorage.getItem("agentrel.theme") !== "light");
+  const [dark, setDark] = useState(() => {
+    const saved = localStorage.getItem("agentrel.theme");
+    return saved ? saved === "dark" : window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
+  });
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
     localStorage.setItem("agentrel.theme", dark ? "dark" : "light");
@@ -54,8 +66,95 @@ function useTheme() {
   return [dark, setDark] as const;
 }
 
+function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const [q, setQ] = useState("");
+  const [idx, setIdx] = useState(0);
+  const nav = useNavigate();
+  const input = useRef<HTMLInputElement>(null);
+  const results = useMemo(() => {
+    const t = q.trim().toLowerCase();
+    return t ? ALL.filter((i) => `${i.label} ${i.group} ${i.hint ?? ""}`.toLowerCase().includes(t)) : ALL;
+  }, [q]);
+  useEffect(() => {
+    if (open) {
+      setQ("");
+      setIdx(0);
+      setTimeout(() => input.current?.focus(), 0);
+    }
+  }, [open]);
+  if (!open) return null;
+  const go = (i: NavItem) => {
+    nav(i.to);
+    onClose();
+  };
+  return (
+    <div className="animate-fade fixed inset-0 z-50 flex items-start justify-center bg-[oklch(0.15_0.01_240/0.45)] p-4 pt-[14vh] backdrop-blur-[2px]" onMouseDown={onClose}>
+      <div className="animate-dialog w-full max-w-lg overflow-hidden rounded-xl border border-line bg-panel shadow-[0_24px_60px_-12px_oklch(0.15_0.02_240/0.35)]" onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Go to page">
+        <div className="flex items-center gap-2 border-b border-line px-3">
+          <Search size={15} className="text-faint" />
+          <input
+            ref={input}
+            value={q}
+            onChange={(e) => { setQ(e.target.value); setIdx(0); }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") onClose();
+              if (e.key === "ArrowDown") { e.preventDefault(); setIdx((i) => Math.min(i + 1, results.length - 1)); }
+              if (e.key === "ArrowUp") { e.preventDefault(); setIdx((i) => Math.max(i - 1, 0)); }
+              if (e.key === "Enter" && results[idx]) go(results[idx]!);
+            }}
+            placeholder="Go to a page…"
+            className="h-12 flex-1 bg-transparent text-[14px] outline-none placeholder:text-faint"
+            aria-label="Search pages"
+          />
+          <kbd className="mono rounded border border-line px-1.5 text-[10.5px] text-faint">esc</kbd>
+        </div>
+        <ul className="max-h-[50vh] overflow-y-auto p-1.5" role="listbox">
+          {results.length === 0 && <li className="px-3 py-6 text-center text-muted">No page matches “{q}”.</li>}
+          {results.map((i, n) => (
+            <li key={i.to} role="option" aria-selected={n === idx}>
+              <button
+                onMouseEnter={() => setIdx(n)}
+                onClick={() => go(i)}
+                className={cx("flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left", n === idx ? "bg-subtle text-fg" : "text-muted")}
+              >
+                <i.icon size={15} className="shrink-0" />
+                <span className="text-fg">{i.label}</span>
+                {i.hint && <span className="truncate text-xs text-faint">{i.hint}</span>}
+                <span className="ml-auto shrink-0 text-xs text-faint">{i.group}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+function NeedsAttention({ onNavigate }: { onNavigate: () => void }) {
+  const q = useQuery({ queryKey: ["overview"], queryFn: () => api("/overview"), refetchInterval: 30_000, retry: false });
+  const items = ((q.data as any)?.fleet ?? []).filter((a: any) => a.release_status === "BLOCK" || (a.last_run?.critical_failures ?? 0) > 0);
+  if (!items.length) return null;
+  return (
+    <div className="mb-4">
+      <div className="mb-1 px-2 text-[12px] font-medium text-faint">Needs attention</div>
+      {items.slice(0, 5).map((a: any) => (
+        <Link key={a.id} to={`/agents/${a.id}`} onClick={onNavigate} className="flex h-7 items-center gap-2 rounded-md px-2 text-[13px] text-muted hover:bg-panel hover:text-fg" title={a.release_status === "BLOCK" ? "latest release blocked" : "critical failures in the last run"}>
+          <span className={cx("h-1.5 w-1.5 shrink-0 rounded-full", a.release_status === "BLOCK" ? "bg-fail" : "bg-warn")} />
+          <span className="mono truncate text-fg">{a.slug}</span>
+          <span className="mono ml-auto shrink-0 text-[11px] text-faint">{a.latest_version}</span>
+        </Link>
+      ))}
+    </div>
+  );
+}
+
 export function Layout() {
   const [dark, setDark] = useTheme();
+  const [palette, setPalette] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem("agentrel.sidebar") === "collapsed");
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const loc = useLocation();
+  const page = current(loc.pathname);
   const health = useQuery({
     queryKey: ["health"],
     queryFn: () => fetch(`${config.url}/health`).then((r) => r.ok),
@@ -63,49 +162,116 @@ export function Layout() {
     retry: false,
   });
   const me = useQuery({ queryKey: ["agents-lite"], queryFn: () => api("/agents"), retry: false });
+
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPalette((p) => !p);
+      }
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, []);
+  useEffect(() => setMobileOpen(false), [loc.pathname]);
+  useEffect(() => localStorage.setItem("agentrel.sidebar", collapsed ? "collapsed" : "open"), [collapsed]);
+
+  const toggleSidebar = () => (window.matchMedia("(min-width: 768px)").matches ? setCollapsed((c) => !c) : setMobileOpen((o) => !o));
+  const online = health.data === true;
+
   return (
-    <div className="flex h-full">
-      <aside className="flex w-56 shrink-0 flex-col border-r border-line bg-panel">
-        <div className="flex h-12 items-center gap-2 border-b border-line px-4">
-          <Activity size={16} className="text-pass" />
-          <span className="font-semibold tracking-tight">AgentReliability</span>
+    <div className="flex h-full bg-canvas">
+      {mobileOpen && <div className="animate-fade fixed inset-0 z-30 bg-black/30 md:hidden" onClick={() => setMobileOpen(false)} />}
+      <aside
+        className={cx(
+          "z-40 flex w-60 shrink-0 flex-col bg-canvas transition-[margin,transform] duration-200",
+          "fixed inset-y-0 left-0 md:static",
+          mobileOpen ? "translate-x-0 shadow-xl" : "-translate-x-full md:translate-x-0",
+          collapsed && "md:-ml-60",
+        )}
+      >
+        <div className="flex items-center gap-2.5 px-4 pt-4 pb-3">
+          <span className="grid h-8 w-8 place-items-center rounded-lg bg-[#002233] text-highlight ring-1 ring-white/10">
+            <Activity size={16} strokeWidth={2.25} />
+          </span>
+          <div className="leading-tight">
+            <div className="text-[14px] font-semibold tracking-tight">AgentReliability</div>
+            <div className="text-[12px] text-muted">Release control</div>
+          </div>
         </div>
-        <nav className="flex-1 overflow-y-auto px-2 py-3">
+        <div className="px-3 pb-2">
+          <button onClick={() => setPalette(true)} className="flex h-8 w-full items-center gap-2 rounded-lg border border-line bg-panel px-2.5 text-[13px] text-faint shadow-[var(--shadow-card)] hover:border-line-strong hover:text-muted">
+            <Search size={14} />
+            Search…
+            <kbd className="mono ml-auto rounded border border-line px-1 text-[10.5px]">⌘K</kbd>
+          </button>
+        </div>
+        <nav className="flex-1 overflow-y-auto px-3 py-2" aria-label="Main">
           {NAV.map((g) => (
             <div key={g.group} className="mb-4">
-              <div className="mb-1 px-2 text-[11px] font-medium tracking-wide text-faint uppercase">{g.group}</div>
+              <div className="mb-1 px-2 text-[12px] font-medium text-faint">{g.group}</div>
               {g.items.map((i) => (
                 <NavLink
                   key={i.to}
                   to={i.to}
                   end={i.to === "/"}
                   className={({ isActive }) =>
-                    cx("flex h-7 items-center gap-2 rounded-md px-2 text-[13px]", isActive ? "bg-subtle font-medium text-fg" : "text-muted hover:bg-subtle hover:text-fg")
+                    cx(
+                      "flex h-8 items-center gap-2.5 rounded-lg px-2 text-[13.5px] transition-colors",
+                      isActive ? "bg-panel font-medium text-fg shadow-[0_1px_2px_oklch(0.2_0.02_240/0.06)] ring-1 ring-line [&>svg]:text-brand" : "text-muted hover:bg-panel/70 hover:text-fg",
+                    )
                   }
                 >
-                  <i.icon size={14} />
+                  <i.icon size={15} className="shrink-0" />
                   {i.label}
                 </NavLink>
               ))}
             </div>
           ))}
+          <NeedsAttention onNavigate={() => setMobileOpen(false)} />
         </nav>
-        <div className="flex items-center justify-between border-t border-line px-3 py-2 text-xs text-muted">
-          <span className="flex items-center gap-1.5" title={config.url}>
-            <span className={cx("h-1.5 w-1.5 rounded-full", health.data ? "bg-pass" : "bg-fail")} />
-            {health.data ? "API connected" : "API unreachable"}
-            {me.error ? " · auth error" : ""}
-          </span>
-          <button onClick={() => setDark(!dark)} className="hover:text-fg" aria-label="Toggle theme">
-            {dark ? <Sun size={13} /> : <Moon size={13} />}
-          </button>
+        <div className="m-3 mt-1 flex items-center gap-2.5 rounded-lg border border-line bg-panel px-3 py-2 shadow-[var(--shadow-card)]" title={config.url}>
+          <span className={cx("h-2 w-2 shrink-0 rounded-full", online ? "live-dot bg-pass text-pass" : "bg-fail")} />
+          <div className="min-w-0 leading-tight">
+            <div className="text-[12.5px] font-medium">{online ? "API connected" : "API unreachable"}</div>
+            <div className="mono truncate text-[11px] text-faint">{me.error ? "check API key in Settings" : config.url.replace(/^https?:\/\//, "")}</div>
+          </div>
         </div>
       </aside>
-      <main className="min-w-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-[1400px] px-6 py-5">
-          <Outlet />
+
+      <div className="flex min-w-0 flex-1 flex-col p-0 md:py-2 md:pr-2">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden border-line bg-bg md:rounded-xl md:border md:shadow-[var(--shadow-card)]">
+          <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line px-3 md:px-4">
+            <button onClick={toggleSidebar} className="grid h-7 w-7 place-items-center rounded-md text-muted hover:bg-subtle hover:text-fg" aria-label="Toggle sidebar">
+              <PanelLeft size={16} />
+            </button>
+            <span className="h-4 w-px bg-line" />
+            <nav className="flex min-w-0 items-center gap-1 text-[13.5px]" aria-label="Breadcrumb">
+              <span className="hidden text-faint sm:inline">{page.group}</span>
+              <ChevronRight size={13} className="hidden shrink-0 text-faint sm:inline" />
+              <Link to={page.to} className="truncate font-medium hover:underline">{page.label}</Link>
+            </nav>
+            <div className="ml-auto flex items-center gap-1">
+              <span className={cx("mr-2 hidden items-center gap-1.5 text-[12.5px] sm:flex", online ? "text-muted" : "text-fail")}>
+                <span className={cx("h-1.5 w-1.5 rounded-full", online ? "bg-pass" : "bg-fail")} />
+                {online ? "Live" : "Offline"}
+              </span>
+              <button onClick={() => setPalette(true)} className="grid h-7 w-7 place-items-center rounded-md text-muted hover:bg-subtle hover:text-fg md:hidden" aria-label="Search pages">
+                <Search size={15} />
+              </button>
+              <button onClick={() => setDark(!dark)} className="grid h-7 w-7 place-items-center rounded-md text-muted hover:bg-subtle hover:text-fg" aria-label={dark ? "Switch to light theme" : "Switch to dark theme"}>
+                {dark ? <Sun size={15} /> : <Moon size={15} />}
+              </button>
+            </div>
+          </header>
+          <main className="min-h-0 flex-1 overflow-y-auto">
+            <div className="mx-auto max-w-[1440px] px-4 py-6 md:px-7">
+              <Outlet />
+            </div>
+          </main>
         </div>
-      </main>
+      </div>
+      <CommandPalette open={palette} onClose={() => setPalette(false)} />
     </div>
   );
 }

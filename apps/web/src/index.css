@@ -2,18 +2,64 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Neutral, technical palette. Status colors carry meaning only. */
+/*
+ * Design language: a calm, dense release-control console (shared with the ModelOps and
+ * AgentOps consoles). Neutrals carry a faint blue cast (hue 240) so the dark theme reads as
+ * an instrument panel rather than flat black. Saturated colour is reserved for meaning:
+ * pass / fail / warn / info map to evaluation and release states, never to decoration.
+ * Geist is vendored (latin + latin-ext, SIL OFL, src/assets/fonts/OFL.txt): no network fonts.
+ */
+
+@font-face {
+  font-family: "Geist";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("./assets/fonts/geist-latin-wght-normal.woff2") format("woff2-variations");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Geist";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("./assets/fonts/geist-latin-ext-wght-normal.woff2") format("woff2-variations");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Geist Mono";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("./assets/fonts/geist-mono-latin-wght-normal.woff2") format("woff2-variations");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Geist Mono";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("./assets/fonts/geist-mono-latin-ext-wght-normal.woff2") format("woff2-variations");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
 @theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-sans: "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --color-canvas: var(--canvas);
   --color-bg: var(--bg);
   --color-panel: var(--panel);
   --color-subtle: var(--subtle);
   --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
   --color-fg: var(--fg);
   --color-muted: var(--muted);
   --color-faint: var(--faint);
   --color-accent: var(--accent);
+  --color-brand: var(--brand);
+  --color-brand-fg: var(--brand-fg);
+  --color-brand-soft: var(--brand-soft);
+  --color-highlight: var(--highlight);
   --color-pass: var(--pass);
   --color-fail: var(--fail);
   --color-warn: var(--warn);
@@ -21,43 +67,95 @@
 }
 
 :root {
-  --bg: #fafafa;
-  --panel: #ffffff;
-  --subtle: #f4f4f5;
-  --line: #e4e4e7;
-  --fg: #18181b;
-  --muted: #52525b;
-  --faint: #a1a1aa;
-  --accent: #18181b;
-  --pass: #15803d;
-  --fail: #b91c1c;
-  --warn: #b45309;
-  --info: #1d4ed8;
+  --canvas: oklch(0.965 0.004 240);
+  --bg: oklch(0.988 0.002 240);
+  --panel: oklch(1 0 0);
+  --subtle: oklch(0.958 0.005 240);
+  --line: oklch(0.915 0.006 240);
+  --line-strong: oklch(0.86 0.008 240);
+  --fg: oklch(0.21 0.015 240);
+  --muted: oklch(0.5 0.015 240);
+  --faint: oklch(0.66 0.012 240);
+  --accent: oklch(0.21 0.015 240);
+  --pass: oklch(0.56 0.14 155);
+  --fail: oklch(0.57 0.2 25);
+  --warn: oklch(0.64 0.15 65);
+  --info: oklch(0.56 0.16 250);
+  /* Brand layer from palette "Mindful Palettes no. 206" (Alex Cristache): Midnight Dreams
+   * #002233, Neptune's Wrath #11425D, Pacific Panorama #C0D6EA, Isotonic Water #DDFF55.
+   * Brand marks primary actions and identity; status colours above keep their meaning. */
+  --brand: #11425d;
+  --brand-fg: #ffffff;
+  --brand-soft: #c0d6ea;
+  --highlight: #ddff55;
+  --shadow-card: 0 1px 2px oklch(0.2 0.02 240 / 0.04);
   color-scheme: light;
 }
 
 .dark {
-  --bg: #0b0b0d;
-  --panel: #111114;
-  --subtle: #18181c;
-  --line: #26262c;
-  --fg: #ececf1;
-  --muted: #a1a1aa;
-  --faint: #63636e;
-  --accent: #ececf1;
-  --pass: #4ade80;
-  --fail: #f87171;
-  --warn: #fbbf24;
-  --info: #60a5fa;
+  --canvas: oklch(0.14 0.014 240);
+  --bg: oklch(0.165 0.014 240);
+  --panel: oklch(0.193 0.016 240);
+  --subtle: oklch(0.235 0.018 240);
+  --line: oklch(1 0 0 / 8%);
+  --line-strong: oklch(1 0 0 / 14%);
+  --fg: oklch(0.94 0.005 240);
+  --muted: oklch(0.69 0.014 240);
+  --faint: oklch(0.52 0.014 240);
+  --accent: oklch(0.94 0.005 240);
+  --pass: oklch(0.73 0.15 158);
+  --fail: oklch(0.69 0.18 25);
+  --warn: oklch(0.8 0.14 78);
+  --info: oklch(0.71 0.14 245);
+  --brand: #c0d6ea;
+  --brand-fg: #002233;
+  --brand-soft: #11425d;
+  --highlight: #ddff55;
+  --shadow-card: none;
   color-scheme: dark;
 }
 
+@layer base {
 html, body, #root { height: 100%; }
 body {
-  @apply bg-bg text-fg font-sans antialiased;
-  font-size: 13px;
-  line-height: 1.45;
+  @apply bg-canvas text-fg font-sans antialiased;
+  font-size: 13.5px;
+  line-height: 1.5;
+  font-feature-settings: "ss01", "cv11";
 }
-::selection { background: color-mix(in srgb, var(--info) 25%, transparent); }
+::selection { background: color-mix(in oklch, var(--brand-soft) 60%, transparent); }
 .mono { @apply font-mono; font-size: 12px; }
-:focus-visible { outline: 2px solid var(--info); outline-offset: 1px; }
+.tabular { font-variant-numeric: tabular-nums; }
+:focus-visible { outline: 2px solid color-mix(in oklch, var(--info) 70%, transparent); outline-offset: 1px; border-radius: 6px; }
+button:not(:disabled), [role="button"]:not(:disabled) { cursor: pointer; }
+}
+
+/* Dotted canvas behind flow diagrams (environment pipeline). */
+.dot-grid {
+  background-image: radial-gradient(color-mix(in oklch, var(--fg) 13%, transparent) 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+
+/* Motion answers an action (open, confirm) or marks something live; nothing loops for decoration. */
+@keyframes dialog-in {
+  from { opacity: 0; transform: translateY(6px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes pulse-ring {
+  0% { box-shadow: 0 0 0 0 color-mix(in oklch, currentColor 45%, transparent); }
+  70% { box-shadow: 0 0 0 5px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+@keyframes bar-grow { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+.animate-dialog { animation: dialog-in 160ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.animate-fade { animation: fade-in 140ms ease-out; }
+.live-dot { animation: pulse-ring 1.8s ease-out infinite; }
+.bar-grow { transform-origin: bottom; animation: bar-grow 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-dialog, .animate-fade, .live-dot, .bar-grow { animation: none; }
+}
+
+/* "agent@version" pairs (a span holding a mono part) never break inside table cells. */
+td > span:has(> .mono:last-child), td > a:has(> .mono:last-child) { white-space: nowrap; }
