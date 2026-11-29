@@ -309,7 +309,7 @@ function DryRunDialog({ judgeId, versionId, onClose }: { judgeId: string; versio
 }
 
 /** Human-readable rendering of an LLM-judge evidence record. */
-export function JudgeEvidence({ status, reason, evidence }: { status?: string; reason?: string; evidence: any }) {
+export function JudgeEvidence({ status, reason, evidence, hideRationale }: { status?: string; reason?: string; evidence: any; hideRationale?: boolean }) {
   if (!evidence) return null;
   return (
     <div className="space-y-2 rounded-md border border-line p-2.5">
@@ -320,7 +320,7 @@ export function JudgeEvidence({ status, reason, evidence }: { status?: string; r
         {evidence.evidence_verified === false && <Badge tone="warn">unverified quote</Badge>}
       </div>
       {reason && <div className="text-xs text-muted">{reason}</div>}
-      {evidence.rationale && <div className="text-[13px]">{evidence.rationale}</div>}
+      {evidence.rationale && !hideRationale && <div className="text-[13px]">{evidence.rationale}</div>}
       {evidence.quotes?.length > 0 && (
         <ul className="space-y-1">
           {evidence.quotes.map((q: any, i: number) => (

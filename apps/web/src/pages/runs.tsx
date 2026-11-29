@@ -11,6 +11,7 @@ import {
 } from "../components/ui";
 import { api, post } from "../lib/api";
 import { controlLabel, evaluatorLabel } from "../lib/evaluators";
+import { ReasonText } from "../components/ReasonText";
 import { ago, diffState, dt, ms, pct, short } from "../lib/format";
 import { ExecutionFaults, MutationDialog, ResiliencePanel } from "./chaos";
 import { JudgeEvidence } from "./judges";
@@ -279,9 +280,10 @@ function ExecutionPanel({ id, onClose }: { id: string; onClose: () => void }) {
                         <Status value={r.severity} />
                       </button>
                       {open === r.index && (
-                        <div className="grid grid-cols-[minmax(0,1fr)] gap-2 bg-subtle/50 px-2.5 pb-2.5 md:grid-cols-2">
+                        <div className="grid grid-cols-[minmax(0,1fr)] gap-3 bg-subtle/50 px-3 pt-1 pb-3 md:grid-cols-2">
+                          <div className="md:col-span-2"><div className="mb-1.5 text-xs text-faint">Explanation · <span className="mono">{r.evaluator}</span></div><ReasonText reason={r.reason} /></div>
                           <div><div className="mb-1 text-xs text-faint">Assertion</div><Json value={r.assertion} maxHeight={220} /></div>
-                          <div><div className="mb-1 text-xs text-faint">Evidence · {r.evaluator}@{r.evaluator_version} · {r.duration_ms.toFixed(2)}ms</div>{r.evidence?.judge_version_id ? <JudgeEvidence evidence={r.evidence} /> : <Json value={r.evidence} maxHeight={220} />}</div>
+                          <div><div className="mb-1 text-xs text-faint">Evidence · {r.evaluator}@{r.evaluator_version} · {r.duration_ms.toFixed(2)}ms</div>{r.evidence?.judge_version_id ? <JudgeEvidence evidence={r.evidence} hideRationale /> : <Json value={r.evidence} maxHeight={220} />}</div>
                         </div>
                       )}
                     </div>
