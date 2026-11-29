@@ -11,14 +11,13 @@ import { ago, dt, short } from "../lib/format";
 export function DatasetsPage() {
   const q = useQuery({ queryKey: ["datasets"], queryFn: () => api("/datasets") });
   const [open, setOpen] = useState(false);
-  const nav = useNavigate();
   return (
     <>
       <PageHeader title="Datasets" subtitle="Golden datasets with immutable, copy-on-write versions." actions={<Button variant="primary" onClick={() => setOpen(true)}><Plus size={13} /> New dataset</Button>} />
       <Panel pad={false}>
         <Query q={q}>
           {(rows: any[]) => (
-            <DataTable data={rows} empty="No datasets" onRowClick={(d: any) => nav(`/datasets/${d.id}`)} columns={[
+            <DataTable data={rows} empty="No datasets" rowHref={(d: any) => `/datasets/${d.id}`} columns={[
               { header: "Dataset", accessorKey: "name", cell: ({ row }) => <div><div className="font-medium">{row.original.name}</div><div className="mono text-faint">{row.original.slug}</div></div> },
               { header: "Version", id: "v", cell: ({ row }) => <span className="mono">{row.original.latest_version ? `v${row.original.latest_version.version}` : "—"}</span> },
               { header: "Items", id: "n", cell: ({ row }) => row.original.latest_version?.item_count ?? 0 },

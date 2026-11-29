@@ -47,7 +47,7 @@ export function PoliciesPage() {
         <Panel pad={false}>
           <Query q={q}>
             {(rows: any[]) => (
-              <DataTable data={rows} empty="No policies" onRowClick={(p: any) => nav(`/policies/${p.id}`)} columns={[
+              <DataTable data={rows} empty="No policies" rowHref={(p: any) => `/policies/${p.id}`} columns={[
                 { header: "Policy", accessorKey: "name", cell: ({ row }) => <div><div className="font-medium">{row.original.name}</div><div className="mono text-faint">{row.original.slug}</div></div> },
                 { header: "Risk level", accessorKey: "risk_level", cell: (c) => <Status value={c.getValue()} slot="md" /> },
                 { header: "Version", accessorKey: "latest_version", cell: (c) => <span className="mono">v{c.getValue()}</span> },

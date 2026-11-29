@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ShieldWarningIcon as ShieldAlert } from "@phosphor-icons/react";
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import {
   Badge, Button, cx, DataTable, Dialog, ErrorState, Json, KV, Label, Mono, PageHeader, Panel, Query, Select, Stat, Status,
   FilterChips, Tabs, Textarea, confirmAction,
@@ -360,7 +360,6 @@ export function GuardrailsPage() {
   const [outcome, setOutcome] = useState("");
   const decisions = useQuery({ queryKey: ["guardrail-decisions", outcome], queryFn: () => api(`/guardrails/decisions?limit=200${outcome ? `&outcome=${outcome}` : ""}`), placeholderData: keepPreviousData });
   const [view, setView] = useState<any>(null);
-  const nav = useNavigate();
   const declared = ((pols.data as any[]) ?? []).filter((p) => p.declared);
   return (
     <>
@@ -398,7 +397,7 @@ export function GuardrailsPage() {
         >
           <Query q={decisions}>
             {(d: any[]) => (
-              <DataTable<any> dense pageSize={12} data={d} onRowClick={(r) => nav(`/traces/${r.trace_id}`)} empty="No guardrail decisions recorded yet." columns={[
+              <DataTable<any> dense pageSize={12} data={d} rowHref={(r) => `/traces/${r.trace_id}`} empty="No guardrail decisions recorded yet." columns={[
                 { header: "Decision", meta: { width: "10rem" }, accessorKey: "decision", cell: ({ row }) => (
                   <div className="whitespace-nowrap">
                     <Badge tone={row.original.decision === "ALLOW" ? "pass" : row.original.decision === "BLOCK" ? "fail" : "warn"}>{row.original.decision}</Badge>

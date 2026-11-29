@@ -2,7 +2,7 @@ import { RunSecurity } from "./security";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BugIcon as Bug, ArrowSquareOutIcon as ExternalLink, TrayIcon as Inbox, SquareIcon as Square } from "@phosphor-icons/react";
 import { useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import {
   Badge, Button, cx, DataTable, Dialog, Empty, ErrorState, Input, Json, KV, Label, Mono, PageHeader, Panel, Progress, Query,
   Select, Sheet, Stat, Status, Tabs,
@@ -26,7 +26,6 @@ export function RunsPage() {
     queryFn: () => api(`/evaluation-runs?limit=100${status ? `&status=${status}` : ""}`),
     refetchInterval: (query) => ((query.state.data as any)?.items?.some((r: any) => ACTIVE.has(r.status)) ? 2000 : false),
   });
-  const nav = useNavigate();
   return (
     <>
       <PageHeader title="Evaluation runs" subtitle="Runs execute in background workers; results are persisted per execution." />
@@ -37,7 +36,7 @@ export function RunsPage() {
             <DataTable
               data={d.items}
               empty="No evaluation runs"
-              onRowClick={(r: any) => nav(`/runs/${r.id}`)}
+              rowHref={(r: any) => `/runs/${r.id}`}
               columns={[
                 { header: "Run", accessorKey: "name", cell: ({ row }) => (
                   <div className="max-w-[420px] min-w-[220px]">

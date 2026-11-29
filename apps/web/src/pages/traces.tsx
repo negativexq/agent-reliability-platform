@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { CaretDownIcon as ChevronDown, CaretRightIcon as ChevronRight } from "@phosphor-icons/react";
 import { useMemo, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { cx, DataTable, Input, Json, KV, Mono, PageHeader, Panel, Query, Select, Status } from "../components/ui";
 import { api } from "../lib/api";
 import { ago, ms, short } from "../lib/format";
@@ -14,7 +14,6 @@ export function TracesPage() {
     queryKey: ["traces", source, status, q],
     queryFn: () => api(`/traces?limit=100${source ? `&source=${source}` : ""}${status ? `&status=${status}` : ""}${q ? `&q=${encodeURIComponent(q)}` : ""}`),
   });
-  const nav = useNavigate();
   return (
     <>
       <PageHeader
@@ -31,7 +30,7 @@ export function TracesPage() {
       <Panel pad={false}>
         <Query q={query}>
           {(d: any) => (
-            <DataTable data={d.items} empty="No traces" dense onRowClick={(t: any) => nav(`/traces/${t.trace_id}`)} columns={[
+            <DataTable data={d.items} empty="No traces" dense rowHref={(t: any) => `/traces/${t.trace_id}`} columns={[
               { header: "Root", accessorKey: "root_name", cell: (c) => <span className="mono">{c.getValue()}</span> },
               { header: "Trace id", accessorKey: "trace_id", cell: (c) => <Mono>{short(c.getValue(), 16)}</Mono> },
               { header: "Source", accessorKey: "source" },

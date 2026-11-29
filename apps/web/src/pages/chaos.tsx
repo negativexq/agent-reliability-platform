@@ -31,7 +31,6 @@ export function ChaosLabPage() {
     refetchInterval: (q) => ((q.state.data as any)?.items?.some((r: any) => ACTIVE.has(r.status)) ? 2000 : false),
   });
   const [open, setOpen] = useState(false);
-  const nav = useNavigate();
   const chaosRuns = ((runs.data as any)?.items ?? []).filter((r: any) => r.mode !== "mutation" && (r.mode === "chaos" || r.resilience));
   return (
     <>
@@ -43,7 +42,7 @@ export function ChaosLabPage() {
       <Panel title="Chaos runs" pad={false} className="mb-4">
         <Query q={runs}>
           {() => (
-            <DataTable<any> data={chaosRuns} empty="No chaos runs yet. Run a suite with faults (e.g. cs-chaos) or apply a fault profile to any suite." onRowClick={(r: any) => nav(`/runs/${r.id}`)} columns={[
+            <DataTable<any> data={chaosRuns} empty="No chaos runs yet. Run a suite with faults (e.g. cs-chaos) or apply a fault profile to any suite." rowHref={(r: any) => `/runs/${r.id}`} columns={[
               { header: "Run", accessorKey: "name", cell: ({ row }) => (
                 <div className="max-w-[340px] min-w-0">
                   <div className="truncate font-medium">{row.original.name}</div>
@@ -241,7 +240,6 @@ export function MutationLabPage() {
     refetchInterval: (qq) => ((qq.state.data as any[])?.some((m) => ACTIVE.has(m.status)) ? 2000 : false),
   });
   const [open, setOpen] = useState(false);
-  const nav = useNavigate();
   return (
     <>
       <PageHeader
@@ -252,7 +250,7 @@ export function MutationLabPage() {
       <Panel pad={false}>
         <Query q={q}>
           {(rows: any[]) => (
-            <DataTable<any> data={rows} empty="No mutation runs" onRowClick={(m: any) => nav(`/mutations/${m.id}`)} columns={[
+            <DataTable<any> data={rows} empty="No mutation runs" rowHref={(m: any) => `/mutations/${m.id}`} columns={[
               { header: "Mutation run", accessorKey: "name", cell: ({ row }) => <div className="max-w-[320px] truncate">{row.original.name}</div> },
               { header: "Kind", accessorKey: "kind", cell: (c) => <Badge>{c.getValue()}</Badge> },
               { header: "Agent", id: "a", cell: ({ row }) => <span className="mono">{row.original.agent?.slug}@{row.original.agent_version}</span> },

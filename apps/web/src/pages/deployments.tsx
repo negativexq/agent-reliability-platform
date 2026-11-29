@@ -35,7 +35,6 @@ export function EnvironmentsPage() {
   const envs = useQuery({ queryKey: ["environments"], queryFn: () => api("/environments"), refetchInterval: 4000 });
   const deps = useQuery({ queryKey: ["deployments"], queryFn: () => api("/deployments?limit=100"), refetchInterval: 4000 });
   const [deployTo, setDeployTo] = useState<string | null>(null);
-  const nav = useNavigate();
   const rows: any[] = (envs.data as any[]) ?? [];
   const serving = rows.filter((e) => e.active).length;
   const healthy = rows.filter((e) => e.active?.status === "HEALTHY").length;
@@ -78,7 +77,7 @@ export function EnvironmentsPage() {
       <Panel title="Deployments" description="Every deployment request, refused or not, with the checks that decided it." pad={false}>
         <Query q={deps}>
           {(r: any[]) => (
-            <DataTable data={r} empty="No deployments yet" onRowClick={(d: any) => nav(`/deployments/${d.id}`)} columns={[
+            <DataTable data={r} empty="No deployments yet" rowHref={(d: any) => `/deployments/${d.id}`} columns={[
               { header: "Environment", accessorKey: "environment", cell: ({ row }) => {
                 const k = kindStyle(rows.find((e) => e.slug === row.original.environment)?.kind);
                 return <span className="inline-flex items-center gap-2 whitespace-nowrap font-medium"><span className={cx("grid h-6 w-6 place-items-center rounded-md", k.tile)}><k.icon size={13} weight="duotone" /></span>{row.original.environment}</span>;
@@ -225,7 +224,6 @@ function EnvCard({ env, onDeploy }: { env: any; onDeploy: () => void }) {
 export function EnvironmentDetail() {
   const { slug } = useParams();
   const q = useQuery({ queryKey: ["environment", slug], queryFn: () => api(`/environments/${slug}`), refetchInterval: 4000 });
-  const nav = useNavigate();
   const [open, setOpen] = useState(false);
   return (
     <Query q={q} skeleton="page">
@@ -236,7 +234,7 @@ export function EnvironmentDetail() {
             actions={<Button variant="primary" onClick={() => setOpen(true)}><Rocket size={13} /> Deploy</Button>} />
           <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1.7fr)_minmax(300px,1fr)]">
             <Panel title="Deployment history" pad={false}>
-              <DataTable data={e.deployments} empty="No deployments" onRowClick={(r: any) => nav(`/deployments/${r.id}`)} columns={[
+              <DataTable data={e.deployments} empty="No deployments" rowHref={(r: any) => `/deployments/${r.id}`} columns={[
                 { header: "Version", id: "v", cell: ({ row }) => <span>{row.original.agent?.slug}<span className="mono text-faint">@{row.original.agent_version?.version}</span>{row.original.active && <Badge tone="pass" className="ml-1.5">serving</Badge>}</span> },
                 { header: "Kind", accessorKey: "kind" },
                 { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} slot="lg" /> },

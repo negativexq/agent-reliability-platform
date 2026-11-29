@@ -149,7 +149,6 @@ export function JudgesPage() {
   const q = useQuery({ queryKey: ["judges"], queryFn: () => api("/judges") });
   const crit = useQuery({ queryKey: ["criteria"], queryFn: () => api("/judges/criteria") });
   const [create, setCreate] = useState(false);
-  const nav = useNavigate();
   return (
     <>
       <PageHeader
@@ -161,7 +160,7 @@ export function JudgesPage() {
         <Panel title="Judges" description="Latest version of each judge and its calibration." pad={false}>
           <Query q={q}>
             {(rows: any[]) => (
-              <DataTable<any> data={rows} empty="No judges yet" onRowClick={(r: any) => nav(`/judges/${r.id}`)} columns={[
+              <DataTable<any> data={rows} empty="No judges yet" rowHref={(r: any) => `/judges/${r.id}`} columns={[
                 { header: "Judge", accessorKey: "slug", cell: ({ row }) => (
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 whitespace-nowrap"><span className="mono font-medium">{row.original.slug}</span><span className="mono text-faint">v{row.original.latest_version}</span>{row.original.is_default && <Badge tone="info"><Star size={10} /> default</Badge>}</div>
@@ -357,7 +356,7 @@ export function CalibrationPage() {
       <Panel pad={false}>
         <Query q={q}>
           {(rows: any[]) => (
-            <DataTable<any> data={rows} empty="No calibration sets" onRowClick={(r: any) => nav(`/calibration/${r.id}`)} columns={[
+            <DataTable<any> data={rows} empty="No calibration sets" rowHref={(r: any) => `/calibration/${r.id}`} columns={[
               { header: "Set", accessorKey: "slug", cell: ({ row }) => <div><div className="mono">{row.original.slug}</div><div className="text-xs text-muted">{row.original.name}</div></div> },
               { header: "Criterion", accessorKey: "criterion", cell: (c) => <span className="mono">{c.getValue()}</span> },
               { header: "Items", accessorKey: "items" },

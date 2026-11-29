@@ -11,6 +11,7 @@ import clsx from "clsx";
 import { CheckIcon as Check, CheckCircleIcon as CheckCircle, WarningCircleIcon as WarningCircle, InfoIcon as InfoI, WarningIcon as AlertTriangle, CaretDownIcon as ChevronDown, CaretLeftIcon as ChevronLeft, CaretRightIcon as ChevronRight, CaretUpIcon as ChevronUp, CaretUpDownIcon as ChevronUpDown, CopyIcon as Copy, TrayIcon as Inbox, CircleNotchIcon as Loader2, XIcon as X } from "@phosphor-icons/react";
 import { Children, Fragment, isValidElement, type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import { useNavigate } from "react-router-dom";
 import { ApiError } from "../lib/api";
 
 export const cx = clsx;
@@ -739,8 +740,20 @@ export function FilterChips<T extends string>({ options, value, onChange, label,
 /** Optional per-column settings: `width` (any CSS length) pins the column width. */
 export type ColMeta = { width?: string };
 
-export function DataTable<T>({ data, columns, onRowClick, selected, empty = "No rows", dense, pageSize = 25 }: { data: T[]; columns: ColumnDef<T, any>[]; onRowClick?: (row: T) => void; selected?: (row: T) => boolean; empty?: string; dense?: boolean; pageSize?: number | false }) {
+export function DataTable<T>({ data, columns, onRowClick, rowHref, selected, empty = "No rows", dense, pageSize = 25 }: { data: T[]; columns: ColumnDef<T, any>[]; onRowClick?: (row: T) => void; rowHref?: (row: T) => string; selected?: (row: T) => boolean; empty?: string; dense?: boolean; pageSize?: number | false }) {
   const [sorting, setSorting] = useState<SortingState>([]);
+  const navigate = useNavigate();
+  const clickable = !!(onRowClick || rowHref);
+  // Rows that link somewhere behave like links: Cmd/Ctrl/Shift-click or middle-click opens a new tab.
+  // Clicks on controls inside a row (links, buttons, inputs) are left to those controls.
+  const activate = (row: T, e: React.MouseEvent | React.KeyboardEvent, newTab = false) => {
+    if (e.target !== e.currentTarget && (e.target as HTMLElement).closest("a,button,input,select,textarea,label")) return;
+    if (rowHref) {
+      const href = rowHref(row);
+      if (newTab || e.metaKey || e.ctrlKey || e.shiftKey) window.open(href, "_blank", "noopener");
+      else navigate(href);
+    } else onRowClick?.(row);
+  };
   const paged = pageSize !== false && data.length > pageSize;
   const table = useReactTable({
     data,
@@ -799,10 +812,12 @@ export function DataTable<T>({ data, columns, onRowClick, selected, empty = "No 
           {table.getRowModel().rows.map((r) => (
             <tr
               key={r.id}
-              onClick={onRowClick ? () => onRowClick(r.original) : undefined}
-              onKeyDown={onRowClick ? (e) => { if (e.key === "Enter" && e.target === e.currentTarget) onRowClick(r.original); } : undefined}
-              tabIndex={onRowClick ? 0 : undefined}
-              className={cx("border-b border-line transition-colors last:border-0", onRowClick && "cursor-pointer hover:bg-subtle/60 focus-visible:bg-subtle/60 focus-visible:outline-offset-[-2px]", selected?.(r.original) && "bg-info/5 shadow-[inset_2px_0_0_var(--info)]")}
+              onClick={clickable ? (e) => activate(r.original, e) : undefined}
+              onAuxClick={rowHref ? (e) => { if (e.button === 1) activate(r.original, e, true); } : undefined}
+              onKeyDown={clickable ? (e) => { if (e.key === "Enter" && e.target === e.currentTarget) activate(r.original, e); } : undefined}
+              tabIndex={clickable ? 0 : undefined}
+              role={rowHref ? "link" : undefined}
+              className={cx("border-b border-line transition-colors last:border-0", clickable && "cursor-pointer hover:bg-subtle/60 focus-visible:bg-subtle/60 focus-visible:outline-offset-[-2px]", selected?.(r.original) && "bg-info/5 shadow-[inset_2px_0_0_var(--info)]")}
             >
               {r.getVisibleCells().map((c) => (
                 <td key={c.id} className={cx("px-4 align-middle", dense ? "py-1.5" : "py-2.5", fixedLayout && "overflow-hidden")}>

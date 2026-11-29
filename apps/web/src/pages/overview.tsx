@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { WarningOctagonIcon as AlertOctagon, RobotIcon as Bot, FlaskIcon as FlaskConical, ShieldSlashIcon as ShieldX, WarningIcon as TriangleAlert } from "@phosphor-icons/react";
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { Badge, DataTable, Empty, KV, Mono, PageHeader, Panel, Progress, Query, Sheet, Stat, Status } from "../components/ui";
 import { controlLabel, evaluatorLabel } from "../lib/evaluators";
 import { ReasonText } from "../components/ReasonText";
@@ -10,7 +10,6 @@ import { ago, pct } from "../lib/format";
 
 export function OverviewPage() {
   const q = useQuery({ queryKey: ["overview"], queryFn: () => api("/overview"), refetchInterval: 10_000 });
-  const nav = useNavigate();
   const [finding, setFinding] = useState<any>(null);
   return (
     <>
@@ -34,7 +33,7 @@ export function OverviewPage() {
                 ) : (
                   <DataTable
                     data={d.fleet}
-                    onRowClick={(a: any) => nav(`/agents/${a.id}`)}
+                    rowHref={(a: any) => `/agents/${a.id}`}
                     columns={[
                       { header: "Agent", accessorKey: "name", cell: ({ row }) => <div><div className="font-medium">{row.original.name}</div><div className="mono text-faint">{row.original.slug}</div></div> },
                       { header: "Version", accessorKey: "latest_version", cell: (c) => <span className="mono">{c.getValue() ?? "—"}</span> },
@@ -55,7 +54,7 @@ export function OverviewPage() {
                     data={d.recent_runs}
                     empty="No runs yet"
                     dense
-                    onRowClick={(r: any) => nav(`/runs/${r.id}`)}
+                    rowHref={(r: any) => `/runs/${r.id}`}
                     columns={[
                       { header: "Run", id: "a", cell: ({ row }) => (
                         <div className="flex min-w-0 items-center gap-2">

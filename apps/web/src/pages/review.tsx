@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { EyeSlashIcon as EyeOff, GavelIcon as Gavel, GitMergeIcon as GitMerge } from "@phosphor-icons/react";
 import { useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import {
   Badge, Button, cx, DataTable, Empty, ErrorState, Input, KV, Label, Mono, PageHeader, Panel, Query, Select, Stat, Status,
   Tabs, Textarea,
@@ -20,7 +20,6 @@ export function ReviewQueuePage() {
     queryFn: () => api(`/annotation-tasks?limit=200${tab === "mine" ? "&mine=true" : tab === "all" ? "" : `&status=${tab}`}`),
   });
   const stats = useQuery({ queryKey: ["annotation-stats"], queryFn: () => api("/annotations/stats") });
-  const nav = useNavigate();
   const s = stats.data;
   return (
     <>
@@ -40,7 +39,7 @@ export function ReviewQueuePage() {
       <Panel pad={false}>
         <Query q={q}>
           {(d: any) => (
-            <DataTable<any> data={d.items} empty={tab === "mine" ? "Nothing waiting for you" : "No tasks"} onRowClick={(t: any) => nav(`/review/${t.id}`)} columns={[
+            <DataTable<any> data={d.items} empty={tab === "mine" ? "Nothing waiting for you" : "No tasks"} rowHref={(t: any) => `/review/${t.id}`} columns={[
               { header: "Scenario", accessorKey: "case_name", cell: ({ row }) => <div className="max-w-[360px]"><div className="truncate">{row.original.case_name}</div><div className="mono truncate text-faint">{row.original.case_key}</div></div> },
               { header: "Agent", accessorKey: "agent", cell: (c) => <span className="mono">{c.getValue()}</span> },
               { header: "Criterion", accessorKey: "criterion", cell: (c) => <span className="mono">{c.getValue()}</span> },

@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { PlayIcon as Play, PlusIcon as Plus, RobotIcon } from "@phosphor-icons/react";
 import { NewVersionDialog, RegisterAgentDialog } from "../components/AgentDialogs";
 import { useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { RunDialog } from "../components/RunDialog";
 import { Button, DataTable, Empty, Json, KV, Mono, PageHeader, Panel, Progress, Query, Select, Status, Tabs } from "../components/ui";
 import { api } from "../lib/api";
@@ -11,7 +11,6 @@ import { ago, dt, pct, short } from "../lib/format";
 export function AgentsPage() {
   const [risk, setRisk] = useState("");
   const q = useQuery({ queryKey: ["agents", risk], queryFn: () => api(`/agents${risk ? `?risk=${risk}` : ""}`) });
-  const nav = useNavigate();
   const [register, setRegister] = useState(false);
   return (
     <>
@@ -40,7 +39,7 @@ export function AgentsPage() {
             <DataTable
               data={rows}
               empty="No agents match this risk level."
-              onRowClick={(a: any) => nav(`/agents/${a.id}`)}
+              rowHref={(a: any) => `/agents/${a.id}`}
               columns={[
                 { header: "Agent", accessorKey: "name", cell: ({ row }) => <div><div className="font-medium">{row.original.name}</div><div className="mono text-faint">{row.original.slug}</div></div> },
                 { header: "Type", accessorKey: "agent_type" },
@@ -69,7 +68,6 @@ export function AgentDetail() {
   const q = useQuery({ queryKey: ["agent", id], queryFn: () => api(`/agents/${id}`) });
   const runs = useQuery({ queryKey: ["runs", "agent", id], queryFn: () => api(`/evaluation-runs?agent_id=${id}`), enabled: tab === "evaluations" || tab === "overview" });
   const releases = useQuery({ queryKey: ["releases", "agent", id], queryFn: () => api(`/releases?agent_id=${id}`), enabled: tab === "releases" });
-  const nav = useNavigate();
   return (
     <Query q={q} skeleton="page">
       {(a: any) => {
@@ -150,7 +148,7 @@ export function AgentDetail() {
               <Panel pad={false}>
                 <Query q={runs}>
                   {(d: any) => (
-                    <DataTable data={d.items} empty="No evaluation runs" onRowClick={(r: any) => nav(`/runs/${r.id}`)} columns={[
+                    <DataTable data={d.items} empty="No evaluation runs" rowHref={(r: any) => `/runs/${r.id}`} columns={[
                       { header: "Version", id: "v", cell: ({ row }) => <span className="mono">{row.original.agent_version?.version}</span> },
                       { header: "Suite / dataset", id: "s", cell: ({ row }) => row.original.suite?.slug ?? `${row.original.dataset_version?.dataset} v${row.original.dataset_version?.version}` },
                       { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} slot="lg" /> },
@@ -167,7 +165,7 @@ export function AgentDetail() {
               <Panel pad={false}>
                 <Query q={releases}>
                   {(rows: any[]) => (
-                    <DataTable data={rows} empty="No releases" onRowClick={(r: any) => nav(`/releases/${r.id}`)} columns={[
+                    <DataTable data={rows} empty="No releases" rowHref={(r: any) => `/releases/${r.id}`} columns={[
                       { header: "Release", accessorKey: "name" },
                       { header: "Version", id: "v", cell: ({ row }) => <span className="mono">{row.original.agent_version?.version}</span> },
                       { header: "Policy", id: "p", cell: ({ row }) => <span className="mono">{row.original.policy?.slug} v{row.original.policy?.version}</span> },
