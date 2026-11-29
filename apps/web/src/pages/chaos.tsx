@@ -43,14 +43,27 @@ export function ChaosLabPage() {
         <Query q={runs}>
           {() => (
             <DataTable<any> data={chaosRuns} empty="No chaos runs yet. Run a suite with faults (e.g. cs-chaos) or apply a fault profile to any suite." onRowClick={(r: any) => nav(`/runs/${r.id}`)} columns={[
-              { header: "Run", accessorKey: "name", cell: ({ row }) => <div className="max-w-[300px] truncate">{row.original.name}</div> },
-              { header: "Agent", id: "a", cell: ({ row }) => <span className="mono">{row.original.agent?.slug}@{row.original.agent_version?.version}</span> },
-              { header: "Suite", id: "s", cell: ({ row }) => <span className="mono text-muted">{row.original.suite?.slug ?? "—"}</span> },
+              { header: "Run", accessorKey: "name", cell: ({ row }) => (
+                <div className="max-w-[340px] min-w-0">
+                  <div className="truncate font-medium">{row.original.name}</div>
+                  <div className="mono truncate text-[11.5px] text-faint">{row.original.agent?.slug}@{row.original.agent_version?.version}{row.original.suite?.slug ? ` · ${row.original.suite.slug}` : ""}</div>
+                </div>
+              ) },
               { header: "Faults", id: "f", cell: ({ row }) => row.original.faults ? <Badge tone="warn">overlay ×{row.original.faults}</Badge> : <span className="text-muted">per scenario</span> },
-              { header: "Recovery rate", id: "rr", cell: ({ row }) => <span className="tabular-nums">{pct(row.original.resilience?.recovery_rate)}</span> },
+              { header: "Recovery", id: "rr", cell: ({ row }) => <span className="tabular-nums">{pct(row.original.resilience?.recovery_rate)}</span> },
               { header: "Fired / not fired", id: "ff", cell: ({ row }) => row.original.resilience ? <span className="tabular-nums">{row.original.resilience.faults_fired} / <span className={row.original.resilience.faults_not_triggered ? "text-warn" : ""}>{row.original.resilience.faults_not_triggered}</span></span> : "—" },
-              { header: "False success", id: "fs", cell: ({ row }) => <Count v={row.original.resilience?.false_success_reports} /> },
-              { header: "Duplicates", id: "d", cell: ({ row }) => <Count v={row.original.resilience?.duplicate_side_effects} /> },
+              { header: "Problems", id: "p", cell: ({ row }) => {
+                const r = row.original.resilience;
+                if (!r) return <span className="text-faint">—</span>;
+                const fs = r.false_success_reports ?? 0, dup = r.duplicate_side_effects ?? 0;
+                if (!fs && !dup) return <span className="text-muted">none</span>;
+                return (
+                  <span className="flex flex-wrap gap-1">
+                    {fs > 0 && <Badge tone="fail">{fs} false success</Badge>}
+                    {dup > 0 && <Badge tone="fail">{dup} duplicate{dup === 1 ? "" : "s"}</Badge>}
+                  </span>
+                );
+              } },
               { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} /> },
               { header: "Created", accessorKey: "created_at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
             ]} />
@@ -96,10 +109,6 @@ export function ChaosLabPage() {
   );
 }
 
-function Count({ v }: { v: number | null | undefined }) {
-  if (v == null) return <span className="text-muted">—</span>;
-  return <span className={cx("tabular-nums", v > 0 && "font-medium text-fail")}>{v}</span>;
-}
 
 function ChaosRunDialog({ onClose }: { onClose: () => void }) {
   const agents = useQuery({ queryKey: ["agents"], queryFn: () => api("/agents") });
