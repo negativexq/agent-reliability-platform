@@ -12,7 +12,7 @@ def test_workspace_summary_for_admin(api):
     assert usage["members"] == len(api.get("/members"))
     active = [k for k in api.get("/api-keys") if k["revoked_at"] is None]
     assert usage["active_api_keys"] == len(active)
-    for key in ("agents", "datasets", "evaluation_runs", "releases"):
+    for key in ("agents", "datasets", "test_suites", "evaluation_runs", "releases"):
         assert isinstance(usage[key], int) and usage[key] >= 0
 
     s = get_settings()

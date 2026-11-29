@@ -99,6 +99,7 @@ def workspace(p: Principal = Depends(reader), db: Session = Depends(get_db)) -> 
     from agentrel_api.modules.datasets.models import Dataset
     from agentrel_api.modules.evaluations.models import EvaluationRun
     from agentrel_api.modules.releases.models import Release
+    from agentrel_api.modules.scenarios.models import TestSuite
 
     ws = db.get(Workspace, p.workspace_id)
     if ws is None:
@@ -120,6 +121,7 @@ def workspace(p: Principal = Depends(reader), db: Session = Depends(get_db)) -> 
             "active_api_keys": count(ApiKey, ApiKey.revoked_at.is_(None)),
             "agents": count(Agent),
             "datasets": count(Dataset),
+            "test_suites": count(TestSuite),
             "evaluation_runs": count(EvaluationRun),
             "releases": count(Release),
         },
