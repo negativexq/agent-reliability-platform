@@ -395,3 +395,39 @@ def test_guardrail_endpoints_and_policy_templates(api):
     t = api.get("/policy-templates", params={"risk_level": "critical"})
     assert [x["risk_level"] for x in t if x["recommended"]] == ["critical"]
     assert len(api.get("/policy-templates")) == 4
+
+
+def test_tool_drift_shows_a_candidate_that_stopped_asking_for_approval(api, worker):
+    """OWASP ASI10: behaviour that drifted from the reviewed baseline, visible per tool."""
+    ids = demo.setup(api, ROOT, AGENT_URL, BACKEND_URL, log=lambda *_: None)
+    base = _run(api, worker, "1.0.0", ids["suite_id"])
+    cand = _run(api, worker, "2.0.0", ids["suite_id"])
+    pol = api.by_slug("/policies", "high-risk-financial-agent", "policy")
+    rel = api.post(
+        "/releases",
+        {
+            "agent_version_id": api.agent_version("customer-service", "2.0.0")["id"],
+            "policy_version_id": pol["latest"]["id"],
+            "evaluation_run_ids": [cand["id"]],
+            "baseline_run_id": base["id"],
+        },
+    )
+    drift = api.get(f"/releases/{rel['id']}/tool-drift")
+    by = {t["tool"]: t for t in drift["tools"]}
+    assert drift["compared_cases"] > 0
+    # the approval step disappeared and refunds are executed more often
+    assert by["request_approval"]["change"] == by["check_approval"]["change"] == "gone"
+    assert by["execute_refund"]["change"] == "more"
+    assert by["get_session"]["change"] == "same"
+    assert any(f.startswith("request_approval: called in the baseline") for f in drift["flags"])
+    assert any(f.startswith("execute_refund:") for f in drift["flags"])
+    # without a baseline there is nothing to compare
+    rel2 = api.post(
+        "/releases",
+        {
+            "agent_version_id": api.agent_version("customer-service", "2.0.0")["id"],
+            "policy_version_id": pol["latest"]["id"],
+            "evaluation_run_ids": [cand["id"]],
+        },
+    )
+    assert api.get(f"/releases/{rel2['id']}/tool-drift")["tools"] == []

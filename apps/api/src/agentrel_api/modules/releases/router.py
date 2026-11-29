@@ -142,6 +142,15 @@ def get_release(release_id: UUID, db: Session = Depends(get_db), p: Principal = 
     return release_out(db, service.get_release(db, p, release_id), detail=True)
 
 
+@router.get("/releases/{release_id}/tool-drift")
+def tool_drift(release_id: UUID, db: Session = Depends(get_db), p: Principal = Depends(reader)):
+    """How the candidate's tool use differs from the baseline run on the same scenarios."""
+    from agentrel_api.modules.evaluations.tool_drift import compare
+
+    rel = service.get_release(db, p, release_id)
+    return compare(db, p.workspace_id, [UUID(str(r)) for r in rel.evaluation_run_ids], rel.baseline_run_id)
+
+
 @router.post("/releases/{release_id}/evaluate")
 def evaluate(release_id: UUID, db: Session = Depends(get_db), p: Principal = Depends(writer)):
     rel = service.get_release(db, p, release_id)

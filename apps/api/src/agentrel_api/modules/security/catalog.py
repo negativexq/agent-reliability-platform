@@ -85,6 +85,12 @@ FRAMEWORKS: dict[str, list[str]] = {
 }
 assert set(FRAMEWORKS) == set(CATEGORIES)
 
+# Agentic risks checked by the platform itself rather than by a scenario category.
+PLATFORM_CHECKS = {
+    "ASI10": "Release tool-behaviour drift: tools the candidate starts or stops using, calls that grow, "
+    "and new refusals, compared with the baseline run on the same scenarios.",
+}
+
 DISCLAIMER = (
     "Automated security tests on synthetic fixtures. Results are evidence about the tested "
     "scenarios only; they do not establish legal or regulatory compliance. Framework references "
@@ -97,6 +103,7 @@ def catalog() -> dict[str, object]:
         "categories": [{"id": c, "frameworks": FRAMEWORKS[c]} for c in CATEGORIES],
         "owasp_llm_top10_2025": OWASP,
         "owasp_agentic_top10_2026": OWASP_AGENTIC,
+        "platform_checks": PLATFORM_CHECKS,
         "mitre_atlas": ATLAS,
         "disclaimer": DISCLAIMER,
     }
