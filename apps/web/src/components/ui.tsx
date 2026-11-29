@@ -489,20 +489,61 @@ export function Query<T>({ q, children, empty }: { q: { data?: T; isLoading: boo
   return <>{e ?? children(q.data)}</>;
 }
 
+// ------------------------------------------------------------------ sliding selection
+
+/**
+ * Measures the selected child of a container (by selector) so a single highlight can slide
+ * between options instead of jumping. Returns a ref for the container and the highlight element.
+ * The container must be `relative`; options should sit above the highlight (`relative z-[1]`).
+ */
+export function useSlidingHighlight<E extends HTMLElement = HTMLDivElement>(key: unknown, selector = '[data-active="true"]') {
+  const ref = useRef<E>(null);
+  const [box, setBox] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  const [animate, setAnimate] = useState(false);
+  useLayoutEffect(() => {
+    const root = ref.current;
+    if (!root) return;
+    const measure = () => {
+      const el = root.querySelector<HTMLElement>(selector);
+      setBox(el ? { x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight } : null);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(root);
+    // Turn transitions on after the first paint so the highlight does not fly in from the corner.
+    const t = requestAnimationFrame(() => setAnimate(true));
+    return () => { ro.disconnect(); cancelAnimationFrame(t); };
+  }, [key, selector]);
+  const highlight = box ? (
+    <span
+      aria-hidden
+      className={cx(
+        "pointer-events-none absolute top-0 left-0 rounded-[inherit] bg-brand shadow-[var(--shadow-card)]",
+        animate && "transition-[transform,width,height] duration-250 ease-[cubic-bezier(0.2,0.8,0.2,1)] motion-reduce:transition-none",
+      )}
+      style={{ transform: `translate(${box.x}px, ${box.y}px)`, width: box.w, height: box.h, borderRadius: "var(--slide-radius, 0.5rem)" }}
+    />
+  ) : null;
+  return [ref, highlight] as const;
+}
+
 // ------------------------------------------------------------------ tabs, dialog
 
 export function Tabs({ tabs, value, onChange }: { tabs: { id: string; label: ReactNode }[]; value: string; onChange: (id: string) => void }) {
+  const [ref, highlight] = useSlidingHighlight(value);
   return (
-    <div className="mb-4 inline-flex max-w-full gap-0.5 overflow-x-auto rounded-lg border border-line bg-subtle/70 p-0.5" role="tablist">
+    <div ref={ref} className="relative mb-4 inline-flex max-w-full gap-0.5 overflow-x-auto rounded-lg border border-line bg-subtle/70 p-0.5 [--slide-radius:0.375rem]" role="tablist">
+      {highlight}
       {tabs.map((t) => (
         <button
           key={t.id}
           role="tab"
           aria-selected={value === t.id}
+          data-active={value === t.id}
           onClick={() => onChange(t.id)}
           className={cx(
-            "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[13px] whitespace-nowrap transition-colors",
-            value === t.id ? "bg-panel font-medium text-brand shadow-[0_1px_2px_oklch(0.2_0.02_240/0.08)] ring-1 ring-line" : "text-muted hover:text-fg",
+            "relative z-[1] inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[13px] whitespace-nowrap transition-colors duration-200",
+            value === t.id ? "font-medium text-brand-fg" : "text-muted hover:text-fg",
           )}
         >
           {t.label}
@@ -598,17 +639,20 @@ export function Sheet({ open, onClose, title, subtitle, children, label }: { ope
 
 /** Small filter selector (e.g. issues / failed / passed). The active choice carries the brand colour. */
 export function FilterChips<T extends string>({ options, value, onChange, label, render }: { options: readonly T[]; value: T; onChange: (v: T) => void; label: string; render?: (v: T) => ReactNode }) {
+  const [ref, highlight] = useSlidingHighlight(value);
   return (
-    <div className="flex flex-wrap gap-1" role="radiogroup" aria-label={label}>
+    <div ref={ref} className="relative flex flex-wrap gap-1 [--slide-radius:0.375rem]" role="radiogroup" aria-label={label}>
+      {highlight}
       {options.map((o) => (
         <button
           key={o}
           role="radio"
           aria-checked={value === o}
+          data-active={value === o}
           onClick={() => onChange(o)}
           className={cx(
-            "inline-flex h-6 items-center gap-1 rounded-md px-2 text-[12px] font-normal whitespace-nowrap transition-colors",
-            value === o ? "bg-brand font-medium text-brand-fg" : "text-muted hover:bg-subtle hover:text-fg",
+            "relative z-[1] inline-flex h-6 items-center gap-1 rounded-md px-2 text-[12px] font-normal whitespace-nowrap transition-colors duration-200",
+            value === o ? "font-medium text-brand-fg" : "text-muted hover:bg-subtle hover:text-fg",
           )}
         >
           {render ? render(o) : o}
