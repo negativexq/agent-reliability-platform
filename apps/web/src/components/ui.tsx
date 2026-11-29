@@ -627,13 +627,23 @@ export function Tabs({ tabs, value, onChange }: { tabs: { id: string; label: Rea
 }
 
 /** Moves focus into `box` while `open`, keeps Tab inside it, and gives focus back on close. */
+// Open overlays (sheets, dialogs), innermost last: only the topmost one reacts to Escape and Tab,
+// so a dialog opened from a sheet closes on its own without taking the sheet with it.
+const layers: object[] = [];
+
 function useFocusTrap(box: RefObject<HTMLElement | null>, open: boolean, onClose: () => void) {
+  const [layer] = useState(() => ({}));
   useEffect(() => {
     if (!open) return;
-    const h = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    layers.push(layer);
+    return () => { layers.splice(layers.indexOf(layer), 1); };
+  }, [open, layer]);
+  useEffect(() => {
+    if (!open) return;
+    const h = (e: KeyboardEvent) => e.key === "Escape" && layers[layers.length - 1] === layer && onClose();
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
-  }, [open, onClose]);
+  }, [open, onClose, layer]);
   useEffect(() => {
     if (!open) return;
     const before = document.activeElement as HTMLElement | null;
@@ -642,7 +652,7 @@ function useFocusTrap(box: RefObject<HTMLElement | null>, open: boolean, onClose
     const first = items().find((el) => el.getAttribute("aria-label") !== "Close") ?? items()[0];
     first?.focus();
     const trap = (e: KeyboardEvent) => {
-      if (e.key !== "Tab") return;
+      if (e.key !== "Tab" || layers[layers.length - 1] !== layer) return;
       const list = items();
       if (!list.length) return;
       const [a, z] = [list[0]!, list[list.length - 1]!];
@@ -651,7 +661,7 @@ function useFocusTrap(box: RefObject<HTMLElement | null>, open: boolean, onClose
     };
     document.addEventListener("keydown", trap);
     return () => { document.removeEventListener("keydown", trap); before?.focus?.(); };
-  }, [open, box]);
+  }, [open, box, layer]);
 }
 
 function CloseButton({ onClose }: { onClose: () => void }) {
@@ -666,8 +676,10 @@ export function Dialog({ open, onClose, title, children, wide }: { open: boolean
   const box = useRef<HTMLDivElement>(null);
   useFocusTrap(box, open, onClose);
   if (!open) return null;
-  return (
-    <div className="animate-fade fixed inset-0 z-50 flex items-start justify-center bg-[oklch(0.15_0.01_240/0.45)] p-4 pt-[10vh] backdrop-blur-[2px]" onMouseDown={onClose}>
+  // Portal to <body>: a dialog opened inside a sheet would otherwise be positioned and clipped
+  // by the sheet's animated (transformed) panel.
+  return createPortal(
+    <div className="animate-fade fixed inset-0 z-[60] flex items-start justify-center bg-[oklch(0.15_0.01_240/0.45)] p-4 pt-[10vh] backdrop-blur-[2px]" onMouseDown={onClose}>
       <div ref={box} className={cx("animate-dialog max-h-[80vh] w-full overflow-y-auto rounded-xl border border-line bg-panel shadow-[0_24px_60px_-12px_oklch(0.15_0.02_240/0.35)]", wide ? "max-w-3xl" : "max-w-lg")} onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={title}>
         <header className="sticky top-0 z-10 flex h-12 items-center justify-between border-b border-line bg-panel px-4">
           <h2 className="text-[14px] font-semibold tracking-tight">{title}</h2>
@@ -675,7 +687,8 @@ export function Dialog({ open, onClose, title, children, wide }: { open: boolean
         </header>
         <div className="p-4">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
