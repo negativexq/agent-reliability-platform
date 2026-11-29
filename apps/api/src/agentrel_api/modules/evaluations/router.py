@@ -183,6 +183,15 @@ def get_run(run_id: UUID, db: Session = Depends(get_db), p: Principal = Depends(
     return run_out(db, service.get_run(db, p, run_id), detail=True)
 
 
+@router.get("/evaluation-runs/{run_id}/failure-groups")
+def failure_groups(run_id: UUID, db: Session = Depends(get_db), p: Principal = Depends(reader)):
+    """Failed checks of a run grouped by cause (evaluator, control and reason with values removed)."""
+    from agentrel_api.modules.evaluations.grouping import failure_groups as groups
+
+    run = service.get_run(db, p, run_id)
+    return groups(db, p.workspace_id, run.id)
+
+
 @router.post("/evaluation-runs/{run_id}/cancel")
 def cancel(run_id: UUID, db: Session = Depends(get_db), p: Principal = Depends(writer)):
     return run_out(db, service.cancel_run(db, p, run_id))

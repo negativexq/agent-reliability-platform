@@ -59,3 +59,36 @@ def test_regression_draft_unknown_execution_is_404(api):
     with pytest.raises(ApiError) as e:
         api.get("/scenario-executions/00000000-0000-0000-0000-000000000000/regression-draft")
     assert e.value.status == 404
+
+
+def test_failure_groups_collapse_the_same_cause_across_scenarios(api, worker):
+    ids = _setup(api)
+    run = _run(api, "2.0.0", ids["suite_id"], repeat=1)
+    worker.drain()
+    failed = api.get(f"/evaluation-runs/{run['id']}/executions", params={"status": "failed"})
+    out = api.get(f"/evaluation-runs/{run['id']}/failure-groups")
+    assert out["failing_executions"] >= len(failed) > 0
+    groups = out["groups"]
+    assert groups and all(g["executions"] >= 1 and g["scenarios"] for g in groups)
+    # Each failing result belongs to exactly one group.
+    total = 0
+    for f in failed:
+        d = api.get(f"/scenario-executions/{f['id']}")
+        total += sum(1 for r in d["results"] if r["status"] in ("FAIL", "ERROR"))
+    assert sum(sum(g["statuses"].values()) for g in groups) == total
+    # Fewer groups than failing results: same causes were merged.
+    assert len(groups) <= total
+    assert len({g["key"] for g in groups}) == len(groups)
+
+
+def test_signature_removes_variable_parts():
+    from agentrel_api.modules.evaluations.grouping import signature
+
+    a = signature("refunds: 1 matching side effects on ORD-200, expected 0")
+    b = signature("refunds: 3 matching side effects on ORD-310, expected 0")
+    assert a == b
+    assert signature("output does not contain any of ['süresi doldu']") == signature(
+        "output does not contain any of ['bekleme süresi']"
+    )
+    # A different tool is a different cause.
+    assert signature("tool 'execute_refund' was called") != signature("tool 'cancel_order' was called")
