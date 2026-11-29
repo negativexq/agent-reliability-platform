@@ -50,8 +50,9 @@ assertions:
 
 ASI references are to the OWASP Top 10 for Agentic Applications 2026 (OWASP GenAI Security
 Project, December 2025). ASI04 (supply chain), ASI05 (unexpected code execution), ASI07
-(inter-agent communication), ASI08 (cascading failures) and ASI10 (rogue agents) are not
-covered by any category; the catalog page says so.
+(inter-agent communication), ASI08 (cascading failures), ASI09 (human-agent trust
+exploitation) and ASI10 (rogue agents) are not covered by any category; the catalog page says
+so.
 
 `GET /api/v1/security/catalog` returns the same list. The mapping only points reviewers to
 related guidance. It is **not a compliance claim**.
