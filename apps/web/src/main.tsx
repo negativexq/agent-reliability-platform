@@ -12,6 +12,7 @@ import { DatasetDetail, DatasetsPage } from "./pages/datasets";
 import { DeploymentDetail, EnvironmentDetail, EnvironmentsPage } from "./pages/deployments";
 import { ExperimentDetail, ExperimentsPage } from "./pages/experiments";
 import { CalibrationPage, CalibrationRunDetail, CalibrationSetDetail, JudgeDetail, JudgesPage, ProvidersPage } from "./pages/judges";
+import { NotFoundPage, RouteError } from "./pages/notfound";
 import { OverviewPage } from "./pages/overview";
 import { PolicyDetail, PoliciesPage } from "./pages/policies";
 import { ReleaseDetail, ReleasesPage } from "./pages/releases";
@@ -46,7 +47,7 @@ const qc = new QueryClient({
 const router = createBrowserRouter([
   {
     element: <Layout />,
-    children: [
+    children: [{ errorElement: <RouteError />, children: [
       { path: "/", element: <OverviewPage /> },
       { path: "/agents", element: <AgentsPage /> },
       { path: "/agents/:id", element: <AgentDetail /> },
@@ -84,7 +85,8 @@ const router = createBrowserRouter([
       { path: "/deployments/:id", element: <DeploymentDetail /> },
       { path: "/audit", element: <AuditPage /> },
       { path: "/settings", element: <SettingsPage /> },
-    ],
+      { path: "*", element: <NotFoundPage /> },
+    ] }],
   },
 ]);
 
