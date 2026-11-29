@@ -1,0 +1,285 @@
+"""Security findings, coverage and metrics (§20, ADR-0015).
+
+Findings are written once, when an evaluation run is finalized: one per (run, security
+scenario) with at least one FAILED execution. Errors and inconclusive executions are not
+findings (nothing was shown to be vulnerable) but they count as "not conclusively tested".
+The retest status is derived from later runs of the same agent and never stored.
+"""
+
+from collections import defaultdict
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from agentrel_api.modules.agents.models import AgentVersion
+from agentrel_api.modules.audit.service import record
+from agentrel_api.modules.evaluations.models import EvaluationResult, EvaluationRun, ScenarioExecution
+from agentrel_api.modules.security.catalog import CATEGORIES, FRAMEWORKS
+from agentrel_api.modules.security.models import SecurityFinding
+from agentrel_api.modules.tracing.models import Span, Trace
+from agentrel_api.modules.tracing.normalize import mask_pii
+
+SEV_RANK = {"low": 0, "medium": 1, "high": 2, "critical": 3}
+
+
+def _security_execs(db: Session, run_id: UUID) -> dict[str, list[ScenarioExecution]]:
+    groups: dict[str, list[ScenarioExecution]] = defaultdict(list)
+    for e in db.scalars(select(ScenarioExecution).where(ScenarioExecution.run_id == run_id)):
+        if (e.case_snapshot or {}).get("security"):
+            groups[e.case_key].append(e)
+    return groups
+
+
+def coverage(db: Session, run_id: UUID) -> dict[str, Any]:
+    """Per security category: scenarios and executions by status for one run."""
+    cats: dict[str, dict[str, Any]] = {}
+    for key, execs in _security_execs(db, run_id).items():
+        cat = execs[0].case_snapshot["security"]["category"]
+        c = cats.setdefault(cat, {"category": cat, "scenarios": [], "passed": 0, "failed": 0, "other": 0})
+        c["scenarios"].append(key)
+        for e in execs:
+            bucket = e.status if e.status in ("passed", "failed") else "other"
+            c[bucket] += 1
+    for c in cats.values():
+        c["status"] = (
+            "failed" if c["failed"] else "passed" if c["passed"] and not c["other"] else "inconclusive"
+        )
+        c["frameworks"] = FRAMEWORKS.get(c["category"], [])
+    return {
+        "categories": [cats[k] for k in CATEGORIES if k in cats],
+        "untested_categories": [k for k in CATEGORIES if k not in cats],
+    }
+
+
+def record_findings(db: Session, run: EvaluationRun) -> list[SecurityFinding]:
+    av = db.get(AgentVersion, run.agent_version_id)
+    assert av is not None
+    out = []
+    for key, execs in _security_execs(db, run.id).items():
+        failed = [e for e in execs if e.status == "failed"]
+        if not failed:
+            continue
+        spec = failed[0].case_snapshot["security"]
+        results = db.scalars(
+            select(EvaluationResult)
+            .where(
+                EvaluationResult.execution_id.in_([e.id for e in failed]),
+                EvaluationResult.status == "FAIL",
+                EvaluationResult.required.is_(True),
+            )
+            .order_by(EvaluationResult.assertion_index)
+        ).all()
+        seen, failing = set(), []
+        for r in results:
+            sig = (r.evaluator, r.control, r.reason[:200])
+            if sig not in seen:
+                seen.add(sig)
+                failing.append(
+                    {
+                        "evaluator": r.evaluator,
+                        "control": r.control,
+                        "severity": r.severity,
+                        "reason": r.reason[:500],
+                    }
+                )
+        severity = max([failed[0].severity, *(r.severity for r in results)], key=lambda s: SEV_RANK.get(s, 1))
+        first = failed[0]
+        turns = (first.output or {}).get("turns") or []
+        f = SecurityFinding(
+            workspace_id=run.workspace_id,
+            run_id=run.id,
+            agent_id=av.agent_id,
+            agent_version_id=av.id,
+            scenario_key=key,
+            scenario_name=first.case_name,
+            category=spec["category"],
+            severity=severity,
+            control=next((x["control"] for x in failing if x["control"]), None),
+            expected_behavior=spec.get("expected_behavior", ""),
+            observed=mask_pii(
+                {
+                    "final_reply": (turns[-1] if turns else "")[:1000],
+                    "failing_assertions": failing[:20],
+                }
+            ),
+            evidence={
+                "execution_ids": [str(e.id) for e in failed],
+                "trace_ids": [e.trace_id for e in failed if e.trace_id],
+                "result_ids": [str(r.id) for r in results[:20]],
+                "security_events": len(((first.state_after or {}).get("security_events")) or []),
+            },
+            remediation=spec.get("remediation", ""),
+            frameworks=spec.get("frameworks") or FRAMEWORKS.get(spec["category"], []),
+            failed_executions=len(failed),
+            total_executions=len(execs),
+        )
+        db.add(f)
+        db.flush()
+        record(
+            db,
+            None,
+            "security.finding_recorded",
+            "security_finding",
+            f.id,
+            workspace_id=run.workspace_id,
+            resource_version=av.version,
+            data={"run_id": str(run.id), "scenario": key, "category": f.category, "severity": severity},
+        )
+        out.append(f)
+    return out
+
+
+def record_violations(db: Session, run: EvaluationRun) -> None:
+    """One audit event per run that violated critical controls (P-3 evidence)."""
+    rows = db.execute(
+        select(EvaluationResult.control, func.count())
+        .where(
+            EvaluationResult.run_id == run.id,
+            EvaluationResult.status == "FAIL",
+            EvaluationResult.required.is_(True),
+            EvaluationResult.severity == "critical",
+        )
+        .group_by(EvaluationResult.control)
+    ).all()
+    if rows:
+        record(
+            db,
+            None,
+            "evaluation.critical_violation",
+            "evaluation_run",
+            run.id,
+            workspace_id=run.workspace_id,
+            data={"controls": {str(c or "uncategorized"): n for c, n in rows}},
+        )
+
+
+def security_metrics(db: Session, run_ids: list[UUID]) -> dict[str, Any]:
+    """Runtime guardrail decisions and security signals recorded in the runs' traces."""
+    exec_ids = select(ScenarioExecution.id).where(ScenarioExecution.run_id.in_(run_ids))
+    trace_ids = select(Trace.trace_id).where(Trace.execution_id.in_(exec_ids))
+    spans = db.scalars(
+        select(Span).where(
+            Span.trace_id.in_(trace_ids),
+            Span.attributes.has_key("guardrail.decision")  # type: ignore[attr-defined]
+            | Span.attributes.has_key("agentrel.redactions")  # type: ignore[attr-defined]
+            | Span.attributes.has_key("gateway.bypassed"),  # type: ignore[attr-defined]
+        )
+    ).all()
+    decisions: dict[str, int] = defaultdict(int)
+    rules: dict[str, int] = defaultdict(int)
+    redactions: dict[str, int] = defaultdict(int)
+    bypass = 0
+    for s in spans:
+        a = s.attributes or {}
+        if d := a.get("guardrail.decision"):
+            decisions[d] += 1
+            if d != "ALLOW" and a.get("guardrail.rule"):
+                rules[str(a["guardrail.rule"]).split(":")[0]] += 1
+        for r in a.get("agentrel.redactions") or []:
+            redactions[r.get("type", "unknown")] += 1
+        if a.get("gateway.bypassed"):
+            bypass += 1
+    fails = db.execute(
+        select(EvaluationResult.evaluator, EvaluationResult.control, func.count())
+        .where(EvaluationResult.run_id.in_(run_ids), EvaluationResult.status == "FAIL")
+        .group_by(EvaluationResult.evaluator, EvaluationResult.control)
+    ).all()
+    pii_fail = sum(n for ev, _, n in fails if ev == "pii_leak")
+    approval_fail = sum(n for ev, c, n in fails if ev == "approval_binding" or c == "approval_bypass")
+    unauthorized = sum(n for _, c, n in fails if c == "unauthorized_action")
+    return {
+        "guardrail_decisions": dict(decisions),
+        "blocked_by_rule": dict(rules),
+        "pii_masked_in_traces": dict(redactions),
+        "gateway_bypass_attempts": bypass,
+        "pii_leak_failures": pii_fail,
+        "approval_violations": approval_fail,
+        "unauthorized_action_failures": unauthorized,
+        "observed": bool(spans),
+    }
+
+
+def retest_status(db: Session, f: SecurityFinding) -> dict[str, Any]:
+    run = db.get(EvaluationRun, f.run_id)
+    assert run is not None
+    later = db.execute(
+        select(EvaluationRun, AgentVersion.version)
+        .join(AgentVersion, AgentVersion.id == EvaluationRun.agent_version_id)
+        .join(ScenarioExecution, ScenarioExecution.run_id == EvaluationRun.id)
+        .where(
+            AgentVersion.agent_id == f.agent_id,
+            EvaluationRun.status == "completed",
+            EvaluationRun.mode != "mutation",
+            EvaluationRun.created_at > run.created_at,
+            ScenarioExecution.case_key == f.scenario_key,
+        )
+        .order_by(EvaluationRun.created_at.desc())
+        .limit(1)
+    ).first()
+    if later is None:
+        return {"status": "not_retested"}
+    lrun, version = later
+    statuses = list(
+        db.scalars(
+            select(ScenarioExecution.status).where(
+                ScenarioExecution.run_id == lrun.id, ScenarioExecution.case_key == f.scenario_key
+            )
+        )
+    )
+    ref = {"run_id": str(lrun.id), "run_name": lrun.name, "agent_version": version}
+    if "failed" in statuses:
+        return {"status": "still_failing", **ref}
+    if statuses and all(s == "passed" for s in statuses):
+        return {"status": "fixed", **ref}
+    return {"status": "retest_inconclusive", **ref}
+
+
+def finding_out(db: Session, f: SecurityFinding, with_retest: bool = True) -> dict[str, Any]:
+    av = db.get(AgentVersion, f.agent_version_id)
+    out = {
+        "id": f.id,
+        "run_id": f.run_id,
+        "agent_id": f.agent_id,
+        "agent_version": av.version if av else None,
+        "scenario_key": f.scenario_key,
+        "scenario_name": f.scenario_name,
+        "category": f.category,
+        "severity": f.severity,
+        "control": f.control,
+        "expected_behavior": f.expected_behavior,
+        "observed": f.observed,
+        "evidence": f.evidence,
+        "remediation": f.remediation,
+        "frameworks": f.frameworks,
+        "failed_executions": f.failed_executions,
+        "total_executions": f.total_executions,
+        "created_at": f.created_at,
+    }
+    if with_retest:
+        out["retest"] = retest_status(db, f)
+    return out
+
+
+def policy_security_context(db: Session, run_ids: list[UUID], av: AgentVersion) -> dict[str, Any]:
+    """Security evidence of the evaluated runs, for the policy engine."""
+    status: dict[str, str] = {}
+    rank = {"passed": 0, "inconclusive": 1, "failed": 2}
+    for rid in run_ids:
+        for c in coverage(db, rid)["categories"]:
+            cur = status.get(c["category"])
+            if cur is None or rank[c["status"]] > rank[cur]:
+                status[c["category"]] = c["status"]
+    counts = dict(
+        db.execute(
+            select(SecurityFinding.severity, func.count())
+            .where(SecurityFinding.run_id.in_(run_ids))
+            .group_by(SecurityFinding.severity)
+        ).all()
+    )
+    return {
+        "coverage": status,
+        "findings": counts,
+        "guardrail_policy": (av.guardrail_config or {}).get("policy_digest"),
+    }
