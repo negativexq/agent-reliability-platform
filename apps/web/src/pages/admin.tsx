@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type Icon, KeyIcon as Key, MonitorIcon as Monitor, MoonIcon as Moon, PaintBrushIcon as PaintBrush, SunIcon as Sun, PlugsConnectedIcon as PlugsConnected, UserCircleIcon as UserCircle, UsersThreeIcon as UsersThree } from "@phosphor-icons/react";
+import { type Icon, BuildingsIcon as Buildings, KeyIcon as Key, MonitorIcon as Monitor, MoonIcon as Moon, PaintBrushIcon as PaintBrush, SunIcon as Sun, PlugsConnectedIcon as PlugsConnected, UserCircleIcon as UserCircle, UsersThreeIcon as UsersThree } from "@phosphor-icons/react";
 import { type ReactNode, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Badge, Button, cx, DataTable, Dialog, ErrorState, Input, Json, Label, Mono, PageHeader, Panel, Query, Select, Sheet, confirmAction, Slot } from "../components/ui";
 import { type ThemeMode, useTheme } from "../lib/theme";
 import { api, config, post } from "../lib/api";
@@ -166,10 +166,11 @@ function AppearanceSettings() {
 const initials = (email?: string) => (email ?? "?").split("@")[0]!.split(/[._-]/).map((p) => p[0]).join("").slice(0, 2).toUpperCase();
 const ROLE_TONE: Record<string, "info" | "pass" | "warn" | "neutral"> = { admin: "info", reviewer: "pass", operator: "warn" };
 
-type SettingsTab = "account" | "appearance" | "connection" | "keys" | "members";
+type SettingsTab = "account" | "appearance" | "workspace" | "connection" | "keys" | "members";
 const SETTINGS_NAV: { id: SettingsTab; label: string; icon: Icon; title: string; description: string; adminOnly?: boolean }[] = [
   { id: "account", label: "Account", icon: UserCircle, title: "Account", description: "Who this browser is signed in as. Every action you take is recorded under this identity in the audit log." },
   { id: "appearance", label: "Appearance", icon: PaintBrush, title: "Appearance", description: "How the console looks in this browser. Other browsers and other members keep their own choice." },
+  { id: "workspace", label: "Workspace", icon: Buildings, title: "Workspace", description: "What this workspace holds and the limits the server enforces. Limits are set by the operator in the API's environment, not here." },
   { id: "connection", label: "API connection", icon: PlugsConnected, title: "API connection", description: "The server this console talks to and the key it uses. Stored in this browser only; other browsers keep their own." },
   { id: "keys", label: "API keys", icon: Key, title: "API keys", description: "Keys for CI pipelines, SDKs and agents. A key is shown once and never has more access than its member's role." },
   { id: "members", label: "Members", icon: UsersThree, title: "Members", description: "People with access to this workspace and their roles.", adminOnly: true },
@@ -232,6 +233,7 @@ export function SettingsPage() {
             </Query>
           )}
           {tab.id === "appearance" && <AppearanceSettings />}
+          {tab.id === "workspace" && <WorkspaceSettings />}
           {tab.id === "connection" && <ConnectionForm />}
           {tab.id === "keys" && <ApiKeysTable meKeyId={me.data?.api_key_id} />}
           {tab.id === "members" && <MembersList />}
@@ -353,6 +355,84 @@ function ApiKeysTable({ meKeyId }: { meKeyId?: string }) {
           </div>
         );
       }}
+    </Query>
+  );
+}
+
+const USAGE: [key: string, label: string, to?: string][] = [
+  ["members", "Members", "/settings?tab=members"],
+  ["active_api_keys", "Active API keys", "/settings?tab=keys"],
+  ["agents", "Agents", "/agents"],
+  ["datasets", "Datasets", "/datasets"],
+  ["evaluation_runs", "Evaluation runs", "/runs"],
+  ["releases", "Releases", "/releases"],
+];
+
+const fmtLimit = (v: number, unit: string) => {
+  if (unit !== "bytes") return v.toLocaleString("en-US");
+  const mb = v / (1024 * 1024);
+  return mb >= 1 ? `${Number.isInteger(mb) ? mb : mb.toFixed(1)} MB` : `${Math.round(v / 1024)} KB`;
+};
+
+function WorkspaceSettings() {
+  const ws = useQuery({ queryKey: ["workspace"], queryFn: () => api("/workspace") });
+  return (
+    <Query q={ws}>
+      {(w: any) => (
+        <div className="space-y-6">
+          <div className="overflow-hidden rounded-xl border border-line bg-panel">
+            <dl className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-3">
+              <Field label="Name">{w.name}</Field>
+              <Field label="Slug"><Mono>{w.slug}</Mono></Field>
+              <Field label="Created">{dt(w.created_at)}</Field>
+            </dl>
+            <div className="grid grid-cols-2 gap-px border-t border-line bg-line sm:grid-cols-3">
+              {USAGE.map(([k, label, to]) => (
+                <Link key={k} to={to!} className="group bg-panel px-4 py-3 transition-colors hover:bg-subtle">
+                  <div className="text-[12px] text-faint group-hover:text-muted">{label}</div>
+                  <div className="mt-0.5 text-[18px] font-semibold tabular-nums">{(w.usage?.[k] ?? 0).toLocaleString("en-US")}</div>
+                </Link>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <h3 className="mb-2 text-[13.5px] font-semibold">Limits</h3>
+            <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-panel">
+              {w.limits.map((l: any) => (
+                <li key={l.key} className="flex items-center justify-between gap-4 px-4 py-2.5">
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-medium">{l.label}</div>
+                    <div className="text-[12px] text-muted">{l.description}</div>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <div className="text-[14px] font-semibold tabular-nums" title={`Set by AGENTREL_${l.key.toUpperCase()}`}>{fmtLimit(l.value, l.unit)}</div>
+                    <div className="mono hidden text-[11px] text-faint sm:block" title="Environment variable that sets this limit">AGENTREL_{l.key.toUpperCase()}</div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          {w.allowed_agent_hosts && (
+            <div>
+              <h3 className="text-[13.5px] font-semibold">Allowed hosts</h3>
+              <p className="mt-0.5 mb-2 text-[12px] text-muted">The only hosts the server will call. Requests to anything else are blocked. Visible to admins only.</p>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {[["Agents and state endpoints", w.allowed_agent_hosts, "AGENTREL_ALLOWED_AGENT_HOSTS"], ["Model providers", w.allowed_model_hosts, "AGENTREL_ALLOWED_MODEL_HOSTS"]].map(([label, hosts, env]) => (
+                  <div key={label as string} className="rounded-xl border border-line bg-panel p-3">
+                    <div className="text-[12.5px] font-medium">{label as string}</div>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {(hosts as string[]).length ? (hosts as string[]).map((h) => <span key={h} className="mono rounded-md border border-line bg-subtle px-1.5 py-0.5 text-[11.5px]">{h}</span>) : <span className="text-[12px] text-faint">None: all outbound calls are blocked.</span>}
+                    </div>
+                    <div className="mono mt-2 text-[11px] text-faint">{env as string}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </Query>
   );
 }
