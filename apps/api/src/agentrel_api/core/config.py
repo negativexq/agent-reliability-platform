@@ -1,0 +1,59 @@
+"""Runtime configuration. All values come from environment variables (prefix AGENTREL_)."""
+
+from functools import lru_cache
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="AGENTREL_", env_file=".env", extra="ignore")
+
+    database_url: str = "postgresql+psycopg://agentrel:agentrel@localhost:5433/agentrel"
+    environment: str = "development"
+    log_level: str = "INFO"
+
+    # Comma separated host allowlist for agent / state endpoints (SSRF guard).
+    # Entries: exact host ("localhost"), or suffix wildcard ("*.internal.example").
+    allowed_agent_hosts: str = "localhost,127.0.0.1,demo-agent,demo-backend"
+    # Separate allowlist for model provider endpoints (LLM judges, simulated users).
+    allowed_model_hosts: str = "localhost,127.0.0.1,ollama,litellm,vllm"
+
+    # Dev bootstrap: keys created by `seed` when present. Never set in production.
+    bootstrap_admin_key: str | None = None
+    bootstrap_reviewer_key: str | None = None
+
+    cors_origins: str = "http://localhost:5173"
+    max_request_bytes: int = 5 * 1024 * 1024
+    max_import_items: int = 10_000
+    max_repeats: int = 50
+    max_executions_per_run: int = 5_000
+
+    worker_concurrency: int = Field(default=4, ge=1, le=64)
+    worker_poll_interval_s: float = 0.5
+    job_lease_seconds: int = 60
+    job_max_attempts: int = 3
+
+    # Hard ceilings for model usage (§17: no uncontrolled token usage).
+    max_judge_calls_per_execution: int = 40
+    max_simulation_turns: int = 30
+    max_calibration_items: int = 1_000
+
+    # Deployment targets (§28) are operator configuration, never API input. The worker is the
+    # only process that talks to a deployment adapter (Docker CLI, manifest directory).
+    deploy_targets_file: str = "infra/deploy-targets.yaml"
+    docker_binary: str = "docker"
+    deploy_manifest_dir: str = "artifacts/deployments"
+
+    @property
+    def model_hosts(self) -> list[str]:
+        return [h.strip().lower() for h in self.allowed_model_hosts.split(",") if h.strip()]
+
+    @property
+    def allowed_hosts(self) -> list[str]:
+        return [h.strip().lower() for h in self.allowed_agent_hosts.split(",") if h.strip()]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

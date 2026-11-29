@@ -1,0 +1,146 @@
+"""Worker process: `python -m agentrel_api.workers.runner`.
+
+N threads each claim and run one job at a time (bounded concurrency = backpressure). A
+heartbeat thread extends leases of in-flight jobs; if this process dies, leases expire and
+another worker reclaims the jobs (crash recovery).
+"""
+
+import logging
+import os
+import signal
+import socket
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from agentrel_api.core.config import get_settings
+from agentrel_api.core.db import session_scope
+from agentrel_api.core.logging import configure_logging
+from agentrel_api.modules.deployments import service as deployments
+from agentrel_api.modules.evaluations import service as evaluations
+from agentrel_api.modules.judges import service as judges
+from agentrel_api.modules.mutations import service as mutations
+from agentrel_api.workers import queue
+from agentrel_api.workers.queue import ClaimedJob
+
+log = logging.getLogger("agentrel.worker")
+
+
+@dataclass(frozen=True)
+class Handler:
+    run: Callable[[ClaimedJob], None]
+    on_exhausted: Callable[[ClaimedJob, str], None] | None = None
+
+
+HANDLERS: dict[str, Handler] = {
+    "evaluation_run.start": Handler(evaluations.handle_start, evaluations.on_start_exhausted),
+    "scenario_execution.run": Handler(evaluations.handle_execute, evaluations.on_execute_exhausted),
+    "evaluation_run.finalize": Handler(evaluations.handle_finalize),
+    "calibration_run.execute": Handler(judges.handle_calibration_run, judges.on_calibration_exhausted),
+    "mutation_run.trace": Handler(mutations.handle_trace, mutations.on_trace_exhausted),
+    "mutation_run.collect": Handler(mutations.handle_collect),
+    "deployment.execute": Handler(deployments.handle_execute, deployments.on_execute_exhausted),
+    "deployment.health": Handler(deployments.handle_health),
+}
+
+
+class Worker:
+    def __init__(self, concurrency: int | None = None, worker_id: str | None = None):
+        s = get_settings()
+        self.concurrency = concurrency or s.worker_concurrency
+        self.lease = s.job_lease_seconds
+        self.poll = s.worker_poll_interval_s
+        self.worker_id = worker_id or f"{socket.gethostname()}:{os.getpid()}"
+        self.stop_event = threading.Event()
+        self._active: dict[str, ClaimedJob] = {}
+        self._lock = threading.Lock()
+        self.processed = 0
+
+    def run_once(self, slot: str = "0") -> bool:
+        """Claims and processes a single job. Returns False when the queue is empty."""
+        with session_scope() as db:
+            job = queue.claim(db, f"{self.worker_id}/{slot}", self.lease)
+        if job is None:
+            return False
+        with self._lock:
+            self._active[str(job.id)] = job
+        extra = {"job_id": str(job.id), "worker": job.worker_id}
+        handler = HANDLERS.get(job.kind)
+        try:
+            if handler is None:
+                raise RuntimeError(f"no handler for job kind '{job.kind}'")
+            handler.run(job)
+            with session_scope() as db:
+                if not queue.complete(db, job):
+                    log.warning("job completion fenced out (lease lost)", extra=extra)
+        except Exception as exc:  # noqa: BLE001 - every failure is recorded on the job
+            log.exception("job failed: %s", job.kind, extra=extra)
+            with session_scope() as db:
+                status = queue.fail(db, job, f"{type(exc).__name__}: {exc}", retryable=handler is not None)
+            if status == "failed" and handler and handler.on_exhausted:
+                handler.on_exhausted(job, f"{type(exc).__name__}: {exc}")
+        finally:
+            with self._lock:
+                self._active.pop(str(job.id), None)
+            self.processed += 1
+        return True
+
+    def drain(self, timeout_s: float = 60) -> None:
+        """Processes jobs until the queue is idle (tests and `make demo`)."""
+        deadline = time.monotonic() + timeout_s
+        idle_rounds = 0
+        while time.monotonic() < deadline:
+            if self.run_once():
+                idle_rounds = 0
+            else:
+                idle_rounds += 1
+                if idle_rounds >= 3:
+                    return
+                time.sleep(0.05)
+        raise TimeoutError("queue did not drain in time")
+
+    def _loop(self, slot: str) -> None:
+        while not self.stop_event.is_set():
+            try:
+                if not self.run_once(slot):
+                    self.stop_event.wait(self.poll)
+            except Exception:  # noqa: BLE001 - e.g. database temporarily unavailable
+                log.exception("worker loop error; backing off")
+                self.stop_event.wait(min(10, self.poll * 10))
+
+    def _heartbeat(self) -> None:
+        while not self.stop_event.wait(self.lease / 3):
+            with self._lock:
+                jobs = list(self._active.values())
+            try:
+                with session_scope() as db:
+                    queue.heartbeat(db, jobs, self.lease)
+            except Exception:  # noqa: BLE001
+                log.exception("heartbeat failed")
+
+    def serve(self) -> None:
+        threads = [
+            threading.Thread(target=self._loop, args=(str(i),), daemon=True) for i in range(self.concurrency)
+        ]
+        threads.append(threading.Thread(target=self._heartbeat, daemon=True))
+        for t in threads:
+            t.start()
+        log.info("worker started", extra={"worker": self.worker_id})
+        while not self.stop_event.is_set():
+            self.stop_event.wait(1)
+        for t in threads:
+            t.join(timeout=30)
+        log.info("worker stopped", extra={"worker": self.worker_id})
+
+
+def main() -> None:
+    configure_logging(get_settings().log_level)
+    worker = Worker()
+    signal.signal(signal.SIGTERM, lambda *_: worker.stop_event.set())
+    signal.signal(signal.SIGINT, lambda *_: worker.stop_event.set())
+    worker.serve()
+
+
+if __name__ == "__main__":
+    main()

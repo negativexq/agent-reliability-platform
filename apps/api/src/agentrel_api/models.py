@@ -1,0 +1,83 @@
+"""Import every model so SQLAlchemy metadata (and Alembic) sees all tables."""
+
+from agentrel_api.core.db import Base
+from agentrel_api.modules.agents.models import Agent, AgentVersion
+from agentrel_api.modules.annotations.models import Annotation, AnnotationTask
+from agentrel_api.modules.approvals.models import ApprovalRequest
+from agentrel_api.modules.audit.models import AuditEvent
+from agentrel_api.modules.datasets.models import Dataset, DatasetItem, DatasetVersion
+from agentrel_api.modules.deployments.models import Deployment, DeploymentEvent, Environment
+from agentrel_api.modules.evaluations.models import (
+    EvaluationResult,
+    EvaluationRun,
+    ScenarioExecution,
+)
+from agentrel_api.modules.experiments.models import Experiment
+from agentrel_api.modules.identity.models import ApiKey, Membership, User, Workspace
+from agentrel_api.modules.judges.models import (
+    CalibrationItem,
+    CalibrationResult,
+    CalibrationRun,
+    CalibrationSet,
+    Judge,
+    JudgeVersion,
+)
+from agentrel_api.modules.llm.models import ModelProvider
+from agentrel_api.modules.mutations.models import MutationResult, MutationRun
+from agentrel_api.modules.policies.models import Policy, PolicyVersion
+from agentrel_api.modules.releases.models import Release, ReleaseDecision, ReleaseReview
+from agentrel_api.modules.scenarios.models import (
+    Scenario,
+    ScenarioVersion,
+    SuiteScenario,
+    TestSuite,
+)
+from agentrel_api.modules.security.models import SecurityFinding
+from agentrel_api.modules.tracing.models import Span, Trace
+from agentrel_api.workers.models import Job
+
+__all__ = [
+    "Base",
+    "Agent",
+    "AgentVersion",
+    "AuditEvent",
+    "Dataset",
+    "DatasetItem",
+    "DatasetVersion",
+    "EvaluationResult",
+    "EvaluationRun",
+    "ScenarioExecution",
+    "ApiKey",
+    "Membership",
+    "User",
+    "Workspace",
+    "Policy",
+    "PolicyVersion",
+    "Release",
+    "ReleaseDecision",
+    "ReleaseReview",
+    "Scenario",
+    "ScenarioVersion",
+    "SuiteScenario",
+    "TestSuite",
+    "Span",
+    "Trace",
+    "Job",
+    "Annotation",
+    "AnnotationTask",
+    "Experiment",
+    "CalibrationItem",
+    "CalibrationResult",
+    "CalibrationRun",
+    "CalibrationSet",
+    "Judge",
+    "JudgeVersion",
+    "ModelProvider",
+    "MutationResult",
+    "MutationRun",
+    "ApprovalRequest",
+    "SecurityFinding",
+    "Environment",
+    "Deployment",
+    "DeploymentEvent",
+]

@@ -1,0 +1,131 @@
+import logging
+import uuid
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
+
+from agentrel_api.core.config import get_settings
+from agentrel_api.core.db import get_engine
+from agentrel_api.core.errors import AppError
+from agentrel_api.core.logging import configure_logging, correlation_id
+from agentrel_api.modules import overview
+from agentrel_api.modules.agents.router import router as agents_router
+from agentrel_api.modules.annotations.router import router as annotations_router
+from agentrel_api.modules.approvals.router import router as approvals_router
+from agentrel_api.modules.audit.router import router as audit_router
+from agentrel_api.modules.datasets.router import router as datasets_router
+from agentrel_api.modules.deployments.router import router as deployments_router
+from agentrel_api.modules.evaluations.router import router as evaluations_router
+from agentrel_api.modules.experiments.router import router as experiments_router
+from agentrel_api.modules.identity.router import router as identity_router
+from agentrel_api.modules.judges.router import router as judges_router
+from agentrel_api.modules.llm.router import router as llm_router
+from agentrel_api.modules.mutations.router import router as mutations_router
+from agentrel_api.modules.policies.router import router as policies_router
+from agentrel_api.modules.releases.router import router as releases_router
+from agentrel_api.modules.scenarios.router import router as scenarios_router
+from agentrel_api.modules.security.router import router as security_router
+from agentrel_api.modules.tracing.router import router as tracing_router
+
+log = logging.getLogger("agentrel.api")
+
+
+def _error(status: int, code: str, message: str, details: object = None) -> JSONResponse:
+    return JSONResponse(
+        status_code=status,
+        content={
+            "error": {
+                "code": code,
+                "message": message,
+                "details": details,
+                "correlation_id": correlation_id.get(),
+            }
+        },
+    )
+
+
+def create_app() -> FastAPI:
+    settings = get_settings()
+    configure_logging(settings.log_level)
+    app = FastAPI(
+        title="AgentReliability API",
+        version="0.1.0",
+        description="Agent Reliability Engineering Platform — Phase 1",
+        openapi_url="/api/v1/openapi.json",
+        docs_url="/api/docs",
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[o.strip() for o in settings.cors_origins.split(",")],
+        allow_methods=["*"],
+        allow_headers=["*"],
+        expose_headers=["X-Correlation-Id"],
+    )
+
+    @app.middleware("http")
+    async def correlation(request: Request, call_next):  # type: ignore[no-untyped-def]
+        cid = request.headers.get("X-Correlation-Id") or uuid.uuid4().hex
+        token = correlation_id.set(cid[:64])
+        try:
+            length = int(request.headers.get("content-length") or 0)
+            if length > settings.max_request_bytes:
+                return _error(413, "payload_too_large", "request body too large")
+            response = await call_next(request)
+        finally:
+            correlation_id.reset(token)
+        response.headers["X-Correlation-Id"] = cid[:64]
+        return response
+
+    @app.exception_handler(AppError)
+    async def app_error(_: Request, exc: AppError) -> JSONResponse:
+        return _error(exc.status_code, exc.code, exc.message, exc.details)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
+        return _error(422, "validation_failed", "request validation failed", jsonable(exc.errors()))
+
+    @app.exception_handler(Exception)
+    async def unhandled(_: Request, exc: Exception) -> JSONResponse:
+        log.exception("unhandled error")
+        return _error(500, "internal_error", "internal server error")  # no internals leaked
+
+    @app.get("/health", tags=["health"])
+    def health() -> dict[str, str]:
+        with get_engine().connect() as c:
+            c.execute(text("SELECT 1"))
+        return {"status": "ok"}
+
+    for r in (
+        agents_router,
+        datasets_router,
+        scenarios_router,
+        evaluations_router,
+        tracing_router,
+        policies_router,
+        releases_router,
+        audit_router,
+        overview.router,
+        llm_router,
+        judges_router,
+        annotations_router,
+        experiments_router,
+        identity_router,
+        mutations_router,
+        security_router,
+        approvals_router,
+        deployments_router,
+    ):
+        app.include_router(r, prefix="/api/v1")
+    return app
+
+
+def jsonable(errors: object) -> object:
+    from fastapi.encoders import jsonable_encoder
+
+    return jsonable_encoder(errors, custom_encoder={Exception: str})
+
+
+app = create_app()
