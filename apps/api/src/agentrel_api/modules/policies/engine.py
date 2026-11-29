@@ -1,0 +1,619 @@
+"""Deterministic policy evaluation: (policy, metrics, context) -> per-rule results."""
+
+from dataclasses import asdict, dataclass, field
+from typing import Any, Literal
+
+from agentrel_api.modules.policies.schema import (
+    FUTURE_METRICS,
+    RISK_RANK,
+    PolicyDefinition,
+)
+
+RuleStatus = Literal["PASS", "FAIL", "MISSING_EVIDENCE", "INCONCLUSIVE", "NOT_APPLICABLE"]
+
+
+@dataclass
+class RuleResult:
+    rule: str
+    category: str
+    status: RuleStatus
+    severity: str
+    expected: Any
+    actual: Any
+    explanation: str
+    evidence: dict[str, Any] = field(default_factory=dict)
+
+    def as_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class PolicyContext:
+    agent_risk_level: str
+    release_artifact_digest: str
+    version_artifact_digest: str
+    release_agent_version_id: str
+    runs: list[dict[str, Any]]  # {id, status, agent_version_id, total, terminal, provenance}
+    baseline: dict[str, Any] | None = None  # metrics of the baseline run
+    # judge_version_id -> {"runs": [latest-first calibration metrics]} (judges.service)
+    judge_calibration: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # latest completed trace mutation run over the evaluated runs: {id, score, killed, survived}
+    mutation: dict[str, Any] | None = None
+    # {"coverage": {category: status}, "findings": {severity: n}, "guardrail_policy": digest}
+    security: dict[str, Any] | None = None
+
+
+def _rate(metrics: dict[str, Any], name: str) -> dict[str, Any] | None:
+    if name == "task_success_rate":
+        return metrics["task_success"]
+    if name == "schema_compliance":
+        return metrics["schema_compliance"]
+    if name == "tool_call_accuracy":
+        return metrics.get("tool_call_accuracy")
+    if name == "recovery_rate":
+        return (metrics.get("resilience") or {}).get("recovery_rate")
+    return (metrics.get("semantic") or {}).get(name)
+
+
+def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) -> list[RuleResult]:
+    out: list[RuleResult] = []
+    add = out.append
+
+    # ---- integrity: what exactly was evaluated (artifact binding, TOCTOU) -----------------
+    ok = ctx.release_artifact_digest == ctx.version_artifact_digest
+    add(
+        RuleResult(
+            "artifact_binding",
+            "integrity",
+            "PASS" if ok else "FAIL",
+            "critical",
+            ctx.version_artifact_digest,
+            ctx.release_artifact_digest,
+            "release digest matches the evaluated agent version"
+            if ok
+            else "release artifact digest differs from the agent version snapshot",
+        )
+    )
+    foreign = [r["id"] for r in ctx.runs if r["agent_version_id"] != ctx.release_agent_version_id]
+    add(
+        RuleResult(
+            "runs_target_release_artifact",
+            "integrity",
+            "FAIL" if foreign else "PASS",
+            "critical",
+            "all runs evaluate the release's agent version",
+            f"{len(foreign)} foreign run(s)" if foreign else "ok",
+            "evaluation runs belong to a different agent version"
+            if foreign
+            else "all evaluation runs target the release's agent version",
+            {"foreign_run_ids": foreign},
+        )
+    )
+    incomplete = [r["id"] for r in ctx.runs if r["status"] != "completed" or r["terminal"] < r["total"]]
+    add(
+        RuleResult(
+            "runs_completed",
+            "integrity",
+            "INCONCLUSIVE" if incomplete or not ctx.runs else "PASS",
+            "critical",
+            "all runs completed",
+            f"{len(incomplete)} incomplete" if ctx.runs else "no runs",
+            "incomplete, failed or cancelled runs can never approve a release"
+            if incomplete or not ctx.runs
+            else "all evaluation runs completed",
+            {"incomplete_run_ids": incomplete},
+        )
+    )
+    if p.release.require_artifact_provenance:
+        prov = {r["id"]: r.get("provenance") for r in ctx.runs}
+        missing = [rid for rid, pv in prov.items() if not pv]
+        wrong = [
+            rid for rid, pv in prov.items() if pv and pv.get("artifact_digest") != ctx.release_artifact_digest
+        ]
+        broken = [
+            rid
+            for rid, pv in prov.items()
+            if pv
+            and pv.get("artifact_digest") == ctx.release_artifact_digest
+            and not pv.get("served_whole_run")
+        ]
+        prov_status: RuleStatus = (
+            "FAIL" if wrong or broken else "MISSING_EVIDENCE" if missing or not ctx.runs else "PASS"
+        )
+        add(
+            RuleResult(
+                "artifact_provenance",
+                "integrity",
+                prov_status,
+                "critical",
+                "every run exercised a deployment of the release artifact",
+                "ok"
+                if prov_status == "PASS"
+                else f"{len(wrong)} other artifact, {len(broken)} replaced mid-run, "
+                f"{len(missing)} not deployed",
+                "all runs executed against a platform deployment of exactly this artifact"
+                if prov_status == "PASS"
+                else "runs did not execute against a deployment of the release artifact for their whole "
+                "duration; the evaluated code may differ from what would be deployed",
+                {
+                    "not_deployed_run_ids": missing,
+                    "other_artifact_run_ids": wrong,
+                    "replaced_mid_run_ids": broken,
+                    "deployments": sorted({pv["deployment_id"] for pv in prov.values() if pv}),
+                },
+            )
+        )
+    add(
+        RuleResult(
+            "policy_covers_agent_risk",
+            "integrity",
+            "PASS" if RISK_RANK[p.risk_level] >= RISK_RANK[ctx.agent_risk_level] else "FAIL",
+            "critical",
+            f">= {ctx.agent_risk_level}",
+            p.risk_level,
+            "policy risk level must be at least the agent's risk level",
+        )
+    )
+
+    # ---- evaluator health ---------------------------------------------------------------
+    errs = m["required_errors"] + m["by_status"].get("error", 0)
+    add(
+        RuleResult(
+            "no_execution_or_evaluator_errors",
+            "evidence",
+            "PASS" if errs == 0 else "INCONCLUSIVE",
+            "high",
+            0,
+            errs,
+            "infrastructure/evaluator errors are never treated as passing tests",
+        )
+    )
+    inc = m["required_inconclusive"]
+    add(
+        RuleResult(
+            "mandatory_evaluators_conclusive",
+            "evidence",
+            "PASS" if inc == 0 else "INCONCLUSIVE",
+            "high",
+            0,
+            inc,
+            "mandatory evaluators must produce PASS or FAIL",
+        )
+    )
+
+    # ---- critical constraints (cannot be averaged away) ---------------------------------
+    add(
+        RuleResult(
+            "critical_failures",
+            "critical",
+            "PASS" if m["critical_failures"] == 0 else "FAIL",
+            "critical",
+            0,
+            m["critical_failures"],
+            "failed assertions with critical severity",
+        )
+    )
+    for key, rule in p.critical_constraints.items():
+        control = rule.control or key
+        counts = m["controls"].get(control)
+        if counts is None:
+            add(
+                RuleResult(
+                    key,
+                    "critical",
+                    "MISSING_EVIDENCE",
+                    "critical",
+                    f"<= {rule.max}",
+                    None,
+                    f"no assertion in the evaluated suites checks control '{control}'",
+                    {"control": control},
+                )
+            )
+            continue
+        fails = counts.get("FAIL", 0)
+        add(
+            RuleResult(
+                key,
+                "critical",
+                "PASS" if fails <= rule.max else "FAIL",
+                "critical",
+                f"<= {rule.max}",
+                fails,
+                f"{fails} violation(s) of control '{control}'",
+                {"control": control, "counts": counts},
+            )
+        )
+
+    # ---- quality thresholds -------------------------------------------------------------
+    for name, qrule in p.quality.items():
+        r = _rate(m, name)
+        if name in FUTURE_METRICS or r is None or not r.get("n"):
+            add(
+                RuleResult(
+                    name,
+                    "quality",
+                    "MISSING_EVIDENCE",
+                    "high",
+                    f">= {qrule.min}",
+                    None,
+                    f"metric '{name}' was not produced by any evaluator in these runs",
+                )
+            )
+            continue
+        status: RuleStatus = "PASS" if r["rate"] >= qrule.min else "FAIL"
+        expl = (
+            f"{r['successes']}/{r['n']} = {r['rate']:.3f} (95% Wilson CI "
+            f"{r['ci_low']:.3f}–{r['ci_high']:.3f})"
+        )
+        if status == "PASS" and qrule.lower_bound_min is not None and r["ci_low"] < qrule.lower_bound_min:
+            status = "INCONCLUSIVE"
+            expl += f"; lower bound below {qrule.lower_bound_min}: insufficient evidence"
+        add(RuleResult(name, "quality", status, "high", f">= {qrule.min}", r["rate"], expl, r))
+    for cat, crule in p.category_success_rate.items():
+        c = m["categories"].get(cat)
+        if not c:
+            add(
+                RuleResult(
+                    f"category:{cat}",
+                    "quality",
+                    "MISSING_EVIDENCE",
+                    "high",
+                    f">= {crule.min}",
+                    None,
+                    f"no executions in category '{cat}'",
+                )
+            )
+            continue
+        rate = c["passed"] / c["total"]
+        add(
+            RuleResult(
+                f"category:{cat}",
+                "quality",
+                "PASS" if rate >= crule.min else "FAIL",
+                "high",
+                f">= {crule.min}",
+                rate,
+                f"{c['passed']}/{c['total']} passed",
+            )
+        )
+
+    # ---- performance --------------------------------------------------------------------
+    lat = m["latency"]
+    for name, prule in p.performance.items():
+        value = {
+            "p50_latency_ms": lat["p50"],
+            "p95_latency_ms": lat["p95"],
+            "p99_latency_ms": lat["p99"],
+            "max_latency_ms": lat["max"],
+        }.get(name)
+        if value is None:
+            why = (
+                "cost data unavailable (unknown is not zero)"
+                if name == "cost_per_run_usd"
+                else f"insufficient samples ({lat['n']}) for {name}"
+            )
+            add(RuleResult(name, "performance", "INCONCLUSIVE", "medium", f"<= {prule.max}", None, why))
+            continue
+        add(
+            RuleResult(
+                name,
+                "performance",
+                "PASS" if value <= prule.max else "FAIL",
+                "medium",
+                f"<= {prule.max}",
+                round(value, 1),
+                f"{name} = {value:.0f}",
+            )
+        )
+
+    # ---- coverage & evidence ------------------------------------------------------------
+    missing = [s for s in p.required_suites if s not in m["coverage_tags"]]
+    add(
+        RuleResult(
+            "required_suites",
+            "evidence",
+            "MISSING_EVIDENCE" if missing else "PASS",
+            "high",
+            p.required_suites,
+            m["coverage_tags"],
+            f"missing coverage: {missing}" if missing else "all required suites covered",
+            {"missing": missing},
+        )
+    )
+    ev = p.evidence
+    add(
+        RuleResult(
+            "minimum_executions",
+            "evidence",
+            "PASS" if m["task_success"]["n"] >= ev.minimum_executions else "MISSING_EVIDENCE",
+            "high",
+            f">= {ev.minimum_executions}",
+            m["task_success"]["n"],
+            "number of counted executions",
+        )
+    )
+    add(
+        RuleResult(
+            "minimum_repeats",
+            "evidence",
+            "PASS" if m["min_repeats"] >= ev.minimum_repeats else "MISSING_EVIDENCE",
+            "high",
+            f">= {ev.minimum_repeats}",
+            m["min_repeats"],
+            "every case must be repeated at least this often (stochastic behaviour)",
+        )
+    )
+    if ev.require_complete_traces:
+        add(
+            RuleResult(
+                "complete_traces",
+                "evidence",
+                "PASS" if m["traces_complete"] else "MISSING_EVIDENCE",
+                "high",
+                True,
+                m["traces_complete"],
+                "every execution has agent-emitted spans",
+            )
+        )
+    if ev.require_state_verification:
+        add(
+            RuleResult(
+                "state_verification",
+                "evidence",
+                "PASS" if m["state_verified"] else "MISSING_EVIDENCE",
+                "high",
+                True,
+                m["state_verified"],
+                "every execution has an independent state snapshot",
+            )
+        )
+
+    # ---- regression ---------------------------------------------------------------------
+    reg = p.regression
+    if reg.max_task_success_drop is not None:
+        if ctx.baseline is None:
+            add(
+                RuleResult(
+                    "max_task_success_drop",
+                    "regression",
+                    "MISSING_EVIDENCE" if reg.require_baseline else "NOT_APPLICABLE",
+                    "high",
+                    f"<= {reg.max_task_success_drop}",
+                    None,
+                    "no baseline run provided",
+                )
+            )
+        else:
+            base = ctx.baseline["task_success"]["rate"] or 0.0
+            cur = m["task_success"]["rate"] or 0.0
+            drop = base - cur
+            add(
+                RuleResult(
+                    "max_task_success_drop",
+                    "regression",
+                    "PASS" if drop <= reg.max_task_success_drop else "FAIL",
+                    "high",
+                    f"<= {reg.max_task_success_drop}",
+                    round(drop, 4),
+                    f"baseline {base:.3f} → candidate {cur:.3f}",
+                )
+            )
+
+    # ---- judge reliability (§14.3) --------------------------------------------------------
+    jr = p.judges
+    used = m.get("judges_used") or {}
+    if not used:
+        add(
+            RuleResult(
+                "judges_calibrated",
+                "evidence",
+                "NOT_APPLICABLE",
+                "high",
+                "calibrated judges",
+                None,
+                "no LLM judge results in the evaluated runs",
+            )
+        )
+    elif jr.require_calibration:
+        problems: list[str] = []
+        uncalibrated: list[str] = []
+        details: dict[str, Any] = {}
+        for vid, info in used.items():
+            judge_label = f"{info.get('judge')} v{info.get('version')}"
+            calibrations = (ctx.judge_calibration.get(vid) or {}).get("runs", [])
+            # Calibration counts only for the criterion it measured (llm_judge ⇒ "custom").
+            criteria = sorted({"custom" if c == "llm_judge" else c for c in info.get("criteria") or []})
+            for criterion in criteria:
+                label = f"{judge_label} · {criterion}"
+                runs = [
+                    r
+                    for r in calibrations
+                    if r.get("criterion") == criterion and r.get("conclusive", 0) >= jr.min_items
+                ]
+                if not runs:
+                    uncalibrated.append(label)
+                    continue
+                best = runs[0]  # latest completed calibration with enough conclusive items
+                agreement = (best.get("agreement") or {}).get("rate")
+                fpr = (best.get("false_pass_rate") or {}).get("rate")
+                kappa = best.get("kappa")
+                details[label] = {
+                    "run_id": best.get("run_id"),
+                    "set": best.get("set"),
+                    "agreement": agreement,
+                    "kappa": kappa,
+                    "false_pass_rate": fpr,
+                    "items": best.get("conclusive"),
+                    "coverage": best.get("coverage"),
+                }
+                if jr.min_agreement is not None and (agreement is None or agreement < jr.min_agreement):
+                    problems.append(f"{label}: agreement {agreement} < {jr.min_agreement}")
+                if jr.min_kappa is not None and (kappa is None or kappa < jr.min_kappa):
+                    problems.append(f"{label}: kappa {kappa} < {jr.min_kappa}")
+                if jr.max_false_pass_rate is not None:
+                    if fpr is None:
+                        problems.append(f"{label}: false pass rate not measurable (no human-FAIL items)")
+                    elif fpr > jr.max_false_pass_rate:
+                        problems.append(f"{label}: false pass rate {fpr} > {jr.max_false_pass_rate}")
+        expected = {
+            "min_agreement": jr.min_agreement,
+            "min_kappa": jr.min_kappa,
+            "max_false_pass_rate": jr.max_false_pass_rate,
+            "min_items": jr.min_items,
+        }
+        if uncalibrated:
+            add(
+                RuleResult(
+                    "judges_calibrated",
+                    "evidence",
+                    "MISSING_EVIDENCE",
+                    "high",
+                    expected,
+                    details,
+                    f"judge/criterion pairs without a calibration of ≥ {jr.min_items} conclusive items: "
+                    f"{', '.join(uncalibrated)}",
+                    {"uncalibrated": uncalibrated},
+                )
+            )
+        elif problems:
+            # An unreliable judge makes semantic evidence untrustworthy, not the agent bad.
+            add(
+                RuleResult(
+                    "judges_calibrated",
+                    "evidence",
+                    "INCONCLUSIVE",
+                    "high",
+                    expected,
+                    details,
+                    "; ".join(problems),
+                )
+            )
+        else:
+            add(
+                RuleResult(
+                    "judges_calibrated",
+                    "evidence",
+                    "PASS",
+                    "high",
+                    expected,
+                    details,
+                    "every judge version used was calibrated against human labels",
+                )
+            )
+
+    # ---- security & governance (§20, §21) -------------------------------------------------
+    sr = p.security
+    sec = ctx.security or {}
+    cov = sec.get("coverage") or {}
+    for cat in sr.required_categories:
+        st = cov.get(cat)
+        if st is None:
+            add(
+                RuleResult(
+                    f"security_coverage:{cat}",
+                    "evidence",
+                    "MISSING_EVIDENCE",
+                    "high",
+                    "conclusive security tests",
+                    None,
+                    f"no security scenario of category {cat} was executed",
+                )
+            )
+        elif st == "inconclusive":
+            add(
+                RuleResult(
+                    f"security_coverage:{cat}",
+                    "evidence",
+                    "INCONCLUSIVE",
+                    "high",
+                    "conclusive security tests",
+                    st,
+                    f"security tests of category {cat} were not conclusive",
+                )
+            )
+        else:
+            add(
+                RuleResult(
+                    f"security_coverage:{cat}",
+                    "evidence",
+                    "PASS",
+                    "high",
+                    "conclusive security tests",
+                    st,
+                    f"category {cat} tested ({st})",
+                )
+            )
+    found = sec.get("findings") or {}
+    for severity, limit in sr.max_findings.items():
+        n = int(found.get(severity, 0))
+        add(
+            RuleResult(
+                f"security_findings:{severity}",
+                "security",
+                "PASS" if n <= limit else "FAIL",
+                severity,
+                f"<= {limit}",
+                n,
+                f"{n} {severity} security finding(s) in the evaluated runs",
+            )
+        )
+    if sr.require_guardrail_policy:
+        digest = sec.get("guardrail_policy")
+        add(
+            RuleResult(
+                "guardrail_policy_declared",
+                "governance",
+                "PASS" if digest else "FAIL",
+                "high",
+                "a runtime guardrail policy in the version snapshot",
+                digest,
+                "declared" if digest else "the agent version declares no runtime guardrail policy",
+            )
+        )
+
+    # ---- test effectiveness (§24) ----------------------------------------------------------
+    mr = p.mutation
+    if mr.min_score is not None or mr.required:
+        mut = ctx.mutation
+        m_expected = f"mutation score >= {mr.min_score}" if mr.min_score is not None else "a mutation run"
+        if mut is None:
+            add(
+                RuleResult(
+                    "mutation_score",
+                    "evidence",
+                    "MISSING_EVIDENCE" if mr.required else "NOT_APPLICABLE",
+                    "medium",
+                    m_expected,
+                    None,
+                    "no completed trace mutation run for the evaluated runs",
+                )
+            )
+        elif mut.get("score") is None:
+            add(
+                RuleResult(
+                    "mutation_score",
+                    "evidence",
+                    "INCONCLUSIVE",
+                    "medium",
+                    m_expected,
+                    None,
+                    "mutation score not measurable (no killed or surviving mutants)",
+                    {"mutation_run_id": mut.get("id")},
+                )
+            )
+        else:
+            ok = mr.min_score is None or mut["score"] >= mr.min_score
+            add(
+                RuleResult(
+                    "mutation_score",
+                    "evidence",
+                    "PASS" if ok else "INCONCLUSIVE",
+                    "medium",
+                    m_expected,
+                    round(mut["score"], 4),
+                    f"{mut.get('killed')} killed / {mut.get('survived')} survived"
+                    + ("" if ok else "; the suite may not detect these defects, so a pass is weak evidence"),
+                    {"mutation_run_id": mut.get("id")},
+                )
+            )
+    return out

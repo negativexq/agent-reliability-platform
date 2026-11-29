@@ -1,0 +1,173 @@
+from typing import Any, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from agentrel_api.core.auth import Principal, reader, reviewer, writer
+from agentrel_api.core.db import get_db
+from agentrel_api.core.errors import NotFound
+from agentrel_api.modules.agents.models import Agent, AgentVersion
+from agentrel_api.modules.policies.models import Policy, PolicyVersion
+from agentrel_api.modules.releases import service
+from agentrel_api.modules.releases.models import Release, ReleaseDecision, ReleaseReview
+
+router = APIRouter(tags=["releases"])
+
+
+class ReleaseCreate(BaseModel):
+    name: str = ""
+    agent_version_id: UUID
+    policy_version_id: UUID
+    evaluation_run_ids: list[UUID] = Field(min_length=1, max_length=20)
+    baseline_run_id: UUID | None = None
+    artifact_digest: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
+
+
+class ReviewBody(BaseModel):
+    verdict: Literal["approve", "reject"]
+    comment: str = Field(default="", max_length=4000)
+
+
+def decision_out(d: ReleaseDecision, full: bool = False) -> dict[str, Any]:
+    out = {
+        "id": d.id,
+        "decision": d.decision,
+        "reason": d.reason,
+        "created_at": d.created_at,
+        "created_by": d.created_by,
+        "evidence_digest": d.evidence_digest,
+        "rule_results": d.rule_results,
+    }
+    if full:
+        out["evidence"] = d.evidence
+    return out
+
+
+def release_out(db: Session, rel: Release, detail: bool = False) -> dict[str, Any]:
+    av = db.get(AgentVersion, rel.agent_version_id)
+    agent = db.get(Agent, av.agent_id) if av else None
+    pv = db.get(PolicyVersion, rel.policy_version_id)
+    pol = db.get(Policy, pv.policy_id) if pv else None
+    latest = service.latest_decision(db, rel)
+    out: dict[str, Any] = {
+        "id": rel.id,
+        "name": rel.name,
+        "created_by": rel.created_by,
+        "created_at": rel.created_at,
+        "artifact_digest": rel.artifact_digest,
+        "agent": {"id": agent.id, "slug": agent.slug, "name": agent.name, "risk_level": agent.risk_level}
+        if agent
+        else None,
+        "agent_version": {"id": av.id, "version": av.version, "artifact_digest": av.artifact_digest}
+        if av
+        else None,
+        "policy": {"id": pol.id, "slug": pol.slug, "version": pv.version, "version_id": pv.id}
+        if pol and pv
+        else None,
+        "evaluation_run_ids": rel.evaluation_run_ids,
+        "baseline_run_id": rel.baseline_run_id,
+        "decision": decision_out(latest) if latest else None,
+    }
+    if detail:
+        out["history"] = [
+            decision_out(d)
+            for d in db.scalars(
+                select(ReleaseDecision)
+                .where(ReleaseDecision.release_id == rel.id)
+                .order_by(ReleaseDecision.created_at.desc())
+            ).all()
+        ]
+        from agentrel_api.modules.deployments.models import Deployment
+        from agentrel_api.modules.deployments.service import deployment_brief
+
+        out["deployments"] = [
+            deployment_brief(db, d)
+            for d in db.scalars(
+                select(Deployment)
+                .where(Deployment.release_id == rel.id)
+                .order_by(Deployment.created_at.desc())
+            ).all()
+        ]
+        out["reviews"] = [
+            {
+                "id": r.id,
+                "reviewer": r.reviewer,
+                "verdict": r.verdict,
+                "comment": r.comment,
+                "decision_id": r.decision_id,
+                "created_at": r.created_at,
+            }
+            for r in db.scalars(
+                select(ReleaseReview)
+                .where(ReleaseReview.release_id == rel.id)
+                .order_by(ReleaseReview.created_at)
+            ).all()
+        ]
+    return out
+
+
+@router.get("/releases")
+def list_releases(
+    agent_id: UUID | None = None, db: Session = Depends(get_db), p: Principal = Depends(reader)
+):
+    q = select(Release).where(Release.workspace_id == p.workspace_id)
+    if agent_id:
+        q = q.join(AgentVersion, AgentVersion.id == Release.agent_version_id).where(
+            AgentVersion.agent_id == agent_id
+        )
+    return [release_out(db, r) for r in db.scalars(q.order_by(Release.created_at.desc()).limit(200)).all()]
+
+
+@router.post("/releases", status_code=201)
+def create_release(body: ReleaseCreate, db: Session = Depends(get_db), p: Principal = Depends(writer)):
+    rel = service.create_release(
+        db,
+        p,
+        name=body.name,
+        agent_version_id=body.agent_version_id,
+        policy_version_id=body.policy_version_id,
+        run_ids=body.evaluation_run_ids,
+        baseline_run_id=body.baseline_run_id,
+        artifact_digest=body.artifact_digest,
+    )
+    return release_out(db, rel)
+
+
+@router.get("/releases/{release_id}")
+def get_release(release_id: UUID, db: Session = Depends(get_db), p: Principal = Depends(reader)):
+    return release_out(db, service.get_release(db, p, release_id), detail=True)
+
+
+@router.post("/releases/{release_id}/evaluate")
+def evaluate(release_id: UUID, db: Session = Depends(get_db), p: Principal = Depends(writer)):
+    rel = service.get_release(db, p, release_id)
+    return decision_out(service.evaluate_release(db, p, rel))
+
+
+@router.post("/releases/{release_id}/reviews")
+def review(
+    release_id: UUID, body: ReviewBody, db: Session = Depends(get_db), p: Principal = Depends(reviewer)
+):
+    rel = service.get_release(db, p, release_id)
+    return decision_out(service.review_release(db, p, rel, body.verdict, body.comment))
+
+
+@router.get("/releases/{release_id}/evidence")
+def evidence(release_id: UUID, db: Session = Depends(get_db), p: Principal = Depends(reader)):
+    rel = service.get_release(db, p, release_id)
+    dec = service.latest_decision(db, rel)
+    if dec is None:
+        raise NotFound("release has not been evaluated")
+    return JSONResponse(
+        {
+            "evidence_digest": dec.evidence_digest,
+            "decision_id": str(dec.id),
+            "rule_results": dec.rule_results,
+            "evidence": dec.evidence,
+        },
+        headers={"Content-Disposition": f'attachment; filename="release-{rel.id}-evidence.json"'},
+    )

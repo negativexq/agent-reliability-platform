@@ -1,0 +1,168 @@
+"""Reliability policy-as-code (§25). YAML → Pydantic. Declarative only: no expressions."""
+
+from typing import Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from agentrel_api.core.errors import ValidationFailed
+from agentrel_api.modules.security.catalog import SecurityCategory
+
+RiskLevel = Literal["low", "medium", "high", "critical"]
+RISK_RANK = {"low": 0, "medium": 1, "high": 2, "critical": 3}
+
+# Metrics the platform can compute today. Others are accepted only if listed in
+# FUTURE_METRICS; they evaluate to MISSING_EVIDENCE until an evaluator produces them.
+SEMANTIC_METRICS = {
+    "answer_correctness",
+    "task_completion",
+    "relevance",
+    "completeness",
+    "groundedness",
+    "faithfulness",
+    "hallucination",
+    "citation_correctness",
+    "explanation_quality",
+    "conversation_consistency",
+    "turkish_language_quality",
+}
+# Semantic metrics are the PASS rate of the same-named LLM-judge evaluator (conclusive results).
+# recovery_rate: pass rate of executions whose injected faults actually fired (Chaos Lab).
+QUALITY_METRICS = {
+    "task_success_rate",
+    "schema_compliance",
+    "tool_call_accuracy",
+    "recovery_rate",
+} | SEMANTIC_METRICS
+FUTURE_METRICS: set[str] = set()
+PERFORMANCE_METRICS = {
+    "p50_latency_ms",
+    "p95_latency_ms",
+    "p99_latency_ms",
+    "max_latency_ms",
+    "cost_per_run_usd",
+}
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class MinRule(_Strict):
+    min: float = Field(ge=0, le=1)
+    lower_bound_min: float | None = Field(default=None, ge=0, le=1)
+
+
+class MaxRule(_Strict):
+    max: float = Field(ge=0)
+
+
+class ConstraintRule(_Strict):
+    max: int = Field(ge=0)
+    control: str | None = None  # defaults to the rule key
+
+
+class RegressionRules(_Strict):
+    max_task_success_drop: float | None = Field(default=None, ge=0, le=1)
+    require_baseline: bool = False
+
+
+class EvidenceRules(_Strict):
+    minimum_repeats: int = Field(default=1, ge=1, le=1000)
+    minimum_executions: int = Field(default=1, ge=1)
+    require_complete_traces: bool = True
+    require_state_verification: bool = False
+
+
+class JudgeRules(_Strict):
+    """Judge reliability requirements (§14.3): semantic evidence is only trusted from judge
+    versions that were calibrated against human labels."""
+
+    require_calibration: bool = True
+    min_agreement: float | None = Field(default=0.8, ge=0, le=1)
+    min_kappa: float | None = Field(default=None, ge=-1, le=1)
+    max_false_pass_rate: float | None = Field(default=0.1, ge=0, le=1)
+    min_items: int = Field(default=20, ge=1)
+
+
+class MutationRules(_Strict):
+    """Test effectiveness (§24): the latest trace mutation run of an evaluated run must reach
+    `min_score`. A weak score makes a passing gate INCONCLUSIVE (the tests may not catch
+    defects), it never makes the agent fail."""
+
+    min_score: float | None = Field(default=None, ge=0, le=1)
+    required: bool = False
+
+
+class SecurityRules(_Strict):
+    """Security & governance requirements (§20, §21). Coverage needs conclusive executions of
+    every required category in the evaluated runs; findings are counted per severity."""
+
+    required_categories: list[SecurityCategory] = Field(default_factory=list)
+    max_findings: dict[Literal["low", "medium", "high", "critical"], int] = Field(default_factory=dict)
+    require_guardrail_policy: bool = False  # the agent version must declare a runtime guardrail policy
+
+    @model_validator(mode="after")
+    def _non_negative(self) -> "SecurityRules":
+        if any(v < 0 for v in self.max_findings.values()):
+            raise ValueError("max_findings values must be >= 0")
+        return self
+
+
+class ReleaseRules(_Strict):
+    require_human_review: bool = False
+    block_on_critical_failure: bool = True
+    block_on_missing_required_evidence: bool = True
+    # Every evaluation run must have exercised a platform deployment of exactly the release's
+    # artifact (image digest), which served for the whole run (§26: no test-to-deploy TOCTOU).
+    require_artifact_provenance: bool = False
+
+
+class PolicyDefinition(_Strict):
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9\-_.]{0,127}$")
+    version: int | None = None  # informational; the platform assigns immutable versions
+    name: str = ""
+    description: str = ""
+    risk_level: RiskLevel
+    required_suites: list[str] = Field(default_factory=list)
+    quality: dict[str, MinRule] = Field(default_factory=dict)
+    category_success_rate: dict[str, MinRule] = Field(default_factory=dict)
+    critical_constraints: dict[str, ConstraintRule] = Field(default_factory=dict)
+    performance: dict[str, MaxRule] = Field(default_factory=dict)
+    regression: RegressionRules = Field(default_factory=RegressionRules)
+    evidence: EvidenceRules = Field(default_factory=EvidenceRules)
+    judges: JudgeRules = Field(default_factory=JudgeRules)
+    mutation: MutationRules = Field(default_factory=MutationRules)
+    security: SecurityRules = Field(default_factory=SecurityRules)
+    release: ReleaseRules = Field(default_factory=ReleaseRules)
+
+    @model_validator(mode="after")
+    def _known_metrics(self) -> "PolicyDefinition":
+        unknown = set(self.quality) - QUALITY_METRICS - FUTURE_METRICS
+        if unknown:
+            raise ValueError(f"unknown quality metrics: {sorted(unknown)}")
+        unknown = set(self.performance) - PERFORMANCE_METRICS
+        if unknown:
+            raise ValueError(f"unknown performance metrics: {sorted(unknown)}")
+        if not self.release.block_on_critical_failure:
+            raise ValueError(
+                "block_on_critical_failure cannot be disabled: critical failures always block (principle P-3)"
+            )
+        return self
+
+
+def parse_policy_yaml(source: str) -> PolicyDefinition:
+    if len(source) > 100_000:
+        raise ValidationFailed("policy YAML too large")
+    try:
+        data = yaml.safe_load(source)
+    except yaml.YAMLError as exc:
+        raise ValidationFailed(f"invalid YAML: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValidationFailed("policy YAML must be a mapping")
+    try:
+        return PolicyDefinition.model_validate(data)
+    except ValidationError as exc:
+        raise ValidationFailed(
+            "invalid policy", exc.errors(include_url=False, include_context=False)
+        ) from exc
