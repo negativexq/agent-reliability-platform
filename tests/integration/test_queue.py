@@ -80,3 +80,13 @@ def test_retry_backoff_then_terminal_failure(db):
         assert queue.fail(s, j2, "boom again") == "failed"
         job = s.get(Job, j2.id)
         assert job.status == "failed" and job.attempts == 2 and "boom again" in job.last_error
+
+
+def test_default_attempts_come_from_settings(db, monkeypatch):
+    from agentrel_api.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "job_max_attempts", 5)
+    _enqueue()
+    _enqueue(dedupe_key="explicit", max_attempts=4)
+    with session_scope() as s:
+        assert sorted(j.max_attempts for j in s.scalars(select(Job))) == [4, 5]

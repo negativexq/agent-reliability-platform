@@ -32,11 +32,15 @@ class Settings(BaseSettings):
     worker_concurrency: int = Field(default=4, ge=1, le=64)
     worker_poll_interval_s: float = 0.5
     job_lease_seconds: int = 60
-    job_max_attempts: int = 3
+    # Default attempts per background job. At least 3: worker_interruption faults kill a job up to
+    # twice and rely on a third attempt to finish.
+    job_max_attempts: int = Field(default=3, ge=3, le=10)
 
     # Hard ceilings for model usage (§17: no uncontrolled token usage).
     max_judge_calls_per_execution: int = 40
-    max_simulation_turns: int = 30
+    # Ceiling on simulated-user turns. Scenarios may ask for fewer; the scenario schema already
+    # rejects more than 30, so a higher value here would have no effect.
+    max_simulation_turns: int = Field(default=30, ge=1, le=30)
     max_calibration_items: int = 1_000
 
     # Deployment targets (§28) are operator configuration, never API input. The worker is the

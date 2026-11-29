@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from agentrel_api.core.config import get_settings
 from agentrel_api.modules.chaos.faults import FaultSpec, parse_faults, target_kind
 from agentrel_api.modules.evaluations.evaluators.base import EvaluationContext, EvaluationResult
 from agentrel_api.modules.evaluations.evaluators.registry import EVALUATORS, run_assertion
@@ -273,7 +274,8 @@ async def execute_case(
             if goal_reached(sim_spec.get("stop_when") or {}, output, [to_eval_dict(s) for s in turn_spans]):
                 termination = "goal_reached"
                 break
-            if i >= int(sim_spec.get("max_turns", 8)):
+            # The scenario sets its own turn budget; the operator ceiling caps it for every scenario.
+            if i >= min(int(sim_spec.get("max_turns", 8)), get_settings().max_simulation_turns):
                 termination = "max_turns"
                 break
             max_d = sim_spec.get("max_duration_seconds")

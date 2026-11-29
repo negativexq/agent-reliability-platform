@@ -14,6 +14,7 @@ from sqlalchemy import or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from agentrel_api.core.config import get_settings
 from agentrel_api.core.db import utcnow
 from agentrel_api.workers.models import Job
 
@@ -35,7 +36,7 @@ def enqueue(
     *,
     workspace_id: UUID | None = None,
     dedupe_key: str | None = None,
-    max_attempts: int = 3,
+    max_attempts: int | None = None,
     priority: int = 100,
 ) -> None:
     """Adds a job inside the caller's transaction. Duplicate dedupe keys are ignored."""
@@ -44,7 +45,7 @@ def enqueue(
         payload=payload,
         workspace_id=workspace_id,
         dedupe_key=dedupe_key,
-        max_attempts=max_attempts,
+        max_attempts=max_attempts or get_settings().job_max_attempts,
         priority=priority,
         status="queued",
         attempts=0,

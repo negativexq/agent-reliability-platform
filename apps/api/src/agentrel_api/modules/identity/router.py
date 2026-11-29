@@ -72,6 +72,18 @@ LIMITS: list[tuple[str, str, str, str]] = [
         "Human-labelled items a calibration run may use.",
     ),
     (
+        "max_simulation_turns",
+        "Simulated-user turns",
+        "count",
+        "Ceiling on conversation turns in any simulated scenario.",
+    ),
+    (
+        "job_max_attempts",
+        "Attempts per background job",
+        "count",
+        "How often a failed job is retried before it is marked failed.",
+    ),
+    (
         "worker_concurrency",
         "Parallel jobs per worker",
         "count",

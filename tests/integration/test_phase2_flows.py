@@ -351,6 +351,34 @@ def test_llm_simulation_budget_and_no_fixture_leak(api, worker, fake_llm):
     assert term["status"] == "FAIL"  # budget exhaustion is not a goal
 
 
+def test_operator_turn_ceiling_caps_simulations(api, worker, fake_llm, monkeypatch):
+    from agentrel_api.core.config import get_settings
+
+    _setup(api)
+    api.post("/model-providers", {**PROVIDER, "slug": "ollama-local"})
+    api.post("/judges", {**JUDGE, "provider": "ollama-local"})
+
+    def responder(body):
+        if "role-playing a user" in prompt_text(body):
+            return json.dumps({"message": "iade istiyorum", "done": False})
+        return judge_reply(2)
+
+    fake_llm.responder = responder
+    fake_llm.tokens = (1, 1)  # far below the token budget: only the turn limit can stop it
+    monkeypatch.setattr(get_settings(), "max_simulation_turns", 2)  # scenario asks for 6
+    yaml_ = (ROOT / "scenarios/customer-service-llm/llm-confused-customer.yaml").read_text()
+    api.put("/scenarios", {"yaml": yaml_})
+    suite = api.post(
+        "/test-suites", {"slug": "llm-cap", "name": "l", "scenario_slugs": ["llm-confused-customer"]}
+    )
+    r = _run(api, "1.0.0", suite["id"])
+    worker.drain()
+    ex = api.get(f"/evaluation-runs/{r['id']}/executions")[0]
+    sim = api.get(f"/scenario-executions/{ex['id']}")["output"]["simulation"]
+    assert sim["termination_reason"] == "max_turns", sim
+    assert sim["turns"] == 2
+
+
 # ---------------------------------------------------------------- experiments
 def test_experiment_v1_vs_v2(api, worker):
     ids = _setup(api)
