@@ -3,7 +3,7 @@ import { CheckCircleIcon as CheckCircle2, PlusIcon as Plus } from "@phosphor-ico
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { RuleTable } from "./releases";
-import { Badge, Button, DataTable, ErrorState, Json, Label, Mono, PageHeader, Panel, Query, Status, Tabs, Textarea } from "../components/ui";
+import { Badge, Button, DataTable, ErrorState, Json, Label, Mono, PageHeader, Panel, Query, Status, Tabs, Textarea, Slot } from "../components/ui";
 import { api, post } from "../lib/api";
 import { ago, dt, short } from "../lib/format";
 
@@ -49,7 +49,7 @@ export function PoliciesPage() {
             {(rows: any[]) => (
               <DataTable data={rows} empty="No policies" onRowClick={(p: any) => nav(`/policies/${p.id}`)} columns={[
                 { header: "Policy", accessorKey: "name", cell: ({ row }) => <div><div className="font-medium">{row.original.name}</div><div className="mono text-faint">{row.original.slug}</div></div> },
-                { header: "Risk level", accessorKey: "risk_level", cell: (c) => <Status value={c.getValue()} /> },
+                { header: "Risk level", accessorKey: "risk_level", cell: (c) => <Status value={c.getValue()} slot="md" /> },
                 { header: "Version", accessorKey: "latest_version", cell: (c) => <span className="mono">v{c.getValue()}</span> },
                 { header: "Required suites", id: "s", cell: ({ row }) => <span className="flex flex-wrap gap-1">{(row.original.latest?.definition.required_suites ?? []).map((s: string) => <Badge key={s}>{s}</Badge>)}</span> },
                 { header: "Human review", id: "h", cell: ({ row }) => (row.original.latest?.definition.release.require_human_review ? "required" : "—") },
@@ -101,7 +101,7 @@ export function PolicyDetail() {
   const [tab, setTab] = useState("rules");
   const q = useQuery({ queryKey: ["policy", id], queryFn: () => api(`/policies/${id}`) });
   return (
-    <Query q={q}>
+    <Query q={q} skeleton="page">
       {(p: any) => (
         <>
           <PageHeader crumbs={<Link to="/policies" className="hover:text-fg">Policies</Link>} title={p.name}
@@ -143,7 +143,7 @@ function PolicyRules({ def }: { def: any }) {
     <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[1.4fr_1fr]">
       <Panel title="Structured rules" pad={false}>
         <DataTable data={rows.map(([category, rule, expected]) => ({ category, rule, expected }))} dense columns={[
-          { header: "Category", accessorKey: "category", cell: (c) => <Badge tone={c.getValue() === "critical" ? "fail" : "neutral"}>{c.getValue()}</Badge> },
+          { header: "Category", accessorKey: "category", cell: (c) => <Slot size="md"><Badge tone={c.getValue() === "critical" ? "fail" : "neutral"}>{c.getValue()}</Badge></Slot> },
           { header: "Rule", accessorKey: "rule", cell: (c) => <span className="mono">{c.getValue()}</span> },
           { header: "Requirement", accessorKey: "expected" },
         ]} />

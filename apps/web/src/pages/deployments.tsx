@@ -228,7 +228,7 @@ export function EnvironmentDetail() {
   const nav = useNavigate();
   const [open, setOpen] = useState(false);
   return (
-    <Query q={q}>
+    <Query q={q} skeleton="page">
       {(e: any) => (
         <>
           <PageHeader crumbs={<Link to="/environments" className="hover:text-fg">Environments</Link>} title={e.name}
@@ -239,8 +239,8 @@ export function EnvironmentDetail() {
               <DataTable data={e.deployments} empty="No deployments" onRowClick={(r: any) => nav(`/deployments/${r.id}`)} columns={[
                 { header: "Version", id: "v", cell: ({ row }) => <span>{row.original.agent?.slug}<span className="mono text-faint">@{row.original.agent_version?.version}</span>{row.original.active && <Badge tone="pass" className="ml-1.5">serving</Badge>}</span> },
                 { header: "Kind", accessorKey: "kind" },
-                { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} /> },
-                { header: "Decision", accessorKey: "decision", cell: (c) => <Status value={c.getValue()} /> },
+                { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} slot="lg" /> },
+                { header: "Decision", accessorKey: "decision", cell: (c) => <Status value={c.getValue()} slot="lg" /> },
                 { header: "Artifact", accessorKey: "artifact_digest", cell: (c) => <Mono>{short(c.getValue(), 12)}</Mono> },
                 { header: "When", accessorKey: "created_at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
               ]} />
@@ -416,7 +416,7 @@ export function DeploymentDetail() {
     return () => clearTimeout(t);
   }, [waiting]);
   return (
-    <Query q={q}>
+    <Query q={q} skeleton="page">
       {(d: any) => {
         const failed = (d.checks ?? []).filter((c: any) => c.status !== "PASS");
         const canRollback = d.active && ["DEPLOYED", "HEALTHY", "UNHEALTHY"].includes(d.status);

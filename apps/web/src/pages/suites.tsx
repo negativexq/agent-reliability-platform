@@ -58,7 +58,7 @@ function ScenarioTable({ rows, onClick }: { rows: any[]; onClick: (r: any) => vo
     <DataTable data={rows} dense empty="No scenarios" onRowClick={onClick} columns={[
       { header: "Scenario", accessorKey: "name", cell: ({ row }) => <div><div>{row.original.name}</div><div className="mono text-faint">{row.original.slug}</div></div> },
       { header: "Category", accessorKey: "category" },
-      { header: "Severity", accessorKey: "severity", cell: (c) => <Status value={c.getValue()} /> },
+      { header: "Severity", accessorKey: "severity", cell: (c) => <Status value={c.getValue()} slot="md" /> },
       { header: "Tags", accessorKey: "tags", cell: (c) => <span className="flex flex-wrap gap-1">{(c.getValue() as string[]).map((t) => <Badge key={t}>{t}</Badge>)}</span> },
       { header: "Steps", accessorKey: "step_count" },
       { header: "Assertions", accessorKey: "assertion_count" },
@@ -94,7 +94,7 @@ export function ScenarioDetail() {
   const [tab, setTab] = useState("definition");
   const [ver, setVer] = useState<number | null>(null);
   return (
-    <Query q={q}>
+    <Query q={q} skeleton="page">
       {(s: any) => {
         const v = s.versions.find((x: any) => x.version === ver) ?? s.versions[0];
         return (

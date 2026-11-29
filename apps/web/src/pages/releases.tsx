@@ -377,7 +377,7 @@ export function ReleaseDetail() {
   const review = useMutation({ meta: { success: "Review recorded", errorToast: true },  mutationFn: (verdict: string) => post(`/releases/${id}/reviews`, { verdict, comment }), onSuccess: () => { setComment(""); refresh(); } });
   const exportEvidence = async () => download(`release-${id}-evidence.json`, await api(`/releases/${id}/evidence`));
   return (
-    <Query q={q}>
+    <Query q={q} skeleton="page">
       {(r: any) => {
         const d = r.decision;
         const b = d ? BANNER[d.decision]! : null;

@@ -5,6 +5,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   Badge, Button, cx, DataTable, Empty, ErrorState, Input, KV, Label, Mono, PageHeader, Panel, Query, Select, Stat, Status,
   Tabs, Textarea,
+Slot,
 } from "../components/ui";
 import { api, post } from "../lib/api";
 import { ago, dt, pct, short } from "../lib/format";
@@ -43,7 +44,7 @@ export function ReviewQueuePage() {
               { header: "Scenario", accessorKey: "case_name", cell: ({ row }) => <div className="max-w-[360px]"><div className="truncate">{row.original.case_name}</div><div className="mono truncate text-faint">{row.original.case_key}</div></div> },
               { header: "Agent", accessorKey: "agent", cell: (c) => <span className="mono">{c.getValue()}</span> },
               { header: "Criterion", accessorKey: "criterion", cell: (c) => <span className="mono">{c.getValue()}</span> },
-              { header: "Status", accessorKey: "status", cell: (c) => <Badge tone={TASK_TONE[c.getValue()] ?? "neutral"}>{c.getValue()}</Badge> },
+              { header: "Status", accessorKey: "status", cell: (c) => <Slot size="lg"><Badge tone={TASK_TONE[c.getValue()] ?? "neutral"}>{c.getValue()}</Badge></Slot> },
               { header: "Labels", id: "n", cell: ({ row }) => <span className="tabular-nums">{row.original.annotations}/{row.original.required_annotations}</span> },
               { header: "Final", accessorKey: "final_verdict", cell: ({ row }) => row.original.final_verdict ? <span><Status value={row.original.final_verdict === "pass" ? "PASS" : "FAIL"} /> <span className="text-xs text-faint">{row.original.resolution}</span></span> : "—" },
               { header: "Me", id: "me", cell: ({ row }) => row.original.annotated_by_me ? <Badge tone="pass">labelled</Badge> : row.original.assigned_to_me ? <Badge>to do</Badge> : <span className="text-faint">—</span> },
@@ -70,7 +71,7 @@ export function ReviewTask() {
   const sets = useQuery({ queryKey: ["cal-sets"], queryFn: () => api("/calibration-sets") });
   const promote = useMutation({ meta: { success: "Added to the calibration set", errorToast: true },  mutationFn: () => post(`/annotation-tasks/${id}/promote`, { calibration_set_id: setId }) });
   return (
-    <Query q={q}>
+    <Query q={q} skeleton="page">
       {(t: any) => {
         const m = t.material;
         const canLabel = t.status === "open" && t.assigned_to_me && !t.annotated_by_me;

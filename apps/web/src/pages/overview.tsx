@@ -15,7 +15,7 @@ export function OverviewPage() {
   return (
     <>
       <PageHeader title="Fleet overview" subtitle="Every number on this page is computed from recorded evaluation data." />
-      <Query q={q}>
+      <Query q={q} skeleton="content">
         {(d: any) => {
           const dec = d.counts.release_decisions;
           return (
@@ -38,12 +38,12 @@ export function OverviewPage() {
                     columns={[
                       { header: "Agent", accessorKey: "name", cell: ({ row }) => <div><div className="font-medium">{row.original.name}</div><div className="mono text-faint">{row.original.slug}</div></div> },
                       { header: "Version", accessorKey: "latest_version", cell: (c) => <span className="mono">{c.getValue() ?? "—"}</span> },
-                      { header: "Risk", accessorKey: "risk_level", cell: (c) => <Status value={c.getValue()} /> },
+                      { header: "Risk", accessorKey: "risk_level", cell: (c) => <Status value={c.getValue()} slot="md" /> },
                       { header: "Team", accessorKey: "team" },
                       { header: "Last evaluation", id: "run", cell: ({ row }) => { const r = row.original.last_run; return r ? <span className="flex items-center gap-2"><Status value={r.status} /><span className="text-muted">{ago(r.created_at)}</span></span> : <span className="text-faint">never</span>; } },
                       { header: "Pass rate", id: "pass", cell: ({ row }) => <span className="tabular-nums">{pct(row.original.last_run?.pass_rate)}</span> },
                       { header: "Critical", id: "crit", cell: ({ row }) => { const n = row.original.last_run?.critical_failures; return n == null ? "—" : <span className={n ? "font-medium text-fail" : "text-pass"}>{n}</span>; } },
-                      { header: "Release", accessorKey: "release_status", cell: (c) => <Status value={c.getValue()} /> },
+                      { header: "Release", accessorKey: "release_status", cell: (c) => <Status value={c.getValue()} slot="lg" /> },
                     ]}
                   />
                 )}

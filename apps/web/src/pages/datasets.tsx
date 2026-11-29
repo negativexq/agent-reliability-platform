@@ -3,6 +3,7 @@ import { DownloadSimpleIcon as Download, PlusIcon as Plus, UploadSimpleIcon as U
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { Badge, Button, DataTable, Dialog, ErrorState, Input, Json, KV, Label, Mono, PageHeader, Panel, Query, Select, Sheet, Status,
+Slot,
 } from "../components/ui";
 import { api, config, post } from "../lib/api";
 import { ago, dt, short } from "../lib/format";
@@ -58,7 +59,7 @@ export function DatasetDetail() {
   const [selected, setSelected] = useState<any>(null);
   const [importOpen, setImportOpen] = useState(false);
   return (
-    <Query q={q}>
+    <Query q={q} skeleton="page">
       {(ds: any) => {
         const v = ds.versions.find((x: any) => x.id === versionId) ?? ds.latest_version;
         return (
@@ -112,8 +113,8 @@ function Items({ versionId, onSelect, selected }: { versionId: string; onSelect:
             { header: "ID", accessorKey: "external_id", cell: (c) => <span className="mono font-medium whitespace-nowrap">{c.getValue()}</span> },
             { header: "Input", id: "in", cell: ({ row }) => <span className="line-clamp-1 max-w-[560px] text-muted">{row.original.input?.message ?? row.original.conversation?.map((t: any) => t.content ?? t).join(" ⏎ ")}</span> },
             { header: "Category", accessorKey: "category", cell: (c) => <span className="mono text-[12px] whitespace-nowrap">{c.getValue()}</span> },
-            { header: "Severity", accessorKey: "severity", cell: (c) => <Status value={c.getValue()} /> },
-            { header: "Source", accessorKey: "source", cell: (c) => <Badge tone={c.getValue() === "golden" ? "pass" : "warn"}>{c.getValue()}</Badge> },
+            { header: "Severity", accessorKey: "severity", cell: (c) => <Status value={c.getValue()} slot="md" /> },
+            { header: "Source", accessorKey: "source", cell: (c) => <Slot size="md"><Badge tone={c.getValue() === "golden" ? "pass" : "warn"}>{c.getValue()}</Badge></Slot> },
             { header: "Split", accessorKey: "split" },
           ]} />
         )}

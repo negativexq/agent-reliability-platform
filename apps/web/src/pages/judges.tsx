@@ -239,7 +239,7 @@ export function JudgeDetail() {
   const [dry, setDry] = useState(false);
   const def = useMutation({ meta: { success: "Default judge updated", errorToast: true },  mutationFn: () => post(`/judges/${id}/default`), onSuccess: () => { qc.invalidateQueries({ queryKey: ["judge", id] }); qc.invalidateQueries({ queryKey: ["judges"] }); } });
   return (
-    <Query q={q}>
+    <Query q={q} skeleton="page">
       {(j: any) => {
         const v = j.versions.find((x: any) => x.version === (ver ?? j.latest_version)) ?? j.versions[0];
         return (
@@ -271,7 +271,7 @@ export function JudgeDetail() {
                   { header: "Run", accessorKey: "id", cell: ({ row }) => <Link className="mono text-info hover:underline" to={`/calibration-runs/${row.original.id}`}>{short(row.original.id)}</Link> },
                   { header: "Version", id: "v", cell: ({ row }) => <span className="mono">v{row.original.judge?.version}</span> },
                   { header: "Set", id: "s", cell: ({ row }) => <span className="mono">{row.original.set?.slug}</span> },
-                  { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} /> },
+                  { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} slot="lg" /> },
                   { header: "Agreement", id: "a", cell: ({ row }) => <span className="tabular-nums">{pct(row.original.metrics?.agreement?.rate, 0)}</span> },
                   { header: "κ", id: "k", cell: ({ row }) => <span className="tabular-nums">{row.original.metrics?.kappa?.toFixed?.(2) ?? "—"}</span> },
                   { header: "When", accessorKey: "created_at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
@@ -394,7 +394,7 @@ export function CalibrationSetDetail() {
   const run = useMutation({ meta: { success: "Calibration run started", errorToast: true },  mutationFn: () => post("/calibration-runs", { set_id: id, judge_version_id: jv }), onSuccess: () => { qc.invalidateQueries({ queryKey: ["cal-set", id] }); setTab("runs"); } });
   const versions = (judges.data ?? []).filter((j: any) => j.latest).map((j: any) => ({ id: j.latest.id, label: `${j.slug} v${j.latest_version}` }));
   return (
-    <Query q={q}>
+    <Query q={q} skeleton="page">
       {(s: any) => (
         <>
           <PageHeader crumbs={<Link to="/calibration" className="hover:text-fg">Calibration</Link>}
@@ -426,7 +426,7 @@ export function CalibrationSetDetail() {
                 { header: "", id: "sel", cell: ({ row }) => <input type="checkbox" checked={cmp.includes(row.original.id)} onChange={(e) => setCmp(e.target.checked ? [...cmp, row.original.id].slice(-2) : cmp.filter((x) => x !== row.original.id))} /> },
                 { header: "Run", accessorKey: "id", cell: ({ row }) => <Link className="mono text-info hover:underline" to={`/calibration-runs/${row.original.id}`}>{short(row.original.id)}</Link> },
                 { header: "Judge", id: "j", cell: ({ row }) => <span className="mono">{row.original.judge?.slug} v{row.original.judge?.version}</span> },
-                { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} /> },
+                { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} slot="lg" /> },
                 { header: "Progress", id: "p", cell: ({ row }) => <span className="tabular-nums">{row.original.items_done}/{row.original.items_total}</span> },
                 { header: "Agreement", id: "a", cell: ({ row }) => <span className="tabular-nums">{pct(row.original.metrics?.agreement?.rate, 0)}</span> },
                 { header: "κ", id: "k", cell: ({ row }) => <span className="tabular-nums">{row.original.metrics?.kappa?.toFixed?.(2) ?? "—"}</span> },
@@ -483,7 +483,7 @@ export function CalibrationRunDetail() {
   const [filter, setFilter] = useState("disagree");
   const [open, setOpen] = useState<string | null>(null);
   return (
-    <Query q={q}>
+    <Query q={q} skeleton="page">
       {(r: any) => {
         const m = r.metrics ?? {};
         const rows = r.results.filter((x: any) => (filter === "all" ? true : filter === "disagree" ? x.agrees === false : x.agrees === null));

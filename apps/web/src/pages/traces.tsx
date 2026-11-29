@@ -35,7 +35,7 @@ export function TracesPage() {
               { header: "Root", accessorKey: "root_name", cell: (c) => <span className="mono">{c.getValue()}</span> },
               { header: "Trace id", accessorKey: "trace_id", cell: (c) => <Mono>{short(c.getValue(), 16)}</Mono> },
               { header: "Source", accessorKey: "source" },
-              { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} /> },
+              { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} slot="lg" /> },
               { header: "Spans", accessorKey: "span_count" },
               { header: "Duration", accessorKey: "duration_ms", cell: (c) => ms(c.getValue()) },
               { header: "Started", accessorKey: "started_at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
@@ -82,7 +82,7 @@ export function TraceExplorer() {
   const flat = useMemo(() => (q.data ? buildTree(q.data.spans) : []), [q.data]);
 
   return (
-    <Query q={q}>
+    <Query q={q} skeleton="page">
       {(t: any) => {
         const t0 = new Date(t.started_at).getTime();
         const total = Math.max(1, new Date(t.ended_at).getTime() - t0);

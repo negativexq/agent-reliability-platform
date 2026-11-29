@@ -45,12 +45,12 @@ export function AgentsPage() {
                 { header: "Agent", accessorKey: "name", cell: ({ row }) => <div><div className="font-medium">{row.original.name}</div><div className="mono text-faint">{row.original.slug}</div></div> },
                 { header: "Type", accessorKey: "agent_type" },
                 { header: "Framework", accessorKey: "framework" },
-                { header: "Risk", accessorKey: "risk_level", cell: (c) => <Status value={c.getValue()} /> },
+                { header: "Risk", accessorKey: "risk_level", cell: (c) => <Status value={c.getValue()} slot="md" /> },
                 { header: "Owner", accessorKey: "team" },
                 { header: "Versions", accessorKey: "version_count" },
                 { header: "Latest", accessorKey: "latest_version", cell: (c) => <span className="mono">{c.getValue() ?? "—"}</span> },
                 { header: "Last run", id: "run", cell: ({ row }) => <Status value={row.original.last_run?.status} /> },
-                { header: "Release", accessorKey: "release_status", cell: (c) => <Status value={c.getValue()} /> },
+                { header: "Release", accessorKey: "release_status", cell: (c) => <Status value={c.getValue()} slot="lg" /> },
               ]}
             />
           )}
@@ -71,7 +71,7 @@ export function AgentDetail() {
   const releases = useQuery({ queryKey: ["releases", "agent", id], queryFn: () => api(`/releases?agent_id=${id}`), enabled: tab === "releases" });
   const nav = useNavigate();
   return (
-    <Query q={q}>
+    <Query q={q} skeleton="page">
       {(a: any) => {
         const version = a.versions.find((v: any) => v.id === versionId) ?? a.versions[0];
         return (
@@ -153,7 +153,7 @@ export function AgentDetail() {
                     <DataTable data={d.items} empty="No evaluation runs" onRowClick={(r: any) => nav(`/runs/${r.id}`)} columns={[
                       { header: "Version", id: "v", cell: ({ row }) => <span className="mono">{row.original.agent_version?.version}</span> },
                       { header: "Suite / dataset", id: "s", cell: ({ row }) => row.original.suite?.slug ?? `${row.original.dataset_version?.dataset} v${row.original.dataset_version?.version}` },
-                      { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} /> },
+                      { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} slot="lg" /> },
                       { header: "Progress", id: "p", cell: ({ row }) => <div className="w-32"><Progress counts={row.original.progress} total={row.original.total_executions} /></div> },
                       { header: "Pass rate", accessorKey: "pass_rate", cell: (c) => pct(c.getValue()) },
                       { header: "Critical", accessorKey: "critical_failures" },

@@ -5,6 +5,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   Badge, Button, cx, DataTable, Dialog, Empty, ErrorState, FilterChips, Input, Label, Mono, PageHeader, Panel, Query, Select, Status,
   Tabs, Textarea,
+Slot,
 } from "../components/ui";
 import { api, post } from "../lib/api";
 import { ago, ms, pct, short } from "../lib/format";
@@ -36,7 +37,7 @@ export function ExperimentsPage() {
               { header: "Pass rate", id: "pr", cell: ({ row }) => <span className="tabular-nums">{pct(row.original.baseline.run?.pass_rate, 0)} → {pct(row.original.candidate.run?.pass_rate, 0)}</span> },
               { header: "Scope", id: "s", cell: ({ row }) => <span className="mono text-muted">{row.original.suite?.slug ?? "dataset"}</span> },
               { header: "Mode", accessorKey: "mode", cell: (c) => <Badge>{c.getValue()}</Badge> },
-              { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} /> },
+              { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} slot="lg" /> },
               { header: "Created", accessorKey: "created_at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
             ]} />
           )}
@@ -121,7 +122,7 @@ export function ExperimentDetail() {
   const [caseFilter, setCaseFilter] = useState("changed");
   const [caseKey, setCaseKey] = useState<string | null>(null);
   return (
-    <Query q={q}>
+    <Query q={q} skeleton="page">
       {(e: any) => {
         const c = e.comparison;
         const running = e.status === "running";
@@ -179,11 +180,11 @@ export function ExperimentDetail() {
                 <Panel pad={false} title={<FilterChips label="Case filter" options={["changed", "newly_failing", "regression", "newly_passing", "improvement", "inconclusive", "all"]} value={caseFilter} onChange={setCaseFilter} render={(k) => k.replace("_", " ")} />}>
                   <DataTable<any> data={cases} dense empty="No scenarios in this filter" selected={(x: any) => x.case_key === caseKey} onRowClick={(x: any) => setCaseKey(x.case_key)} columns={[
                     { header: "Scenario", accessorKey: "name", cell: ({ row }) => <div className="max-w-[320px]"><div className="truncate">{row.original.name}</div><div className="mono truncate text-faint">{row.original.case_key}</div></div> },
-                    { header: "Severity", accessorKey: "severity", cell: (cc) => <Status value={cc.getValue()} /> },
+                    { header: "Severity", accessorKey: "severity", cell: (cc) => <Status value={cc.getValue()} slot="md" /> },
                     { header: "Baseline", id: "b", cell: ({ row }) => row.original.baseline ? <span className="tabular-nums">{row.original.baseline.passed}/{row.original.baseline.n}</span> : "—" },
                     { header: "Candidate", id: "c", cell: ({ row }) => row.original.candidate ? <span className="tabular-nums">{row.original.candidate.passed}/{row.original.candidate.n}</span> : "—" },
                     { header: "Critical", id: "cf", cell: ({ row }) => <span className="tabular-nums">{row.original.critical_failures.baseline} → <span className={row.original.critical_failures.candidate > row.original.critical_failures.baseline ? "font-medium text-fail" : ""}>{row.original.critical_failures.candidate}</span></span> },
-                    { header: "Change", accessorKey: "classification", cell: (cc) => <Badge tone={CLASS_TONE[cc.getValue()] ?? "neutral"}>{String(cc.getValue()).replace("_", " ")}</Badge> },
+                    { header: "Change", accessorKey: "classification", cell: (cc) => <Slot size="lg"><Badge tone={CLASS_TONE[cc.getValue()] ?? "neutral"}>{String(cc.getValue()).replace("_", " ")}</Badge></Slot> },
                   ]} />
                 </Panel>
                 {caseKey && <SideBySide expId={e.id} caseKey={caseKey} onClose={() => setCaseKey(null)} />}
