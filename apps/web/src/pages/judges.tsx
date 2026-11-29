@@ -1,9 +1,10 @@
+import { type Phase, ProgressDialog, type Step } from "../components/ProgressDialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PlayIcon as Play, PlugIcon as Plug, PlusIcon as Plus, StarIcon as Star, UploadSimpleIcon as Upload } from "@phosphor-icons/react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
-  Badge, Button, cx, DataTable, Dialog, Empty, ErrorState, Input, Json, KV, Label, Mono, PageHeader, Panel, Query, Select,
+  Badge, Button, cx, DataTable, Dialog, Empty, ErrorState, FilterChips, Input, Json, KV, Label, Mono, PageHeader, Panel, Query, Select,
   Stat, Status, Tabs, Textarea,
 } from "../components/ui";
 import { api, post, put } from "../lib/api";
@@ -13,16 +14,46 @@ import { ago, dt, pct, short } from "../lib/format";
 
 const EMPTY_PROVIDER = { slug: "", name: "", base_url: "", default_model: "", api_key_ref: "", structured_output: "json_schema", reasoning_effort: "", timeout_seconds: 60, input_price_per_mtok: "", output_price_per_mtok: "" };
 
+
+/** 840 → "840 ms", 19399 → "19.4 s" so the value stays short in tight cells. */
+const fmtLatency = (ms: number) => (ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(ms < 10000 ? 2 : 1)} s`);
+function ProviderTestDialog({ provider, result, onClose, onRetry }: { provider: any; result: any; onClose: () => void; onRetry: () => void }) {
+  const pending = !result || result.pending;
+  const reached = !pending && (result.ok || result.raw !== undefined || result.model);
+  const phase: Phase = pending ? "running" : result.ok ? "success" : "failure";
+  const steps: Step[] = [
+    { label: <>Request sent to <span className="mono">{provider.base_url}</span></>, state: pending ? "active" : reached ? "done" : "fail", detail: !pending && !reached ? result.error : undefined },
+    { label: <>Model <span className="mono">{result?.model ?? provider.default_model}</span> replied</>, state: pending ? "pending" : reached ? "done" : "skip", detail: reached && result.latency_ms != null ? `${fmtLatency(result.latency_ms)}${result.usage ? ` · ${result.usage.prompt_tokens} in / ${result.usage.completion_tokens} out tokens` : ""}` : undefined },
+    { label: <>Reply is valid <span className="mono">{provider.structured_output}</span> output</>, state: pending ? "pending" : result.ok ? "done" : reached ? "fail" : "skip", detail: reached && !result.ok ? (result.error ?? "The reply was not the expected JSON object.") : undefined },
+  ];
+  return (
+    <ProgressDialog
+      open
+      onClose={onClose}
+      title={`Test ${provider.slug}`}
+      phase={phase}
+      headline={pending ? "Testing connection…" : result.ok ? "Connected" : "Connection failed"}
+      subline={pending ? "Sending one small structured request, the same kind judges send." : result.ok ? "Judges and simulated users can use this provider." : "Judges using this provider will report INCONCLUSIVE until this is fixed."}
+      steps={steps}
+      actions={!pending && <Button onClick={onRetry}><Plug size={12} /> Test again</Button>}
+    >
+      {!pending && result.raw && <div><div className="mb-1 text-[12px] text-faint">Raw reply</div><pre className="mono max-h-40 overflow-auto rounded-lg border border-line bg-subtle/50 p-2.5 text-[11.5px] whitespace-pre-wrap">{result.raw}</pre></div>}
+    </ProgressDialog>
+  );
+}
+
 export function ProvidersPage() {
   const q = useQuery({ queryKey: ["providers"], queryFn: () => api("/model-providers") });
   const [edit, setEdit] = useState<any>(null);
   const [probe, setProbe] = useState<Record<string, any>>({});
+  const [testing, setTesting] = useState<any>(null);
   const test = useMutation({
     mutationFn: (id: string) => post(`/model-providers/${id}/test`),
-    onMutate: (id) => setProbe((p) => ({ ...p, [id]: { pending: true } })),
+    onMutate: (id) => setProbe((p) => ({ ...p, [id]: { pending: true, started: Date.now() } })),
     onSuccess: (r, id) => setProbe((p) => ({ ...p, [id]: r })),
     onError: (e: any, id) => setProbe((p) => ({ ...p, [id]: { ok: false, error: e.message } })),
   });
+  const runTest = (row: any) => { setTesting(row); test.mutate(row.id); };
   return (
     <>
       <PageHeader
@@ -42,10 +73,17 @@ export function ProvidersPage() {
               { header: "Pricing / 1M tok", id: "price", cell: ({ row }) => row.original.input_price_per_mtok == null ? <span className="text-faint" title="Unknown cost is reported as unknown, never as zero">unknown</span> : <span className="tabular-nums">${row.original.input_price_per_mtok} / ${row.original.output_price_per_mtok}</span> },
               { header: "Connection", id: "probe", cell: ({ row }) => {
                 const p = probe[row.original.id];
+                const dot = !p || p.pending ? null : p.ok ? "bg-pass" : "bg-fail";
                 return (
-                  <div className="flex items-center gap-2">
-                    <Button size="sm" onClick={(e) => { e.stopPropagation(); test.mutate(row.original.id); }} disabled={p?.pending}><Plug size={11} /> Test</Button>
-                    {p && !p.pending && (p.ok ? <Badge tone="pass">ok · {p.latency_ms}ms</Badge> : <span className="max-w-[260px] truncate text-xs text-fail" title={p.error ?? p.raw}>{p.error ?? "reached, but the reply was not the expected JSON"}</span>)}
+                  <div className="flex items-center gap-2 whitespace-nowrap">
+                    <Button size="sm" onClick={(e) => { e.stopPropagation(); runTest(row.original); }} disabled={p?.pending}><Plug size={11} /> {p?.pending ? "Testing…" : "Test"}</Button>
+                    <span className="inline-flex w-[68px]">
+                      {dot && (
+                        <button onClick={(e) => { e.stopPropagation(); setTesting(row.original); }} className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[12px] text-muted tabular-nums hover:bg-subtle hover:text-fg" title={p.ok ? `Replied in ${Math.round(p.latency_ms)} ms. Show the last test result` : "Show the last test result"}>
+                          <span className={cx("h-2 w-2 shrink-0 rounded-full", dot)} />{p.ok ? fmtLatency(p.latency_ms) : "failed"}
+                        </button>
+                      )}
+                    </span>
                   </div>
                 );
               } },
@@ -54,6 +92,7 @@ export function ProvidersPage() {
         </Query>
       </Panel>
       {edit && <ProviderDialog value={edit} presets={q.data?.presets ?? []} onClose={() => setEdit(null)} />}
+      {testing && <ProviderTestDialog provider={testing} result={probe[testing.id]} onClose={() => setTesting(null)} onRetry={() => runTest(testing)} />}
     </>
   );
 }
@@ -498,7 +537,7 @@ export function CalibrationRunDetail() {
               </Panel>
             )}
             <Panel pad={false} title={
-              <div className="flex gap-1">{[["disagree", "Disagreements"], ["inconclusive", "Inconclusive"], ["all", "All"]].map(([k, l]) => <button key={k} onClick={() => setFilter(k!)} className={cx("rounded px-1.5 py-0.5 text-xs font-normal", filter === k ? "bg-subtle font-medium text-fg" : "text-muted hover:text-fg")}>{l}</button>)}</div>
+              <FilterChips label="Item filter" options={["disagree", "inconclusive", "all"]} value={filter} onChange={setFilter} render={(k) => ({ disagree: "Disagreements", inconclusive: "Inconclusive", all: "All" } as Record<string, string>)[k]} />
             }>
               {rows.length === 0 ? <Empty title="Nothing here" /> : (
                 <div className="divide-y divide-line">

@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BuildingsIcon, CodeIcon, CubeIcon, FlaskIcon, GlobeHemisphereWestIcon, HeartbeatIcon as HeartPulse, LockSimpleIcon as Lock, LockSimpleOpenIcon as Unlock, RocketLaunchIcon as Rocket, HardDrivesIcon as Server, StackIcon, ArrowCounterClockwiseIcon as Undo2 } from "@phosphor-icons/react";
 import type { Icon } from "@phosphor-icons/react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
+import { type Phase, ProgressDialog, type Step } from "../components/ProgressDialog";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   Badge, Button, cx, DataTable, Dialog, Empty, ErrorState, Json, KV, Label, Mono, PageHeader, Panel, Query, Select, Status, Textarea,
@@ -353,16 +354,67 @@ export function DeployDialog({ env, release, onClose }: { env?: string; release?
 
 const CHECK_TONE: Record<string, string> = { PASS: "text-pass", FAIL: "text-fail", REVIEW: "text-warn" };
 
+function HealthCheckDialog({ hc, dep, onClose, onRetry }: { hc: { requested: boolean; result?: any; timedOut?: boolean; error?: unknown }; dep: any; onClose: () => void; onRetry: () => void }) {
+  const r = hc.result;
+  const healthy = r?.status === "healthy";
+  const unobservable = r?.status === "not_observable";
+  const phase: Phase = hc.error ? "failure" : r ? (healthy ? "success" : unobservable ? "warning" : "failure") : hc.timedOut ? "warning" : "running";
+  const target = `${dep.environment} · ${dep.agent?.slug}@${dep.agent_version?.version}`;
+  const imageOk = r && r.image !== undefined ? r.image === dep.artifact_digest : undefined;
+  const steps: Step[] = [
+    { label: "Health check requested", detail: hc.error ? (hc.error instanceof Error ? hc.error.message : String(hc.error)) : undefined, state: hc.error ? "fail" : hc.requested ? "done" : "active" },
+    { label: "Worker probes the deployment", detail: hc.timedOut && !r ? "No result after 30 s. Is the worker running?" : undefined, state: hc.error ? "skip" : r ? "done" : hc.timedOut ? "fail" : hc.requested ? "active" : "pending" },
+  ];
+  if (r && !unobservable) {
+    steps.push(
+      { label: "Container runs the approved image", detail: r.image ? <span className="mono">{short(r.image, 18)}</span> : r.reason, state: imageOk === false || (r.reason && r.image === undefined) ? "fail" : imageOk ? "done" : "skip" },
+      { label: "Container is running", detail: r.running === false ? r.reason : undefined, state: r.running ? "done" : r.running === false ? "fail" : "skip" },
+      { label: "Health endpoint answered", detail: r.http_status ? `HTTP ${r.http_status}${r.agent_health?.version ? ` · agent reports ${r.agent_health.status ?? "ok"}, v${r.agent_health.version}` : ""}` : r.http_error ?? undefined, state: r.http_status === 200 ? "done" : r.http_status || r.http_error ? "fail" : "skip" },
+    );
+  }
+  const headline = hc.error ? "Could not start the check" : r ? (healthy ? "Healthy" : unobservable ? "Not observable" : "Unhealthy") : hc.timedOut ? "Still waiting" : hc.requested ? "Checking health…" : "Starting…";
+  const subline = r
+    ? healthy ? `The deployment serves the approved artifact and responds. Checked ${ago(r.at)}.` : unobservable ? "The platform cannot reach this environment; health is reported by the customer." : r.reason ?? "The deployment did not pass the health check."
+    : hc.timedOut ? "The check was requested but no result has arrived yet. The page keeps updating in the background." : target;
+  return (
+    <ProgressDialog open onClose={onClose} title="Health check" phase={phase} headline={headline} subline={subline} steps={steps}
+      actions={!waitingPhase(phase) && <Button onClick={onRetry}><HeartPulse size={13} /> Check again</Button>} />
+  );
+}
+const waitingPhase = (p: Phase) => p === "running";
+
 export function DeploymentDetail() {
   const { id } = useParams();
-  const qc = useQueryClient();
+  // Health check runs in the worker: the dialog shows it was requested, waits for a newer
+  // health_checked_at on the deployment, then shows the result the adapter recorded.
+  const [hc, setHc] = useState<null | { prev: string | null; requested: boolean; started: number; result?: any; timedOut?: boolean; error?: unknown }>(null);
+  const waiting = !!hc && !hc.result && !hc.timedOut && !hc.error;
   const q = useQuery({
     queryKey: ["deployment", id],
     queryFn: () => api(`/deployments/${id}`),
-    refetchInterval: (query) => (IN_FLIGHT.has((query.state.data as any)?.status) ? 1500 : 6000),
+    refetchInterval: (query) => (waiting ? 1000 : IN_FLIGHT.has((query.state.data as any)?.status) ? 1500 : 6000),
   });
   const [rbOpen, setRbOpen] = useState(false);
-  const health = useMutation({ meta: { success: "Health check started", errorToast: true },  mutationFn: () => post(`/deployments/${id}/health-check`), onSuccess: () => setTimeout(() => qc.invalidateQueries({ queryKey: ["deployment", id] }), 1500) });
+  const health = useMutation({
+    mutationFn: () => post(`/deployments/${id}/health-check`),
+    onSuccess: () => setHc((h) => h && { ...h, requested: true }),
+    onError: (error) => setHc((h) => h && { ...h, error }),
+  });
+  const startHealth = (d: any) => { setHc({ prev: d.health_checked_at ?? null, requested: false, started: Date.now() }); health.mutate(); };
+  const dep: any = q.data;
+  useEffect(() => {
+    if (!waiting || !hc?.requested || !dep) return;
+    if (dep.health_checked_at && dep.health_checked_at !== hc.prev) {
+      const minShow = Math.max(0, 900 - (Date.now() - hc.started));
+      const t = setTimeout(() => setHc((h) => h && { ...h, result: { status: dep.health_status, at: dep.health_checked_at, ...(dep.details?.last_health ?? {}) } }), minShow);
+      return () => clearTimeout(t);
+    }
+  }, [waiting, hc?.requested, hc?.prev, hc?.started, dep?.health_checked_at]);
+  useEffect(() => {
+    if (!waiting) return;
+    const t = setTimeout(() => setHc((h) => (h && !h.result ? { ...h, timedOut: true } : h)), 30_000);
+    return () => clearTimeout(t);
+  }, [waiting]);
   return (
     <Query q={q}>
       {(d: any) => {
@@ -375,11 +427,11 @@ export function DeploymentDetail() {
               title={<span className="flex items-center gap-2">{d.kind === "rollback" ? "Rollback" : "Deployment"} {d.agent?.slug}<span className="mono text-muted">@{d.agent_version?.version}</span> <Status value={d.status} /></span>}
               subtitle={<span>{d.active ? "serving" : "not serving"} · requested by {d.requested_by} · {ago(d.created_at)}{d.reason && <> · “{d.reason}”</>}</span>}
               actions={<>
-                <Button onClick={() => health.mutate()} disabled={!d.active || health.isPending}><HeartPulse size={13} /> Health check</Button>
+                <Button onClick={() => startHealth(d)} disabled={!d.active || waiting}><HeartPulse size={13} /> {waiting ? "Checking…" : "Health check"}</Button>
                 <Button variant="danger" onClick={() => setRbOpen(true)} disabled={!canRollback}><Undo2 size={13} /> Roll back</Button>
               </>}
             />
-            {health.error && <div className="mb-3"><ErrorState error={health.error} /></div>}
+            {hc && <HealthCheckDialog hc={hc} dep={d} onClose={() => setHc(null)} onRetry={() => startHealth(d)} />}
             {d.status === "BLOCKED" && (
               <div className="mb-4 rounded-lg border border-fail/30 bg-fail/5 p-4 text-fail">
                 <div className="text-base font-semibold">Deployment refused</div>

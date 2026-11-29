@@ -1,5 +1,6 @@
+import { type Phase, ProgressDialog, type Step } from "../components/ProgressDialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CaretLeftIcon as ChevronLeft, CaretRightIcon as ChevronRight, DownloadSimpleIcon as Download, PlusIcon as Plus, ShieldWarningIcon as ShieldAlert, ShieldCheckIcon as ShieldCheck, ShieldIcon as ShieldQuestion } from "@phosphor-icons/react";
+import { ArrowsClockwiseIcon as ArrowsClockwise, CaretLeftIcon as ChevronLeft, CaretRightIcon as ChevronRight, DownloadSimpleIcon as Download, PlusIcon as Plus, ShieldWarningIcon as ShieldAlert, ShieldCheckIcon as ShieldCheck, ShieldIcon as ShieldQuestion } from "@phosphor-icons/react";
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
@@ -327,13 +328,52 @@ const BANNER: Record<string, { icon: any; cls: string; text: string }> = {
   INCONCLUSIVE: { icon: ShieldQuestion, cls: "border-warn/30 bg-warn/5 text-warn", text: "Insufficient evidence for a decision" },
 };
 
+function EvaluateDialog({ ev, release, onClose, onRetry }: { ev: { prev: any; result?: any; error?: unknown }; release: any; onClose: () => void; onRetry: () => void }) {
+  const d = ev.result;
+  const rules: any[] = d?.rule_results ?? [];
+  const n = (s: string) => rules.filter((x) => x.status === s).length;
+  const phase: Phase = ev.error ? "failure" : !d ? "running" : d.decision === "PASS" ? "success" : d.decision === "REVIEW" ? "warning" : "failure";
+  const runs = release.evaluation_run_ids?.length ?? 0;
+  const ruleCount = rules.length || release.decision?.rule_results?.length;
+  const steps: Step[] = [
+    { label: `Collect evidence from ${runs} evaluation run${runs === 1 ? "" : "s"}`, state: ev.error ? "fail" : d ? "done" : "active", detail: ev.error ? (ev.error instanceof Error ? ev.error.message : String(ev.error)) : undefined },
+    { label: <>Apply policy <span className="mono">{release.policy?.slug} v{release.policy?.version}</span>{ruleCount ? ` (${ruleCount} rules)` : ""}</>, state: ev.error ? "skip" : d ? "done" : "active", detail: d ? `${n("PASS")} passed · ${n("FAIL")} failed · ${n("MISSING_EVIDENCE")} missing evidence · ${n("INCONCLUSIVE")} inconclusive` : undefined },
+    { label: "Record an immutable decision bound to the artifact", state: ev.error ? "skip" : d ? "done" : "active", detail: d?.evidence_digest ? <>evidence <span className="mono">{short(d.evidence_digest, 16)}</span></> : undefined },
+  ];
+  const headline = ev.error ? "Evaluation failed" : !d ? "Evaluating release…" : d.decision === "PASS" ? "PASS · approved" : d.decision === "REVIEW" ? "REVIEW · needs a human" : "BLOCK · release blocked";
+  const changed = d && ev.prev && ev.prev.decision !== d.decision;
+  return (
+    <ProgressDialog open onClose={onClose} title="Re-evaluate release" phase={phase} headline={headline}
+      subline={!d && !ev.error ? `${release.agent?.slug}@${release.agent_version?.version} against its release policy` : d?.reason}
+      steps={steps}
+      actions={(d || ev.error) && <Button onClick={onRetry}><ArrowsClockwise size={13} /> Evaluate again</Button>}
+    >
+      {d && (
+        <div className={cx("rounded-lg border px-3 py-2.5 text-[12.5px]", changed ? "border-info/30 bg-info/5 text-fg" : "border-line bg-subtle/40 text-muted")}>
+          {ev.prev ? (changed ? <>Decision changed from <Status value={ev.prev.decision} /> to <Status value={d.decision} />.</> : <>Same decision as before (<Status value={d.decision} />); the evidence did not change the outcome.</>) : <>First decision for this release.</>}
+        </div>
+      )}
+    </ProgressDialog>
+  );
+}
+
 export function ReleaseDetail() {
   const { id } = useParams();
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["release", id], queryFn: () => api(`/releases/${id}`) });
   const [comment, setComment] = useState("");
   const refresh = () => qc.invalidateQueries({ queryKey: ["release", id] });
-  const evaluate = useMutation({ meta: { success: "Release gate evaluated", errorToast: true },  mutationFn: () => post(`/releases/${id}/evaluate`), onSuccess: refresh });
+  // Re-evaluation is synchronous; the dialog stays up at least briefly so the result reads as an answer.
+  const [ev, setEv] = useState<null | { prev: any; started: number; result?: any; error?: unknown }>(null);
+  const evaluate = useMutation({
+    mutationFn: () => post(`/releases/${id}/evaluate`),
+    onSuccess: (dec) => {
+      const wait = Math.max(0, 900 - (Date.now() - (ev?.started ?? Date.now())));
+      setTimeout(() => { setEv((e) => e && { ...e, result: dec }); refresh(); }, wait);
+    },
+    onError: (error) => setEv((e) => e && { ...e, error }),
+  });
+  const startEvaluate = (r: any) => { setEv({ prev: r.decision, started: Date.now() }); evaluate.mutate(); };
   const review = useMutation({ meta: { success: "Review recorded", errorToast: true },  mutationFn: (verdict: string) => post(`/releases/${id}/reviews`, { verdict, comment }), onSuccess: () => { setComment(""); refresh(); } });
   const exportEvidence = async () => download(`release-${id}-evidence.json`, await api(`/releases/${id}/evidence`));
   return (
@@ -348,11 +388,12 @@ export function ReleaseDetail() {
               title={r.name}
               subtitle={<span className="flex flex-wrap items-center gap-3"><Link className="hover:text-fg" to={`/agents/${r.agent?.id}`}>{r.agent?.slug}<span className="mono">@{r.agent_version?.version}</span></Link><Status value={r.agent?.risk_level} /><span>created by {r.created_by} · {ago(r.created_at)}</span></span>}
               actions={<>
-                <Button onClick={() => evaluate.mutate()} disabled={evaluate.isPending}>Re-evaluate</Button>
+                <Button onClick={() => startEvaluate(r)} disabled={evaluate.isPending}><ArrowsClockwise size={13} /> Re-evaluate</Button>
                 <Button onClick={exportEvidence} disabled={!d}><Download size={13} /> Evidence</Button>
               </>}
             />
-            {(evaluate.error || review.error) && <div className="mb-3"><ErrorState error={evaluate.error ?? review.error} /></div>}
+            {review.error && <div className="mb-3"><ErrorState error={review.error} /></div>}
+            {ev && <EvaluateDialog ev={ev} release={r} onClose={() => setEv(null)} onRetry={() => startEvaluate(r)} />}
             {b && d && (
               <div className={cx("mb-4 flex items-start gap-3 rounded-lg border p-4", b.cls)}>
                 <b.icon size={22} className="mt-0.5 shrink-0" />
