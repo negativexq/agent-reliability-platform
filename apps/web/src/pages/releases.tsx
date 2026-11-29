@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { DownloadSimpleIcon as Download, PlusIcon as Plus, ShieldWarningIcon as ShieldAlert, ShieldCheckIcon as ShieldCheck, ShieldIcon as ShieldQuestion } from "@phosphor-icons/react";
+import { CaretLeftIcon as ChevronLeft, CaretRightIcon as ChevronRight, DownloadSimpleIcon as Download, PlusIcon as Plus, ShieldWarningIcon as ShieldAlert, ShieldCheckIcon as ShieldCheck, ShieldIcon as ShieldQuestion } from "@phosphor-icons/react";
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
-  Button, cx, DataTable, Dialog, Empty, ErrorState, FilterChips, KV, Label, Mono, PageHeader, Panel, Query, Select, Status, Textarea,
+  Button, cx, DataTable, Dialog, Empty, ErrorState, FilterChips, Json, KV, Sheet, Label, Mono, PageHeader, Panel, Query, Select, Status, Textarea,
 } from "../components/ui";
 import { api, post } from "../lib/api";
 import { ReleaseDeployments } from "./deployments";
@@ -127,17 +127,149 @@ function RuleValue({ label, v, tone }: { label: string; v: unknown; tone?: strin
   );
 }
 
-/** Policy rule results as a responsive list: result, rule, expected vs actual, explanation. */
+const STATUS_MEANING: Record<string, string> = {
+  FAIL: "The evidence violates this rule. A failing critical rule blocks the release; other failures send it to review or block it, depending on the policy.",
+  MISSING_EVIDENCE: "The platform could not find the evidence this rule needs, so it cannot pass. Missing evidence is never treated as a pass.",
+  INCONCLUSIVE: "The rule could not be decided yet, for example because a human review is still pending.",
+  PASS: "The evidence satisfies this rule.",
+  NOT_APPLICABLE: "This rule does not apply to this release.",
+};
+
+const BANNER_TONE: Record<string, string> = {
+  FAIL: "border-fail/30 bg-fail/5",
+  MISSING_EVIDENCE: "border-warn/30 bg-warn/5",
+  INCONCLUSIVE: "border-warn/30 bg-warn/5",
+  PASS: "border-pass/30 bg-pass/5",
+};
+
+function ValueBlock({ label, v, tone }: { label: string; v: unknown; tone?: string }) {
+  const isObj = v != null && typeof v === "object";
+  return (
+    <div className="min-w-0 rounded-lg border border-line bg-subtle/40 p-3">
+      <div className="text-[12px] text-faint">{label}</div>
+      {isObj
+        ? <div className="mt-1.5"><Json value={v} maxHeight={240} /></div>
+        : <div className={cx("mono mt-1 text-[15px] font-semibold break-all", tone ?? "text-fg")}>{fmt(v)}</div>}
+    </div>
+  );
+}
+
+/** Rate with its confidence interval against the policy threshold (expected like ">= 0.95"). */
+function RateEvidence({ ev, expected }: { ev: any; expected: unknown }) {
+  const thr = typeof expected === "string" ? Number(expected.replace(/[^0-9.]/g, "")) : NaN;
+  const pctOf = (x: number) => `${Math.max(0, Math.min(1, x)) * 100}%`;
+  const ok = !Number.isNaN(thr) && ev.ci_low >= thr;
+  return (
+    <div className="rounded-lg border border-line p-4">
+      <div className="flex items-baseline justify-between gap-3">
+        <div><span className="text-[22px] font-semibold tabular-nums">{pct(ev.rate, 1)}</span><span className="ml-2 text-[12.5px] text-muted">{ev.successes}/{ev.n} succeeded</span></div>
+        <span className="text-[12px] text-muted">95% Wilson CI {pct(ev.ci_low, 1)} – {pct(ev.ci_high, 1)}</span>
+      </div>
+      <div className="relative mt-4 h-2 rounded-full bg-subtle">
+        <div className={cx("absolute inset-y-0 rounded-full opacity-35", ok ? "bg-pass" : "bg-fail")} style={{ left: pctOf(ev.ci_low), width: `calc(${pctOf(ev.ci_high)} - ${pctOf(ev.ci_low)})` }} />
+        <div className={cx("absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-panel", ok ? "bg-pass" : "bg-fail")} style={{ left: pctOf(ev.rate) }} />
+        {!Number.isNaN(thr) && (
+          <div className="absolute -top-1.5 -bottom-1.5 w-0.5 -translate-x-1/2 bg-fg" style={{ left: pctOf(thr) }}>
+            <span className={cx("absolute top-full mt-1 text-[11px] whitespace-nowrap text-muted", thr > 0.85 ? "right-0" : thr < 0.15 ? "left-0" : "-translate-x-1/2")}>threshold {pct(thr, 0)}</span>
+          </div>
+        )}
+      </div>
+      <p className="mt-7 text-[12px] text-muted">{ok ? "Even the lower bound of the interval clears the threshold." : "The rate, or the lower bound of its interval, is below the threshold."}</p>
+    </div>
+  );
+}
+
+function EvidenceView({ rule }: { rule: any }) {
+  const ev = rule.evidence ?? {};
+  const entries = Object.entries(ev);
+  if (!entries.length) return <p className="text-[12.5px] text-faint">No additional evidence was recorded for this rule.</p>;
+  const isRate = typeof ev.rate === "number" && typeof ev.ci_low === "number" && typeof ev.n === "number";
+  const rest = entries.filter(([k]) => !isRate || !["rate", "ci_low", "ci_high", "n", "successes"].includes(k));
+  return (
+    <div className="space-y-3">
+      {isRate && <RateEvidence ev={ev} expected={rule.expected} />}
+      {rest.length > 0 && (
+        <dl className="divide-y divide-line rounded-lg border border-line">
+          {rest.map(([k, v]) => (
+            <div key={k} className="grid grid-cols-[minmax(0,140px)_minmax(0,1fr)] gap-3 px-3 py-2.5">
+              <dt className="mono text-[12px] text-faint">{k}</dt>
+              <dd className="min-w-0 text-[13px]">
+                {Array.isArray(v) && v.every((x) => typeof x !== "object")
+                  ? <div className="flex flex-wrap gap-1">{v.map((x, i) => <span key={i} className="mono rounded bg-subtle px-1.5 py-0.5 text-[12px]">{String(x)}</span>)}</div>
+                  : v != null && typeof v === "object" ? <Json value={v} maxHeight={200} /> : <span className="mono break-all">{String(v)}</span>}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </div>
+  );
+}
+
+function RuleSheet({ rules, index, onIndex, onClose }: { rules: any[]; index: number | null; onIndex: (i: number) => void; onClose: () => void }) {
+  const r = index == null ? null : rules[index];
+  return (
+    <Sheet
+      open={!!r}
+      onClose={onClose}
+      label="Policy rule"
+      title={<span className="mono">{r?.rule}</span>}
+      subtitle={r && <span className="inline-flex flex-wrap items-center gap-2"><Status value={r.status} /><span>{r.category} · {r.severity}</span></span>}
+    >
+      {r && (
+        <div className="space-y-6">
+          <div className={cx("rounded-lg border p-3.5 text-[13px] leading-relaxed", BANNER_TONE[r.status] ?? "border-line bg-subtle/40")}>
+            <p className="font-medium text-fg">{r.explanation}</p>
+            <p className="mt-1 text-[12.5px] text-muted">{STATUS_MEANING[r.status] ?? ""}</p>
+          </div>
+          <section>
+            <h3 className="mb-2 text-[13px] font-semibold">Expected and actual</h3>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <ValueBlock label="Expected (policy)" v={r.expected} />
+              <ValueBlock label="Actual (evidence)" v={r.actual} tone={r.status === "FAIL" ? "text-fail" : undefined} />
+            </div>
+          </section>
+          <section>
+            <h3 className="mb-2 text-[13px] font-semibold">Evidence</h3>
+            <EvidenceView rule={r} />
+          </section>
+          <details className="group rounded-lg border border-line">
+            <summary className="cursor-pointer list-none px-3 py-2.5 text-[12.5px] font-medium text-muted hover:text-fg">Raw rule result (JSON)</summary>
+            <div className="border-t border-line p-3"><Json value={r} maxHeight={360} /></div>
+          </details>
+          <div className="flex items-center justify-between gap-2 border-t border-line pt-4">
+            <Button size="sm" onClick={() => onIndex(index! - 1)} disabled={index === 0}><ChevronLeft size={12} /> Previous rule</Button>
+            <span className="text-[12px] tabular-nums text-faint">{index! + 1} / {rules.length}</span>
+            <Button size="sm" onClick={() => onIndex(index! + 1)} disabled={index === rules.length - 1}>Next rule <ChevronRight size={12} /></Button>
+          </div>
+        </div>
+      )}
+    </Sheet>
+  );
+}
+
+/** Policy rule results as a responsive list: result, rule, expected vs actual, explanation. Click a row for details. */
 export function RuleTable({ rules }: { rules: any[] }) {
   const sorted = useMemo(() => [...rules].sort((a, b) => (ORDER[a.status] ?? 9) - (ORDER[b.status] ?? 9)), [rules]);
+  const [open, setOpen] = useState<number | null>(null);
   if (!sorted.length) return <Empty title="No rules match this filter" />;
   return (
+    <>
     <ul className="divide-y divide-line">
-      {sorted.map((r) => {
+      {sorted.map((r, i) => {
         const t = RULE_TONE[r.status] ?? RULE_TONE.NOT_APPLICABLE!;
         return (
-          <li key={r.rule} className={cx("relative grid grid-cols-[minmax(0,1fr)] gap-x-5 gap-y-2 py-3 pr-4 pl-5 md:grid-cols-[minmax(170px,1fr)_minmax(0,1.15fr)] 2xl:grid-cols-[minmax(190px,0.9fr)_minmax(0,1fr)_minmax(0,1.3fr)]", t.row)}>
+          <li
+            key={r.rule}
+            role="button"
+            tabIndex={0}
+            aria-label={`${r.rule}: ${r.status}. Show details`}
+            onClick={() => setOpen(i)}
+            onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpen(i); } }}
+            className={cx("group relative grid cursor-pointer grid-cols-[minmax(0,1fr)] gap-x-5 gap-y-2 py-3 pr-10 pl-5 transition-colors hover:bg-subtle/60 focus-visible:bg-subtle/60 focus-visible:outline-offset-[-2px] md:grid-cols-[minmax(170px,1fr)_minmax(0,1.15fr)] 2xl:grid-cols-[minmax(190px,0.9fr)_minmax(0,1fr)_minmax(0,1.3fr)]", t.row, open === i && "bg-info/5")}
+          >
             <span className={cx("absolute inset-y-2 left-0 w-[3px] rounded-r", t.bar)} aria-hidden />
+            <ChevronRight size={14} className="absolute top-1/2 right-3.5 -translate-y-1/2 text-faint transition-transform group-hover:translate-x-0.5 group-hover:text-fg" aria-hidden />
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <Status value={r.status} />
@@ -149,11 +281,13 @@ export function RuleTable({ rules }: { rules: any[] }) {
               <RuleValue label="Expected" v={r.expected} />
               <RuleValue label="Actual" v={r.actual} tone={r.status === "FAIL" ? "font-semibold text-fail" : "text-fg"} />
             </div>
-            <p className="min-w-0 text-[12.5px] leading-snug text-muted md:col-span-2 2xl:col-span-1 2xl:self-center">{r.explanation}</p>
+            <p className="line-clamp-3 min-w-0 text-[12.5px] leading-snug text-muted md:col-span-2 2xl:col-span-1 2xl:self-center">{r.explanation}</p>
           </li>
         );
       })}
     </ul>
+    <RuleSheet rules={sorted} index={open} onIndex={setOpen} onClose={() => setOpen(null)} />
+    </>
   );
 }
 
