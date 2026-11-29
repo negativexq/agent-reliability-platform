@@ -3,6 +3,7 @@ import { WarningOctagonIcon as AlertOctagon, RobotIcon as Bot, FlaskIcon as Flas
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Badge, DataTable, Empty, KV, Mono, PageHeader, Panel, Progress, Query, Sheet, Stat, Status } from "../components/ui";
+import { GettingStarted } from "../components/GettingStarted";
 import { controlLabel, evaluatorLabel } from "../lib/evaluators";
 import { ReasonText } from "../components/ReasonText";
 import { api } from "../lib/api";
@@ -19,6 +20,7 @@ export function OverviewPage() {
           const dec = d.counts.release_decisions;
           return (
             <div className="space-y-4">
+              <GettingStarted />
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
                 <Stat icon={Bot} label="Registered agents" value={d.counts.agents} foot={[["With a release", d.fleet.filter((a: any) => a.release_status).length]]} />
                 <Stat icon={TriangleAlert} label="Needs attention" value={d.counts.agents_attention} tone={d.counts.agents_attention ? "warn" : undefined} hint="critical failures or a blocked release" />
@@ -29,7 +31,7 @@ export function OverviewPage() {
 
               <Panel title="Agent fleet" description="Latest version, last evaluation and release state of every agent." pad={false}>
                 {d.fleet.length === 0 ? (
-                  <Empty title="No agents registered">Run <code className="mono">make demo</code> or register an agent from the Agents page.</Empty>
+                  <Empty title="No agents yet">Register the agent you want to test on the Agents page. To explore with sample data instead, run <code className="mono">make demo</code>.</Empty>
                 ) : (
                   <DataTable
                     data={d.fleet}
