@@ -647,7 +647,7 @@ export function Sheet({ open, onClose, title, subtitle, children, label }: { ope
           </div>
           <CloseButton onClose={onClose} />
         </header>
-        <div className="min-h-0 flex-1 overflow-y-auto p-5">{children}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5">{children}</div>
       </div>
     </div>
   );

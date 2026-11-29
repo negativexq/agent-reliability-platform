@@ -268,7 +268,7 @@ export function Layout() {
             <kbd className="mono ml-auto rounded border border-line px-1 text-[10.5px]">⌘K</kbd>
           </button>
         </div>
-        <nav className="flex-1 overflow-y-auto px-3 py-2" aria-label="Main">
+        <nav className="flex-1 overflow-y-auto overscroll-none px-3 py-2" aria-label="Main">
           {NAV.map((g) => (
             <div key={g.group} className="mb-4">
               <div className="mb-1 px-2 text-[12px] font-medium text-faint">{g.group}</div>
@@ -321,7 +321,7 @@ export function Layout() {
               <ProfileMenu online={online} authError={!!me.error} dark={dark} setDark={setDark} />
             </div>
           </header>
-          <main className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">
+          <main className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-none">
             <div className="mx-auto max-w-[1440px] px-4 py-6 md:px-7">
               <Outlet />
             </div>
