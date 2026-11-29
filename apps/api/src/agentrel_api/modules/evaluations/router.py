@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 import yaml
@@ -190,6 +190,21 @@ def failure_groups(run_id: UUID, db: Session = Depends(get_db), p: Principal = D
 
     run = service.get_run(db, p, run_id)
     return groups(db, p.workspace_id, run.id)
+
+
+class RescoreIn(BaseModel):
+    source: Literal["recorded", "latest"] = "latest"
+
+
+@router.post("/evaluation-runs/{run_id}/rescore")
+def rescore(run_id: UUID, body: RescoreIn, db: Session = Depends(get_db), p: Principal = Depends(reader)):
+    """Preview: checks recorded executions again without calling the agent. Nothing is stored."""
+    from agentrel_api.modules.evaluations.rescore import rescore as run_rescore
+
+    run = service.get_run(db, p, run_id)
+    if run.status not in ("completed", "failed", "cancelled"):
+        raise ValidationFailed("the run is still in progress; re-score it when it has finished")
+    return run_rescore(db, p.workspace_id, run.id, body.source)
 
 
 @router.post("/evaluation-runs/{run_id}/cancel")

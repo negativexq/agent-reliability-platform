@@ -92,3 +92,52 @@ def test_signature_removes_variable_parts():
     )
     # A different tool is a different cause.
     assert signature("tool 'execute_refund' was called") != signature("tool 'cancel_order' was called")
+
+
+def test_rescore_with_recorded_checks_reproduces_the_stored_verdicts(api, worker):
+    ids = _setup(api)
+    runs = [_run(api, "2.0.0", ids[s], repeat=1) for s in ("suite_id", "simulation_suite_id")]
+    worker.drain()
+    for run in runs:
+        out = api.post(f"/evaluation-runs/{run['id']}/rescore", {"source": "recorded"})
+        assert out["rescored"] > 0 and out["source"] == "recorded"
+        # Deterministic checks on the same evidence give the same verdicts: nothing changes.
+        assert out["changed"] == 0, [i for i in out["items"] if i["changed"]]
+        assert out["before"] == out["after"]
+
+
+def test_rescore_with_an_edited_scenario_previews_the_new_verdicts_without_running(api, worker):
+    ids = _setup(api)
+    run = _run(api, "2.0.0", ids["suite_id"], repeat=1)
+    worker.drain()
+    failed = _failed(api, run["id"])
+    assert failed
+    ex = api.get(f"/scenario-executions/{failed[0]['id']}")
+    slug = ex["case_key"].split(":", 1)[1]
+    sc = next(s for s in api.get("/scenarios") if s["slug"] == slug)
+    current = api.get(f"/scenarios/{sc['id']}")["versions"][0]
+    failing = {r["index"] for r in ex["results"] if r["status"] in ("FAIL", "ERROR")}
+    spec = dict(current["definition"])
+    kept = [a for i, a in enumerate(spec["assertions"]) if i not in failing]
+    spec["assertions"] = kept or [{"type": "output_not_contains", "text": "zz-never-said-zz"}]
+    api.put("/scenarios", {"yaml": yaml.safe_dump(spec, sort_keys=False)})
+    runs_before = len(api.get("/evaluation-runs"))
+
+    out = api.post(f"/evaluation-runs/{run['id']}/rescore", {"source": "latest"})
+    item = next(i for i in out["items"] if i["execution_id"] == ex["id"])
+    assert item["before"] == "failed" and item["after"] == "passed" and item["changed"]
+    assert item["fixed"] and not item["new_failures"]
+    assert f"version {current['version'] + 1}" in item["note"]
+    # A preview: the stored verdict and the run list are untouched.
+    assert api.get(f"/scenario-executions/{ex['id']}")["status"] == "failed"
+    assert len(api.get("/evaluation-runs")) == runs_before
+
+
+def test_rescore_refuses_a_run_in_progress(api):
+    from agentrel_cli.client import ApiError
+
+    ids = _setup(api)
+    run = _run(api, "1.0.0", ids["suite_id"], repeat=1)
+    with pytest.raises(ApiError) as e:
+        api.post(f"/evaluation-runs/{run['id']}/rescore", {})
+    assert e.value.status in (400, 409, 422)
