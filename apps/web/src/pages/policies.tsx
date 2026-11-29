@@ -30,7 +30,7 @@ export function PoliciesPage() {
   const templates = useQuery({ queryKey: ["policy-templates"], queryFn: () => api("/policy-templates"), enabled: creating });
   return (
     <>
-      <PageHeader title="Policies" subtitle="Versioned policy-as-code. Declarative rules only; evaluated deterministically." actions={<Button variant="primary" onClick={() => setCreating(true)}><Plus size={13} /> New policy</Button>} />
+      <PageHeader title="Policies" subtitle="The rules a release must meet before it can ship." actions={<Button variant="primary" onClick={() => setCreating(true)}><Plus size={13} /> New policy</Button>} />
       {creating ? (
         <>
           <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">

@@ -13,7 +13,7 @@ export function DatasetsPage() {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <PageHeader title="Datasets" subtitle="Golden datasets with immutable, copy-on-write versions." actions={<Button variant="primary" onClick={() => setOpen(true)}><Plus size={13} /> New dataset</Button>} />
+      <PageHeader title="Datasets" subtitle="Reference inputs and expected answers. Each change creates a new version; old versions stay as they were." actions={<Button variant="primary" onClick={() => setOpen(true)}><Plus size={13} /> New dataset</Button>} />
       <Panel pad={false}>
         <Query q={q}>
           {(rows: any[]) => (

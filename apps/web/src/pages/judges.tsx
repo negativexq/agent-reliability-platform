@@ -58,7 +58,7 @@ export function ProvidersPage() {
     <>
       <PageHeader
         title="Model providers"
-        subtitle="OpenAI-compatible endpoints (Ollama, LiteLLM, vLLM, OpenAI) used by LLM judges and simulated users. Hosts must be on AGENTREL_ALLOWED_MODEL_HOSTS."
+        subtitle="The model servers used by LLM judges and simulated users, such as Ollama, vLLM or OpenAI."
         actions={<Button variant="primary" onClick={() => setEdit({ ...EMPTY_PROVIDER })}><Plus size={13} /> Add provider</Button>}
       />
       <Panel pad={false}>
@@ -153,7 +153,7 @@ export function JudgesPage() {
     <>
       <PageHeader
         title="LLM judges"
-        subtitle="Versioned judge configurations. Every result records the judge version, model, prompt and rubric it used. A judge's verdict only gates a release once it is calibrated against human labels."
+        subtitle="AI graders that score answers against a rubric. A judge can only block a release after it has been checked against human labels."
         actions={<Button variant="primary" onClick={() => setCreate(true)}><Plus size={13} /> New judge / version</Button>}
       />
       <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
@@ -351,7 +351,7 @@ export function CalibrationPage() {
   const save = useMutation({ meta: { success: "Calibration set created" },  mutationFn: () => post("/calibration-sets", form), onSuccess: (s: any) => { qc.invalidateQueries({ queryKey: ["cal-sets"] }); nav(`/calibration/${s.id}`); } });
   return (
     <>
-      <PageHeader title="Judge calibration" subtitle="Human-labelled examples per criterion. Running a judge over a set measures agreement, Cohen's κ and false pass / false fail rates; policies can require calibration before judges gate releases."
+      <PageHeader title="Judge calibration" subtitle="Examples labelled by people, used to measure how often a judge agrees with them."
         actions={<Button variant="primary" onClick={() => setCreate(true)}><Plus size={13} /> New set</Button>} />
       <Panel pad={false}>
         <Query q={q}>

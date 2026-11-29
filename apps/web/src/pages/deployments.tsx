@@ -44,7 +44,7 @@ export function EnvironmentsPage() {
     <>
       <PageHeader
         title="Environments"
-        subtitle="Where agent versions run. Gated environments accept only an artifact whose release decision is PASS and that ran healthy in the previous environment."
+        subtitle="Where agent versions run. Protected environments only accept a version that passed its release checks."
         actions={<Button variant="primary" onClick={() => setDeployTo("")}><Rocket size={13} /> Deploy</Button>}
       />
       <Query q={envs} empty={(r: any[]) => (r.length ? null : <Panel><Empty title="No environments">An administrator creates environments and points each at a deployment target configured by the operator (<span className="mono">infra/deploy-targets.yaml</span>). The demo creates them with <span className="mono">agentrel demo-release-setup</span>.</Empty></Panel>)}>

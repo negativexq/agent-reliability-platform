@@ -16,7 +16,7 @@ export function ReleasesPage() {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <PageHeader title="Releases" subtitle="Release candidates bound to an exact artifact digest and a policy version." actions={<Button variant="primary" onClick={() => setOpen(true)}><Plus size={13} /> New release</Button>} />
+      <PageHeader title="Releases" subtitle="Agent versions waiting to ship, with the checks that decide whether they can." actions={<Button variant="primary" onClick={() => setOpen(true)}><Plus size={13} /> New release</Button>} />
       <Panel pad={false}>
         <Query q={q}>
           {(rows: any[]) => (

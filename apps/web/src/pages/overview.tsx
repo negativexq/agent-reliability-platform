@@ -13,7 +13,7 @@ export function OverviewPage() {
   const [finding, setFinding] = useState<any>(null);
   return (
     <>
-      <PageHeader title="Fleet overview" subtitle="Every number on this page is computed from recorded evaluation data." />
+      <PageHeader title="Fleet overview" subtitle="How your agents are doing right now, from their latest test results." />
       <Query q={q} skeleton="content">
         {(d: any) => {
           const dec = d.counts.release_decisions;

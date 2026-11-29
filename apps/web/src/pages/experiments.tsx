@@ -25,7 +25,7 @@ export function ExperimentsPage() {
   const [open, setOpen] = useState<"" | "launch" | "attach">("");
   return (
     <>
-      <PageHeader title="Experiments" subtitle="Baseline vs candidate on the same pinned scenarios. Comparability is checked before anything is compared; no winner is declared automatically."
+      <PageHeader title="Experiments" subtitle="Compare two agent versions on the same scenarios to see what got better and what got worse."
         actions={<><Button onClick={() => setOpen("attach")}>Compare existing runs</Button><Button variant="primary" onClick={() => setOpen("launch")}><Plus size={13} /> New experiment</Button></>} />
       <Panel pad={false}>
         <Query q={q}>

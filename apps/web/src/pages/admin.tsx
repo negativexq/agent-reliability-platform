@@ -22,7 +22,7 @@ export function AuditPage() {
   const [sel, setSel] = useState<any>(null);
   return (
     <>
-      <PageHeader title="Audit logs" subtitle="Append-only at the application and database-trigger level (not tamper-proof storage)."
+      <PageHeader title="Audit logs" subtitle="Every change made in this workspace, who made it and when. Entries cannot be edited or deleted."
         actions={<Select value={type} onChange={(e) => setType(e.target.value)} className="w-44" aria-label="Resource type"><option value="">All resources</option>{["agent", "agent_version", "dataset", "scenario", "test_suite", "evaluation_run", "policy", "release", "deployment", "environment"].map((t) => <option key={t}>{t}</option>)}</Select>} />
       <Panel pad={false}>
         <Query q={q}>
@@ -63,7 +63,7 @@ export function EvaluatorsPage() {
   const [sel, setSel] = useState<any>(null);
   return (
     <>
-      <PageHeader title="Evaluators" subtitle="Allowlisted evaluator registry. Users configure parameters; they cannot submit code." />
+      <PageHeader title="Evaluators" subtitle="The built-in checks a scenario can use to decide pass or fail." />
       <Panel pad={false}>
         <Query q={q}>
           {(rows: any[]) => (

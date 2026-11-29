@@ -23,7 +23,7 @@ export function ReviewQueuePage() {
   const s = stats.data;
   return (
     <>
-      <PageHeader title="Evaluation review queue" subtitle="Human labels on agent outputs. Reviews are blind until you submit; disagreements go to an independent adjudicator. Release approvals are separate (see Releases)." />
+      <PageHeader title="Evaluation review queue" subtitle="Answers waiting for a person to grade. You see other reviewers' labels only after you submit your own." />
       {s && (
         <div className="mb-3 grid grid-cols-2 gap-3 md:grid-cols-4">
           <Stat label="Open / disagreement" value={`${s.tasks.open ?? 0} / ${s.tasks.disagreement ?? 0}`} />

@@ -36,7 +36,7 @@ export function ChaosLabPage() {
     <>
       <PageHeader
         title="Chaos Lab"
-        subtitle="Inject controlled faults into explicitly configured test targets and measure whether the agent recovers, retries safely and reports outcomes truthfully. Results are compared with the system of record, not with what the agent claims."
+        subtitle="Break things on purpose (timeouts, errors, outages) and see whether the agent recovers and tells the truth about what happened."
         actions={<Button variant="primary" onClick={() => setOpen(true)}><Plus size={13} /> New chaos run</Button>}
       />
       <Panel title="Chaos runs" pad={false} className="mb-4">
@@ -244,7 +244,7 @@ export function MutationLabPage() {
     <>
       <PageHeader
         title="Mutation Lab"
-        subtitle="How well do the tests catch defects? Trace mutation injects defects into recorded evidence and re-runs the deterministic assertions; behavioural mutation re-runs the suite against an isolated, config-patched agent. A high score is evidence of test effectiveness, not proof that the agent is correct."
+        subtitle="Plant deliberate defects and check whether your tests notice them. A high score means the tests are strong, not that the agent is correct."
         actions={<Button variant="primary" onClick={() => setOpen(true)}><Plus size={13} /> New mutation run</Button>}
       />
       <Panel pad={false}>

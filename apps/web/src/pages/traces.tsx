@@ -18,7 +18,7 @@ export function TracesPage() {
     <>
       <PageHeader
         title="Traces"
-        subtitle="Observable execution: platform spans, agent spans and tool invocations."
+        subtitle="Step-by-step records of what happened during each agent run, including every tool call."
         actions={
           <>
             <Input placeholder="Search name or trace id" value={q} onChange={(e) => setQ(e.target.value)} className="w-60" />

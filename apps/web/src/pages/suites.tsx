@@ -32,7 +32,7 @@ export function SuitesPage() {
   const nav = useNavigate();
   return (
     <>
-      <PageHeader title="Test suites & scenarios" subtitle="Declarative YAML scenarios with immutable versions, grouped into suites." actions={<Button variant="primary" onClick={() => setTab("new")}><Plus size={13} /> New scenario</Button>} />
+      <PageHeader title="Test suites & scenarios" subtitle="Test scenarios, each describing a situation and what the agent should do, grouped into suites." actions={<Button variant="primary" onClick={() => setTab("new")}><Plus size={13} /> New scenario</Button>} />
       <Tabs value={tab} onChange={setTab} tabs={[{ id: "suites", label: "Suites" }, { id: "scenarios", label: `Scenarios (${scenarios.data?.length ?? "…"})` }, { id: "new", label: "New scenario" }]} />
       {tab === "suites" && (
         <Query q={suites} empty={(d: any[]) => (d.length ? null : <Panel><div className="text-muted">No suites. Create one via the API or <code className="mono">agentrel demo-setup</code>.</div></Panel>)}>

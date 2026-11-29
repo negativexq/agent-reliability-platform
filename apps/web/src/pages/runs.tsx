@@ -28,7 +28,7 @@ export function RunsPage() {
   });
   return (
     <>
-      <PageHeader title="Evaluation runs" subtitle="Runs execute in background workers; results are persisted per execution." />
+      <PageHeader title="Evaluation runs" subtitle="Each run tests one agent version against a suite of scenarios." />
       <div className="mb-4"><FilterChips label="Run status" options={["", "running", "completed", "cancelled", "failed"]} value={status} onChange={setStatus} render={(s) => s || "all"} /></div>
       <Panel pad={false}>
         <Query q={q}>

@@ -16,7 +16,7 @@ export function AgentsPage() {
     <>
       <PageHeader
         title="Agents"
-        subtitle="Registered agents and their immutable versions."
+        subtitle="The agents you test, and every version you have registered."
         actions={
           <>
             <Select value={risk} onChange={(e) => setRisk(e.target.value)} className="w-36" aria-label="Risk level">

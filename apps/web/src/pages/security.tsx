@@ -27,7 +27,7 @@ export function SecurityPage() {
     <>
       <PageHeader
         title="Security"
-        subtitle="Findings from security scenarios (synthetic fixtures only), coverage of the 13 test categories per run, and an indicative mapping to public frameworks. Findings are recorded when a run is finalized and never edited; the retest status is derived from later runs of the same agent."
+        subtitle="Security problems found by test runs, which test categories were covered, and whether each problem has been fixed since."
       />
       <Tabs value={tab} onChange={setTab} tabs={[{ id: "findings", label: "Findings" }, { id: "coverage", label: "Coverage by run" }, { id: "catalog", label: "Categories & frameworks" }]} />
       <div className="mt-4">
@@ -244,7 +244,7 @@ export function ApprovalsPage() {
     <>
       <PageHeader
         title="Business Approvals"
-        subtitle="Human approvals of agent actions (e.g. refunds above a threshold). Each approval is bound to actor, tenant, execution, action and exact parameters, expires, and can be consumed once. The requester cannot decide its own request. This is separate from the evaluation Review Queue."
+        subtitle="Risky agent actions, such as large refunds, that need a person to approve them first. Each approval covers one exact action, can be used once, and expires."
       />
       <div className="mb-4"><FilterChips label="Approval state" options={["REQUESTED", "APPROVED", "CONSUMED", "REJECTED", "EXPIRED", "CANCELLED", ""]} value={state} onChange={setState} render={(s) => <>{s ? s.toLowerCase() : "all"}{s && counts[s] != null && s !== "REQUESTED" && s !== "EXPIRED" ? <span className="ml-1 tabular-nums opacity-60">{counts[s]}</span> : null}</>} /></div>
       <Panel pad={false} className="mt-4">
@@ -365,7 +365,7 @@ export function GuardrailsPage() {
     <>
       <PageHeader
         title="Guardrails"
-        subtitle="Runtime guardrail policies declared by agent versions, a dry-run playground for the same deterministic engine, and the decisions agents recorded in their traces. Outcomes: ALLOW, BLOCK, REDACT, REQUIRE_APPROVAL, ESCALATE. Injection detection is a heuristic signal only; authorization decisions are deterministic."
+        subtitle="Rules that allow, block or redact what an agent does while it runs. Try a rule here, or see the decisions agents made."
       />
       <Panel title="Policies by agent version" pad={false} className="mb-4">
         <Query q={pols}>
