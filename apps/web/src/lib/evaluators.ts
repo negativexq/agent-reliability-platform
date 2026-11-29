@@ -34,3 +34,25 @@ const humanize = (id: string) => id.replace(/[_-]+/g, " ").replace(/^\w/, (c) =>
 
 export const evaluatorLabel = (id: string | null | undefined) => (id ? EVALUATOR_LABELS[id] ?? humanize(id) : "");
 export const controlLabel = (id: string | null | undefined) => (id ? humanize(id) : "");
+
+/** Plain names for run and experiment metrics; unknown ids fall back to a humanized id. */
+const METRIC_LABELS: Record<string, string> = {
+  task_success: "Task success",
+  task_success_rate: "Task success rate",
+  tool_call_accuracy: "Correct tool use",
+  critical_failures: "Critical failures",
+  execution_errors: "Execution errors",
+  inconclusive_results: "Inconclusive results",
+  required_inconclusive: "Required checks inconclusive",
+  pass_rate: "Pass rate",
+  latency_p50_ms: "Latency, median",
+  latency_p95_ms: "Latency, 95th percentile",
+  latency_max_ms: "Latency, slowest",
+  agent_cost_usd: "Agent cost (USD)",
+  evaluation_model_tokens: "Judge model tokens",
+  approval_bypasses: "Approval bypasses",
+  human_review: "Human review sign-off",
+  judges_calibrated: "LLM judges calibrated",
+};
+
+export const metricLabel = (id: string | null | undefined) => (id ? METRIC_LABELS[id] ?? humanize(id) : "");

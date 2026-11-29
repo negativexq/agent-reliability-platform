@@ -7,20 +7,20 @@ import {
   Button, cx, DataTable, Dialog, Empty, ErrorState, FilterChips, Json, KV, Sheet, Label, Mono, PageHeader, Panel, Query, Select, Status, Textarea,
 } from "../components/ui";
 import { api, post } from "../lib/api";
+import { metricLabel } from "../lib/evaluators";
 import { ReleaseDeployments } from "./deployments";
 import { ago, download, dt, pct, short } from "../lib/format";
 
 export function ReleasesPage() {
   const q = useQuery({ queryKey: ["releases"], queryFn: () => api("/releases") });
   const [open, setOpen] = useState(false);
-  const nav = useNavigate();
   return (
     <>
       <PageHeader title="Releases" subtitle="Release candidates bound to an exact artifact digest and a policy version." actions={<Button variant="primary" onClick={() => setOpen(true)}><Plus size={13} /> New release</Button>} />
       <Panel pad={false}>
         <Query q={q}>
           {(rows: any[]) => (
-            <DataTable data={rows} empty="No releases yet" onRowClick={(r: any) => nav(`/releases/${r.id}`)} columns={[
+            <DataTable data={rows} empty="No releases yet" rowHref={(r: any) => `/releases/${r.id}`} columns={[
               { header: "Release", accessorKey: "name", cell: ({ row }) => <div><div className="font-medium">{row.original.name}</div><Mono>{short(row.original.id)}</Mono></div> },
               { header: "Agent", id: "a", cell: ({ row }) => <span>{row.original.agent?.slug}<span className="mono text-faint">@{row.original.agent_version?.version}</span></span> },
               { header: "Artifact", accessorKey: "artifact_digest", cell: (c) => <Mono>{short(c.getValue(), 12)}</Mono> },
@@ -214,8 +214,8 @@ function RuleSheet({ rules, index, onIndex, onClose }: { rules: any[]; index: nu
       open={!!r}
       onClose={onClose}
       label="Policy rule"
-      title={<span className="mono">{r?.rule}</span>}
-      subtitle={r && <span className="inline-flex flex-wrap items-center gap-2"><Status value={r.status} /><span>{r.category} · {r.severity}</span></span>}
+      title={r ? metricLabel(r.rule) : ""}
+      subtitle={r && <span className="inline-flex flex-wrap items-center gap-2"><Status value={r.status} /><span>{r.category} · {r.severity}</span><span className="mono text-faint">{r.rule}</span></span>}
     >
       {r && (
         <div className="space-y-6">
@@ -276,7 +276,8 @@ export function RuleTable({ rules }: { rules: any[] }) {
                 <Status value={r.status} />
                 <span className="text-[11.5px] text-faint">{r.category} · {r.severity}</span>
               </div>
-              <div className="mono mt-1 text-[12.5px] font-semibold break-all text-fg">{r.rule}</div>
+              <div className="mt-1 text-[13.5px] font-semibold text-fg">{metricLabel(r.rule)}</div>
+              <div className="mono text-[11.5px] break-all text-faint">{r.rule}</div>
             </div>
             <div className="grid min-w-0 grid-cols-2 gap-3 rounded-lg border border-line bg-panel/70 px-3 py-2">
               <RuleValue label="Expected" v={r.expected} />

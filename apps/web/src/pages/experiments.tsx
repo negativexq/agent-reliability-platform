@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { metricLabel } from "../lib/evaluators";
 import { WarningIcon as AlertTriangle, ArrowDownIcon as ArrowDown, ArrowUpIcon as ArrowUp, MinusIcon as Minus, PlusIcon as Plus } from "@phosphor-icons/react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -22,7 +23,6 @@ export function ExperimentsPage() {
     refetchInterval: (qq) => ((qq.state.data as any[])?.some((e) => e.status === "running") ? 2500 : false),
   });
   const [open, setOpen] = useState<"" | "launch" | "attach">("");
-  const nav = useNavigate();
   return (
     <>
       <PageHeader title="Experiments" subtitle="Baseline vs candidate on the same pinned scenarios. Comparability is checked before anything is compared; no winner is declared automatically."
@@ -30,7 +30,7 @@ export function ExperimentsPage() {
       <Panel pad={false}>
         <Query q={q}>
           {(rows: any[]) => (
-            <DataTable<any> data={rows} empty="No experiments" onRowClick={(e: any) => nav(`/experiments/${e.id}`)} columns={[
+            <DataTable<any> data={rows} empty="No experiments" rowHref={(e: any) => `/experiments/${e.id}`} columns={[
               { header: "Experiment", accessorKey: "name", cell: ({ row }) => <div className="max-w-[360px]"><div>{row.original.name}</div>{row.original.hypothesis && <div className="truncate text-xs text-muted">{row.original.hypothesis}</div>}</div> },
               { header: "Agent", id: "a", cell: ({ row }) => <span className="mono">{row.original.agent?.slug}</span> },
               { header: "Baseline → candidate", id: "bc", cell: ({ row }) => <span className="mono">{row.original.baseline.version} → {row.original.candidate.version}</span> },
@@ -156,7 +156,7 @@ export function ExperimentDetail() {
             {tab === "overall" && (
               <Panel pad={false}>
                 <DataTable<any> data={c.overall} columns={[
-                  { header: "Metric", accessorKey: "metric", cell: ({ row }) => <span className="mono">{row.original.metric}</span> },
+                  { header: "Metric", accessorKey: "metric", cell: ({ row }) => <span title={row.original.metric}>{metricLabel(row.original.metric)}</span> },
                   { header: "Baseline", id: "b", cell: ({ row }) => metricValue(row.original, "baseline") },
                   { header: "Candidate", id: "c", cell: ({ row }) => metricValue(row.original, "candidate") },
                   { header: "Δ", accessorKey: "delta", cell: ({ row }) => row.original.delta == null ? "—" : <span className="tabular-nums">{row.original.kind === "rate" ? `${(row.original.delta * 100).toFixed(1)} pp` : row.original.delta}</span> },
