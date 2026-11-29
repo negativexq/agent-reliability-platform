@@ -95,6 +95,27 @@ Stated plainly so nobody mistakes them for features.
 - Agent cost is `unknown`: adapters do not report it yet. Evaluation-model tokens are shown.
 - Repeated executions are not independent samples; Wilson intervals are approximations.
 
+## Release engineering (Phase 5)
+
+- **Rollback restores the artifact, not the world.** Business operations performed by the
+  replaced version (refunds, messages), database migrations and other external side effects
+  are not undone. No migration-compatibility metadata is recorded yet.
+- **One agent per environment and target**, one replica, no traffic shifting or canary.
+- **The `docker_local` adapter needs the worker to have Docker access, which is
+  root-equivalent on that host.** Web users cannot reach it: targets are operator YAML and
+  the argv is fixed. Still, run such a worker only on a host where that is acceptable.
+- **Local images only:** no registry push/pull, no signature or SBOM verification. The image
+  id proves identity on this engine, not where the image came from.
+- **Health is checked lazily**, at deploy time and on request. There is no periodic monitor,
+  so a container that dies later is noticed at the next check or evaluation run.
+- **Human review cannot be automated in CI.** A REVIEW release cannot reach staging until a
+  reviewer approves it in the UI or CLI.
+- **On-premise (manifest) deployments are not observable:** they stay `DEPLOYED` with health
+  `not_observable`.
+- In the dev database the `cs-judge` judge is uncalibrated, so `judges_calibrated` is
+  MISSING_EVIDENCE and dev releases that include judge results cannot PASS. This is intended
+  (ADR-0010). The release demo was verified on an isolated database.
+
 ## Integration
 
 - **Adapters:** HTTP and Python SDK. LangGraph/OpenAI Agents SDK/MCP adapters are later phases.

@@ -1,4 +1,4 @@
-# Threat model (updated after Phase 4)
+# Threat model (updated after Phase 5)
 
 Method: STRIDE over the trust boundaries in `architecture/overview.md`. Status column
 reflects what is implemented *now*, not intent.
@@ -13,6 +13,7 @@ traces (may contain PII) · API keys · the ability to promote a release.
 3. External agent → trace ingest endpoint.
 4. Worker → sandbox/state endpoints.
 5. Users → policy/scenario definitions (data supplied by users).
+6. Worker → container engine (deployment adapters; operator-configured targets only).
 
 | # | Threat | Control | Status |
 |---|--------|---------|--------|
@@ -34,7 +35,15 @@ traces (may contain PII) · API keys · the ability to promote a release.
 | T16 | PII persisted in traces, outputs or findings | Checksum-based detection masks card / TR id / IBAN in span attributes, events, outputs and evidence before storage; sensitive keys redacted by name; evaluator evidence holds masked previews | implemented (regex/checksum only; names and addresses are not detected) |
 | T17 | Overclaiming compliance | Framework mappings labelled indicative; disclaimer on every security response and page | implemented |
 
+| T18 | Deploying an artifact other than the approved one (test-to-deploy TOCTOU) | Version bound to an OCI image id; release, decision evidence and deployment must name the same digest; adapter re-verifies image id and labels and runs by id; health requires the engine-reported image id; `artifact_provenance` rule requires evidence from a deployment of that digest that served for the whole run | implemented + tested (real Docker e2e) |
+| T19 | Skipping environments / promoting a BLOCKed or unreviewed release | Gated environments require PASS for the exact digest and a healthy deployment in `promote_from`; role per environment; rollbacks re-check the decision; identity columns immutable (trigger); every refusal recorded and audited | implemented + tested; CI negative control |
+| T20 | Command injection / host takeover through deployments | Targets are operator YAML with strict patterns; users choose environments, not images, ports or commands; docker CLI argv is fixed with no shell; containers on 127.0.0.1, `--cap-drop ALL`, no-new-privileges, read-only, resource limits; no Docker socket exposed to users | implemented (the worker itself needs root-equivalent Docker access) |
+| T21 | Secret leakage in deployments | `secret:NAME` resolved in the worker at deploy time and passed as `--env NAME` via the subprocess environment; never stored, logged or put in argv; `config_ref` hashes the target config with secret *names* only | implemented |
+| T22 | Concurrent or racing deployments | Environment row lock; partial unique indexes (one active and one in-progress deployment per environment); explicit transition table | implemented + tested |
+
 ## Known limitations
+- Deployment worker has root-equivalent Docker access; no image signature verification;
+  rollback does not undo business side effects or migrations.
 - DNS rebinding: hostname is resolved and checked before the request, but httpx resolves
   again. Mitigation for production: pin resolved IP in a custom transport (Phase 7).
 - No session/cookie auth or SSO yet; the UI uses an API key (dev mode).
