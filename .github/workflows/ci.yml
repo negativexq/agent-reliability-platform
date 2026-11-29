@@ -41,7 +41,9 @@ jobs:
         run: npm ci && npm run build
 
   reliability-gate:
-    # Runs the real demo agent through the platform and gates the candidate release.
+    # Phase 5 release pipeline (ADR-0016): every candidate is deployed as its image to the
+    # isolated test environment on the runner's Docker engine, the suite runs against that
+    # deployment, and the release gate decides. A BLOCKed release can never be promoted.
     needs: test
     runs-on: ubuntu-latest
     services:
@@ -58,49 +60,71 @@ jobs:
       PYTHONPATH: .
       AGENTREL_DATABASE_URL: postgresql+psycopg://agentrel:agentrel@localhost:5433/agentrel
       AGENTREL_ALLOWED_AGENT_HOSTS: localhost,127.0.0.1
-      CANDIDATE: "2.0.1"
+      CANDIDATE: "5.1.1"
+      NEGATIVE_CONTROL: "5.1.0"
+      OUT_ROOT: artifacts
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
         with: { python-version: "3.12" }
       - run: uv sync --frozen --all-packages
-      - name: Generate ephemeral admin key
-        run: echo "AGENTREL_BOOTSTRAP_ADMIN_KEY=ar_ci$(openssl rand -hex 4)_$(openssl rand -hex 24)" >> "$GITHUB_ENV"
+      - name: Generate ephemeral keys
+        run: |
+          key="ar_ci$(openssl rand -hex 4)_$(openssl rand -hex 24)"
+          gw="$(openssl rand -hex 24)"
+          echo "::add-mask::$key"
+          echo "::add-mask::$gw"
+          {
+            echo "AGENTREL_BOOTSTRAP_ADMIN_KEY=$key"
+            echo "AGENTREL_API_KEY=$key"
+            echo "CS_GATEWAY_TOKEN_KEY=$gw"
+            echo "AGENTREL_SECRET_CS_GATEWAY_TOKEN_KEY=$gw"
+          } >> "$GITHUB_ENV"
+      - name: Build platform and demo agent images
+        run: |
+          docker build -f infra/python.Dockerfile -t agentrel-py:dev .
+          SOURCE_COMMIT="$GITHUB_SHA" ./scripts/build_demo_images.sh | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Migrate and seed
         run: |
           uv run alembic upgrade head
           uv run python -m agentrel_api.seed
-      - name: Start platform and demo agent
+      - name: Start platform and demo services
         run: |
           mkdir -p artifacts
-          nohup uv run uvicorn cs_demo.backend:app --port 8101 > artifacts/demo-backend.log 2>&1 &
+          # the backend listens on all interfaces so deployed containers reach it via host-gateway
+          nohup uv run uvicorn cs_demo.backend:app --host 0.0.0.0 --port 8101 > artifacts/demo-backend.log 2>&1 &
           nohup uv run uvicorn cs_demo.agent:app --port 8100 > artifacts/demo-agent.log 2>&1 &
           nohup uv run uvicorn agentrel_api.main:app --port 8000 > artifacts/api.log 2>&1 &
           nohup uv run python -m agentrel_api.workers.runner > artifacts/worker.log 2>&1 &
-          for i in $(seq 1 60); do curl -fs localhost:8000/health && curl -fs localhost:8100/health && exit 0; sleep 1; done; exit 1
-      - name: Register demo and run suites
-        env:
-          AGENTREL_API_KEY: ${{ env.AGENTREL_BOOTSTRAP_ADMIN_KEY }}
+          for i in $(seq 1 60); do curl -fs localhost:8000/health && curl -fs localhost:8101/health && exit 0; sleep 1; done; exit 1
+      - name: Register demo agent, image-bound versions and environments
         run: |
           uv run agentrel demo-setup
-          uv run agentrel --json test run --agent customer-service --version 1.0.0 --suite cs-regression \
-            --junit artifacts/junit-1.0.0.xml > artifacts/run-1.0.0.json
-          uv run agentrel --json test run --agent customer-service --version "$CANDIDATE" --suite cs-regression \
-            --junit artifacts/junit-$CANDIDATE.xml > artifacts/run-$CANDIDATE.json || true
-      - name: Release gate (fails on BLOCK)
-        env:
-          AGENTREL_API_KEY: ${{ env.AGENTREL_BOOTSTRAP_ADMIN_KEY }}
+          uv run agentrel demo-release-setup
+      - name: Negative control (a defective candidate must be blocked and not promotable)
         run: |
-          rid() { python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['run']['id'])" "$1"; }
           set +e
-          uv run agentrel gate --agent customer-service --release "$CANDIDATE" --policy high-risk-financial-agent \
-            --run "$(rid artifacts/run-$CANDIDATE.json)" --baseline-run "$(rid artifacts/run-1.0.0.json)" \
-            --evidence artifacts/evidence-$CANDIDATE.json
+          ./scripts/release_pipeline.sh candidate "$NEGATIVE_CONTROL"
           code=$?
-          set -e
-          # 0 PASS, 3 REVIEW/INCONCLUSIVE (human action required; not a pipeline failure), 1 BLOCK, 2 error
-          if [ "$code" = "3" ]; then echo "::warning::release requires human review or is inconclusive"; exit 0; fi
+          if [ "$code" != 1 ]; then echo "::error::expected BLOCK (exit 1) for $NEGATIVE_CONTROL, got $code"; exit 1; fi
+          rel=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['release_id'])" "artifacts/release-$NEGATIVE_CONTROL/gate.json")
+          ./scripts/release_pipeline.sh promote "$rel" staging
+          code=$?
+          if [ "$code" != 1 ]; then echo "::error::promotion of a BLOCKed release returned $code, expected 1"; exit 1; fi
+          echo "negative control: $NEGATIVE_CONTROL blocked and refused by staging" >> "$GITHUB_STEP_SUMMARY"
+      - name: Candidate release pipeline (fails on BLOCK)
+        run: |
+          set +e
+          ./scripts/release_pipeline.sh candidate "$CANDIDATE"
+          code=$?
+          # 0 PASS, 3 REVIEW/INCONCLUSIVE (a reviewer must act in the UI; CI cannot approve), 1 BLOCK, 2 error
+          if [ "$code" = 3 ]; then echo "::warning::release $CANDIDATE requires human review before promotion"; exit 0; fi
           exit $code
+      - name: Deployment state
+        if: always()
+        run: |
+          uv run agentrel env list | tee -a "$GITHUB_STEP_SUMMARY" || true
+          docker ps --filter name=agentrel- --format '{{.Names}} {{.Image}} {{.Status}}' || true
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4
