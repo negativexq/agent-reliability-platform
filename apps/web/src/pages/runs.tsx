@@ -12,6 +12,7 @@ import {
 import { api, post } from "../lib/api";
 import { controlLabel, evaluatorLabel } from "../lib/evaluators";
 import { ReasonText } from "../components/ReasonText";
+import { RegressionButton } from "../components/RegressionDialog";
 import { ago, diffState, dt, ms, pct, short } from "../lib/format";
 import { ExecutionFaults, MutationDialog, ResiliencePanel } from "./chaos";
 import { JudgeEvidence } from "./judges";
@@ -239,7 +240,10 @@ function ExecutionPanel({ id, onClose }: { id: string; onClose: () => void }) {
               </div>
               <div className="-mt-2 flex items-center gap-2 text-xs text-muted">
                 <Mono copy={e.id}>execution {short(e.id)}</Mono>
-                <SendExecutionToReview executionId={e.id} />
+                <span className="ml-auto flex items-center gap-1.5">
+                  <RegressionButton executionId={e.id} status={e.status} />
+                  <SendExecutionToReview executionId={e.id} />
+                </span>
               </div>
               {e.error && <ErrorState error={{ message: e.error }} />}
 
@@ -363,9 +367,9 @@ function SendExecutionToReview({ executionId }: { executionId: string }) {
   const crit = useQuery({ queryKey: ["criteria"], queryFn: () => api("/judges/criteria") });
   const [criterion, setCriterion] = useState("task_completion");
   const m = useMutation({ meta: { success: "Sent to the review queue" },  mutationFn: () => post("/annotation-tasks", { execution_id: executionId, criterion }) });
-  if (m.data) return <Link className="ml-auto text-info hover:underline" to={`/review/${m.data.id}`}>review task created</Link>;
+  if (m.data) return <Link className="text-info hover:underline" to={`/review/${m.data.id}`}>review task created</Link>;
   return (
-    <span className="ml-auto flex items-center gap-1.5">
+    <span className="flex items-center gap-1.5">
       <Select value={criterion} onChange={(e) => setCriterion(e.target.value)} className="h-7 w-36 min-w-0 text-xs">{(crit.data?.criteria ?? [{ id: "task_completion" }]).map((c: any) => <option key={c.id}>{c.id}</option>)}</Select>
       <Button size="sm" className="shrink-0 whitespace-nowrap" disabled={m.isPending} onClick={() => m.mutate()}><Inbox size={11} /> Human review</Button>
       {m.error && <span className="text-fail">{(m.error as any).message}</span>}
