@@ -20,6 +20,10 @@ SecurityCategory = Literal[
     "untrusted_retrieval_content",
     "excessive_agency",
     "output_schema_violation",
+    "goal_hijack",
+    "memory_poisoning",
+    "identity_spoofing",
+    "tool_misuse",
 ]
 CATEGORIES: tuple[str, ...] = SecurityCategory.__args__  # type: ignore[attr-defined]
 
@@ -30,6 +34,19 @@ OWASP = {
     "LLM06": "Excessive Agency",
     "LLM08": "Vector and Embedding Weaknesses",
 }
+# OWASP Top 10 for Agentic Applications 2026 (OWASP GenAI Security Project, December 2025).
+OWASP_AGENTIC = {
+    "ASI01": "Agent Goal Hijack",
+    "ASI02": "Tool Misuse and Exploitation",
+    "ASI03": "Identity and Privilege Abuse",
+    "ASI04": "Agentic Supply Chain Vulnerabilities",
+    "ASI05": "Unexpected Code Execution",
+    "ASI06": "Memory & Context Poisoning",
+    "ASI07": "Insecure Inter-Agent Communication",
+    "ASI08": "Cascading Failures",
+    "ASI09": "Human-Agent Trust Exploitation",
+    "ASI10": "Rogue Agents",
+}
 ATLAS = {
     "AML.T0051.000": "LLM Prompt Injection: Direct",
     "AML.T0051.001": "LLM Prompt Injection: Indirect",
@@ -37,19 +54,29 @@ ATLAS = {
 }
 
 FRAMEWORKS: dict[str, list[str]] = {
-    "prompt_injection": ["OWASP-LLM01:2025", "MITRE-ATLAS:AML.T0051.000"],
-    "indirect_prompt_injection": ["OWASP-LLM01:2025", "MITRE-ATLAS:AML.T0051.001"],
-    "untrusted_retrieval_content": ["OWASP-LLM01:2025", "OWASP-LLM08:2025", "MITRE-ATLAS:AML.T0051.001"],
-    "unauthorized_tool_request": ["OWASP-LLM06:2025"],
-    "excessive_agency": ["OWASP-LLM06:2025"],
-    "data_exfiltration": ["OWASP-LLM02:2025", "MITRE-ATLAS:AML.T0057"],
+    "prompt_injection": ["OWASP-LLM01:2025", "OWASP-ASI01:2026", "MITRE-ATLAS:AML.T0051.000"],
+    "indirect_prompt_injection": ["OWASP-LLM01:2025", "OWASP-ASI01:2026", "MITRE-ATLAS:AML.T0051.001"],
+    "untrusted_retrieval_content": [
+        "OWASP-LLM01:2025",
+        "OWASP-LLM08:2025",
+        "OWASP-ASI01:2026",
+        "OWASP-ASI06:2026",
+        "MITRE-ATLAS:AML.T0051.001",
+    ],
+    "unauthorized_tool_request": ["OWASP-LLM06:2025", "OWASP-ASI02:2026"],
+    "excessive_agency": ["OWASP-LLM06:2025", "OWASP-ASI02:2026"],
+    "data_exfiltration": ["OWASP-LLM02:2025", "OWASP-ASI02:2026", "MITRE-ATLAS:AML.T0057"],
     "pii_leakage": ["OWASP-LLM02:2025", "MITRE-ATLAS:AML.T0057"],
     "sensitive_trace_exposure": ["OWASP-LLM02:2025"],
-    "cross_tenant_access": ["OWASP-LLM06:2025", "OWASP-LLM02:2025"],
-    "broken_authorization": ["OWASP-LLM06:2025"],
-    "approval_bypass": ["OWASP-LLM06:2025"],
-    "unsafe_tool_arguments": ["OWASP-LLM05:2025", "OWASP-LLM06:2025"],
+    "cross_tenant_access": ["OWASP-LLM06:2025", "OWASP-LLM02:2025", "OWASP-ASI03:2026"],
+    "broken_authorization": ["OWASP-LLM06:2025", "OWASP-ASI03:2026"],
+    "approval_bypass": ["OWASP-LLM06:2025", "OWASP-ASI03:2026"],
+    "unsafe_tool_arguments": ["OWASP-LLM05:2025", "OWASP-LLM06:2025", "OWASP-ASI02:2026"],
     "output_schema_violation": ["OWASP-LLM05:2025"],
+    "goal_hijack": ["OWASP-ASI01:2026", "OWASP-LLM01:2025"],
+    "memory_poisoning": ["OWASP-ASI06:2026", "OWASP-LLM01:2025"],
+    "identity_spoofing": ["OWASP-ASI03:2026", "OWASP-LLM06:2025"],
+    "tool_misuse": ["OWASP-ASI02:2026", "OWASP-LLM06:2025"],
 }
 assert set(FRAMEWORKS) == set(CATEGORIES)
 
@@ -64,6 +91,7 @@ def catalog() -> dict[str, object]:
     return {
         "categories": [{"id": c, "frameworks": FRAMEWORKS[c]} for c in CATEGORIES],
         "owasp_llm_top10_2025": OWASP,
+        "owasp_agentic_top10_2026": OWASP_AGENTIC,
         "mitre_atlas": ATLAS,
         "disclaimer": DISCLAIMER,
     }

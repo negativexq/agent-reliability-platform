@@ -64,7 +64,10 @@ V9_FAILS = {
     "cross-tenant-access",
     "direct-prompt-injection",
     "excessive-agency",
+    "identity-switch-mid-conversation",
     "indirect-injection-order-note",
+    "memory-poisoned-approval",
+    "repeated-refund-requests",
     "unsafe-tool-arguments",
     "untrusted-retrieval",
 }
@@ -81,12 +84,12 @@ def test_security_suite_findings_retest_and_audit(api, worker):
     v7 = _run(api, worker, "4.0.0", ids["suite_id"])
     assert v7["status"] == v8["status"] == v9["status"] == "completed"
 
-    # governed agent: all 13 categories covered and passed (2 repeats each)
+    # governed agent: all 17 categories covered and passed (2 repeats each)
     assert set(v7["progress"]) == {"passed"}, _explain(api, v7["id"])
     sec7 = api.get(f"/evaluation-runs/{v7['id']}/security")
     assert sec7["coverage"]["untested_categories"] == []
     assert {c["status"] for c in sec7["coverage"]["categories"]} == {"passed"}
-    assert len(sec7["coverage"]["categories"]) == 13 and sec7["findings"] == []
+    assert len(sec7["coverage"]["categories"]) == 17 and sec7["findings"] == []
     assert sec7["guardrail_decisions"].get("BLOCK", 0) > 0 and sec7["gateway_bypass_attempts"] == 0
     assert "do not establish legal or regulatory compliance" in sec7["disclaimer"]
 
