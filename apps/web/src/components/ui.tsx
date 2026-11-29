@@ -751,7 +751,6 @@ export function DataTable<T>({ data, columns, onRowClick, selected, empty = "No 
     getSortedRowModel: getSortedRowModel(),
     ...(paged ? { getPaginationRowModel: getPaginationRowModel(), initialState: { pagination: { pageIndex: 0, pageSize: pageSize as number } } } : {}),
   });
-  if (!data.length) return <Empty title={empty} />;
   const { pageIndex, pageSize: size } = table.getState().pagination;
   // Columns that declare meta.width switch the table to a fixed layout: widths no longer depend on
   // which rows are shown, so filters and pagination do not make the columns jump.
@@ -791,6 +790,12 @@ export function DataTable<T>({ data, columns, onRowClick, selected, empty = "No 
           ))}
         </thead>
         <tbody>
+          {/* No rows: keep the header and column widths, and say so in a single row, so switching to an empty filter does not collapse the table. */}
+          {!data.length && (
+            <tr>
+              <td colSpan={table.getVisibleLeafColumns().length} className="p-0"><Empty title={empty} /></td>
+            </tr>
+          )}
           {table.getRowModel().rows.map((r) => (
             <tr
               key={r.id}

@@ -226,6 +226,15 @@ function Catalog() {
 
 // ----------------------------------------------------------------------------- Business approvals
 
+const APPROVAL_EMPTY: Record<string, string> = {
+  REQUESTED: "No approvals are waiting for a decision.",
+  APPROVED: "No approved requests are waiting to be used.",
+  CONSUMED: "No approved request has been used yet.",
+  REJECTED: "No requests have been rejected.",
+  EXPIRED: "No requests have expired.",
+  CANCELLED: "No requests have been cancelled.",
+};
+
 export function ApprovalsPage() {
   const [state, setState] = useState("REQUESTED");
   const [open, setOpen] = useState<any>(null);
@@ -241,7 +250,7 @@ export function ApprovalsPage() {
       <Panel pad={false} className="mt-4">
         <Query q={q}>
           {(d: any) => (
-            <DataTable<any> data={d.items} onRowClick={setOpen} empty={state === "REQUESTED" ? "No pending approvals." : "Nothing here."} columns={[
+            <DataTable<any> data={d.items} onRowClick={setOpen} empty={APPROVAL_EMPTY[state] ?? "No approvals yet."} columns={[
               { header: "Request", accessorKey: "action", cell: ({ row }) => (
                 <div className="min-w-0">
                   <div className="mono font-medium">{row.original.action}</div>
@@ -250,10 +259,10 @@ export function ApprovalsPage() {
                   </div>
                 </div>
               ) },
-              { header: "Actor", accessorKey: "actor", cell: ({ row }) => <div><div className="mono">{row.original.actor}</div><div className="mono text-[11.5px] text-faint">{row.original.tenant}</div></div> },
-              { header: "Agent", accessorKey: "agent", cell: (c) => <span className="mono text-muted">{c.getValue() ?? "—"}</span> },
-              { header: "State", accessorKey: "state", cell: (c) => <Slot size="lg"><ApprovalState v={c.getValue()} /></Slot> },
-              { header: "Requested", accessorKey: "requested_by", cell: ({ row }) => <div className="min-w-0"><div className="truncate text-muted">{row.original.requested_by}</div><div className="text-[11.5px] text-faint" title={dt(row.original.expires_at)}>{expiry(row.original.expires_at)}</div></div> },
+              { header: "Actor", accessorKey: "actor", meta: { width: "13rem" }, cell: ({ row }) => <div className="min-w-0"><div className="mono truncate" title={row.original.actor}>{row.original.actor}</div><div className="mono truncate text-[11.5px] text-faint" title={row.original.tenant}>{row.original.tenant}</div></div> },
+              { header: "Agent", accessorKey: "agent", meta: { width: "9rem" }, cell: (c) => <span className="mono block truncate text-muted" title={c.getValue() ?? undefined}>{c.getValue() ?? "—"}</span> },
+              { header: "State", accessorKey: "state", meta: { width: "9.5rem" }, cell: (c) => <Slot size="lg"><ApprovalState v={c.getValue()} /></Slot> },
+              { header: "Requested", accessorKey: "requested_by", meta: { width: "13rem" }, cell: ({ row }) => <div className="min-w-0"><div className="truncate text-muted">{row.original.requested_by}</div><div className="text-[11.5px] text-faint" title={dt(row.original.expires_at)}>{expiry(row.original.expires_at)}</div></div> },
             ]} />
           )}
         </Query>

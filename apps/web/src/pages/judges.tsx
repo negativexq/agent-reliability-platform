@@ -539,8 +539,7 @@ export function CalibrationRunDetail() {
             <Panel pad={false} title={
               <FilterChips label="Item filter" options={["disagree", "inconclusive", "all"]} value={filter} onChange={setFilter} render={(k) => ({ disagree: "Disagreements", inconclusive: "Inconclusive", all: "All" } as Record<string, string>)[k]} />
             }>
-              {rows.length === 0 ? <Empty title="Nothing here" /> : (
-                <div className="divide-y divide-line">
+              <div className="divide-y divide-line">
                   <div className="grid w-full grid-cols-[5rem_6rem_4.5rem_7rem_minmax(0,1fr)_5.5rem] items-center gap-2 bg-subtle/50 px-3 py-1.5 text-[11.5px] font-medium text-muted" aria-hidden>
                     <span>Item</span>
                     <span className="text-center">Human label</span>
@@ -549,6 +548,7 @@ export function CalibrationRunDetail() {
                     <span>Judge rationale</span>
                     <span className="text-right">Agreement</span>
                   </div>
+                  {rows.length === 0 && <Empty title={filter === "disagree" ? "The judge agrees with every human label" : filter === "inconclusive" ? "No inconclusive verdicts" : "No items in this run"} />}
                   {rows.map((x: any) => (
                     <div key={x.item_id}>
                       <button className="grid w-full grid-cols-[5rem_6rem_4.5rem_7rem_minmax(0,1fr)_5.5rem] items-center gap-2 px-3 py-1.5 text-left hover:bg-subtle" onClick={() => setOpen(open === x.item_id ? null : x.item_id)}>
@@ -567,8 +567,7 @@ export function CalibrationRunDetail() {
                       )}
                     </div>
                   ))}
-                </div>
-              )}
+              </div>
             </Panel>
           </>
         );
