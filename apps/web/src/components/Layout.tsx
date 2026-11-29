@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { CaretUpDownIcon as CaretUpDown, KeyIcon as Key, PlugsConnectedIcon as PlugsConnected, UserCircleIcon as UserCircle, PulseIcon as Activity, RobotIcon as Bot, CubeIcon as Boxes, BugIcon as Bug, CaretRightIcon as ChevronRight, CpuIcon as Cpu, DatabaseIcon as Database, ClockCounterClockwiseIcon as FileClock, FlaskIcon as FlaskConical, GaugeIcon as Gauge, GavelIcon as Gavel, GitDiffIcon as GitCompare, TrayIcon as Inbox, ListChecksIcon as ListChecks, MoonIcon as Moon, SidebarSimpleIcon as PanelLeft, RocketLaunchIcon as Rocket, ScalesIcon as Scale, MagnifyingGlassIcon as Search, HardDrivesIcon as Server, GearSixIcon as Settings, ShieldWarningIcon as ShieldAlert, ShieldCheckIcon as ShieldCheck, SlidersHorizontalIcon as SlidersHorizontal, StampIcon as Stamp, SunIcon as Sun, PathIcon as Waypoints, LightningIcon as Zap } from "@phosphor-icons/react";
+import { KeyIcon as Key, PlugsConnectedIcon as PlugsConnected, UserCircleIcon as UserCircle, PulseIcon as Activity, RobotIcon as Bot, CubeIcon as Boxes, BugIcon as Bug, CaretRightIcon as ChevronRight, CpuIcon as Cpu, DatabaseIcon as Database, ClockCounterClockwiseIcon as FileClock, FlaskIcon as FlaskConical, GaugeIcon as Gauge, GavelIcon as Gavel, GitDiffIcon as GitCompare, TrayIcon as Inbox, ListChecksIcon as ListChecks, MoonIcon as Moon, SidebarSimpleIcon as PanelLeft, RocketLaunchIcon as Rocket, ScalesIcon as Scale, MagnifyingGlassIcon as Search, HardDrivesIcon as Server, GearSixIcon as Settings, ShieldWarningIcon as ShieldAlert, ShieldCheckIcon as ShieldCheck, SlidersHorizontalIcon as SlidersHorizontal, StampIcon as Stamp, SunIcon as Sun, PathIcon as Waypoints, LightningIcon as Zap } from "@phosphor-icons/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { api, config } from "../lib/api";
@@ -175,12 +175,13 @@ function ProfileMenu({ online, authError, dark, setDark }: { online: boolean; au
   const host = config.url.replace(/^https?:\/\//, "");
   const item = "flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[13px] text-fg hover:bg-subtle";
   return (
-    <div ref={box} className="relative m-3 mt-1">
+    <div ref={box} className="relative ml-1">
       {open && (
-        <div role="menu" className="animate-menu absolute inset-x-0 bottom-full z-10 mb-2 overflow-hidden rounded-xl border border-line bg-panel p-1 shadow-[0_12px_32px_-8px_oklch(0.15_0.02_240/0.35)]">
+        <div role="menu" className="animate-menu absolute top-full right-0 z-50 mt-2 w-64 overflow-hidden rounded-xl border border-line bg-panel p-1 shadow-[0_12px_32px_-8px_oklch(0.15_0.02_240/0.35)]">
           <div className="px-2.5 pt-2 pb-2.5">
             <div className="truncate text-[13px] font-medium">{name}</div>
             {email && <div className="truncate text-[12px] text-muted">{email}</div>}
+            {me.data?.role && <div className="mt-1.5 inline-flex rounded-md bg-subtle px-1.5 py-0.5 text-[11px] font-medium text-muted">{me.data.role}</div>}
             <div className={cx("mt-2 flex items-center gap-1.5 text-[11.5px]", online ? "text-muted" : "text-fail")} title={config.url}>
               <span className={cx("h-1.5 w-1.5 shrink-0 rounded-full", online ? "bg-pass" : "bg-fail")} />
               <span className="min-w-0 truncate">{online ? <>Connected · <span className="mono">{host}</span></> : "API unreachable"}</span>
@@ -198,17 +199,12 @@ function ProfileMenu({ online, authError, dark, setDark }: { online: boolean; au
         onClick={() => setOpen((o) => !o)}
         aria-haspopup="menu"
         aria-expanded={open}
-        className={cx("flex w-full items-center gap-2.5 rounded-lg border border-line bg-panel px-2.5 py-2 text-left shadow-[var(--shadow-card)] transition-colors hover:border-line-strong", open && "border-line-strong")}
+        aria-label={`Account menu for ${name}`}
+        title={`${name}${me.data?.role ? ` · ${me.data.role}` : ""}`}
+        className={cx("relative grid h-8 w-8 place-items-center rounded-full ring-2 ring-transparent transition-shadow hover:ring-line-strong", open && "ring-line-strong")}
       >
-        <span className="relative shrink-0">
-          <span className="grid h-8 w-8 place-items-center rounded-full bg-brand text-[12px] font-semibold text-brand-fg">{email ? initialsOf(name) : "?"}</span>
-          <span className={cx("absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-panel", online && !authError ? "bg-pass" : "bg-fail")} title={online ? (authError ? "API key rejected" : "API connected") : "API unreachable"} />
-        </span>
-        <span className="min-w-0 flex-1 leading-tight">
-          <span className="block truncate text-[13px] font-medium">{name}</span>
-          <span className="block truncate text-[11.5px] text-muted">{authError ? "Check the API key" : online ? me.data?.role ?? "" : "API unreachable"}</span>
-        </span>
-        <CaretUpDown size={14} className="shrink-0 text-faint" />
+        <span className="grid h-8 w-8 place-items-center rounded-full bg-brand text-[12px] font-semibold text-brand-fg">{email ? initialsOf(name) : "?"}</span>
+        <span className={cx("absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-bg", online && !authError ? "bg-pass" : "bg-fail")} aria-hidden />
       </button>
     </div>
   );
@@ -300,7 +296,6 @@ export function Layout() {
           ))}
           <NeedsAttention onNavigate={() => setMobileOpen(false)} />
         </nav>
-        <ProfileMenu online={online} authError={!!me.error} dark={dark} setDark={setDark} />
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col p-0 md:py-2 md:pr-2">
@@ -323,9 +318,7 @@ export function Layout() {
               <button onClick={() => setPalette(true)} className="grid h-7 w-7 place-items-center rounded-md text-muted hover:bg-subtle hover:text-fg md:hidden" aria-label="Search pages">
                 <Search size={15} />
               </button>
-              <button onClick={() => setDark(!dark)} className="grid h-7 w-7 place-items-center rounded-md text-muted hover:bg-subtle hover:text-fg" aria-label={dark ? "Switch to light theme" : "Switch to dark theme"}>
-                {dark ? <Sun size={15} /> : <Moon size={15} />}
-              </button>
+              <ProfileMenu online={online} authError={!!me.error} dark={dark} setDark={setDark} />
             </div>
           </header>
           <main className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">
