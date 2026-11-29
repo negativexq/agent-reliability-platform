@@ -1,0 +1,63 @@
+# Implementation backlog
+
+Core = needed for the product promise. Optional = adapter-based integration.
+Future = documented, not exposed in UI until built.
+
+## Phase 1 — Core evaluation vertical slice (done)
+- [x] Workspaces, users, roles, API keys, audit events
+- [x] Agent registry + immutable versions + artifact digest
+- [x] HTTP adapter with capabilities, secret refs, SSRF guard, state endpoints
+- [x] Demo customer service agent + mock backend (sandboxed fixtures)
+- [x] Datasets with immutable versions, JSON/JSONL/CSV import, export
+- [x] Scenario YAML schema, versions, suites
+- [x] Deterministic evaluators (output, schema, trajectory, state, latency)
+- [x] Durable job queue + worker (leases, heartbeats, retries, cancellation, recovery)
+- [x] Trace persistence + native/OTLP-JSON ingest + trace viewer
+- [x] Policy-as-code + deterministic release gate + human review
+- [x] CLI (`agentrel`) with exit codes, JSON & JUnit output
+- [x] Web UI on real API data
+- [x] Unit + integration + e2e tests against real PostgreSQL
+
+## Phase 2 — Semantic evaluation & experiments (done)
+- [x] OpenAI-compatible model providers (Ollama/LiteLLM/vLLM/OpenAI), secret refs, allowlist
+- [x] Versioned LLM judges, 11 semantic criteria + custom rubric, quote verification
+- [x] Calibration sets/runs, agreement/κ/FPR/FFR, run comparison, `judges_calibrated` policy rule
+- [x] Experiments with comparability checks, case classification, side-by-side view
+- [x] Evaluation review queue (blind, disagreement, adjudication, promotion)
+- [x] Multi-turn simulation (rule-based, LLM personas) with bounded termination
+- [x] Python SDK (`agentrel-sdk`) + `sdk` adapter + demo agent
+- [x] API key management (API + UI)
+- [ ] Multi-judge aggregation (optional in spec)
+- [ ] Agent cost reporting through adapters
+
+## Phase 3 — Reliability engineering (done)
+- [x] Fault spec in scenario YAML + run overlay; agent / worker / declared service targets
+- [x] Mock backend fault middleware incl. timeout_after_commit, partial_success, duplicate delivery
+- [x] `faults_triggered` (required), `truthful_outcome`, `retry_behavior`, `fault_recovery`
+- [x] Resilience metrics + `recovery_rate` policy metric; Chaos Lab UI
+- [x] Trace mutation (10 operators), behavioural mutation (config patches), Mutation Lab UI
+- [x] `mutation_score` policy rule (INCONCLUSIVE, never FAIL)
+- [ ] TCP-level network faults (Toxiproxy) between agent and services
+- [ ] Circuit-breaker behaviour demo / evaluator
+
+## Phase 4 — Security & governance (done)
+- [x] `agentrel-guardrails` package: deterministic tool/input/output policy engine, PII
+      detectors with checksums, injection heuristics, approval binding, capability tokens
+- [x] Enforcement boundary demo: strict backend verifies single-use gateway tokens and consumes bound approvals
+- [x] Security scenarios (13 categories, `cs-security`), `pii_leak`, `approval_binding`, `guardrail_decision`
+- [x] Immutable security findings with derived retest status, framework mapping, audit events
+- [x] PII masking of spans, outputs and evidence before storage
+- [x] Business approvals API (four-eyes, expiry, single-use, audited) + UI
+- [x] Policy `security:` rules, risk-based templates; Security / Guardrails / Approvals UI
+- [ ] Promptfoo adapter (optional), Presidio PII adapter
+- [ ] Attack generation / red-team model; runtime (production) guardrail service
+
+## Phase 5 — Release engineering
+Artifact registry binding, Docker deployment adapter, environments, promotion, rollback.
+
+## Phase 6 — Production operations
+Sampled online evaluation, monitoring dashboards (ECharts), alerts, incidents,
+trace → regression workflow.
+
+## Phase 7 — Hardening
+Sessions/SSO, rate limits, retention, load tests, backup/restore, on-prem guide.

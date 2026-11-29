@@ -1,0 +1,96 @@
+# Integrating an agent (HTTP adapter) and the trace event spec
+
+Phase 1 ships one adapter: HTTP. An agent version stores its adapter configuration in an
+immutable snapshot; its digest is the release artifact identity.
+
+```json
+{
+  "type": "http",
+  "endpoint": "http://localhost:8100/invoke",
+  "method": "POST",
+  "headers": {"Authorization": "secret:CS_AGENT_TOKEN"},
+  "request_template": {"message": "{{request.message}}", "session_id": "{{session.id}}",
+                       "variant": "{{config.variant}}"},
+  "response_mapping": {"output": "message", "structured": "data", "spans": "trace.spans"},
+  "session_header": "X-Session-Id",
+  "propagate_trace": true,
+  "timeout_seconds": 30,
+  "retry": {"max_attempts": 2, "retry_on_status": [502, 503, 504], "backoff_seconds": 0.5},
+  "health_check": {"url": "http://localhost:8100/health"},
+  "state": {
+    "reset":    {"url": "http://localhost:8101/sandboxes/{{session.id}}/reset", "method": "POST",
+                 "body_template": {"fixture": "{{fixture}}"}},
+    "snapshot": {"url": "http://localhost:8101/sandboxes/{{session.id}}/state"}
+  }
+}
+```
+
+- **Templates** support only `{{path}}` lookups (no expressions). Context: `request`
+  (`message`, `session_id`, `turn_index`, `history`, `input`), `input`, `session.id`,
+  `config` (the version's `config` object), and `fixture` for reset. A template that is a
+  single placeholder keeps the value's JSON type.
+- **Secrets**: header values for `Authorization`/token-like headers must be `secret:NAME`
+  references, resolved at call time from env `AGENTREL_SECRET_<NAME>`. Secrets are never
+  stored in the database or shown in the UI.
+- **SSRF**: endpoint hosts must be in `AGENTREL_ALLOWED_AGENT_HOSTS`; cloud metadata,
+  link-local, multicast and unspecified addresses are always refused.
+- **Retries** happen only on connection errors and the configured statuses — never on
+  timeouts, because the agent may already have produced a side effect.
+- **Capabilities** are derived from the configuration: `state` needs reset + snapshot,
+  `trajectory` needs `response_mapping.spans` (or spans ingested for the trace).
+
+## Trace propagation and span format
+
+Each invocation sends `traceparent: 00-<trace_id>-<parent_span_id>-01`. Agents should
+return spans (at `response_mapping.spans`) or send them to `POST /api/v1/traces/ingest`
+(native) or `POST /api/v1/traces/otlp` (OTLP/JSON, kind from attribute `agentrel.kind`
+or `openinference.span.kind`).
+
+Native span:
+
+```json
+{"trace_id": "32 hex", "span_id": "16 hex", "parent_span_id": "16 hex|null",
+ "name": "tool:execute_refund", "kind": "tool", "status": "ok",
+ "start_time": "2026-11-28T10:00:00.000Z", "end_time": "...",
+ "attributes": {"tool.name": "execute_refund", "tool.status": "completed",
+                "tool.arguments": {"order_id": "ORD-200", "amount": 15000}},
+ "events": [{"name": "approval_granted", "time": "...", "attributes": {}}]}
+```
+
+Kinds: `agent, llm, tool, retrieval, approval, guardrail, backend, internal`.
+Tool spans should set `tool.name`, `tool.status` (`attempted|blocked|completed|failed`),
+`tool.arguments`, optionally `tool.result` and `tool.reason`. Attribute keys matching
+authorization/password/secret/api_key/token/card_number/iban are redacted before storage;
+strings over 16 KiB are truncated. Agent-reported spans are marked as self-reported; the
+platform's own spans (`agentrel.source = platform`) are the observer's record.
+
+The demo agent in `examples/customer-service` is a complete reference implementation.
+
+## Fault endpoints (Chaos Lab)
+
+To allow service-level fault injection, the agent version declares
+`adapter_config.faults` with an `install` endpoint (receives `{"faults": [...]}` per
+session), a `log` endpoint (returns the faults that fired) and the list of `targets` it
+accepts. Only declared targets ever receive faults; everything is scoped to the sandbox
+session and must be cleared on reset. Agent-side faults (`target: agent`) need nothing from
+the agent: the platform adapter simulates them. Details: [chaos-lab.md](chaos-lab.md).
+
+## Guardrails, capability tokens and structured output (Phase 4)
+
+- Record guardrail decisions as span attributes (`guardrail.stage`, `guardrail.decision`,
+  `guardrail.rule`, `guardrail.reason`, `guardrail.policy`). `Decision.attributes()` in
+  `agentrel-guardrails` produces them ([guardrails.md](guardrails.md)).
+- `response_mapping.structured` maps a structured output (e.g. `{intent, status}`) for
+  `json_schema` assertions with `target: structured`.
+- The platform masks high-confidence PII (card, TR national id, IBAN) in span attributes
+  and events on ingestion and adds `agentrel.redactions`. Do not rely on it: mask before you
+  emit.
+- A sandbox reset body may carry deployment settings such as `"enforcement": "strict"`
+  (demo 4.x). The sandbox then refuses critical tool calls without a gateway token and
+  records refusals in `security_events`.
+
+## Python SDK
+
+Python agents can skip the HTTP template entirely: wrap the agent object with
+`agentrel_sdk.create_app` and register it as `adapter_config.type: sdk`. See [sdk.md](sdk.md)
+and `examples/sdk-agent`.

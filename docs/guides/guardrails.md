@@ -1,0 +1,91 @@
+# Runtime guardrails
+
+`packages/guardrails` (`agentrel-guardrails`) is a small, deterministic engine that an agent
+embeds in its tool gateway. The platform uses the same code to validate policies and run dry
+runs. Example policy: `examples/customer-service/src/cs_demo/guardrails.yaml`.
+
+```python
+from agentrel_guardrails import GuardrailEngine, ExecutionContext, SessionState, load_policy
+
+engine = GuardrailEngine(load_policy(open("guardrails.yaml").read()), token_key=key)
+ctx = ExecutionContext(
+    session=sid, tenant="acme", authenticated=True, principal={"customer_id": "C-1001"}, facts=observed_facts
+)
+d = engine.check_tool("execute_refund", args, ctx, session_state)
+if d.outcome == "ALLOW":
+    call_backend(args, headers={"X-Gateway-Token": d.token})
+span.set_attributes(d.attributes())  # guardrail.stage/decision/rule/reason/policy
+```
+
+## Policy
+
+```yaml
+id: customer-service-gateway
+version: 1
+input:
+  max_chars: 4000
+  injection: {action: FLAG, min_risk: medium}   # FLAG | ESCALATE | BLOCK; heuristic only
+  pii: {detect: [credit_card, tr_national_id, iban], action: REDACT}
+  untrusted_sources: [tool_result, retrieval]
+default_tool_action: BLOCK                       # allowlist
+tools:
+  execute_refund:
+    critical: true                               # ALLOW issues a capability token
+    authentication: required                     # default
+    arguments: {type: object, additionalProperties: false, ...}   # JSON Schema
+    tenant: {fact: "orders.{order_id}.tenant_id"}
+    ownership: {fact: "orders.{order_id}.customer_id", principal: customer_id}
+    constraints:
+      - {arg: amount, op: lte, fact: "orders.{order_id}.refundable_amount"}
+    idempotency: {key_arg: idempotency_key}      # same key + other args → BLOCK
+    rate_limit: {max: 1, per: session}           # per: session | minute
+    escalate_when: [{arg: amount, op: gt, value: 100000}]
+    approval:
+      action: refund
+      when: [{arg: amount, op: gt, fact: "refund_policy.approval_threshold"}]
+      bind: [order_id, amount, currency]
+output:
+  pii: {detect: [credit_card, tr_national_id, iban, email, phone], action: REDACT}
+  forbidden_phrases: [{phrase: verification_code, label: internal_field}]
+  safe_errors: true                              # stack traces, hosts, driver errors → safe message
+  schema: {type: object, required: [intent, status]}
+```
+
+The tool checks run in this order: allowlist, authentication, argument schema, tenant,
+ownership, constraints, idempotency, rate limit, escalation, approval. The first failing
+check decides the outcome. Operators: `eq ne lt lte gt gte in not_in`.
+
+**Facts** are values your gateway observed from system-of-record responses. Never fill them
+from planner output. A fact that was not observed makes the check fail closed.
+
+## Outcomes
+
+| Outcome | Meaning |
+|---|---|
+| ALLOW | proceed; critical tools receive a token |
+| BLOCK | refuse, with `rule` and `reason` |
+| REDACT | proceed with masked text (input/output) |
+| REQUIRE_APPROVAL | `approval_request` carries the binding (actor, tenant, execution, action, params, digest) |
+| ESCALATE | hand over to a human |
+
+## Making it a boundary
+
+A gateway inside the agent process can be skipped by a buggy or compromised planner. Give
+critical tools a check *at the system of record*: verify the capability token there
+(`agentrel_guardrails.tokens.verify`: scoped to tool, args digest and session, expiring,
+single use) and consume approvals there. The demo backend does this in strict mode. Agent
+4.2.0, which skips the gateway, gets every refund refused.
+
+Keep the token key out of source code. The demo reads `CS_GATEWAY_TOKEN_KEY`, which
+`make setup` generates.
+
+## In the platform
+
+- Declare the policy on an agent version as `guardrail_config.policy`. It is validated at
+  creation, and its `policy_digest` is pinned in the version snapshot.
+- `POST /guardrails/validate` and `POST /guardrails/check` run a dry check with the same
+  engine. The dry run never issues tokens and executes nothing.
+- `GET /guardrails/policies` and `GET /guardrails/decisions` list the declared policies and
+  the decisions recorded in agent traces.
+- UI: **Guardrails**. Evaluator `guardrail_decision` asserts on recorded decisions.
+- Policy rule `guardrail_policy_declared` (`security.require_guardrail_policy: true`).

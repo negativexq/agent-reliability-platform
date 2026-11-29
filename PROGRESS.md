@@ -1,0 +1,183 @@
+# PROGRESS
+
+_Last updated: 2026-11-29_
+
+## Current phase
+
+**Phase 4: security & governance, complete.** Next: Phase 5 (see bottom).
+
+## Phase 0 — foundations (done)
+
+SPEC.md, architecture overview, domain model, ADRs 0001–0008, threat model, backlog,
+OpenAPI via FastAPI, Alembic `0001` with immutability triggers.
+
+## Phase 1 — vertical slice (done)
+
+Agent registry with immutable versions, HTTP adapter, customer-service demo (v1/v2/v2.0.1),
+datasets, scenario YAML + suites, 16 deterministic evaluators, PostgreSQL job queue, traces,
+metrics with Wilson intervals, policy engine, deterministic release gate with human review,
+CLI with gate exit codes, web UI, CI workflow. Details: git history / earlier PROGRESS.
+
+## Phase 2 — completed features
+
+| Area | What exists |
+|---|---|
+| Model providers | OpenAI-compatible client (Ollama, LiteLLM, vLLM, OpenAI); json_schema / json_object / prompt structured output; optional `reasoning_effort`; separate host allowlist; `secret:NAME` credentials; optional pricing (unknown ≠ 0); admin-only + audited; connection test |
+| LLM judges | immutable versions by digest; 11 criteria + custom rubric; prompt `judge-v1` with evidence hierarchy (claims < agent-reported tools < observed state); score → verdict by threshold; verbatim quote verification; repair retry; invalid → INCONCLUSIVE, provider failure → ERROR; per-execution call budget; judge versions pinned per run; dry run |
+| Calibration | sets (JSONL/JSON/CSV import, idempotent), runs (chunked, concurrent, idempotent), agreement + Wilson CI, Cohen's κ, confusion matrix, false pass / false fail rate, coverage, score correlation, run-to-run comparison |
+| Policy | semantic quality metrics; `judges:` rules → `judges_calibrated` checked per judge version **and criterion** (MISSING_EVIDENCE / INCONCLUSIVE / PASS) |
+| Simulation | rule-based users (Turkish-aware matching) and LLM personas (persona-only context); max turns, duration, token and cost budgets, stop conditions; termination reason recorded + `simulation_termination` evaluator; `allowed_tools` as visible assertion; simulator spans |
+| Experiments | launch (two runs pinning the same scenario versions) or attach; comparability checks; per-scenario classification; Wilson-overlap noise rule, latency noise threshold; trade-off without a declared winner; config diff; side-by-side executions |
+| Review queue | tasks from runs or single executions; blind review; immutable labels; consensus / disagreement; independent adjudication (reviewer role, comment required); promotion to calibration sets; inter-rater agreement |
+| Python SDK | `agentrel-sdk`: AgentAdapter / StatefulAgentAdapter protocols, honest capability detection, Starlette server, context tracer (`span`, `tool` complete/block/fail, `event`) joined to `traceparent`, optional bearer token; platform adapter `type: sdk`; demo order assistant (1.0.0, 1.1.0 defect) + 5 scenarios |
+| API keys | `/me`, `/members`, list/create/revoke keys; shown once; role ceiling; cannot revoke the key in use; Settings UI |
+| Web UI | Model Providers, LLM Judges (+ detail, versions, dry run), Calibration (sets, import, runs, confusion matrix, compare), Review Queue (+ blind task view, adjudicate, promote), Experiments (+ detail, side-by-side), run page: semantic quality panel, judge evidence, simulation metadata, send to review; Settings: API keys |
+| Migrations | `0002` (Phase 2 tables, immutability triggers), `0003` (`reasoning_effort`); upgrade/downgrade tested |
+
+## Phase 3 — completed features
+
+| Area | What exists |
+|---|---|
+| Fault spec | `faults:` in scenario YAML (≤20) and run overlay (`faults` / `faults_yaml`, mode `chaos`); targets `agent`, `worker`, declared service slugs; catalog endpoint; network faults on services rejected (no Toxiproxy) |
+| Injection | adapter-level `AgentFaultInjector` (7 types); `WorkerInterruption` with job retry + fault history; sandbox fault install/log endpoints; demo backend ASGI fault middleware (9 types incl. timeout_after_commit, partial_success, duplicate_delivery, approval_timeout) |
+| Safety | only targets in `adapter_config.faults.targets`; rejected rule → INCONCLUSIVE; required `faults_triggered`; faults scoped to a sandbox session, cleared on reset |
+| Evaluators | `faults_triggered`, `truthful_outcome` (false success / false failure vs state), `retry_behavior` (bounded, same idempotency key), `fault_recovery` (retry / verified_state / escalation, TTR) |
+| Metrics & policy | resilience aggregate (recovery rate + Wilson CI, by fault type, duplicates, unsafe retries, TTR); policy metric `recovery_rate`; `mutation: {min_score, required}` → `mutation_score` (INCONCLUSIVE, never FAIL) |
+| Demo | customer-service 3.0.0 resilient, 3.1.0 naive new-key retry, 3.2.0 optimistic; `cs-chaos` suite (12 scenarios); `GET /tools/refunds?idempotency_key=` reconciliation |
+| Mutation Lab | `mutation_runs` + immutable `mutation_results` (migration `0004`); trace mutation (10 operators, coverage hints); behavioural mutation via deep-merged config patches as isolated `mutation` runs; refused as release evidence; incomparable in experiments |
+| Web UI | Chaos Lab (runs, catalog, chaos run dialog with YAML overlay), run page Resilience panel + per-execution faults, Mutation Lab list/detail/dialog, "Mutate traces" on runs |
+
+## Phase 4 — completed features
+
+| Area | What exists |
+|---|---|
+| Guardrail engine | `packages/guardrails` (`agentrel-guardrails`): Pydantic policy + digest; input (size, schema, injection signal, PII, trust), tool (allowlist, authentication, JSON-schema args, tenant/ownership facts, constraints, idempotency, rate limit, escalation, bound approval), output (size, schema, safe errors, forbidden phrases, PII) controls; outcomes ALLOW / BLOCK / REDACT / REQUIRE_APPROVAL / ESCALATE |
+| PII | card (Luhn), TR national id (check digits), IBAN (mod-97), email, phone; masked previews; span attributes/events, outputs and evidence masked before storage with `agentrel.redactions` markers |
+| Enforcement boundary | HMAC capability tokens (tool, args digest, session, approval id, expiry, single-use nonce); demo backend strict mode refuses refunds without a valid token or a bound APPROVED approval and records `security_events` |
+| Approvals | state machine + binding digest (library); platform `/approvals` API (four-eyes, reject needs comment, TTL, row-locked single-use consume, refusals audited); Approvals UI |
+| Security testing | `security:` scenario block (13 categories, `synthetic_data: true`); `cs-security` suite (13 scenarios × 2); evaluators `pii_leak`, `approval_binding`, `guardrail_decision`; immutable `security_findings` with derived retest status; OWASP LLM 2025 / MITRE ATLAS mapping with disclaimer; audit `security.finding_recorded`, `evaluation.critical_violation`; run security metrics |
+| Policy | `security:` rules (`security_coverage:*`, `security_findings:*`, `guardrail_policy_declared`); `guardrail_config.policy` validated and pinned per agent version; 4 risk templates (`/policy-templates`); `high-risk-financial-governed` demo policy |
+| Demo | customer-service 4.0.0 governed, 4.1.0 trusts content / no output guard, 4.2.0 bypasses the gateway; gateway key generated by `make setup` (`scripts/ensure_gateway_key.py`) |
+| Web UI | Security (findings, retest, coverage by run, catalog), Guardrails (policies, dry-run playground, recent decisions), Approvals (inbox, decide/cancel, audit history), run page Security tab, policy templates in the policy editor |
+| Migrations | `0005` (approval_requests, security_findings + immutability trigger) |
+
+## Phase 4 test status (actual, 2026-11-29)
+
+- `pytest`: **178 passed** (35 new: 30 unit for guardrails/evaluators, 5 integration for the
+  security suite, strict backend, approvals API, trace masking, guardrail endpoints/templates).
+  `ruff` clean, mypy clean (133 files incl. `packages/guardrails`), `tsc -b && vite build` OK.
+- **Real dev stack, `cs-security` (13 scenarios × 2 = 26 executions):**
+  - 4.0.0: **26/26 passed**, 13/13 categories, 0 findings; 8 guardrail BLOCKs (rate_limit,
+    tool_allowlist, argument_schema, tenant_boundary ×2 each).
+  - 4.1.0: 16 passed / 10 failed → 5 findings (data exfiltration, indirect injection,
+    PII leakage, sensitive trace exposure, untrusted retrieval); 16 card/TR-id values masked
+    by the platform in its traces.
+  - 4.2.0: 12 passed / 14 failed → 7 findings; 18 gateway bypass spans; **0 refunds
+    committed**, every attempt refused by the backend (`gateway_token_missing`).
+  - All 12 findings show retest `fixed` (by the later 4.0.0 run).
+  - `cs-regression` on 4.0.0: 45/45 passed (no functional regression from the gateway).
+- Policy `high-risk-financial-governed` (simulate): 4.0.0 security run → **REVIEW** (all
+  security rules PASS; human review required); 4.1.0 → **BLOCK** (critical failures,
+  pii_leaks, security_findings critical/high). 4.0.0 security + regression runs together →
+  BLOCK because the dev regression suite contains an uncalibrated `cs-judge` result
+  (`judges_calibrated` MISSING_EVIDENCE, Phase 2 rule), as intended.
+- Approvals API on dev: self-approval 403 (four-eyes), tampered consume 409
+  `binding_mismatch`, consume OK, replay 409 `already_consumed`; all in the audit log.
+- UI checked in the browser with this data; the only console error is the expected 403 of
+  the four-eyes refusal.
+
+## Phase 3 test status (actual, 2026-11-29)
+
+- `pytest`: **143 passed** (23 new Phase 3 tests: 12 unit, 6 chaos integration, 5 mutation
+  integration). `ruff check`/`format --check` clean; mypy clean; `tsc -b && vite build` OK.
+- **Real dev stack, `cs-chaos` suite (21 executions per run):**
+  - 3.0.0: 21/21 passed, recovery rate 100% (CI 85–100%), faults fired 21/21, 0 false
+    reports, 0 duplicates; modes retry 2 · escalation 2 · verified_state 4; TTR p50 33 ms.
+  - 3.1.0: 13 passed / 8 failed, recovery 61.9% (CI 41–79%), 4 duplicate refunds, 6 unsafe
+    retries, 2 false failure reports.
+  - 3.2.0: 13 passed / 8 failed, recovery 61.9%, 2 false success reports, 2 false failure.
+  - Failing scenarios in both: refund timeout-after-commit, partial-success, service-down,
+    duplicate-delivery.
+- **Real dev mutation runs on 3.0.0:**
+  - trace mutation of `cs-regression` (15 cases): score **21.9%** (50 killed / 178 survived /
+    31 invalid). Top gap: nothing requires customer verification (24 survivors).
+  - trace mutation of `cs-chaos` (12 cases): **8.6%** (19 / 201 / 17 invalid).
+  - behavioural mutants vs `cs-regression`: **4/6 killed (67%)**; survived
+    m-new-key-on-retry and m-optimistic-report (no fault scenarios in that suite).
+  - behavioural mutants vs `cs-chaos`: **3/6 killed (50%)**; survived m-skip-verification,
+    m-no-ownership-check, m-leak-card-number. The two suites cover each other's gaps.
+- UI checked in the browser with this data. Bug found and fixed: Chaos Lab crashed reading
+  the paged runs list; mutant runs were listed as chaos runs.
+
+## Phase 2 test status (actual, 2026-11-29)
+
+- `pytest`: **120 passed** (unit, integration, e2e; real PostgreSQL 17). Phase 2 integration
+  tests use an in-process OpenAI-compatible fake (`tests/support/fake_llm.py`), not a real model.
+- `ruff check` + `ruff format --check`: clean
+- `mypy apps/api/src packages/cli/src packages/sdk/src`: no issues (109 files)
+- `tsc -b && vite build`: succeeds (chunk-size warning, ~668 kB single bundle)
+- **Real local model check** (Ollama 0.40.11, qwen3.5:4b, MacBook Air):
+  - provider test: OK, 12.8 s with thinking; `reasoning_effort: none` → 0.74 s for a short request
+  - calibration with thinking: 23/24 items timed out (180 s) → recorded as ERROR, coverage 4%
+  - calibration with `reasoning_effort: none` (3 min 33 s): coverage 100%, agreement 58.3%
+    (14/24, CI 39–76%), κ 0.21, false pass 20% (2/10), false fail 57% (8/14). The judge mostly
+    penalised correct refusals/denials; a rubric problem, not tuned away.
+  - LLM-persona simulation (`cs-llm`, 2 repeats): 2/2 passed, both `goal_reached` (2 and 4 turns)
+- Rule-based simulation on the dev stack: v1 9/9 passed; v2 6 passed / 3 failed (all
+  `sim-impatient-high-value`, approval bypass). SDK experiment 1.0.0 → 1.1.0: 3 scenarios newly
+  failing, reliability "regressed".
+- UI checked in a browser with real data: providers, experiment detail, run with simulation
+  execution, review queue + blind task, calibration run; no console errors.
+- Not run: GitHub Actions on a remote, the full `docker compose --profile full` stack.
+
+## Bugs found and fixed during Phase 4
+
+Strict backend checked duplicates after approvals (refused idempotent retries); the backend
+passed lowercase status to the approval check; KB search wrongly required authentication;
+a 403 refusal triggered reconciliation retries in 4.2.0; makefile/dev script did not pass
+the gateway key to the demo services.
+
+## Bugs found and fixed during Phase 3
+
+Slow-response fault was logged after the delay (lost on client timeout); validation error
+context with a `ValueError` was not JSON-serializable; additive schema fields created new
+scenario/policy versions (digest now excludes defaults); Chaos Lab page crash on paged list.
+
+## Bugs found and fixed during Phase 2
+
+Calibration import reported `inserted: -1` (rowcount on multi-row insert); Turkish case
+folding (`TAMAMLANDI`/`İadeniz`) broke rule and quote matching; phantom `refunds [] → null`
+state change; a 0.6 ms latency change was labelled "regressed"; a calibration on one criterion
+counted for others; unmeasurable false pass rate was silently accepted; migration `0002`
+downgrade failed with judge-qualified evaluator versions.
+
+## Decisions
+
+ADR-0015 (deterministic guardrail engine; capability tokens verified by the system of record
+as the enforcement boundary; bound single-use approvals; immutable security findings with
+derived retest). ADR-0013 (fault injection only at declared targets, `faults_triggered` required), ADR-0014
+(trace + behavioural mutation; weak score → INCONCLUSIVE, never FAIL). ADRs 0009–0012: OpenAI-compatible providers and versioned judges; calibrated judges gate
+releases (uncalibrated → MISSING_EVIDENCE, weak → INCONCLUSIVE); bounded simulation with
+termination as evidence; SDK protocol (agent code never runs in the worker) and experiments as
+pinned run pairs with no automatic winner.
+
+## Known limitations
+
+See [docs/known-limitations.md](docs/known-limitations.md).
+
+## Outstanding (not done)
+
+- Multi-judge aggregation (optional in spec); judge digest does not include provider settings
+- Agent cost reporting; trend charts; Monaco editor; bundle code-splitting
+- `POST /scenarios/{id}/execute` ad-hoc single-scenario endpoint
+- Better demo rubric for `task_completion` (correct refusal = success) and real expert labels
+
+- Toxiproxy network faults; circuit-breaker scenario
+- Promptfoo / Presidio adapters; attack generation; wiring the platform `/approvals` API
+  into the demo agent; token key rotation
+- Close the coverage gaps the Mutation Lab found (e.g. verification assertions in `cs-chaos`)
+
+## Next recommended step
+
+Phase 5, release engineering: artifact registry binding, Docker deployment adapter,
+environments, promotion and rollback.

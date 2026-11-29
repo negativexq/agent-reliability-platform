@@ -1,0 +1,70 @@
+# Python SDK (`agentrel-sdk`)
+
+Expose a Python agent to the platform without writing HTTP glue (ADR-0012). The agent keeps
+running in its own process; the platform worker never imports or executes your code.
+
+```python
+from agentrel_sdk import AgentRequest, AgentResponse, ExecutionContext, create_app, trace
+
+
+class OrderAssistant:
+    # AgentAdapter
+    def invoke(self, request: AgentRequest, context: ExecutionContext) -> AgentResponse:
+        with trace.tool("lookup_order", {"order_id": "SIP-1"}) as t:
+            order = self.db.get("SIP-1")
+            if order is None:
+                t.fail("order not found")
+            else:
+                t.complete(order)
+        return AgentResponse(f"Status: {order['status']}")
+
+    # StatefulAgentAdapter (optional): enables state verification
+    def reset(self, session_id: str, fixture: dict) -> None: ...
+    def snapshot_state(self, session_id: str) -> dict: ...
+
+
+app = create_app(OrderAssistant())  # Starlette app; run with uvicorn
+```
+
+```bash
+uv run uvicorn my_agent:app --port 8200
+```
+
+Capabilities are derived from what the object implements (`capabilities_of`): `reset` and
+`snapshot_state` present ⇒ `state: true`. Nothing is claimed that is not implemented.
+
+## Protocol
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /agentrel/v1/health` | liveness |
+| `GET /agentrel/v1/capabilities` | `{protocol, output, trajectory, state, reset}` |
+| `POST /agentrel/v1/invoke` | `{message, session_id, input, config}` → `{output, structured, spans}` |
+| `POST /agentrel/v1/sessions/{id}/reset` | `{fixture}` |
+| `GET /agentrel/v1/sessions/{id}/state` | state snapshot |
+
+Set `AGENTREL_SDK_TOKEN` in the agent process to require `Authorization: Bearer <token>`;
+register the same token on the platform as a secret reference.
+
+## Tracing
+
+- `trace.span(name, kind, **attrs)`: generic span (`llm`, `retrieval`, `internal`, …); `.set(**attrs)`.
+- `trace.tool(name, arguments)`: tool span; call exactly one of `.complete(result)`,
+  `.block(reason)` (a guardrail refused, no side effect) or `.fail(reason)`. An exception inside
+  the block marks it failed.
+- `trace.event(name, **attrs)`: event on the current span (e.g. `user_confirmed`).
+
+Spans are parented under the platform's `traceparent`, so they appear in the same trace as the
+platform's own spans. They are still agent-reported: state verification is the independent check.
+
+## Registering
+
+```json
+{"version": "1.0.0", "agent_config": {"variant": "v1"},
+ "adapter_config": {"type": "sdk", "base_url": "http://localhost:8200",
+                    "capabilities": {"trajectory": true, "state": true}}}
+```
+
+The health check additionally compares declared capabilities with what the SDK reports
+(`sdk_capability_check`). Reference implementation: `examples/sdk-agent` (order assistant,
+versions 1.0.0 and 1.1.0 with a controlled confirmation defect; suite `sdk-regression`).

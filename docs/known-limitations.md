@@ -1,0 +1,114 @@
+# Known limitations (after Phase 4)
+
+Stated plainly so nobody mistakes them for features.
+
+## Semantic evaluation
+
+- **LLM judges are opinions.** The verdict is computed from a model's score. The demo judge
+  (qwen3.5:4b via Ollama, `reasoning_effort: none`) reached only **58% agreement, κ 0.21,
+  false pass rate 20%** on the 24 synthetic demo labels (2026-11-29). With the default policy
+  a release that relies on it is INCONCLUSIVE, which is the intended behaviour.
+- **The demo calibration labels are synthetic**, written by the developer for illustration
+  and labelled by one person. They measure nothing about any judge in a real domain.
+- **Judge prompt is English, demo traffic is Turkish.** `turkish_language_quality` is graded by
+  whatever model you configure; small local models are weak at it.
+- **The provider row is mutable.** URL, model default and `reasoning_effort` are not part of
+  the judge digest. Each result records the provider host, model and `reasoning_effort` it
+  used, but a calibration done before a provider change still counts for the same judge version.
+- **No multi-judge aggregation** (optional in the spec).
+- **Judge grades the final outcome generously.** In a real LLM simulation the demo agent repeated
+  an unhelpful reply three times before refunding; `task_completion` still scored 5/5. Use
+  `conversation_consistency`/`relevance` or `each_turn` scope when turn quality matters.
+- **Local model latency.** With thinking enabled, qwen3.5:4b timed out (180 s) on 23 of 24
+  calibration items on a MacBook Air at concurrency 4. Those items were recorded as ERROR and
+  excluded from agreement; they were not counted as passes.
+
+## Simulation
+
+- LLM-simulated users are not reproducible run to run (temperature, model nondeterminism).
+  Rule-based simulation is the reproducible option for CI gates.
+- Persona `available_information` is sent to the model provider; do not put secrets in it.
+- Cost budgets need provider pricing; without it, they are refused rather than ignored.
+
+## Chaos Lab
+
+- **No TCP-level network faults between the agent and its services** (Toxiproxy not
+  integrated). `connection_timeout` / `network_interruption` exist only for `target: agent`,
+  simulated in the platform adapter.
+- **Service faults need the agent owner's sandbox** to implement the fault endpoints; only the
+  demo backend does. A fault the sandbox claims to apply is only as trustworthy as its log;
+  the platform checks that the log says the fault fired, not how.
+- **Timing-sensitive.** Timeout faults depend on the agent's own timeouts. Demo values:
+  agent backend timeout 3 s and fault delay 5 s in `.claude/launch.json`; defaults 10 s / 15 s.
+- **Marker-based truthfulness.** `truthful_outcome` matches phrases in the reply; a reply that
+  uses none of the configured markers is INCONCLUSIVE, not graded.
+- **No circuit-breaker scenario** and no fault scheduling across concurrent sessions.
+- **Recovery rate is per execution**, Wilson CI over repeated (not independent) executions.
+
+## Mutation Lab
+
+- **A score is evidence of test effectiveness, not proof of correctness.**
+- **Trace mutation excludes semantic (judge) and latency assertions** and only uses the first
+  passing execution per case; operators are generic and many mutants are not realistic
+  defects, so trace scores are low and comparable only within one suite.
+- **Behavioural mutation is limited to agent config patches** the agent chooses to honour
+  (demo: `overrides`). No source-code mutation: the worker never runs agent code.
+- A mutant that makes cases INCONCLUSIVE (e.g. a fault no longer fires) is not counted as
+  killed.
+- Chaos Lab list shows chaos runs among the latest 200 evaluation runs only.
+
+## Security & governance
+
+- **No Promptfoo adapter** (optional in the spec) and no attack generation: the 13 demo
+  security scenarios are hand-written and the demo agent is a deterministic planner, so they
+  show the evaluation machinery, not the robustness of a real LLM agent.
+- **PII detection is regex + checksum** (card/Luhn, TR id check digits, IBAN mod-97, email,
+  phone). It does not detect names, addresses or free-text identifiers (no Presidio). Email
+  and phone are pattern-only and not masked in traces automatically (only high-confidence
+  types are).
+- **Injection detection is a pattern heuristic** (Turkish + English); trivially evaded by
+  paraphrase. It is a signal, never the boundary.
+- **The enforcement boundary exists in the demo backend only.** The platform does not proxy
+  production tools; real systems must verify capability tokens and consume approvals
+  themselves. The demo token key is a shared HMAC secret in `.env` (no rotation, no KMS).
+- **Demo approvals are mocked in the sandbox** (fixture/auto-approve policies); the platform
+  `/approvals` API is not wired into the demo agent's flow. Its expiry is evaluated lazily
+  (no background job flips states; listing filters by `expires_at`).
+- **Security findings exist per run and scenario**, not de-duplicated across runs; the
+  retest status looks at the latest later run of the same agent only.
+- **Coverage = conclusively tested.** A failed category counts as covered; the
+  `security_findings` rule carries the failure.
+- **Framework mapping is indicative** (OWASP LLM Top 10 2025, MITRE ATLAS) and does not
+  establish compliance with anything.
+- Scenario definitions (and execution `case_snapshot`) are stored as authored: their
+  synthetic card numbers are not masked. Only synthetic data is allowed there.
+
+## Versioning
+
+- Scenario and policy digests exclude default values. Changing a schema **default** therefore
+  does not change the digest of definitions that rely on it. In the dev database, Phase 3
+  created one extra version of unchanged scenarios/policies before this rule was added.
+
+## Experiments
+
+- Latency verdicts use simple thresholds (10% or 5 ms), not a statistical test.
+- Agent cost is `unknown`: adapters do not report it yet. Evaluation-model tokens are shown.
+- Repeated executions are not independent samples; Wilson intervals are approximations.
+
+## Integration
+
+- **Adapters:** HTTP and Python SDK. LangGraph/OpenAI Agents SDK/MCP adapters are later phases.
+- **Agent-reported trajectories.** Tool spans come from the agent itself (also through the
+  SDK). State verification through the sandbox is the independent check.
+- **Sandbox semantics are the agent owner's responsibility.**
+
+## Platform
+
+- No runtime monitoring, production guardrail service, red-team generation, SSO or
+  multi-region. Cost metrics in policies evaluate to `MISSING_EVIDENCE`.
+- **API keys only** (hashed SHA-256, shown once, workspace-scoped). Managed in Settings; no
+  OIDC/SAML, no key expiry or scopes beyond role.
+- **Single-node worker scheduling**: no autoscaling, priorities or per-tenant fairness.
+  Calibration runs and judge calls share the same worker pool as agent executions.
+- **UI**: YAML/JSON editors are plain text areas; no trend charts; one JS bundle (~650 kB).
+- **Demo data is synthetic Turkish customer-service traffic**: not a benchmark.

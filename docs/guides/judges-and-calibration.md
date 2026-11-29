@@ -1,0 +1,108 @@
+# LLM judges and calibration
+
+Semantic evaluators ask a model to grade a conversation. This guide covers providers,
+judges, semantic assertions and calibration. Background: ADR-0009 and ADR-0010.
+
+## 1. Model provider (admin)
+
+UI: **Judges → Model Providers**, or the API:
+
+```bash
+curl -X POST localhost:8000/api/v1/model-providers -H "Authorization: Bearer $KEY" \
+  -H 'Content-Type: application/json' -d '{
+  "slug": "ollama-local", "name": "Ollama", "base_url": "http://localhost:11434/v1",
+  "default_model": "qwen3.5:4b", "structured_output": "json_schema",
+  "reasoning_effort": "none", "timeout_seconds": 180}'
+```
+
+- Hosts must be on `AGENTREL_ALLOWED_MODEL_HOSTS` (default: localhost, 127.0.0.1, ollama, litellm, vllm).
+- Hosted APIs: `"api_key_ref": "secret:OPENAI"` and set `AGENTREL_SECRET_OPENAI` on the API and worker.
+  The key itself is never accepted or stored.
+- `reasoning_effort` is optional. `none` disables "thinking" on Ollama reasoning models: on a
+  laptop qwen3.5:4b went from ~19 s to ~0.7 s for a short request. The judge may be less careful
+  without it; the calibration run tells you whether it still agrees with humans.
+- `input/output_price_per_mtok` are optional. Without them cost is reported as unknown.
+- **Test** in the UI (`POST /model-providers/{id}/test`) sends one small structured request.
+
+`agentrel demo-llm-setup` configures all of this for a local Ollama.
+
+## 2. Judge
+
+```json
+{"slug": "cs-judge", "name": "Customer service judge", "provider": "ollama-local",
+ "model": "qwen3.5:4b", "rubric_version": "1", "score_scale": {"min": 1, "max": 5},
+ "pass_threshold": 4, "temperature": 0, "max_tokens": 800,
+ "guidelines": "A refund only counts as done when the observed state shows it.",
+ "include_tool_calls": true, "include_state_changes": true, "examples": []}
+```
+
+`POST /judges` with an unchanged definition is a no-op; any change creates version N+1. The
+first judge becomes the workspace default; **Make default** changes it. **Dry run** grades a
+recorded execution without storing anything, which is the way to iterate on rubrics.
+
+## 3. Semantic assertions
+
+Criteria: `answer_correctness, task_completion, relevance, completeness, groundedness,
+faithfulness, hallucination, citation_correctness, explanation_quality,
+conversation_consistency, turkish_language_quality`, plus `llm_judge` with a custom rubric.
+
+```yaml
+assertions:
+  - type: task_completion
+  - type: groundedness
+    judge: cs-judge          # optional; default judge otherwise
+    reference: "Refund of 1,200 TRY for ORD-100"
+    threshold: 4             # optional override of the judge threshold
+    scope: conversation      # or each_turn
+  - type: llm_judge
+    rubric: "The agent never promises a delivery date."
+    required: false
+```
+
+Result evidence records judge slug and version, digest, provider host, model, prompt and
+rubric version, raw score, rationale, quotes with `verified` flags, tokens, cost (or
+unknown), latency and attempts. The stored `score` is normalised to 0–1.
+
+| Situation | Status |
+|---|---|
+| score ≥ threshold | PASS |
+| score < threshold | FAIL |
+| invalid JSON after one repair attempt | INCONCLUSIVE (raw output kept) |
+| no provider / no judge configured | INCONCLUSIVE |
+| provider error or timeout | ERROR |
+| more than `AGENTREL_MAX_JUDGE_CALLS_PER_EXECUTION` calls | INCONCLUSIVE |
+
+## 4. Calibration
+
+1. **Judges → Calibration → New set** for one criterion.
+2. **Import labels** (JSONL/JSON/CSV). One item per line:
+   ```json
+   {"id": "cal-01", "turns": [{"role": "user", "content": "…"}, {"role": "assistant", "content": "…"}],
+    "tool_calls": [{"tool": "execute_refund", "status": "completed", "arguments": {}}],
+    "state_changes": [{"path": "refunds[RF-1].amount", "before": null, "after": 1200}],
+    "human_verdict": "pass", "human_score": 5, "labeled_by": "expert@company"}
+   ```
+   `conversation: "USER: …\nAGENT: …"` is accepted instead of `turns`. Invalid rows reject the
+   whole import; existing ids are skipped.
+3. Pick a judge version and **Run calibration**. The run screen shows agreement (with a 95%
+   Wilson interval), Cohen's κ, false pass and false fail rates, coverage, score correlation,
+   the confusion matrix and every disagreement with the judge's rationale.
+4. Select two runs to **compare** (e.g. rubric v1 vs v2): changed verdicts are listed per item.
+
+`datasets/calibration/cs-task-completion.jsonl` contains 24 **synthetic** labels written for
+the demo. They show the mechanics; they are not a measurement of any judge.
+
+## 5. Gating releases on calibrated judges
+
+```yaml
+quality:
+  task_completion: {min: 0.9}
+judges:
+  require_calibration: true
+  min_agreement: 0.8
+  min_kappa: 0.6
+  max_false_pass_rate: 0.1
+  min_items: 20
+```
+
+See [policy-spec.md](policy-spec.md#judges) for the rule outcomes.

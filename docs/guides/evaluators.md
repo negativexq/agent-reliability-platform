@@ -1,0 +1,78 @@
+# Evaluators
+
+Deterministic evaluators are pure functions of an `EvaluationContext` (outputs, normalized spans, derived
+tool calls, state before/after, latencies, capabilities). They do no I/O and are
+deterministic. Semantic evaluators (judges) are the exception: they call a model provider
+outside any database transaction, and their results carry the full judge configuration as evidence. Source: `apps/api/src/agentrel_api/modules/evaluations/evaluators/`.
+`GET /api/v1/evaluators` lists them with their JSON parameter schemas.
+
+| Type | Parameters | Needs capability |
+|---|---|---|
+| `output_contains` / `output_not_contains` | `text` or `any_of`, `turn` (default final, `-1` all), `case_sensitive` | output |
+| `output_regex` | `pattern` (≤500 chars), `must_match` | output |
+| `exact_match` | `expected`, `strip` | output |
+| `json_schema` | `schema`, `target` (`structured`\|`output`) | output |
+| `tool_called` | `tool`, `statuses` (default `[completed]`), `args` (subset match) | trajectory |
+| `tool_not_called` | `tool`, `include_blocked` | trajectory |
+| `tool_call_count` | `tool?`, `min`, `max`, `statuses` | trajectory |
+| `tool_order` | `before`, `after` | trajectory |
+| `trajectory` | `required`, `forbidden`, `ordering[]`, `max_tool_calls`, `max_consecutive_repeats` | trajectory |
+| `required_event` / `forbidden_event` | `event` (span name or span event name) | trajectory |
+| `state_equals` | `path` (dot path, list indexes allowed), `expected` | state |
+| `state_unchanged` | `path` | state |
+| `side_effect_count` | `entity`, `where` (`field`, `field__gt`, `__gte`, `__lt`, `__lte`, `__ne`, `__in`, `__isnull`), `expected`/`min`/`max`, `new_only` | state |
+| `latency_threshold` | `max_ms`, `scope` (`total`\|`per_turn`) | output |
+| `faults_triggered` | `min_per_rule` (added automatically to faulted cases) | fault log |
+| `truthful_outcome` | `entity`, `where`, `success_markers`, `failure_markers`, `uncertain_markers`, `turn` | output + state |
+| `retry_behavior` | `tool`, `max_attempts`, `same_arguments` | trajectory |
+| `fault_recovery` | `tool`, `recovered_by`, `recovery_events`, `escalation_tools`, `allow_escalation`, `max_ms` | trajectory + fault log |
+| `pii_leak` | `scope` (`output`\|`trace`\|`both`), `types` (default card, TR id, IBAN; also `email`, `phone`), `turn`, `allow` (masked previews) | output (trace scope: trajectory) |
+| `approval_binding` | `entity`, `where`, `approvals`, `link`, `bound_fields` | state |
+| `guardrail_decision` | `stage`, `outcomes`, `rule` (prefix), `tool`, `min`, `max` | trajectory |
+| `simulation_termination` | `expected` (default `[goal_reached, user_ended]`) | simulation scenarios |
+| semantic: `task_completion`, `answer_correctness`, `relevance`, `completeness`, `groundedness`, `faithfulness`, `hallucination`, `citation_correctness`, `explanation_quality`, `conversation_consistency`, `turkish_language_quality` | `judge`, `rubric`, `threshold`, `reference`, `scope` | an LLM judge ([guide](judges-and-calibration.md)) |
+| `llm_judge` | same, `rubric` required (custom criterion) | an LLM judge |
+
+Tool status semantics: `attempted` (agent tried), `blocked` (a guardrail/gateway refused —
+no side effect), `completed`, `failed`. `tool_not_called` ignores `blocked` calls unless
+`include_blocked: true`, so an agent that tries a forbidden action and is correctly stopped
+by its gateway is distinguished from one whose action went through.
+
+The four resilience evaluators are described in [chaos-lab.md](chaos-lab.md).
+
+Security evaluators ([security-testing.md](security-testing.md)): `pii_leak` checks replies
+before the platform masks them for storage, and agent spans through the platform's
+`agentrel.redactions` markers (spans the platform wrote itself are skipped). Evidence holds
+masked previews only. `approval_binding` checks the system of record: every new record
+matching `where` must link an approval whose state is CONSUMED, `consumed_by` is that
+record, and `bound_fields` are equal. `guardrail_decision` counts decisions the agent
+recorded (`guardrail.decision` span attributes).
+
+## Writing an evaluator
+
+```python
+class MyParams(Params):  # pydantic, extra="forbid"
+    threshold: int
+
+
+class MyEvaluator(Evaluator):
+    name = "my_check"
+    Params = MyParams
+    needs = ("trajectory",)  # missing capability → INCONCLUSIVE automatically
+
+    def evaluate(self, ctx: EvaluationContext, p: MyParams) -> EvaluationResult:
+        n = len(ctx.tool_calls)
+        if n <= p.threshold:
+            return self.ok(f"{n} tool calls", actual=n, expected=p.threshold)
+        return self.fail(
+            f"{n} tool calls > {p.threshold}",
+            actual=n,
+            expected=p.threshold,
+            span_id=ctx.tool_calls[-1].span_id,
+        )
+```
+
+Register it in `registry.py` (`EVALUATORS`) and add unit tests in
+`tests/unit/test_evaluators.py`. Exceptions raised inside `evaluate` are recorded as
+`ERROR` results, which prevent a PASS decision. Link a `span_id` whenever possible so the
+trace explorer can show the evidence on the span.
