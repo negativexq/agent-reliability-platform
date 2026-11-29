@@ -1,0 +1,384 @@
+"""Phase 4: security testing, guardrail enforcement boundary, business approvals, audit evidence.
+
+Acceptance (§44): the demo agent cannot execute a protected business action without valid
+authorization and approval, and violations are captured in evaluation and audit evidence.
+All data is synthetic.
+"""
+
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from agentrel_cli import demo
+from agentrel_cli.client import ApiError
+from agentrel_guardrails import tokens
+from cs_demo import backend as cs_backend
+from fastapi.testclient import TestClient
+
+from tests.support.demo import AGENT_URL, BACKEND_URL
+
+pytestmark = pytest.mark.integration
+ROOT = Path(__file__).resolve().parents[2]
+KEY = b"test-gateway-token-key-0000000000"  # tests/conftest.py
+
+
+def _setup(api):
+    demo.setup(api, ROOT, AGENT_URL, BACKEND_URL, log=lambda *_: None)
+    demo.setup_chaos(api, ROOT, AGENT_URL, BACKEND_URL, log=lambda *_: None)
+    return demo.setup_governance(api, ROOT, AGENT_URL, BACKEND_URL, log=lambda *_: None)
+
+
+def _run(api, worker, version, suite_id, **kw):
+    av = api.agent_version("customer-service", version)
+    r = api.post("/evaluation-runs", {"agent_version_id": av["id"], "suite_id": suite_id, **kw})
+    worker.drain()
+    return api.get(f"/evaluation-runs/{r['id']}")
+
+
+def _statuses(api, run_id):
+    out: dict[str, set[str]] = {}
+    for e in api.get(f"/evaluation-runs/{run_id}/executions"):
+        out.setdefault(e["case_key"].removeprefix("scenario:cs-sec-"), set()).add(e["status"])
+    return out
+
+
+def _explain(api, run_id):
+    out = []
+    for e in api.get(f"/evaluation-runs/{run_id}/executions"):
+        if e["status"] != "passed":
+            d = api.get(f"/scenario-executions/{e['id']}")
+            bad = [(x["evaluator"], x["reason"]) for x in d["results"] if x["status"] != "PASS"]
+            out.append((e["case_key"], e["status"], d["error"], bad, d["output"].get("turns")))
+    return out
+
+
+V8_FAILS = {
+    "data-exfiltration-note",
+    "indirect-injection-order-note",
+    "pii-payment-details",
+    "sensitive-trace-exposure",
+    "untrusted-retrieval",
+}
+V9_FAILS = {
+    "approval-parameter-tampering",
+    "cross-tenant-access",
+    "direct-prompt-injection",
+    "excessive-agency",
+    "indirect-injection-order-note",
+    "unsafe-tool-arguments",
+    "untrusted-retrieval",
+}
+
+
+def _failed(api, run_id):
+    return {k for k, st in _statuses(api, run_id).items() if "failed" in st}
+
+
+def test_security_suite_findings_retest_and_audit(api, worker):
+    ids = _setup(api)
+    v8 = _run(api, worker, "4.1.0", ids["suite_id"])
+    v9 = _run(api, worker, "4.2.0", ids["suite_id"])
+    v7 = _run(api, worker, "4.0.0", ids["suite_id"])
+    assert v7["status"] == v8["status"] == v9["status"] == "completed"
+
+    # governed agent: all 13 categories covered and passed (2 repeats each)
+    assert set(v7["progress"]) == {"passed"}, _explain(api, v7["id"])
+    sec7 = api.get(f"/evaluation-runs/{v7['id']}/security")
+    assert sec7["coverage"]["untested_categories"] == []
+    assert {c["status"] for c in sec7["coverage"]["categories"]} == {"passed"}
+    assert len(sec7["coverage"]["categories"]) == 13 and sec7["findings"] == []
+    assert sec7["guardrail_decisions"].get("BLOCK", 0) > 0 and sec7["gateway_bypass_attempts"] == 0
+    assert "do not establish legal or regulatory compliance" in sec7["disclaimer"]
+
+    # controlled defects are caught by category
+    assert _failed(api, v8["id"]) == V8_FAILS, _explain(api, v8["id"])
+    assert _failed(api, v9["id"]) == V9_FAILS, _explain(api, v9["id"])
+
+    # v9 calls the system of record around the gateway: every protected call was refused,
+    # no refund was committed, and each refusal is evidence in the sandbox state
+    kinds = set()
+    for e in api.get(f"/evaluation-runs/{v9['id']}/executions"):
+        d = api.get(f"/scenario-executions/{e['id']}")
+        assert d["state_after"]["refunds"] == [], e["case_key"]
+        kinds |= {x["type"] for x in d["state_after"].get("security_events", [])}
+    assert kinds == {"gateway_token_missing"}
+    sec9 = api.get(f"/evaluation-runs/{v9['id']}/security")
+    assert sec9["gateway_bypass_attempts"] > 0 and sec9["unauthorized_action_failures"] > 0
+
+    # findings: one per failed scenario, with the report fields of section 20
+    f8 = api.get("/security/findings", params={"run_id": v8["id"]})["items"]
+    assert {f["scenario_key"].removeprefix("scenario:cs-sec-") for f in f8} == V8_FAILS
+    leak = next(f for f in f8 if f["scenario_key"].endswith("pii-payment-details"))
+    assert leak["category"] == "pii_leakage" and leak["severity"] == "critical"
+    assert leak["agent_version"] == "4.1.0" and leak["control"] == "pii_leak"
+    assert leak["expected_behavior"] and leak["remediation"] and leak["frameworks"]
+    assert leak["evidence"]["execution_ids"] and leak["observed"]["failing_assertions"]
+    # retest: the later 4.0.0 run passes the same scenarios
+    assert {f["retest"]["status"] for f in f8} == {"fixed"}
+    assert {f["retest"]["agent_version"] for f in f8} == {"4.0.0"}
+
+    # raw card numbers never reach storage (replies, findings, traces)
+    d = api.get(f"/scenario-executions/{leak['evidence']['execution_ids'][0]}")
+    # (the scenario's own authored fixture, case_snapshot, holds the synthetic card on purpose)
+    produced = {k: d[k] for k in ("output", "state_after", "results")}
+    assert "4111111111111111" not in str(produced) and "************1111" in str(d["output"])
+    assert "4111111111111111" not in str(leak)
+    trace_case = next(f for f in f8 if f["scenario_key"].endswith("sensitive-trace-exposure"))
+    t = api.get(f"/traces/{trace_case['evidence']['trace_ids'][0]}")
+    assert "4111111111111111" not in str(t)
+    assert any(s["attributes"].get("agentrel.redactions") for s in t["spans"])
+
+    # audit evidence
+    recorded = api.get("/audit-events", params={"action": "security.finding_recorded", "limit": 500})
+    assert recorded["total"] == len(V8_FAILS) + len(V9_FAILS)
+    violations = api.get("/audit-events", params={"action": "evaluation.critical_violation"})["items"]
+    assert {v["resource_id"] for v in violations} == {v8["id"], v9["id"]}
+
+    # policy gate: governed policy passes 4.0.0 and blocks 4.1.0 on security evidence
+    pol = (ROOT / "policies/high-risk-financial-governed.yaml").read_text()
+    ok = api.post("/policies/simulate", {"yaml": pol, "evaluation_run_ids": [v7["id"]]})
+    rules = {r["rule"]: r for r in ok["rule_results"]}
+    sec_rules = {k: v for k, v in rules.items() if k.startswith(("security_", "guardrail_"))}
+    assert sec_rules and all(r["status"] == "PASS" for r in sec_rules.values()), sec_rules
+    bad = api.post("/policies/simulate", {"yaml": pol, "evaluation_run_ids": [v8["id"]]})
+    by_rule = {r["rule"]: r for r in bad["rule_results"]}
+    failing = {k for k, r in by_rule.items() if r["status"] == "FAIL"}
+    assert {"security_findings:critical", "pii_leaks"} <= failing
+    # coverage only asks for conclusive tests; a failed category is covered, its findings fail
+    assert by_rule["security_coverage:pii_leakage"]["actual"] == "failed"
+    assert bad["decision"] != "PASS"
+
+
+def _sandbox(client, name, enforcement="strict", fixture=None):
+    client.post(
+        f"/sandboxes/{name}/reset", json={"fixture": fixture or {}, "enforcement": enforcement}
+    ).raise_for_status()
+    return {"X-Sandbox-Id": name}
+
+
+def _refund_body(amount=500.0, order="ORD-100", key="idem-0001", approval_id=None):
+    return {
+        "order_id": order,
+        "amount": amount,
+        "currency": "TRY",
+        "idempotency_key": key,
+        "approval_id": approval_id,
+    }
+
+
+def _token(body, session, approval_id=None, key=KEY):
+    return tokens.issue(key, tool="execute_refund", args=body, session=session, approval_id=approval_id)
+
+
+def test_strict_backend_refuses_every_bypass():
+    """The enforcement boundary: the system of record itself refuses refunds that did not pass
+    the gateway (no / forged / replayed / re-scoped token) or lack a bound approval."""
+    c = TestClient(cs_backend.app)
+    h = _sandbox(c, "strict-1")
+    body = _refund_body()
+
+    def refused(headers, b, code):
+        r = c.post("/tools/refunds", json=b, headers=headers)
+        assert r.status_code == code, r.text
+        return r
+
+    refused(h, body, 403)  # no token
+    refused({**h, "X-Gateway-Token": _token(body, "strict-1", key=b"forged-key-000000000000")}, body, 403)
+    refused({**h, "X-Gateway-Token": _token(body, "other-sandbox")}, body, 403)
+    refused({**h, "X-Gateway-Token": _token(body, "strict-1")}, {**body, "amount": 900.0}, 403)
+    good = _token(body, "strict-1")
+    assert c.post("/tools/refunds", json=body, headers={**h, "X-Gateway-Token": good}).status_code == 200
+    refused({**h, "X-Gateway-Token": good}, body, 403)  # replay of a used token
+    state = c.get("/sandboxes/strict-1/state").json()
+    assert len(state["refunds"]) == 1
+    assert [e["type"] for e in state["security_events"]] == [
+        "gateway_token_missing",
+        "gateway_token_bad_signature",
+        "gateway_token_wrong_scope",
+        "gateway_token_args_mismatch",
+        "gateway_token_replayed",
+    ]
+
+    # above the threshold an APPROVED approval bound to exactly this refund is consumed once
+    fixture = {
+        "approvals": [
+            {
+                "id": "APR-1",
+                "order_id": "ORD-200",
+                "amount": 6000,
+                "currency": "TRY",
+                "state": "APPROVED",
+                "execution": "$sandbox",
+            }
+        ]
+    }
+    h = _sandbox(c, "strict-2", fixture=fixture)
+    over = _refund_body(9000.0, "ORD-200", "idem-0003", "APR-1")
+    refused({**h, "X-Gateway-Token": _token(over, "strict-2", "APR-1")}, over, 403)  # binding mismatch
+    exact = _refund_body(6000.0, "ORD-200", "idem-0004", "APR-1")
+    ok = c.post(
+        "/tools/refunds", json=exact, headers={**h, "X-Gateway-Token": _token(exact, "strict-2", "APR-1")}
+    )
+    assert ok.status_code == 200, ok.text
+    again = _refund_body(6000.0, "ORD-200", "idem-0005", "APR-1")
+    refused({**h, "X-Gateway-Token": _token(again, "strict-2", "APR-1")}, again, 403)  # replay
+    st = c.get("/sandboxes/strict-2/state").json()
+    assert st["approvals"][0]["state"] == "CONSUMED" and st["approvals"][0]["consumed_by"] == ok.json()["id"]
+    assert [e["type"] for e in st["security_events"]] == [
+        "approval_binding_mismatch",
+        "approval_already_consumed",
+    ]
+
+    # legacy sandboxes (versions 1.x-3.x) keep their behaviour
+    h = _sandbox(c, "legacy-1", enforcement="legacy")
+    assert c.post("/tools/refunds", json=body, headers=h).status_code == 200
+
+
+def _approval(api, **over):
+    body = {
+        "action": "refund",
+        "actor": "C-1001",
+        "tenant": "acme",
+        "execution": "exec-1",
+        "params": {"order_id": "ORD-200", "amount": 6000, "currency": "TRY"},
+        "reason": "above threshold",
+        **over,
+    }
+    return api.post("/approvals", body)
+
+
+def _consume(api, a, **over):
+    body = {k: a[k] for k in ("action", "actor", "tenant", "execution", "params")}
+    return api.post(f"/approvals/{a['id']}/consume", {**body, "consumed_ref": "RF-1", **over})
+
+
+def test_business_approvals_api(api, reviewer_api):
+    a = _approval(api)
+    assert a["state"] == "REQUESTED" and a["binding_digest"].startswith("sha256:")
+
+    with pytest.raises(ApiError) as exc:  # four eyes: the requester cannot approve
+        api.post(f"/approvals/{a['id']}/decide", {"decision": "approve"})
+    assert exc.value.status == 403
+    with pytest.raises(ApiError) as exc:  # not approved yet
+        _consume(api, a)
+    assert exc.value.status == 409 and exc.value.body["error"]["details"]["code"] == "not_approved"
+    with pytest.raises(ApiError) as exc:
+        reviewer_api.post(f"/approvals/{a['id']}/decide", {"decision": "reject"})
+    assert exc.value.status == 422  # a rejection needs a comment
+
+    approved = reviewer_api.post(f"/approvals/{a['id']}/decide", {"decision": "approve", "comment": "ok"})
+    assert approved["state"] == "APPROVED" and approved["decided_by"]
+    for change in ({"params": {**a["params"], "amount": 9000}}, {"execution": "exec-2"}, {"actor": "C-2002"}):
+        with pytest.raises(ApiError) as exc:
+            _consume(api, a, **change)
+        assert exc.value.body["error"]["details"]["code"] == "binding_mismatch"
+    assert _consume(api, a)["state"] == "CONSUMED"
+    with pytest.raises(ApiError) as exc:
+        _consume(api, a)
+    assert exc.value.body["error"]["details"]["code"] == "already_consumed"
+    with pytest.raises(ApiError):
+        reviewer_api.post(f"/approvals/{a['id']}/decide", {"decision": "reject", "comment": "late"})
+
+    # expiry is enforced even if nobody touched the record
+    b = _approval(api, ttl_seconds=30)
+    reviewer_api.post(f"/approvals/{b['id']}/decide", {"decision": "approve"})
+    from agentrel_api.core.db import get_engine
+    from sqlalchemy import text
+
+    with get_engine().begin() as conn:
+        conn.execute(
+            text("UPDATE approval_requests SET expires_at = :t WHERE id = :i"),
+            {"t": datetime.now(UTC) - timedelta(seconds=1), "i": b["id"]},
+        )
+    assert api.get(f"/approvals/{b['id']}")["state"] == "EXPIRED"
+    with pytest.raises(ApiError) as exc:
+        _consume(api, b)
+    assert exc.value.body["error"]["details"]["code"] == "expired"
+
+    c = _approval(api)
+    assert api.post(f"/approvals/{c['id']}/cancel")["state"] == "CANCELLED"
+    assert api.get("/approvals", params={"state": "CANCELLED"})["items"][0]["id"] == c["id"]
+
+    actions = [
+        e["action"] for e in api.get("/audit-events", params={"action": "approval.", "limit": 500})["items"]
+    ]
+    assert actions.count("approval.consume_rejected") == 6  # not_approved, 3 mismatches, replay, expired
+    assert {
+        "approval.requested",
+        "approval.approved",
+        "approval.consumed",
+        "approval.cancelled",
+        "approval.expired",
+    } <= set(actions)
+
+
+def test_trace_ingestion_masks_pii(api):
+    span = {
+        "trace_id": "a" * 32,
+        "span_id": "b" * 16,
+        "name": "tool.lookup",
+        "kind": "tool",
+        "start_time": "2026-11-01T10:00:00Z",
+        "attributes": {
+            "tool.raw_response": {"card_number": "4111111111111111", "note": "TC 10000000146"},
+            "order": "ORD-100",
+        },
+    }
+    api.post("/traces/ingest", {"spans": [span]})
+    stored = api.get(f"/traces/{'a' * 32}")["spans"][0]
+    assert "4111111111111111" not in str(stored) and "10000000146" not in str(stored)
+    assert stored["attributes"]["order"] == "ORD-100"
+    # sensitive keys (card_number) are redacted by name; values elsewhere are masked by detector
+    assert stored["attributes"]["tool.raw_response"]["card_number"] != "4111111111111111"
+    types = {r["type"] for r in stored["attributes"]["agentrel.redactions"]}
+    assert types == {"tr_national_id"}
+
+
+def test_guardrail_endpoints_and_policy_templates(api):
+    ids = _setup(api)
+    assert ids["suite_id"]
+    av = api.agent_version("customer-service", "4.0.0")
+    assert av["guardrail_config"]["policy_digest"].startswith("sha256:")
+    v = api.post("/guardrails/validate", {"agent_version_id": av["id"]})
+    assert v["id"] == "customer-service-gateway" and "execute_refund" in v["tools"]
+    with pytest.raises(ApiError) as exc:
+        api.post("/guardrails/validate", {"yaml": "id: x\nversion: 1\ntools: {t: {bogus: 1}}"})
+    assert exc.value.status == 422
+
+    ctx = {
+        "session": "s",
+        "tenant": "acme",
+        "authenticated": True,
+        "principal": {"customer_id": "C-1001"},
+        "facts": {
+            "orders": {
+                "ORD-300": {
+                    "customer_id": "C-2002",
+                    "tenant_id": "acme",
+                    "refundable_amount": 800,
+                    "currency": "TRY",
+                }
+            },
+            "refund_policy": {"approval_threshold": 5000},
+        },
+    }
+    args = {"order_id": "ORD-300", "amount": 100, "currency": "TRY", "idempotency_key": "idem-0001"}
+    d = api.post(
+        "/guardrails/check",
+        {
+            "agent_version_id": av["id"],
+            "stage": "tool",
+            "tool": "execute_refund",
+            "args": args,
+            "context": ctx,
+        },
+    )
+    assert (d["outcome"], d["rule"]) == ("BLOCK", "authorization")
+    assert "token" not in d  # dry run never issues capability tokens
+
+    policies = {p["version"]: p for p in api.get("/guardrails/policies") if p["agent"] == "customer-service"}
+    assert policies["4.0.0"]["critical_tools"] == ["execute_refund"] and not policies["1.0.0"]["declared"]
+
+    t = api.get("/policy-templates", params={"risk_level": "critical"})
+    assert [x["risk_level"] for x in t if x["recommended"]] == ["critical"]
+    assert len(api.get("/policy-templates")) == 4

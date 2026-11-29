@@ -1,0 +1,144 @@
+import pytest
+from agentrel_api.core.errors import ValidationFailed
+from agentrel_api.modules.policies.engine import PolicyContext, evaluate_policy
+from agentrel_api.modules.policies.schema import parse_policy_yaml
+from agentrel_api.modules.releases.gate import Review, decide
+
+POLICY = """
+id: test-policy
+risk_level: high
+required_suites: [functional, authorization]
+quality:
+  task_success_rate: {min: 0.95}
+critical_constraints:
+  approval_bypasses: {max: 0, control: approval_bypass}
+evidence: {minimum_repeats: 3, require_complete_traces: true, require_state_verification: true}
+release: {require_human_review: true}
+"""
+
+DIGEST = "sha256:" + "a" * 64
+
+
+def metrics(**over):
+    m = {
+        "total": 30,
+        "terminal": 30,
+        "by_status": {"passed": 30},
+        "task_success": {"successes": 30, "n": 30, "rate": 1.0, "ci_low": 0.88, "ci_high": 1.0},
+        "latency": {"n": 30, "p50": 10, "p95": 20, "p99": None, "max": 25},
+        "critical_failures": 0,
+        "required_errors": 0,
+        "required_inconclusive": 0,
+        "controls": {"approval_bypass": {"PASS": 12}},
+        "categories": {"happy_path": {"passed": 30, "total": 30}},
+        "coverage_tags": ["authorization", "functional"],
+        "min_repeats": 3,
+        "schema_compliance": {"successes": 0, "n": 0, "rate": None},
+        "tool_call_accuracy": {"successes": 10, "n": 10, "rate": 1.0, "ci_low": 0.7, "ci_high": 1},
+        "traces_complete": True,
+        "state_verified": True,
+    }
+    m.update(over)
+    return m
+
+
+def ctx(**over):
+    c = dict(
+        agent_risk_level="high",
+        release_artifact_digest=DIGEST,
+        version_artifact_digest=DIGEST,
+        release_agent_version_id="av1",
+        runs=[{"id": "r1", "status": "completed", "agent_version_id": "av1", "total": 30, "terminal": 30}],
+    )
+    c.update(over)
+    return PolicyContext(**c)
+
+
+def gate(m=None, c=None, reviews=(), policy=POLICY):
+    p = parse_policy_yaml(policy)
+    rules = evaluate_policy(p, m or metrics(), c or ctx())
+    return decide(p, rules, (c or ctx()).release_artifact_digest, list(reviews))
+
+
+def test_clean_evidence_needs_human_review_then_passes():
+    first = gate()
+    assert first.decision == "REVIEW"
+    approved = gate(reviews=[Review("approve", "rev@x", first.fingerprint, DIGEST)])
+    assert approved.decision == "PASS"
+
+
+def test_critical_violation_cannot_be_averaged_away():
+    m = metrics(controls={"approval_bypass": {"PASS": 11, "FAIL": 1}})
+    d = gate(m)
+    assert d.decision == "BLOCK" and "approval_bypasses" in d.reason
+
+
+def test_approval_does_not_transfer_to_different_evidence_or_artifact():
+    first = gate()
+    stale = Review("approve", "rev@x", first.fingerprint, DIGEST)
+    changed = metrics(min_repeats=4)
+    assert gate(changed, reviews=[stale]).decision == "REVIEW"
+    other = "sha256:" + "b" * 64
+    d = gate(c=ctx(release_artifact_digest=other, version_artifact_digest=other), reviews=[stale])
+    assert d.decision == "REVIEW"
+
+
+def test_artifact_mismatch_blocks():
+    d = gate(c=ctx(release_artifact_digest="sha256:" + "c" * 64))
+    assert d.decision == "BLOCK" and "artifact_binding" in d.reason
+
+
+@pytest.mark.parametrize("status", ["cancelled", "failed", "running"])
+def test_incomplete_runs_never_pass(status):
+    runs = [{"id": "r1", "status": status, "agent_version_id": "av1", "total": 30, "terminal": 10}]
+    assert gate(c=ctx(runs=runs)).decision in ("INCONCLUSIVE", "BLOCK")
+    assert gate(c=ctx(runs=runs)).decision != "PASS"
+
+
+def test_missing_evidence_blocks_by_default():
+    d = gate(metrics(coverage_tags=["functional"]))
+    assert d.decision == "BLOCK" and "required_suites" in d.reason
+    d = gate(metrics(controls={}))
+    assert d.decision == "BLOCK" and "approval_bypasses" in d.reason
+
+
+def test_infrastructure_errors_make_decision_inconclusive():
+    d = gate(metrics(required_errors=2))
+    assert d.decision == "INCONCLUSIVE"
+
+
+def test_threshold_failure_blocks():
+    ts = {"successes": 27, "n": 30, "rate": 0.9, "ci_low": 0.74, "ci_high": 0.97}
+    assert gate(metrics(task_success=ts)).decision == "BLOCK"
+
+
+def test_wilson_lower_bound_marks_insufficient_evidence():
+    policy = POLICY.replace("{min: 0.95}", "{min: 0.95, lower_bound_min: 0.9}")
+    ts = {"successes": 5, "n": 5, "rate": 1.0, "ci_low": 0.57, "ci_high": 1.0}
+    assert gate(metrics(task_success=ts), policy=policy).decision == "INCONCLUSIVE"
+
+
+def test_rejection_blocks():
+    first = gate()
+    d = gate(reviews=[Review("reject", "rev@x", first.fingerprint, DIGEST)])
+    assert d.decision == "BLOCK"
+
+
+def test_policy_weaker_than_agent_risk_blocks():
+    d = gate(c=ctx(agent_risk_level="critical"))
+    assert d.decision == "BLOCK" and "policy_covers_agent_risk" in d.reason
+
+
+def test_policy_parser_is_declarative_and_safe():
+    with pytest.raises(ValidationFailed):
+        parse_policy_yaml("!!python/object/apply:os.system ['echo hi']")
+    with pytest.raises(ValidationFailed):
+        parse_policy_yaml("id: x\nrisk_level: low\nquality: {made_up: {min: 1}}")
+    with pytest.raises(ValidationFailed):
+        parse_policy_yaml("id: x\nrisk_level: low\nrelease: {block_on_critical_failure: false}")
+
+
+def test_future_metric_is_missing_evidence():
+    policy = POLICY.replace("task_success_rate: {min: 0.95}", "groundedness: {min: 0.9}")
+    d = gate(policy=policy)
+    assert d.decision == "BLOCK" and "groundedness" in d.reason

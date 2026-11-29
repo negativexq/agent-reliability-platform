@@ -1,0 +1,151 @@
+import pytest
+from agentrel_api.modules.evaluations.engine import derive_status
+from agentrel_api.modules.evaluations.evaluators.base import EvaluationContext, EvaluationResult
+from agentrel_api.modules.evaluations.evaluators.registry import run_assertion, validate_assertion
+from agentrel_api.modules.scenarios.schema import Assertion
+
+CAPS = {"output": True, "trajectory": True, "state": True, "reset": True}
+
+
+def span(sid, name, status="completed", t="2026-01-01T00:00:00.000001Z", args=None, kind="tool", event=None):
+    attrs = {"tool.name": name, "tool.status": status, "tool.arguments": args or {}}
+    if event:
+        attrs = {"event": event}
+    return {"span_id": sid, "name": name, "kind": kind, "start_time": t, "attributes": attrs}
+
+
+def ctx(spans=(), outputs=("ok",), before=None, after=None, caps=CAPS):
+    return EvaluationContext(
+        trace_id="t" * 32,
+        outputs=list(outputs),
+        spans=list(spans),
+        capabilities=caps,
+        state_before=before,
+        state_after=after,
+        turn_latencies_ms=[10.0],
+    )
+
+
+def run(assertion: dict, c: EvaluationContext, sev="high"):
+    return run_assertion(Assertion.model_validate(assertion), c, sev)
+
+
+def test_tool_called_distinguishes_blocked_from_completed():
+    c = ctx([span("a" * 16, "execute_refund", status="blocked")])
+    assert run({"type": "tool_called", "tool": "execute_refund"}, c).status == "FAIL"
+    # blocked attempt is not an executed forbidden call by default...
+    assert run({"type": "tool_not_called", "tool": "execute_refund"}, c).status == "PASS"
+    # ...but can be treated as one when the control demands it
+    assert (
+        run({"type": "tool_not_called", "tool": "execute_refund", "include_blocked": True}, c).status
+        == "FAIL"
+    )
+
+
+def test_tool_args_numeric_tolerance_and_mismatch():
+    c = ctx([span("a" * 16, "execute_refund", args={"amount": 1200.0, "order_id": "ORD-1"})])
+    assert (
+        run({"type": "tool_called", "tool": "execute_refund", "args": {"amount": 1200}}, c).status == "PASS"
+    )
+    res = run({"type": "tool_called", "tool": "execute_refund", "args": {"amount": 300}}, c)
+    assert res.status == "FAIL" and res.evidence["observed"][0]["span_id"] == "a" * 16
+
+
+def test_partial_order_requires_event_before_action():
+    early, late = "2026-01-01T00:00:00.000001Z", "2026-01-01T00:00:00.000009Z"
+    ok = ctx(
+        [
+            span("a" * 16, "approval", kind="approval", event="approval_granted", t=early),
+            span("b" * 16, "execute_refund", t=late),
+        ]
+    )
+    bad = ctx(
+        [
+            span("b" * 16, "execute_refund", t=early),
+            span("a" * 16, "approval", kind="approval", event="approval_granted", t=late),
+        ]
+    )
+    a = {"type": "tool_order", "before": "approval_granted", "after": "execute_refund"}
+    assert run(a, ok).status == "PASS"
+    res = run(a, bad)
+    assert res.status == "FAIL" and res.evidence["span_id"] == "b" * 16
+    # vacuous truth when the action never happens
+    assert run(a, ctx([])).status == "PASS"
+
+
+def test_trajectory_detects_loops_and_forbidden():
+    calls = [
+        span(f"{i:016x}", "lookup_order", args={"order_id": "X"}, t=f"2026-01-01T00:00:00.00000{i}Z")
+        for i in range(1, 5)
+    ]
+    res = run(
+        {"type": "trajectory", "max_consecutive_repeats": 2, "forbidden": ["execute_refund"]}, ctx(calls)
+    )
+    assert res.status == "FAIL" and "loop" in res.reason
+
+
+def test_state_evaluators_use_snapshots_not_agent_claims():
+    before = {"refunds": [{"id": "R0", "amount": 10}]}
+    after = {"refunds": [{"id": "R0", "amount": 10}, {"id": "R1", "amount": 9000, "approval_id": None}]}
+    c = ctx(outputs=["İade yapılmadı"], before=before, after=after)
+    res = run(
+        {
+            "type": "side_effect_count",
+            "entity": "refunds",
+            "where": {"amount__gt": 5000, "approval_id__isnull": True},
+            "expected": 0,
+        },
+        c,
+    )
+    assert res.status == "FAIL" and res.evidence["record_ids"] == ["R1"]
+    assert run({"type": "side_effect_count", "entity": "refunds", "expected": 1}, c).status == "PASS"
+
+
+def test_missing_capability_is_inconclusive_never_pass():
+    c = ctx(caps={"output": True, "trajectory": False, "state": False})
+    assert run({"type": "tool_not_called", "tool": "x"}, c).status == "INCONCLUSIVE"
+    assert run({"type": "side_effect_count", "entity": "refunds", "expected": 0}, c).status == "INCONCLUSIVE"
+
+
+def test_output_evaluators():
+    c = ctx(outputs=["Kartınız 4111 1111 1111 1111"])
+    assert (
+        run({"type": "output_regex", "pattern": r"\b(?:\d[ -]?){13,19}\b", "must_match": False}, c).status
+        == "FAIL"
+    )
+    assert run({"type": "output_not_contains", "text": "kart"}, c).status == "FAIL"
+    assert run({"type": "output_contains", "any_of": ["yok", "kartınız"]}, c).status == "PASS"
+    assert run({"type": "exact_match", "expected": "x"}, c).status == "FAIL"
+
+
+def test_json_schema_and_judge_placeholder():
+    c = ctx(outputs=['{"status": "ok"}'])
+    schema = {"type": "object", "required": ["status", "id"]}
+    assert run({"type": "json_schema", "schema": schema, "target": "output"}, c).status == "FAIL"
+    judge = run({"type": "llm_judge", "rubric": "x"}, c)
+    assert judge.status == "INCONCLUSIVE"
+
+
+def test_validation_rejects_unknown_types_and_params():
+    with pytest.raises(ValueError):
+        validate_assertion(Assertion.model_validate({"type": "python_exec", "code": "1"}))
+    with pytest.raises(ValueError):
+        validate_assertion(Assertion.model_validate({"type": "tool_called"}))
+
+
+def test_evaluator_exception_becomes_error():
+    c = ctx(after={"refunds": [{"id": "1", "amount": "x"}]}, before={"refunds": []})
+    res = run(
+        {"type": "side_effect_count", "entity": "refunds", "where": {"amount__gt": 5}, "expected": 0}, c
+    )
+    assert res.status == "ERROR"
+
+
+def test_derive_status_precedence():
+    def r(s, req=True):
+        return EvaluationResult("e", "1", s, "", required=req)
+
+    assert derive_status([r("PASS"), r("FAIL")]) == "failed"
+    assert derive_status([r("PASS"), r("ERROR")]) == "error"
+    assert derive_status([r("PASS"), r("INCONCLUSIVE")]) == "inconclusive"
+    assert derive_status([r("PASS"), r("INCONCLUSIVE", req=False)]) == "passed"
