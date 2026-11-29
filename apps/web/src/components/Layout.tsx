@@ -48,7 +48,12 @@ const NAV: { group: string; items: NavItem[] }[] = [
 ];
 const ALL = NAV.flatMap((g) => g.items.map((i) => ({ ...i, group: g.group })));
 
-function current(pathname: string) {
+// Detail routes whose path does not start with their section's nav path.
+const ALIASES: [string, string][] = [["/deployments", "/environments"], ["/scenarios", "/suites"]];
+
+function current(rawPath: string) {
+  const alias = ALIASES.find(([from]) => rawPath.startsWith(from + "/"));
+  const pathname = alias ? alias[1] + rawPath.slice(alias[0].length) : rawPath;
   const exact = ALL.find((i) => i.to === pathname);
   if (exact) return exact;
   return ALL.filter((i) => i.to !== "/" && pathname.startsWith(i.to)).sort((a, b) => b.to.length - a.to.length)[0] ?? ALL[0]!;
