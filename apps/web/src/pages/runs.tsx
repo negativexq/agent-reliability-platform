@@ -6,6 +6,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import {
   Badge, Button, cx, DataTable, Dialog, Empty, ErrorState, Input, Json, KV, Label, Mono, PageHeader, Panel, Progress, Query,
   Select, Stat, Status, Tabs,
+  FilterChips,
 } from "../components/ui";
 import { api, post } from "../lib/api";
 import { ago, diffState, dt, ms, pct, short } from "../lib/format";
@@ -34,15 +35,32 @@ export function RunsPage() {
               empty="No evaluation runs"
               onRowClick={(r: any) => nav(`/runs/${r.id}`)}
               columns={[
-                { header: "Run", accessorKey: "name", cell: ({ row }) => <div><div>{row.original.name}</div><Mono>{short(row.original.id)}</Mono></div> },
-                { header: "Agent", id: "a", cell: ({ row }) => <span>{row.original.agent?.slug}<span className="mono ml-1 text-faint">@{row.original.agent_version?.version}</span></span> },
-                { header: "Suite / dataset", id: "s", cell: ({ row }) => row.original.suite?.slug ?? (row.original.dataset_version ? `${row.original.dataset_version.dataset} v${row.original.dataset_version.version}` : "—") },
+                { header: "Run", accessorKey: "name", cell: ({ row }) => (
+                  <div className="max-w-[420px] min-w-[220px]">
+                    <div className="min-w-0">
+                      <div className="truncate font-medium">{row.original.name}</div>
+                      <div className="mt-0.5 flex items-center gap-1.5 whitespace-nowrap text-[12px] text-muted">
+                        <span>{row.original.agent?.slug}<span className="mono text-faint">@{row.original.agent_version?.version}</span></span>
+                        <span className="text-faint">·</span>
+                        <span className="truncate">{row.original.suite?.slug ?? (row.original.dataset_version ? `${row.original.dataset_version.dataset} v${row.original.dataset_version.version}` : "—")}</span>
+                      </div>
+                    </div>
+                  </div>
+                ) },
                 { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} /> },
-                { header: "Progress", id: "p", cell: ({ row }) => <div className="w-36"><Progress counts={row.original.progress} total={row.original.total_executions} /></div> },
-                { header: "Pass rate", accessorKey: "pass_rate", cell: (c) => <span className="tabular-nums">{pct(c.getValue())}</span> },
-                { header: "Critical", accessorKey: "critical_failures", cell: (c) => (c.getValue() ? <span className="font-medium text-fail">{c.getValue()}</span> : c.getValue() ?? "—") },
-                { header: "By", accessorKey: "created_by", cell: (c) => <span className="text-muted">{c.getValue()}</span> },
-                { header: "Created", accessorKey: "created_at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
+                { header: "Results", id: "p", cell: ({ row }) => (
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-24 xl:w-32"><Progress counts={row.original.progress} total={row.original.total_executions} /></div>
+                    <span className="w-11 text-right text-[12px] tabular-nums">{pct(row.original.pass_rate)}</span>
+                  </div>
+                ) },
+                { header: "Critical", accessorKey: "critical_failures", cell: (c) => (c.getValue() ? <span className="font-medium tabular-nums text-fail">{c.getValue()}</span> : <span className="text-faint">{c.getValue() ?? "—"}</span>) },
+                { header: "Created", accessorKey: "created_at", cell: ({ row }) => (
+                  <div className="whitespace-nowrap text-[12px]">
+                    <div className="text-muted">{ago(row.original.created_at)}</div>
+                    <div className="text-faint">{row.original.created_by}</div>
+                  </div>
+                ) },
               ]}
             />
           )}
@@ -139,11 +157,7 @@ export function RunDetail() {
             {tab === "executions" && (
               <div className={cx("grid grid-cols-[minmax(0,1fr)] gap-4", selected && "xl:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]")}>
                 <Panel pad={false} title={
-                  <div className="flex gap-1">
-                    {["issues", "failed", "error", "inconclusive", "passed", "all"].map((f) => (
-                      <button key={f} onClick={() => setFilter(f)} className={cx("rounded px-1.5 py-0.5 text-xs font-normal", filter === f ? "bg-subtle font-medium text-fg" : "text-muted hover:text-fg")}>{f}</button>
-                    ))}
-                  </div>
+                  <FilterChips label="Execution filter" options={["issues", "failed", "error", "inconclusive", "passed", "all"]} value={filter} onChange={setFilter} />
                 }>
                   <Query q={execs}>
                     {() => (

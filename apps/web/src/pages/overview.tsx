@@ -46,18 +46,26 @@ export function OverviewPage() {
               </Panel>
 
               <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2">
-                <Panel title="Recent evaluation runs" actions={<Link to="/runs" className="text-[12.5px] font-medium text-muted hover:text-fg">All runs</Link>} pad={false}>
+                <Panel title="Recent evaluation runs" description="Latest runs across agents, newest first." actions={<Link to="/runs" className="text-[12.5px] font-medium text-muted hover:text-fg">All runs</Link>} pad={false}>
                   <DataTable
                     data={d.recent_runs}
                     empty="No runs yet"
                     dense
                     onRowClick={(r: any) => nav(`/runs/${r.id}`)}
                     columns={[
-                      { header: "Agent", id: "a", cell: ({ row }) => <span className="whitespace-nowrap">{row.original.agent?.slug}<span className="mono ml-1 text-faint">@{row.original.agent_version?.version}</span></span> },
-                      { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} /> },
-                      { header: "Progress", id: "p", cell: ({ row }) => <div className="w-28"><Progress counts={row.original.progress} total={row.original.total_executions} /></div> },
-                      { header: "Pass", accessorKey: "pass_rate", cell: (c) => pct(c.getValue()) },
-                      { header: "", accessorKey: "created_at", cell: (c) => <span className="whitespace-nowrap text-faint">{ago(c.getValue())}</span> },
+                      { header: "Run", id: "a", cell: ({ row }) => (
+                        <div className="flex min-w-0 items-center gap-2">
+                          <Status value={row.original.status} compact />
+                          <span className="truncate whitespace-nowrap">{row.original.agent?.slug}<span className="mono ml-1 text-faint">@{row.original.agent_version?.version}</span></span>
+                        </div>
+                      ) },
+                      { header: "Results", id: "p", cell: ({ row }) => (
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-20 lg:w-24"><Progress counts={row.original.progress} total={row.original.total_executions} /></div>
+                          <span className="w-11 text-right text-[12px] tabular-nums text-muted">{pct(row.original.pass_rate)}</span>
+                        </div>
+                      ) },
+                      { header: "", accessorKey: "created_at", cell: (c) => <span className="block text-right whitespace-nowrap text-faint">{ago(c.getValue())}</span> },
                     ]}
                   />
                 </Panel>

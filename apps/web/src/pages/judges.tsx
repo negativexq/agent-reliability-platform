@@ -118,28 +118,37 @@ export function JudgesPage() {
         subtitle="Versioned judge configurations. Every result records the judge version, model, prompt and rubric it used. A judge's verdict only gates a release once it is calibrated against human labels."
         actions={<Button variant="primary" onClick={() => setCreate(true)}><Plus size={13} /> New judge / version</Button>}
       />
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-        <Panel pad={false}>
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+        <Panel title="Judges" description="Latest version of each judge and its calibration." pad={false}>
           <Query q={q}>
             {(rows: any[]) => (
               <DataTable<any> data={rows} empty="No judges yet" onRowClick={(r: any) => nav(`/judges/${r.id}`)} columns={[
-                { header: "Judge", accessorKey: "slug", cell: ({ row }) => <div className="flex items-center gap-2"><span className="mono">{row.original.slug}</span>{row.original.is_default && <Badge tone="info"><Star size={10} /> default</Badge>}</div> },
-                { header: "Version", accessorKey: "latest_version", cell: (c) => <span className="mono">v{c.getValue()}</span> },
-                { header: "Model", id: "m", cell: ({ row }) => <span className="mono text-muted">{row.original.latest?.definition.provider} · {row.original.latest?.definition.model}</span> },
-                { header: "Threshold", id: "t", cell: ({ row }) => { const d = row.original.latest?.definition; return d ? <span className="tabular-nums">≥{d.pass_threshold} on {d.score_scale.min}–{d.score_scale.max}</span> : "—"; } },
-                { header: "Calibration (latest version)", id: "cal", cell: ({ row }) => <CalibrationBadge run={row.original.latest_calibration} /> },
+                { header: "Judge", accessorKey: "slug", cell: ({ row }) => (
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 whitespace-nowrap"><span className="mono font-medium">{row.original.slug}</span><span className="mono text-faint">v{row.original.latest_version}</span>{row.original.is_default && <Badge tone="info"><Star size={10} /> default</Badge>}</div>
+                    <div className="mono mt-0.5 truncate text-[11.5px] text-muted">{row.original.latest?.definition.provider} · {row.original.latest?.definition.model}</div>
+                  </div>
+                ) },
+                { header: "Pass threshold", id: "t", cell: ({ row }) => { const d = row.original.latest?.definition; return d ? <span className="whitespace-nowrap tabular-nums">≥ {d.pass_threshold} <span className="text-faint">of {d.score_scale.min}–{d.score_scale.max}</span></span> : "—"; } },
+                { header: "Calibration", id: "cal", cell: ({ row }) => <div className="whitespace-nowrap"><CalibrationBadge run={row.original.latest_calibration} /></div> },
               ]} />
             )}
           </Query>
         </Panel>
-        <Panel title={<span>Criteria <span className="mono font-normal text-faint">{crit.data?.prompt_version}</span></span>}>
+        <Panel title={<span>Criteria <span className="mono font-normal text-faint">{crit.data?.prompt_version}</span></span>} description="What every judge scores, with its rubric.">
           <Query q={crit}>
             {(d: any) => (
-              <div className="divide-y divide-line">
+              <ul className="divide-y divide-line">
                 {d.criteria.map((c: any) => (
-                  <div key={c.id} className="py-1.5"><div className="mono text-[12px]">{c.id}</div><div className="text-xs text-muted">{c.rubric}</div></div>
+                  <li key={c.id} className="flex gap-2.5 py-2.5 first:pt-0 last:pb-0">
+                    <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-cat-violet" aria-hidden />
+                    <div className="min-w-0">
+                      <div className="mono w-fit rounded bg-brand-soft/45 px-1.5 py-px text-[12px] font-semibold text-brand dark:bg-brand-soft/60">{c.id}</div>
+                      <p className="mt-1 text-[12.5px] leading-snug text-muted">{c.rubric}</p>
+                    </div>
+                  </li>
                 ))}
-              </div>
+              </ul>
             )}
           </Query>
         </Panel>
