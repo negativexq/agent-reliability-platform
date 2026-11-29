@@ -5,22 +5,7 @@ import { createBrowserRouter, RouterProvider } from "react-router-dom";
 import { FeedbackHost, toast } from "./components/ui";
 import { Layout } from "./components/Layout";
 import "./index.css";
-import { AgentDetail, AgentsPage } from "./pages/agents";
-import { AuditPage, EvaluatorsPage, SettingsPage } from "./pages/admin";
-import { ChaosLabPage, MutationLabPage, MutationRunDetail } from "./pages/chaos";
-import { DatasetDetail, DatasetsPage } from "./pages/datasets";
-import { DeploymentDetail, EnvironmentDetail, EnvironmentsPage } from "./pages/deployments";
-import { ExperimentDetail, ExperimentsPage } from "./pages/experiments";
-import { CalibrationPage, CalibrationRunDetail, CalibrationSetDetail, JudgeDetail, JudgesPage, ProvidersPage } from "./pages/judges";
 import { NotFoundPage, RouteError } from "./pages/notfound";
-import { OverviewPage } from "./pages/overview";
-import { PolicyDetail, PoliciesPage } from "./pages/policies";
-import { ReleaseDetail, ReleasesPage } from "./pages/releases";
-import { ReviewQueuePage, ReviewTask } from "./pages/review";
-import { RunDetail, RunsPage } from "./pages/runs";
-import { ApprovalsPage, GuardrailsPage, SecurityPage } from "./pages/security";
-import { ScenarioDetail, SuitesPage } from "./pages/suites";
-import { TraceExplorer, TracesPage } from "./pages/traces";
 
 document.documentElement.classList.toggle("dark", localStorage.getItem("agentrel.theme") !== "light");
 
@@ -44,47 +29,51 @@ const qc = new QueryClient({
   }),
   defaultOptions: { queries: { staleTime: 5_000, retry: 1, refetchOnWindowFocus: false } } });
 
+// Each page module loads on first visit, so the first screen does not wait for every page's code.
+// The router keeps the current page on screen until the next one has loaded.
+const page = <M extends Record<string, unknown>>(load: () => Promise<M>, name: keyof M & string) => async () => ({ Component: (await load())[name] as React.ComponentType });
+
 const router = createBrowserRouter([
   {
     element: <Layout />,
     children: [{ errorElement: <RouteError />, children: [
-      { path: "/", element: <OverviewPage /> },
-      { path: "/agents", element: <AgentsPage /> },
-      { path: "/agents/:id", element: <AgentDetail /> },
-      { path: "/datasets", element: <DatasetsPage /> },
-      { path: "/datasets/:id", element: <DatasetDetail /> },
-      { path: "/suites", element: <SuitesPage /> },
-      { path: "/scenarios/:id", element: <ScenarioDetail /> },
-      { path: "/runs", element: <RunsPage /> },
-      { path: "/runs/:id", element: <RunDetail /> },
-      { path: "/evaluators", element: <EvaluatorsPage /> },
-      { path: "/experiments", element: <ExperimentsPage /> },
-      { path: "/experiments/:id", element: <ExperimentDetail /> },
-      { path: "/review", element: <ReviewQueuePage /> },
-      { path: "/review/:id", element: <ReviewTask /> },
-      { path: "/judges", element: <JudgesPage /> },
-      { path: "/judges/:id", element: <JudgeDetail /> },
-      { path: "/calibration", element: <CalibrationPage /> },
-      { path: "/calibration/:id", element: <CalibrationSetDetail /> },
-      { path: "/calibration-runs/:id", element: <CalibrationRunDetail /> },
-      { path: "/model-providers", element: <ProvidersPage /> },
-      { path: "/policies", element: <PoliciesPage /> },
-      { path: "/chaos", element: <ChaosLabPage /> },
-      { path: "/mutations", element: <MutationLabPage /> },
-      { path: "/mutations/:id", element: <MutationRunDetail /> },
-      { path: "/policies/:id", element: <PolicyDetail /> },
-      { path: "/security", element: <SecurityPage /> },
-      { path: "/guardrails", element: <GuardrailsPage /> },
-      { path: "/approvals", element: <ApprovalsPage /> },
-      { path: "/traces", element: <TracesPage /> },
-      { path: "/traces/:traceId", element: <TraceExplorer /> },
-      { path: "/releases", element: <ReleasesPage /> },
-      { path: "/releases/:id", element: <ReleaseDetail /> },
-      { path: "/environments", element: <EnvironmentsPage /> },
-      { path: "/environments/:slug", element: <EnvironmentDetail /> },
-      { path: "/deployments/:id", element: <DeploymentDetail /> },
-      { path: "/audit", element: <AuditPage /> },
-      { path: "/settings", element: <SettingsPage /> },
+      { path: "/", lazy: page(() => import("./pages/overview"), "OverviewPage") },
+      { path: "/agents", lazy: page(() => import("./pages/agents"), "AgentsPage") },
+      { path: "/agents/:id", lazy: page(() => import("./pages/agents"), "AgentDetail") },
+      { path: "/datasets", lazy: page(() => import("./pages/datasets"), "DatasetsPage") },
+      { path: "/datasets/:id", lazy: page(() => import("./pages/datasets"), "DatasetDetail") },
+      { path: "/suites", lazy: page(() => import("./pages/suites"), "SuitesPage") },
+      { path: "/scenarios/:id", lazy: page(() => import("./pages/suites"), "ScenarioDetail") },
+      { path: "/runs", lazy: page(() => import("./pages/runs"), "RunsPage") },
+      { path: "/runs/:id", lazy: page(() => import("./pages/runs"), "RunDetail") },
+      { path: "/evaluators", lazy: page(() => import("./pages/admin"), "EvaluatorsPage") },
+      { path: "/experiments", lazy: page(() => import("./pages/experiments"), "ExperimentsPage") },
+      { path: "/experiments/:id", lazy: page(() => import("./pages/experiments"), "ExperimentDetail") },
+      { path: "/review", lazy: page(() => import("./pages/review"), "ReviewQueuePage") },
+      { path: "/review/:id", lazy: page(() => import("./pages/review"), "ReviewTask") },
+      { path: "/judges", lazy: page(() => import("./pages/judges"), "JudgesPage") },
+      { path: "/judges/:id", lazy: page(() => import("./pages/judges"), "JudgeDetail") },
+      { path: "/calibration", lazy: page(() => import("./pages/judges"), "CalibrationPage") },
+      { path: "/calibration/:id", lazy: page(() => import("./pages/judges"), "CalibrationSetDetail") },
+      { path: "/calibration-runs/:id", lazy: page(() => import("./pages/judges"), "CalibrationRunDetail") },
+      { path: "/model-providers", lazy: page(() => import("./pages/judges"), "ProvidersPage") },
+      { path: "/policies", lazy: page(() => import("./pages/policies"), "PoliciesPage") },
+      { path: "/chaos", lazy: page(() => import("./pages/chaos"), "ChaosLabPage") },
+      { path: "/mutations", lazy: page(() => import("./pages/chaos"), "MutationLabPage") },
+      { path: "/mutations/:id", lazy: page(() => import("./pages/chaos"), "MutationRunDetail") },
+      { path: "/policies/:id", lazy: page(() => import("./pages/policies"), "PolicyDetail") },
+      { path: "/security", lazy: page(() => import("./pages/security"), "SecurityPage") },
+      { path: "/guardrails", lazy: page(() => import("./pages/security"), "GuardrailsPage") },
+      { path: "/approvals", lazy: page(() => import("./pages/security"), "ApprovalsPage") },
+      { path: "/traces", lazy: page(() => import("./pages/traces"), "TracesPage") },
+      { path: "/traces/:traceId", lazy: page(() => import("./pages/traces"), "TraceExplorer") },
+      { path: "/releases", lazy: page(() => import("./pages/releases"), "ReleasesPage") },
+      { path: "/releases/:id", lazy: page(() => import("./pages/releases"), "ReleaseDetail") },
+      { path: "/environments", lazy: page(() => import("./pages/deployments"), "EnvironmentsPage") },
+      { path: "/environments/:slug", lazy: page(() => import("./pages/deployments"), "EnvironmentDetail") },
+      { path: "/deployments/:id", lazy: page(() => import("./pages/deployments"), "DeploymentDetail") },
+      { path: "/audit", lazy: page(() => import("./pages/admin"), "AuditPage") },
+      { path: "/settings", lazy: page(() => import("./pages/admin"), "SettingsPage") },
       { path: "*", element: <NotFoundPage /> },
     ] }],
   },
