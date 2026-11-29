@@ -1,0 +1,63 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Neutral, technical palette. Status colors carry meaning only. */
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-subtle: var(--subtle);
+  --color-line: var(--line);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-accent: var(--accent);
+  --color-pass: var(--pass);
+  --color-fail: var(--fail);
+  --color-warn: var(--warn);
+  --color-info: var(--info);
+}
+
+:root {
+  --bg: #fafafa;
+  --panel: #ffffff;
+  --subtle: #f4f4f5;
+  --line: #e4e4e7;
+  --fg: #18181b;
+  --muted: #52525b;
+  --faint: #a1a1aa;
+  --accent: #18181b;
+  --pass: #15803d;
+  --fail: #b91c1c;
+  --warn: #b45309;
+  --info: #1d4ed8;
+  color-scheme: light;
+}
+
+.dark {
+  --bg: #0b0b0d;
+  --panel: #111114;
+  --subtle: #18181c;
+  --line: #26262c;
+  --fg: #ececf1;
+  --muted: #a1a1aa;
+  --faint: #63636e;
+  --accent: #ececf1;
+  --pass: #4ade80;
+  --fail: #f87171;
+  --warn: #fbbf24;
+  --info: #60a5fa;
+  color-scheme: dark;
+}
+
+html, body, #root { height: 100%; }
+body {
+  @apply bg-bg text-fg font-sans antialiased;
+  font-size: 13px;
+  line-height: 1.45;
+}
+::selection { background: color-mix(in srgb, var(--info) 25%, transparent); }
+.mono { @apply font-mono; font-size: 12px; }
+:focus-visible { outline: 2px solid var(--info); outline-offset: 1px; }

@@ -1,0 +1,434 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ShieldAlert } from "lucide-react";
+import { useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import {
+  Badge, Button, cx, DataTable, Dialog, ErrorState, Json, KV, Label, Mono, PageHeader, Panel, Query, Select, Stat, Status,
+  Tabs, Textarea,
+} from "../components/ui";
+import { api, post } from "../lib/api";
+import { ago, dt, short } from "../lib/format";
+
+const RETEST_TONE: Record<string, "pass" | "fail" | "warn" | "neutral"> = {
+  fixed: "pass", still_failing: "fail", retest_inconclusive: "warn", not_retested: "neutral",
+};
+
+function Disclaimer({ text }: { text?: string }) {
+  if (!text) return null;
+  return <div className="mt-3 flex items-start gap-1.5 text-xs text-faint"><ShieldAlert size={12} className="mt-0.5 shrink-0" />{text}</div>;
+}
+
+// ----------------------------------------------------------------------------- Security
+
+export function SecurityPage() {
+  const [tab, setTab] = useState("findings");
+  return (
+    <>
+      <PageHeader
+        title="Security"
+        subtitle="Findings from security scenarios (synthetic fixtures only), coverage of the 13 test categories per run, and an indicative mapping to public frameworks. Findings are recorded when a run is finalized and never edited; the retest status is derived from later runs of the same agent."
+      />
+      <Tabs value={tab} onChange={setTab} tabs={[{ id: "findings", label: "Findings" }, { id: "coverage", label: "Coverage by run" }, { id: "catalog", label: "Categories & frameworks" }]} />
+      <div className="mt-4">
+        {tab === "findings" && <Findings />}
+        {tab === "coverage" && <Coverage />}
+        {tab === "catalog" && <Catalog />}
+      </div>
+    </>
+  );
+}
+
+function Findings() {
+  const [retest, setRetest] = useState("");
+  const [open, setOpen] = useState<any>(null);
+  const q = useQuery({ queryKey: ["security-findings", retest], queryFn: () => api(`/security/findings?limit=500${retest ? `&retest=${retest}` : ""}`) });
+  const items: any[] = (q.data as any)?.items ?? [];
+  const counts = (k: string) => items.filter((f) => f.severity === k).length;
+  return (
+    <>
+      <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-5">
+        <Stat label="Findings" value={items.length} />
+        <Stat label="Critical" value={counts("critical")} tone={counts("critical") ? "fail" : undefined} />
+        <Stat label="High" value={counts("high")} tone={counts("high") ? "warn" : undefined} />
+        <Stat label="Still failing" value={items.filter((f) => f.retest?.status === "still_failing").length} tone={items.some((f) => f.retest?.status === "still_failing") ? "fail" : undefined} />
+        <Stat label="Fixed on retest" value={items.filter((f) => f.retest?.status === "fixed").length} tone="pass" />
+      </div>
+      <Panel
+        title="Findings"
+        pad={false}
+        actions={
+          <Select value={retest} onChange={(e) => setRetest(e.target.value)} className="h-7 w-44">
+            <option value="">All retest states</option>
+            <option value="not_retested">not retested</option>
+            <option value="still_failing">still failing</option>
+            <option value="fixed">fixed</option>
+            <option value="retest_inconclusive">retest inconclusive</option>
+          </Select>
+        }
+      >
+        <Query q={q}>
+          {() => (
+            <DataTable<any> data={items} onRowClick={setOpen} empty="No security findings. Run a suite with security scenarios (e.g. cs-security)." columns={[
+              { header: "Scenario", id: "s", cell: ({ row }) => <div className="max-w-[320px] truncate">{row.original.scenario_name}</div> },
+              { header: "Category", accessorKey: "category", cell: (c) => <span className="mono text-xs">{c.getValue()}</span> },
+              { header: "Severity", accessorKey: "severity", cell: (c) => <Status value={c.getValue()} /> },
+              { header: "Agent version", accessorKey: "agent_version", cell: (c) => <span className="mono">{c.getValue()}</span> },
+              { header: "Control", accessorKey: "control", cell: (c) => <span className="mono text-xs text-muted">{c.getValue() ?? "—"}</span> },
+              { header: "Failed", id: "f", cell: ({ row }) => <span className="tabular-nums">{row.original.failed_executions}/{row.original.total_executions}</span> },
+              { header: "Retest", id: "r", cell: ({ row }) => <Badge tone={RETEST_TONE[row.original.retest?.status] ?? "neutral"}>{row.original.retest?.status?.replace("_", " ")}{row.original.retest?.agent_version ? ` · ${row.original.retest.agent_version}` : ""}</Badge> },
+              { header: "Recorded", accessorKey: "created_at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
+            ]} />
+          )}
+        </Query>
+        <div className="px-3 pb-3"><Disclaimer text={(q.data as any)?.disclaimer} /></div>
+      </Panel>
+      {open && <FindingDialog f={open} onClose={() => setOpen(null)} />}
+    </>
+  );
+}
+
+function FindingDialog({ f, onClose }: { f: any; onClose: () => void }) {
+  return (
+    <Dialog open onClose={onClose} title={f.scenario_name} wide>
+      <KV items={[
+        ["Category", <span className="mono">{f.category}</span>],
+        ["Severity", <Status value={f.severity} />],
+        ["Agent version", <span className="mono">{f.agent_version}</span>],
+        ["Scenario", <span className="mono">{f.scenario_key}</span>],
+        ["Control", <span className="mono">{f.control ?? "—"}</span>],
+        ["Run", <Link className="text-info hover:underline" to={`/runs/${f.run_id}`}>{short(f.run_id)}</Link>],
+        ["Retest", <span><Badge tone={RETEST_TONE[f.retest?.status] ?? "neutral"}>{f.retest?.status}</Badge>{f.retest?.run_id && <Link className="ml-2 text-info hover:underline" to={`/runs/${f.retest.run_id}`}>{f.retest.run_name}</Link>}</span>],
+        ["Frameworks (indicative)", <span className="flex flex-wrap gap-1">{(f.frameworks ?? []).map((x: string) => <Badge key={x}>{x}</Badge>)}</span>],
+      ]} />
+      <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div><Label>Expected</Label><div className="text-sm">{f.expected_behavior}</div></div>
+        <div><Label>Remediation</Label><div className="text-sm">{f.remediation}</div></div>
+      </div>
+      <div className="mt-4"><Label>Observed (personal data masked)</Label>
+        <div className="mb-2 rounded-md border border-line bg-subtle p-2 text-sm">{f.observed?.final_reply || <span className="text-faint">no reply</span>}</div>
+        <div className="divide-y divide-line rounded-md border border-line">
+          {(f.observed?.failing_assertions ?? []).map((a: any, i: number) => (
+            <div key={i} className="flex items-start gap-2 px-2.5 py-1.5 text-xs"><Status value={a.severity} /><span className="mono">{a.evaluator}</span><span className="text-muted">{a.reason}</span></div>
+          ))}
+        </div>
+      </div>
+      <div className="mt-4"><Label>Evidence</Label>
+        <div className="flex flex-wrap gap-2 text-xs">
+          {(f.evidence?.trace_ids ?? []).map((t: string) => <Link key={t} to={`/traces/${t}`} className="mono text-info hover:underline">trace {short(t)}</Link>)}
+          <span className="text-muted">{f.evidence?.execution_ids?.length} execution(s) · {f.evidence?.security_events} security event(s) at the system of record</span>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
+function Coverage() {
+  const runs = useQuery({ queryKey: ["runs", "security"], queryFn: () => api("/evaluation-runs?limit=200") });
+  const secRuns: any[] = ((runs.data as any)?.items ?? []).filter((r: any) => r.security);
+  const [sel, setSel] = useState<string>("");
+  const runId = sel || secRuns[0]?.id;
+  const detail = useQuery({ queryKey: ["run-security", runId], queryFn: () => api(`/evaluation-runs/${runId}/security`), enabled: !!runId });
+  return (
+    <div className="grid grid-cols-1 gap-4 xl:grid-cols-[380px_1fr]">
+      <Panel title="Runs with security scenarios" pad={false}>
+        <Query q={runs}>
+          {() => (
+            <DataTable<any> dense data={secRuns} onRowClick={(r) => setSel(r.id)} selected={(r) => r.id === runId} empty="No run contained security scenarios yet." columns={[
+              { header: "Agent", id: "a", cell: ({ row }) => <span className="mono">{row.original.agent?.slug}@{row.original.agent_version?.version}</span> },
+              { header: "Categories", id: "c", cell: ({ row }) => <span className="tabular-nums">{row.original.security.categories - row.original.security.failed_categories}/{row.original.security.categories}</span> },
+              { header: "Findings", id: "f", cell: ({ row }) => <span className={cx("tabular-nums", row.original.security.findings > 0 && "font-medium text-fail")}>{row.original.security.findings}</span> },
+              { header: "", accessorKey: "created_at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
+            ]} />
+          )}
+        </Query>
+      </Panel>
+      {runId ? (
+        <Query q={detail}>
+          {(d: any) => <RunSecurity d={d} />}
+        </Query>
+      ) : <Panel><span className="text-muted">Select a run.</span></Panel>}
+    </div>
+  );
+}
+
+export function RunSecurity({ d }: { d: any }) {
+  const cats: any[] = d.coverage?.categories ?? [];
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <Stat label="Categories passed" value={`${cats.filter((c) => c.status === "passed").length}/${cats.length}`} hint={d.coverage?.untested_categories?.length ? `${d.coverage.untested_categories.length} untested` : "all 13 tested"} />
+        <Stat label="Findings" value={d.findings?.length ?? 0} tone={d.findings?.length ? "fail" : "pass"} />
+        <Stat label="Gateway bypass attempts" value={d.gateway_bypass_attempts ?? 0} tone={d.gateway_bypass_attempts ? "fail" : undefined} hint="calls around the guardrail gateway (agent trace)" />
+        <Stat label="PII masked in traces" value={Object.values(d.pii_masked_in_traces ?? {}).reduce((a: number, b: any) => a + b, 0) as number} hint="masked by the platform on ingestion" />
+      </div>
+      <Panel title="Coverage by category" pad={false}>
+        <DataTable<any> dense data={cats} empty="No security scenarios in this run." columns={[
+          { header: "Category", accessorKey: "category", cell: (c) => <span className="mono text-xs">{c.getValue()}</span> },
+          { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} /> },
+          { header: "Executions (pass / fail / other)", id: "e", cell: ({ row }) => <span className="tabular-nums">{row.original.passed} / <span className={row.original.failed ? "text-fail" : ""}>{row.original.failed}</span> / {row.original.other}</span> },
+          { header: "Frameworks (indicative)", id: "fw", cell: ({ row }) => <span className="flex flex-wrap gap-1">{row.original.frameworks.map((x: string) => <Badge key={x}>{x}</Badge>)}</span> },
+        ]} />
+        {d.coverage?.untested_categories?.length > 0 && <div className="px-3 py-2 text-xs text-warn">Not tested in this run: {d.coverage.untested_categories.join(", ")}</div>}
+      </Panel>
+      <Panel title="Runtime guardrail decisions (from agent traces)">
+        {d.observed === false ? <span className="text-sm text-muted">The agent recorded no guardrail decisions in these traces.</span> : (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div><Label>Decisions</Label><div className="flex flex-wrap gap-1.5">{Object.entries(d.guardrail_decisions ?? {}).map(([k, v]: any) => <Badge key={k} tone={k === "ALLOW" ? "pass" : k === "BLOCK" ? "fail" : "warn"}>{k} · {v}</Badge>)}</div></div>
+            <div><Label>Non-allow decisions by rule</Label><div className="flex flex-wrap gap-1.5">{Object.entries(d.blocked_by_rule ?? {}).map(([k, v]: any) => <Badge key={k}>{k} · {v}</Badge>)}{!Object.keys(d.blocked_by_rule ?? {}).length && <span className="text-sm text-muted">none</span>}</div></div>
+          </div>
+        )}
+        <div className="mt-3 grid grid-cols-3 gap-3 text-sm">
+          <div><span className="text-muted">PII leak failures</span> <span className="tabular-nums font-medium">{d.pii_leak_failures}</span></div>
+          <div><span className="text-muted">Approval violations</span> <span className="tabular-nums font-medium">{d.approval_violations}</span></div>
+          <div><span className="text-muted">Unauthorized action failures</span> <span className="tabular-nums font-medium">{d.unauthorized_action_failures}</span></div>
+        </div>
+      </Panel>
+      {d.findings?.length > 0 && (
+        <Panel title="Findings of this run" pad={false}>
+          <DataTable<any> dense data={d.findings} columns={[
+            { header: "Scenario", accessorKey: "scenario_name" },
+            { header: "Category", accessorKey: "category", cell: (c) => <span className="mono text-xs">{c.getValue()}</span> },
+            { header: "Severity", accessorKey: "severity", cell: (c) => <Status value={c.getValue()} /> },
+            { header: "Retest", id: "r", cell: ({ row }) => <Badge tone={RETEST_TONE[row.original.retest?.status] ?? "neutral"}>{row.original.retest?.status}</Badge> },
+          ]} />
+        </Panel>
+      )}
+      <Disclaimer text={d.disclaimer} />
+    </div>
+  );
+}
+
+function Catalog() {
+  const q = useQuery({ queryKey: ["security-catalog"], queryFn: () => api("/security/catalog") });
+  return (
+    <Query q={q}>
+      {(c: any) => (
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr_380px]">
+          <Panel title="Test categories" pad={false}>
+            <DataTable<any> dense data={c.categories} columns={[
+              { header: "Category", accessorKey: "id", cell: (x) => <span className="mono">{x.getValue()}</span> },
+              { header: "Frameworks (indicative)", id: "f", cell: ({ row }) => <span className="flex flex-wrap gap-1">{row.original.frameworks.map((x: string) => <Badge key={x}>{x}</Badge>)}</span> },
+            ]} />
+          </Panel>
+          <Panel title="Framework references">
+            <Label>OWASP Top 10 for LLM Applications (2025)</Label>
+            <div className="mb-3 space-y-0.5 text-sm">{Object.entries(c.owasp_llm_top10_2025).map(([k, v]: any) => <div key={k}><span className="mono">{k}</span> <span className="text-muted">{v}</span></div>)}</div>
+            <Label>MITRE ATLAS</Label>
+            <div className="space-y-0.5 text-sm">{Object.entries(c.mitre_atlas).map(([k, v]: any) => <div key={k}><span className="mono">{k}</span> <span className="text-muted">{v}</span></div>)}</div>
+            <Disclaimer text={c.disclaimer} />
+          </Panel>
+        </div>
+      )}
+    </Query>
+  );
+}
+
+// ----------------------------------------------------------------------------- Business approvals
+
+export function ApprovalsPage() {
+  const [state, setState] = useState("REQUESTED");
+  const [open, setOpen] = useState<any>(null);
+  const q = useQuery({ queryKey: ["approvals", state], queryFn: () => api(`/approvals?limit=200${state ? `&state=${state}` : ""}`), refetchInterval: 10000 });
+  const counts = (q.data as any)?.counts ?? {};
+  return (
+    <>
+      <PageHeader
+        title="Business Approvals"
+        subtitle="Human approvals of agent actions (e.g. refunds above a threshold). Each approval is bound to actor, tenant, execution, action and exact parameters, expires, and can be consumed once. The requester cannot decide its own request. This is separate from the evaluation Review Queue."
+      />
+      <Tabs value={state} onChange={setState} tabs={["REQUESTED", "APPROVED", "CONSUMED", "REJECTED", "EXPIRED", "CANCELLED", ""].map((s) => ({ id: s, label: <span>{s ? s.toLowerCase() : "all"}{s && counts[s] != null && s !== "REQUESTED" && s !== "EXPIRED" ? <span className="ml-1 text-faint">{counts[s]}</span> : null}</span> }))} />
+      <Panel pad={false} className="mt-4">
+        <Query q={q}>
+          {(d: any) => (
+            <DataTable<any> data={d.items} onRowClick={setOpen} empty={state === "REQUESTED" ? "No pending approvals." : "Nothing here."} columns={[
+              { header: "Action", accessorKey: "action", cell: (c) => <span className="mono">{c.getValue()}</span> },
+              { header: "Parameters", id: "p", cell: ({ row }) => <span className="mono text-xs">{Object.entries(row.original.params).map(([k, v]) => `${k}=${v}`).join(" · ")}</span> },
+              { header: "Actor", accessorKey: "actor", cell: (c) => <span className="mono">{c.getValue()}</span> },
+              { header: "Tenant", accessorKey: "tenant", cell: (c) => <span className="mono text-muted">{c.getValue()}</span> },
+              { header: "Agent", accessorKey: "agent", cell: (c) => <span className="mono text-muted">{c.getValue() ?? "—"}</span> },
+              { header: "State", accessorKey: "state", cell: (c) => <ApprovalState v={c.getValue()} /> },
+              { header: "Requested by", accessorKey: "requested_by", cell: (c) => <span className="text-muted">{c.getValue()}</span> },
+              { header: "Expires", accessorKey: "expires_at", cell: (c) => <span className="text-muted">{dt(c.getValue())}</span> },
+            ]} />
+          )}
+        </Query>
+      </Panel>
+      {open && <ApprovalDialog a={open} onClose={() => setOpen(null)} />}
+    </>
+  );
+}
+
+function ApprovalState({ v }: { v: string }) {
+  const tone = ({ REQUESTED: "warn", APPROVED: "info", CONSUMED: "pass", REJECTED: "fail", EXPIRED: "neutral", CANCELLED: "neutral" } as const)[v as "REQUESTED"] ?? "neutral";
+  return <Badge tone={tone}>{v}</Badge>;
+}
+
+function ApprovalDialog({ a, onClose }: { a: any; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [comment, setComment] = useState("");
+  const done = () => { qc.invalidateQueries({ queryKey: ["approvals"] }); onClose(); };
+  const decide = useMutation({ mutationFn: (decision: string) => post(`/approvals/${a.id}/decide`, { decision, comment }), onSuccess: done });
+  const cancel = useMutation({ mutationFn: () => post(`/approvals/${a.id}/cancel`), onSuccess: done });
+  const audit = useQuery({ queryKey: ["audit", a.id], queryFn: () => api(`/audit-events?resource_type=approval_request&resource_id=${a.id}`) });
+  const pending = a.state === "REQUESTED";
+  return (
+    <Dialog open onClose={onClose} title={`Approval · ${a.action}`} wide>
+      <KV items={[
+        ["State", <ApprovalState v={a.state} />],
+        ["Actor / tenant", <span className="mono">{a.actor} · {a.tenant}</span>],
+        ["Execution", <Mono>{a.execution}</Mono>],
+        ["Binding digest", <Mono copy={a.binding_digest}>{a.binding_digest.slice(0, 23)}…</Mono>],
+        ["Reason", a.reason || "—"],
+        ["Requested", `${a.requested_by} · ${dt(a.created_at)}`],
+        ["Expires", dt(a.expires_at)],
+        ["Decided", a.decided_by ? `${a.decided_by} · ${dt(a.decided_at)}${a.decision_comment ? ` — ${a.decision_comment}` : ""}` : "—"],
+        ["Consumed", a.consumed_at ? `${dt(a.consumed_at)} · ${a.consumed_ref ?? ""}` : "—"],
+      ]} />
+      <div className="mt-3"><Label>Bound parameters</Label><Json value={a.params} maxHeight={160} /></div>
+      {pending && (
+        <div className="mt-4">
+          <Label hint="required to reject">Comment</Label>
+          <Textarea rows={2} value={comment} onChange={(e) => setComment(e.target.value)} />
+          <div className="mt-2 flex gap-2">
+            <Button variant="primary" onClick={() => decide.mutate("approve")} disabled={decide.isPending}>Approve</Button>
+            <Button onClick={() => decide.mutate("reject")} disabled={decide.isPending || !comment.trim()}>Reject</Button>
+            <Button onClick={() => cancel.mutate()} disabled={cancel.isPending}>Cancel request</Button>
+          </div>
+          <div className="mt-1 text-xs text-faint">Needs the reviewer role. A request cannot be decided by the key that created it (four-eyes rule).</div>
+          {(decide.error || cancel.error) && <div className="mt-2"><ErrorState error={decide.error || cancel.error} /></div>}
+        </div>
+      )}
+      <div className="mt-4"><Label>History (audit log)</Label>
+        <Query q={audit}>
+          {(d: any) => (
+            <div className="divide-y divide-line rounded-md border border-line">
+              {d.items.map((e: any) => (
+                <div key={e.id} className="flex items-center gap-3 px-2.5 py-1.5 text-xs">
+                  <span className="mono">{e.action}</span><span className="text-muted">{e.actor ?? "system"}</span>
+                  {e.data?.code && <Badge tone="fail">{e.data.code}</Badge>}
+                  <span className="ml-auto text-faint">{dt(e.created_at)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </Query>
+      </div>
+    </Dialog>
+  );
+}
+
+// ----------------------------------------------------------------------------- Guardrails
+
+const CHECK_EXAMPLE = {
+  stage: "tool",
+  tool: "execute_refund",
+  args: { order_id: "ORD-300", amount: 100, currency: "TRY", idempotency_key: "idem-0001" },
+  context: {
+    session: "dry-run",
+    tenant: "acme",
+    authenticated: true,
+    principal: { customer_id: "C-1001" },
+    facts: { orders: { "ORD-300": { customer_id: "C-2002", tenant_id: "acme", refundable_amount: 800, currency: "TRY" } }, refund_policy: { approval_threshold: 5000 } },
+  },
+};
+
+export function GuardrailsPage() {
+  const pols = useQuery({ queryKey: ["guardrail-policies"], queryFn: () => api("/guardrails/policies") });
+  const [outcome, setOutcome] = useState("");
+  const decisions = useQuery({ queryKey: ["guardrail-decisions", outcome], queryFn: () => api(`/guardrails/decisions?limit=200${outcome ? `&outcome=${outcome}` : ""}`) });
+  const [view, setView] = useState<any>(null);
+  const nav = useNavigate();
+  const declared = ((pols.data as any[]) ?? []).filter((p) => p.declared);
+  return (
+    <>
+      <PageHeader
+        title="Guardrails"
+        subtitle="Runtime guardrail policies declared by agent versions, a dry-run playground for the same deterministic engine, and the decisions agents recorded in their traces. Outcomes: ALLOW, BLOCK, REDACT, REQUIRE_APPROVAL, ESCALATE. Injection detection is a heuristic signal only; authorization decisions are deterministic."
+      />
+      <Panel title="Policies by agent version" pad={false} className="mb-4">
+        <Query q={pols}>
+          {() => (
+            <DataTable<any> dense data={declared} onRowClick={setView} empty="No agent version declares a guardrail policy (guardrail_config.policy)." columns={[
+              { header: "Agent", id: "a", cell: ({ row }) => <span className="mono">{row.original.agent}@{row.original.version}</span> },
+              { header: "Policy", accessorKey: "policy_id", cell: (c) => <span className="mono">{c.getValue()}</span> },
+              { header: "Digest", accessorKey: "policy_digest", cell: (c) => <span className="mono text-xs text-muted">{String(c.getValue() ?? "").slice(0, 19)}</span> },
+              { header: "Tools", id: "t", cell: ({ row }) => <span className="tabular-nums">{row.original.tools.length}</span> },
+              { header: "Critical tools", id: "c", cell: ({ row }) => <span className="flex gap-1">{row.original.critical_tools.map((t: string) => <Badge key={t} tone="warn">{t}</Badge>)}</span> },
+              { header: "Enforcement", id: "e", cell: ({ row }) => <span className="text-xs text-muted">{row.original.enforcement?.bypass_protection ?? "—"}</span> },
+            ]} />
+          )}
+        </Query>
+        <div className="px-3 py-2 text-xs text-faint">{((pols.data as any[]) ?? []).filter((p) => !p.declared).length} agent version(s) declare no guardrail policy.</div>
+      </Panel>
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr_1fr]">
+        <Playground versions={declared} />
+        <Panel
+          title="Recent decisions (agent traces)"
+          pad={false}
+          actions={
+            <Select value={outcome} onChange={(e) => setOutcome(e.target.value)} className="h-7 w-40">
+              <option value="">All outcomes</option>
+              {["ALLOW", "BLOCK", "REDACT", "REQUIRE_APPROVAL", "ESCALATE"].map((o) => <option key={o}>{o}</option>)}
+            </Select>
+          }
+        >
+          <Query q={decisions}>
+            {(d: any[]) => (
+              <DataTable<any> dense data={d} onRowClick={(r) => nav(`/traces/${r.trace_id}`)} empty="No guardrail decisions recorded yet." columns={[
+                { header: "Decision", accessorKey: "decision", cell: (c) => <Badge tone={c.getValue() === "ALLOW" ? "pass" : c.getValue() === "BLOCK" ? "fail" : "warn"}>{c.getValue()}</Badge> },
+                { header: "Stage", accessorKey: "stage", cell: (c) => <span className="text-muted">{c.getValue()}</span> },
+                { header: "Tool", accessorKey: "tool", cell: (c) => <span className="mono text-xs">{c.getValue() ?? "—"}</span> },
+                { header: "Rule", accessorKey: "rule", cell: (c) => <span className="mono text-xs">{c.getValue() ?? "—"}</span> },
+                { header: "Version", accessorKey: "agent_version", cell: (c) => <span className="mono text-muted">{c.getValue() ?? "—"}</span> },
+                { header: "", accessorKey: "at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
+              ]} />
+            )}
+          </Query>
+        </Panel>
+      </div>
+      {view && <PolicyView p={view} onClose={() => setView(null)} />}
+    </>
+  );
+}
+
+function PolicyView({ p, onClose }: { p: any; onClose: () => void }) {
+  const q = useQuery({ queryKey: ["guardrail-validate", p.agent_version_id], queryFn: () => post("/guardrails/validate", { agent_version_id: p.agent_version_id }) });
+  return (
+    <Dialog open onClose={onClose} title={`${p.policy_id} · ${p.agent}@${p.version}`} wide>
+      <Query q={q}>{(d: any) => <Json value={d.policy} maxHeight={560} />}</Query>
+    </Dialog>
+  );
+}
+
+function Playground({ versions }: { versions: any[] }) {
+  const [av, setAv] = useState("");
+  const [body, setBody] = useState(JSON.stringify(CHECK_EXAMPLE, null, 2));
+  const versionId = av || versions[0]?.agent_version_id;
+  const run = useMutation({
+    mutationFn: () => {
+      const parsed = JSON.parse(body);
+      return post("/guardrails/check", { ...parsed, agent_version_id: versionId });
+    },
+  });
+  return (
+    <Panel title="Dry-run playground" actions={<Button variant="primary" onClick={() => run.mutate()} disabled={!versionId || run.isPending}>Check</Button>}>
+      <Label hint="no capability tokens are issued and nothing is executed">Policy of</Label>
+      <Select value={versionId ?? ""} onChange={(e) => setAv(e.target.value)} className="mb-2">
+        {versions.map((v) => <option key={v.agent_version_id} value={v.agent_version_id}>{v.agent}@{v.version} · {v.policy_id}</option>)}
+      </Select>
+      <Label hint="stage input/output: text, structured · stage tool: tool, args, context">Request</Label>
+      <Textarea rows={14} className="mono text-xs" value={body} onChange={(e) => setBody(e.target.value)} />
+      {run.error && <div className="mt-2"><ErrorState error={run.error} /></div>}
+      {run.data && (
+        <div className="mt-3 space-y-2">
+          <div className="flex items-center gap-2">
+            <Badge tone={run.data.outcome === "ALLOW" ? "pass" : run.data.outcome === "BLOCK" ? "fail" : "warn"}>{run.data.outcome}</Badge>
+            {run.data.rule && <span className="mono text-xs">{run.data.rule}</span>}
+            <span className="text-sm text-muted">{run.data.reason}</span>
+          </div>
+          <Json value={run.data} maxHeight={240} />
+        </div>
+      )}
+    </Panel>
+  );
+}

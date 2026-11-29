@@ -1,0 +1,191 @@
+import { useQuery } from "@tanstack/react-query";
+import { ChevronDown, ChevronRight } from "lucide-react";
+import { useMemo, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { cx, DataTable, Input, Json, KV, Mono, PageHeader, Panel, Query, Select, Status } from "../components/ui";
+import { api } from "../lib/api";
+import { ago, ms, short } from "../lib/format";
+
+export function TracesPage() {
+  const [source, setSource] = useState("");
+  const [status, setStatus] = useState("");
+  const [q, setQ] = useState("");
+  const query = useQuery({
+    queryKey: ["traces", source, status, q],
+    queryFn: () => api(`/traces?limit=100${source ? `&source=${source}` : ""}${status ? `&status=${status}` : ""}${q ? `&q=${encodeURIComponent(q)}` : ""}`),
+  });
+  const nav = useNavigate();
+  return (
+    <>
+      <PageHeader
+        title="Traces"
+        subtitle="Observable execution: platform spans, agent spans and tool invocations."
+        actions={
+          <>
+            <Input placeholder="Search name or trace id" value={q} onChange={(e) => setQ(e.target.value)} className="w-60" />
+            <Select value={source} onChange={(e) => setSource(e.target.value)} className="w-32"><option value="">All sources</option><option>evaluation</option><option>ingest</option></Select>
+            <Select value={status} onChange={(e) => setStatus(e.target.value)} className="w-28"><option value="">Any status</option><option>ok</option><option>error</option></Select>
+          </>
+        }
+      />
+      <Panel pad={false}>
+        <Query q={query}>
+          {(d: any) => (
+            <DataTable data={d.items} empty="No traces" dense onRowClick={(t: any) => nav(`/traces/${t.trace_id}`)} columns={[
+              { header: "Root", accessorKey: "root_name", cell: (c) => <span className="mono">{c.getValue()}</span> },
+              { header: "Trace id", accessorKey: "trace_id", cell: (c) => <Mono>{short(c.getValue(), 16)}</Mono> },
+              { header: "Source", accessorKey: "source" },
+              { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} /> },
+              { header: "Spans", accessorKey: "span_count" },
+              { header: "Duration", accessorKey: "duration_ms", cell: (c) => ms(c.getValue()) },
+              { header: "Started", accessorKey: "started_at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
+            ]} />
+          )}
+        </Query>
+        {query.data && query.data.total > query.data.items.length && <div className="border-t border-line px-3 py-2 text-xs text-faint">Showing {query.data.items.length} of {query.data.total}</div>}
+      </Panel>
+    </>
+  );
+}
+
+type SpanNode = any & { children: SpanNode[]; depth: number };
+
+const KIND_COLOR: Record<string, string> = {
+  agent: "bg-info", tool: "bg-pass", llm: "bg-[#a78bfa]", approval: "bg-warn", internal: "bg-faint", guardrail: "bg-fail", retrieval: "bg-[#22d3ee]", backend: "bg-[#f472b6]",
+};
+
+function buildTree(spans: any[]): SpanNode[] {
+  const byId = new Map<string, SpanNode>();
+  spans.forEach((s) => byId.set(s.span_id, { ...s, children: [], depth: 0 }));
+  const roots: SpanNode[] = [];
+  byId.forEach((n) => {
+    const p = n.parent_span_id && byId.get(n.parent_span_id);
+    if (p) p.children.push(n);
+    else roots.push(n);
+  });
+  const flat: SpanNode[] = [];
+  const walk = (n: SpanNode, d: number) => {
+    n.depth = d;
+    flat.push(n);
+    n.children.sort((a: any, b: any) => a.start_time.localeCompare(b.start_time)).forEach((c: SpanNode) => walk(c, d + 1));
+  };
+  roots.sort((a, b) => a.start_time.localeCompare(b.start_time)).forEach((r) => walk(r, 0));
+  return flat;
+}
+
+export function TraceExplorer() {
+  const { traceId } = useParams();
+  const q = useQuery({ queryKey: ["trace", traceId], queryFn: () => api(`/traces/${traceId}`) });
+  const [sel, setSel] = useState<string | null>(null);
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [filter, setFilter] = useState("");
+  const flat = useMemo(() => (q.data ? buildTree(q.data.spans) : []), [q.data]);
+
+  return (
+    <Query q={q}>
+      {(t: any) => {
+        const t0 = new Date(t.started_at).getTime();
+        const total = Math.max(1, new Date(t.ended_at).getTime() - t0);
+        const hidden = new Set<string>();
+        flat.forEach((n) => {
+          if (n.parent_span_id && (collapsed.has(n.parent_span_id) || hidden.has(n.parent_span_id))) hidden.add(n.span_id);
+        });
+        const visible = flat.filter((n) => !hidden.has(n.span_id) && (!filter || JSON.stringify([n.name, n.attributes]).toLowerCase().includes(filter.toLowerCase())));
+        const selected = flat.find((n) => n.span_id === sel) ?? flat[0];
+        const evidenceFor = (spanId: string) => t.evaluator_evidence.filter((e: any) => e.span_id === spanId);
+        return (
+          <>
+            <PageHeader
+              crumbs={<Link to="/traces" className="hover:text-fg">Traces</Link>}
+              title={<span className="mono text-base">{t.root_name}</span>}
+              subtitle={
+                <span className="flex flex-wrap items-center gap-3">
+                  <Mono copy={t.trace_id}>{t.trace_id}</Mono>
+                  <Status value={t.status} />
+                  <span>{t.span_count} spans · {ms(total)}</span>
+                  {t.execution && <Link className="text-info hover:underline" to={`/runs/${t.execution.run_id}?execution=${t.execution.id}`}>execution {t.execution.case_key} ({t.execution.status})</Link>}
+                </span>
+              }
+              actions={<Input placeholder="Filter spans" value={filter} onChange={(e) => setFilter(e.target.value)} className="w-52" />}
+            />
+            <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(320px,1fr)]">
+              <Panel pad={false} title="Span tree & waterfall">
+                <div className="max-h-[70vh] overflow-auto">
+                  {visible.map((n) => {
+                    const start = new Date(n.start_time).getTime() - t0;
+                    const dur = n.duration_ms ?? 0;
+                    const ev = evidenceFor(n.span_id);
+                    const failed = ev.some((e: any) => e.status === "FAIL");
+                    const toolStatus = n.attributes?.["tool.status"];
+                    return (
+                      <div
+                        key={n.span_id}
+                        onClick={() => setSel(n.span_id)}
+                        className={cx("grid cursor-pointer grid-cols-[minmax(260px,1fr)_minmax(200px,1.2fr)] items-center border-b border-line text-[12.5px] hover:bg-subtle", selected?.span_id === n.span_id && "bg-subtle", (n.status === "error" || failed) && "bg-fail/5")}
+                      >
+                        <div className="flex h-7 min-w-0 items-center gap-1 pr-2" style={{ paddingLeft: 8 + n.depth * 14 }}>
+                          {n.children.length ? (
+                            <button onClick={(e) => { e.stopPropagation(); const c = new Set(collapsed); c.has(n.span_id) ? c.delete(n.span_id) : c.add(n.span_id); setCollapsed(c); }} className="text-faint hover:text-fg">
+                              {collapsed.has(n.span_id) ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+                            </button>
+                          ) : <span className="w-3" />}
+                          <span className={cx("h-2 w-2 shrink-0 rounded-sm", KIND_COLOR[n.kind] ?? "bg-faint")} title={n.kind} />
+                          <span className={cx("mono truncate", n.status === "error" && "text-fail")}>{n.name}</span>
+                          {toolStatus && toolStatus !== "completed" && <Status value={toolStatus === "blocked" ? "BLOCK" : toolStatus} className="ml-1" />}
+                          {ev.length > 0 && <Status value={failed ? "FAIL" : "PASS"} className="ml-auto" />}
+                        </div>
+                        <div className="relative h-7 border-l border-line">
+                          <div className={cx("absolute top-2 h-3 rounded-sm opacity-80", KIND_COLOR[n.kind] ?? "bg-faint")} style={{ left: `${(start / total) * 100}%`, width: `max(2px, ${(dur / total) * 100}%)` }} />
+                          <span className="absolute top-1.5 right-1 text-[10.5px] text-faint tabular-nums">{ms(dur)}</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="flex flex-wrap gap-3 border-t border-line px-3 py-2 text-xs text-muted">
+                  {Object.entries(KIND_COLOR).map(([k, c]) => <span key={k} className="flex items-center gap-1"><span className={cx("h-2 w-2 rounded-sm", c)} />{k}</span>)}
+                </div>
+              </Panel>
+              <div className="space-y-4">
+                {selected && (
+                  <Panel title={<span className="mono">{selected.name}</span>}>
+                    <KV items={[
+                      ["Span id", <Mono copy={selected.span_id}>{selected.span_id}</Mono>],
+                      ["Parent", <Mono>{selected.parent_span_id ?? "—"}</Mono>],
+                      ["Kind", selected.kind], ["Status", <Status value={selected.status} />],
+                      ["Duration", ms(selected.duration_ms)],
+                      ["Source", selected.attributes?.["agentrel.source"] === "platform" ? "platform (observer)" : "agent (self-reported)"],
+                    ]} />
+                    <div className="mt-3 mb-1 text-xs text-muted">Attributes</div>
+                    <Json value={selected.attributes} maxHeight={320} />
+                    {evidenceFor(selected.span_id).length > 0 && (
+                      <>
+                        <div className="mt-3 mb-1 text-xs text-muted">Evaluator evidence linked to this span</div>
+                        {evidenceFor(selected.span_id).map((e: any, i: number) => (
+                          <div key={i} className="mb-1 flex items-start gap-2"><Status value={e.status} /><span className="mono">{e.evaluator}</span><span className="text-muted">{e.reason}</span></div>
+                        ))}
+                      </>
+                    )}
+                  </Panel>
+                )}
+                {t.evaluator_evidence.length > 0 && (
+                  <Panel title="All evaluator results for this trace">
+                    <div className="space-y-1">
+                      {t.evaluator_evidence.map((e: any, i: number) => (
+                        <button key={i} onClick={() => e.span_id && setSel(e.span_id)} className={cx("flex w-full items-start gap-2 rounded px-1 py-0.5 text-left", e.span_id && "hover:bg-subtle")}>
+                          <Status value={e.status} />
+                          <span className="mono shrink-0">{e.evaluator}</span>
+                          <span className="text-muted">{e.reason}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </Panel>
+                )}
+              </div>
+            </div>
+          </>
+        );
+      }}
+    </Query>
+  );
+}

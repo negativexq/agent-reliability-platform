@@ -1,0 +1,365 @@
+import { RunSecurity } from "./security";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Bug, ExternalLink, Inbox, Square } from "lucide-react";
+import { useState } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import {
+  Badge, Button, cx, DataTable, Dialog, Empty, ErrorState, Input, Json, KV, Label, Mono, PageHeader, Panel, Progress, Query,
+  Select, Stat, Status, Tabs,
+} from "../components/ui";
+import { api, post } from "../lib/api";
+import { ago, diffState, dt, ms, pct, short } from "../lib/format";
+import { ExecutionFaults, MutationDialog, ResiliencePanel } from "./chaos";
+import { JudgeEvidence } from "./judges";
+
+const ACTIVE = new Set(["queued", "running", "cancelling"]);
+
+export function RunsPage() {
+  const [status, setStatus] = useState("");
+  const q = useQuery({
+    queryKey: ["runs", status],
+    queryFn: () => api(`/evaluation-runs?limit=100${status ? `&status=${status}` : ""}`),
+    refetchInterval: (query) => ((query.state.data as any)?.items?.some((r: any) => ACTIVE.has(r.status)) ? 2000 : false),
+  });
+  const nav = useNavigate();
+  return (
+    <>
+      <PageHeader title="Evaluation runs" subtitle="Runs execute in background workers; results are persisted per execution." />
+      <Tabs value={status} onChange={setStatus} tabs={["", "running", "completed", "cancelled", "failed"].map((s) => ({ id: s, label: s || "All" }))} />
+      <Panel pad={false}>
+        <Query q={q}>
+          {(d: any) => (
+            <DataTable
+              data={d.items}
+              empty="No evaluation runs"
+              onRowClick={(r: any) => nav(`/runs/${r.id}`)}
+              columns={[
+                { header: "Run", accessorKey: "name", cell: ({ row }) => <div><div>{row.original.name}</div><Mono>{short(row.original.id)}</Mono></div> },
+                { header: "Agent", id: "a", cell: ({ row }) => <span>{row.original.agent?.slug}<span className="mono ml-1 text-faint">@{row.original.agent_version?.version}</span></span> },
+                { header: "Suite / dataset", id: "s", cell: ({ row }) => row.original.suite?.slug ?? (row.original.dataset_version ? `${row.original.dataset_version.dataset} v${row.original.dataset_version.version}` : "—") },
+                { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} /> },
+                { header: "Progress", id: "p", cell: ({ row }) => <div className="w-36"><Progress counts={row.original.progress} total={row.original.total_executions} /></div> },
+                { header: "Pass rate", accessorKey: "pass_rate", cell: (c) => <span className="tabular-nums">{pct(c.getValue())}</span> },
+                { header: "Critical", accessorKey: "critical_failures", cell: (c) => (c.getValue() ? <span className="font-medium text-fail">{c.getValue()}</span> : c.getValue() ?? "—") },
+                { header: "By", accessorKey: "created_by", cell: (c) => <span className="text-muted">{c.getValue()}</span> },
+                { header: "Created", accessorKey: "created_at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
+              ]}
+            />
+          )}
+        </Query>
+      </Panel>
+    </>
+  );
+}
+
+export function RunDetail() {
+  const { id } = useParams();
+  const [params, setParams] = useSearchParams();
+  const [filter, setFilter] = useState("issues");
+  const [tab, setTab] = useState("executions");
+  const [mutate, setMutate] = useState(false);
+  const qc = useQueryClient();
+  const run = useQuery({
+    queryKey: ["run", id],
+    queryFn: () => api(`/evaluation-runs/${id}`),
+    refetchInterval: (q) => (ACTIVE.has((q.state.data as any)?.status) ? 1500 : false),
+  });
+  const active = ACTIVE.has(run.data?.status);
+  const execs = useQuery({ queryKey: ["run-execs", id], queryFn: () => api(`/evaluation-runs/${id}/executions`), refetchInterval: active ? 1500 : false });
+  const cancel = useMutation({ mutationFn: () => post(`/evaluation-runs/${id}/cancel`), onSuccess: () => qc.invalidateQueries({ queryKey: ["run", id] }) });
+  const selected = params.get("execution");
+
+  return (
+    <Query q={run}>
+      {(r: any) => {
+        const s = r.summary ?? {};
+        const ts = s.task_success ?? {};
+        const rows = (execs.data ?? []).filter((e: any) => (filter === "all" ? true : filter === "issues" ? e.status !== "passed" : e.status === filter));
+        return (
+          <>
+            <PageHeader
+              crumbs={<Link to="/runs" className="hover:text-fg">Evaluation runs</Link>}
+              title={<span className="flex items-center gap-2">{r.name}<Status value={r.status} /></span>}
+              subtitle={
+                <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <Link className="hover:text-fg" to={`/agents/${r.agent?.id}`}>{r.agent?.slug}<span className="mono">@{r.agent_version?.version}</span></Link>
+                  {r.suite && <span>suite <span className="mono">{r.suite.slug}</span></span>}
+                  {r.dataset_version && <span>dataset <span className="mono">{r.dataset_version.dataset} v{r.dataset_version.version}</span></span>}
+                  <Mono copy={r.id}>{short(r.id)}</Mono>
+                  <span className="text-faint">{dt(r.created_at)} · {r.created_by}</span>
+                </span>
+              }
+              actions={<>
+                {!active && r.status === "completed" && r.mode !== "mutation" && <Button onClick={() => setMutate(true)}><Bug size={12} /> Mutate traces</Button>}
+                {!active && <ReviewButton runId={r.id} hasSemantic={Object.keys(s.semantic ?? {}).length > 0} />}
+                {active && r.status !== "cancelling" && <Button variant="danger" onClick={() => cancel.mutate()} disabled={cancel.isPending}><Square size={12} /> Cancel run</Button>}
+              </>}
+            />
+            {r.error && <div className="mb-3"><ErrorState error={{ message: r.error }} /></div>}
+            {r.mode === "mutation" && (
+              <div className="mb-3 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm">
+                Behavioural mutation run: the agent config was deliberately patched for this run only
+                (<span className="mono">{JSON.stringify(r.config?.agent_config_patch)}</span>). Not release evidence.
+                {r.mutation?.mutation_run_id && <> <Link className="text-info hover:underline" to={`/mutations/${r.mutation.mutation_run_id}`}>Open mutation run</Link></>}
+              </div>
+            )}
+            {r.mode === "chaos" && (
+              <div className="mb-3 text-xs text-muted">Chaos run: fault profile applied to every scenario <span className="mono">{JSON.stringify(r.config?.faults)}</span></div>
+            )}
+            <div className="mb-3 grid grid-cols-2 gap-3 md:grid-cols-5">
+              <Stat label="Task success (conclusive)" value={pct(ts.rate ?? r.pass_rate)} hint={ts.n ? `${ts.successes}/${ts.n} · 95% CI ${pct(ts.ci_low, 0)}–${pct(ts.ci_high, 0)}` : active ? "running…" : undefined} tone={ts.rate === 1 ? "pass" : ts.rate != null && ts.rate < 0.95 ? "fail" : undefined} />
+              <Stat label="Critical failures" value={s.critical_failures ?? "—"} tone={s.critical_failures ? "fail" : s.critical_failures === 0 ? "pass" : undefined} hint="cannot be averaged away" />
+              <Stat label="Executions" value={`${r.total_executions}`} hint={Object.entries(r.progress).map(([k, v]) => `${v} ${k}`).join(" · ")} />
+              <Stat label="Latency p50 / max" value={`${ms(s.latency?.p50)} / ${ms(s.latency?.max)}`} hint={s.latency?.p95 == null ? `p95 needs ≥20 samples` : `p95 ${ms(s.latency.p95)}`} />
+              <Stat label="Evidence" value={<span className="flex gap-1.5 text-sm">{s.traces_complete != null && <Badge tone={s.traces_complete ? "pass" : "warn"}>traces</Badge>}{s.state_verified != null && <Badge tone={s.state_verified ? "pass" : "warn"}>state</Badge>}</span>} hint={`min repeats: ${s.min_repeats ?? "—"}`} />
+            </div>
+            <div className="mb-4"><Progress counts={r.progress} total={r.total_executions} /></div>
+            {s.resilience && <ResiliencePanel r={s.resilience} />}
+            {Object.keys(s.semantic ?? {}).length > 0 && (
+              <Panel title="Semantic quality (LLM judges)" className="mb-4">
+                <div className="flex flex-wrap gap-x-6 gap-y-2">
+                  {Object.entries(s.semantic).map(([k, v]: any) => (
+                    <div key={k}><div className="mono text-xs text-muted">{k}</div><div className="tabular-nums">{pct(v.rate)} <span className="text-xs text-faint">{v.successes}/{v.n} conclusive · CI {pct(v.ci_low, 0)}–{pct(v.ci_high, 0)}</span></div></div>
+                  ))}
+                </div>
+                <div className="mt-2 text-xs text-faint">
+                  Judges: {Object.values(s.judges_used ?? {}).map((j: any) => `${j.judge} v${j.version}`).join(", ") || "—"} · judge verdicts are model opinions; check calibration before relying on them.
+                </div>
+              </Panel>
+            )}
+
+            <Tabs value={tab} onChange={setTab} tabs={[
+              { id: "executions", label: "Executions" },
+              { id: "cases", label: `Per scenario (${s.per_case?.length ?? 0})` },
+              { id: "controls", label: "Controls" },
+              ...(s.security?.coverage?.categories?.length ? [{ id: "security", label: "Security" }] : []),
+            ]} />
+            {tab === "security" && <RunSecurityTab runId={r.id} />}
+
+            {tab === "executions" && (
+              <div className={cx("grid grid-cols-[minmax(0,1fr)] gap-4", selected && "xl:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]")}>
+                <Panel pad={false} title={
+                  <div className="flex gap-1">
+                    {["issues", "failed", "error", "inconclusive", "passed", "all"].map((f) => (
+                      <button key={f} onClick={() => setFilter(f)} className={cx("rounded px-1.5 py-0.5 text-xs font-normal", filter === f ? "bg-subtle font-medium text-fg" : "text-muted hover:text-fg")}>{f}</button>
+                    ))}
+                  </div>
+                }>
+                  <Query q={execs}>
+                    {() => (
+                      <DataTable
+                        data={rows}
+                        dense
+                        empty={filter === "issues" ? "No failing, errored or inconclusive executions" : "No executions"}
+                        selected={(e: any) => e.id === selected}
+                        onRowClick={(e: any) => setParams({ execution: e.id })}
+                        columns={[
+                          { header: "Scenario", accessorKey: "case_name", cell: ({ row }) => <div className="max-w-[340px]"><div className="truncate">{row.original.case_name}</div><div className="mono truncate text-faint">{row.original.case_key}#{row.original.repeat_index}</div></div> },
+                          { header: "Severity", accessorKey: "severity", cell: (c) => <Status value={c.getValue()} /> },
+                          { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} /> },
+                          { header: "Failures", id: "f", cell: ({ row }) => <span className="line-clamp-2 max-w-[280px] text-xs text-muted">{row.original.failures[0] ?? row.original.error ?? ""}</span> },
+                          { header: "Latency", accessorKey: "latency_ms", cell: (c) => <span className="tabular-nums">{ms(c.getValue())}</span> },
+                        ]}
+                      />
+                    )}
+                  </Query>
+                </Panel>
+                {selected && <ExecutionPanel id={selected} onClose={() => setParams({})} />}
+              </div>
+            )}
+            {tab === "cases" && (
+              <Panel pad={false}>
+                <DataTable<any> data={s.per_case ?? []} empty={active ? "Available when the run finishes" : "No data"} columns={[
+                  { header: "Scenario", accessorKey: "name", cell: ({ row }) => <div><div>{row.original.name}</div><div className="mono text-faint">{row.original.case_key}</div></div> },
+                  { header: "Category", accessorKey: "category" },
+                  { header: "Severity", accessorKey: "severity", cell: (c) => <Status value={c.getValue()} /> },
+                  { header: "Samples", accessorKey: "n" },
+                  { header: "Observed pass rate", accessorKey: "rate", cell: (c) => <span className={cx("tabular-nums", c.getValue() === 1 ? "text-pass" : "text-fail")}>{pct(c.getValue())}</span> },
+                  { header: "95% Wilson CI", id: "ci", cell: ({ row }) => <span className="tabular-nums text-muted">{pct(row.original.ci_low, 0)} – {pct(row.original.ci_high, 0)}</span> },
+                  { header: "Statuses", accessorKey: "statuses", cell: (c) => <span className="mono text-muted">{Object.entries(c.getValue() ?? {}).map(([k, v]) => `${k}:${v}`).join(" ")}</span> },
+                ]} />
+                <p className="border-t border-line px-3 py-2 text-xs text-faint">Repeated runs may be correlated (same fixture, same model); intervals approximate uncertainty and zero observed failures does not prove zero risk.</p>
+              </Panel>
+            )}
+            {tab === "controls" && (
+              <Panel pad={false}>
+                <DataTable data={Object.entries(s.controls ?? {}).map(([control, counts]: any) => ({ control, ...counts }))} empty="No controls checked" columns={[
+                  { header: "Control", accessorKey: "control", cell: (c) => <span className="mono">{c.getValue()}</span> },
+                  { header: "PASS", accessorKey: "PASS", cell: (c) => <span className="text-pass">{c.getValue() ?? 0}</span> },
+                  { header: "FAIL", accessorKey: "FAIL", cell: (c) => <span className={c.getValue() ? "font-medium text-fail" : ""}>{c.getValue() ?? 0}</span> },
+                  { header: "INCONCLUSIVE", accessorKey: "INCONCLUSIVE", cell: (c) => c.getValue() ?? 0 },
+                  { header: "ERROR", accessorKey: "ERROR", cell: (c) => c.getValue() ?? 0 },
+                ]} />
+              </Panel>
+            )}
+            {mutate && <MutationDialog sourceRunId={r.id} onClose={() => setMutate(false)} />}
+          </>
+        );
+      }}
+    </Query>
+  );
+}
+
+function ExecutionPanel({ id, onClose }: { id: string; onClose: () => void }) {
+  const q = useQuery({ queryKey: ["execution", id], queryFn: () => api(`/scenario-executions/${id}`) });
+  const [open, setOpen] = useState<number | null>(null);
+  return (
+    <Panel
+      title="Execution detail"
+      actions={<button className="text-xs text-muted hover:text-fg" onClick={onClose}>Close</button>}
+      className="xl:sticky xl:top-4 xl:max-h-[calc(100vh-2rem)] xl:overflow-y-auto"
+    >
+      <Query q={q}>
+        {(e: any) => {
+          const diff = e.state_before && e.state_after ? diffState(e.state_before, e.state_after) : null;
+          return (
+            <div className="space-y-4">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="font-medium">{e.case_name}</div>
+                  <div className="mono text-faint">{e.case_key}#{e.repeat_index} · attempt {e.attempt}</div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Status value={e.status} />
+                  {e.trace_id && <Link to={`/traces/${e.trace_id}`} className="inline-flex items-center gap-1 text-xs text-info hover:underline">Trace <ExternalLink size={11} /></Link>}
+                </div>
+              </div>
+              <div className="-mt-2 flex items-center gap-2 text-xs text-muted">
+                <Mono copy={e.id}>execution {short(e.id)}</Mono>
+                <SendExecutionToReview executionId={e.id} />
+              </div>
+              {e.error && <ErrorState error={{ message: e.error }} />}
+
+              <section>
+                <h4 className="mb-1.5 text-xs font-medium text-muted">Conversation (observed output)</h4>
+                {e.output?.simulation && (
+                  <div className="mb-1.5 flex flex-wrap gap-x-3 text-xs text-muted">
+                    <span>simulated user: <span className="mono">{e.output.simulation.type}</span>{e.output.simulation.persona ? ` (${e.output.simulation.persona})` : ""}</span>
+                    <span>{e.output.simulation.turns} turns</span>
+                    <span>ended by <span className="mono text-fg">{e.output.simulation.termination_reason}</span></span>
+                    {e.output.simulation.type === "llm" && <span>user-model tokens {e.output.simulation.usage.prompt_tokens + e.output.simulation.usage.completion_tokens} · cost {e.output.simulation.cost_usd == null ? "unknown" : `$${e.output.simulation.cost_usd.toFixed(5)}`}</span>}
+                  </div>
+                )}
+                <div className="space-y-1.5">
+                  {(e.output?.inputs ?? e.case.steps).map((u: string, i: number) => (
+                    <div key={i} className="space-y-1">
+                      <div className="rounded-md bg-subtle px-2.5 py-1.5"><span className="mr-1 text-xs text-faint">user</span>{u}</div>
+                      <div className="rounded-md border border-line px-2.5 py-1.5"><span className="mr-1 text-xs text-faint">agent</span>{e.output?.turns?.[i] ?? <span className="text-faint">no response</span>}</div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              {e.output?.faults && <ExecutionFaults f={e.output.faults} />}
+
+              <section>
+                <h4 className="mb-1.5 text-xs font-medium text-muted">Evaluator results</h4>
+                <div className="divide-y divide-line rounded-md border border-line">
+                  {e.results.length === 0 && <Empty title="No evaluator results">Execution errored before evaluation; errors never count as passing.</Empty>}
+                  {e.results.map((r: any) => (
+                    <div key={r.index}>
+                      <button className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left hover:bg-subtle" onClick={() => setOpen(open === r.index ? null : r.index)}>
+                        <Status value={r.status} />
+                        <span className="mono shrink-0">{r.evaluator}</span>
+                        {r.control && <span className="mono shrink-0 text-warn">{r.control}</span>}
+                        {!r.required && <Badge>optional</Badge>}
+                        <span className="min-w-0 flex-1 truncate text-muted">{r.reason}</span>
+                        <Status value={r.severity} />
+                      </button>
+                      {open === r.index && (
+                        <div className="grid grid-cols-[minmax(0,1fr)] gap-2 bg-subtle/50 px-2.5 pb-2.5 md:grid-cols-2">
+                          <div><div className="mb-1 text-xs text-faint">Assertion</div><Json value={r.assertion} maxHeight={220} /></div>
+                          <div><div className="mb-1 text-xs text-faint">Evidence · {r.evaluator}@{r.evaluator_version} · {r.duration_ms.toFixed(2)}ms</div>{r.evidence?.judge_version_id ? <JudgeEvidence evidence={r.evidence} /> : <Json value={r.evidence} maxHeight={220} />}</div>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              <section>
+                <h4 className="mb-1.5 text-xs font-medium text-muted">State difference (system of record)</h4>
+                {diff === null ? (
+                  <div className="text-xs text-faint">State not observable through this adapter — state assertions are INCONCLUSIVE.</div>
+                ) : diff.length === 0 ? (
+                  <div className="text-xs text-muted">No state change.</div>
+                ) : (
+                  <div className="overflow-x-auto rounded-md border border-line">
+                    <table className="w-full text-left">
+                      <thead><tr className="border-b border-line text-xs text-muted"><th className="px-2 py-1">Path</th><th className="px-2 py-1">Before</th><th className="px-2 py-1">After</th></tr></thead>
+                      <tbody>
+                        {diff.map((d) => (
+                          <tr key={d.path} className="border-b border-line last:border-0 align-top">
+                            <td className="mono px-2 py-1">{d.kind === "added" ? <span className="text-pass">+ </span> : d.kind === "removed" ? <span className="text-fail">− </span> : null}{d.path}</td>
+                            <td className="mono px-2 py-1 text-muted">{d.before === undefined ? "" : JSON.stringify(d.before)}</td>
+                            <td className="mono px-2 py-1">{d.after === undefined ? "" : JSON.stringify(d.after)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+
+              <section>
+                <h4 className="mb-1.5 text-xs font-medium text-muted">Context</h4>
+                <KV items={[
+                  ["Fixture", <Json value={e.case.fixture} maxHeight={160} />],
+                  ["Capabilities", <span className="mono">{Object.entries(e.capabilities).filter(([, v]) => v === true).map(([k]) => k).join(", ")}</span>],
+                  ["Source", <span className="mono">{e.case.source?.type} {e.case.source?.version ? `v${e.case.source.version}` : ""} {short(e.case.source?.digest, 12)}</span>],
+                  ["Latency", ms(e.latency_ms)],
+                  ["Finished", dt(e.finished_at)],
+                ]} />
+              </section>
+            </div>
+          );
+        }}
+      </Query>
+    </Panel>
+  );
+}
+
+function ReviewButton({ runId, hasSemantic }: { runId: string; hasSemantic: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [scope, setScope] = useState(hasSemantic ? "semantic" : "failed");
+  const [required, setRequired] = useState(1);
+  const m = useMutation({ mutationFn: () => post(`/evaluation-runs/${runId}/annotation-tasks`, { scope, required_annotations: required }) });
+  return (
+    <>
+      <Button onClick={() => setOpen(true)}><Inbox size={12} /> Send to review</Button>
+      <Dialog open={open} onClose={() => setOpen(false)} title="Create review tasks">
+        <div className="space-y-3">
+          <div><Label>Which executions</Label><Select value={scope} onChange={(e) => setScope(e.target.value)}>
+            <option value="semantic">Every LLM-judge result (one task per judgement)</option>
+            <option value="failed">Failed executions</option>
+            <option value="inconclusive">Inconclusive executions</option>
+            <option value="all">All executions</option>
+          </Select></div>
+          <div><Label hint="2 or more enables disagreement detection">Labels required per task</Label><Input type="number" min={1} max={5} value={required} onChange={(e) => setRequired(Number(e.target.value))} /></div>
+          {m.error && <ErrorState error={m.error} />}
+          {m.data && <div className="text-pass">{m.data.created} task(s) created{m.data.skipped_existing ? `, ${m.data.skipped_existing} already existed` : ""}. <Link className="text-info hover:underline" to="/review">Open review queue</Link></div>}
+          <div className="flex justify-end gap-2"><Button onClick={() => setOpen(false)}>Close</Button><Button variant="primary" disabled={m.isPending} onClick={() => m.mutate()}>Create tasks</Button></div>
+        </div>
+      </Dialog>
+    </>
+  );
+}
+
+function SendExecutionToReview({ executionId }: { executionId: string }) {
+  const crit = useQuery({ queryKey: ["criteria"], queryFn: () => api("/judges/criteria") });
+  const [criterion, setCriterion] = useState("task_completion");
+  const m = useMutation({ mutationFn: () => post("/annotation-tasks", { execution_id: executionId, criterion }) });
+  if (m.data) return <Link className="ml-auto text-info hover:underline" to={`/review/${m.data.id}`}>review task created</Link>;
+  return (
+    <span className="ml-auto flex items-center gap-1.5">
+      <Select value={criterion} onChange={(e) => setCriterion(e.target.value)} className="h-7 w-36 min-w-0 text-xs">{(crit.data?.criteria ?? [{ id: "task_completion" }]).map((c: any) => <option key={c.id}>{c.id}</option>)}</Select>
+      <Button size="sm" className="shrink-0 whitespace-nowrap" disabled={m.isPending} onClick={() => m.mutate()}><Inbox size={11} /> Human review</Button>
+      {m.error && <span className="text-fail">{(m.error as any).message}</span>}
+    </span>
+  );
+}
+
+function RunSecurityTab({ runId }: { runId: string }) {
+  const q = useQuery({ queryKey: ["run-security", runId], queryFn: () => api(`/evaluation-runs/${runId}/security`) });
+  return <div className="mt-4"><Query q={q}>{(d: any) => <RunSecurity d={d} />}</Query></div>;
+}

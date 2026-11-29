@@ -1,0 +1,522 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Play, Plug, Plus, Star, Upload } from "lucide-react";
+import { useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import {
+  Badge, Button, cx, DataTable, Dialog, Empty, ErrorState, Input, Json, KV, Label, Mono, PageHeader, Panel, Query, Select,
+  Stat, Status, Tabs, Textarea,
+} from "../components/ui";
+import { api, post, put } from "../lib/api";
+import { ago, dt, pct, short } from "../lib/format";
+
+// ======================================================================== model providers
+
+const EMPTY_PROVIDER = { slug: "", name: "", base_url: "", default_model: "", api_key_ref: "", structured_output: "json_schema", reasoning_effort: "", timeout_seconds: 60, input_price_per_mtok: "", output_price_per_mtok: "" };
+
+export function ProvidersPage() {
+  const q = useQuery({ queryKey: ["providers"], queryFn: () => api("/model-providers") });
+  const [edit, setEdit] = useState<any>(null);
+  const [probe, setProbe] = useState<Record<string, any>>({});
+  const test = useMutation({
+    mutationFn: (id: string) => post(`/model-providers/${id}/test`),
+    onMutate: (id) => setProbe((p) => ({ ...p, [id]: { pending: true } })),
+    onSuccess: (r, id) => setProbe((p) => ({ ...p, [id]: r })),
+    onError: (e: any, id) => setProbe((p) => ({ ...p, [id]: { ok: false, error: e.message } })),
+  });
+  return (
+    <>
+      <PageHeader
+        title="Model providers"
+        subtitle="OpenAI-compatible endpoints (Ollama, LiteLLM, vLLM, OpenAI) used by LLM judges and simulated users. Hosts must be on AGENTREL_ALLOWED_MODEL_HOSTS."
+        actions={<Button variant="primary" onClick={() => setEdit({ ...EMPTY_PROVIDER })}><Plus size={13} /> Add provider</Button>}
+      />
+      <Panel pad={false}>
+        <Query q={q}>
+          {(d: any) => (
+            <DataTable<any> data={d.items} empty="No model providers. Semantic evaluators stay INCONCLUSIVE until a provider and judge exist." columns={[
+              { header: "Provider", accessorKey: "slug", cell: ({ row }) => <div><div className="mono">{row.original.slug}</div><div className="text-xs text-muted">{row.original.name}</div></div> },
+              { header: "Endpoint", accessorKey: "base_url", cell: (c) => <span className="mono text-muted">{c.getValue()}</span> },
+              { header: "Default model", accessorKey: "default_model", cell: (c) => <span className="mono">{c.getValue()}</span> },
+              { header: "Structured output", accessorKey: "structured_output", cell: ({ row }) => <span className="flex gap-1"><Badge>{row.original.structured_output}</Badge>{row.original.reasoning_effort && <Badge tone="info">reasoning: {row.original.reasoning_effort}</Badge>}</span> },
+              { header: "Credentials", accessorKey: "api_key_ref", cell: (c) => <span className="mono text-muted">{c.getValue() ?? "none"}</span> },
+              { header: "Pricing / 1M tok", id: "price", cell: ({ row }) => row.original.input_price_per_mtok == null ? <span className="text-faint" title="Unknown cost is reported as unknown, never as zero">unknown</span> : <span className="tabular-nums">${row.original.input_price_per_mtok} / ${row.original.output_price_per_mtok}</span> },
+              { header: "Connection", id: "probe", cell: ({ row }) => {
+                const p = probe[row.original.id];
+                return (
+                  <div className="flex items-center gap-2">
+                    <Button size="sm" onClick={(e) => { e.stopPropagation(); test.mutate(row.original.id); }} disabled={p?.pending}><Plug size={11} /> Test</Button>
+                    {p && !p.pending && (p.ok ? <Badge tone="pass">ok · {p.latency_ms}ms</Badge> : <span className="max-w-[260px] truncate text-xs text-fail" title={p.error ?? p.raw}>{p.error ?? "reached, but the reply was not the expected JSON"}</span>)}
+                  </div>
+                );
+              } },
+            ]} onRowClick={(r: any) => setEdit({ ...r, api_key_ref: r.api_key_ref ?? "", input_price_per_mtok: r.input_price_per_mtok ?? "", output_price_per_mtok: r.output_price_per_mtok ?? "" })} />
+          )}
+        </Query>
+      </Panel>
+      {edit && <ProviderDialog value={edit} presets={q.data?.presets ?? []} onClose={() => setEdit(null)} />}
+    </>
+  );
+}
+
+function ProviderDialog({ value, presets, onClose }: { value: any; presets: any[]; onClose: () => void }) {
+  const [v, setV] = useState<any>(value);
+  const qc = useQueryClient();
+  const save = useMutation({
+    mutationFn: () => {
+      const num = (x: any) => (x === "" || x == null ? null : Number(x));
+      const body = { ...v, api_key_ref: v.api_key_ref || null, reasoning_effort: v.reasoning_effort || null, timeout_seconds: Number(v.timeout_seconds), input_price_per_mtok: num(v.input_price_per_mtok), output_price_per_mtok: num(v.output_price_per_mtok) };
+      for (const k of ["id", "created_by", "created_at", "updated_at", "kind"]) delete body[k];
+      return v.id ? put(`/model-providers/${v.id}`, body) : post("/model-providers", body);
+    },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["providers"] }); onClose(); },
+  });
+  const f = (k: string) => ({ value: v[k] ?? "", onChange: (e: any) => setV({ ...v, [k]: e.target.value }) });
+  return (
+    <Dialog open onClose={onClose} title={v.id ? `Edit ${v.slug}` : "Add model provider"} wide>
+      {!v.id && presets.length > 0 && (
+        <div className="mb-3 flex flex-wrap items-center gap-1.5 text-xs text-muted">
+          Presets:
+          {presets.map((p: any) => <Button key={p.id} size="sm" onClick={() => setV({ ...v, slug: v.slug || `${p.id}-local`, name: v.name || p.name, base_url: p.base_url, default_model: p.model || v.default_model })}>{p.name}</Button>)}
+        </div>
+      )}
+      <div className="grid grid-cols-2 gap-3">
+        <div><Label>Slug</Label><Input {...f("slug")} disabled={!!v.id} placeholder="ollama-local" /></div>
+        <div><Label>Name</Label><Input {...f("name")} /></div>
+        <div className="col-span-2"><Label hint="…/v1, OpenAI-compatible">Base URL</Label><Input {...f("base_url")} placeholder="http://localhost:11434/v1" /></div>
+        <div><Label>Default model</Label><Input {...f("default_model")} placeholder="qwen3.5:4b" /></div>
+        <div><Label hint="secret:NAME → env AGENTREL_SECRET_NAME">API key reference</Label><Input {...f("api_key_ref")} placeholder="secret:OPENAI" /></div>
+        <div><Label>Structured output</Label><Select {...f("structured_output")}><option value="json_schema">json_schema</option><option value="json_object">json_object</option><option value="prompt">prompt only</option></Select></div>
+        <div><Label>Timeout (s)</Label><Input type="number" {...f("timeout_seconds")} /></div>
+        <div className="col-span-2"><Label hint="sent as reasoning_effort; none = no thinking (much faster on local models, possibly less careful)">Reasoning effort</Label><Select {...f("reasoning_effort")}><option value="">not sent (model default)</option><option value="none">none</option><option value="low">low</option><option value="medium">medium</option><option value="high">high</option></Select></div>
+        <div><Label hint="optional">Input $ / 1M tokens</Label><Input type="number" step="0.01" {...f("input_price_per_mtok")} /></div>
+        <div><Label hint="optional">Output $ / 1M tokens</Label><Input type="number" step="0.01" {...f("output_price_per_mtok")} /></div>
+      </div>
+      <p className="mt-3 text-xs text-faint">Keys are never stored here: only a reference resolved from the server environment. Changes are audit-logged. Admin role required.</p>
+      {save.error && <div className="mt-3"><ErrorState error={save.error} /></div>}
+      <div className="mt-4 flex justify-end gap-2"><Button onClick={onClose}>Cancel</Button><Button variant="primary" disabled={save.isPending} onClick={() => save.mutate()}>Save</Button></div>
+    </Dialog>
+  );
+}
+
+// ======================================================================== judges
+
+const JUDGE_TEMPLATE = {
+  slug: "cs-judge", name: "Customer service judge", provider: "", model: "", rubric_version: "1",
+  score_scale: { min: 1, max: 5 }, pass_threshold: 4, temperature: 0, max_tokens: 800,
+  guidelines: "", include_tool_calls: true, include_state_changes: true, examples: [],
+};
+
+export function JudgesPage() {
+  const q = useQuery({ queryKey: ["judges"], queryFn: () => api("/judges") });
+  const crit = useQuery({ queryKey: ["criteria"], queryFn: () => api("/judges/criteria") });
+  const [create, setCreate] = useState(false);
+  const nav = useNavigate();
+  return (
+    <>
+      <PageHeader
+        title="LLM judges"
+        subtitle="Versioned judge configurations. Every result records the judge version, model, prompt and rubric it used. A judge's verdict only gates a release once it is calibrated against human labels."
+        actions={<Button variant="primary" onClick={() => setCreate(true)}><Plus size={13} /> New judge / version</Button>}
+      />
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+        <Panel pad={false}>
+          <Query q={q}>
+            {(rows: any[]) => (
+              <DataTable<any> data={rows} empty="No judges yet" onRowClick={(r: any) => nav(`/judges/${r.id}`)} columns={[
+                { header: "Judge", accessorKey: "slug", cell: ({ row }) => <div className="flex items-center gap-2"><span className="mono">{row.original.slug}</span>{row.original.is_default && <Badge tone="info"><Star size={10} /> default</Badge>}</div> },
+                { header: "Version", accessorKey: "latest_version", cell: (c) => <span className="mono">v{c.getValue()}</span> },
+                { header: "Model", id: "m", cell: ({ row }) => <span className="mono text-muted">{row.original.latest?.definition.provider} · {row.original.latest?.definition.model}</span> },
+                { header: "Threshold", id: "t", cell: ({ row }) => { const d = row.original.latest?.definition; return d ? <span className="tabular-nums">≥{d.pass_threshold} on {d.score_scale.min}–{d.score_scale.max}</span> : "—"; } },
+                { header: "Calibration (latest version)", id: "cal", cell: ({ row }) => <CalibrationBadge run={row.original.latest_calibration} /> },
+              ]} />
+            )}
+          </Query>
+        </Panel>
+        <Panel title={<span>Criteria <span className="mono font-normal text-faint">{crit.data?.prompt_version}</span></span>}>
+          <Query q={crit}>
+            {(d: any) => (
+              <div className="divide-y divide-line">
+                {d.criteria.map((c: any) => (
+                  <div key={c.id} className="py-1.5"><div className="mono text-[12px]">{c.id}</div><div className="text-xs text-muted">{c.rubric}</div></div>
+                ))}
+              </div>
+            )}
+          </Query>
+        </Panel>
+      </div>
+      {create && <JudgeDialog initial={q.data?.[0]?.latest?.definition ?? JUDGE_TEMPLATE} onClose={() => setCreate(false)} />}
+    </>
+  );
+}
+
+function CalibrationBadge({ run }: { run: any }) {
+  if (!run) return <Badge tone="warn">uncalibrated</Badge>;
+  const m = run.metrics ?? {};
+  return (
+    <Link to={`/calibration-runs/${run.id}`} onClick={(e) => e.stopPropagation()} className="inline-flex items-center gap-1.5 hover:underline">
+      <span className="tabular-nums">agree {pct(m.agreement?.rate, 0)}</span>
+      <span className="tabular-nums text-muted">κ {m.kappa == null ? "—" : m.kappa.toFixed(2)}</span>
+      <span className="tabular-nums text-muted">FP {pct(m.false_pass_rate?.rate, 0)}</span>
+      <span className="text-faint">n={m.conclusive}</span>
+    </Link>
+  );
+}
+
+function JudgeDialog({ initial, onClose }: { initial: any; onClose: () => void }) {
+  const [text, setText] = useState(JSON.stringify(initial, null, 2));
+  const qc = useQueryClient();
+  const save = useMutation({
+    mutationFn: () => post("/judges", JSON.parse(text)),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["judges"] }); qc.invalidateQueries({ queryKey: ["judge"] }); onClose(); },
+  });
+  let parseError: string | null = null;
+  try { JSON.parse(text); } catch (e: any) { parseError = e.message; }
+  return (
+    <Dialog open onClose={onClose} title="Save judge definition" wide>
+      <p className="mb-2 text-xs text-muted">Saving an identical definition is a no-op; any change creates a new immutable version. Existing results keep pointing at the version they used.</p>
+      <Textarea rows={20} value={text} onChange={(e) => setText(e.target.value)} />
+      {parseError && <div className="mt-1 text-xs text-fail">{parseError}</div>}
+      {save.error && <div className="mt-3"><ErrorState error={save.error} /></div>}
+      <div className="mt-4 flex justify-end gap-2"><Button onClick={onClose}>Cancel</Button><Button variant="primary" disabled={!!parseError || save.isPending} onClick={() => save.mutate()}>Save version</Button></div>
+    </Dialog>
+  );
+}
+
+export function JudgeDetail() {
+  const { id } = useParams();
+  const q = useQuery({ queryKey: ["judge", id], queryFn: () => api(`/judges/${id}`) });
+  const qc = useQueryClient();
+  const [ver, setVer] = useState<number | null>(null);
+  const [edit, setEdit] = useState(false);
+  const [dry, setDry] = useState(false);
+  const def = useMutation({ mutationFn: () => post(`/judges/${id}/default`), onSuccess: () => { qc.invalidateQueries({ queryKey: ["judge", id] }); qc.invalidateQueries({ queryKey: ["judges"] }); } });
+  return (
+    <Query q={q}>
+      {(j: any) => {
+        const v = j.versions.find((x: any) => x.version === (ver ?? j.latest_version)) ?? j.versions[0];
+        return (
+          <>
+            <PageHeader
+              crumbs={<Link to="/judges" className="hover:text-fg">LLM judges</Link>}
+              title={<span className="flex items-center gap-2"><span className="mono">{j.slug}</span>{j.is_default && <Badge tone="info"><Star size={10} /> default</Badge>}</span>}
+              subtitle={j.name}
+              actions={<>
+                {!j.is_default && <Button onClick={() => def.mutate()} disabled={def.isPending}><Star size={12} /> Make default</Button>}
+                <Button onClick={() => setDry(true)}><Play size={12} /> Dry run</Button>
+                <Button variant="primary" onClick={() => setEdit(true)}><Plus size={12} /> New version</Button>
+              </>}
+            />
+            <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+              <Panel title="Versions" actions={<Select value={v.version} onChange={(e) => setVer(Number(e.target.value))} className="w-24">{j.versions.map((x: any) => <option key={x.id} value={x.version}>v{x.version}</option>)}</Select>}>
+                <KV items={[
+                  ["Digest", <Mono copy={v.digest}>{short(v.digest, 16)}</Mono>],
+                  ["Created", `${dt(v.created_at)} · ${v.created_by}`],
+                  ["Provider / model", <span className="mono">{v.definition.provider} · {v.definition.model}</span>],
+                  ["Prompt / rubric", <span className="mono">{v.definition.prompt_version} / rubric {v.definition.rubric_version}</span>],
+                  ["Scale", `${v.definition.score_scale.min}–${v.definition.score_scale.max}, pass ≥ ${v.definition.pass_threshold}`],
+                  ["Temperature", v.definition.temperature],
+                ]} />
+                <div className="mt-3"><Json value={v.definition} maxHeight={300} /></div>
+              </Panel>
+              <Panel title="Calibration runs" pad={false}>
+                <DataTable<any> data={j.calibration_runs} dense empty="Not calibrated. Import human labels in Calibration and run this judge against them." columns={[
+                  { header: "Run", accessorKey: "id", cell: ({ row }) => <Link className="mono text-info hover:underline" to={`/calibration-runs/${row.original.id}`}>{short(row.original.id)}</Link> },
+                  { header: "Version", id: "v", cell: ({ row }) => <span className="mono">v{row.original.judge?.version}</span> },
+                  { header: "Set", id: "s", cell: ({ row }) => <span className="mono">{row.original.set?.slug}</span> },
+                  { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} /> },
+                  { header: "Agreement", id: "a", cell: ({ row }) => <span className="tabular-nums">{pct(row.original.metrics?.agreement?.rate, 0)}</span> },
+                  { header: "κ", id: "k", cell: ({ row }) => <span className="tabular-nums">{row.original.metrics?.kappa?.toFixed?.(2) ?? "—"}</span> },
+                  { header: "When", accessorKey: "created_at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
+                ]} />
+              </Panel>
+            </div>
+            {edit && <JudgeDialog initial={v.definition} onClose={() => setEdit(false)} />}
+            {dry && <DryRunDialog judgeId={j.id} versionId={v.id} onClose={() => setDry(false)} />}
+          </>
+        );
+      }}
+    </Query>
+  );
+}
+
+function DryRunDialog({ judgeId, versionId, onClose }: { judgeId: string; versionId: string; onClose: () => void }) {
+  const [executionId, setExecutionId] = useState("");
+  const [criterion, setCriterion] = useState("task_completion");
+  const [rubric, setRubric] = useState("");
+  const crit = useQuery({ queryKey: ["criteria"], queryFn: () => api("/judges/criteria") });
+  const run = useMutation({ mutationFn: () => post(`/judges/${judgeId}/dry-run`, { execution_id: executionId.trim(), criterion, rubric: rubric || null, judge_version_id: versionId }) });
+  return (
+    <Dialog open onClose={onClose} title="Dry run on a recorded execution" wide>
+      <p className="mb-3 text-xs text-muted">Calls the model now and shows the verdict. Nothing is recorded; use it to iterate on rubrics.</p>
+      <div className="grid grid-cols-2 gap-3">
+        <div className="col-span-2"><Label hint="from a run's execution detail">Execution ID</Label><Input value={executionId} onChange={(e) => setExecutionId(e.target.value)} className="mono" /></div>
+        <div><Label>Criterion</Label><Select value={criterion} onChange={(e) => setCriterion(e.target.value)}>{(crit.data?.criteria ?? []).map((c: any) => <option key={c.id}>{c.id}</option>)}</Select></div>
+        <div className="col-span-2"><Label hint="optional, overrides the criterion rubric">Rubric</Label><Textarea rows={3} value={rubric} onChange={(e) => setRubric(e.target.value)} /></div>
+      </div>
+      {run.error && <div className="mt-3"><ErrorState error={run.error} /></div>}
+      {run.data && <div className="mt-3"><JudgeEvidence status={run.data.status} reason={run.data.reason} evidence={run.data.evidence} /></div>}
+      <div className="mt-4 flex justify-end gap-2"><Button onClick={onClose}>Close</Button><Button variant="primary" disabled={!executionId || run.isPending} onClick={() => run.mutate()}><Play size={12} /> {run.isPending ? "Judging…" : "Run judge"}</Button></div>
+    </Dialog>
+  );
+}
+
+/** Human-readable rendering of an LLM-judge evidence record. */
+export function JudgeEvidence({ status, reason, evidence }: { status?: string; reason?: string; evidence: any }) {
+  if (!evidence) return null;
+  return (
+    <div className="space-y-2 rounded-md border border-line p-2.5">
+      <div className="flex flex-wrap items-center gap-2">
+        {status && <Status value={status} />}
+        {evidence.score != null && <span className="font-medium tabular-nums">score {evidence.score} <span className="text-faint">/ {evidence.scale?.[1]} · pass ≥ {evidence.threshold}</span></span>}
+        <span className="mono text-xs text-muted">{evidence.judge} v{evidence.judge_version} · {evidence.model} · {evidence.prompt_version}</span>
+        {evidence.evidence_verified === false && <Badge tone="warn">unverified quote</Badge>}
+      </div>
+      {reason && <div className="text-xs text-muted">{reason}</div>}
+      {evidence.rationale && <div className="text-[13px]">{evidence.rationale}</div>}
+      {evidence.quotes?.length > 0 && (
+        <ul className="space-y-1">
+          {evidence.quotes.map((q: any, i: number) => (
+            <li key={i} className="flex items-start gap-2 text-xs">
+              <Badge tone={q.verified ? "pass" : "warn"}>{q.verified ? "verified" : q.found_in_other_turn ? "other turn" : "not found"}</Badge>
+              <span className="text-faint">turn {String(q.turn)}</span>
+              <span className="italic">“{q.quote}”</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="text-xs text-faint">
+        tokens {evidence.usage?.prompt_tokens ?? "?"} in / {evidence.usage?.completion_tokens ?? "?"} out · cost {evidence.cost_usd == null ? "unknown" : `$${evidence.cost_usd.toFixed(5)}`} · {evidence.latency_ms}ms · attempts {evidence.attempts}
+      </div>
+      {evidence.raw_output && <details><summary className="cursor-pointer text-xs text-muted">Raw model output</summary><Json value={evidence.raw_output} maxHeight={160} /></details>}
+    </div>
+  );
+}
+
+// ======================================================================== calibration
+
+export function CalibrationPage() {
+  const q = useQuery({ queryKey: ["cal-sets"], queryFn: () => api("/calibration-sets") });
+  const crit = useQuery({ queryKey: ["criteria"], queryFn: () => api("/judges/criteria") });
+  const [create, setCreate] = useState(false);
+  const [form, setForm] = useState({ slug: "", name: "", criterion: "task_completion", description: "" });
+  const qc = useQueryClient();
+  const nav = useNavigate();
+  const save = useMutation({ mutationFn: () => post("/calibration-sets", form), onSuccess: (s: any) => { qc.invalidateQueries({ queryKey: ["cal-sets"] }); nav(`/calibration/${s.id}`); } });
+  return (
+    <>
+      <PageHeader title="Judge calibration" subtitle="Human-labelled examples per criterion. Running a judge over a set measures agreement, Cohen's κ and false pass / false fail rates; policies can require calibration before judges gate releases."
+        actions={<Button variant="primary" onClick={() => setCreate(true)}><Plus size={13} /> New set</Button>} />
+      <Panel pad={false}>
+        <Query q={q}>
+          {(rows: any[]) => (
+            <DataTable<any> data={rows} empty="No calibration sets" onRowClick={(r: any) => nav(`/calibration/${r.id}`)} columns={[
+              { header: "Set", accessorKey: "slug", cell: ({ row }) => <div><div className="mono">{row.original.slug}</div><div className="text-xs text-muted">{row.original.name}</div></div> },
+              { header: "Criterion", accessorKey: "criterion", cell: (c) => <span className="mono">{c.getValue()}</span> },
+              { header: "Items", accessorKey: "items" },
+              { header: "Human labels", accessorKey: "label_counts", cell: (c) => <span className="tabular-nums"><span className="text-pass">{c.getValue().pass ?? 0} pass</span> · <span className="text-fail">{c.getValue().fail ?? 0} fail</span></span> },
+              { header: "Created", accessorKey: "created_at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
+            ]} />
+          )}
+        </Query>
+      </Panel>
+      <Dialog open={create} onClose={() => setCreate(false)} title="New calibration set">
+        <div className="space-y-3">
+          <div><Label>Slug</Label><Input value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value })} /></div>
+          <div><Label>Name</Label><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
+          <div><Label>Criterion</Label><Select value={form.criterion} onChange={(e) => setForm({ ...form, criterion: e.target.value })}>{(crit.data?.criteria ?? []).map((c: any) => <option key={c.id}>{c.id}</option>)}</Select></div>
+          <div><Label>Description</Label><Input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></div>
+          {save.error && <ErrorState error={save.error} />}
+          <div className="flex justify-end gap-2"><Button onClick={() => setCreate(false)}>Cancel</Button><Button variant="primary" onClick={() => save.mutate()} disabled={save.isPending}>Create</Button></div>
+        </div>
+      </Dialog>
+    </>
+  );
+}
+
+export function CalibrationSetDetail() {
+  const { id } = useParams();
+  const q = useQuery({ queryKey: ["cal-set", id], queryFn: () => api(`/calibration-sets/${id}`), refetchInterval: (qq) => ((qq.state.data as any)?.runs?.some((r: any) => ["queued", "running"].includes(r.status)) ? 2000 : false) });
+  const judges = useQuery({ queryKey: ["judges"], queryFn: () => api("/judges") });
+  const [tab, setTab] = useState("items");
+  const [imp, setImp] = useState(false);
+  const [jv, setJv] = useState("");
+  const [cmp, setCmp] = useState<string[]>([]);
+  const qc = useQueryClient();
+  const nav = useNavigate();
+  const run = useMutation({ mutationFn: () => post("/calibration-runs", { set_id: id, judge_version_id: jv }), onSuccess: () => { qc.invalidateQueries({ queryKey: ["cal-set", id] }); setTab("runs"); } });
+  const versions = (judges.data ?? []).filter((j: any) => j.latest).map((j: any) => ({ id: j.latest.id, label: `${j.slug} v${j.latest_version}` }));
+  return (
+    <Query q={q}>
+      {(s: any) => (
+        <>
+          <PageHeader crumbs={<Link to="/calibration" className="hover:text-fg">Calibration</Link>}
+            title={<span className="mono">{s.slug}</span>}
+            subtitle={<span>{s.name} · criterion <span className="mono">{s.criterion}</span> · {s.items} items</span>}
+            actions={<>
+              <Button onClick={() => setImp(true)}><Upload size={12} /> Import labels</Button>
+              <Select value={jv} onChange={(e) => setJv(e.target.value)} className="w-48"><option value="">Judge version…</option>{versions.map((v: any) => <option key={v.id} value={v.id}>{v.label}</option>)}</Select>
+              <Button variant="primary" disabled={!jv || !s.items || run.isPending} onClick={() => run.mutate()}><Play size={12} /> Run calibration</Button>
+            </>} />
+          {run.error && <div className="mb-3"><ErrorState error={run.error} /></div>}
+          {s.description && <p className="mb-3 text-muted">{s.description}</p>}
+          <Tabs value={tab} onChange={setTab} tabs={[{ id: "items", label: `Items (${s.items})` }, { id: "runs", label: `Runs (${s.runs.length})` }]} />
+          {tab === "items" && (
+            <Panel pad={false}>
+              <DataTable<any> data={s.item_list} dense empty="No items. Import JSONL/JSON/CSV or promote resolved review tasks." columns={[
+                { header: "ID", accessorKey: "external_id", cell: (c) => <span className="mono">{c.getValue()}</span> },
+                { header: "Conversation", id: "c", cell: ({ row }) => <span className="line-clamp-2 max-w-[520px] text-xs text-muted">{row.original.turns.map((t: any) => `${t.role === "user" ? "U" : "A"}: ${t.content}`).join("  ·  ")}</span> },
+                { header: "Tools / state", id: "ts", cell: ({ row }) => <span className="text-xs text-muted">{row.original.tool_calls.length} tools · {row.original.state_changes.length} changes</span> },
+                { header: "Human", accessorKey: "human_verdict", cell: ({ row }) => <span><Status value={row.original.human_verdict === "pass" ? "PASS" : "FAIL"} /> {row.original.human_score != null && <span className="text-xs text-muted">{row.original.human_score}</span>}</span> },
+                { header: "Labelled by", accessorKey: "labeled_by", cell: (c) => <span className="text-xs text-muted">{c.getValue()}</span> },
+                { header: "Source", accessorKey: "source", cell: (c) => <span className="mono text-xs text-faint">{c.getValue()?.type}</span> },
+              ]} />
+            </Panel>
+          )}
+          {tab === "runs" && (
+            <Panel pad={false} actions={cmp.length === 2 && <Button size="sm" onClick={() => nav(`/calibration-runs/${cmp[0]}?compare=${cmp[1]}`)}>Compare selected</Button>} title="Select two runs to compare">
+              <DataTable<any> data={s.runs} empty="No calibration runs" columns={[
+                { header: "", id: "sel", cell: ({ row }) => <input type="checkbox" checked={cmp.includes(row.original.id)} onChange={(e) => setCmp(e.target.checked ? [...cmp, row.original.id].slice(-2) : cmp.filter((x) => x !== row.original.id))} /> },
+                { header: "Run", accessorKey: "id", cell: ({ row }) => <Link className="mono text-info hover:underline" to={`/calibration-runs/${row.original.id}`}>{short(row.original.id)}</Link> },
+                { header: "Judge", id: "j", cell: ({ row }) => <span className="mono">{row.original.judge?.slug} v{row.original.judge?.version}</span> },
+                { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} /> },
+                { header: "Progress", id: "p", cell: ({ row }) => <span className="tabular-nums">{row.original.items_done}/{row.original.items_total}</span> },
+                { header: "Agreement", id: "a", cell: ({ row }) => <span className="tabular-nums">{pct(row.original.metrics?.agreement?.rate, 0)}</span> },
+                { header: "κ", id: "k", cell: ({ row }) => <span className="tabular-nums">{row.original.metrics?.kappa?.toFixed?.(2) ?? "—"}</span> },
+                { header: "False pass", id: "fp", cell: ({ row }) => <span className="tabular-nums">{pct(row.original.metrics?.false_pass_rate?.rate, 0)}</span> },
+                { header: "Created", accessorKey: "created_at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
+              ]} />
+            </Panel>
+          )}
+          {imp && <ImportDialog setId={s.id} onClose={() => setImp(false)} />}
+        </>
+      )}
+    </Query>
+  );
+}
+
+function ImportDialog({ setId, onClose }: { setId: string; onClose: () => void }) {
+  const [format, setFormat] = useState("jsonl");
+  const [content, setContent] = useState("");
+  const qc = useQueryClient();
+  const imp = useMutation({ mutationFn: () => post(`/calibration-sets/${setId}/import`, { format, content }), onSuccess: () => qc.invalidateQueries({ queryKey: ["cal-set", setId] }) });
+  return (
+    <Dialog open onClose={onClose} title="Import human labels" wide>
+      <p className="mb-2 text-xs text-muted">Each item: <span className="mono">id</span>, <span className="mono">turns</span> (or <span className="mono">conversation</span> with USER:/AGENT: lines), optional <span className="mono">tool_calls</span>, <span className="mono">state_changes</span>, <span className="mono">reference</span>, and <span className="mono">human_verdict</span> pass|fail, <span className="mono">human_score</span>, <span className="mono">labeled_by</span>. Existing IDs are skipped; invalid rows reject the whole import.</p>
+      <div className="mb-2 flex items-center gap-2">
+        <Select value={format} onChange={(e) => setFormat(e.target.value)} className="w-28"><option>jsonl</option><option>json</option><option>csv</option></Select>
+        <input type="file" accept=".jsonl,.json,.csv" className="text-xs" onChange={async (e) => { const f = e.target.files?.[0]; if (f) { setContent(await f.text()); setFormat(f.name.split(".").pop() ?? "jsonl"); } }} />
+      </div>
+      <Textarea rows={12} value={content} onChange={(e) => setContent(e.target.value)} />
+      {imp.error && <div className="mt-3"><ErrorState error={imp.error} /></div>}
+      {imp.data && <div className="mt-3 text-pass">{imp.data.inserted} inserted, {imp.data.skipped_existing} already present.</div>}
+      <div className="mt-4 flex justify-end gap-2"><Button onClick={onClose}>Close</Button><Button variant="primary" disabled={!content || imp.isPending} onClick={() => imp.mutate()}>Import</Button></div>
+    </Dialog>
+  );
+}
+
+function Confusion({ cm }: { cm: any }) {
+  const cell = (v: number, good: boolean) => <td className={cx("px-3 py-2 text-center text-base font-semibold tabular-nums", good ? "text-pass" : v ? "text-fail" : "text-faint")}>{v}</td>;
+  return (
+    <table className="text-left">
+      <thead><tr className="text-xs text-muted"><th /><th className="px-3 py-1">Human PASS</th><th className="px-3 py-1">Human FAIL</th></tr></thead>
+      <tbody>
+        <tr className="border-t border-line"><th className="pr-3 text-xs font-medium text-muted">Judge PASS</th>{cell(cm.judge_pass_human_pass, true)}{cell(cm.judge_pass_human_fail, false)}</tr>
+        <tr className="border-t border-line"><th className="pr-3 text-xs font-medium text-muted">Judge FAIL</th>{cell(cm.judge_fail_human_pass, false)}{cell(cm.judge_fail_human_fail, true)}</tr>
+      </tbody>
+    </table>
+  );
+}
+
+export function CalibrationRunDetail() {
+  const { id } = useParams();
+  const compareWith = new URLSearchParams(location.search).get("compare");
+  const q = useQuery({ queryKey: ["cal-run", id], queryFn: () => api(`/calibration-runs/${id}`), refetchInterval: (qq) => (["queued", "running"].includes((qq.state.data as any)?.status) ? 2000 : false) });
+  const cmp = useQuery({ queryKey: ["cal-cmp", id, compareWith], queryFn: () => api(`/calibration-runs/compare?a=${id}&b=${compareWith}`), enabled: !!compareWith });
+  const [filter, setFilter] = useState("disagree");
+  const [open, setOpen] = useState<string | null>(null);
+  return (
+    <Query q={q}>
+      {(r: any) => {
+        const m = r.metrics ?? {};
+        const rows = r.results.filter((x: any) => (filter === "all" ? true : filter === "disagree" ? x.agrees === false : x.agrees === null));
+        return (
+          <>
+            <PageHeader crumbs={<span><Link to="/calibration" className="hover:text-fg">Calibration</Link> / <Link className="hover:text-fg" to={`/calibration/${r.set?.id}`}>{r.set?.slug}</Link></span>}
+              title={<span className="flex items-center gap-2">Calibration run <Mono>{short(r.id)}</Mono><Status value={r.status} /></span>}
+              subtitle={<span>judge <Link to={`/judges/${r.judge?.id}`} className="mono hover:text-fg">{r.judge?.slug} v{r.judge?.version}</Link> · criterion <span className="mono">{r.set?.criterion}</span> · {r.items_done}/{r.items_total} items · {dt(r.created_at)}</span>} />
+            {r.error && <div className="mb-3"><ErrorState error={{ message: r.error }} /></div>}
+            {r.status !== "completed" ? <Panel><Empty title={`Run ${r.status}`}>Metrics appear when all items are judged.</Empty></Panel> : (
+              <>
+                <div className="mb-3 grid grid-cols-2 gap-3 md:grid-cols-5">
+                  <Stat label="Agreement with humans" value={pct(m.agreement?.rate)} hint={`${m.agreement?.successes}/${m.agreement?.n} · CI ${pct(m.agreement?.ci_low, 0)}–${pct(m.agreement?.ci_high, 0)}`} />
+                  <Stat label="Cohen's κ" value={m.kappa == null ? "—" : m.kappa.toFixed(3)} hint="chance-corrected agreement" />
+                  <Stat label="False pass rate" value={pct(m.false_pass_rate?.rate)} hint={`judge PASS where human FAIL (${m.false_pass_rate?.successes}/${m.false_pass_rate?.n})`} tone={m.false_pass_rate?.rate > 0.1 ? "fail" : undefined} />
+                  <Stat label="False fail rate" value={pct(m.false_fail_rate?.rate)} hint={`${m.false_fail_rate?.successes}/${m.false_fail_rate?.n}`} />
+                  <Stat label="Coverage" value={pct(m.coverage)} hint={`${m.inconclusive} inconclusive · ${m.errors} errors`} tone={m.coverage < 1 ? "warn" : undefined} />
+                </div>
+                <div className="mb-4 grid grid-cols-[minmax(0,1fr)] gap-4 md:grid-cols-[max-content_minmax(0,1fr)]">
+                  <Panel title="Confusion matrix"><Confusion cm={m.confusion} /></Panel>
+                  <Panel title="Notes">
+                    <KV items={[
+                      ["Score correlation", m.score_correlation == null ? "—" : `Pearson r = ${m.score_correlation.toFixed(3)}`],
+                      ["Tokens", `${m.usage?.prompt_tokens ?? 0} in / ${m.usage?.completion_tokens ?? 0} out`],
+                    ]} />
+                    <p className="mt-2 text-xs text-faint">Agreement is measured on this labelled set only. Small sets give wide intervals; labels from a single annotator carry that annotator's bias.</p>
+                  </Panel>
+                </div>
+              </>
+            )}
+            {compareWith && (
+              <Panel title="Comparison with another run" className="mb-4">
+                <Query q={cmp}>
+                  {(c: any) => (
+                    <div className="space-y-2">
+                      {!c.comparable && <div className="text-warn">Not directly comparable: {c.reasons.join("; ")}</div>}
+                      <div className="grid grid-cols-2 gap-3">
+                        {[c.a, c.b].map((x: any, i: number) => <div key={i} className="rounded-md border border-line p-2"><Mono>{short(x.id)}</Mono> agreement {pct(x.metrics?.agreement?.rate)} · κ {x.metrics?.kappa?.toFixed?.(3) ?? "—"} · FP {pct(x.metrics?.false_pass_rate?.rate)}</div>)}
+                      </div>
+                      <div className="text-xs text-muted">{c.items_compared} common items · {c.disagreements.length} changed verdicts</div>
+                      <DataTable<any> data={c.disagreements} dense empty="Identical verdicts" columns={[
+                        { header: "Item", accessorKey: "external_id", cell: (cc) => <span className="mono">{cc.getValue()}</span> },
+                        { header: "Human", accessorKey: "human_verdict" },
+                        { header: "Run A", id: "a", cell: ({ row }) => <Status value={row.original.a.status} /> },
+                        { header: "Run B", id: "b", cell: ({ row }) => <Status value={row.original.b.status} /> },
+                        { header: "B rationale", id: "br", cell: ({ row }) => <span className="line-clamp-2 text-xs text-muted">{row.original.b.rationale}</span> },
+                      ]} />
+                    </div>
+                  )}
+                </Query>
+              </Panel>
+            )}
+            <Panel pad={false} title={
+              <div className="flex gap-1">{[["disagree", "Disagreements"], ["inconclusive", "Inconclusive"], ["all", "All"]].map(([k, l]) => <button key={k} onClick={() => setFilter(k!)} className={cx("rounded px-1.5 py-0.5 text-xs font-normal", filter === k ? "bg-subtle font-medium text-fg" : "text-muted hover:text-fg")}>{l}</button>)}</div>
+            }>
+              {rows.length === 0 ? <Empty title="Nothing here" /> : (
+                <div className="divide-y divide-line">
+                  {rows.map((x: any) => (
+                    <div key={x.item_id}>
+                      <button className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-subtle" onClick={() => setOpen(open === x.item_id ? null : x.item_id)}>
+                        <span className="mono w-20 shrink-0">{x.external_id}</span>
+                        <span className="w-24 shrink-0 text-xs">human <b>{x.human_verdict}</b></span>
+                        <Status value={x.status} />
+                        <span className="tabular-nums text-xs text-muted">{x.score ?? ""}</span>
+                        <span className="min-w-0 flex-1 truncate text-xs text-muted">{x.rationale}</span>
+                        {x.agrees === false && <Badge tone="fail">disagrees</Badge>}
+                      </button>
+                      {open === x.item_id && (
+                        <div className="grid grid-cols-[minmax(0,1fr)] gap-3 bg-subtle/50 px-3 pb-3 md:grid-cols-2">
+                          <div className="space-y-1">{x.turns.map((t: any, i: number) => <div key={i} className={cx("rounded-md px-2 py-1 text-xs", t.role === "user" ? "bg-subtle" : "border border-line")}><span className="mr-1 text-faint">{t.role}</span>{t.content}</div>)}</div>
+                          <JudgeEvidence status={x.status} evidence={x.evidence} />
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Panel>
+          </>
+        );
+      }}
+    </Query>
+  );
+}

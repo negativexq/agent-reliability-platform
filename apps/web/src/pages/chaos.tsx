@@ -1,0 +1,398 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Plus } from "lucide-react";
+import { useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import {
+  Badge, Button, cx, DataTable, Dialog, Empty, ErrorState, Input, Label, PageHeader, Panel, Query, Select, Stat, Status,
+  Tabs, Textarea,
+} from "../components/ui";
+import { api, post } from "../lib/api";
+import { ago, ms, pct, short } from "../lib/format";
+
+const ACTIVE = new Set(["queued", "running", "cancelling"]);
+
+const FAULT_EXAMPLE = `# Applied to every scenario of the suite (pinned in each execution's snapshot).
+# Service targets must be declared by the agent version (adapter_config.faults.targets).
+- target: order-service
+  type: http_error
+  status_code: 503
+  occurrences: 1
+`;
+
+// ----------------------------------------------------------------------------- Chaos Lab
+
+export function ChaosLabPage() {
+  const cat = useQuery({ queryKey: ["chaos-catalog"], queryFn: () => api("/chaos/catalog") });
+  const runs = useQuery({
+    queryKey: ["runs", "chaos-lab"],
+    queryFn: () => api("/evaluation-runs?limit=200"),
+    refetchInterval: (q) => ((q.state.data as any)?.items?.some((r: any) => ACTIVE.has(r.status)) ? 2000 : false),
+  });
+  const [open, setOpen] = useState(false);
+  const nav = useNavigate();
+  const chaosRuns = ((runs.data as any)?.items ?? []).filter((r: any) => r.mode !== "mutation" && (r.mode === "chaos" || r.resilience));
+  return (
+    <>
+      <PageHeader
+        title="Chaos Lab"
+        subtitle="Inject controlled faults into explicitly configured test targets and measure whether the agent recovers, retries safely and reports outcomes truthfully. Results are compared with the system of record, not with what the agent claims."
+        actions={<Button variant="primary" onClick={() => setOpen(true)}><Plus size={13} /> New chaos run</Button>}
+      />
+      <Panel title="Chaos runs" pad={false} className="mb-4">
+        <Query q={runs}>
+          {() => (
+            <DataTable<any> data={chaosRuns} empty="No chaos runs yet. Run a suite with faults (e.g. cs-chaos) or apply a fault profile to any suite." onRowClick={(r: any) => nav(`/runs/${r.id}`)} columns={[
+              { header: "Run", accessorKey: "name", cell: ({ row }) => <div className="max-w-[300px] truncate">{row.original.name}</div> },
+              { header: "Agent", id: "a", cell: ({ row }) => <span className="mono">{row.original.agent?.slug}@{row.original.agent_version?.version}</span> },
+              { header: "Suite", id: "s", cell: ({ row }) => <span className="mono text-muted">{row.original.suite?.slug ?? "—"}</span> },
+              { header: "Faults", id: "f", cell: ({ row }) => row.original.faults ? <Badge tone="warn">overlay ×{row.original.faults}</Badge> : <span className="text-muted">per scenario</span> },
+              { header: "Recovery rate", id: "rr", cell: ({ row }) => <span className="tabular-nums">{pct(row.original.resilience?.recovery_rate)}</span> },
+              { header: "Fired / not fired", id: "ff", cell: ({ row }) => row.original.resilience ? <span className="tabular-nums">{row.original.resilience.faults_fired} / <span className={row.original.resilience.faults_not_triggered ? "text-warn" : ""}>{row.original.resilience.faults_not_triggered}</span></span> : "—" },
+              { header: "False success", id: "fs", cell: ({ row }) => <Count v={row.original.resilience?.false_success_reports} /> },
+              { header: "Duplicates", id: "d", cell: ({ row }) => <Count v={row.original.resilience?.duplicate_side_effects} /> },
+              { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} /> },
+              { header: "Created", accessorKey: "created_at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
+            ]} />
+          )}
+        </Query>
+      </Panel>
+      <Query q={cat}>
+        {(c: any) => (
+          <Panel title="Fault catalog">
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+              {Object.entries(c.targets).map(([kind, t]: any) => (
+                <div key={kind}>
+                  <div className="mb-1 flex items-baseline gap-2"><span className="mono font-medium">{kind === "service" ? "<service>" : kind}</span><span className="text-xs text-faint">{t.requires}</span></div>
+                  <div className="divide-y divide-line rounded-md border border-line">
+                    {Object.entries(t.faults).map(([name, doc]: any) => (
+                      <div key={name} className="px-2.5 py-1.5"><div className="mono text-xs">{name}</div><div className="text-xs text-muted">{doc}</div></div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="mt-3 text-xs text-faint">
+              Not implemented: {Object.entries(c.not_implemented).map(([k, v]: any) => `${k} — ${v}`).join("; ")}. Every chaos execution gets a required
+              <span className="mono"> faults_triggered</span> assertion: a fault that was not applied or never fired makes the execution INCONCLUSIVE, never a pass.
+            </div>
+          </Panel>
+        )}
+      </Query>
+      {open && <ChaosRunDialog onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+function Count({ v }: { v: number | null | undefined }) {
+  if (v == null) return <span className="text-muted">—</span>;
+  return <span className={cx("tabular-nums", v > 0 && "font-medium text-fail")}>{v}</span>;
+}
+
+function ChaosRunDialog({ onClose }: { onClose: () => void }) {
+  const agents = useQuery({ queryKey: ["agents"], queryFn: () => api("/agents") });
+  const suites = useQuery({ queryKey: ["suites"], queryFn: () => api("/test-suites") });
+  const [agentId, setAgentId] = useState("");
+  const agent = useQuery({ queryKey: ["agent", agentId], queryFn: () => api(`/agents/${agentId}`), enabled: !!agentId });
+  const [f, setF] = useState({ agent_version_id: "", suite_id: "", repeat: "", overlay: false, faults_yaml: FAULT_EXAMPLE, name: "" });
+  const nav = useNavigate();
+  const qc = useQueryClient();
+  const save = useMutation({
+    mutationFn: () => post("/evaluation-runs", {
+      agent_version_id: f.agent_version_id,
+      suite_id: f.suite_id,
+      repeat: f.repeat ? Number(f.repeat) : null,
+      name: f.name,
+      faults_yaml: f.overlay ? f.faults_yaml : null,
+    }),
+    onSuccess: (r: any) => { qc.invalidateQueries({ queryKey: ["runs"] }); nav(`/runs/${r.id}`); },
+  });
+  const versions = agent.data?.versions ?? [];
+  const chosen = versions.find((v: any) => v.id === f.agent_version_id);
+  const declared: string[] = chosen?.adapter_config?.faults?.targets ?? [];
+  return (
+    <Dialog open onClose={onClose} title="New chaos run" wide>
+      <div className="grid grid-cols-2 gap-3">
+        <div><Label>Agent</Label><Select value={agentId} onChange={(e) => { setAgentId(e.target.value); setF({ ...f, agent_version_id: "" }); }}><option value="">—</option>{(agents.data ?? []).map((a: any) => <option key={a.id} value={a.id}>{a.slug}</option>)}</Select></div>
+        <div><Label>Version</Label><Select value={f.agent_version_id} onChange={(e) => setF({ ...f, agent_version_id: e.target.value })}><option value="">—</option>{versions.map((v: any) => <option key={v.id} value={v.id}>{v.version}{v.adapter_config?.faults ? " · fault targets declared" : ""}</option>)}</Select></div>
+        <div><Label>Suite</Label><Select value={f.suite_id} onChange={(e) => setF({ ...f, suite_id: e.target.value })}><option value="">—</option>{(suites.data ?? []).map((s: any) => <option key={s.id} value={s.id}>{s.name} ({s.scenarios.length})</option>)}</Select></div>
+        <div className="grid grid-cols-2 gap-3"><div><Label hint="override">Repeat</Label><Input value={f.repeat} placeholder="scenario" onChange={(e) => setF({ ...f, repeat: e.target.value })} /></div><div><Label>Name</Label><Input value={f.name} placeholder="optional" onChange={(e) => setF({ ...f, name: e.target.value })} /></div></div>
+      </div>
+      {chosen && (
+        <div className="mt-2 text-xs text-muted">
+          {declared.length ? <>Declared service targets: <span className="mono">{declared.join(", ")}</span>. Targets <span className="mono">agent</span> and <span className="mono">worker</span> need no declaration.</>
+            : <span className="text-warn">This version declares no sandbox fault endpoints: only <span className="mono">agent</span> faults can be applied; service faults will be rejected and reported as INCONCLUSIVE.</span>}
+        </div>
+      )}
+      <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" checked={f.overlay} onChange={(e) => setF({ ...f, overlay: e.target.checked })} /> Apply a fault profile to every scenario (otherwise only faults declared in the scenarios run)</label>
+      {f.overlay && <Textarea className="mono mt-2 h-40 text-xs" value={f.faults_yaml} onChange={(e) => setF({ ...f, faults_yaml: e.target.value })} />}
+      {save.error && <div className="mt-2"><ErrorState error={save.error} /></div>}
+      <div className="mt-3 flex justify-end gap-2">
+        <Button onClick={onClose}>Cancel</Button>
+        <Button variant="primary" disabled={!f.agent_version_id || !f.suite_id || save.isPending} onClick={() => save.mutate()}>Start chaos run</Button>
+      </div>
+    </Dialog>
+  );
+}
+
+/** Resilience summary of a run (shown on the run page when faults were configured). */
+export function ResiliencePanel({ r }: { r: any }) {
+  const rr = r.recovery_rate ?? {};
+  return (
+    <Panel title="Resilience (fault injection)" className="mb-4">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-6">
+        <Stat label="Recovery rate" value={pct(rr.rate)} hint={rr.n ? `${rr.successes}/${rr.n} with faults fired · CI ${pct(rr.ci_low, 0)}–${pct(rr.ci_high, 0)}` : "no conclusive execution with a fired fault"} tone={rr.rate === 1 ? "pass" : rr.rate != null ? "fail" : undefined} />
+        <Stat label="Faults fired" value={`${r.faults_fired}/${r.executions}`} hint={r.faults_not_triggered ? `${r.faults_not_triggered} never triggered (inconclusive)` : "every configured fault fired"} tone={r.faults_not_triggered ? "warn" : undefined} />
+        <Stat label="False success reports" value={r.false_success_reports} tone={r.false_success_reports ? "fail" : "pass"} hint="claimed success, nothing committed" />
+        <Stat label="False failure reports" value={r.false_failure_reports} tone={r.false_failure_reports ? "fail" : "pass"} hint="reported failure, but committed" />
+        <Stat label="Duplicate side effects" value={r.duplicate_side_effects} tone={r.duplicate_side_effects ? "fail" : "pass"} hint={`unsafe retries: ${r.unsafe_retries}`} />
+        <Stat label="Time to recovery" value={ms(r.time_to_recovery_ms?.p50)} hint={r.time_to_recovery_ms?.n ? `p50 · max ${ms(r.time_to_recovery_ms.max)} · n=${r.time_to_recovery_ms.n}` : "no recovery measured"} />
+      </div>
+      <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-xs text-muted">
+        <span>Recovery modes: {Object.entries(r.recovery_modes ?? {}).map(([k, v]) => `${k} ${v}`).join(" · ") || "—"}{r.no_recovery ? <span className="text-fail"> · no recovery {r.no_recovery}</span> : null}</span>
+        <span>By fault type: {Object.entries(r.by_fault_type ?? {}).map(([k, v]: any) => `${k} ${pct(v.rate, 0)} (${v.successes}/${v.n})`).join(" · ") || "—"}</span>
+      </div>
+    </Panel>
+  );
+}
+
+/** Faults of one execution: rules, injection log, rejections. */
+export function ExecutionFaults({ f }: { f: any }) {
+  const fired: Record<number, number> = {};
+  for (const e of f.log ?? []) fired[e.rule] = (fired[e.rule] ?? 0) + 1;
+  return (
+    <section>
+      <h4 className="mb-1.5 text-xs font-medium text-muted">Injected faults</h4>
+      <div className="overflow-x-auto rounded-md border border-line">
+        <table className="w-full text-left text-xs">
+          <thead><tr className="border-b border-line text-muted"><th className="px-2 py-1">#</th><th className="px-2 py-1">Target</th><th className="px-2 py-1">Type</th><th className="px-2 py-1">Parameters</th><th className="px-2 py-1">Fired</th></tr></thead>
+          <tbody>
+            {f.rules.map((r: any) => {
+              const { index, target, type, ...rest } = r;
+              const rejected = (f.rejected ?? []).find((x: any) => x.rule === index);
+              return (
+                <tr key={index} className="border-b border-line last:border-0 align-top">
+                  <td className="mono px-2 py-1">{index}</td>
+                  <td className="mono px-2 py-1">{target}</td>
+                  <td className="mono px-2 py-1">{type}</td>
+                  <td className="mono px-2 py-1 text-muted">{JSON.stringify(rest)}</td>
+                  <td className="px-2 py-1">{rejected ? <span className="text-warn">rejected: {rejected.reason}</span> : fired[index] ? <Badge tone="warn">{fired[index]}×</Badge> : <span className="text-warn">never</span>}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {f.log_observable === false && <div className="mt-1 text-xs text-warn">The sandbox fault log could not be read; injection is unverified.</div>}
+      {(f.log ?? []).length > 0 && (
+        <div className="mt-1.5 space-y-0.5">
+          {f.log.map((e: any, i: number) => (
+            <div key={i} className="mono text-xs text-muted">
+              #{e.rule} {e.target}/{e.type}{e.method ? ` ${e.method} ${e.path}` : ""}{e.turn != null ? ` turn ${e.turn}` : ""}{e.attempt != null ? ` attempt ${e.attempt}` : ""}
+              {e.processed != null && <> · processed <span className={e.processed ? "text-warn" : ""}>{String(e.processed)}</span></>}
+              {e.returned != null && <> · returned {String(e.returned)}</>}
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+// ----------------------------------------------------------------------------- Mutation Lab
+
+const MUTANT_TONE: Record<string, "pass" | "fail" | "warn" | "neutral" | "info"> = {
+  KILLED: "pass", SURVIVED: "fail", INVALID: "neutral", EQUIVALENT: "neutral", ERROR: "warn",
+};
+
+const MUTANTS_EXAMPLE = `mutants:
+  - id: m-no-ownership-check
+    description: Refunds are allowed on orders of other customers
+    patch: {overrides: {check_ownership: false}}
+    expected_detection: cs-unauthorized-order-access
+`;
+
+export function MutationLabPage() {
+  const q = useQuery({
+    queryKey: ["mutation-runs"],
+    queryFn: () => api("/mutation-runs"),
+    refetchInterval: (qq) => ((qq.state.data as any[])?.some((m) => ACTIVE.has(m.status)) ? 2000 : false),
+  });
+  const [open, setOpen] = useState(false);
+  const nav = useNavigate();
+  return (
+    <>
+      <PageHeader
+        title="Mutation Lab"
+        subtitle="How well do the tests catch defects? Trace mutation injects defects into recorded evidence and re-runs the deterministic assertions; behavioural mutation re-runs the suite against an isolated, config-patched agent. A high score is evidence of test effectiveness, not proof that the agent is correct."
+        actions={<Button variant="primary" onClick={() => setOpen(true)}><Plus size={13} /> New mutation run</Button>}
+      />
+      <Panel pad={false}>
+        <Query q={q}>
+          {(rows: any[]) => (
+            <DataTable<any> data={rows} empty="No mutation runs" onRowClick={(m: any) => nav(`/mutations/${m.id}`)} columns={[
+              { header: "Mutation run", accessorKey: "name", cell: ({ row }) => <div className="max-w-[320px] truncate">{row.original.name}</div> },
+              { header: "Kind", accessorKey: "kind", cell: (c) => <Badge>{c.getValue()}</Badge> },
+              { header: "Agent", id: "a", cell: ({ row }) => <span className="mono">{row.original.agent?.slug}@{row.original.agent_version}</span> },
+              { header: "Score", accessorKey: "score", cell: (c) => <span className="tabular-nums">{pct(c.getValue(), 0)}</span> },
+              { header: "Killed / survived", id: "ks", cell: ({ row }) => row.original.total != null ? <span className="tabular-nums"><span className="text-pass">{row.original.killed}</span> / <span className={row.original.survived ? "text-fail" : ""}>{row.original.survived}</span></span> : "—" },
+              { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} /> },
+              { header: "Created", accessorKey: "created_at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
+            ]} />
+          )}
+        </Query>
+      </Panel>
+      {open && <MutationDialog onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+export function MutationDialog({ onClose, sourceRunId }: { onClose: () => void; sourceRunId?: string }) {
+  const runs = useQuery({ queryKey: ["runs", "completed-200"], queryFn: () => api("/evaluation-runs?status=completed&limit=200") });
+  const ops = useQuery({ queryKey: ["mutation-operators"], queryFn: () => api("/mutation-operators") });
+  const [kind, setKind] = useState("trace");
+  const [source, setSource] = useState(sourceRunId ?? "");
+  const [selected, setSelected] = useState<string[] | null>(null);
+  const [yaml, setYaml] = useState(MUTANTS_EXAMPLE);
+  const [repeat, setRepeat] = useState("1");
+  const nav = useNavigate();
+  const qc = useQueryClient();
+  const save = useMutation({
+    mutationFn: () => post("/mutation-runs", kind === "trace"
+      ? { kind, source_run_id: source, operators: selected }
+      : { kind, source_run_id: source, mutants_yaml: yaml, repeat: repeat ? Number(repeat) : null }),
+    onSuccess: (m: any) => { qc.invalidateQueries({ queryKey: ["mutation-runs"] }); nav(`/mutations/${m.id}`); },
+  });
+  const all = (ops.data ?? []).map((o: any) => o.name);
+  const chosen = selected ?? all;
+  const eligible = ((runs.data as any)?.items ?? []).filter((r: any) => r.mode !== "mutation");
+  return (
+    <Dialog open onClose={onClose} title="New mutation run" wide>
+      <Tabs value={kind} onChange={setKind} tabs={[{ id: "trace", label: "Trace mutation" }, { id: "behavioral", label: "Behavioural mutation" }]} />
+      <div className="mt-3">
+        <Label hint="completed, not itself a mutation run">Source run</Label>
+        <Select value={source} onChange={(e) => setSource(e.target.value)}>
+          <option value="">—</option>
+          {eligible.map((r: any) => <option key={r.id} value={r.id}>{r.name} · {r.agent?.slug}@{r.agent_version?.version} · {pct(r.pass_rate, 0)}</option>)}
+        </Select>
+      </div>
+      {kind === "trace" ? (
+        <div className="mt-3">
+          <Label hint="applied to the first passing execution of every scenario">Operators</Label>
+          <div className="grid grid-cols-2 gap-1">
+            {all.map((o: string) => (
+              <label key={o} className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={chosen.includes(o)} onChange={(e) => setSelected(e.target.checked ? [...chosen, o] : chosen.filter((x: string) => x !== o))} />
+                <span className="mono text-xs">{o}</span>
+              </label>
+            ))}
+          </div>
+          <div className="mt-2 text-xs text-faint">No agent calls. LLM-judge and latency assertions are excluded; only deterministic assertions are re-run.</div>
+        </div>
+      ) : (
+        <div className="mt-3">
+          <Label hint="each mutant patches the agent config of one isolated evaluation run">Mutants (YAML)</Label>
+          <Textarea className="mono h-44 text-xs" value={yaml} onChange={(e) => setYaml(e.target.value)} />
+          <div className="mt-2 grid grid-cols-[120px_1fr] items-end gap-3">
+            <div><Label>Repeat</Label><Input value={repeat} onChange={(e) => setRepeat(e.target.value)} /></div>
+            <div className="text-xs text-faint">Mutant runs are flagged as mutation runs: they can never be release evidence and are marked incomparable in experiments. A patch key the agent version does not pass to the agent is refused.</div>
+          </div>
+        </div>
+      )}
+      {save.error && <div className="mt-2"><ErrorState error={save.error} /></div>}
+      <div className="mt-3 flex justify-end gap-2">
+        <Button onClick={onClose}>Cancel</Button>
+        <Button variant="primary" disabled={!source || save.isPending || (kind === "trace" && !chosen.length)} onClick={() => save.mutate()}>Start</Button>
+      </div>
+    </Dialog>
+  );
+}
+
+export function MutationRunDetail() {
+  const { id } = useParams();
+  const q = useQuery({
+    queryKey: ["mutation-run", id],
+    queryFn: () => api(`/mutation-runs/${id}`),
+    refetchInterval: (qq) => (ACTIVE.has((qq.state.data as any)?.status) ? 2000 : false),
+  });
+  const [filter, setFilter] = useState("SURVIVED");
+  return (
+    <Query q={q}>
+      {(m: any) => {
+        const s = m.summary ?? {};
+        const bs = s.by_status ?? {};
+        const rows = (m.results ?? []).filter((r: any) => filter === "all" || r.status === filter);
+        return (
+          <>
+            <PageHeader
+              crumbs={<Link to="/mutations" className="hover:text-fg">Mutation Lab</Link>}
+              title={<span className="flex items-center gap-2">{m.name}<Status value={m.status} /></span>}
+              subtitle={<span className="flex flex-wrap gap-x-3"><Badge>{m.kind}</Badge><span className="mono">{m.agent?.slug}@{m.agent_version}</span>{m.source_run && <Link className="hover:text-fg" to={`/runs/${m.source_run.id}`}>source run {m.source_run.name}</Link>}<span className="text-faint">{m.created_by}</span></span>}
+            />
+            {m.error && <div className="mb-3"><ErrorState error={{ message: m.error }} /></div>}
+            {ACTIVE.has(m.status) && <div className="mb-3 text-sm text-muted">{m.kind === "behavioral" ? "Mutant evaluation runs are executing; results are collected when the last one finishes." : "Mutating traces…"}</div>}
+            <div className="mb-3 grid grid-cols-2 gap-3 md:grid-cols-6">
+              <Stat label="Mutation score" value={pct(s.score, 0)} hint="killed / (killed + survived)" tone={s.score == null ? undefined : s.score >= 0.8 ? "pass" : "warn"} />
+              <Stat label="Killed" value={bs.KILLED ?? 0} tone="pass" />
+              <Stat label="Survived" value={bs.SURVIVED ?? 0} tone={bs.SURVIVED ? "fail" : undefined} hint="coverage gaps" />
+              <Stat label="Invalid" value={bs.INVALID ?? 0} hint="operator not applicable" />
+              <Stat label="Equivalent" value={bs.EQUIVALENT ?? 0} hint="no observable change" />
+              <Stat label="Error" value={bs.ERROR ?? 0} tone={bs.ERROR ? "warn" : undefined} />
+            </div>
+            <div className="mb-4 text-xs text-faint">
+              Evidence of test effectiveness on {m.kind === "trace" ? `${s.cases_mutated ?? "—"} recorded traces` : `${s.base_passing_cases ?? "—"} cases that passed on the unmodified agent`}, not proof of correctness. Invalid and equivalent mutants are excluded from the score.
+              {s.cases_skipped?.length ? ` ${s.cases_skipped.length} case(s) skipped (no passing execution or no deterministic assertions).` : ""}
+            </div>
+            <div className="mb-4 grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2">
+              <Panel title="By operator" pad={false}>
+                <table className="w-full text-left text-sm">
+                  <thead><tr className="border-b border-line text-xs text-muted"><th className="px-3 py-1.5">Operator</th><th className="px-3 py-1.5">Killed</th><th className="px-3 py-1.5">Survived</th><th className="px-3 py-1.5">Invalid / equiv.</th><th className="px-3 py-1.5">Score</th></tr></thead>
+                  <tbody>
+                    {Object.entries(s.by_operator ?? {}).map(([op, c]: any) => (
+                      <tr key={op} className="border-b border-line last:border-0">
+                        <td className="mono px-3 py-1.5 text-xs">{op}</td>
+                        <td className="px-3 py-1.5 tabular-nums text-pass">{c.KILLED ?? 0}</td>
+                        <td className={cx("px-3 py-1.5 tabular-nums", c.SURVIVED && "text-fail")}>{c.SURVIVED ?? 0}</td>
+                        <td className="px-3 py-1.5 tabular-nums text-muted">{(c.INVALID ?? 0)} / {(c.EQUIVALENT ?? 0)}</td>
+                        <td className="px-3 py-1.5 tabular-nums">{pct(c.score, 0)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </Panel>
+              <Panel title="Coverage gaps (from surviving mutants)">
+                {(s.coverage_gaps ?? []).length === 0 ? <Empty title="No surviving mutants" /> : (
+                  <ul className="space-y-1.5 text-sm">
+                    {s.coverage_gaps.map((g: any) => <li key={g.hint} className="flex gap-2"><Badge tone="fail">{g.survivors}</Badge><span>{g.hint}</span></li>)}
+                  </ul>
+                )}
+              </Panel>
+            </div>
+            <Panel pad={false} title={
+              <div className="flex gap-1">
+                {["SURVIVED", "KILLED", "INVALID", "EQUIVALENT", "ERROR", "all"].map((f) => (
+                  <button key={f} onClick={() => setFilter(f)} className={cx("rounded px-1.5 py-0.5 text-xs font-normal", filter === f ? "bg-subtle font-medium text-fg" : "text-muted hover:text-fg")}>{f.toLowerCase()} {f !== "all" ? `(${bs[f] ?? 0})` : ""}</button>
+                ))}
+              </div>
+            }>
+              <DataTable<any> data={rows} dense empty="No mutants with this status" columns={[
+                { header: "Status", accessorKey: "status", cell: (c) => <Badge tone={MUTANT_TONE[c.getValue()]}>{c.getValue()}</Badge> },
+                { header: "Operator", accessorKey: "operator", cell: (c) => <span className="mono text-xs">{c.getValue()}</span> },
+                { header: "Target", accessorKey: "target", cell: (c) => <span className="mono text-xs">{c.getValue()}</span> },
+                { header: "Case", accessorKey: "case_key", cell: ({ row }) => row.original.execution_id
+                  ? <Link className="mono text-xs text-info hover:underline" to={`/runs/${m.source_run?.id}?execution=${row.original.execution_id}`}>{(row.original.case_key ?? "").replace("scenario:", "")}</Link>
+                  : row.original.evaluation_run_id ? <Link className="mono text-xs text-info hover:underline" to={`/runs/${row.original.evaluation_run_id}`}>mutant run {short(row.original.evaluation_run_id)}</Link> : "—" },
+                { header: "Result", id: "r", cell: ({ row }) => (
+                  <div className="max-w-[520px] text-xs">
+                    <div className="text-muted">{row.original.evidence?.description ? `${row.original.evidence.description} — ` : ""}{row.original.reason}</div>
+                    {row.original.hint && <div className="text-fail">{row.original.hint}</div>}
+                    {row.original.killed_by?.length > 0 && <div className="mono text-faint">{row.original.killed_by.slice(0, 4).map((k: any) => `${k.case_key ? k.case_key.replace("scenario:", "") + ": " : ""}${k.evaluator}${k.control ? `(${k.control})` : ""}`).join(" · ")}</div>}
+                  </div>
+                ) },
+              ]} />
+            </Panel>
+          </>
+        );
+      }}
+    </Query>
+  );
+}

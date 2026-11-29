@@ -1,0 +1,60 @@
+export function pct(v: number | null | undefined, digits = 1) {
+  return v == null ? "—" : `${(v * 100).toFixed(digits)}%`;
+}
+
+export function ms(v: number | null | undefined) {
+  if (v == null) return "—";
+  return v >= 1000 ? `${(v / 1000).toFixed(2)}s` : `${Math.round(v)}ms`;
+}
+
+export function ago(iso: string | null | undefined) {
+  if (!iso) return "—";
+  const s = (Date.now() - new Date(iso).getTime()) / 1000;
+  if (s < 60) return `${Math.max(0, Math.round(s))}s ago`;
+  if (s < 3600) return `${Math.round(s / 60)}m ago`;
+  if (s < 86400) return `${Math.round(s / 3600)}h ago`;
+  return new Date(iso).toLocaleDateString();
+}
+
+export function dt(iso: string | null | undefined) {
+  return iso ? new Date(iso).toLocaleString() : "—";
+}
+
+export function short(id: string | null | undefined, n = 8) {
+  return id ? id.replace(/^sha256:/, "").slice(0, n) : "—";
+}
+
+export function download(name: string, data: unknown) {
+  const blob = new Blob([typeof data === "string" ? data : JSON.stringify(data, null, 2)], {
+    type: "application/json",
+  });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+export type DiffRow = { path: string; before: unknown; after: unknown; kind: "added" | "removed" | "changed" };
+
+/** Structural diff of two state snapshots. Arrays of records are matched by `id`. */
+export function diffState(before: any, after: any, path = ""): DiffRow[] {
+  if (JSON.stringify(before) === JSON.stringify(after)) return [];
+  const isObj = (v: unknown) => v !== null && typeof v === "object" && !Array.isArray(v);
+  if (Array.isArray(before) && Array.isArray(after) && [...before, ...after].every((r) => isObj(r) && "id" in r)) {
+    const b = new Map(before.map((r: any) => [r.id, r]));
+    const a = new Map(after.map((r: any) => [r.id, r]));
+    const rows: DiffRow[] = [];
+    for (const [id, rec] of a) {
+      if (!b.has(id)) rows.push({ path: `${path}[${id}]`, before: undefined, after: rec, kind: "added" });
+      else rows.push(...diffState(b.get(id), rec, `${path}[${id}]`));
+    }
+    for (const [id, rec] of b) if (!a.has(id)) rows.push({ path: `${path}[${id}]`, before: rec, after: undefined, kind: "removed" });
+    return rows;
+  }
+  if (isObj(before) && isObj(after)) {
+    const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+    return [...keys].flatMap((k) => diffState(before[k], after[k], path ? `${path}.${k}` : k));
+  }
+  return [{ path, before, after, kind: before === undefined ? "added" : after === undefined ? "removed" : "changed" }];
+}
