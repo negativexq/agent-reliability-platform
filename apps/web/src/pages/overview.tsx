@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { AlertOctagon, Bot, FlaskConical, ShieldX, TriangleAlert } from "lucide-react";
+import { WarningOctagonIcon as AlertOctagon, RobotIcon as Bot, FlaskIcon as FlaskConical, ShieldSlashIcon as ShieldX, WarningIcon as TriangleAlert } from "@phosphor-icons/react";
 import { Link, useNavigate } from "react-router-dom";
 import { DataTable, Empty, PageHeader, Panel, Progress, Query, Stat, Status } from "../components/ui";
 import { api } from "../lib/api";

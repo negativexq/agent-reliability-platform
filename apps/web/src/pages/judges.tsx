@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Play, Plug, Plus, Star, Upload } from "lucide-react";
+import { PlayIcon as Play, PlugIcon as Plug, PlusIcon as Plus, StarIcon as Star, UploadSimpleIcon as Upload } from "@phosphor-icons/react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {

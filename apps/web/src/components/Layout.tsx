@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Activity, Bot, Boxes, Bug, ChevronRight, Cpu, Database, FileClock, FlaskConical, Gauge, Gavel, GitCompare, Inbox, ListChecks, Moon, PanelLeft, Rocket, Scale, Search, Server, Settings, ShieldAlert, ShieldCheck, SlidersHorizontal, Stamp, Sun, Waypoints, Zap } from "lucide-react";
+import { PulseIcon as Activity, RobotIcon as Bot, CubeIcon as Boxes, BugIcon as Bug, CaretRightIcon as ChevronRight, CpuIcon as Cpu, DatabaseIcon as Database, ClockCounterClockwiseIcon as FileClock, FlaskIcon as FlaskConical, GaugeIcon as Gauge, GavelIcon as Gavel, GitDiffIcon as GitCompare, TrayIcon as Inbox, ListChecksIcon as ListChecks, MoonIcon as Moon, SidebarSimpleIcon as PanelLeft, RocketLaunchIcon as Rocket, ScalesIcon as Scale, MagnifyingGlassIcon as Search, HardDrivesIcon as Server, GearSixIcon as Settings, ShieldWarningIcon as ShieldAlert, ShieldCheckIcon as ShieldCheck, SlidersHorizontalIcon as SlidersHorizontal, StampIcon as Stamp, SunIcon as Sun, PathIcon as Waypoints, LightningIcon as Zap } from "@phosphor-icons/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { api, config } from "../lib/api";
@@ -192,7 +192,7 @@ export function Layout() {
       >
         <div className="flex items-center gap-2.5 px-4 pt-4 pb-3">
           <span className="grid h-8 w-8 place-items-center rounded-lg bg-[#002233] text-highlight ring-1 ring-white/10">
-            <Activity size={16} strokeWidth={2.25} />
+            <Activity size={17} weight="bold" />
           </span>
           <div className="leading-tight">
             <div className="text-[14px] font-semibold tracking-tight">AgentReliability</div>
@@ -222,8 +222,12 @@ export function Layout() {
                     )
                   }
                 >
-                  <i.icon size={15} className="shrink-0" />
-                  {i.label}
+                  {({ isActive }) => (
+                    <>
+                      <i.icon size={16} weight={isActive ? "duotone" : "regular"} className="shrink-0" />
+                      {i.label}
+                    </>
+                  )}
                 </NavLink>
               ))}
             </div>

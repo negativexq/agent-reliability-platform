@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, Plus, Upload } from "lucide-react";
+import { DownloadSimpleIcon as Download, PlusIcon as Plus, UploadSimpleIcon as Upload } from "@phosphor-icons/react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { Badge, Button, DataTable, Dialog, ErrorState, Input, Json, KV, Label, Mono, PageHeader, Panel, Query, Select, Status } from "../components/ui";

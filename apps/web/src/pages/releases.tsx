@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, Plus, ShieldAlert, ShieldCheck, ShieldQuestion } from "lucide-react";
+import { DownloadSimpleIcon as Download, PlusIcon as Plus, ShieldWarningIcon as ShieldAlert, ShieldCheckIcon as ShieldCheck, ShieldIcon as ShieldQuestion } from "@phosphor-icons/react";
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {

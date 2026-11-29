@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowDown, ArrowUp, Minus, Plus } from "lucide-react";
+import { WarningIcon as AlertTriangle, ArrowDownIcon as ArrowDown, ArrowUpIcon as ArrowUp, MinusIcon as Minus, PlusIcon as Plus } from "@phosphor-icons/react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {

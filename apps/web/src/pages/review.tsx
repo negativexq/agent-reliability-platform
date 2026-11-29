@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { EyeOff, Gavel, GitMerge } from "lucide-react";
+import { EyeSlashIcon as EyeOff, GavelIcon as Gavel, GitMergeIcon as GitMerge } from "@phosphor-icons/react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {

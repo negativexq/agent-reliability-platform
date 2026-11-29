@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, HeartPulse, Lock, Rocket, Server, Undo2 } from "lucide-react";
+import { CaretRightIcon as ChevronRight, HeartbeatIcon as HeartPulse, LockSimpleIcon as Lock, RocketLaunchIcon as Rocket, HardDrivesIcon as Server, ArrowCounterClockwiseIcon as Undo2 } from "@phosphor-icons/react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {

@@ -7,7 +7,7 @@ import {
   useReactTable,
 } from "@tanstack/react-table";
 import clsx from "clsx";
-import { AlertTriangle, ChevronDown, ChevronUp, Copy, Inbox, Loader2, X } from "lucide-react";
+import { WarningIcon as AlertTriangle, CaretDownIcon as ChevronDown, CaretUpIcon as ChevronUp, CopyIcon as Copy, TrayIcon as Inbox, CircleNotchIcon as Loader2, XIcon as X } from "@phosphor-icons/react";
 import { type ReactNode, useEffect, useState } from "react";
 import { ApiError } from "../lib/api";
 

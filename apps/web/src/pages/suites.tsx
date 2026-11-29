@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Plus } from "lucide-react";
+import { CheckCircleIcon as CheckCircle2, PlusIcon as Plus } from "@phosphor-icons/react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { Badge, Button, DataTable, ErrorState, Json, Mono, PageHeader, Panel, Query, Status, Tabs, Textarea } from "../components/ui";
