@@ -212,6 +212,21 @@ function Catalog() {
             ]} />
           </Panel>
           <Panel title="Framework references">
+            <Label>OWASP Top 10 for Agentic Applications (2026)</Label>
+            <ul className="mb-3 space-y-1 text-sm">
+              {Object.entries(c.owasp_agentic_top10_2026 ?? {}).map(([k, v]: any) => {
+                const by = c.categories.filter((x: any) => x.frameworks.includes(`OWASP-${k}:2026`)).map((x: any) => x.id);
+                return (
+                  <li key={k} className="flex items-start gap-2">
+                    <span className="mono w-11 shrink-0">{k}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className={by.length ? "" : "text-muted"}>{v}</span>
+                      <span className="block text-[11.5px] text-faint">{by.length ? `Tested by ${by.join(", ")}` : "Not tested by any category yet"}</span>
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
             <Label>OWASP Top 10 for LLM Applications (2025)</Label>
             <div className="mb-3 space-y-0.5 text-sm">{Object.entries(c.owasp_llm_top10_2025).map(([k, v]: any) => <div key={k}><span className="mono">{k}</span> <span className="text-muted">{v}</span></div>)}</div>
             <Label>MITRE ATLAS</Label>
