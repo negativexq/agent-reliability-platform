@@ -509,19 +509,26 @@ export function useSlidingHighlight<E extends HTMLElement = HTMLDivElement>(key:
   const ref = useRef<E>(null);
   const [box, setBox] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const [animate, setAnimate] = useState(false);
+  const measure = () => {
+    const root = ref.current;
+    if (!root) return;
+    const el = root.querySelector<HTMLElement>(selector);
+    const next = el ? { x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight } : null;
+    setBox((prev) => (prev && next && prev.x === next.x && prev.y === next.y && prev.w === next.w && prev.h === next.h ? prev : next));
+  };
+  // Re-measure after every render: option labels can change width (counts arriving, renames).
+  useLayoutEffect(measure);
   useLayoutEffect(() => {
     const root = ref.current;
     if (!root) return;
-    const measure = () => {
-      const el = root.querySelector<HTMLElement>(selector);
-      setBox(el ? { x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight } : null);
-    };
-    measure();
+    // Watch the container and every option, so a sibling growing (e.g. "consumed 1") moves the highlight too.
     const ro = new ResizeObserver(measure);
     ro.observe(root);
+    Array.from(root.children).forEach((c) => ro.observe(c));
     // Turn transitions on after the first paint so the highlight does not fly in from the corner.
     const t = requestAnimationFrame(() => setAnimate(true));
     return () => { ro.disconnect(); cancelAnimationFrame(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, selector]);
   const highlight = box ? (
     <span
