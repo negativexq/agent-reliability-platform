@@ -1,0 +1,55 @@
+from uuid import UUID
+
+from fastapi import APIRouter, Depends
+from sqlalchemy.orm import Session
+
+from agentrel_api.core.auth import Principal, reader, writer
+from agentrel_api.core.db import get_db
+from agentrel_api.modules.agents import service
+from agentrel_api.modules.agents.schemas import (
+    AgentCreate,
+    AgentDetail,
+    AgentOut,
+    AgentSummary,
+    AgentVersionCreate,
+    AgentVersionOut,
+)
+
+router = APIRouter(tags=["agents"])
+
+
+@router.get("/agents", response_model=list[AgentSummary])
+def list_agents(
+    risk: str | None = None,
+    team: str | None = None,
+    db: Session = Depends(get_db),
+    p: Principal = Depends(reader),
+):
+    return service.summaries(db, p, service.list_agents(db, p, risk, team))
+
+
+@router.post("/agents", response_model=AgentOut, status_code=201)
+def create_agent(body: AgentCreate, db: Session = Depends(get_db), p: Principal = Depends(writer)):
+    return service.create_agent(db, p, body)
+
+
+@router.get("/agents/{agent_id}", response_model=AgentDetail)
+def get_agent(agent_id: UUID, db: Session = Depends(get_db), p: Principal = Depends(reader)):
+    return service.summaries(db, p, [service.get_agent(db, p, agent_id)])[0]
+
+
+@router.post("/agents/{agent_id}/versions", response_model=AgentVersionOut, status_code=201)
+def create_version(
+    agent_id: UUID, body: AgentVersionCreate, db: Session = Depends(get_db), p: Principal = Depends(writer)
+):
+    return service.create_version(db, p, service.get_agent(db, p, agent_id), body)
+
+
+@router.get("/agent-versions/{version_id}", response_model=AgentVersionOut)
+def get_version(version_id: UUID, db: Session = Depends(get_db), p: Principal = Depends(reader)):
+    return service.get_version(db, p, version_id)
+
+
+@router.post("/agent-versions/{version_id}/health")
+def health(version_id: UUID, db: Session = Depends(get_db), p: Principal = Depends(reader)):
+    return service.health(service.get_version(db, p, version_id))

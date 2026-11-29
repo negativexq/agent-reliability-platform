@@ -1,0 +1,250 @@
+import asyncio
+from typing import Any
+from uuid import UUID
+
+from agentrel_guardrails import load_policy, policy_digest
+from pydantic import ValidationError
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from agentrel_api.core.auth import Principal
+from agentrel_api.core.canonical import sha256_digest
+from agentrel_api.core.errors import Conflict, NotFound, ValidationFailed
+from agentrel_api.modules.agents.models import Agent, AgentVersion
+from agentrel_api.modules.agents.schemas import AgentCreate, AgentVersionCreate
+from agentrel_api.modules.audit.service import record
+from agentrel_api.modules.evaluations.models import EvaluationRun
+from agentrel_api.modules.integrations.base import AdapterError
+from agentrel_api.modules.integrations.http_adapter import (
+    SdkAdapterConfig,
+    build_adapter,
+    parse_adapter_config,
+)
+from agentrel_api.modules.integrations.ssrf import UnsafeEndpoint
+from agentrel_api.modules.releases.models import Release, ReleaseDecision
+
+
+def get_agent(db: Session, p: Principal, agent_id: UUID) -> Agent:
+    agent = db.get(Agent, agent_id)
+    if agent is None or agent.workspace_id != p.workspace_id:
+        raise NotFound("agent not found")
+    return agent
+
+
+def get_version(db: Session, p: Principal, version_id: UUID) -> AgentVersion:
+    av = db.get(AgentVersion, version_id)
+    if av is None or av.workspace_id != p.workspace_id:
+        raise NotFound("agent version not found")
+    return av
+
+
+def create_agent(db: Session, p: Principal, body: AgentCreate) -> Agent:
+    agent = Agent(
+        workspace_id=p.workspace_id,
+        integration_method=body.integration_method,
+        **body.model_dump(exclude={"integration_method"}),
+    )
+    db.add(agent)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise Conflict(f"agent '{body.slug}' already exists") from exc
+    record(db, p, "agent.create", "agent", agent.id, data=body.model_dump())
+    db.commit()
+    return agent
+
+
+def _guardrail_config(cfg: dict[str, Any]) -> dict[str, Any]:
+    """A declared runtime guardrail policy must be a valid agentrel-guardrails policy; its
+    digest becomes part of the immutable version snapshot."""
+    if not cfg or "policy" not in cfg:
+        return cfg
+    try:
+        policy = load_policy(cfg["policy"])
+    except (ValidationError, ValueError) as exc:
+        details = (
+            exc.errors(include_url=False, include_context=False) if isinstance(exc, ValidationError) else None
+        )
+        raise ValidationFailed(f"invalid guardrail policy: {str(exc)[:300]}", details) from exc
+    return {
+        **cfg,
+        "engine": "agentrel-guardrails",
+        "policy": policy.model_dump(mode="json", by_alias=True, exclude_defaults=True),
+        "policy_digest": policy_digest(policy),
+    }
+
+
+def create_version(db: Session, p: Principal, agent: Agent, body: AgentVersionCreate) -> AgentVersion:
+    try:
+        parsed = parse_adapter_config(body.adapter_config)
+        cfg = parsed.to_http() if isinstance(parsed, SdkAdapterConfig) else parsed
+        cfg.validate_endpoints(resolve=False)  # DNS is re-checked at call time
+    except ValidationError as exc:
+        raise ValidationFailed(
+            "invalid adapter_config", exc.errors(include_url=False, include_context=False)
+        ) from exc
+    except UnsafeEndpoint as exc:
+        raise ValidationFailed(f"unsafe endpoint: {exc}") from exc
+    except AdapterError as exc:
+        raise ValidationFailed(str(exc)) from exc
+    adapter_config = parsed.model_dump(mode="json")
+    artifact = body.artifact.model_dump() if body.artifact else {}
+    if artifact and body.artifact_digest and body.artifact_digest != artifact["image_id"]:
+        raise ValidationFailed("artifact_digest must equal the bound image id")
+    body.guardrail_config = _guardrail_config(body.guardrail_config)
+    snapshot = {
+        "agent": agent.slug,
+        "adapter_config": adapter_config,
+        **body.model_dump(exclude={"adapter_config", "artifact_digest", "artifact", "notes", "version"}),
+    }
+    av = AgentVersion(
+        agent_id=agent.id,
+        workspace_id=p.workspace_id,
+        version=body.version,
+        adapter_config=adapter_config,
+        agent_config=body.agent_config,
+        model_identifier=body.model_identifier,
+        model_parameters=body.model_parameters,
+        prompt_version=body.prompt_version,
+        tool_schemas=body.tool_schemas,
+        contract=body.contract,
+        guardrail_config=body.guardrail_config,
+        capabilities=cfg.capabilities().as_dict(),
+        source_commit=body.source_commit,
+        artifact_digest=(artifact.get("image_id") if artifact else None)
+        or body.artifact_digest
+        or sha256_digest(snapshot),
+        artifact=artifact,
+        notes=body.notes,
+        created_by=p.email,
+    )
+    db.add(av)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise Conflict(f"version '{body.version}' already exists for this agent") from exc
+    record(
+        db,
+        p,
+        "agent_version.create",
+        "agent_version",
+        av.id,
+        resource_version=av.version,
+        data={
+            "agent_id": str(agent.id),
+            "artifact_digest": av.artifact_digest,
+            "artifact_reference": artifact.get("reference"),
+        },
+    )
+    db.commit()
+    return av
+
+
+def summaries(db: Session, p: Principal, agents: list[Agent]) -> list[dict[str, Any]]:
+    out = []
+    for a in agents:
+        versions = db.scalars(
+            select(AgentVersion).where(AgentVersion.agent_id == a.id).order_by(AgentVersion.created_at.desc())
+        ).all()
+        version_ids = [v.id for v in versions]
+        last_run = None
+        release_status = None
+        if version_ids:
+            run = db.scalars(
+                select(EvaluationRun)
+                .where(EvaluationRun.agent_version_id.in_(version_ids))
+                .order_by(EvaluationRun.created_at.desc())
+                .limit(1)
+            ).first()
+            if run:
+                ts = (run.summary or {}).get("task_success", {})
+                last_run = {
+                    "id": str(run.id),
+                    "status": run.status,
+                    "created_at": run.created_at,
+                    "pass_rate": ts.get("rate"),
+                    "critical_failures": (run.summary or {}).get("critical_failures"),
+                }
+            dec = db.execute(
+                select(ReleaseDecision.decision)
+                .join(Release, Release.id == ReleaseDecision.release_id)
+                .where(Release.agent_version_id.in_(version_ids))
+                .order_by(ReleaseDecision.created_at.desc())
+                .limit(1)
+            ).scalar_one_or_none()
+            release_status = dec
+        out.append(
+            {
+                **{
+                    c: getattr(a, c)
+                    for c in (
+                        "id",
+                        "slug",
+                        "name",
+                        "description",
+                        "owner",
+                        "team",
+                        "domain",
+                        "risk_level",
+                        "agent_type",
+                        "framework",
+                        "integration_method",
+                        "created_at",
+                    )
+                },
+                "latest_version": versions[0].version if versions else None,
+                "latest_version_id": versions[0].id if versions else None,
+                "version_count": len(versions),
+                "last_run": last_run,
+                "release_status": release_status,
+                "versions": versions,
+            }
+        )
+    return out
+
+
+def list_agents(db: Session, p: Principal, risk: str | None, team: str | None) -> list[Agent]:
+    q = select(Agent).where(Agent.workspace_id == p.workspace_id)
+    if risk:
+        q = q.where(Agent.risk_level == risk)
+    if team:
+        q = q.where(Agent.team == team)
+    return list(db.scalars(q.order_by(Agent.name)).all())
+
+
+def count_agents(db: Session, p: Principal) -> int:
+    return db.scalar(select(func.count()).select_from(Agent).where(Agent.workspace_id == p.workspace_id)) or 0
+
+
+def health(av: AgentVersion) -> dict[str, Any]:
+    adapter = build_adapter(av.adapter_config)
+    if not adapter.capabilities.health:
+        return {"healthy": None, "reason": "no health_check configured"}
+    healthy = asyncio.run(adapter.health())
+    out: dict[str, Any] = {"healthy": healthy}
+    if healthy and av.adapter_config.get("type") == "sdk":
+        out["capabilities"] = asyncio.run(sdk_capability_check(av.adapter_config, adapter))
+    return out
+
+
+async def sdk_capability_check(cfg: dict[str, Any], adapter: Any) -> dict[str, Any]:
+    """Compares declared capabilities with what the SDK agent reports it implements."""
+    from agentrel_api.modules.integrations.http_adapter import EndpointSpec
+
+    url = cfg["base_url"].rstrip("/") + "/agentrel/v1/capabilities"
+    try:
+        reported = await adapter._call_endpoint(
+            EndpointSpec(url=url, headers=cfg.get("headers", {})), "health", {}
+        )
+    except AdapterError as exc:
+        return {"ok": False, "error": str(exc)}
+    declared = cfg.get("capabilities", {})
+    mismatch = {
+        k: {"declared": v, "reported": (reported or {}).get(k)}
+        for k, v in declared.items()
+        if v and not (reported or {}).get(k)
+    }
+    return {"ok": not mismatch, "declared": declared, "reported": reported, "mismatch": mismatch}

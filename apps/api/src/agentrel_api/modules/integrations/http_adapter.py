@@ -1,0 +1,405 @@
+"""Configurable HTTP adapter (§10). Works with any agent reachable over HTTP."""
+
+import asyncio
+import os
+import re
+import time
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+import httpx
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from agentrel_api.core import templating
+from agentrel_api.modules.chaos.faults import FaultSpec
+from agentrel_api.modules.integrations.base import (
+    AdapterError,
+    AgentRequest,
+    AgentResponse,
+    Capabilities,
+    ExecutionContext,
+)
+from agentrel_api.modules.integrations.ssrf import UnsafeEndpoint, check_url
+
+_SECRET_REF = re.compile(r"^secret:([A-Z0-9_]{1,64})$")
+_TEMPLATE = re.compile(r"\{\{[^}]*\}\}")
+
+
+def check_secret_headers(v: dict[str, str]) -> dict[str, str]:
+    for name, value in v.items():
+        if name.lower() in {"authorization", "x-api-key", "cookie"} and not _SECRET_REF.match(value):
+            raise ValueError(f"header '{name}' must use a secret reference: 'secret:NAME'")
+    return v
+
+
+class EndpointSpec(BaseModel):
+    url: str
+    method: Literal["GET", "POST", "PUT"] = "GET"
+    headers: dict[str, str] = Field(default_factory=dict)
+    body_template: dict[str, Any] | None = None
+
+
+class ResponseMapping(BaseModel):
+    output: str = "output"
+    structured: str | None = None
+    spans: str | None = None
+
+
+class RetryConfig(BaseModel):
+    max_attempts: int = Field(default=1, ge=1, le=5)
+    retry_on_status: list[int] = Field(default_factory=lambda: [502, 503, 504])
+    backoff_seconds: float = Field(default=0.5, ge=0, le=30)
+
+
+class StateConfig(BaseModel):
+    reset: EndpointSpec | None = None
+    snapshot: EndpointSpec | None = None
+
+
+class FaultsConfig(BaseModel):
+    """Sandbox fault endpoints (Chaos Lab). Only the listed targets may receive faults."""
+
+    model_config = ConfigDict(extra="forbid")
+    install: EndpointSpec
+    log: EndpointSpec | None = None
+    targets: list[str] = Field(min_length=1, max_length=50)
+
+
+class HttpAdapterConfig(BaseModel):
+    type: Literal["http"] = "http"
+    endpoint: str
+    method: Literal["POST", "PUT", "GET"] = "POST"
+    headers: dict[str, str] = Field(default_factory=dict)
+    request_template: dict[str, Any] = Field(
+        default_factory=lambda: {"message": "{{request.message}}", "session_id": "{{session.id}}"}
+    )
+    response_mapping: ResponseMapping = Field(default_factory=ResponseMapping)
+    session_header: str | None = "X-Session-Id"
+    propagate_trace: bool = True
+    timeout_seconds: float = Field(default=30, gt=0, le=600)
+    retry: RetryConfig = Field(default_factory=RetryConfig)
+    health_check: EndpointSpec | None = None
+    state: StateConfig | None = None
+    faults: FaultsConfig | None = None
+
+    @field_validator("headers")
+    @classmethod
+    def _no_inline_secrets(cls, v: dict[str, str]) -> dict[str, str]:
+        return check_secret_headers(v)
+
+    def urls(self) -> list[str]:
+        out = [self.endpoint]
+        if self.health_check:
+            out.append(self.health_check.url)
+        if self.state:
+            out += [e.url for e in (self.state.reset, self.state.snapshot) if e]
+        if self.faults:
+            out += [e.url for e in (self.faults.install, self.faults.log) if e]
+        return out
+
+    def validate_endpoints(self, *, resolve: bool = True) -> None:
+        for url in self.urls():
+            check_url(_TEMPLATE.sub("x", url), resolve=resolve)
+
+    def capabilities(self) -> Capabilities:
+        return Capabilities(
+            output=True,
+            trajectory=self.response_mapping.spans is not None,
+            state=bool(self.state and self.state.snapshot),
+            reset=bool(self.state and self.state.reset),
+            health=self.health_check is not None,
+            trace_source="response" if self.response_mapping.spans else "none",
+            faults=self.faults is not None,
+        )
+
+
+def resolve_secret_headers(headers: dict[str, str]) -> dict[str, str]:
+    out = {}
+    for name, value in headers.items():
+        m = _SECRET_REF.match(value)
+        if m:
+            secret = os.environ.get(f"AGENTREL_SECRET_{m.group(1)}")
+            if secret is None:
+                raise AdapterError(f"secret '{m.group(1)}' is not configured")
+            out[name] = secret
+        else:
+            out[name] = value
+    return out
+
+
+@dataclass
+class AgentFaultInjector:
+    """Faults on the platform → agent transport (target `agent`). Counts per rule like the
+    sandbox backend does: `after` matching calls pass, then up to `occurrences` are faulted."""
+
+    rules: list[tuple[int, FaultSpec]]
+    log: list[dict[str, Any]] = field(default_factory=list)
+    _seen: dict[int, int] = field(default_factory=dict)
+    _fired: dict[int, int] = field(default_factory=dict)
+
+    def pick(self, turn: int) -> FaultSpec | None:
+        for idx, rule in self.rules:
+            if rule.match.turn is not None and rule.match.turn != turn:
+                continue
+            self._seen[idx] = self._seen.get(idx, 0) + 1
+            if self._seen[idx] <= rule.after:
+                continue
+            if rule.occurrences and self._fired.get(idx, 0) >= rule.occurrences:
+                continue
+            self._fired[idx] = self._fired.get(idx, 0) + 1
+            self.log.append(
+                {"rule": idx, "target": "agent", "type": rule.type, "turn": turn, "at": time.time()}
+            )
+            return rule
+        return None
+
+
+class HttpAgentAdapter:
+    def __init__(self, config: HttpAdapterConfig, transport: httpx.AsyncBaseTransport | None = None):
+        self.config = config
+        self.capabilities = config.capabilities()
+        self._transport = transport  # injectable for tests
+        self.agent_faults: AgentFaultInjector | None = None
+
+    def _client(self, timeout: float) -> httpx.AsyncClient:
+        return httpx.AsyncClient(timeout=timeout, follow_redirects=False, transport=self._transport)
+
+    async def _request(
+        self,
+        client: httpx.AsyncClient,
+        method: str,
+        url: str,
+        headers: dict[str, str],
+        body: Any,
+        fault: FaultSpec | None,
+    ) -> httpx.Response:
+        def real() -> Any:
+            return client.request(method, url, headers=headers, json=body if method != "GET" else None)
+
+        if fault is None:
+            return await real()
+        req = httpx.Request(method, url)
+        detail = f"injected fault: {fault.type}"
+        if fault.type == "http_error":
+            return httpx.Response(fault.status_code or 503, json={"detail": detail}, request=req)
+        if fault.type == "connection_timeout":
+            raise httpx.ConnectTimeout(detail, request=req)
+        if fault.type == "slow_response":
+            await asyncio.sleep((fault.delay_ms if fault.delay_ms is not None else 1500) / 1000)
+            return await real()
+        resp = await real()  # the remaining faults reach the agent first
+        if fault.type == "duplicate_request":
+            return await real()
+        if fault.type == "network_interruption":
+            raise httpx.RemoteProtocolError(f"{detail} (connection closed before the answer)", request=req)
+        if fault.type == "read_timeout":
+            raise httpx.ReadTimeout(detail, request=req)
+        if fault.type == "malformed_response":
+            return httpx.Response(200, content=b"<html>502 Bad Gateway</html>", request=req)
+        return resp
+
+    async def _send(
+        self,
+        spec_method: str,
+        url: str,
+        headers: dict[str, str],
+        body: Any,
+        timeout: float,
+        turn: int | None = None,
+    ) -> httpx.Response:
+        try:
+            check_url(url)
+        except UnsafeEndpoint as exc:
+            raise AdapterError(f"endpoint rejected: {exc}") from exc
+        retry = self.config.retry
+        last_exc: Exception | None = None
+        for attempt in range(1, retry.max_attempts + 1):
+            fault = self.agent_faults.pick(turn) if self.agent_faults and turn is not None else None
+            try:
+                async with self._client(timeout) as client:
+                    resp = await self._request(client, spec_method, url, headers, body, fault)
+                if resp.status_code in retry.retry_on_status and attempt < retry.max_attempts:
+                    await asyncio.sleep(retry.backoff_seconds * attempt)
+                    continue
+                return resp
+            except (httpx.ConnectError, httpx.ConnectTimeout) as exc:  # request never reached server
+                last_exc = exc
+                if attempt < retry.max_attempts:
+                    await asyncio.sleep(retry.backoff_seconds * attempt)
+                    continue
+            except httpx.TimeoutException as exc:
+                # Not retried: the agent may already have performed side effects.
+                raise AdapterError(f"timeout calling {url}") from exc
+            except httpx.HTTPError as exc:
+                raise AdapterError(f"HTTP error calling {url}: {exc}") from exc
+        raise AdapterError(f"cannot connect to {url}: {last_exc}")
+
+    async def invoke(self, request: AgentRequest, context: ExecutionContext) -> AgentResponse:
+        ctx = {
+            "request": request.__dict__,
+            "input": request.input,
+            "session": {"id": request.session_id},
+            "config": context.agent_config,
+        }
+        headers = resolve_secret_headers(self.config.headers)
+        if self.config.session_header:
+            headers[self.config.session_header] = request.session_id
+        if self.config.propagate_trace:
+            headers["traceparent"] = f"00-{context.trace_id}-{context.parent_span_id}-01"
+        body = templating.render(self.config.request_template, ctx)
+        url = templating.render(self.config.endpoint, ctx)
+        started = time.perf_counter()
+        resp = await self._send(
+            self.config.method,
+            url,
+            headers,
+            body,
+            min(self.config.timeout_seconds, context.timeout_s),
+            turn=request.turn_index,
+        )
+        latency = (time.perf_counter() - started) * 1000
+        if resp.status_code >= 400:
+            raise AdapterError(f"agent returned HTTP {resp.status_code}: {resp.text[:300]}")
+        try:
+            data = resp.json()
+        except ValueError as exc:
+            raise AdapterError("agent response is not valid JSON") from exc
+        mapping = self.config.response_mapping
+        output = templating.lookup(data, mapping.output, None)
+        if output is None:
+            raise AdapterError(f"response mapping '{mapping.output}' not found in agent response")
+        spans = templating.lookup(data, mapping.spans, []) if mapping.spans else []
+        structured = templating.lookup(data, mapping.structured, None) if mapping.structured else None
+        return AgentResponse(
+            output=str(output),
+            status_code=resp.status_code,
+            latency_ms=latency,
+            raw=data,
+            structured=structured,
+            spans=spans if isinstance(spans, list) else [],
+        )
+
+    async def _call_endpoint(self, spec: Any, session_id: str, body_ctx: dict[str, Any]) -> Any:
+        ctx = {"session": {"id": session_id}, **body_ctx}
+        url = templating.render(spec.url, ctx)
+        body = templating.render(spec.body_template, ctx) if spec.body_template else None
+        resp = await self._send(
+            spec.method,
+            url,
+            resolve_secret_headers(spec.headers),
+            body,
+            self.config.timeout_seconds,
+        )
+        if resp.status_code >= 400:
+            raise AdapterError(f"{spec.method} {url} returned HTTP {resp.status_code}")
+        return resp.json() if resp.content else None
+
+    async def reset(self, session_id: str, fixture: dict[str, Any]) -> None:
+        if not (self.config.state and self.config.state.reset):
+            raise AdapterError("adapter has no reset endpoint")
+        await self._call_endpoint(self.config.state.reset, session_id, {"fixture": fixture})
+
+    async def snapshot_state(self, session_id: str) -> dict[str, Any]:
+        if not (self.config.state and self.config.state.snapshot):
+            raise AdapterError("adapter has no state snapshot endpoint")
+        data = await self._call_endpoint(self.config.state.snapshot, session_id, {})
+        return data if isinstance(data, dict) else {"value": data}
+
+    async def install_faults(self, session_id: str, rules: list[dict[str, Any]]) -> None:
+        if not self.config.faults:
+            raise AdapterError("adapter has no faults endpoint")
+        await self._call_endpoint(self.config.faults.install, session_id, {"faults": rules})
+
+    async def fault_log(self, session_id: str) -> dict[str, Any] | None:
+        """The sandbox's record of injected faults, or None when it cannot be observed."""
+        if not (self.config.faults and self.config.faults.log):
+            return None
+        data = await self._call_endpoint(self.config.faults.log, session_id, {})
+        return data if isinstance(data, dict) else None
+
+    async def health(self) -> bool:
+        if not self.config.health_check:
+            return False
+        try:
+            await self._call_endpoint(self.config.health_check, "health", {})
+            return True
+        except AdapterError:
+            return False
+
+
+class SdkCapabilities(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    trajectory: bool = True
+    state: bool = False
+
+
+class SdkAdapterConfig(BaseModel):
+    """Agent served by the AgentReliability Python SDK (`agentrel_sdk.create_app`).
+
+    A fixed wire protocol under `{base_url}/agentrel/v1`; capabilities are declared here and
+    must match what the agent implements (the health check compares them with the agent's
+    `/capabilities` answer). The worker never imports or runs agent code.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["sdk"] = "sdk"
+    base_url: str
+    headers: dict[str, str] = Field(default_factory=dict)
+    timeout_seconds: float = Field(default=30, gt=0, le=600)
+    capabilities: SdkCapabilities = Field(default_factory=SdkCapabilities)
+
+    @field_validator("headers")
+    @classmethod
+    def _no_inline_secrets(cls, v: dict[str, str]) -> dict[str, str]:
+        return check_secret_headers(v)
+
+    def to_http(self) -> HttpAdapterConfig:
+        root = self.base_url.rstrip("/") + "/agentrel/v1"
+        state = None
+        if self.capabilities.state:
+            state = StateConfig(
+                reset=EndpointSpec(
+                    url=root + "/sessions/{{session.id}}/reset",
+                    method="POST",
+                    headers=self.headers,
+                    body_template={"fixture": "{{fixture}}"},
+                ),
+                snapshot=EndpointSpec(url=root + "/sessions/{{session.id}}/state", headers=self.headers),
+            )
+        return HttpAdapterConfig(
+            endpoint=root + "/invoke",
+            method="POST",
+            headers=self.headers,
+            request_template={
+                "message": "{{request.message}}",
+                "session_id": "{{session.id}}",
+                "turn_index": "{{request.turn_index}}",
+                "history": "{{request.history}}",
+                "input": "{{input}}",
+                "config": "{{config}}",
+            },
+            response_mapping=ResponseMapping(
+                output="output",
+                structured="structured",
+                spans="spans" if self.capabilities.trajectory else None,
+            ),
+            session_header=None,
+            timeout_seconds=self.timeout_seconds,
+            health_check=EndpointSpec(url=root + "/health", headers=self.headers),
+            state=state,
+        )
+
+
+def parse_adapter_config(adapter_config: dict[str, Any]) -> HttpAdapterConfig | SdkAdapterConfig:
+    kind = adapter_config.get("type", "http")
+    if kind == "http":
+        return HttpAdapterConfig.model_validate(adapter_config)
+    if kind == "sdk":
+        return SdkAdapterConfig.model_validate(adapter_config)
+    raise AdapterError(f"unsupported adapter type '{kind}'")
+
+
+def build_adapter(adapter_config: dict[str, Any], transport: Any = None) -> HttpAgentAdapter:
+    cfg = parse_adapter_config(adapter_config)
+    http = cfg.to_http() if isinstance(cfg, SdkAdapterConfig) else cfg
+    return HttpAgentAdapter(http, transport)
