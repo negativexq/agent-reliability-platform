@@ -1,0 +1,58 @@
+"""Judge configuration (§14.2). Declarative; validated by Pydantic; versioned by digest."""
+
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+PROMPT_VERSIONS = ("judge-v1",)
+
+
+class ScoreScale(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    min: float = 1
+    max: float = 5
+
+    @model_validator(mode="after")
+    def _order(self) -> "ScoreScale":
+        if self.max <= self.min:
+            raise ValueError("score_scale.max must be greater than score_scale.min")
+        return self
+
+
+class JudgeExample(BaseModel):
+    """Few-shot example. Keep examples short; they are sent with every judge call."""
+
+    model_config = ConfigDict(extra="forbid")
+    conversation: str = Field(max_length=4000)
+    score: float
+    rationale: str = Field(max_length=1000)
+
+
+class JudgeDefinition(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    slug: str = Field(pattern=r"^[a-z0-9][a-z0-9\-]{1,63}$")
+    name: str = Field(min_length=1, max_length=200)
+    provider: str = Field(description="model provider slug")
+    model: str | None = Field(default=None, description="defaults to the provider's default model")
+    prompt_version: Literal["judge-v1"] = "judge-v1"
+    rubric_version: str = Field(default="1", max_length=32)
+    guidelines: str = Field(
+        default="", max_length=8000, description="house rubric applied to every criterion"
+    )
+    score_scale: ScoreScale = Field(default_factory=ScoreScale)
+    pass_threshold: float = 4
+    temperature: float = Field(default=0.0, ge=0, le=2)
+    max_tokens: int = Field(default=800, ge=64, le=8000)
+    examples: list[JudgeExample] = Field(default_factory=list, max_length=10)
+    include_tool_calls: bool = True
+    include_state_changes: bool = True
+
+    @model_validator(mode="after")
+    def _threshold_in_scale(self) -> "JudgeDefinition":
+        s = self.score_scale
+        if not s.min <= self.pass_threshold <= s.max:
+            raise ValueError("pass_threshold must lie within score_scale")
+        for ex in self.examples:
+            if not s.min <= ex.score <= s.max:
+                raise ValueError("example scores must lie within score_scale")
+        return self

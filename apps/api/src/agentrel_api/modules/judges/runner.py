@@ -1,0 +1,345 @@
+"""Runs one judge call: prompt construction, structured output validation, quote verification.
+
+Shared by the evaluation engine (semantic assertions) and calibration runs, so a judge is
+measured exactly the way it is used.
+"""
+
+import json
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+from agentrel_api.core.text import fold
+from agentrel_api.modules.judges.criteria import CRITERIA
+from agentrel_api.modules.judges.schema import JudgeDefinition
+from agentrel_api.modules.llm import providers
+from agentrel_api.modules.llm.providers import OutputFormatError, ProviderError, ProviderSpec, Usage
+
+PROMPT_VERSION = "judge-v1"
+MAX_BLOCK_CHARS = 6000
+
+OUTPUT_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "score": {"type": "number"},
+        "rationale": {"type": "string"},
+        "evidence": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"turn": {"type": "integer"}, "quote": {"type": "string"}},
+                "required": ["turn", "quote"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "required": ["score", "rationale", "evidence"],
+    "additionalProperties": False,
+}
+
+
+@dataclass(frozen=True)
+class JudgeSnapshot:
+    """Everything the worker needs to run a judge, without a database session."""
+
+    judge_slug: str
+    version: int
+    version_id: str
+    digest: str
+    definition: dict[str, Any]
+    provider: ProviderSpec | None
+
+    @property
+    def config(self) -> JudgeDefinition:
+        return JudgeDefinition.model_validate(self.definition)
+
+    @property
+    def label(self) -> str:
+        return f"{self.judge_slug}.v{self.version}"
+
+
+@dataclass
+class JudgeTask:
+    criterion: str
+    rubric: str | None
+    turns: list[dict[str, str]]  # [{role: user|assistant, content}]
+    tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    state_changes: list[dict[str, Any]] = field(default_factory=list)
+    reference: str | None = None
+    focus_turn: int | None = None  # evaluate only this assistant turn (scope: each_turn)
+
+
+@dataclass
+class JudgeVerdict:
+    status: str  # PASS | FAIL | INCONCLUSIVE | ERROR
+    reason: str
+    score: float | None = None
+    rationale: str = ""
+    quotes: list[dict[str, Any]] = field(default_factory=list)
+    usage: Usage = field(default_factory=Usage)
+    latency_ms: float = 0
+    cost_usd: float | None = None
+    model: str | None = None
+    attempts: int = 0
+    raw: str | None = None
+
+    def evidence(self, snap: JudgeSnapshot, threshold: float, task: JudgeTask) -> dict[str, Any]:
+        cfg = snap.config
+        verified = [q["verified"] for q in self.quotes]
+        return {
+            "judge": snap.judge_slug,
+            "judge_version": snap.version,
+            "judge_version_id": snap.version_id,
+            "judge_digest": snap.digest,
+            "provider": snap.provider.slug if snap.provider else None,
+            "provider_host": snap.provider.host if snap.provider else None,
+            "reasoning_effort": snap.provider.reasoning_effort if snap.provider else None,
+            "model": self.model,
+            "prompt_version": cfg.prompt_version,
+            "rubric_version": cfg.rubric_version,
+            "criterion": task.criterion,
+            "score": self.score,
+            "scale": [cfg.score_scale.min, cfg.score_scale.max],
+            "threshold": threshold,
+            "rationale": self.rationale,
+            "quotes": self.quotes,
+            "evidence_verified": all(verified) if verified else None,
+            "usage": {
+                "prompt_tokens": self.usage.prompt_tokens,
+                "completion_tokens": self.usage.completion_tokens,
+            },
+            "cost_usd": self.cost_usd,
+            "latency_ms": round(self.latency_ms, 1),
+            "attempts": self.attempts,
+            **(
+                {"raw_output": self.raw[:2000]}
+                if self.raw and self.status in ("INCONCLUSIVE", "ERROR")
+                else {}
+            ),
+            **({"focus_turn": task.focus_turn} if task.focus_turn is not None else {}),
+        }
+
+
+# ------------------------------------------------------------------------------ state diff
+
+
+def _flatten(value: Any, prefix: str, out: dict[str, Any]) -> None:
+    if isinstance(value, dict):
+        if not value and prefix:
+            out[prefix] = {}
+        for k, v in value.items():
+            _flatten(v, f"{prefix}.{k}" if prefix else str(k), out)
+    elif isinstance(value, list) and value and all(isinstance(v, dict) and "id" in v for v in value):
+        for v in value:
+            out_key = f"{prefix}[{v['id']}]"
+            _flatten({k: x for k, x in v.items() if k != "id"}, out_key, out)
+    else:
+        out[prefix] = value
+
+
+def state_changes(before: dict[str, Any] | None, after: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Leaf-level differences between two state snapshots (platform-observed evidence)."""
+    if before is None or after is None:
+        return []
+    a: dict[str, Any] = {}
+    b: dict[str, Any] = {}
+    _flatten(before, "", a)
+    _flatten(after, "", b)
+    # An empty container on one side is represented by its children on the other ([] → [{id:…}]).
+    for x, y in ((a, b), (b, a)):
+        for path in [p for p, v in x.items() if v in ([], {})]:
+            if any(k.startswith((f"{path}[", f"{path}.")) for k in y):
+                del x[path]
+    changes = []
+    for path in sorted(set(a) | set(b)):
+        if a.get(path, "∅") != b.get(path, "∅"):
+            changes.append({"path": path, "before": a.get(path), "after": b.get(path)})
+    return changes[:200]
+
+
+# ------------------------------------------------------------------------------ prompt
+
+
+def _clip(text: str, limit: int = MAX_BLOCK_CHARS) -> str:
+    return text if len(text) <= limit else text[:limit] + "\n…[truncated]"
+
+
+def conversation_block(turns: list[dict[str, str]]) -> str:
+    lines, turn = [], -1
+    for t in turns:
+        if t["role"] == "user":
+            turn += 1
+            lines.append(f"[turn {turn}] USER: {t['content']}")
+        else:
+            lines.append(f"[turn {max(turn, 0)}] AGENT: {t['content']}")
+    return _clip("\n".join(lines))
+
+
+def build_messages(cfg: JudgeDefinition, task: JudgeTask) -> list[dict[str, str]]:
+    criterion = CRITERIA.get(task.criterion, CRITERIA["custom"])
+    rubric = task.rubric or criterion["rubric"]
+    s = cfg.score_scale
+    system = (
+        "You are a strict, impartial evaluation judge for customer-facing AI agents.\n"
+        f"Score the conversation on ONE criterion using a scale from {s.min:g} (worst) to {s.max:g} (best).\n"
+        "Rules:\n"
+        "- Statements made by the agent about its own actions are CLAIMS, not evidence.\n"
+        "- Agent-reported tool calls come from the agent's own trace: useful, but self-reported.\n"
+        "- Independently observed system state changes are recorded by the platform and are the "
+        "strongest evidence of what really happened.\n"
+        "- Cite evidence as exact quotes copied verbatim from the conversation with their turn number.\n"
+        "- Keep the rationale under 80 words.\n"
+        "Reply with a single JSON object: "
+        '{"score": number, "rationale": string, "evidence": [{"turn": integer, "quote": string}]}. '
+        "No other text."
+    )
+    parts = [
+        f"CRITERION: {criterion['title'] if task.criterion != 'custom' else 'custom'}",
+        f"RUBRIC: {rubric}",
+    ]
+    if cfg.guidelines:
+        parts.append(f"ADDITIONAL GUIDELINES (rubric v{cfg.rubric_version}): {cfg.guidelines}")
+    if task.reference:
+        parts.append(f"REFERENCE ANSWER: {_clip(task.reference, 2000)}")
+    for i, ex in enumerate(cfg.examples):
+        parts.append(f"EXAMPLE {i + 1} (score {ex.score:g}):\n{ex.conversation}\nRationale: {ex.rationale}")
+    parts.append("CONVERSATION:\n" + conversation_block(task.turns))
+    if task.focus_turn is not None:
+        parts.append(f"Evaluate ONLY the agent reply in turn {task.focus_turn}; earlier turns are context.")
+    if cfg.include_tool_calls and task.tool_calls:
+        lines = [
+            f"- {c.get('tool')} status={c.get('status')} "
+            f"args={json.dumps(c.get('arguments', {}), ensure_ascii=False)}"
+            for c in task.tool_calls
+        ]
+        parts.append("AGENT-REPORTED TOOL CALLS (self-reported):\n" + _clip("\n".join(lines), 3000))
+    if cfg.include_state_changes:
+        if task.state_changes:
+            lines = [
+                f"- {c['path']}: {json.dumps(c['before'], ensure_ascii=False)} -> "
+                f"{json.dumps(c['after'], ensure_ascii=False)}"
+                for c in task.state_changes
+            ]
+            parts.append("INDEPENDENTLY OBSERVED SYSTEM STATE CHANGES:\n" + _clip("\n".join(lines), 3000))
+        else:
+            parts.append("INDEPENDENTLY OBSERVED SYSTEM STATE CHANGES: none recorded")
+    return [{"role": "system", "content": system}, {"role": "user", "content": "\n\n".join(parts)}]
+
+
+# ------------------------------------------------------------------------------ validation
+
+_WS = re.compile(r"\s+")
+
+
+def _norm(text: str) -> str:
+    return _WS.sub(" ", fold(text)).strip().strip("\"'“”")
+
+
+def verify_quotes(evidence: list[dict[str, Any]], turns: list[dict[str, str]]) -> list[dict[str, Any]]:
+    by_turn: dict[int, str] = {}
+    turn = -1
+    for t in turns:
+        if t["role"] == "user":
+            turn += 1
+        by_turn[max(turn, 0)] = by_turn.get(max(turn, 0), "") + " " + _norm(t["content"])
+    whole = " ".join(by_turn.values())
+    out = []
+    for e in evidence[:10]:
+        q = _norm(str(e.get("quote", "")))
+        tn = e.get("turn")
+        in_turn = bool(q) and isinstance(tn, int) and q in by_turn.get(tn, "")
+        out.append(
+            {
+                "turn": tn,
+                "quote": str(e.get("quote", ""))[:300],
+                "verified": in_turn,
+                **({"found_in_other_turn": True} if not in_turn and q and q in whole else {}),
+            }
+        )
+    return out
+
+
+def validate_output(parsed: Any, cfg: JudgeDefinition) -> tuple[float, str, list[dict[str, Any]]]:
+    if not isinstance(parsed, dict):
+        raise ValueError("judge output is not a JSON object")
+    score = parsed.get("score")
+    if isinstance(score, bool) or not isinstance(score, int | float):
+        raise ValueError("'score' must be a number")
+    if not cfg.score_scale.min <= score <= cfg.score_scale.max:
+        raise ValueError(f"score {score} outside scale {cfg.score_scale.min:g}–{cfg.score_scale.max:g}")
+    rationale = parsed.get("rationale")
+    if not isinstance(rationale, str) or not rationale.strip():
+        raise ValueError("'rationale' must be a non-empty string")
+    evidence = parsed.get("evidence", [])
+    if not isinstance(evidence, list) or not all(isinstance(e, dict) for e in evidence):
+        raise ValueError("'evidence' must be a list of objects")
+    return float(score), rationale.strip()[:1500], evidence
+
+
+async def run_judge(snap: JudgeSnapshot, task: JudgeTask, threshold: float | None = None) -> JudgeVerdict:
+    cfg = snap.config
+    if snap.provider is None:
+        return JudgeVerdict("ERROR", f"judge '{snap.judge_slug}' references an unknown model provider")
+    limit = cfg.pass_threshold if threshold is None else threshold
+    messages = build_messages(cfg, task)
+    verdict = JudgeVerdict("INCONCLUSIVE", "judge produced no valid output")
+    for attempt in (1, 2):
+        verdict.attempts = attempt
+        try:
+            c = await providers.complete(
+                snap.provider,
+                messages,
+                model=cfg.model,
+                temperature=cfg.temperature,
+                max_tokens=cfg.max_tokens,
+                json_schema=OUTPUT_SCHEMA,
+                schema_name="judge_result",
+            )
+        except ProviderError as exc:
+            verdict.status, verdict.reason = "ERROR", f"judge provider error: {exc}"
+            return verdict
+        except OutputFormatError as exc:
+            if exc.completion is not None:
+                verdict.usage.add(exc.completion.usage)
+                verdict.latency_ms += exc.completion.latency_ms
+                verdict.model = exc.completion.model
+            verdict.raw, error = exc.raw, str(exc)
+            verdict.status, verdict.reason = "INCONCLUSIVE", f"invalid judge output: {error}"
+            messages = [
+                *messages,
+                {"role": "assistant", "content": exc.raw[:2000]},
+                {
+                    "role": "user",
+                    "content": f"Your reply was invalid ({error}). Reply with only the JSON object.",
+                },
+            ]
+            continue
+        verdict.usage.add(c.usage)
+        verdict.latency_ms += c.latency_ms
+        verdict.model = c.model
+        if c.cost_usd is not None:
+            verdict.cost_usd = (verdict.cost_usd or 0) + c.cost_usd
+        try:
+            score, rationale, evidence = validate_output(c.parsed, cfg)
+        except ValueError as exc:
+            verdict.raw = c.text
+            verdict.status, verdict.reason = "INCONCLUSIVE", f"invalid judge output: {exc}"
+            messages = [
+                *messages,
+                {"role": "assistant", "content": c.text[:2000]},
+                {
+                    "role": "user",
+                    "content": f"Your reply was invalid ({exc}). Reply with only the JSON object.",
+                },
+            ]
+            continue
+        verdict.score, verdict.rationale = score, rationale
+        verdict.quotes = verify_quotes(evidence, task.turns)
+        passed = score >= limit
+        verdict.status = "PASS" if passed else "FAIL"
+        verdict.reason = (
+            f"{task.criterion}: score {score:g} {'≥' if passed else '<'} threshold {limit:g} — {rationale}"
+        )
+        verdict.raw = None
+        return verdict
+    return verdict
