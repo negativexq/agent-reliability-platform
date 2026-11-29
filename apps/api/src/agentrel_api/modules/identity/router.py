@@ -30,8 +30,9 @@ def key_out(k: ApiKey, email: str) -> dict[str, Any]:
 
 
 @router.get("/me")
-def me(p: Principal = Depends(reader)) -> dict[str, Any]:
-    return {"email": p.email, "role": p.role, "workspace_id": p.workspace_id, "api_key_id": p.api_key_id}
+def me(p: Principal = Depends(reader), db: Session = Depends(get_db)) -> dict[str, Any]:
+    name = db.scalar(select(User.name).where(User.email == p.email))
+    return {"email": p.email, "name": name, "role": p.role, "workspace_id": p.workspace_id, "api_key_id": p.api_key_id}
 
 
 @router.get("/members")
