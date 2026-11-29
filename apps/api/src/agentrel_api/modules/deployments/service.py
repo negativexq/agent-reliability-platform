@@ -1,0 +1,904 @@
+"""Environments, deployments, promotion and rollback (§28, ADR-0016).
+
+The API decides *whether* an artifact may run in an environment (deterministic checks against
+the release decision for the exact artifact, promotion order and artifact binding). Only the
+worker talks to a deployment adapter. Every transition is checked against the lifecycle and
+recorded in deployment_events and the audit log.
+"""
+
+from typing import Any
+from urllib.parse import urlsplit, urlunsplit
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from agentrel_api.core.auth import ROLE_RANK, Principal
+from agentrel_api.core.db import session_scope, utcnow
+from agentrel_api.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
+from agentrel_api.modules.agents.models import Agent, AgentVersion
+from agentrel_api.modules.audit.service import record
+from agentrel_api.modules.deployments.adapters import get_adapter
+from agentrel_api.modules.deployments.adapters.base import DeployError, DeployRequest
+from agentrel_api.modules.deployments.lifecycle import IN_PROGRESS, SERVING, check_transition
+from agentrel_api.modules.deployments.models import Deployment, DeploymentEvent, Environment
+from agentrel_api.modules.deployments.targets import (
+    TargetConfigError,
+    config_ref,
+    get_target,
+    load_targets,
+)
+from agentrel_api.modules.releases.models import Release, ReleaseDecision
+from agentrel_api.workers import queue
+from agentrel_api.workers.queue import ClaimedJob
+
+SYSTEM = "system"
+
+
+# ----------------------------------------------------------------------------- helpers
+
+
+def _transition(
+    db: Session, dep: Deployment, new: str, actor: str, reason: str = "", data: dict[str, Any] | None = None
+) -> None:
+    check_transition(dep.status, new)
+    db.add(
+        DeploymentEvent(
+            deployment_id=dep.id,
+            workspace_id=dep.workspace_id,
+            from_status=dep.status,
+            to_status=new,
+            actor=actor,
+            reason=reason[:2000],
+            data=data or {},
+        )
+    )
+    dep.status, dep.updated_at = new, utcnow()
+
+
+def _audit(db: Session, p: Principal | None, action: str, dep: Deployment, **data: Any) -> None:
+    record(
+        db,
+        p,
+        f"deployment.{action}",
+        "deployment",
+        dep.id,
+        workspace_id=dep.workspace_id,
+        data={"artifact_digest": dep.artifact_digest, "status": dep.status, **data},
+    )
+
+
+def get_environment(db: Session, p: Principal, ref: str | UUID) -> Environment:
+    q = select(Environment).where(Environment.workspace_id == p.workspace_id)
+    try:
+        q = q.where(Environment.id == UUID(str(ref)))
+    except ValueError:
+        q = q.where(Environment.slug == str(ref))
+    env = db.scalars(q).first()
+    if env is None:
+        raise NotFound("environment not found")
+    return env
+
+
+def get_deployment(db: Session, p: Principal, dep_id: UUID) -> Deployment:
+    dep = db.get(Deployment, dep_id)
+    if dep is None or dep.workspace_id != p.workspace_id:
+        raise NotFound("deployment not found")
+    return dep
+
+
+def active_deployment(db: Session, env_id: UUID) -> Deployment | None:
+    return db.scalars(
+        select(Deployment).where(Deployment.environment_id == env_id, Deployment.active)
+    ).first()
+
+
+def _require_role(p: Principal, env: Environment) -> None:
+    if ROLE_RANK[p.role] < ROLE_RANK[env.required_role]:
+        raise Forbidden(f"deploying to '{env.slug}' requires role '{env.required_role}' or higher")
+
+
+def _lock_env(db: Session, env: Environment) -> None:
+    db.execute(select(Environment.id).where(Environment.id == env.id).with_for_update())
+    busy = db.scalars(
+        select(Deployment).where(Deployment.environment_id == env.id, Deployment.status.in_(IN_PROGRESS))
+    ).first()
+    if busy is not None:
+        raise Conflict(f"environment '{env.slug}' has a deployment in progress ({busy.id}, {busy.status})")
+
+
+def latest_decision(db: Session, release_id: UUID) -> ReleaseDecision | None:
+    return db.scalars(
+        select(ReleaseDecision)
+        .where(ReleaseDecision.release_id == release_id)
+        .order_by(ReleaseDecision.created_at.desc())
+        .limit(1)
+    ).first()
+
+
+# ----------------------------------------------------------------------------- environments
+
+
+def create_environment(db: Session, p: Principal, body: dict[str, Any]) -> Environment:
+    try:
+        get_target(body["target"])
+    except TargetConfigError as exc:
+        raise ValidationFailed(str(exc)) from exc
+    exists = db.scalars(
+        select(Environment).where(
+            Environment.workspace_id == p.workspace_id, Environment.slug == body["slug"]
+        )
+    ).first()
+    if exists:
+        raise Conflict(f"environment '{body['slug']}' already exists")
+    promote_from = None
+    if body.get("promote_from"):
+        promote_from = get_environment(db, p, body["promote_from"])
+    env = Environment(
+        workspace_id=p.workspace_id,
+        slug=body["slug"],
+        name=body.get("name") or body["slug"],
+        kind=body["kind"],
+        description=body.get("description", ""),
+        target=body["target"],
+        gate=body.get("gate", "release"),
+        promote_from_id=promote_from.id if promote_from else None,
+        required_role=body.get("required_role", "engineer"),
+        auto_rollback=body.get("auto_rollback", True),
+        position=body.get("position", 0),
+        created_by=p.email,
+    )
+    if env.kind in ("staging", "production", "onprem") and env.gate != "release":
+        raise ValidationFailed(f"a {env.kind} environment must be gated by a release decision")
+    db.add(env)
+    db.flush()
+    record(
+        db,
+        p,
+        "environment.create",
+        "environment",
+        env.id,
+        data={k: v for k, v in body.items() if k != "description"},
+    )
+    db.commit()
+    return env
+
+
+def list_environments(db: Session, p: Principal) -> list[Environment]:
+    return list(
+        db.scalars(
+            select(Environment)
+            .where(Environment.workspace_id == p.workspace_id)
+            .order_by(Environment.position, Environment.created_at)
+        ).all()
+    )
+
+
+# ----------------------------------------------------------------------------- gate checks
+
+
+def _check(name: str, ok: bool | str, detail: str, **data: Any) -> dict[str, Any]:
+    status = ok if isinstance(ok, str) else ("PASS" if ok else "FAIL")
+    return {"check": name, "status": status, "detail": detail, **({"data": data} if data else {})}
+
+
+def _promotion_source(db: Session, env: Environment, digest: str) -> Deployment | None:
+    """A deployment of the same artifact in the predecessor environment that was observed
+    healthy (or, for an unobservable environment, delivered) and not rolled back."""
+    rows = db.scalars(
+        select(Deployment)
+        .where(
+            Deployment.environment_id == env.promote_from_id,
+            Deployment.artifact_digest == digest,
+            Deployment.status.in_(("HEALTHY", "SUPERSEDED", "DEPLOYED")),
+        )
+        .order_by(Deployment.created_at.desc())
+    ).all()
+    for d in rows:
+        if d.healthy_at is not None or (d.health_status == "not_observable" and d.deployed_at is not None):
+            return d
+    return None
+
+
+def gate_checks(
+    db: Session,
+    env: Environment,
+    av: AgentVersion,
+    release: Release | None,
+    *,
+    rollback_of: Deployment | None = None,
+) -> tuple[str, list[dict[str, Any]], ReleaseDecision | None]:
+    """Deterministic deployment checks. Returns (APPROVED | REVIEW_REQUIRED | BLOCKED, checks,
+    the release decision that authorizes the deployment)."""
+    checks: list[dict[str, Any]] = []
+    try:
+        target = get_target(env.target)
+        checks.append(_check("target_configured", True, f"{env.target} ({target.adapter})"))
+    except TargetConfigError as exc:
+        checks.append(_check("target_configured", False, str(exc)))
+        target = None
+
+    art = av.artifact or {}
+    bound = art.get("type") == "oci_image" and art.get("image_id") == av.artifact_digest
+    checks.append(
+        _check(
+            "artifact_bound",
+            bound,
+            f"version {av.version} is bound to image {av.artifact_digest[:19]}…"
+            if bound
+            else f"version {av.version} has no deployable artifact "
+            "(bind an OCI image when creating the version)",
+        )
+    )
+
+    decision = None
+    if env.gate == "release":
+        if release is None:
+            checks.append(
+                _check("release_decision", False, f"'{env.slug}' only accepts a release with a PASS decision")
+            )
+        else:
+            checks.append(
+                _check(
+                    "release_matches_version",
+                    release.agent_version_id == av.id and release.artifact_digest == av.artifact_digest,
+                    "the release is for exactly this version and artifact"
+                    if release.artifact_digest == av.artifact_digest
+                    else "the release's artifact digest differs from the version's bound artifact",
+                )
+            )
+            decision = latest_decision(db, release.id)
+            if decision is None:
+                checks.append(_check("release_decision", False, "the release has not been evaluated"))
+            else:
+                status = {"PASS": "PASS", "REVIEW": "REVIEW"}.get(decision.decision, "FAIL")
+                checks.append(
+                    _check(
+                        "release_decision",
+                        status,
+                        f"{decision.decision}: {decision.reason}",
+                        decision_id=str(decision.id),
+                        evidence_digest=decision.evidence_digest,
+                    )
+                )
+                ev_digest = ((decision.evidence or {}).get("release") or {}).get("artifact_digest")
+                checks.append(
+                    _check(
+                        "decision_artifact",
+                        ev_digest == release.artifact_digest,
+                        "the decision's evidence names this artifact"
+                        if ev_digest == release.artifact_digest
+                        else "the decision was made for a different artifact",
+                    )
+                )
+    elif release is not None:
+        decision = latest_decision(db, release.id)
+
+    if rollback_of is not None:
+        checks.append(
+            _check(
+                "rollback_target",
+                True,
+                f"restores an artifact that previously served '{env.slug}' (rollback of {rollback_of.id})",
+            )
+        )
+    elif env.promote_from_id:
+        src_env = db.get(Environment, env.promote_from_id)
+        src = _promotion_source(db, env, av.artifact_digest)
+        checks.append(
+            _check(
+                "promotion",
+                src is not None,
+                f"promoted from '{src_env.slug if src_env else '?'}' (deployment {src.id})"
+                if src
+                else f"this artifact has not run healthy in '{src_env.slug if src_env else '?'}'; "
+                "promote it there first",
+                **({"source_deployment_id": str(src.id)} if src else {}),
+            )
+        )
+
+    if target is not None and target.require_labels.get("org.agentrel.agent"):
+        agent = db.get(Agent, av.agent_id)
+        want = target.require_labels["org.agentrel.agent"]
+        ok = agent is not None and agent.slug == want
+        checks.append(_check("target_accepts_agent", ok, f"target '{env.target}' hosts agent '{want}'"))
+
+    statuses = {c["status"] for c in checks}
+    outcome = "BLOCKED" if "FAIL" in statuses else "REVIEW_REQUIRED" if "REVIEW" in statuses else "APPROVED"
+    return outcome, checks, decision
+
+
+# ----------------------------------------------------------------------------- requests
+
+
+def _new_deployment(
+    db: Session,
+    p: Principal | None,
+    env: Environment,
+    av: AgentVersion,
+    release: Release | None,
+    reason: str,
+    *,
+    rollback_of: Deployment | None = None,
+) -> Deployment:
+    actor = p.email if p else SYSTEM
+    adapter: str
+    try:
+        target = get_target(env.target)
+        cref, adapter = config_ref(env.target, target), target.adapter
+    except TargetConfigError:
+        cref, adapter = f"{env.target}@missing", "none"
+    current = active_deployment(db, env.id)
+    dep = Deployment(
+        workspace_id=env.workspace_id,
+        environment_id=env.id,
+        agent_id=av.agent_id,
+        agent_version_id=av.id,
+        release_id=release.id if release else None,
+        artifact_digest=av.artifact_digest,
+        artifact=av.artifact or {},
+        target=env.target,
+        adapter=adapter,
+        config_ref=cref,
+        kind="rollback" if rollback_of else "deploy",
+        previous_deployment_id=current.id if current else None,
+        rollback_of_id=rollback_of.id if rollback_of else None,
+        requested_by=actor,
+        reason=reason,
+        status="CREATED",
+        health_status="unknown",
+        active=False,
+        checks=[],
+        details={},
+    )
+    outcome, checks, decision = gate_checks(db, env, av, release, rollback_of=rollback_of)
+    if decision is not None:
+        dep.release_decision_id, dep.decision, dep.evidence_digest = (
+            decision.id,
+            decision.decision,
+            decision.evidence_digest,
+        )
+    dep.checks = checks
+    db.add(dep)
+    db.flush()
+    db.add(
+        DeploymentEvent(
+            deployment_id=dep.id,
+            workspace_id=dep.workspace_id,
+            from_status=None,
+            to_status="CREATED",
+            actor=actor,
+            reason=reason[:2000],
+        )
+    )
+    _transition(db, dep, "EVALUATING", actor, "deterministic deployment checks")
+    failed = [c["check"] for c in checks if c["status"] != "PASS"]
+    _transition(
+        db,
+        dep,
+        outcome,
+        actor,
+        "all deployment checks passed" if not failed else f"checks not passed: {', '.join(failed)}",
+        {"checks": checks},
+    )
+    _audit(
+        db,
+        p,
+        {"APPROVED": "approved", "BLOCKED": "blocked", "REVIEW_REQUIRED": "review_required"}[outcome],
+        dep,
+        environment=env.slug,
+        version=av.version,
+        release_id=str(release.id) if release else None,
+        failed_checks=failed,
+        kind=dep.kind,
+    )
+    if outcome == "APPROVED":
+        queue.enqueue(
+            db,
+            "deployment.execute",
+            {"deployment_id": str(dep.id)},
+            workspace_id=dep.workspace_id,
+            dedupe_key=f"deploy:{dep.id}",
+            priority=5,
+        )
+    return dep
+
+
+def request_deployment(
+    db: Session,
+    p: Principal,
+    *,
+    environment: str,
+    release_id: UUID | None,
+    agent_version_id: UUID | None,
+    reason: str,
+) -> Deployment:
+    env = get_environment(db, p, environment)
+    _require_role(p, env)
+    release = None
+    if release_id:
+        release = db.get(Release, release_id)
+        if release is None or release.workspace_id != p.workspace_id:
+            raise NotFound("release not found")
+        if agent_version_id and agent_version_id != release.agent_version_id:
+            raise ValidationFailed("agent_version_id does not match the release")
+        agent_version_id = release.agent_version_id
+    if agent_version_id is None:
+        raise ValidationFailed("give release_id (or agent_version_id for an ungated environment)")
+    av = db.get(AgentVersion, agent_version_id)
+    if av is None or av.workspace_id != p.workspace_id:
+        raise NotFound("agent version not found")
+    _lock_env(db, env)
+    dep = _new_deployment(db, p, env, av, release, reason)
+    db.commit()
+    return dep
+
+
+def rollback_candidate(db: Session, current: Deployment) -> Deployment | None:
+    rows = db.scalars(
+        select(Deployment)
+        .where(
+            Deployment.environment_id == current.environment_id,
+            Deployment.id != current.id,
+            Deployment.agent_id == current.agent_id,
+            Deployment.artifact_digest != current.artifact_digest,
+            Deployment.status == "SUPERSEDED",
+            Deployment.created_at < current.created_at,
+        )
+        .order_by(Deployment.deployed_at.desc())
+    ).all()
+    for d in rows:
+        if d.healthy_at is not None or d.health_status == "not_observable":
+            return d
+    return None
+
+
+def _start_rollback(
+    db: Session, p: Principal | None, current: Deployment, target_dep: Deployment, reason: str
+) -> Deployment:
+    env = db.get(Environment, current.environment_id)
+    av = db.get(AgentVersion, target_dep.agent_version_id)
+    assert env is not None and av is not None
+    release = db.get(Release, target_dep.release_id) if target_dep.release_id else None
+    outcome, checks, _ = gate_checks(db, env, av, release, rollback_of=current)
+    if outcome != "APPROVED":
+        failed = [c for c in checks if c["status"] != "PASS"]
+        _audit(
+            db,
+            p,
+            "rollback_refused",
+            current,
+            to_deployment_id=str(target_dep.id),
+            failed_checks=[c["check"] for c in failed],
+        )
+        db.commit()
+        raise Conflict(
+            "rollback refused: the previous artifact is no longer authorized for this environment ("
+            + "; ".join(f"{c['check']}: {c['detail']}" for c in failed)
+            + ")"
+        )
+    actor = p.email if p else SYSTEM
+    pre = current.status
+    current.details = {**(current.details or {}), "pre_rollback_status": pre}
+    _transition(db, current, "ROLLING_BACK", actor, reason, {"to_deployment_id": str(target_dep.id)})
+    _audit(db, p, "rollback_requested", current, to_deployment_id=str(target_dep.id), reason=reason)
+    return _new_deployment(db, p, env, av, release, f"rollback: {reason}", rollback_of=current)
+
+
+def request_rollback(
+    db: Session, p: Principal, dep_id: UUID, *, reason: str, to_deployment_id: UUID | None
+) -> Deployment:
+    current = get_deployment(db, p, dep_id)
+    env = db.get(Environment, current.environment_id)
+    assert env is not None
+    _require_role(p, env)
+    _lock_env(db, env)
+    db.refresh(current)
+    if not current.active or current.status not in ("DEPLOYED", "HEALTHY", "UNHEALTHY"):
+        raise Conflict(f"only the serving deployment can be rolled back (status {current.status})")
+    if to_deployment_id:
+        target_dep = get_deployment(db, p, to_deployment_id)
+        ok = (
+            target_dep.environment_id == current.environment_id
+            and target_dep.agent_id == current.agent_id
+            and target_dep.artifact_digest != current.artifact_digest
+            and target_dep.status == "SUPERSEDED"
+            and (target_dep.healthy_at is not None or target_dep.health_status == "not_observable")
+        )
+        if not ok:
+            raise Conflict(
+                "rollback target must be an earlier deployment of the same agent, with a different "
+                "artifact, that served this environment and was observed healthy"
+            )
+    else:
+        cand = rollback_candidate(db, current)
+        if cand is None:
+            raise Conflict("no earlier healthy deployment in this environment to roll back to")
+        target_dep = cand
+    new = _start_rollback(db, p, current, target_dep, reason)
+    db.commit()
+    return new
+
+
+def request_health_check(db: Session, p: Principal, dep_id: UUID) -> Deployment:
+    dep = get_deployment(db, p, dep_id)
+    if not dep.active:
+        raise Conflict("only the serving deployment can be health-checked")
+    queue.enqueue(
+        db,
+        "deployment.health",
+        {"deployment_id": str(dep.id)},
+        workspace_id=dep.workspace_id,
+        dedupe_key=f"health:{dep.id}:{utcnow():%Y%m%d%H%M%S}",
+        priority=20,
+    )
+    db.commit()
+    return dep
+
+
+# ----------------------------------------------------------------------------- worker
+
+
+def _deploy_request(db: Session, dep: Deployment) -> DeployRequest:
+    env = db.get(Environment, dep.environment_id)
+    av = db.get(AgentVersion, dep.agent_version_id)
+    agent = db.get(Agent, dep.agent_id)
+    assert env is not None and av is not None and agent is not None
+    target = get_target(dep.target)
+    if config_ref(dep.target, target) != dep.config_ref:
+        raise DeployError(
+            "the target configuration changed after the deployment was approved; request it again"
+        )
+    return DeployRequest(
+        deployment_id=str(dep.id),
+        environment=env.slug,
+        agent=agent.slug,
+        version=av.version,
+        artifact_digest=dep.artifact_digest,
+        artifact=dep.artifact or {},
+        target_name=dep.target,
+        target=target,
+        config_ref=dep.config_ref,
+        release={
+            "id": str(dep.release_id),
+            "decision_id": str(dep.release_decision_id),
+            "decision": dep.decision,
+            "evidence_digest": dep.evidence_digest,
+        }
+        if dep.release_id
+        else None,
+    )
+
+
+def _fail(db: Session, dep: Deployment, error: str) -> None:
+    dep.error = error[:2000]
+    dep.ended_at = utcnow()
+    _transition(db, dep, "FAILED", SYSTEM, error)
+    _audit(db, None, "failed", dep, error=error[:500])
+    if dep.rollback_of_id:
+        prev = db.get(Deployment, dep.rollback_of_id, with_for_update=True)
+        if prev is not None and prev.status == "ROLLING_BACK":
+            back = (prev.details or {}).get("pre_rollback_status", "UNHEALTHY")
+            _transition(
+                db, prev, back, SYSTEM, "rollback could not be completed; the deployment keeps serving"
+            )
+
+
+def _activate(db: Session, dep: Deployment, result_endpoint: str | None, details: dict[str, Any]) -> None:
+    prev = db.scalars(
+        select(Deployment)
+        .where(Deployment.environment_id == dep.environment_id, Deployment.active)
+        .with_for_update()
+    ).first()
+    now = utcnow()
+    if prev is not None and prev.id != dep.id:
+        prev.active, prev.ended_at = False, now
+        db.flush()
+        if dep.kind == "rollback" and prev.id == dep.rollback_of_id and prev.status == "ROLLING_BACK":
+            _transition(db, prev, "ROLLED_BACK", SYSTEM, f"replaced by rollback deployment {dep.id}")
+            _audit(db, None, "rolled_back", prev, restored_deployment_id=str(dep.id))
+        elif prev.status in SERVING and prev.status != "ROLLING_BACK":
+            _transition(db, prev, "SUPERSEDED", SYSTEM, f"replaced by deployment {dep.id}")
+    dep.active, dep.deployed_at, dep.endpoint = True, now, result_endpoint
+    dep.details = {**(dep.details or {}), "deploy": details}
+    _transition(db, dep, "DEPLOYED", SYSTEM, "adapter deployed the artifact", {"endpoint": result_endpoint})
+    _audit(db, None, "deployed", dep, endpoint=result_endpoint)
+
+
+def _apply_health(
+    db: Session, dep: Deployment, status: str, details: dict[str, Any], *, post_deploy: bool
+) -> None:
+    now = utcnow()
+    dep.health_checked_at = now
+    dep.details = {**(dep.details or {}), "last_health": {**details, "status": status, "at": now.isoformat()}}
+    if status == "not_observable":
+        dep.health_status = "not_observable"
+        return
+    new = "HEALTHY" if status == "healthy" else "UNHEALTHY"
+    dep.health_status = status
+    if dep.status != new and dep.status in ("DEPLOYED", "HEALTHY", "UNHEALTHY"):
+        _transition(db, dep, new, SYSTEM, "health check " + status, {"health": details})
+        _audit(db, None, status, dep)
+    if new == "HEALTHY" and dep.healthy_at is None:
+        dep.healthy_at = now
+    if new == "UNHEALTHY" and post_deploy and dep.kind == "deploy":
+        env = db.get(Environment, dep.environment_id)
+        if env is not None and env.auto_rollback:
+            cand = rollback_candidate(db, dep)
+            if cand is None:
+                db.add(
+                    DeploymentEvent(
+                        deployment_id=dep.id,
+                        workspace_id=dep.workspace_id,
+                        from_status=dep.status,
+                        to_status=dep.status,
+                        actor=SYSTEM,
+                        reason="automatic rollback skipped: no earlier healthy deployment",
+                    )
+                )
+                return
+            try:
+                db.flush()
+                _start_rollback(
+                    db, None, dep, cand, "automatic rollback: post-deployment health check failed"
+                )
+            except Conflict as exc:
+                db.add(
+                    DeploymentEvent(
+                        deployment_id=dep.id,
+                        workspace_id=dep.workspace_id,
+                        from_status=dep.status,
+                        to_status=dep.status,
+                        actor=SYSTEM,
+                        reason=str(exc)[:2000],
+                    )
+                )
+
+
+def handle_execute(job: ClaimedJob) -> None:
+    dep_id = UUID(job.payload["deployment_id"])
+    with session_scope() as db:
+        dep = db.get(Deployment, dep_id, with_for_update=True)
+        if dep is None or dep.status not in ("APPROVED", "DEPLOYING"):
+            return
+        try:
+            req = _deploy_request(db, dep)
+        except (DeployError, TargetConfigError) as exc:
+            _fail(db, dep, str(exc))
+            return
+        if dep.status == "APPROVED":
+            _transition(db, dep, "DEPLOYING", SYSTEM, f"adapter {dep.adapter} on target {dep.target}")
+        adapter_name = dep.adapter
+    adapter = get_adapter(adapter_name)
+    try:
+        result = adapter.deploy(req)
+    except DeployError as exc:
+        with session_scope() as db:
+            dep = db.get(Deployment, dep_id, with_for_update=True)
+            if dep is not None and dep.status == "DEPLOYING":
+                _fail(db, dep, str(exc))
+        return
+    with session_scope() as db:
+        dep = db.get(Deployment, dep_id, with_for_update=True)
+        assert dep is not None
+        if dep.status != "DEPLOYING":
+            return
+        _activate(db, dep, result.endpoint, result.details)
+    health = adapter.health(req)
+    with session_scope() as db:
+        dep = db.get(Deployment, dep_id, with_for_update=True)
+        assert dep is not None
+        _apply_health(db, dep, health.status, health.details, post_deploy=True)
+
+
+def on_execute_exhausted(job: ClaimedJob, error: str) -> None:
+    with session_scope() as db:
+        dep = db.get(Deployment, UUID(job.payload["deployment_id"]), with_for_update=True)
+        if dep is not None and dep.status in ("APPROVED", "DEPLOYING"):
+            _fail(db, dep, f"deployment job failed: {error}")
+
+
+def handle_health(job: ClaimedJob) -> None:
+    dep_id = UUID(job.payload["deployment_id"])
+    with session_scope() as db:
+        dep = db.get(Deployment, dep_id)
+        if dep is None or not dep.active or dep.status not in ("DEPLOYED", "HEALTHY", "UNHEALTHY"):
+            return
+        try:
+            req = _deploy_request(db, dep)
+        except (DeployError, TargetConfigError):
+            return
+        adapter_name = dep.adapter
+    health = get_adapter(adapter_name).health(req, timeout_s=5)
+    with session_scope() as db:
+        dep = db.get(Deployment, dep_id, with_for_update=True)
+        if dep is not None and dep.active:
+            _apply_health(db, dep, health.status, health.details, post_deploy=False)
+
+
+# ----------------------------------------------------------------------------- evaluation runs
+
+
+def run_target(
+    db: Session, p: Principal, av: AgentVersion, *, deployment_id: UUID | None, environment: str | None
+) -> dict[str, Any]:
+    """Pins an evaluation run to a serving deployment: the run then exercises the deployed
+    artifact instead of the endpoint in the version's adapter config (artifact provenance)."""
+    if environment:
+        env = get_environment(db, p, environment)
+        dep = active_deployment(db, env.id)
+        if dep is None:
+            raise Conflict(f"nothing is deployed in '{env.slug}'")
+    else:
+        assert deployment_id is not None
+        dep = get_deployment(db, p, deployment_id)
+        found = db.get(Environment, dep.environment_id)
+        assert found is not None
+        env = found
+    if not dep.active or dep.status != "HEALTHY" or not dep.endpoint:
+        raise Conflict(f"deployment {dep.id} is not serving and healthy (status {dep.status})")
+    if dep.agent_version_id != av.id:
+        raise ValidationFailed("the deployment runs a different agent version")
+    if (av.adapter_config or {}).get("type") != "http":
+        raise ValidationFailed("only HTTP agents can be evaluated against a deployment")
+    return {
+        "deployment_id": str(dep.id),
+        "environment": env.slug,
+        "artifact_digest": dep.artifact_digest,
+        "endpoint": dep.endpoint,
+        "config_ref": dep.config_ref,
+    }
+
+
+def _rebase(url: str, origin: str) -> str:
+    u, o = urlsplit(url), urlsplit(origin)
+    return urlunsplit((o.scheme, o.netloc, u.path, u.query, u.fragment))
+
+
+def retarget_adapter_config(cfg: dict[str, Any], target: dict[str, Any] | None) -> dict[str, Any]:
+    """Agent endpoint and health check move to the deployment; state endpoints (the system of
+    record) stay where the version's config points."""
+    if not target:
+        return cfg
+    out = dict(cfg)
+    out["endpoint"] = _rebase(cfg["endpoint"], target["endpoint"])
+    if cfg.get("health_check"):
+        out["health_check"] = {
+            **cfg["health_check"],
+            "url": _rebase(cfg["health_check"]["url"], target["endpoint"]),
+        }
+    return out
+
+
+def target_still_serving(db: Session, target: dict[str, Any] | None) -> bool:
+    if not target:
+        return True
+    dep = db.get(Deployment, UUID(target["deployment_id"]))
+    return dep is not None and dep.active and dep.artifact_digest == target["artifact_digest"]
+
+
+def run_provenance(db: Session, run: Any) -> dict[str, Any] | None:
+    target = (run.config or {}).get("target")
+    if not target:
+        return None
+    dep = db.get(Deployment, UUID(target["deployment_id"]))
+    if dep is None:
+        return {**target, "valid": False, "reason": "deployment not found"}
+    served = (
+        dep.deployed_at is not None
+        and run.started_at is not None
+        and dep.deployed_at <= run.started_at
+        and (dep.ended_at is None or (run.finished_at is not None and dep.ended_at >= run.finished_at))
+    )
+    return {
+        "deployment_id": str(dep.id),
+        "environment": target.get("environment"),
+        "artifact_digest": dep.artifact_digest,
+        "config_ref": dep.config_ref,
+        "served_whole_run": served,
+    }
+
+
+# ----------------------------------------------------------------------------- output
+
+
+def deployment_brief(db: Session, dep: Deployment | None) -> dict[str, Any] | None:
+    if dep is None:
+        return None
+    av = db.get(AgentVersion, dep.agent_version_id)
+    agent = db.get(Agent, dep.agent_id)
+    env = db.get(Environment, dep.environment_id)
+    rel = db.get(Release, dep.release_id) if dep.release_id else None
+    return {
+        "id": dep.id,
+        "kind": dep.kind,
+        "status": dep.status,
+        "health_status": dep.health_status,
+        "active": dep.active,
+        "environment": env.slug if env else None,
+        "agent": {"id": agent.id, "slug": agent.slug, "name": agent.name} if agent else None,
+        "agent_version": {"id": av.id, "version": av.version} if av else None,
+        "release": {"id": rel.id, "name": rel.name} if rel else None,
+        "decision": dep.decision,
+        "artifact_digest": dep.artifact_digest,
+        "artifact_reference": (dep.artifact or {}).get("reference"),
+        "endpoint": dep.endpoint,
+        "requested_by": dep.requested_by,
+        "created_at": dep.created_at,
+        "deployed_at": dep.deployed_at,
+        "healthy_at": dep.healthy_at,
+        "ended_at": dep.ended_at,
+    }
+
+
+def deployment_out(db: Session, dep: Deployment, detail: bool = False) -> dict[str, Any]:
+    out = deployment_brief(db, dep)
+    assert out is not None
+    out.update(
+        {
+            "target": dep.target,
+            "adapter": dep.adapter,
+            "config_ref": dep.config_ref,
+            "reason": dep.reason,
+            "checks": dep.checks,
+            "error": dep.error,
+            "release_decision_id": dep.release_decision_id,
+            "evidence_digest": dep.evidence_digest,
+            "previous_deployment_id": dep.previous_deployment_id,
+            "rollback_of_id": dep.rollback_of_id,
+            "health_checked_at": dep.health_checked_at,
+        }
+    )
+    if detail:
+        out["artifact"] = dep.artifact
+        out["details"] = dep.details
+        out["previous"] = deployment_brief(
+            db, db.get(Deployment, dep.previous_deployment_id) if dep.previous_deployment_id else None
+        )
+        out["events"] = [
+            {
+                "id": e.id,
+                "from": e.from_status,
+                "to": e.to_status,
+                "actor": e.actor,
+                "reason": e.reason,
+                "at": e.created_at,
+            }
+            for e in db.scalars(
+                select(DeploymentEvent)
+                .where(DeploymentEvent.deployment_id == dep.id)
+                .order_by(DeploymentEvent.created_at, DeploymentEvent.id)
+            ).all()
+        ]
+        cand = rollback_candidate(db, dep) if dep.active else None
+        out["rollback_candidate"] = deployment_brief(db, cand)
+    return out
+
+
+def environment_out(db: Session, env: Environment) -> dict[str, Any]:
+    targets = load_targets()
+    t = targets.get(env.target)
+    from agentrel_api.modules.deployments.targets import describe
+
+    src = db.get(Environment, env.promote_from_id) if env.promote_from_id else None
+    last = db.scalars(
+        select(Deployment)
+        .where(Deployment.environment_id == env.id)
+        .order_by(Deployment.created_at.desc())
+        .limit(1)
+    ).first()
+    return {
+        "id": env.id,
+        "slug": env.slug,
+        "name": env.name,
+        "kind": env.kind,
+        "description": env.description,
+        "gate": env.gate,
+        "promote_from": src.slug if src else None,
+        "required_role": env.required_role,
+        "auto_rollback": env.auto_rollback,
+        "position": env.position,
+        "target": describe(env.target, t) if t else {"name": env.target, "missing": True},
+        "active": deployment_brief(db, active_deployment(db, env.id)),
+        "last": deployment_brief(db, last),
+    }
