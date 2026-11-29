@@ -274,7 +274,7 @@ function ExecutionPanel({ id, onClose }: { id: string; onClose: () => void }) {
                   {e.results.map((r: any) => (
                     <div key={r.index}>
                       <button className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left hover:bg-subtle" onClick={() => setOpen(open === r.index ? null : r.index)}>
-                        <Status value={r.status} />
+                        <Status value={r.status} slot />
                         <span className="mono shrink-0">{r.evaluator}</span>
                         {r.control && <span className="mono shrink-0 text-warn">{r.control}</span>}
                         {!r.required && <Badge>optional</Badge>}

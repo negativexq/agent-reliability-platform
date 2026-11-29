@@ -162,7 +162,7 @@ export function TraceExplorer() {
                       <>
                         <div className="mt-3 mb-1 text-xs text-muted">Evaluator evidence linked to this span</div>
                         {evidenceFor(selected.span_id).map((e: any, i: number) => (
-                          <div key={i} className="mb-1 flex items-start gap-2"><Status value={e.status} /><span className="mono">{e.evaluator}</span><span className="text-muted">{e.reason}</span></div>
+                          <div key={i} className="mb-1 flex items-start gap-2"><Status value={e.status} slot /><span className="mono">{e.evaluator}</span><span className="text-muted">{e.reason}</span></div>
                         ))}
                       </>
                     )}
@@ -173,7 +173,7 @@ export function TraceExplorer() {
                     <div className="space-y-1">
                       {t.evaluator_evidence.map((e: any, i: number) => (
                         <button key={i} onClick={() => e.span_id && setSel(e.span_id)} className={cx("flex w-full items-start gap-2 rounded px-1 py-0.5 text-left", e.span_id && "hover:bg-subtle")}>
-                          <Status value={e.status} />
+                          <Status value={e.status} slot />
                           <span className="mono shrink-0">{e.evaluator}</span>
                           <span className="text-muted">{e.reason}</span>
                         </button>

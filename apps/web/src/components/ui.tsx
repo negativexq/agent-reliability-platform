@@ -415,7 +415,12 @@ export function Badge({ children, tone = "neutral", className }: { children: Rea
 }
 
 /** Status badge. `compact` renders only the coloured dot (name in the tooltip and for screen readers). */
-export function Status({ value, className, compact }: { value: string | null | undefined; className?: string; compact?: boolean }) {
+/**
+ * Status badge. `slot` reserves a fixed width so the text after it lines up across list rows
+ * (PASS and FAIL, or BLOCK and REVIEW, are different widths).
+ */
+export function Status({ value, className, compact, slot }: { value: string | null | undefined; className?: string; compact?: boolean; slot?: boolean }) {
+  if (slot) return <span className="inline-flex min-w-[5.5rem] shrink-0"><Status value={value} className={className} compact={compact} /></span>;
   if (!value) return <span className="text-faint">—</span>;
   const tone = STATUS_TONE[value] ?? "neutral";
   if (compact)

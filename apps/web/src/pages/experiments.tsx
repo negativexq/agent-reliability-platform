@@ -246,7 +246,7 @@ function SideBySide({ expId, caseKey, onClose }: { expId: string; caseKey: strin
                           <div><div className="mb-0.5 text-xs text-faint">Tools</div><div className="mono text-xs">{x.tools.length ? x.tools.map((t: any) => `${t.tool}(${t.status ?? "?"})`).join(" → ") : "none"}</div></div>
                           <div><div className="mb-0.5 text-xs text-faint">State changes</div>{x.state_changes.length ? x.state_changes.map((s: any, i: number) => <div key={i} className="mono text-xs">{s.path}: {JSON.stringify(s.before)} → {JSON.stringify(s.after)}</div>) : <div className="text-xs text-faint">none</div>}</div>
                           <div className="divide-y divide-line rounded border border-line">
-                            {x.results.filter((r: any) => r.status !== "PASS").map((r: any, i: number) => <div key={i} className="px-2 py-1 text-xs"><Status value={r.status} /> <span className="mono">{r.evaluator}</span> <span className="text-muted">{r.reason}</span></div>)}
+                            {x.results.filter((r: any) => r.status !== "PASS").map((r: any, i: number) => <div key={i} className="flex items-start gap-2 px-2 py-1 text-xs"><Status value={r.status} slot /><span className="mono shrink-0">{r.evaluator}</span><span className="min-w-0 text-muted">{r.reason}</span></div>)}
                             {x.results.every((r: any) => r.status === "PASS") && <div className="px-2 py-1 text-xs text-pass">all {x.results.length} assertions passed</div>}
                           </div>
                           <Mono className="text-xs">{short(x.id)} · {ms(x.latency_ms)}</Mono>

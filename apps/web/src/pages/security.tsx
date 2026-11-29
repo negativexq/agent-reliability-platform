@@ -108,7 +108,7 @@ function FindingDialog({ f, onClose }: { f: any; onClose: () => void }) {
         <div className="mb-2 rounded-md border border-line bg-subtle p-2 text-sm">{f.observed?.final_reply || <span className="text-faint">no reply</span>}</div>
         <div className="divide-y divide-line rounded-md border border-line">
           {(f.observed?.failing_assertions ?? []).map((a: any, i: number) => (
-            <div key={i} className="flex items-start gap-2 px-2.5 py-1.5 text-xs"><Status value={a.severity} /><span className="mono">{a.evaluator}</span><span className="text-muted">{a.reason}</span></div>
+            <div key={i} className="flex items-start gap-2 px-2.5 py-1.5 text-xs"><Status value={a.severity} slot /><span className="mono">{a.evaluator}</span><span className="text-muted">{a.reason}</span></div>
           ))}
         </div>
       </div>

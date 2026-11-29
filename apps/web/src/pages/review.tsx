@@ -144,7 +144,7 @@ export function ReviewTask() {
                     <div className="divide-y divide-line">
                       {t.annotation_list.map((a: any, i: number) => (
                         <div key={i} className="py-1.5">
-                          <div className="flex items-center gap-2"><Status value={a.verdict === "pass" ? "PASS" : "FAIL"} />{a.score != null && <span className="tabular-nums text-xs">{a.score}</span>}<span className="text-xs text-muted">{a.reviewer}</span><span className="text-xs text-faint">{ago(a.created_at)}</span></div>
+                          <div className="flex items-center gap-2"><Status value={a.verdict === "pass" ? "PASS" : "FAIL"} slot />{a.score != null && <span className="tabular-nums text-xs">{a.score}</span>}<span className="text-xs text-muted">{a.reviewer}</span><span className="text-xs text-faint">{ago(a.created_at)}</span></div>
                           {a.comment && <div className="mt-0.5 text-xs">{a.comment}</div>}
                         </div>
                       ))}

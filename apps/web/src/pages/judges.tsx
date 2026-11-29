@@ -543,13 +543,13 @@ export function CalibrationRunDetail() {
                 <div className="divide-y divide-line">
                   {rows.map((x: any) => (
                     <div key={x.item_id}>
-                      <button className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-subtle" onClick={() => setOpen(open === x.item_id ? null : x.item_id)}>
-                        <span className="mono w-20 shrink-0">{x.external_id}</span>
-                        <span className="w-24 shrink-0 text-xs">human <b>{x.human_verdict}</b></span>
-                        <Status value={x.status} />
-                        <span className="tabular-nums text-xs text-muted">{x.score ?? ""}</span>
-                        <span className="min-w-0 flex-1 truncate text-xs text-muted">{x.rationale}</span>
-                        {x.agrees === false && <Badge tone="fail">disagrees</Badge>}
+                      <button className="grid w-full grid-cols-[5rem_6rem_7.5rem_1.25rem_minmax(0,1fr)_5.5rem] items-center gap-2 px-3 py-1.5 text-left hover:bg-subtle" onClick={() => setOpen(open === x.item_id ? null : x.item_id)}>
+                        <span className="mono truncate">{x.external_id}</span>
+                        <span className="text-xs">human <b>{x.human_verdict}</b></span>
+                        <span><Status value={x.status} /></span>
+                        <span className="text-right tabular-nums text-xs text-muted">{x.score ?? ""}</span>
+                        <span className="truncate text-xs text-muted">{x.rationale}</span>
+                        <span className="flex justify-end">{x.agrees === false && <Badge tone="fail">disagrees</Badge>}</span>
                       </button>
                       {open === x.item_id && (
                         <div className="grid grid-cols-[minmax(0,1fr)] gap-3 bg-subtle/50 px-3 pb-3 md:grid-cols-2">

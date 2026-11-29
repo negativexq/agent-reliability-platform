@@ -85,7 +85,7 @@ function NewRelease({ onClose }: { onClose: () => void }) {
               runs.data.items.map((r: any) => (
                 <label key={r.id} className="flex cursor-pointer items-center gap-2 border-b border-line px-3 py-1.5 last:border-0 hover:bg-subtle">
                   <input type="checkbox" checked={picked.includes(r.id)} onChange={() => setPicked((p) => (p.includes(r.id) ? p.filter((x) => x !== r.id) : [...p, r.id]))} />
-                  <Status value={r.status} /><span>{r.suite?.slug ?? r.dataset_version?.dataset}</span>
+                  <Status value={r.status} slot /><span>{r.suite?.slug ?? r.dataset_version?.dataset}</span>
                   <span className="text-muted">pass {pct(r.pass_rate)}</span><span className="ml-auto text-faint">{ago(r.created_at)}</span>
                 </label>
               ))
@@ -423,7 +423,7 @@ export function ReleaseDetail() {
                 <Panel title="Human review">
                   {r.reviews.length === 0 && <div className="mb-2 text-muted">No reviews.</div>}
                   <ul className="mb-3 space-y-1.5">
-                    {r.reviews.map((v: any) => <li key={v.id} className="flex items-start gap-2"><Status value={v.verdict} /><div><div>{v.reviewer} <span className="text-faint">· {ago(v.created_at)}</span></div>{v.comment && <div className="text-muted">{v.comment}</div>}</div></li>)}
+                    {r.reviews.map((v: any) => <li key={v.id} className="flex items-start gap-2"><Status value={v.verdict} slot /><div><div>{v.reviewer} <span className="text-faint">· {ago(v.created_at)}</span></div>{v.comment && <div className="text-muted">{v.comment}</div>}</div></li>)}
                   </ul>
                   {d?.decision === "REVIEW" ? (
                     <div className="space-y-2">
@@ -438,7 +438,7 @@ export function ReleaseDetail() {
                 </Panel>
                 <Panel title="Decision history" pad={false}>
                   <ul className="divide-y divide-line">
-                    {r.history.map((h: any) => <li key={h.id} className="flex items-center gap-2 px-3 py-1.5"><Status value={h.decision} /><span className="truncate text-muted">{h.reason}</span><span className="ml-auto shrink-0 text-xs text-faint">{ago(h.created_at)}</span></li>)}
+                    {r.history.map((h: any) => <li key={h.id} className="flex items-center gap-2 px-3 py-1.5"><Status value={h.decision} slot /><span className="truncate text-muted">{h.reason}</span><span className="ml-auto shrink-0 text-xs text-faint">{ago(h.created_at)}</span></li>)}
                   </ul>
                 </Panel>
               </div>
