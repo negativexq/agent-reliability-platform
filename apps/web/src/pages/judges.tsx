@@ -543,9 +543,9 @@ export function CalibrationRunDetail() {
                 <div className="divide-y divide-line">
                   <div className="grid w-full grid-cols-[5rem_6rem_4.5rem_7rem_minmax(0,1fr)_5.5rem] items-center gap-2 bg-subtle/50 px-3 py-1.5 text-[11.5px] font-medium text-muted" aria-hidden>
                     <span>Item</span>
-                    <span>Human label</span>
-                    <span className="text-right" title="Score the judge gave, out of the top of its scale">Judge score</span>
-                    <span>Judge verdict</span>
+                    <span className="text-center">Human label</span>
+                    <span className="text-center" title="Score the judge gave, out of the top of its scale">Judge score</span>
+                    <span className="text-center">Judge verdict</span>
                     <span>Judge rationale</span>
                     <span className="text-right">Agreement</span>
                   </div>
@@ -553,9 +553,9 @@ export function CalibrationRunDetail() {
                     <div key={x.item_id}>
                       <button className="grid w-full grid-cols-[5rem_6rem_4.5rem_7rem_minmax(0,1fr)_5.5rem] items-center gap-2 px-3 py-1.5 text-left hover:bg-subtle" onClick={() => setOpen(open === x.item_id ? null : x.item_id)}>
                         <span className="mono truncate">{x.external_id}</span>
-                        <span className="text-xs font-medium">{x.human_verdict}</span>
-                        <span className="text-right tabular-nums text-xs text-muted" title={x.score != null ? `Judge score ${x.score}${x.evidence?.scale ? ` of ${x.evidence.scale[1]}` : ""}` : undefined}>{x.score ?? ""}{x.score != null && x.evidence?.scale && <span className="text-faint">/{x.evidence.scale[1]}</span>}</span>
-                        <span><Status value={x.status} /></span>
+                        <span className="text-center text-xs font-medium">{x.human_verdict}</span>
+                        <span className="text-center tabular-nums text-xs text-muted" title={x.score != null ? `Judge score ${x.score}${x.evidence?.scale ? ` of ${x.evidence.scale[1]}` : ""}` : undefined}>{x.score ?? ""}{x.score != null && x.evidence?.scale && <span className="text-faint">/{x.evidence.scale[1]}</span>}</span>
+                        <span className="flex justify-center"><Status value={x.status} /></span>
                         <span className="truncate text-xs text-muted">{x.rationale}</span>
                         <span className="flex justify-end">{x.agrees === false && <Badge tone="fail">disagrees</Badge>}</span>
                       </button>
