@@ -126,6 +126,8 @@
 
 @layer base {
 html, body, #root { height: 100%; }
+/* The shell scrolls inside <main>; the document itself never moves or rubber-bands. */
+html, body { overflow: hidden; overscroll-behavior: none; }
 body {
   @apply bg-canvas text-fg font-sans antialiased;
   font-size: 13.5px;
@@ -157,17 +159,19 @@ button:not(:disabled), [role="button"]:not(:disabled) { cursor: pointer; }
   100% { box-shadow: 0 0 0 0 transparent; }
 }
 @keyframes menu-in { from { opacity: 0; transform: translateY(-3px) scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes toast-in { from { opacity: 0; transform: translateY(8px) scale(0.98); } to { opacity: 1; transform: none; } }
 @keyframes sheet-in { from { transform: translateX(100%); } to { transform: none; } }
 @keyframes bar-grow { from { transform: scaleY(0); } to { transform: scaleY(1); } }
 .animate-dialog { animation: dialog-in 160ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 .animate-menu { animation: menu-in 120ms cubic-bezier(0.2, 0.8, 0.2, 1); transform-origin: top; }
+.animate-toast { animation: toast-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 .animate-sheet { animation: sheet-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 .animate-fade { animation: fade-in 140ms ease-out; }
 .live-dot { animation: pulse-ring 1.8s ease-out infinite; }
 .bar-grow { transform-origin: bottom; animation: bar-grow 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
 
 @media (prefers-reduced-motion: reduce) {
-  .animate-dialog, .animate-menu, .animate-sheet, .animate-fade, .live-dot, .bar-grow { animation: none; }
+  .animate-dialog, .animate-toast, .animate-menu, .animate-sheet, .animate-fade, .live-dot, .bar-grow { animation: none; }
 }
 
 /* "agent@version" pairs (a span holding a mono part) never break inside table cells. */

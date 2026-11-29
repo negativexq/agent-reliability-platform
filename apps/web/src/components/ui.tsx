@@ -8,8 +8,8 @@ import {
   useReactTable,
 } from "@tanstack/react-table";
 import clsx from "clsx";
-import { CheckIcon as Check, WarningIcon as AlertTriangle, CaretDownIcon as ChevronDown, CaretLeftIcon as ChevronLeft, CaretRightIcon as ChevronRight, CaretUpIcon as ChevronUp, CaretUpDownIcon as ChevronUpDown, CopyIcon as Copy, TrayIcon as Inbox, CircleNotchIcon as Loader2, XIcon as X } from "@phosphor-icons/react";
-import { Children, Fragment, isValidElement, type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { CheckIcon as Check, CheckCircleIcon as CheckCircle, WarningCircleIcon as WarningCircle, InfoIcon as InfoI, WarningIcon as AlertTriangle, CaretDownIcon as ChevronDown, CaretLeftIcon as ChevronLeft, CaretRightIcon as ChevronRight, CaretUpIcon as ChevronUp, CaretUpDownIcon as ChevronUpDown, CopyIcon as Copy, TrayIcon as Inbox, CircleNotchIcon as Loader2, XIcon as X } from "@phosphor-icons/react";
+import { Children, Fragment, isValidElement, type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { ApiError } from "../lib/api";
 
@@ -681,5 +681,86 @@ export function DataTable<T>({ data, columns, onRowClick, selected, empty = "No 
       </div>
     )}
     </div>
+  );
+}
+
+
+// ------------------------------------------------------------------ toasts & confirm
+
+type ToastTone = "pass" | "fail" | "info";
+type ToastItem = { id: number; title: string; description?: ReactNode; tone: ToastTone };
+type ConfirmReq = { title: string; body?: ReactNode; confirmLabel: string; tone: "danger" | "primary"; resolve: (ok: boolean) => void };
+
+/** Tiny external store: toasts and the pending confirmation live outside React so any code can raise them. */
+const feedback = (() => {
+  let toasts: ToastItem[] = [];
+  let ask: ConfirmReq | null = null;
+  let seq = 0;
+  const subs = new Set<() => void>();
+  const emit = () => subs.forEach((f) => f());
+  return {
+    subscribe: (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; },
+    toasts: () => toasts,
+    ask: () => ask,
+    push: (t: Omit<ToastItem, "id">) => {
+      const id = ++seq;
+      toasts = [...toasts.slice(-3), { ...t, id }];
+      emit();
+      setTimeout(() => feedback.dismiss(id), t.tone === "fail" ? 7000 : 4000);
+    },
+    dismiss: (id: number) => { toasts = toasts.filter((t) => t.id !== id); emit(); },
+    confirm: (r: Omit<ConfirmReq, "resolve">) => new Promise<boolean>((resolve) => { ask = { ...r, resolve }; emit(); }),
+    settle: (ok: boolean) => { ask?.resolve(ok); ask = null; emit(); },
+  };
+})();
+
+/** Show a short notice in the corner: `toast.success("Saved")`, `toast.error("Failed", err.message)`. */
+export const toast = {
+  success: (title: string, description?: ReactNode) => feedback.push({ title, description, tone: "pass" }),
+  error: (title: string, description?: ReactNode) => feedback.push({ title, description, tone: "fail" }),
+  info: (title: string, description?: ReactNode) => feedback.push({ title, description, tone: "info" }),
+};
+
+/** Ask before a consequential action; resolves true when the user confirms. */
+export function confirmAction(opts: { title: string; body?: ReactNode; confirmLabel?: string; tone?: "danger" | "primary" }) {
+  return feedback.confirm({ confirmLabel: opts.confirmLabel ?? "Confirm", tone: opts.tone ?? "danger", title: opts.title, body: opts.body });
+}
+
+const TOAST_ICON = { pass: CheckCircle, fail: WarningCircle, info: InfoI } as const;
+const TOAST_TINT = { pass: "text-pass", fail: "text-fail", info: "text-info" } as const;
+
+/** Mount once near the root: renders toasts (polite live region) and the confirmation dialog. */
+export function FeedbackHost() {
+  const toasts = useSyncExternalStore(feedback.subscribe, feedback.toasts);
+  const ask = useSyncExternalStore(feedback.subscribe, feedback.ask);
+  return (
+    <>
+      <div className="pointer-events-none fixed right-4 bottom-4 z-[80] flex w-[min(380px,calc(100vw-2rem))] flex-col gap-2" role="status" aria-live="polite">
+        {toasts.map((t) => {
+          const I = TOAST_ICON[t.tone];
+          return (
+            <div key={t.id} className="animate-toast pointer-events-auto flex items-start gap-3 rounded-xl border border-line bg-panel p-3.5 shadow-[0_16px_40px_-12px_oklch(0.15_0.02_240/0.35)]">
+              <I size={18} weight="fill" className={cx("mt-px shrink-0", TOAST_TINT[t.tone])} aria-hidden />
+              <div className="min-w-0 flex-1">
+                <div className="text-[13px] leading-5 font-semibold">{t.title}</div>
+                {t.description && <div className="mt-0.5 text-[12.5px] leading-snug break-words text-muted">{t.description}</div>}
+              </div>
+              <button onClick={() => feedback.dismiss(t.id)} className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-faint hover:bg-subtle hover:text-fg" aria-label="Dismiss notification"><X size={13} /></button>
+            </div>
+          );
+        })}
+      </div>
+      <Dialog open={!!ask} onClose={() => feedback.settle(false)} title={ask?.title ?? ""}>
+        {ask && (
+          <div className="space-y-4">
+            {ask.body && <div className="text-[13px] leading-relaxed text-muted">{ask.body}</div>}
+            <div className="flex justify-end gap-2">
+              <Button onClick={() => feedback.settle(false)}>Cancel</Button>
+              <Button variant={ask.tone} onClick={() => feedback.settle(true)}>{ask.confirmLabel}</Button>
+            </div>
+          </div>
+        )}
+      </Dialog>
+    </>
   );
 }

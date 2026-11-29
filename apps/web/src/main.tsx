@@ -1,7 +1,8 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MutationCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { createBrowserRouter, RouterProvider } from "react-router-dom";
+import { FeedbackHost, toast } from "./components/ui";
 import { Layout } from "./components/Layout";
 import "./index.css";
 import { AgentDetail, AgentsPage } from "./pages/agents";
@@ -22,7 +23,25 @@ import { TraceExplorer, TracesPage } from "./pages/traces";
 
 document.documentElement.classList.toggle("dark", localStorage.getItem("agentrel.theme") !== "light");
 
-const qc = new QueryClient({ defaultOptions: { queries: { staleTime: 5_000, retry: 1, refetchOnWindowFocus: false } } });
+// Mutations opt into feedback with `meta`: `success` (text or (data, vars) => text) raises a toast
+// on success; `errorToast: true` raises one on failure for actions that have no inline error.
+declare module "@tanstack/react-query" {
+  interface Register {
+    mutationMeta: { success?: string | ((data: any, vars: any) => string); errorToast?: boolean };
+  }
+}
+
+const qc = new QueryClient({
+  mutationCache: new MutationCache({
+    onSuccess: (data, vars, _ctx, m) => {
+      const s = m.options.meta?.success;
+      if (s) toast.success(typeof s === "function" ? s(data, vars) : s);
+    },
+    onError: (err, _vars, _ctx, m) => {
+      if (m.options.meta?.errorToast) toast.error("Action failed", err instanceof Error ? err.message : String(err));
+    },
+  }),
+  defaultOptions: { queries: { staleTime: 5_000, retry: 1, refetchOnWindowFocus: false } } });
 
 const router = createBrowserRouter([
   {
@@ -73,6 +92,7 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={qc}>
       <RouterProvider router={router} />
+      <FeedbackHost />
     </QueryClientProvider>
   </StrictMode>,
 );
