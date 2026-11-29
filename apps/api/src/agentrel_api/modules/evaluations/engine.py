@@ -1,0 +1,382 @@
+"""Reliability engine: executes one scenario case against an agent and evaluates it.
+
+Pure orchestration: it receives a case snapshot + adapter and returns an outcome. It never
+touches the database, so the worker can call it without holding a transaction.
+"""
+
+import asyncio
+import secrets
+import time
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any
+
+from agentrel_api.modules.chaos.faults import FaultSpec, parse_faults, target_kind
+from agentrel_api.modules.evaluations.evaluators.base import EvaluationContext, EvaluationResult
+from agentrel_api.modules.evaluations.evaluators.registry import EVALUATORS, run_assertion
+from agentrel_api.modules.evaluations.evaluators.semantic import LlmServices, run_semantic
+from agentrel_api.modules.evaluations.simulation import (
+    LlmUser,
+    RuleBasedUser,
+    SimulationError,
+    Turn,
+    goal_reached,
+    make_simulator,
+)
+from agentrel_api.modules.integrations.base import (
+    AdapterError,
+    AgentRequest,
+    ExecutionContext,
+)
+from agentrel_api.modules.integrations.http_adapter import AgentFaultInjector, HttpAgentAdapter
+from agentrel_api.modules.scenarios.schema import Assertion
+from agentrel_api.modules.tracing.normalize import SpanFormatError, normalize_span, to_eval_dict
+
+
+@dataclass
+class ExecutionOutcome:
+    status: str  # passed | failed | error | inconclusive
+    trace_id: str
+    outputs: list[str] = field(default_factory=list)
+    structured: list[Any] = field(default_factory=list)
+    spans: list[dict[str, Any]] = field(default_factory=list)  # normalized (datetime)
+    state_before: dict[str, Any] | None = None
+    state_after: dict[str, Any] | None = None
+    latency_ms: float | None = None
+    turn_latencies_ms: list[float] = field(default_factory=list)
+    results: list[EvaluationResult] = field(default_factory=list)
+    error: str | None = None
+    warnings: list[str] = field(default_factory=list)
+    inputs: list[str] = field(default_factory=list)
+    simulation: dict[str, Any] | None = None
+    llm_usage: dict[str, Any] | None = None
+    faults: dict[str, Any] | None = None  # rules, injection log, rejected targets (Chaos Lab)
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _platform_span(
+    trace_id: str,
+    span_id: str,
+    parent: str | None,
+    name: str,
+    kind: str,
+    start: datetime,
+    end: datetime,
+    status: str,
+    attrs: dict[str, Any],
+) -> dict[str, Any]:
+    return normalize_span(
+        {
+            "trace_id": trace_id,
+            "span_id": span_id,
+            "parent_span_id": parent,
+            "name": name,
+            "kind": kind,
+            "status": status,
+            "start_time": start.isoformat(),
+            "end_time": end.isoformat(),
+            "attributes": {"agentrel.source": "platform", **attrs},
+        }
+    )
+
+
+def derive_status(results: list[EvaluationResult]) -> str:
+    required = [r for r in results if r.required]
+    if any(r.status == "FAIL" for r in required):
+        return "failed"
+    if any(r.status == "ERROR" for r in required):
+        return "error"
+    if any(r.status in ("INCONCLUSIVE", "SKIPPED", "PENDING_REVIEW") for r in required):
+        return "inconclusive"
+    return "passed"
+
+
+class FaultSetup:
+    """Splits a case's faults by target and keeps one report for the execution."""
+
+    def __init__(self, faults: list[FaultSpec], adapter: HttpAgentAdapter, history: list[dict[str, Any]]):
+        self.report: dict[str, Any] = {
+            "rules": [{"index": i, **f.wire()} for i, f in enumerate(faults)],
+            "log": list(history),
+            "rejected": [],
+            "log_observable": True,
+        }
+        self.service: list[tuple[int, FaultSpec]] = []
+        agent_rules = []
+        declared = set(adapter.config.faults.targets) if adapter.config.faults else set()
+        for i, f in enumerate(faults):
+            kind = target_kind(f.target)
+            if kind == "agent":
+                agent_rules.append((i, f))
+            elif kind == "service":
+                if adapter.config.faults is None:
+                    self._reject(i, f, "agent version declares no sandbox faults endpoint")
+                elif f.target not in declared:
+                    self._reject(i, f, "target not declared in adapter_config.faults.targets")
+                else:
+                    self.service.append((i, f))
+        if agent_rules:
+            adapter.agent_faults = AgentFaultInjector(agent_rules)
+        self.adapter = adapter
+        self.collected = False
+
+    def _reject(self, i: int, f: FaultSpec, reason: str) -> None:
+        self.report["rejected"].append({"rule": i, "target": f.target, "type": f.type, "reason": reason})
+
+    async def install(self, session_id: str) -> None:
+        if self.service:
+            await self.adapter.install_faults(session_id, [f.wire() for _, f in self.service])
+
+    async def collect(self, session_id: str) -> None:
+        self.collected = True
+        if self.adapter.agent_faults:
+            self.report["log"] += self.adapter.agent_faults.log
+        if not self.service:
+            return
+        data = await self.adapter.fault_log(session_id)
+        if data is None:
+            self.report["log_observable"] = False
+            return
+        for entry in data.get("log", []) if isinstance(data.get("log"), list) else []:
+            local = entry.get("rule")
+            if isinstance(local, int) and 0 <= local < len(self.service):
+                self.report["log"].append({**entry, "rule": self.service[local][0]})
+
+
+async def execute_case(
+    case: dict[str, Any],
+    adapter: HttpAgentAdapter,
+    agent_config: dict[str, Any],
+    session_id: str,
+    llm: LlmServices | None = None,
+    fault_history: list[dict[str, Any]] | None = None,
+) -> ExecutionOutcome:
+    trace_id = secrets.token_hex(16)
+    root_id = secrets.token_hex(8)
+    caps = adapter.capabilities.as_dict()
+    out = ExecutionOutcome(status="error", trace_id=trace_id)
+    timeout = float(case.get("execution", {}).get("timeout_seconds", 30))
+    root_start = _now()
+    sim_spec = case.get("simulation")
+    simulator: RuleBasedUser | LlmUser | None = None
+    fault_specs = parse_faults(case.get("faults"))
+    faults = FaultSetup(fault_specs, adapter, fault_history or []) if fault_specs else None
+    if faults:
+        out.faults = faults.report
+
+    async def invoke_turn(i: int, message: str, history: list[dict[str, str]]) -> tuple[str, list[dict]]:
+        turn_span = secrets.token_hex(8)
+        t0 = _now()
+        started = time.perf_counter()
+        status, attrs = "ok", {"turn.index": i, "input.message": message}
+        try:
+            resp = await adapter.invoke(
+                AgentRequest(
+                    message=message,
+                    session_id=session_id,
+                    turn_index=i,
+                    history=list(history),
+                    input=case.get("agent_input", {}),
+                ),
+                ExecutionContext(
+                    trace_id=trace_id,
+                    parent_span_id=turn_span,
+                    timeout_s=timeout,
+                    agent_config=agent_config,
+                ),
+            )
+        except AdapterError as exc:
+            status, attrs["error"] = "error", str(exc)
+            out.spans.append(
+                _platform_span(
+                    trace_id, turn_span, root_id, f"agent.turn[{i}]", "agent", t0, _now(), status, attrs
+                )
+            )
+            raise
+        out.turn_latencies_ms.append((time.perf_counter() - started) * 1000)
+        out.outputs.append(resp.output)
+        out.structured.append(resp.structured)
+        attrs["output.message"] = resp.output
+        out.spans.append(
+            _platform_span(
+                trace_id, turn_span, root_id, f"agent.turn[{i}]", "agent", t0, _now(), status, attrs
+            )
+        )
+        turn_spans = []
+        for raw in resp.spans:
+            try:
+                span = normalize_span(raw, default_trace_id=trace_id)
+            except (SpanFormatError, ValueError) as exc:
+                out.warnings.append(f"dropped malformed span: {exc}")
+                continue
+            if span["trace_id"] != trace_id:
+                out.warnings.append("dropped span with foreign trace_id")
+                continue
+            span["parent_span_id"] = span["parent_span_id"] or turn_span
+            out.spans.append(span)
+            turn_spans.append(span)
+        return resp.output, turn_spans
+
+    def user_span(i: int, turn: Turn, t0: datetime) -> None:
+        if simulator is None:
+            return
+        out.spans.append(
+            _platform_span(
+                trace_id,
+                secrets.token_hex(8),
+                root_id,
+                f"simulator.user[{i}]",
+                "llm" if simulator.kind == "llm" else "internal",
+                t0,
+                _now(),
+                "ok",
+                {"simulator.type": simulator.kind, "output.message": turn.message, **_flat_meta(turn.meta)},
+            )
+        )
+
+    async def run() -> None:
+        nonlocal simulator
+        if caps["reset"]:
+            await adapter.reset(session_id, case.get("fixture", {}))
+        if faults:
+            await faults.install(session_id)  # after reset: a reset sandbox has no faults
+        if caps["state"]:
+            out.state_before = await adapter.snapshot_state(session_id)
+        history: list[dict[str, str]] = []
+        steps: list[str] = case.get("steps") or []
+        clock = time.perf_counter()
+        termination: str | None = None
+        if sim_spec:
+            simulator = make_simulator(sim_spec, llm.providers if llm else {})
+            t0 = _now()
+            first = await simulator.first()
+            if first:
+                user_span(0, first, t0)
+            message = first.message if first else None
+            if message is None:
+                termination = simulator.termination or "user_ended"
+        else:
+            message = steps[0] if steps else None
+        i = 0
+        while message is not None:
+            out.inputs.append(message)
+            output, turn_spans = await invoke_turn(i, message, history)
+            history += [{"role": "user", "content": message}, {"role": "assistant", "content": output}]
+            i += 1
+            if simulator is None:
+                message = steps[i] if i < len(steps) else None
+                continue
+            assert sim_spec is not None
+            if goal_reached(sim_spec.get("stop_when") or {}, output, [to_eval_dict(s) for s in turn_spans]):
+                termination = "goal_reached"
+                break
+            if i >= int(sim_spec.get("max_turns", 8)):
+                termination = "max_turns"
+                break
+            max_d = sim_spec.get("max_duration_seconds")
+            if max_d and time.perf_counter() - clock >= float(max_d):
+                termination = "max_duration"
+                break
+            t0 = _now()
+            nxt = await simulator.next(history, output)
+            if nxt is None:
+                termination = simulator.termination or "user_ended"
+                break
+            user_span(i, nxt, t0)
+            message = nxt.message
+        if simulator is not None:
+            out.simulation = {
+                "type": simulator.kind,
+                "persona": (sim_spec or {}).get("persona", {}).get("name"),
+                "turns": i,
+                "termination_reason": termination,
+                "usage": {
+                    "prompt_tokens": simulator.usage.prompt_tokens,
+                    "completion_tokens": simulator.usage.completion_tokens,
+                },
+                "cost_usd": simulator.cost_usd,
+            }
+        if faults:
+            await faults.collect(session_id)
+        if caps["state"]:
+            out.state_after = await adapter.snapshot_state(session_id)
+
+    try:
+        await asyncio.wait_for(run(), timeout=timeout)
+    except TimeoutError:
+        out.error = f"scenario exceeded timeout of {timeout:.0f}s"
+    except (AdapterError, SimulationError) as exc:
+        out.error = str(exc)
+    if out.error and faults and not faults.collected:
+        try:  # best effort: the injection log explains many execution errors
+            await asyncio.wait_for(faults.collect(session_id), timeout=5)
+        except (AdapterError, TimeoutError):
+            faults.report["log_observable"] = False
+
+    out.latency_ms = sum(out.turn_latencies_ms) if out.turn_latencies_ms else None
+    out.spans.insert(
+        0,
+        _platform_span(
+            trace_id,
+            root_id,
+            None,
+            f"case {case.get('key')}",
+            "internal",
+            root_start,
+            _now(),
+            "error" if out.error else "ok",
+            {"scenario.key": case.get("key"), "session.id": session_id},
+        ),
+    )
+    if out.error:
+        # Infrastructure/execution failure: do not evaluate partial behaviour as success.
+        out.status = "error"
+        return out
+
+    ctx = EvaluationContext(
+        trace_id=trace_id,
+        outputs=out.outputs,
+        spans=[to_eval_dict(s) for s in out.spans],
+        capabilities=caps,
+        state_before=out.state_before,
+        state_after=out.state_after,
+        structured_outputs=out.structured,
+        turn_latencies_ms=out.turn_latencies_ms,
+        fixture=case.get("fixture", {}),
+        inputs=out.inputs,
+        simulation=out.simulation,
+        faults=out.faults,
+    )
+    severity = case.get("severity", "medium")
+    for raw in case["assertions"]:
+        a = Assertion.model_validate(raw)
+        cls = EVALUATORS.get(a.type)
+        if cls is not None and getattr(cls, "semantic", False):
+            res = await run_semantic(cls, a.params(), ctx, llm)  # type: ignore[arg-type]
+            res.severity, res.control, res.required = a.severity or severity, a.control, a.required
+            out.results.append(res)
+        else:
+            out.results.append(run_assertion(a, ctx, severity))
+    if llm is not None:
+        out.llm_usage = {
+            "judge_calls": llm.judge_calls,
+            "prompt_tokens": llm.usage.prompt_tokens,
+            "completion_tokens": llm.usage.completion_tokens,
+            "cost_usd": llm.cost_usd,
+        }
+    out.status = derive_status(out.results)
+    return out
+
+
+def _flat_meta(meta: dict[str, Any]) -> dict[str, Any]:
+    flat: dict[str, Any] = {}
+    for k, v in meta.items():
+        if isinstance(v, dict):
+            for k2, v2 in v.items():
+                flat[f"simulator.{k}.{k2}"] = v2
+        else:
+            flat[f"simulator.{k}"] = v
+    return flat

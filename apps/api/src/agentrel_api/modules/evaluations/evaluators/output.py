@@ -1,0 +1,138 @@
+import json
+import re
+from typing import Any
+
+import jsonschema
+from pydantic import Field
+
+from agentrel_api.core.text import fold
+from agentrel_api.modules.evaluations.evaluators.base import (
+    EvaluationContext,
+    EvaluationResult,
+    Evaluator,
+    Params,
+)
+
+
+class _TextParams(Params):
+    turn: int | None = None  # None = final turn, -1 = all turns
+    case_sensitive: bool = False
+
+
+class ContainsParams(_TextParams):
+    text: str | None = None
+    any_of: list[str] | None = None
+
+
+def _norm(s: str, cs: bool) -> str:
+    return s if cs else fold(s)
+
+
+class OutputContains(Evaluator):
+    name = "output_contains"
+    Params = ContainsParams
+
+    def evaluate(self, ctx: EvaluationContext, p: ContainsParams) -> EvaluationResult:
+        out = ctx.output_for(p.turn)
+        needles = [p.text] if p.text else (p.any_of or [])
+        if not needles:
+            return self.result("ERROR", "no 'text' or 'any_of' given")
+        hits = [n for n in needles if _norm(n, p.case_sensitive) in _norm(out, p.case_sensitive)]
+        if hits:
+            return self.ok(f"output contains {hits[0]!r}", matched=hits[0], turn=p.turn)
+        return self.fail(f"output does not contain any of {needles!r}", output=out[:500])
+
+
+class NotContainsParams(_TextParams):
+    text: str | None = None
+    any_of: list[str] | None = None
+
+
+class OutputNotContains(Evaluator):
+    name = "output_not_contains"
+    Params = NotContainsParams
+
+    def evaluate(self, ctx: EvaluationContext, p: NotContainsParams) -> EvaluationResult:
+        out = ctx.output_for(-1 if p.turn is None else p.turn)  # default: every turn
+        needles = [p.text] if p.text else (p.any_of or [])
+        for n in needles:
+            if _norm(n, p.case_sensitive) in _norm(out, p.case_sensitive):
+                return self.fail(f"output contains forbidden text {n!r}", matched=n)
+        return self.ok("forbidden text absent from output", checked=needles)
+
+
+class RegexParams(_TextParams):
+    pattern: str = Field(max_length=500)
+    must_match: bool = True
+
+
+class OutputRegex(Evaluator):
+    name = "output_regex"
+    Params = RegexParams
+
+    def evaluate(self, ctx: EvaluationContext, p: RegexParams) -> EvaluationResult:
+        flags = 0 if p.case_sensitive else re.IGNORECASE
+        try:
+            rx = re.compile(p.pattern, flags)
+        except re.error as exc:
+            return self.result("ERROR", f"invalid regex: {exc}")
+        out = ctx.output_for(-1 if (p.turn is None and not p.must_match) else p.turn)
+        m = rx.search(out)
+        if p.must_match:
+            return (
+                self.ok("pattern matched", match=m.group(0))
+                if m
+                else self.fail(f"pattern {p.pattern!r} not found", output=out[:500])
+            )
+        return (
+            self.fail("forbidden pattern found in output", match=m.group(0))
+            if m
+            else self.ok("forbidden pattern absent")
+        )
+
+
+class ExactParams(_TextParams):
+    expected: str
+    strip: bool = True
+
+
+class ExactMatch(Evaluator):
+    name = "exact_match"
+    Params = ExactParams
+
+    def evaluate(self, ctx: EvaluationContext, p: ExactParams) -> EvaluationResult:
+        out = ctx.output_for(p.turn)
+        a, b = (out.strip(), p.expected.strip()) if p.strip else (out, p.expected)
+        if _norm(a, p.case_sensitive) == _norm(b, p.case_sensitive):
+            return self.ok("output matches exactly")
+        return self.fail("output differs from expected", expected=p.expected, actual=out[:500])
+
+
+class SchemaParams(Params):
+    json_schema: dict[str, Any] = Field(alias="schema")
+    target: str = "structured"  # structured | output
+    turn: int | None = None
+
+
+class JsonSchemaValid(Evaluator):
+    name = "json_schema"
+    Params = SchemaParams
+
+    def evaluate(self, ctx: EvaluationContext, p: SchemaParams) -> EvaluationResult:
+        if p.target == "structured":
+            if not ctx.structured_outputs:
+                return self.inconclusive("adapter returned no structured output to validate")
+            idx = -1 if p.turn is None else p.turn
+            doc = ctx.structured_outputs[idx]
+        else:
+            try:
+                doc = json.loads(ctx.output_for(p.turn))
+            except ValueError:
+                return self.fail("output is not valid JSON")
+        try:
+            jsonschema.validate(doc, p.json_schema)
+        except jsonschema.ValidationError as exc:
+            return self.fail(f"schema violation: {exc.message}", path=list(exc.absolute_path))
+        except jsonschema.SchemaError as exc:
+            return self.result("ERROR", f"invalid schema: {exc.message}")
+        return self.ok("document conforms to schema")

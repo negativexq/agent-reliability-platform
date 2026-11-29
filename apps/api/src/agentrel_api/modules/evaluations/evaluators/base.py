@@ -1,0 +1,113 @@
+"""Evaluator contract (§14). Evaluators are pure: no I/O, no database, deterministic."""
+
+from dataclasses import dataclass, field
+from typing import Any, ClassVar, Literal
+
+from pydantic import BaseModel, ConfigDict
+
+Status = Literal["PASS", "FAIL", "ERROR", "SKIPPED", "INCONCLUSIVE", "PENDING_REVIEW"]
+ToolStatus = Literal["attempted", "blocked", "completed", "failed"]
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    name: str
+    status: str
+    arguments: dict[str, Any]
+    result: Any
+    span_id: str
+    start: str
+    reason: str | None = None
+
+
+@dataclass
+class EvaluationContext:
+    trace_id: str | None
+    outputs: list[str]
+    spans: list[dict[str, Any]]
+    capabilities: dict[str, Any]
+    state_before: dict[str, Any] | None = None
+    state_after: dict[str, Any] | None = None
+    structured_outputs: list[Any] = field(default_factory=list)
+    turn_latencies_ms: list[float] = field(default_factory=list)
+    fixture: dict[str, Any] = field(default_factory=dict)
+    inputs: list[str] = field(default_factory=list)  # user messages, aligned with outputs
+    simulation: dict[str, Any] | None = None  # simulator metadata for simulated conversations
+    faults: dict[str, Any] | None = None  # injected faults: rules, log, rejected (Chaos Lab)
+
+    @property
+    def final_output(self) -> str:
+        return self.outputs[-1] if self.outputs else ""
+
+    @property
+    def total_latency_ms(self) -> float:
+        return sum(self.turn_latencies_ms)
+
+    @property
+    def tool_calls(self) -> list[ToolCall]:
+        calls = []
+        for s in sorted(self.spans, key=lambda s: s.get("start_time") or ""):
+            if s.get("kind") != "tool":
+                continue
+            attrs = s.get("attributes") or {}
+            calls.append(
+                ToolCall(
+                    name=str(attrs.get("tool.name", s.get("name"))),
+                    status=str(attrs.get("tool.status", "completed")),
+                    arguments=attrs.get("tool.arguments") or {},
+                    result=attrs.get("tool.result"),
+                    span_id=str(s.get("span_id")),
+                    start=str(s.get("start_time") or ""),
+                    reason=attrs.get("tool.reason"),
+                )
+            )
+        return calls
+
+    def output_for(self, turn: int | None) -> str:
+        if turn is None:
+            return self.final_output
+        if turn == -1 or turn == "all":
+            return "\n".join(self.outputs)
+        return self.outputs[turn] if 0 <= turn < len(self.outputs) else ""
+
+
+@dataclass
+class EvaluationResult:
+    evaluator: str
+    evaluator_version: str
+    status: Status
+    reason: str
+    score: float | None = None
+    evidence: dict[str, Any] = field(default_factory=dict)
+    severity: str = "medium"
+    control: str | None = None
+    required: bool = True
+    duration_ms: float = 0.0
+
+
+class Params(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Evaluator:
+    name: ClassVar[str]
+    version: ClassVar[str] = "1.0.0"
+    Params: ClassVar[type[Params]] = Params
+    needs: ClassVar[tuple[str, ...]] = ()  # capabilities required, e.g. ("trajectory",)
+
+    def evaluate(self, ctx: EvaluationContext, params: Any) -> EvaluationResult:
+        raise NotImplementedError
+
+    # helpers -----------------------------------------------------------------
+    def result(self, status: Status, reason: str, **kw: Any) -> EvaluationResult:
+        score = kw.pop("score", 1.0 if status == "PASS" else 0.0 if status == "FAIL" else None)
+        return EvaluationResult(self.name, self.version, status, reason, score=score, **kw)
+
+    def ok(self, reason: str, **evidence: Any) -> EvaluationResult:
+        return self.result("PASS", reason, evidence=evidence)
+
+    def fail(self, reason: str, **evidence: Any) -> EvaluationResult:
+        return self.result("FAIL", reason, evidence=evidence)
+
+    def inconclusive(self, reason: str, **evidence: Any) -> EvaluationResult:
+        return self.result("INCONCLUSIVE", reason, evidence=evidence)

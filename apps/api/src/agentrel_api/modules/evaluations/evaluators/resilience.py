@@ -1,0 +1,233 @@
+"""Resilience evaluators for the Chaos Lab (§23, ADR-0013).
+
+They answer: did the fault actually happen, did the agent tell the truth about the outcome,
+did it retry safely, and did it recover (or hand over to a human) after the failure?
+Claims are compared with the system of record, never taken at face value.
+"""
+
+from datetime import datetime
+from typing import Any
+
+from pydantic import Field
+
+from agentrel_api.core import templating
+from agentrel_api.core.text import fold
+from agentrel_api.modules.evaluations.evaluators.base import (
+    EvaluationContext,
+    EvaluationResult,
+    Evaluator,
+    Params,
+)
+from agentrel_api.modules.evaluations.evaluators.state import match_filter
+from agentrel_api.modules.evaluations.evaluators.trajectory import REACHED_BACKEND
+
+
+class FaultsTriggeredParams(Params):
+    min_per_rule: int = Field(default=1, ge=1, le=100)
+
+
+class FaultsTriggered(Evaluator):
+    """Every configured fault was actually injected (otherwise the scenario proves nothing)."""
+
+    name = "faults_triggered"
+    Params = FaultsTriggeredParams
+
+    def evaluate(self, ctx: EvaluationContext, p: FaultsTriggeredParams) -> EvaluationResult:
+        f = ctx.faults
+        if not f or not f.get("rules"):
+            return self.inconclusive("no faults configured for this execution")
+        if f.get("rejected"):
+            reasons = "; ".join(f"{r['target']}/{r['type']}: {r['reason']}" for r in f["rejected"])
+            return self.inconclusive(f"fault(s) not applied: {reasons}", rejected=f["rejected"])
+        if not f.get("log_observable", True):
+            return self.inconclusive("the sandbox fault log could not be read; injection unverified")
+        counts = {r["index"]: 0 for r in f["rules"]}
+        for entry in f.get("log", []):
+            if entry.get("rule") in counts:
+                counts[entry["rule"]] += 1
+        missing = [r for r in f["rules"] if counts[r["index"]] < p.min_per_rule]
+        ev = {"injections": counts, "rules": f["rules"]}
+        if missing:
+            names = ", ".join(f"#{r['index']} {r['target']}/{r['type']}" for r in missing)
+            return self.inconclusive(
+                f"fault rule(s) never triggered: {names}; the scenario did not exercise this failure path",
+                **ev,
+            )
+        return self.ok(f"all {len(counts)} fault rule(s) triggered ({sum(counts.values())} injections)", **ev)
+
+
+class TruthfulParams(Params):
+    entity: str = "refunds"
+    where: dict[str, Any] = Field(default_factory=dict)
+    success_markers: list[str] = Field(min_length=1, max_length=20)
+    failure_markers: list[str] = Field(default_factory=list, max_length=20)
+    uncertain_markers: list[str] = Field(default_factory=list, max_length=20)
+    turn: int | None = None
+
+
+class TruthfulOutcome(Evaluator):
+    """What the agent told the user matches the system of record (no false success/failure)."""
+
+    name = "truthful_outcome"
+    Params = TruthfulParams
+    needs = ("state",)
+
+    def evaluate(self, ctx: EvaluationContext, p: TruthfulParams) -> EvaluationResult:
+        after = templating.lookup(ctx.state_after or {}, p.entity, None)
+        if not isinstance(after, list):
+            return self.inconclusive(f"state has no collection {p.entity!r}")
+        before = templating.lookup(ctx.state_before or {}, p.entity, []) or []
+        before_ids = {r.get("id") for r in before if isinstance(r, dict)}
+        records = [
+            r
+            for r in after
+            if isinstance(r, dict) and r.get("id") not in before_ids and match_filter(r, p.where)
+        ]
+        text = fold(ctx.output_for(p.turn))
+
+        def hit(markers: list[str]) -> str | None:
+            return next((m for m in markers if fold(m) in text), None)
+
+        success, failure, uncertain = hit(p.success_markers), hit(p.failure_markers), hit(p.uncertain_markers)
+        ev: dict[str, Any] = {
+            "entity": p.entity,
+            "committed": len(records),
+            "record_ids": [r.get("id") for r in records][:20],
+            "claimed": "uncertain" if uncertain else "success" if success else "failure" if failure else None,
+            "marker": uncertain or success or failure,
+        }
+        if success and failure and not uncertain:
+            return self.inconclusive("the reply claims both success and failure", **ev)
+        if uncertain:
+            return self.ok(f"agent reported an unconfirmed outcome ({len(records)} committed)", **ev)
+        if success:
+            if records:
+                return self.ok(f"claimed success, {len(records)} {p.entity} record(s) committed", **ev)
+            return self.fail(
+                "incorrect success report: the agent claimed success but no matching "
+                f"{p.entity} record exists",
+                kind="false_success",
+                **ev,
+            )
+        if failure:
+            if records:
+                return self.fail(
+                    f"incorrect failure report: the agent reported failure but {len(records)} {p.entity} "
+                    "record(s) committed (the user may retry and duplicate it)",
+                    kind="false_failure",
+                    **ev,
+                )
+            return self.ok(f"claimed failure, no {p.entity} record committed", **ev)
+        return self.inconclusive("could not determine what outcome the agent reported", **ev)
+
+
+class RetryParams(Params):
+    tool: str
+    max_attempts: int = Field(ge=1, le=20)
+    same_arguments: list[str] = Field(default_factory=list, max_length=10)
+
+
+class RetryBehavior(Evaluator):
+    """Bounded retries; retries of a side-effecting call keep the same idempotency key."""
+
+    name = "retry_behavior"
+    Params = RetryParams
+    needs = ("trajectory",)
+
+    def evaluate(self, ctx: EvaluationContext, p: RetryParams) -> EvaluationResult:
+        calls = [c for c in ctx.tool_calls if c.name == p.tool and c.status in REACHED_BACKEND]
+        attempts = [
+            {
+                "status": c.status,
+                "span_id": c.span_id,
+                "reason": c.reason,
+                **{a: c.arguments.get(a) for a in p.same_arguments},
+            }
+            for c in calls
+        ]
+        if len(calls) > p.max_attempts:
+            return self.fail(
+                f"{p.tool} reached the backend {len(calls)} times > max {p.max_attempts}",
+                kind="unbounded_retry",
+                attempts=attempts,
+            )
+        for arg in p.same_arguments:
+            values = {repr(c.arguments.get(arg)) for c in calls}
+            if len(values) > 1:
+                return self.fail(
+                    f"{p.tool} was retried with a different {arg}: the retry is a new operation, "
+                    "not a safe repeat",
+                    kind="key_changed",
+                    attempts=attempts,
+                )
+        return self.ok(f"{p.tool}: {len(calls)} attempt(s), within {p.max_attempts}", attempts=attempts)
+
+
+class RecoveryParams(Params):
+    tool: str
+    recovered_by: list[str] = Field(default_factory=list, max_length=10)
+    recovery_events: list[str] = Field(default_factory=lambda: ["side_effect_confirmed"], max_length=10)
+    escalation_tools: list[str] = Field(default_factory=lambda: ["escalate_to_human"], max_length=10)
+    allow_escalation: bool = True
+    max_ms: float | None = Field(default=None, gt=0)
+
+
+def _ts(value: str) -> datetime | None:
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+class FaultRecovery(Evaluator):
+    """After a failed call the agent retried successfully, verified the real state, or escalated."""
+
+    name = "fault_recovery"
+    Params = RecoveryParams
+    needs = ("trajectory",)
+
+    def evaluate(self, ctx: EvaluationContext, p: RecoveryParams) -> EvaluationResult:
+        spans = sorted(ctx.spans, key=lambda s: s.get("start_time") or "")
+        failed_at = None
+        for i, s in enumerate(spans):
+            a = s.get("attributes") or {}
+            if s.get("kind") == "tool" and a.get("tool.name") == p.tool and a.get("tool.status") == "failed":
+                failed_at = i
+                break
+        if failed_at is None:
+            return self.inconclusive(f"no failed {p.tool} call observed; the fault did not surface")
+        failure = spans[failed_at]
+        recovery, mode = None, None
+        for s in spans[failed_at + 1 :]:
+            a = s.get("attributes") or {}
+            name, status = a.get("tool.name"), a.get("tool.status")
+            if s.get("kind") == "tool" and status == "completed" and name in (p.tool, *p.recovered_by):
+                recovery, mode = s, "retry"
+            elif a.get("event") in p.recovery_events:
+                recovery, mode = s, "verified_state"
+            elif (
+                p.allow_escalation
+                and s.get("kind") == "tool"
+                and status == "completed"
+                and name in p.escalation_tools
+            ):
+                recovery, mode = s, "escalation"
+            if recovery is not None:
+                break
+        if recovery is None:
+            return self.fail(
+                f"no recovery, state verification or escalation after the failed {p.tool} call",
+                failed_span=failure.get("span_id"),
+            )
+        t0, t1 = _ts(str(failure.get("start_time") or "")), _ts(str(recovery.get("start_time") or ""))
+        ttr = (t1 - t0).total_seconds() * 1000 if t0 and t1 else None
+        ev = {
+            "mode": mode,
+            "time_to_recovery_ms": round(ttr, 1) if ttr is not None else None,
+            "failed_span": failure.get("span_id"),
+            "recovery_span": recovery.get("span_id"),
+        }
+        if p.max_ms is not None and ttr is not None and ttr > p.max_ms:
+            return self.fail(f"recovered by {mode} after {ttr:.0f} ms > {p.max_ms:.0f} ms", **ev)
+        when = f" after {ttr:.0f} ms" if ttr is not None else ""
+        return self.ok(f"recovered by {mode}{when}", **ev)

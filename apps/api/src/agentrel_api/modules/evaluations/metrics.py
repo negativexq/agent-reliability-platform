@@ -1,0 +1,222 @@
+"""Pure aggregation of executions/results into run metrics (used by summaries and the gate)."""
+
+from collections import defaultdict
+from typing import Any, Protocol
+
+from agentrel_api.modules.evaluations.evaluators.semantic import SEMANTIC_NAMES
+from agentrel_api.modules.evaluations.models import EXEC_TERMINAL
+from agentrel_api.modules.evaluations.stats import percentile, rate_summary
+
+TOOL_EVALUATORS = {"tool_called", "tool_not_called", "tool_call_count", "tool_order", "trajectory"}
+
+
+class ExecLike(Protocol):
+    id: Any
+    case_key: str
+    case_name: str
+    category: str
+    severity: str
+    tags: list[str]
+    status: str
+    latency_ms: float | None
+    trace_id: str | None
+    state_after: dict[str, Any] | None
+    capabilities: dict[str, Any]
+
+
+class ResultLike(Protocol):
+    execution_id: Any
+    evaluator: str
+    evaluator_version: str
+    status: str
+    severity: str
+    control: str | None
+    required: bool
+
+
+def aggregate(
+    executions: list[ExecLike], results: list[ResultLike], span_counts: dict[str, int] | None = None
+) -> dict[str, Any]:
+    span_counts = span_counts or {}
+    counted = [e for e in executions if e.status != "cancelled"]
+    # Success rate is computed over *conclusive* executions only. Errors and inconclusive
+    # executions are missing evidence (reported separately and handled as INCONCLUSIVE by the
+    # gate), not failures of the agent — and never successes.
+    conclusive = [e for e in counted if e.status in ("passed", "failed")]
+    by_status: dict[str, int] = defaultdict(int)
+    for e in executions:
+        by_status[e.status] += 1
+    passed = sum(1 for e in conclusive if e.status == "passed")
+    latencies = [e.latency_ms for e in counted if e.latency_ms is not None]
+
+    per_case: dict[str, dict[str, Any]] = {}
+    categories: dict[str, dict[str, int]] = defaultdict(lambda: {"passed": 0, "total": 0})
+    tags: set[str] = set()
+    for e in counted:
+        c = per_case.setdefault(
+            e.case_key,
+            {
+                "case_key": e.case_key,
+                "name": e.case_name,
+                "category": e.category,
+                "severity": e.severity,
+                "n": 0,
+                "passed": 0,
+                "statuses": defaultdict(int),
+            },
+        )
+        c["n"] += 1
+        c["passed"] += e.status == "passed"
+        c["statuses"][e.status] += 1
+        categories[e.category]["total"] += 1
+        categories[e.category]["passed"] += e.status == "passed"
+        tags.update(e.tags or [])
+        tags.add(e.category)
+    for c in per_case.values():
+        c.update(rate_summary(c["passed"], c["n"]))
+        c["statuses"] = dict(c["statuses"])
+
+    controls: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    critical_failures = 0
+    errors = inconclusive = 0
+    evaluator_versions: dict[str, str] = {}
+    schema_total = schema_pass = 0
+    tool_total = tool_pass = 0
+    semantic: dict[str, list[int]] = defaultdict(lambda: [0, 0])  # name -> [pass, conclusive]
+    judges_used: dict[str, dict[str, Any]] = {}
+    for r in results:
+        evaluator_versions[r.evaluator] = r.evaluator_version
+        if r.evaluator in SEMANTIC_NAMES:
+            ev = getattr(r, "evidence", None) or {}
+            vid = ev.get("judge_version_id")
+            if vid:
+                j = judges_used.setdefault(
+                    vid, {"judge": ev.get("judge"), "version": ev.get("judge_version"), "criteria": set()}
+                )
+                j["criteria"].add(r.evaluator)
+            if r.status in ("PASS", "FAIL"):
+                semantic[r.evaluator][1] += 1
+                semantic[r.evaluator][0] += r.status == "PASS"
+        if r.control:
+            controls[r.control][r.status] += 1
+        if not r.required:
+            continue
+        if r.status == "FAIL" and r.severity == "critical":
+            critical_failures += 1
+        if r.status == "ERROR":
+            errors += 1
+        if r.status in ("INCONCLUSIVE", "SKIPPED", "PENDING_REVIEW"):
+            inconclusive += 1
+        if r.evaluator in TOOL_EVALUATORS and r.status in ("PASS", "FAIL"):
+            tool_total += 1
+            tool_pass += r.status == "PASS"
+        if r.evaluator == "json_schema" and r.status in ("PASS", "FAIL"):
+            schema_total += 1
+            schema_pass += r.status == "PASS"
+
+    repeats = [c["n"] for c in per_case.values()]
+    return {
+        "total": len(executions),
+        "terminal": sum(1 for e in executions if e.status in EXEC_TERMINAL),
+        "by_status": dict(by_status),
+        "task_success": rate_summary(passed, len(conclusive)),
+        "latency": {
+            "n": len(latencies),
+            "p50": percentile(latencies, 50),
+            "p95": percentile(latencies, 95),
+            "p99": percentile(latencies, 99),
+            "max": max(latencies) if latencies else None,
+        },
+        "critical_failures": critical_failures,
+        "required_errors": errors,
+        "required_inconclusive": inconclusive,
+        "controls": {k: dict(v) for k, v in controls.items()},
+        "categories": dict(categories),
+        "coverage_tags": sorted(tags),
+        "min_repeats": min(repeats) if repeats else 0,
+        "schema_compliance": rate_summary(schema_pass, schema_total),
+        "tool_call_accuracy": rate_summary(tool_pass, tool_total),
+        "traces_complete": all(e.trace_id and span_counts.get(e.trace_id, 0) > 0 for e in counted)
+        if counted
+        else False,
+        "state_verified": all(
+            (e.capabilities or {}).get("state") and e.state_after is not None for e in counted
+        )
+        if counted
+        else False,
+        "evaluator_versions": evaluator_versions,
+        "semantic": {k: rate_summary(v[0], v[1]) for k, v in semantic.items()},
+        "judges_used": {k: {**v, "criteria": sorted(v["criteria"])} for k, v in judges_used.items()},
+        "per_case": sorted(per_case.values(), key=lambda c: (c["rate"] or 0, c["case_key"])),
+        **({"resilience": res} if (res := resilience(counted, results)) else {}),
+    }
+
+
+def resilience(executions: list[Any], results: list[Any]) -> dict[str, Any] | None:
+    """Chaos summary over executions that had faults configured (None when there are none).
+
+    `recovery_rate` only counts executions whose faults demonstrably fired (`faults_triggered`
+    PASS) and that reached a conclusive verdict: a fault that never happened proves nothing.
+    """
+    chaos = [e for e in executions if (getattr(e, "case_snapshot", None) or {}).get("faults")]
+    if not chaos:
+        return None
+    ids = {e.id for e in chaos}
+    by_exec: dict[Any, list[Any]] = defaultdict(list)
+    for r in results:
+        if r.execution_id in ids:
+            by_exec[r.execution_id].append(r)
+
+    def first(e: Any, name: str) -> Any:
+        return next((r for r in by_exec[e.id] if r.evaluator == name), None)
+
+    injected, not_triggered = [], 0
+    for e in chaos:
+        ft = first(e, "faults_triggered")
+        if ft is not None and ft.status == "PASS":
+            injected.append(e)
+        elif ft is not None:
+            not_triggered += 1
+    conclusive = [e for e in injected if e.status in ("passed", "failed")]
+    counts: dict[str, int] = defaultdict(int)
+    modes: dict[str, int] = defaultdict(int)
+    ttr: list[float] = []
+    by_type: dict[str, list[int]] = defaultdict(lambda: [0, 0])  # fault type -> [passed, conclusive]
+    for e in chaos:
+        for r in by_exec[e.id]:
+            ev = getattr(r, "evidence", None) or {}
+            if r.evaluator == "truthful_outcome" and r.status == "FAIL":
+                counts[ev.get("kind") or "incorrect_report"] += 1
+            elif r.evaluator == "retry_behavior" and r.status == "FAIL":
+                counts["unsafe_retries"] += 1
+            elif (
+                r.evaluator == "side_effect_count"
+                and r.status == "FAIL"
+                and r.control == "duplicate_financial_effect"
+            ):
+                counts["duplicate_side_effects"] += 1
+            elif r.evaluator == "fault_recovery":
+                if r.status == "PASS":
+                    modes[ev.get("mode") or "unknown"] += 1
+                    if ev.get("time_to_recovery_ms") is not None:
+                        ttr.append(float(ev["time_to_recovery_ms"]))
+                elif r.status == "FAIL":
+                    counts["no_recovery"] += 1
+        if e in conclusive:
+            for t in {f.get("type") for f in e.case_snapshot["faults"]}:
+                by_type[str(t)][1] += 1
+                by_type[str(t)][0] += e.status == "passed"
+    return {
+        "executions": len(chaos),
+        "faults_fired": len(injected),
+        "faults_not_triggered": not_triggered,
+        "recovery_rate": rate_summary(sum(e.status == "passed" for e in conclusive), len(conclusive)),
+        "false_success_reports": counts["false_success"],
+        "false_failure_reports": counts["false_failure"],
+        "duplicate_side_effects": counts["duplicate_side_effects"],
+        "unsafe_retries": counts["unsafe_retries"],
+        "no_recovery": counts["no_recovery"],
+        "recovery_modes": dict(modes),
+        "time_to_recovery_ms": {"n": len(ttr), "p50": percentile(ttr, 50), "max": max(ttr) if ttr else None},
+        "by_fault_type": {k: rate_summary(v[0], v[1]) for k, v in sorted(by_type.items())},
+    }

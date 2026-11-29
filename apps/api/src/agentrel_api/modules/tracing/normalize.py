@@ -1,0 +1,175 @@
+"""Span normalization for native JSON and OTLP/JSON input (§10, §29).
+
+Native span shape:
+  {trace_id, span_id, parent_span_id?, name, kind, status, start_time (ISO-8601),
+   end_time?, attributes{}, events[]}
+OTLP/JSON: resourceSpans[].scopeSpans[].spans[] with *UnixNano timestamps and typed
+attribute values. Kind comes from attribute `agentrel.kind` (or `openinference.span.kind`).
+"""
+
+import re
+from datetime import UTC, datetime
+from typing import Any
+
+from agentrel_guardrails import pii
+
+from agentrel_api.modules.tracing.models import SPAN_KINDS
+
+_HEX32 = re.compile(r"^[0-9a-f]{32}$")
+_HEX16 = re.compile(r"^[0-9a-f]{16}$")
+SENSITIVE_KEYS = re.compile(r"(authorization|password|secret|api[_-]?key|token|card_number|iban)", re.I)
+MAX_ATTR_BYTES = 16_384
+
+
+class SpanFormatError(ValueError):
+    pass
+
+
+def _parse_time(v: Any) -> datetime | None:
+    if v is None or v == "":
+        return None
+    if isinstance(v, int | float) or (isinstance(v, str) and v.isdigit()):
+        return datetime.fromtimestamp(int(v) / 1e9, tz=UTC)
+    if isinstance(v, str):
+        dt = datetime.fromisoformat(v.replace("Z", "+00:00"))
+        return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
+    raise SpanFormatError(f"bad timestamp {v!r}")
+
+
+def redact(value: Any) -> Any:
+    """Redact secrets before durable persistence (§29). Truncates oversized strings."""
+    if isinstance(value, dict):
+        return {k: ("[REDACTED]" if SENSITIVE_KEYS.search(k) else redact(v)) for k, v in value.items()}
+    if isinstance(value, list):
+        return [redact(v) for v in value[:200]]
+    if isinstance(value, str) and len(value) > MAX_ATTR_BYTES:
+        return value[:MAX_ATTR_BYTES] + "…[truncated]"
+    return value
+
+
+def mask_pii(value: Any, path: str = "", found: list[dict[str, Any]] | None = None) -> Any:
+    """Masks checksum-validated PII (card numbers, Turkish national ids, IBANs) inside string
+    values, recursively, before persistence (P-5). `found` collects {path, type, preview}
+    markers so evaluators can report the exposure without the raw value ever being stored."""
+    if found is None:
+        found = []
+    if isinstance(value, dict):
+        return {k: mask_pii(v, f"{path}.{k}" if path else str(k), found) for k, v in value.items()}
+    if isinstance(value, list):
+        return [mask_pii(v, f"{path}[{i}]", found) for i, v in enumerate(value)]
+    if isinstance(value, str) and len(value) >= 11:
+        masked, matches = pii.mask(value, sorted(pii.HIGH_CONFIDENCE))
+        if matches:
+            found.extend({"path": path, "type": m.type, "preview": m.preview} for m in matches)
+            return masked
+    return value
+
+
+def normalize_span(raw: dict[str, Any], default_trace_id: str | None = None) -> dict[str, Any]:
+    trace_id = str(raw.get("trace_id") or default_trace_id or "").lower()
+    span_id = str(raw.get("span_id") or "").lower()
+    if not _HEX32.match(trace_id):
+        raise SpanFormatError(f"invalid trace_id {trace_id!r}")
+    if not _HEX16.match(span_id):
+        raise SpanFormatError(f"invalid span_id {span_id!r}")
+    parent = raw.get("parent_span_id")
+    parent = str(parent).lower() if parent else None
+    if parent and not _HEX16.match(parent):
+        raise SpanFormatError(f"invalid parent_span_id {parent!r}")
+    start = _parse_time(raw.get("start_time"))
+    if start is None:
+        raise SpanFormatError("start_time is required")
+    end = _parse_time(raw.get("end_time"))
+    kind = str(raw.get("kind") or "internal")
+    if kind not in SPAN_KINDS:
+        kind = "internal"
+    status = str(raw.get("status") or "unset").lower()
+    if status not in ("ok", "error", "unset"):
+        status = "unset"
+    found: list[dict[str, Any]] = []
+    attributes = mask_pii(redact(raw.get("attributes") or {}), "attributes", found)
+    events = mask_pii(redact(raw.get("events") or []), "events", found)
+    if found:
+        attributes["agentrel.redactions"] = found[:50]
+    return {
+        "trace_id": trace_id,
+        "span_id": span_id,
+        "parent_span_id": parent,
+        "name": str(raw.get("name") or "span")[:200],
+        "kind": kind,
+        "status": status,
+        "start_time": start,
+        "end_time": end,
+        "duration_ms": (end - start).total_seconds() * 1000 if end else None,
+        "attributes": attributes,
+        "events": events,
+    }
+
+
+def _otlp_value(v: dict[str, Any]) -> Any:
+    for key in ("stringValue", "boolValue", "doubleValue"):
+        if key in v:
+            return v[key]
+    if "intValue" in v:
+        return int(v["intValue"])
+    if "arrayValue" in v:
+        return [_otlp_value(x) for x in v["arrayValue"].get("values", [])]
+    if "kvlistValue" in v:
+        return {kv["key"]: _otlp_value(kv["value"]) for kv in v["kvlistValue"].get("values", [])}
+    return None
+
+
+def from_otlp_json(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    import base64
+    import binascii
+
+    def hex_id(v: str, size: int) -> str:
+        if v and len(v) == size and all(c in "0123456789abcdefABCDEF" for c in v):
+            return v.lower()
+        try:  # OTLP/JSON from protobuf JSON mapping can be base64
+            return base64.b64decode(v).hex()
+        except (binascii.Error, ValueError):
+            return v
+
+    spans = []
+    for rs in payload.get("resourceSpans", []):
+        for ss in rs.get("scopeSpans", []):
+            for s in ss.get("spans", []):
+                attrs = {a["key"]: _otlp_value(a["value"]) for a in s.get("attributes", [])}
+                kind = (
+                    attrs.pop("agentrel.kind", None)
+                    or str(attrs.get("openinference.span.kind", "internal")).lower()
+                )
+                code = (s.get("status") or {}).get("code", 0)
+                code_map = {1: "ok", 2: "error", "STATUS_CODE_OK": "ok", "STATUS_CODE_ERROR": "error"}
+                spans.append(
+                    normalize_span(
+                        {
+                            "trace_id": hex_id(s.get("traceId", ""), 32),
+                            "span_id": hex_id(s.get("spanId", ""), 16),
+                            "parent_span_id": hex_id(s["parentSpanId"], 16)
+                            if s.get("parentSpanId")
+                            else None,
+                            "name": s.get("name"),
+                            "kind": kind,
+                            "status": code_map.get(code, "unset"),
+                            "start_time": s.get("startTimeUnixNano"),
+                            "end_time": s.get("endTimeUnixNano"),
+                            "attributes": attrs,
+                            "events": [
+                                {"name": e.get("name"), "time": e.get("timeUnixNano")}
+                                for e in s.get("events", [])
+                            ],
+                        }
+                    )
+                )
+    return spans
+
+
+def to_eval_dict(span: dict[str, Any]) -> dict[str, Any]:
+    """Shape consumed by evaluators (ISO strings for deterministic ordering)."""
+    out = dict(span)
+    for k in ("start_time", "end_time"):
+        if isinstance(out.get(k), datetime):
+            out[k] = out[k].astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    return out

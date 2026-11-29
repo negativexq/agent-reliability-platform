@@ -1,0 +1,552 @@
+"""Evaluation runs: creation, worker handlers, finalization and cancellation."""
+
+import asyncio
+import logging
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import func, select, update
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
+
+from agentrel_api.core.auth import Principal
+from agentrel_api.core.config import get_settings
+from agentrel_api.core.db import session_scope, utcnow
+from agentrel_api.core.errors import NotFound, ValidationFailed
+from agentrel_api.modules.agents.models import Agent, AgentVersion
+from agentrel_api.modules.audit.service import record
+from agentrel_api.modules.datasets.models import Dataset, DatasetItem, DatasetVersion
+from agentrel_api.modules.deployments.service import retarget_adapter_config, target_still_serving
+from agentrel_api.modules.evaluations.cases import apply_faults, case_from_item, case_from_scenario
+from agentrel_api.modules.evaluations.engine import ExecutionOutcome, execute_case
+from agentrel_api.modules.evaluations.metrics import aggregate
+from agentrel_api.modules.evaluations.models import (
+    EXEC_TERMINAL,
+    EvaluationResult,
+    EvaluationRun,
+    ScenarioExecution,
+)
+from agentrel_api.modules.integrations.http_adapter import build_adapter
+from agentrel_api.modules.judges.service import llm_services, pin_judges
+from agentrel_api.modules.scenarios.models import (
+    Scenario,
+    ScenarioVersion,
+    SuiteScenario,
+    TestSuite,
+)
+from agentrel_api.modules.tracing.models import Span, Trace
+from agentrel_api.modules.tracing.normalize import mask_pii
+from agentrel_api.workers import queue
+from agentrel_api.workers.queue import ClaimedJob
+
+log = logging.getLogger(__name__)
+
+
+class WorkerInterruption(RuntimeError):  # noqa: N818 - it is an injected fault, not an error class
+    """Injected by a `worker_interruption` fault: simulates a worker crash after the agent call."""
+
+
+# Tests may inject an httpx transport (in-process demo apps) for agent calls.
+adapter_transport: Any = None
+
+
+# ------------------------------------------------------------------------------ create
+
+
+def create_run(
+    db: Session,
+    p: Principal,
+    *,
+    agent_version_id: UUID,
+    suite_id: UUID | None,
+    dataset_version_id: UUID | None,
+    repeat: int | None,
+    name: str,
+    extra_config: dict[str, Any] | None = None,
+    commit: bool = True,
+    faults: list[dict[str, Any]] | None = None,
+    mode: str | None = None,
+) -> EvaluationRun:
+    s = get_settings()
+    av = db.get(AgentVersion, agent_version_id)
+    if av is None or av.workspace_id != p.workspace_id:
+        raise NotFound("agent version not found")
+    if suite_id is None and dataset_version_id is None:
+        raise ValidationFailed("provide suite_id and/or dataset_version_id")
+    if suite_id:
+        suite = db.get(TestSuite, suite_id)
+        if suite is None or suite.workspace_id != p.workspace_id:
+            raise NotFound("test suite not found")
+    if dataset_version_id:
+        dv = db.get(DatasetVersion, dataset_version_id)
+        if dv is None or dv.workspace_id != p.workspace_id:
+            raise NotFound("dataset version not found")
+    if repeat is not None and not 1 <= repeat <= s.max_repeats:
+        raise ValidationFailed(f"repeat must be between 1 and {s.max_repeats}")
+    if faults and any(f.get("target") == "worker" for f in faults):
+        raise ValidationFailed("worker faults are declared per scenario, not as a run overlay")
+    run = EvaluationRun(
+        workspace_id=p.workspace_id,
+        mode=mode or ("chaos" if faults else "regression"),
+        agent_version_id=av.id,
+        suite_id=suite_id,
+        dataset_version_id=dataset_version_id,
+        name=name or f"run {utcnow():%Y-%m-%d %H:%M}",
+        status="queued",
+        config={
+            "repeat_override": repeat,
+            "llm": pin_judges(db, p.workspace_id),
+            **({"faults": faults} if faults else {}),
+            **(extra_config or {}),
+        },
+        created_by=p.email,
+    )
+    db.add(run)
+    db.flush()
+    queue.enqueue(
+        db,
+        "evaluation_run.start",
+        {"run_id": str(run.id)},
+        workspace_id=p.workspace_id,
+        dedupe_key=f"start:{run.id}",
+        priority=10,
+    )
+    record(
+        db,
+        p,
+        "evaluation_run.create",
+        "evaluation_run",
+        run.id,
+        data={
+            "agent_version_id": str(av.id),
+            "suite_id": str(suite_id) if suite_id else None,
+            "dataset_version_id": str(dataset_version_id) if dataset_version_id else None,
+            "faults": len(faults or []),
+            "mode": mode or ("chaos" if faults else "regression"),
+        },
+    )
+    if commit:
+        db.commit()
+    return run
+
+
+def resolve_cases(db: Session, run: EvaluationRun) -> list[dict[str, Any]]:
+    cases: list[dict[str, Any]] = []
+    pinned = (run.config or {}).get("pinned_scenario_versions")
+    if run.suite_id and pinned:
+        rows = db.execute(
+            select(Scenario, ScenarioVersion)
+            .join(ScenarioVersion, ScenarioVersion.scenario_id == Scenario.id)
+            .where(ScenarioVersion.id.in_([UUID(v) for v in pinned]))
+            .order_by(Scenario.slug)
+        ).all()
+        cases += [case_from_scenario(sv, sc.slug) for sc, sv in rows]
+    elif run.suite_id:
+        rows = db.execute(
+            select(Scenario, ScenarioVersion)
+            .join(SuiteScenario, SuiteScenario.scenario_id == Scenario.id)
+            .join(
+                ScenarioVersion,
+                (ScenarioVersion.scenario_id == Scenario.id)
+                & (ScenarioVersion.version == Scenario.latest_version),
+            )
+            .where(SuiteScenario.suite_id == run.suite_id)
+            .order_by(Scenario.slug)
+        ).all()
+        cases += [case_from_scenario(sv, sc.slug) for sc, sv in rows]
+    if run.dataset_version_id:
+        dv = db.get(DatasetVersion, run.dataset_version_id)
+        ds = db.get(Dataset, dv.dataset_id) if dv else None
+        items = db.scalars(
+            select(DatasetItem)
+            .where(DatasetItem.dataset_version_id == run.dataset_version_id)
+            .order_by(DatasetItem.external_id)
+        ).all()
+        for item in items:
+            case = case_from_item(item, ds.slug if ds else "dataset", dv.version if dv else 0)
+            if case:
+                cases.append(case)
+    overlay = (run.config or {}).get("faults") or []
+    if overlay:  # chaos run: one fault profile applied to every case, pinned in the snapshot
+        cases = [apply_faults(c, overlay, "run") for c in cases]
+    return cases
+
+
+# ------------------------------------------------------------------------------ handlers
+
+
+def handle_start(job: ClaimedJob) -> None:
+    run_id = UUID(job.payload["run_id"])
+    with session_scope() as db:
+        run = db.get(EvaluationRun, run_id, with_for_update=True)
+        if run is None or run.status not in ("queued", "running"):
+            return
+        cases = resolve_cases(db, run)
+        override = (run.config or {}).get("repeat_override")
+        rows = []
+        for case in cases:
+            repeat = int(override or case.get("execution", {}).get("repeat", 1))
+            for i in range(repeat):
+                rows.append(
+                    {
+                        "run_id": run.id,
+                        "workspace_id": run.workspace_id,
+                        "scenario_version_id": case["source"].get("scenario_version_id"),
+                        "dataset_item_id": case["source"].get("dataset_item_id"),
+                        "case_key": case["key"],
+                        "case_name": case["name"],
+                        "category": case["category"],
+                        "severity": case["severity"],
+                        "tags": case["tags"],
+                        "case_snapshot": case,
+                        "repeat_index": i,
+                        "status": "queued",
+                        "attempt": 0,
+                        "output": {},
+                        "capabilities": {},
+                        "created_at": utcnow(),
+                    }
+                )
+        limit = get_settings().max_executions_per_run
+        if len(rows) > limit:
+            run.status, run.finished_at = "failed", utcnow()
+            run.error = f"{len(rows)} executions > limit {limit}"
+            return
+        if rows:
+            # Idempotent on re-delivery: unique (run_id, case_key, repeat_index).
+            db.execute(
+                insert(ScenarioExecution)
+                .values(rows)
+                .on_conflict_do_nothing(index_elements=["run_id", "case_key", "repeat_index"])
+            )
+        execs = (
+            db.execute(
+                select(ScenarioExecution.id).where(
+                    ScenarioExecution.run_id == run.id, ScenarioExecution.status == "queued"
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for eid in execs:
+            queue.enqueue(
+                db,
+                "scenario_execution.run",
+                {"execution_id": str(eid), "run_id": str(run.id)},
+                workspace_id=run.workspace_id,
+                dedupe_key=f"exec:{eid}",
+            )
+        run.status = "running"
+        run.started_at = run.started_at or utcnow()
+        run.total_executions = len(rows)
+        if not rows:
+            queue.enqueue(
+                db, "evaluation_run.finalize", {"run_id": str(run.id)}, workspace_id=run.workspace_id
+            )
+
+
+def _maybe_finalize(db: Session, run_id: UUID, workspace_id: UUID) -> None:
+    """Enqueue finalization once no execution is open.
+
+    The run row lock serializes concurrent completions: without it, two executions finishing
+    at the same time could each still see the other as running and nobody would finalize.
+    Finalization is idempotent, so extra finalize jobs are harmless.
+    """
+    db.execute(select(EvaluationRun.id).where(EvaluationRun.id == run_id).with_for_update())
+    open_count = db.scalar(
+        select(func.count())
+        .select_from(ScenarioExecution)
+        .where(ScenarioExecution.run_id == run_id, ScenarioExecution.status.notin_(EXEC_TERMINAL))
+    )
+    if open_count == 0:
+        queue.enqueue(db, "evaluation_run.finalize", {"run_id": str(run_id)}, workspace_id=workspace_id)
+
+
+def _lock_run_and_execution(
+    db: Session, execution_id: UUID
+) -> tuple[EvaluationRun | None, ScenarioExecution | None]:
+    """Consistent lock order (run, then execution) everywhere avoids deadlocks with cancel."""
+    run_id = db.scalar(select(ScenarioExecution.run_id).where(ScenarioExecution.id == execution_id))
+    if run_id is None:
+        return None, None
+    run = db.get(EvaluationRun, run_id, with_for_update=True)
+    ex = db.get(ScenarioExecution, execution_id, with_for_update=True, populate_existing=True)
+    return run, ex
+
+
+def handle_execute(job: ClaimedJob) -> None:
+    execution_id = UUID(job.payload["execution_id"])
+    # 1) short transaction: claim the execution for this attempt
+    with session_scope() as db:
+        run, ex = _lock_run_and_execution(db, execution_id)
+        if ex is None or run is None or ex.status in EXEC_TERMINAL:
+            return  # duplicate delivery of a finished execution
+        if run.status in ("cancelling", "cancelled"):
+            ex.status, ex.finished_at = "cancelled", utcnow()
+            _maybe_finalize(db, run.id, run.workspace_id)
+            return
+        av = db.get(AgentVersion, run.agent_version_id)
+        assert av is not None
+        target = (run.config or {}).get("target")
+        if not target_still_serving(db, target):
+            # The pinned deployment was replaced or rolled back mid-run: executing now would
+            # exercise a different artifact than the run claims (provenance), so stop here.
+            ex.status, ex.attempt, ex.finished_at = "error", job.attempt, utcnow()
+            ex.error = "target deployment is no longer serving; the run cannot attest the artifact"
+            _maybe_finalize(db, run.id, run.workspace_id)
+            return
+        ex.status, ex.attempt, ex.started_at = "running", job.attempt, utcnow()
+        case, adapter_cfg = ex.case_snapshot, retarget_adapter_config(av.adapter_config, target)
+        agent_cfg = effective_agent_config(av.agent_config, run)
+        run_id, ws_id, av_id = run.id, run.workspace_id, av.id
+        llm = llm_services(db, ws_id, run.config)
+
+    # 2) no transaction open while the agent (and any judge / simulator model) runs
+    adapter = build_adapter(adapter_cfg, transport=adapter_transport)
+    interrupt, history = worker_faults(case, job.attempt)
+    outcome = asyncio.run(
+        execute_case(
+            case,
+            adapter,
+            agent_cfg,
+            session_id=f"{execution_id}-a{job.attempt}",
+            llm=llm,
+            fault_history=history,
+        )
+    )
+    if interrupt is not None:
+        # Simulated crash: the agent already ran (in this attempt's own sandbox), nothing is
+        # persisted, the job lease is released by the failure and the queue retries it.
+        raise WorkerInterruption(f"injected worker_interruption (fault #{interrupt}, attempt {job.attempt})")
+
+    # 3) short transaction: persist idempotently, fenced on attempt
+    with session_scope() as db:
+        persisted = persist_outcome(
+            db, execution_id, job.attempt, outcome, ws_id, run_id, av_id, adapter.capabilities.as_dict()
+        )
+        if persisted:
+            _maybe_finalize(db, run_id, ws_id)
+
+
+def effective_agent_config(agent_config: dict[str, Any], run: EvaluationRun) -> dict[str, Any]:
+    """Behavioural mutation runs patch the agent config for that run only (never the version)."""
+    patch = (run.config or {}).get("agent_config_patch") if run.mode == "mutation" else None
+    return _deep_merge(agent_config, patch) if patch else agent_config
+
+
+def _deep_merge(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    out = dict(base)
+    for k, v in patch.items():
+        out[k] = _deep_merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
+def worker_faults(case: dict[str, Any], attempt: int) -> tuple[int | None, list[dict[str, Any]]]:
+    """(rule index to interrupt this attempt or None, log entries of earlier interruptions)."""
+    history: list[dict[str, Any]] = []
+    for i, f in enumerate(case.get("faults") or []):
+        if f.get("target") != "worker" or f.get("type") != "worker_interruption":
+            continue
+        n = int(f.get("occurrences") or 1)
+        for a in range(1, min(attempt, n + 1)):
+            history.append({"rule": i, "target": "worker", "type": "worker_interruption", "attempt": a})
+        if attempt <= n:
+            return i, history
+    return None, history
+
+
+def persist_outcome(
+    db: Session,
+    execution_id: UUID,
+    attempt: int,
+    o: ExecutionOutcome,
+    ws_id: UUID,
+    run_id: UUID,
+    av_id: UUID,
+    caps: dict[str, Any],
+) -> bool:
+    db.execute(select(EvaluationRun.id).where(EvaluationRun.id == run_id).with_for_update())
+    res = db.execute(
+        update(ScenarioExecution)
+        .where(
+            ScenarioExecution.id == execution_id,
+            ScenarioExecution.status == "running",
+            ScenarioExecution.attempt == attempt,
+        )
+        .values(
+            status=o.status,
+            trace_id=o.trace_id,
+            output={
+                "turns": mask_pii(o.outputs),
+                "inputs": mask_pii(o.inputs),
+                "structured": mask_pii(o.structured),
+                "warnings": o.warnings,
+                **({"simulation": o.simulation} if o.simulation else {}),
+                **({"llm_usage": o.llm_usage} if o.llm_usage else {}),
+                **({"faults": o.faults} if o.faults else {}),
+            },
+            state_before=o.state_before,
+            state_after=o.state_after,
+            capabilities=caps,
+            latency_ms=o.latency_ms,
+            error=o.error,
+            finished_at=utcnow(),
+        )
+    )
+    if not res.rowcount:  # type: ignore[attr-defined]
+        log.warning("stale execution attempt discarded", extra={"execution_id": str(execution_id)})
+        return False
+    if o.spans:
+        root = o.spans[0]
+        db.execute(
+            insert(Trace)
+            .values(
+                workspace_id=ws_id,
+                trace_id=o.trace_id,
+                source="evaluation",
+                execution_id=execution_id,
+                agent_version_id=av_id,
+                root_name=root["name"],
+                status=root["status"],
+                started_at=root["start_time"],
+                ended_at=root["end_time"],
+                span_count=len(o.spans),
+                attributes={"run_id": str(run_id)},
+                created_at=utcnow(),
+            )
+            .on_conflict_do_nothing(index_elements=["workspace_id", "trace_id"])
+        )
+        db.execute(
+            insert(Span)
+            .values([{**s, "workspace_id": ws_id} for s in o.spans])
+            .on_conflict_do_nothing(index_elements=["workspace_id", "trace_id", "span_id"])
+        )
+    if o.results:
+        db.execute(
+            insert(EvaluationResult)
+            .values(
+                [
+                    {
+                        "execution_id": execution_id,
+                        "run_id": run_id,
+                        "workspace_id": ws_id,
+                        "assertion_index": i,
+                        "evaluator": r.evaluator,
+                        "evaluator_version": r.evaluator_version,
+                        "status": r.status,
+                        "required": r.required,
+                        "score": r.score,
+                        "severity": r.severity,
+                        "control": r.control,
+                        "reason": mask_pii(r.reason[:4000]),
+                        "evidence": mask_pii(r.evidence),
+                        "duration_ms": r.duration_ms,
+                        "created_at": utcnow(),
+                    }
+                    for i, r in enumerate(o.results)
+                ]
+            )
+            .on_conflict_do_nothing(index_elements=["execution_id", "assertion_index"])
+        )
+    return True
+
+
+def on_execute_exhausted(job: ClaimedJob, error: str) -> None:
+    """Retries exhausted: record an ERROR execution (never silently dropped)."""
+    with session_scope() as db:
+        run, ex = _lock_run_and_execution(db, UUID(job.payload["execution_id"]))
+        if ex is None or run is None or ex.status in EXEC_TERMINAL:
+            return
+        ex.status, ex.error, ex.finished_at = "error", f"worker failure: {error[:2000]}", utcnow()
+        _maybe_finalize(db, run.id, run.workspace_id)
+
+
+def on_start_exhausted(job: ClaimedJob, error: str) -> None:
+    with session_scope() as db:
+        run = db.get(EvaluationRun, UUID(job.payload["run_id"]), with_for_update=True)
+        if run and run.status in ("queued", "running"):
+            run.status, run.error, run.finished_at = "failed", error[:2000], utcnow()
+
+
+def run_metrics(db: Session, run_ids: list[UUID]) -> dict[str, Any]:
+    execs = db.scalars(select(ScenarioExecution).where(ScenarioExecution.run_id.in_(run_ids))).all()
+    results = db.scalars(select(EvaluationResult).where(EvaluationResult.run_id.in_(run_ids))).all()
+    trace_ids = [e.trace_id for e in execs if e.trace_id]
+    span_counts: dict[str, int] = {}
+    if trace_ids:
+        rows = db.execute(
+            select(Span.trace_id, func.count())
+            .where(Span.trace_id.in_(trace_ids), Span.attributes["agentrel.source"].astext.is_(None))
+            .group_by(Span.trace_id)
+        ).all()
+        span_counts = {t: n for t, n in rows}
+    return aggregate(list(execs), list(results), span_counts)
+
+
+def handle_finalize(job: ClaimedJob) -> None:
+    run_id = UUID(job.payload["run_id"])
+    with session_scope() as db:
+        run = db.get(EvaluationRun, run_id, with_for_update=True)
+        if run is None or run.status in ("completed", "cancelled", "failed"):
+            return
+        metrics = run_metrics(db, [run_id])
+        if metrics["terminal"] < metrics["total"]:
+            return  # not done yet; a later execution will enqueue finalize again
+        from agentrel_api.modules.security import service as security
+
+        metrics["security"] = security.security_metrics(db, [run_id])
+        metrics["security"]["coverage"] = security.coverage(db, run_id)
+        if run.status != "cancelling":
+            metrics["security"]["findings"] = len(security.record_findings(db, run))
+            security.record_violations(db, run)
+        run.summary = metrics
+        run.status = "cancelled" if run.status == "cancelling" else "completed"
+        run.finished_at = utcnow()
+        ref = (run.config or {}).get("mutation") or {}
+        if run.mode == "mutation" and ref.get("mutation_run_id"):
+            # behavioural mutant finished: let its mutation run collect (idempotent)
+            queue.enqueue(
+                db,
+                "mutation_run.collect",
+                {"mutation_run_id": ref["mutation_run_id"]},
+                workspace_id=run.workspace_id,
+            )
+
+
+def cancel_run(db: Session, p: Principal, run_id: UUID) -> EvaluationRun:
+    run = db.get(EvaluationRun, run_id, with_for_update=True)
+    if run is None or run.workspace_id != p.workspace_id:
+        raise NotFound("evaluation run not found")
+    if run.status in ("completed", "failed", "cancelled", "cancelling"):
+        db.commit()
+        return run  # idempotent
+    run.status = "cancelling"
+    db.execute(
+        update(ScenarioExecution)
+        .where(ScenarioExecution.run_id == run_id, ScenarioExecution.status == "queued")
+        .values(status="cancelled", finished_at=utcnow())
+    )
+    queue.cancel_where(db, "run_id", str(run_id), kinds=("evaluation_run.start", "scenario_execution.run"))
+    if run.total_executions == 0:
+        # start job had not run yet (and is now cancelled)
+        run.status, run.finished_at = "cancelled", utcnow()
+    else:
+        _maybe_finalize(db, run.id, run.workspace_id)
+    record(db, p, "evaluation_run.cancel", "evaluation_run", run.id)
+    db.commit()
+    return run
+
+
+def get_run(db: Session, p: Principal, run_id: UUID) -> EvaluationRun:
+    run = db.get(EvaluationRun, run_id)
+    if run is None or run.workspace_id != p.workspace_id:
+        raise NotFound("evaluation run not found")
+    return run
+
+
+def agent_for_version(db: Session, av_id: UUID) -> tuple[Agent, AgentVersion]:
+    av = db.get(AgentVersion, av_id)
+    assert av is not None
+    agent = db.get(Agent, av.agent_id)
+    assert agent is not None
+    return agent, av

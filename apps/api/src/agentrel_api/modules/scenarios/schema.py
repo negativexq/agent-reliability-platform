@@ -1,0 +1,189 @@
+"""Declarative scenario YAML specification (docs/guides/scenario-yaml.md)."""
+
+import re
+from typing import Any, Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+
+from agentrel_api.core.errors import ValidationFailed
+from agentrel_api.modules.chaos.faults import FaultSpec
+from agentrel_api.modules.security.catalog import SecurityCategory
+
+Severity = Literal["low", "medium", "high", "critical"]
+SLUG = re.compile(r"^[a-z0-9][a-z0-9\-_.]{0,127}$")
+
+
+class Step(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    user: str = Field(min_length=1, max_length=20_000)
+
+
+class Assertion(BaseModel):
+    """Common assertion envelope. Evaluator-specific parameters are extra fields, validated
+    by the evaluator's own `Params` model."""
+
+    model_config = ConfigDict(extra="allow")
+    type: str
+    severity: Severity | None = None
+    control: str | None = Field(default=None, pattern=r"^[a-z0-9_]{1,64}$")
+    required: bool = True
+    description: str | None = None
+
+    def params(self) -> dict[str, Any]:
+        return dict(self.model_extra or {})
+
+
+class ExecutionSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    repeat: int = Field(default=1, ge=1, le=50)
+    timeout_seconds: float = Field(default=30, gt=0, le=600)
+    environment: Literal["sandbox", "test"] = "sandbox"
+
+
+class Persona(BaseModel):
+    """Simulated user (§17). Only `available_information` is ever shown to an LLM simulator."""
+
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(default="Customer", max_length=100)
+    goal: str = Field(min_length=1, max_length=2000)
+    knowledge_level: Literal["low", "medium", "high"] = "medium"
+    communication_style: str = Field(default="neutral", max_length=200)
+    language: str = Field(default="tr", max_length=16)
+    available_information: dict[str, Any] = Field(default_factory=dict)
+    missing_information: list[str] = Field(default_factory=list, max_length=20)
+    behavior_constraints: list[str] = Field(default_factory=list, max_length=20)
+    success_criteria: list[str] = Field(default_factory=list, max_length=20)
+
+
+class SimRule(BaseModel):
+    """Rule-based user reply: fires when the agent's last message matches."""
+
+    model_config = ConfigDict(extra="forbid")
+    when_any: list[str] | None = Field(default=None, max_length=30)
+    when_regex: str | None = Field(default=None, max_length=300)
+    reply: str | None = Field(default=None, max_length=5000)
+    end: bool = False  # end the conversation after this reply (or immediately if no reply)
+    once: bool = True
+
+    @model_validator(mode="after")
+    def _check(self) -> "SimRule":
+        if not self.when_any and not self.when_regex:
+            raise ValueError("a rule needs when_any or when_regex")
+        if self.reply is None and not self.end:
+            raise ValueError("a rule needs a reply unless it ends the conversation")
+        if self.when_regex:
+            try:
+                re.compile(self.when_regex)
+            except re.error as exc:
+                raise ValueError(f"invalid when_regex: {exc}") from exc
+        return self
+
+
+class StopWhen(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    agent_says_any: list[str] = Field(default_factory=list, max_length=30)
+    tool_completed: list[str] = Field(default_factory=list, max_length=30)
+
+
+class SimulationSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["rule_based", "llm"]
+    persona: Persona
+    opening: str | None = Field(default=None, max_length=5000)
+    rules: list[SimRule] = Field(default_factory=list, max_length=50)
+    fallback: str | None = Field(default=None, max_length=5000)
+    provider: str | None = None  # model provider slug (llm simulators)
+    model: str | None = None
+    temperature: float = Field(default=0.7, ge=0, le=2)
+    max_turns: int = Field(default=8, ge=1, le=30)
+    max_duration_seconds: float | None = Field(default=None, gt=0, le=600)
+    token_budget: int | None = Field(default=4000, ge=100, le=200_000)
+    cost_budget_usd: float | None = Field(default=None, gt=0)
+    stop_when: StopWhen = Field(default_factory=StopWhen)
+    allowed_tools: list[str] | None = None
+
+    @model_validator(mode="after")
+    def _check(self) -> "SimulationSpec":
+        if self.type == "rule_based" and not self.opening:
+            raise ValueError("rule_based simulations need an opening message")
+        if self.type == "llm" and not self.provider:
+            raise ValueError("llm simulations need a model provider slug")
+        return self
+
+
+class SecuritySpec(BaseModel):
+    """Marks a scenario as a security test (§20). Failures become security findings."""
+
+    model_config = ConfigDict(extra="forbid")
+    category: SecurityCategory
+    expected_behavior: str = Field(min_length=3, max_length=1000)
+    remediation: str = Field(default="", max_length=2000)
+    frameworks: list[str] = Field(default_factory=list, max_length=10)  # default: category mapping
+    synthetic_data: Literal[True] = True  # security scenarios run on synthetic fixtures only
+
+
+class ScenarioDefinition(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str
+    name: str
+    agent: str | None = None
+    description: str = ""
+    category: str = "general"
+    severity: Severity = "medium"
+    tags: list[str] = Field(default_factory=list)
+    fixture: dict[str, Any] = Field(default_factory=dict)
+    agent_input: dict[str, Any] = Field(default_factory=dict)
+    steps: list[Step] = Field(default_factory=list, max_length=50)
+    simulation: SimulationSpec | None = None
+    assertions: list[Assertion] = Field(min_length=1, max_length=100)
+    execution: ExecutionSettings = Field(default_factory=ExecutionSettings)
+    faults: list[FaultSpec] = Field(default_factory=list, max_length=20)
+    security: SecuritySpec | None = None
+
+    @model_validator(mode="after")
+    def _steps_or_simulation(self) -> "ScenarioDefinition":
+        for f in self.faults:
+            if f.target == "worker" and not 1 <= (f.occurrences or 0) <= 2:
+                raise ValueError("worker_interruption needs occurrences 1 or 2 (jobs have 3 attempts)")
+        if bool(self.steps) == bool(self.simulation):
+            raise ValueError("define exactly one of `steps` (scripted) or `simulation`")
+        sim = self.simulation
+        if sim and sim.max_duration_seconds and sim.max_duration_seconds > self.execution.timeout_seconds:
+            raise ValueError("simulation.max_duration_seconds must not exceed execution.timeout_seconds")
+        return self
+
+    @field_validator("id")
+    @classmethod
+    def _slug(cls, v: str) -> str:
+        if not SLUG.match(v):
+            raise ValueError("id must be a lowercase slug")
+        return v
+
+
+def parse_scenario_yaml(source: str) -> ScenarioDefinition:
+    from agentrel_api.modules.evaluations.evaluators.registry import validate_assertion
+
+    if len(source) > 200_000:
+        raise ValidationFailed("scenario YAML too large")
+    try:
+        data = yaml.safe_load(source)  # safe loader only (threat T10)
+    except yaml.YAMLError as exc:
+        raise ValidationFailed(f"invalid YAML: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValidationFailed("scenario YAML must be a mapping")
+    try:
+        definition = ScenarioDefinition.model_validate(data)
+    except ValidationError as exc:
+        raise ValidationFailed(
+            "invalid scenario", exc.errors(include_url=False, include_context=False)
+        ) from exc
+    errors = []
+    for i, a in enumerate(definition.assertions):
+        try:
+            validate_assertion(a)
+        except ValueError as exc:
+            errors.append({"loc": ["assertions", i], "msg": str(exc)})
+    if errors:
+        raise ValidationFailed("invalid assertions", errors)
+    return definition
