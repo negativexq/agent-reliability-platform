@@ -5,9 +5,10 @@ import { createBrowserRouter, RouterProvider } from "react-router-dom";
 import { FeedbackHost, toast } from "./components/ui";
 import { Layout } from "./components/Layout";
 import "./index.css";
+import { applyTheme } from "./lib/theme";
 import { NotFoundPage, RouteError } from "./pages/notfound";
 
-document.documentElement.classList.toggle("dark", localStorage.getItem("agentrel.theme") !== "light");
+applyTheme();
 
 // Mutations opt into feedback with `meta`: `success` (text or (data, vars) => text) raises a toast
 // on success; `errorToast: true` raises one on failure for actions that have no inline error.

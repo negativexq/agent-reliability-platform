@@ -1,8 +1,9 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type Icon, KeyIcon as Key, PlugsConnectedIcon as PlugsConnected, UserCircleIcon as UserCircle, UsersThreeIcon as UsersThree } from "@phosphor-icons/react";
+import { type Icon, KeyIcon as Key, MonitorIcon as Monitor, MoonIcon as Moon, PaintBrushIcon as PaintBrush, SunIcon as Sun, PlugsConnectedIcon as PlugsConnected, UserCircleIcon as UserCircle, UsersThreeIcon as UsersThree } from "@phosphor-icons/react";
 import { type ReactNode, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Badge, Button, cx, DataTable, Dialog, ErrorState, Input, Json, Label, Mono, PageHeader, Panel, Query, Select, Sheet, confirmAction, Slot } from "../components/ui";
+import { type ThemeMode, useTheme } from "../lib/theme";
 import { api, config, post } from "../lib/api";
 import { ago, dt, short } from "../lib/format";
 
@@ -100,12 +101,75 @@ export function EvaluatorsPage() {
   );
 }
 
+const THEMES: { mode: ThemeMode; label: string; hint: string; icon: Icon }[] = [
+  { mode: "light", label: "Light", hint: "Bright background", icon: Sun },
+  { mode: "dark", label: "Dark", hint: "Default", icon: Moon },
+  { mode: "system", label: "System", hint: "Follows your device", icon: Monitor },
+];
+
+/** Small mock of the console in a given scheme, so each choice shows what it looks like. */
+function ThemePreview({ dark }: { dark: boolean }) {
+  const c = dark
+    ? { bg: "#0b1117", panel: "#121a22", line: "#223040", fg: "#c9d4df", faint: "#4a5a6b" }
+    : { bg: "#f3f5f7", panel: "#ffffff", line: "#dde3e9", fg: "#334155", faint: "#c3ccd6" };
+  return (
+    <svg viewBox="0 0 120 64" className="block h-auto w-full" aria-hidden>
+      <rect width="120" height="64" fill={c.bg} />
+      <rect x="6" y="8" width="22" height="3" rx="1.5" fill={c.fg} opacity="0.7" />
+      {[16, 22, 28, 34].map((y) => <rect key={y} x="6" y={y} width="18" height="2.5" rx="1.25" fill={c.faint} />)}
+      <rect x="34" y="6" width="80" height="52" rx="4" fill={c.panel} stroke={c.line} />
+      <rect x="40" y="12" width="34" height="4" rx="2" fill={c.fg} opacity="0.8" />
+      {[24, 32, 40, 48].map((y) => <rect key={y} x="40" y={y} width="68" height="3" rx="1.5" fill={c.faint} />)}
+    </svg>
+  );
+}
+
+function AppearanceSettings() {
+  const { mode, setTheme } = useTheme();
+  const systemDark = typeof window !== "undefined" && (window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true);
+  return (
+    <div role="radiogroup" aria-label="Theme" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      {THEMES.map((t) => {
+        const active = t.mode === mode;
+        const dark = t.mode === "system" ? systemDark : t.mode === "dark";
+        return (
+          <button
+            key={t.mode}
+            role="radio"
+            aria-checked={active}
+            onClick={() => setTheme(t.mode)}
+            className={cx(
+              "overflow-hidden rounded-xl border bg-panel text-left transition-[border-color,box-shadow]",
+              active ? "border-brand" : "border-line hover:border-line-strong",
+            )}
+          >
+            <div className="border-b border-line">
+              <ThemePreview dark={dark} />
+            </div>
+            <div className="flex items-center gap-2.5 px-3 py-2.5">
+              <t.icon size={16} weight={active ? "fill" : "regular"} className={active ? "text-fg" : "text-muted"} />
+              <div className="min-w-0 flex-1">
+                <div className="text-[13px] font-medium">{t.label}</div>
+                <div className="text-[11.5px] text-faint">{t.hint}</div>
+              </div>
+              <span className={cx("grid h-4 w-4 place-items-center rounded-full border", active ? "border-brand bg-brand" : "border-line-strong")}>
+                {active && <span className="h-1.5 w-1.5 rounded-full bg-brand-fg" />}
+              </span>
+            </div>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 const initials = (email?: string) => (email ?? "?").split("@")[0]!.split(/[._-]/).map((p) => p[0]).join("").slice(0, 2).toUpperCase();
 const ROLE_TONE: Record<string, "info" | "pass" | "warn" | "neutral"> = { admin: "info", reviewer: "pass", operator: "warn" };
 
-type SettingsTab = "account" | "connection" | "keys" | "members";
+type SettingsTab = "account" | "appearance" | "connection" | "keys" | "members";
 const SETTINGS_NAV: { id: SettingsTab; label: string; icon: Icon; title: string; description: string; adminOnly?: boolean }[] = [
   { id: "account", label: "Account", icon: UserCircle, title: "Account", description: "Who this browser is signed in as. Every action you take is recorded under this identity in the audit log." },
+  { id: "appearance", label: "Appearance", icon: PaintBrush, title: "Appearance", description: "How the console looks in this browser. Other browsers and other members keep their own choice." },
   { id: "connection", label: "API connection", icon: PlugsConnected, title: "API connection", description: "The server this console talks to and the key it uses. Stored in this browser only; other browsers keep their own." },
   { id: "keys", label: "API keys", icon: Key, title: "API keys", description: "Keys for CI pipelines, SDKs and agents. A key is shown once and never has more access than its member's role." },
   { id: "members", label: "Members", icon: UsersThree, title: "Members", description: "People with access to this workspace and their roles.", adminOnly: true },
@@ -167,6 +231,7 @@ export function SettingsPage() {
               )}
             </Query>
           )}
+          {tab.id === "appearance" && <AppearanceSettings />}
           {tab.id === "connection" && <ConnectionForm />}
           {tab.id === "keys" && <ApiKeysTable meKeyId={me.data?.api_key_id} />}
           {tab.id === "members" && <MembersList />}

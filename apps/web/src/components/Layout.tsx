@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { useTheme } from "../lib/theme";
 import { KeyIcon as Key, PlugsConnectedIcon as PlugsConnected, UserCircleIcon as UserCircle, PulseIcon as Activity, RobotIcon as Bot, CubeIcon as Boxes, BugIcon as Bug, CaretRightIcon as ChevronRight, CpuIcon as Cpu, DatabaseIcon as Database, ClockCounterClockwiseIcon as FileClock, FlaskIcon as FlaskConical, GaugeIcon as Gauge, GavelIcon as Gavel, GitDiffIcon as GitCompare, TrayIcon as Inbox, ListChecksIcon as ListChecks, MoonIcon as Moon, SidebarSimpleIcon as PanelLeft, RocketLaunchIcon as Rocket, ScalesIcon as Scale, MagnifyingGlassIcon as Search, HardDrivesIcon as Server, GearSixIcon as Settings, ShieldWarningIcon as ShieldAlert, ShieldCheckIcon as ShieldCheck, SlidersHorizontalIcon as SlidersHorizontal, StampIcon as Stamp, SunIcon as Sun, PathIcon as Waypoints, LightningIcon as Zap } from "@phosphor-icons/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
@@ -57,18 +58,6 @@ function current(rawPath: string) {
   const exact = ALL.find((i) => i.to === pathname);
   if (exact) return exact;
   return ALL.filter((i) => i.to !== "/" && pathname.startsWith(i.to)).sort((a, b) => b.to.length - a.to.length)[0] ?? ALL[0]!;
-}
-
-function useTheme() {
-  const [dark, setDark] = useState(() => {
-    const saved = localStorage.getItem("agentrel.theme");
-    return saved ? saved === "dark" : window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
-  });
-  useEffect(() => {
-    document.documentElement.classList.toggle("dark", dark);
-    localStorage.setItem("agentrel.theme", dark ? "dark" : "light");
-  }, [dark]);
-  return [dark, setDark] as const;
 }
 
 function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -211,7 +200,7 @@ function ProfileMenu({ online, authError, dark, setDark }: { online: boolean; au
 }
 
 export function Layout() {
-  const [dark, setDark] = useTheme();
+  const { dark, setTheme } = useTheme();
   const [palette, setPalette] = useState(false);
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem("agentrel.sidebar") === "collapsed");
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -329,7 +318,7 @@ export function Layout() {
               <button onClick={() => setPalette(true)} className="grid h-7 w-7 place-items-center rounded-md text-muted hover:bg-subtle hover:text-fg md:hidden" aria-label="Search pages">
                 <Search size={15} />
               </button>
-              <ProfileMenu online={online} authError={!!me.error} dark={dark} setDark={setDark} />
+              <ProfileMenu online={online} authError={!!me.error} dark={dark} setDark={(d) => setTheme(d ? "dark" : "light")} />
             </div>
           </header>
           <main ref={mainRef} onScroll={onMainScroll} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-none">
