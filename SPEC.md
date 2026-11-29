@@ -87,4 +87,4 @@ interfaces or placeholders are never reported as implemented features.
 3 Reliability engineering (state, chaos, mutation) · 4 Security & governance ·
 5 Release engineering · 6 Production operations · 7 Hardening.
 
-Status (2026-11-29): phases 0–4 done; see PROGRESS.md for evidence and docs/known-limitations.md.
+Status (2026-11-29): phases 0–5 done; see PROGRESS.md for evidence and docs/known-limitations.md.

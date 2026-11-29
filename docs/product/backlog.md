@@ -52,8 +52,17 @@ Future = documented, not exposed in UI until built.
 - [ ] Promptfoo adapter (optional), Presidio PII adapter
 - [ ] Attack generation / red-team model; runtime (production) guardrail service
 
-## Phase 5 — Release engineering
-Artifact registry binding, Docker deployment adapter, environments, promotion, rollback.
+## Phase 5 — Release engineering (done)
+- [x] OCI image binding on agent versions (image id = artifact digest), demo images per version
+- [x] Runs against a deployment, `artifact_provenance` policy rule, provenance in evidence
+- [x] Environments (dev/test/staging/production/on-prem), gated promotion, explicit lifecycle, append-only events
+- [x] `DeploymentAdapter` interface; hardened `docker_local` adapter; `manifest` adapter for on-prem
+- [x] Manual and automatic rollback to a previously approved, healthy artifact
+- [x] CLI `deploy` / `rollback` / `env` / `release` / `artifact`; release pipeline script; CI negative control
+- [x] Environments and deployment pages in the UI
+- [ ] Registry push/pull, image signatures (cosign) and SBOM checks
+- [ ] Kubernetes / Compose adapters, multi-replica and traffic shifting (canary)
+- [ ] Periodic health monitoring (Phase 6), migration compatibility metadata
 
 ## Phase 6 — Production operations
 Sampled online evaluation, monitoring dashboards (ECharts), alerts, incidents,
