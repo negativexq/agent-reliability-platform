@@ -90,6 +90,7 @@ export function RunDetail() {
   const execs = useQuery({ queryKey: ["run-execs", id], queryFn: () => api(`/evaluation-runs/${id}/executions`), refetchInterval: active ? 1500 : false });
   const cancel = useMutation({ meta: { success: "Cancellation requested", errorToast: true },  mutationFn: () => post(`/evaluation-runs/${id}/cancel`), onSuccess: () => qc.invalidateQueries({ queryKey: ["run", id] }) });
   const selected = params.get("execution");
+  const causes = useQuery({ queryKey: ["run-causes", id], queryFn: () => api(`/evaluation-runs/${id}/failure-groups`), refetchInterval: active ? 3000 : false });
 
   return (
     <Query q={run} skeleton="page">
@@ -152,11 +153,14 @@ export function RunDetail() {
 
             <Tabs value={tab} onChange={setTab} tabs={[
               { id: "executions", label: "Executions" },
+              { id: "causes", label: causes.data ? `Causes (${causes.data.groups.length})` : "Causes" },
               { id: "cases", label: `Per scenario (${s.per_case?.length ?? 0})` },
               { id: "controls", label: "Controls" },
               ...(s.security?.coverage?.categories?.length ? [{ id: "security", label: "Security" }] : []),
             ]} />
             {tab === "security" && <RunSecurityTab runId={r.id} />}
+            {tab === "causes" && <FailureCauses q={causes} active={active} onOpen={(ex) => setParams({ execution: ex })} />}
+            {selected && <ExecutionPanel id={selected} onClose={() => setParams({})} />}
 
             {tab === "executions" && (
               <div>
@@ -182,7 +186,6 @@ export function RunDetail() {
                     )}
                   </Query>
                 </Panel>
-                {selected && <ExecutionPanel id={selected} onClose={() => setParams({})} />}
               </div>
             )}
             {tab === "cases" && (
@@ -374,6 +377,48 @@ function SendExecutionToReview({ executionId }: { executionId: string }) {
       <Button size="sm" className="shrink-0 whitespace-nowrap" disabled={m.isPending} onClick={() => m.mutate()}><Inbox size={11} /> Human review</Button>
       {m.error && <span className="text-fail">{(m.error as any).message}</span>}
     </span>
+  );
+}
+
+/**
+ * Failed checks grouped by cause: one row per (check, control, reason with its variable parts
+ * removed), so one bug failing in twenty scenarios reads as one problem, not twenty.
+ */
+function FailureCauses({ q, active, onOpen }: { q: any; active: boolean; onOpen: (executionId: string) => void }) {
+  return (
+    <Query q={q}>
+      {(d: any) => d.groups.length === 0 ? (
+        <Panel><Empty title={active ? "No failures so far" : "Nothing failed"}>{active ? "Causes appear here as executions fail." : "Every check in this run passed or was inconclusive."}</Empty></Panel>
+      ) : (
+        <Panel pad={false} title={`${d.groups.length} ${d.groups.length === 1 ? "cause" : "causes"} behind ${d.failing_executions} failing ${d.failing_executions === 1 ? "execution" : "executions"}`} description="Failures with the same check and the same reason are counted once. Required checks and higher severity come first.">
+          <ul className="divide-y divide-line">
+            {d.groups.map((g: any) => (
+              <li key={g.key} className="grid gap-3 px-4 py-3.5 md:grid-cols-[minmax(0,1fr)_14rem]">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[13.5px] font-medium">{g.evaluator === "execution_error" ? "Execution error" : evaluatorLabel(g.evaluator)}</span>
+                    {g.control && <Badge>{controlLabel(g.control)}</Badge>}
+                    {g.required && <Badge tone="fail">Required</Badge>}
+                  </div>
+                  <p className="mt-1 line-clamp-2 text-[12.5px] text-muted [overflow-wrap:anywhere]" title={g.example_reason}>{g.example_reason}</p>
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    {g.scenarios.slice(0, 4).map((c: any) => <span key={c.case_key} className="max-w-[16rem] truncate rounded-md bg-subtle px-1.5 py-0.5 text-[11.5px] text-muted" title={c.case_key}>{c.name}</span>)}
+                    {g.scenarios.length > 4 && <span className="px-1 py-0.5 text-[11.5px] text-faint">+{g.scenarios.length - 4} more</span>}
+                  </div>
+                </div>
+                <div className="flex flex-row flex-wrap items-center justify-between gap-2 md:flex-col md:flex-nowrap md:items-end md:justify-start">
+                  <Status value={g.severity} />
+                  <div className="whitespace-nowrap text-right text-[12.5px] tabular-nums">
+                    <span className="font-medium">{g.executions}</span> <span className="text-muted">{g.executions === 1 ? "execution" : "executions"} · {g.scenarios.length} {g.scenarios.length === 1 ? "scenario" : "scenarios"}</span>
+                  </div>
+                  <Button size="sm" onClick={() => onOpen(g.sample_execution_ids[0])} title="Open one execution that failed this way">Open example</Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
+    </Query>
   );
 }
 
