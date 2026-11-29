@@ -188,7 +188,7 @@ function Simulator({ versionId }: { versionId: string }) {
         {sim.data && (
           <div className="space-y-3">
             <div className="flex items-center gap-2"><Status value={sim.data.decision} className="h-6 text-[13px]" /><span className="text-muted">{sim.data.reason}</span></div>
-            <RuleTable rules={sim.data.rule_results} />
+            <div className="overflow-hidden rounded-lg border border-line"><RuleTable rules={sim.data.rule_results} /></div>
           </div>
         )}
       </Panel>

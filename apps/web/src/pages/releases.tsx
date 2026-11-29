@@ -3,7 +3,7 @@ import { DownloadSimpleIcon as Download, PlusIcon as Plus, ShieldWarningIcon as 
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
-  Button, cx, DataTable, Dialog, ErrorState, KV, Label, Mono, PageHeader, Panel, Query, Select, Status, Textarea,
+  Button, cx, DataTable, Dialog, Empty, ErrorState, FilterChips, KV, Label, Mono, PageHeader, Panel, Query, Select, Status, Textarea,
 } from "../components/ui";
 import { api, post } from "../lib/api";
 import { ReleaseDeployments } from "./deployments";
@@ -108,25 +108,75 @@ function NewRelease({ onClose }: { onClose: () => void }) {
 
 const ORDER: Record<string, number> = { FAIL: 0, MISSING_EVIDENCE: 1, INCONCLUSIVE: 2, PASS: 3, NOT_APPLICABLE: 4 };
 
+const RULE_TONE: Record<string, { bar: string; row: string; text: string }> = {
+  FAIL: { bar: "bg-fail", row: "bg-fail/[0.04]", text: "text-fail" },
+  MISSING_EVIDENCE: { bar: "bg-warn", row: "bg-warn/[0.04]", text: "text-warn" },
+  INCONCLUSIVE: { bar: "bg-warn", row: "", text: "text-warn" },
+  PASS: { bar: "bg-pass", row: "", text: "text-fg" },
+  NOT_APPLICABLE: { bar: "bg-line-strong", row: "", text: "text-muted" },
+};
+
+/** Value cell for expected / actual: one or two lines, full value on hover. */
+function RuleValue({ label, v, tone }: { label: string; v: unknown; tone?: string }) {
+  const text = fmt(v);
+  return (
+    <div className="min-w-0">
+      <div className="text-[11px] text-faint">{label}</div>
+      <div className={cx("mono line-clamp-2 text-[12px] break-all", tone ?? "text-muted")} title={text.length > 40 ? text : undefined}>{text}</div>
+    </div>
+  );
+}
+
+/** Policy rule results as a responsive list: result, rule, expected vs actual, explanation. */
 export function RuleTable({ rules }: { rules: any[] }) {
   const sorted = useMemo(() => [...rules].sort((a, b) => (ORDER[a.status] ?? 9) - (ORDER[b.status] ?? 9)), [rules]);
+  if (!sorted.length) return <Empty title="No rules match this filter" />;
   return (
-    <div className="overflow-x-auto rounded-md border border-line">
-      <table className="w-full text-left">
-        <thead><tr className="border-b border-line text-xs text-muted"><th className="px-2.5 py-1.5">Result</th><th className="px-2.5 py-1.5">Rule</th><th className="px-2.5 py-1.5">Expected</th><th className="px-2.5 py-1.5">Actual</th><th className="px-2.5 py-1.5">Explanation</th></tr></thead>
-        <tbody>
-          {sorted.map((r) => (
-            <tr key={r.rule} className={cx("border-b border-line align-top last:border-0", r.status === "FAIL" && "bg-fail/5")}>
-              <td className="px-2.5 py-1.5"><Status value={r.status} /></td>
-              <td className="px-2.5 py-1.5"><div className="mono">{r.rule}</div><div className="text-xs text-faint">{r.category} · {r.severity}</div></td>
-              <td className="mono px-2.5 py-1.5 text-muted">{fmt(r.expected)}</td>
-              <td className={cx("mono px-2.5 py-1.5", r.status === "FAIL" && "font-medium text-fail")}>{fmt(r.actual)}</td>
-              <td className="px-2.5 py-1.5 text-muted">{r.explanation}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <ul className="divide-y divide-line">
+      {sorted.map((r) => {
+        const t = RULE_TONE[r.status] ?? RULE_TONE.NOT_APPLICABLE!;
+        return (
+          <li key={r.rule} className={cx("relative grid grid-cols-[minmax(0,1fr)] gap-x-5 gap-y-2 py-3 pr-4 pl-5 md:grid-cols-[minmax(170px,1fr)_minmax(0,1.15fr)] 2xl:grid-cols-[minmax(190px,0.9fr)_minmax(0,1fr)_minmax(0,1.3fr)]", t.row)}>
+            <span className={cx("absolute inset-y-2 left-0 w-[3px] rounded-r", t.bar)} aria-hidden />
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <Status value={r.status} />
+                <span className="text-[11.5px] text-faint">{r.category} · {r.severity}</span>
+              </div>
+              <div className="mono mt-1 text-[12.5px] font-semibold break-all text-fg">{r.rule}</div>
+            </div>
+            <div className="grid min-w-0 grid-cols-2 gap-3 rounded-lg border border-line bg-panel/70 px-3 py-2">
+              <RuleValue label="Expected" v={r.expected} />
+              <RuleValue label="Actual" v={r.actual} tone={r.status === "FAIL" ? "font-semibold text-fail" : "text-fg"} />
+            </div>
+            <p className="min-w-0 text-[12.5px] leading-snug text-muted md:col-span-2 2xl:col-span-1 2xl:self-center">{r.explanation}</p>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** Checklist panel with a result summary bar and filters (issues first). */
+function PolicyChecklist({ rules }: { rules: any[] }) {
+  const count = (s: string) => rules.filter((r) => r.status === s).length;
+  const fail = count("FAIL"), missing = count("MISSING_EVIDENCE"), inc = count("INCONCLUSIVE"), pass = count("PASS");
+  const issues = fail + missing + inc;
+  const [filter, setFilter] = useState<"issues" | "passed" | "all">(issues ? "issues" : "all");
+  const shown = rules.filter((r) => filter === "all" || (filter === "passed" ? r.status === "PASS" || r.status === "NOT_APPLICABLE" : r.status !== "PASS" && r.status !== "NOT_APPLICABLE"));
+  const seg = [[fail, "bg-fail"], [missing + inc, "bg-warn"], [pass, "bg-pass"]] as const;
+  return (
+    <Panel
+      title="Policy checklist"
+      description={`${rules.length} rules · ${pass} passed${fail ? ` · ${fail} failed` : ""}${missing ? ` · ${missing} missing evidence` : ""}${inc ? ` · ${inc} inconclusive` : ""}`}
+      actions={<FilterChips label="Rule filter" options={["issues", "passed", "all"] as const} value={filter} onChange={setFilter} render={(f) => <>{f}<span className="tabular-nums opacity-70">{f === "issues" ? issues : f === "passed" ? rules.length - issues : rules.length}</span></>} />}
+      pad={false}
+    >
+      <div className="flex h-1.5 w-full overflow-hidden bg-subtle" aria-hidden>
+        {seg.map(([n, c], i) => (n ? <div key={i} className={c} style={{ width: `${(n / Math.max(1, rules.length)) * 100}%` }} /> : null))}
+      </div>
+      <RuleTable rules={shown} />
+    </Panel>
   );
 }
 
@@ -157,8 +207,6 @@ export function ReleaseDetail() {
       {(r: any) => {
         const d = r.decision;
         const b = d ? BANNER[d.decision]! : null;
-        const blocking = (d?.rule_results ?? []).filter((x: any) => x.status === "FAIL");
-        const missing = (d?.rule_results ?? []).filter((x: any) => x.status === "MISSING_EVIDENCE");
         return (
           <>
             <PageHeader
@@ -182,21 +230,9 @@ export function ReleaseDetail() {
               </div>
             )}
             {!d && <Panel className="mb-4"><div className="text-muted">Not evaluated yet. Click Re-evaluate.</div></Panel>}
-            <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1.7fr)_minmax(300px,1fr)]">
-              <div className="space-y-4">
-                {blocking.length > 0 && (
-                  <Panel title={<span className="text-fail">Blocking rules ({blocking.length})</span>}>
-                    <ul className="space-y-1.5">
-                      {blocking.map((x: any) => <li key={x.rule}><span className="mono font-medium">{x.rule}</span> <span className="text-muted">expected {fmt(x.expected)}, actual <span className="text-fail">{fmt(x.actual)}</span> — {x.explanation}</span></li>)}
-                    </ul>
-                  </Panel>
-                )}
-                {missing.length > 0 && (
-                  <Panel title={<span className="text-warn">Missing evidence ({missing.length})</span>}>
-                    <ul className="space-y-1">{missing.map((x: any) => <li key={x.rule}><span className="mono">{x.rule}</span> <span className="text-muted">— {x.explanation}</span></li>)}</ul>
-                  </Panel>
-                )}
-                {d && <Panel title="Policy checklist" pad={false}><div className="p-3"><RuleTable rules={d.rule_results} /></div></Panel>}
+            <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
+              <div className="min-w-0 space-y-4">
+                {d && <PolicyChecklist rules={d.rule_results} />}
               </div>
               <div className="space-y-4">
                 <Panel title="Candidate">
