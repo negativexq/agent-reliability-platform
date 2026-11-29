@@ -360,7 +360,7 @@ export function GuardrailsPage() {
         </Query>
         <div className="px-3 py-2 text-xs text-faint">{((pols.data as any[]) ?? []).filter((p) => !p.declared).length} agent version(s) declare no guardrail policy.</div>
       </Panel>
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr_1fr]">
+      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <Playground versions={declared} />
         <Panel
           title="Recent decisions (agent traces)"
@@ -374,13 +374,13 @@ export function GuardrailsPage() {
         >
           <Query q={decisions}>
             {(d: any[]) => (
-              <DataTable<any> dense data={d} onRowClick={(r) => nav(`/traces/${r.trace_id}`)} empty="No guardrail decisions recorded yet." columns={[
+              <DataTable<any> dense pageSize={12} data={d} onRowClick={(r) => nav(`/traces/${r.trace_id}`)} empty="No guardrail decisions recorded yet." columns={[
                 { header: "Decision", accessorKey: "decision", cell: (c) => <Badge tone={c.getValue() === "ALLOW" ? "pass" : c.getValue() === "BLOCK" ? "fail" : "warn"}>{c.getValue()}</Badge> },
                 { header: "Stage", accessorKey: "stage", cell: (c) => <span className="text-muted">{c.getValue()}</span> },
                 { header: "Tool", accessorKey: "tool", cell: (c) => <span className="mono text-xs">{c.getValue() ?? "—"}</span> },
                 { header: "Rule", accessorKey: "rule", cell: (c) => <span className="mono text-xs">{c.getValue() ?? "—"}</span> },
                 { header: "Version", accessorKey: "agent_version", cell: (c) => <span className="mono text-muted">{c.getValue() ?? "—"}</span> },
-                { header: "", accessorKey: "at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
+                { header: "", accessorKey: "at", cell: (c) => <span className="whitespace-nowrap text-muted">{ago(c.getValue())}</span> },
               ]} />
             )}
           </Query>

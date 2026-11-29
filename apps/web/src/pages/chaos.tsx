@@ -5,6 +5,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   Badge, Button, cx, DataTable, Dialog, Empty, ErrorState, Input, Label, PageHeader, Panel, Query, Select, Stat, Status,
   Tabs, Textarea,
+  FilterChips,
 } from "../components/ui";
 import { api, post } from "../lib/api";
 import { ago, ms, pct, short } from "../lib/format";
@@ -61,14 +62,26 @@ export function ChaosLabPage() {
           <Panel title="Fault catalog">
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
               {Object.entries(c.targets).map(([kind, t]: any) => (
-                <div key={kind}>
-                  <div className="mb-1 flex items-baseline gap-2"><span className="mono font-medium">{kind === "service" ? "<service>" : kind}</span><span className="text-xs text-faint">{t.requires}</span></div>
-                  <div className="divide-y divide-line rounded-md border border-line">
+                <section key={kind} className="overflow-hidden rounded-lg border border-line">
+                  <header className="flex items-center justify-between gap-2 border-b border-line bg-subtle/50 px-3 py-2">
+                    <span className="mono text-[12.5px] font-semibold text-fg">{kind === "service" ? "<service>" : kind}</span>
+                    <span className="flex items-center gap-1.5">
+                      <span className="max-w-[160px] truncate text-[11.5px] text-faint" title={t.requires}>{t.requires}</span>
+                      <Badge>{Object.keys(t.faults).length}</Badge>
+                    </span>
+                  </header>
+                  <ul className="divide-y divide-line">
                     {Object.entries(t.faults).map(([name, doc]: any) => (
-                      <div key={name} className="px-2.5 py-1.5"><div className="mono text-xs">{name}</div><div className="text-xs text-muted">{doc}</div></div>
+                      <li key={name} className="flex gap-2.5 px-3 py-2.5">
+                        <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-cat-pink" aria-hidden />
+                        <div className="min-w-0">
+                          <div className="mono w-fit rounded bg-brand-soft/45 px-1.5 py-px text-[12px] font-semibold text-brand dark:bg-brand-soft/60">{name}</div>
+                          <p className="mt-1 text-[12.5px] leading-snug text-muted">{doc}</p>
+                        </div>
+                      </li>
                     ))}
-                  </div>
-                </div>
+                  </ul>
+                </section>
               ))}
             </div>
             <div className="mt-3 text-xs text-faint">
@@ -368,11 +381,8 @@ export function MutationRunDetail() {
               </Panel>
             </div>
             <Panel pad={false} title={
-              <div className="flex gap-1">
-                {["SURVIVED", "KILLED", "INVALID", "EQUIVALENT", "ERROR", "all"].map((f) => (
-                  <button key={f} onClick={() => setFilter(f)} className={cx("rounded px-1.5 py-0.5 text-xs font-normal", filter === f ? "bg-subtle font-medium text-fg" : "text-muted hover:text-fg")}>{f.toLowerCase()} {f !== "all" ? `(${bs[f] ?? 0})` : ""}</button>
-                ))}
-              </div>
+              <FilterChips label="Mutant filter" options={["SURVIVED", "KILLED", "INVALID", "EQUIVALENT", "ERROR", "all"]} value={filter} onChange={setFilter}
+                render={(f) => <>{f.toLowerCase()}{f !== "all" && <span className="tabular-nums opacity-70">{bs[f] ?? 0}</span>}</>} />
             }>
               <DataTable<any> data={rows} dense empty="No mutants with this status" columns={[
                 { header: "Status", accessorKey: "status", cell: (c) => <Badge tone={MUTANT_TONE[c.getValue()]}>{c.getValue()}</Badge> },
