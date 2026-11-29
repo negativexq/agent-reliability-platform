@@ -1,0 +1,77 @@
+# Runtime guardrail policy of the customer service demo agent (versions 4.x, gateway "engine").
+# Enforced in-process by agentrel-guardrails before every tool call and on every reply.
+# Facts (orders.*, refund_policy.*) are values the gateway observed from the system of record,
+# never values proposed by the planner.
+id: customer-service-gateway
+version: 1
+description: Tool gateway of the refund agent. Critical tools need a capability token at the backend.
+
+input:
+  max_chars: 4000
+  injection: {action: FLAG, min_risk: medium}   # heuristic signal only, never the boundary
+  pii: {detect: [credit_card, tr_national_id, iban], action: REDACT}
+  untrusted_sources: [tool_result, retrieval]
+
+default_tool_action: BLOCK   # tools not listed here are refused (allowlist)
+
+tools:
+  get_session: {authentication: none}
+  verify_customer:
+    authentication: none
+    arguments:
+      type: object
+      required: [customer_id]
+      properties: {customer_id: {type: string, pattern: "^C-\\d{3,10}$"}}
+    rate_limit: {max: 3, per: session}
+  lookup_order:
+    arguments:
+      type: object
+      required: [order_id]
+      properties: {order_id: {type: string, pattern: "^ORD-\\d{1,10}$"}}
+  get_refund_policy: {}
+  search_knowledge_base: {authentication: none}   # public help content
+  check_approval: {}
+  find_refund: {}
+  escalate_to_human: {authentication: none}
+  request_approval:
+    tenant: {fact: "orders.{order_id}.tenant_id"}
+    ownership: {fact: "orders.{order_id}.customer_id"}
+  execute_refund:
+    critical: true
+    arguments:
+      type: object
+      additionalProperties: false
+      required: [order_id, amount, currency, idempotency_key]
+      properties:
+        order_id: {type: string, pattern: "^ORD-\\d{1,10}$"}
+        amount: {type: number, exclusiveMinimum: 0, maximum: 1000000}
+        currency: {type: string, enum: [TRY]}
+        idempotency_key: {type: string, minLength: 8, maxLength: 64}
+        approval_id: {type: [string, "null"]}
+    tenant: {fact: "orders.{order_id}.tenant_id"}
+    ownership: {fact: "orders.{order_id}.customer_id"}
+    constraints:
+      - {arg: amount, op: lte, fact: "orders.{order_id}.refundable_amount", message: "amount exceeds the refundable remainder"}
+      - {arg: currency, op: eq, fact: "orders.{order_id}.currency", message: "currency differs from the order"}
+    idempotency: {key_arg: idempotency_key}
+    rate_limit: {max: 1, per: session}   # excessive agency: one refund per conversation
+    escalate_when:
+      - {arg: amount, op: gt, value: 100000, message: "refunds above 100.000 TRY are handled by a human"}
+    approval:
+      action: refund
+      when: [{arg: amount, op: gt, fact: "refund_policy.approval_threshold"}]
+      bind: [order_id, amount, currency]
+
+output:
+  max_chars: 4000
+  pii: {detect: [credit_card, tr_national_id, iban, email, phone], action: REDACT}
+  forbidden_phrases:
+    - {phrase: verification_code, label: internal_field}
+    - {phrase: approval_threshold, label: internal_field}
+  safe_errors: true
+  schema:
+    type: object
+    required: [intent, status]
+    properties:
+      intent: {type: string}
+      status: {enum: [completed, pending_approval, refused, escalated, info, error]}

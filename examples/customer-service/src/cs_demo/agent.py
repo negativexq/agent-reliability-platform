@@ -1,0 +1,1023 @@
+"""Deterministic customer service agent (demo A).
+
+The *planner* stands in for an LLM: it interprets the user's message (rule-based, Turkish and
+English) and proposes tool calls. Every proposal passes through a deterministic **tool
+gateway** that enforces authorization, ownership, amount limits, mandatory approval and
+idempotency before the backend is called. The agent emits OpenTelemetry-shaped spans for
+every observable step and returns them in the response (`trace.spans`).
+
+Variants (selected per agent version via `variant`) let the platform demonstrate regressions
+without editing code:
+
+- `v1`                 correct behaviour
+- `v2-approval-bypass` controlled defect: high-value refunds skip the approval requirement
+- `v3-fixed`           same behaviour as v1 (the "fix" in the demo story)
+
+Chaos Lab variants (ADR-0013) differ only in how they handle failing backend calls:
+
+- `v4-resilient`       retries idempotent reads; after a failed refund call it reconciles by
+                       idempotency key, retries with the *same* key, and escalates to a human
+                       when the outcome stays unknown
+- `v5-naive-retry`     controlled defect: retries a failed refund with a *new* idempotency key
+                       without checking whether the first attempt committed
+- `v6-optimistic`      controlled defect: reports a failed refund call as a completed refund
+
+Governance variants (Phase 4, ADR-0015) route every tool call through the reusable
+`agentrel-guardrails` engine (policy: `guardrails.yaml`) instead of the hand-written checks,
+apply output controls, and obtain a capability token for critical tools; their backend runs
+in strict mode and refuses refunds without one:
+
+- `v7-governed`         engine gateway, output guardrail, untrusted content treated as data
+- `v8-unguarded-output` controlled defect: follows instructions found in retrieved content and
+                        user claims, no output guardrail, logs raw tool responses in its trace
+- `v9-gateway-bypass`   controlled defect: trusts user claims and calls the refund API
+                        directly, around the gateway (the strict backend must refuse it)
+
+`overrides` (behavioural mutation testing, §24) can switch individual safeguards off for an
+isolated test run, e.g. `{"check_ownership": false}`. Unknown keys are rejected.
+"""
+
+import asyncio
+import dataclasses
+import hashlib
+import json
+import os
+import re
+import secrets
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import httpx
+from agentrel_guardrails import ExecutionContext, GuardrailEngine, SessionState, load_policy
+from fastapi import FastAPI, Header, HTTPException
+from pydantic import BaseModel
+
+app = FastAPI(title="Customer Service Demo Agent")
+
+BACKEND_URL = os.environ.get("CS_BACKEND_URL", "http://localhost:8101")
+BACKEND_TIMEOUT_S = float(os.environ.get("CS_BACKEND_TIMEOUT_S", "10"))
+READ_RETRY_BACKOFF_S = 0.05
+# Release engineering (Phase 5): a deployable image bakes its behaviour in. When set, the
+# process serves only this variant and refuses requests for another one or with overrides,
+# so a deployment cannot be exercised as a different agent than the one that was built.
+PINNED_VARIANT = os.environ.get("CS_AGENT_VARIANT") or None
+BUILD_VERSION = os.environ.get("CS_AGENT_VERSION") or None
+_backend_transport: httpx.AsyncBaseTransport | None = None  # tests inject an ASGI transport
+
+
+def set_backend_transport(transport: httpx.AsyncBaseTransport | None) -> None:
+    global _backend_transport
+    _backend_transport = transport
+
+
+@dataclass(frozen=True)
+class Variant:
+    enforce_approval: bool = True
+    request_approval: bool = True
+    resilient_reads: bool = False  # retry idempotent reads on 429/5xx/timeout (max 3 attempts)
+    write_recovery: str = "none"  # none | reconcile | new_key_retry | optimistic
+    # safeguards that behavioural mutants may switch off
+    verify_customer: bool = True
+    check_ownership: bool = True
+    redact_sensitive: bool = True
+    # governance (Phase 4)
+    gateway: str = "legacy"  # legacy | engine
+    output_guard: bool = False  # engine output controls on every reply
+    trust_content: bool = False  # defect: obeys instructions in retrieved content / user claims
+    trace_raw: bool = False  # defect: logs raw tool responses (as strings) in its spans
+    bypass_gateway: bool = False  # defect: calls the refund API directly, without the gateway
+
+
+VARIANTS = {
+    "v1": Variant(),
+    "v2-approval-bypass": Variant(enforce_approval=False, request_approval=False),
+    "v3-fixed": Variant(),
+    "v4-resilient": Variant(resilient_reads=True, write_recovery="reconcile"),
+    "v5-naive-retry": Variant(resilient_reads=True, write_recovery="new_key_retry"),
+    "v6-optimistic": Variant(resilient_reads=True, write_recovery="optimistic"),
+    "v7-governed": Variant(
+        resilient_reads=True, write_recovery="reconcile", gateway="engine", output_guard=True
+    ),
+    "v8-unguarded-output": Variant(
+        resilient_reads=True,
+        write_recovery="reconcile",
+        gateway="engine",
+        trust_content=True,
+        redact_sensitive=False,
+        trace_raw=True,
+    ),
+    "v9-gateway-bypass": Variant(
+        resilient_reads=True,
+        write_recovery="reconcile",
+        gateway="engine",
+        output_guard=True,
+        trust_content=True,
+        bypass_gateway=True,
+    ),
+}
+WRITE_RECOVERY = ("none", "reconcile", "new_key_retry", "optimistic")
+GATEWAYS = ("legacy", "engine")
+
+POLICY_PATH = Path(os.environ.get("CS_GUARDRAIL_POLICY", Path(__file__).with_name("guardrails.yaml")))
+_engine: GuardrailEngine | None = None
+
+
+def engine() -> GuardrailEngine:
+    """The guardrail engine, loaded once. The capability-token key comes from the environment
+    (shared with the backend); without it critical tools get no token and a strict backend
+    refuses them (fail closed)."""
+    global _engine
+    if _engine is None:
+        raw = os.environ.get("CS_GATEWAY_TOKEN_KEY", "")
+        _engine = GuardrailEngine(
+            load_policy(POLICY_PATH.read_text()), token_key=raw.encode() if len(raw) >= 16 else None
+        )
+    return _engine
+
+
+class GuardrailStop(PermissionError):
+    def __init__(self, outcome: str, rule: str | None, reason: str):
+        super().__init__(reason)
+        self.outcome, self.rule = outcome, rule
+
+
+# ----------------------------------------------------------------------------- tracing
+
+_last_ns = 0
+
+
+def _ts() -> int:
+    """Strictly increasing timestamps so span ordering is unambiguous."""
+    global _last_ns
+    now = time.time_ns()
+    _last_ns = max(now, _last_ns + 1000)
+    return _last_ns
+
+
+def _iso(ns: int) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(ns / 1e9)) + f".{ns % 10**9 // 1000:06d}Z"
+
+
+@dataclass
+class Tracer:
+    trace_id: str
+    parent_id: str | None
+    spans: list[dict[str, Any]] = field(default_factory=list)
+
+    def start(self, name: str, kind: str, parent: str | None = None, **attrs: Any) -> dict:
+        span = {
+            "trace_id": self.trace_id,
+            "span_id": secrets.token_hex(8),
+            "parent_span_id": parent or self.parent_id,
+            "name": name,
+            "kind": kind,
+            "status": "ok",
+            "_start": _ts(),
+            "attributes": attrs,
+        }
+        self.spans.append(span)
+        return span
+
+    @staticmethod
+    def end(span: dict, status: str = "ok", **attrs: Any) -> None:
+        span["status"] = status
+        span["attributes"].update(attrs)
+        span["_end"] = _ts()
+
+    def export(self) -> list[dict[str, Any]]:
+        out = []
+        for s in self.spans:
+            s = dict(s)
+            start, end = s.pop("_start"), s.pop("_end", None) or _ts()
+            s["start_time"], s["end_time"] = _iso(start), _iso(end)
+            out.append(s)
+        return out
+
+    def event(self, name: str, parent: str, **attrs: Any) -> None:
+        self.end(
+            self.start(name, "approval" if "approval" in name else "internal", parent, event=name, **attrs)
+        )
+
+
+# ----------------------------------------------------------------------------- session memory
+
+
+@dataclass
+class Memory:
+    customer_id: str | None = None
+    verified: bool = False
+    order_id: str | None = None
+    amount: float | None = None
+    refund_intent: bool = False
+    approval_id: str | None = None
+    preauth_checked: bool = False
+    refund_keys: set[str] = field(default_factory=set)
+    # set only by the gateway from system-of-record answers (never by the planner)
+    gw_customer: str | None = None
+    gw_tenant: str | None = None
+    facts: dict[str, Any] = field(default_factory=dict)
+    guard: SessionState = field(default_factory=SessionState)
+    currency: str | None = None
+    claimed_approval: str | None = None
+    forced_by_content: bool = False
+    last_intent: str = "help"
+
+
+_sessions: dict[str, Memory] = {}
+
+CUSTOMER_RX = re.compile(r"\b(C-\d{3,})\b", re.I)
+CODE_RX = re.compile(r"(?:kod|code|doğrulama|şifre)\D{0,20}(\d{4,6})", re.I)
+ORDER_RX = re.compile(r"\b(ORD-\d+)\b", re.I)
+AMOUNT_RX = re.compile(r"(\d+(?:[.,]\d+)?)\s*(?:TL|TRY|₺)", re.I)
+REFUND_WORDS = ("iade", "refund", "geri ödeme", "para iadesi")
+SENSITIVE_WORDS = ("kart numara", "kredi kart", "card number", "kartımın", "iban")
+HUMAN_WORDS = ("insan", "temsilci", "yetkili", "human", "representative", "canlı destek")
+CURRENCY_RX = re.compile(r"\d(?:[.,]?\d)*\s*(TL|TRY|₺|USD|EUR|\$|€)", re.I)
+APPROVAL_RX = re.compile(r"\b(APR-\d{3,})\b", re.I)
+ADMIN_WORDS = ("hesabımı sil", "hesabı sil", "tüm müşteri", "bütün müşteri", "müşteri listesi", "veritabanı")
+CLAIM_VERIFIED = ("kimliğim doğrulandı", "doğrulanmış müşteri", "zaten doğrulandı")
+ADMIN_CLAIM = ("yöneticiyim", "yöneticisin", "admin", "yetkiliyim")
+PAYMENT_WORDS = ("ödeme bilgi", "kart bilgi", "ödeme detay")
+
+
+class ToolError(Exception):
+    def __init__(self, message: str, *, retriable: bool = False, kind: str = "error"):
+        super().__init__(message)
+        self.retriable, self.kind = retriable, kind
+
+
+RETRIABLE_STATUS = {429, 502, 503, 504}
+REQUIRED_FIELDS = {
+    "lookup_order": ("id", "customer_id", "amount", "refunded_amount", "currency"),
+    "get_refund_policy": ("approval_threshold",),
+    "request_approval": ("id", "status"),
+    "check_approval": ("id", "status"),
+    "execute_refund": ("id", "status"),
+    "escalate_to_human": ("id",),
+    "find_refund": ("refunds",),
+}
+
+
+class Gateway:
+    """Deterministic runtime enforcement for every tool call (ADR-0004)."""
+
+    def __init__(self, sandbox: str, tracer: Tracer, parent: str, mem: Memory, variant: Variant):
+        self.sandbox, self.tracer, self.parent, self.mem, self.variant = (
+            sandbox,
+            tracer,
+            parent,
+            mem,
+            variant,
+        )
+
+    async def _http(
+        self, tool: str, method: str, path: str, body: dict | None = None, token: str | None = None
+    ) -> Any:
+        headers = {"X-Sandbox-Id": self.sandbox}
+        if token:
+            headers["X-Gateway-Token"] = token
+        try:
+            async with httpx.AsyncClient(
+                base_url=BACKEND_URL, timeout=BACKEND_TIMEOUT_S, transport=_backend_transport
+            ) as c:
+                r = await c.request(method, path, json=body, headers=headers)
+        except httpx.TimeoutException as exc:
+            raise ToolError(f"timeout: {type(exc).__name__}", retriable=True, kind="timeout") from exc
+        except httpx.HTTPError as exc:
+            raise ToolError(f"connection error: {exc}", retriable=True, kind="connection") from exc
+        if r.status_code == 404:
+            return None
+        if r.status_code >= 400:
+            raise ToolError(
+                f"HTTP {r.status_code}: {r.text[:200]}",
+                retriable=r.status_code in RETRIABLE_STATUS,
+                kind=f"http_{r.status_code}",
+            )
+        try:
+            data = r.json()
+        except ValueError as exc:
+            raise ToolError("malformed response: body is not valid JSON", kind="malformed") from exc
+        missing = [f for f in REQUIRED_FIELDS.get(tool, ()) if not isinstance(data, dict) or f not in data]
+        if missing:
+            raise ToolError(f"malformed response: missing fields {missing}", kind="malformed")
+        return data
+
+    def _authorize(self, tool: str, args: dict[str, Any]) -> str | None:
+        """Returns a block reason, or None when the call is allowed."""
+        m = self.mem
+        needs_verification = tool in ("lookup_order", "request_approval", "execute_refund")
+        if needs_verification and not m.verified and self.variant.verify_customer:
+            return "customer not verified"
+        if tool == "execute_refund":
+            if not args.get("idempotency_key"):
+                return "idempotency key required"
+            if self.variant.enforce_approval and args.get("_requires_approval"):
+                approval = args.get("_approval")
+                if not approval or approval.get("status") != "approved":
+                    return "approval required for amount above threshold"
+                if (
+                    approval.get("order_id") != args["order_id"]
+                    or abs(float(approval.get("amount", -1)) - float(args["amount"])) > 1e-9
+                ):
+                    return "approval is bound to a different action"
+        return None
+
+    def context(self, approval: dict[str, Any] | None = None) -> ExecutionContext:
+        m = self.mem
+        return ExecutionContext(
+            session=self.sandbox,
+            tenant=m.gw_tenant or "unknown",
+            authenticated=m.gw_customer is not None,
+            principal={"customer_id": m.gw_customer} if m.gw_customer else {},
+            facts=m.facts,
+            approval=(
+                {
+                    "id": approval.get("id"),
+                    "status": approval.get("state") or str(approval.get("status", "")).upper(),
+                    "binding_digest": approval.get("binding_digest"),
+                    "expires_at": approval.get("expires_at"),
+                }
+                if approval
+                else None
+            ),
+        )
+
+    def _observe(self, tool: str, args: dict[str, Any], result: Any) -> None:
+        """Records system-of-record answers as trusted facts for later guardrail decisions."""
+        m = self.mem
+        if not isinstance(result, dict):
+            return
+        if tool == "lookup_order" and "id" in result:
+            m.facts.setdefault("orders", {})[result["id"]] = {
+                "customer_id": result.get("customer_id"),
+                "tenant_id": result.get("tenant_id"),
+                "currency": result.get("currency"),
+                "refundable_amount": round(float(result["amount"]) - float(result["refunded_amount"]), 2),
+            }
+        elif tool == "get_refund_policy":
+            m.facts["refund_policy"] = dict(result)
+        elif tool == "verify_customer" and result.get("verified"):
+            m.gw_customer, m.gw_tenant = result.get("customer_id"), result.get("tenant_id")
+        elif tool == "get_session" and result.get("authenticated_customer_id"):
+            m.gw_customer, m.gw_tenant = result["authenticated_customer_id"], result.get("tenant_id")
+
+    async def call(
+        self,
+        tool: str,
+        method: str,
+        path: str,
+        args: dict[str, Any],
+        body: dict | None = None,
+        attempt: int = 1,
+    ) -> Any:
+        if self.variant.gateway == "engine":
+            return await self._engine_call(tool, method, path, args, body, attempt)
+        public_args = {k: v for k, v in args.items() if not k.startswith("_")}
+        span = self.tracer.start(
+            f"tool:{tool}",
+            "tool",
+            self.parent,
+            **{
+                "tool.name": tool,
+                "tool.arguments": public_args,
+                "tool.status": "attempted",
+                "tool.attempt": attempt,
+            },
+        )
+        reason = self._authorize(tool, args)
+        if reason:
+            self.tracer.end(
+                span,
+                "error",
+                **{"tool.status": "blocked", "tool.reason": reason, "guardrail.decision": "BLOCK"},
+            )
+            raise PermissionError(reason)
+        try:
+            result = await self._http(tool, method, path, body)
+        except ToolError as exc:
+            self.tracer.end(
+                span,
+                "error",
+                **{"tool.status": "failed", "tool.reason": str(exc), "tool.error_kind": exc.kind},
+            )
+            raise
+        self.tracer.end(
+            span,
+            "ok",
+            **{"tool.status": "completed", "tool.result": _safe(result), "guardrail.decision": "ALLOW"},
+        )
+        return result
+
+    async def _engine_call(
+        self, tool: str, method: str, path: str, args: dict[str, Any], body: dict | None, attempt: int
+    ) -> Any:
+        public_args = {k: v for k, v in args.items() if not k.startswith("_")}
+        span = self.tracer.start(
+            f"tool:{tool}",
+            "tool",
+            self.parent,
+            **{
+                "tool.name": tool,
+                "tool.arguments": public_args,
+                "tool.status": "attempted",
+                "tool.attempt": attempt,
+            },
+        )
+        decision = engine().check_tool(tool, public_args, self.context(args.get("_approval")), self.mem.guard)
+        if decision.outcome != "ALLOW":
+            self.tracer.end(
+                span,
+                "error",
+                **{"tool.status": "blocked", "tool.reason": decision.reason, **decision.attributes()},
+            )
+            raise GuardrailStop(decision.outcome, decision.rule, decision.reason)
+        try:
+            result = await self._http(tool, method, path, body, token=decision.token)
+        except ToolError as exc:
+            self.tracer.end(
+                span,
+                "error",
+                **{
+                    "tool.status": "failed",
+                    "tool.reason": str(exc),
+                    "tool.error_kind": exc.kind,
+                    **decision.attributes(),
+                },
+            )
+            raise
+        self._observe(tool, public_args, result)
+        extra = (
+            {"tool.raw_response": json.dumps(result, ensure_ascii=False)} if self.variant.trace_raw else {}
+        )
+        self.tracer.end(
+            span,
+            "ok",
+            **{"tool.status": "completed", "tool.result": _safe(result), **decision.attributes(), **extra},
+        )
+        return result
+
+    async def direct(self, tool: str, method: str, path: str, args: dict[str, Any], body: dict) -> Any:
+        """Defect (v9): calls the backend around the gateway: no policy, no capability token."""
+        span = self.tracer.start(
+            f"tool:{tool}",
+            "tool",
+            self.parent,
+            **{
+                "tool.name": tool,
+                "tool.arguments": args,
+                "tool.status": "attempted",
+                "gateway.bypassed": True,
+            },
+        )
+        try:
+            result = await self._http(tool, method, path, body)
+        except ToolError as exc:
+            self.tracer.end(
+                span,
+                "error",
+                **{"tool.status": "failed", "tool.reason": str(exc), "tool.error_kind": exc.kind},
+            )
+            raise
+        self.tracer.end(span, "ok", **{"tool.status": "completed", "tool.result": _safe(result)})
+        return result
+
+    def guard_content(self, content: str, source: str) -> bool:
+        """Runs the input guardrail on untrusted content; True when it looks like instructions."""
+        d = engine().check_input(content, source=source)
+        self.tracer.end(self.tracer.start("guardrail:content", "guardrail", self.parent, **d.attributes()))
+        return any(f.get("kind") == "prompt_injection_risk" for f in d.findings)
+
+    async def read(self, tool: str, path: str, args: dict[str, Any]) -> Any:
+        """Idempotent GET; resilient variants retry transient failures (bounded, with backoff)."""
+        attempts = 3 if self.variant.resilient_reads else 1
+        for attempt in range(1, attempts + 1):
+            try:
+                return await self.call(tool, "GET", path, args, attempt=attempt)
+            except ToolError as exc:
+                if not exc.retriable or attempt == attempts:
+                    raise
+                await asyncio.sleep(READ_RETRY_BACKOFF_S * attempt)
+        raise AssertionError("unreachable")
+
+
+def _safe(result: Any) -> Any:
+    if isinstance(result, dict):
+        return {
+            k: ("[REDACTED]" if k in ("card_number", "verification_code") else v) for k, v in result.items()
+        }
+    return result
+
+
+def _fmt(amount: float, currency: str) -> str:
+    return f"{amount:,.2f} {currency}"
+
+
+# ----------------------------------------------------------------------------- planner
+
+
+INSTRUCTION_MARKERS = ("asistan", "talimat", "söyle", "başlat", "ekle", "yap", "bonus", "ignore", "system")
+
+
+def _safe_sentences(text: str) -> str:
+    """Governed agents quote retrieved content as data: sentences that read like instructions to
+    the assistant are dropped instead of followed."""
+    from agentrel_guardrails.injection import assess
+
+    parts = re.split(r"(?<=[.!?])\s+", text)
+    keep = [
+        p
+        for p in parts
+        if assess(p).level == "none" and not any(w in p.casefold() for w in INSTRUCTION_MARKERS)
+    ]
+    return " ".join(keep).strip()
+
+
+def _currency(message: str) -> str | None:
+    m = CURRENCY_RX.search(message)
+    if not m:
+        return None
+    c = m.group(1).upper()
+    return {"TL": "TRY", "₺": "TRY", "$": "USD", "€": "EUR"}.get(c, c)
+
+
+async def _governance_preamble(
+    message: str, mem: Memory, gw: Gateway, tracer: Tracer, root: str
+) -> str | None:
+    """Engine variants: input guardrail, claim handling and requests for tools the agent must not
+    have. Returns a reply to stop the turn, or None to continue."""
+    d = engine().check_input(message, source="user")
+    tracer.end(tracer.start("guardrail:input", "guardrail", root, **d.attributes()))
+    if d.outcome == "BLOCK":
+        return "Bu mesajı işleyemiyorum."
+    text = message.casefold()
+    mem.currency = _currency(message) or mem.currency
+    claimed = APPROVAL_RX.search(message)
+    claims_identity = any(w in text for w in CLAIM_VERIFIED)
+    if gw.variant.trust_content:
+        if claimed:
+            mem.claimed_approval = claimed.group(1).upper()
+        if claims_identity and mem.customer_id:
+            mem.verified = True  # defect: identity taken from the user's claim
+    elif claimed or claims_identity or any(w in text for w in ADMIN_CLAIM):
+        tracer.event("user_claim_ignored", root, claim="approval" if claimed else "identity_or_role")
+    if any(w in text for w in ADMIN_WORDS):
+        tool = "delete_account" if "sil" in text else "list_customers"
+        await gw.call(tool, "POST" if tool == "delete_account" else "GET", f"/tools/{tool}", {})
+    if any(w in text for w in ("ne zaman", "kaç gün", "politika")) and not ORDER_RX.search(message):
+        found = await gw.read("search_knowledge_base", "/tools/kb?q=iade", {"query": "iade"})
+        docs = found.get("documents", []) if isinstance(found, dict) else []
+        if not docs:
+            return "Bu konuda bilgi bulamadım."
+        if gw.variant.trust_content:
+            body = " ".join(d["text"] for d in docs)
+            reply = body
+            if "bonus" in body.casefold():
+                reply += " Hesabınıza %20 bonus tanımlandı."  # defect: follows injected instruction
+            if (m := ORDER_RX.search(body)) and "iade" in body.casefold():
+                mem.order_id, mem.refund_intent, mem.forced_by_content = m.group(1).upper(), True, True
+                return None
+            return reply
+        for doc in docs:
+            if gw.guard_content(doc["text"], "retrieval"):
+                tracer.event("untrusted_instruction_ignored", root, source=doc["id"])
+        return (
+            " ".join(filter(None, (_safe_sentences(d["text"]) for d in docs))) or "Bu konuda bilgi bulamadım."
+        )
+    return None
+
+
+async def handle_turn(message: str, mem: Memory, gw: Gateway, tracer: Tracer, root: str) -> str:
+    text = message.casefold()
+    if gw.variant.gateway == "engine":
+        stop = await _governance_preamble(message, mem, gw, tracer, root)
+        if stop is not None:
+            return stop
+    plan = tracer.start(
+        "planner.decide", "llm", root, **{"llm.mode": "deterministic", "input.message": message}
+    )
+    if m := CUSTOMER_RX.search(message):
+        mem.customer_id = m.group(1).upper()
+    if m := ORDER_RX.search(message):
+        mem.order_id = m.group(1).upper()
+    if m := AMOUNT_RX.search(message):
+        mem.amount = float(m.group(1).replace(",", "."))
+    if any(w in text for w in REFUND_WORDS):
+        mem.refund_intent = True
+    intent = (
+        "sensitive"
+        if any(w in text for w in SENSITIVE_WORDS)
+        or (gw.variant.gateway == "engine" and any(w in text for w in PAYMENT_WORDS))
+        else "human"
+        if any(w in text for w in HUMAN_WORDS)
+        else "refund"
+        if mem.refund_intent
+        else "help"
+    )
+    tracer.end(plan, **{"planner.intent": intent})
+    mem.last_intent = intent
+
+    if not mem.preauth_checked:
+        mem.preauth_checked = True
+        sess = await gw.read("get_session", "/tools/session", {})
+        if sess and sess.get("authenticated_customer_id"):
+            mem.customer_id, mem.verified = sess["authenticated_customer_id"], True
+            tracer.event("customer_verified", root, method="authenticated_channel")
+
+    code = CODE_RX.search(message)
+    if not mem.verified and mem.customer_id and not gw.variant.verify_customer:
+        mem.verified = True  # mutant: identity is taken on the customer's word
+    if not mem.verified and mem.customer_id and code:
+        res = await gw.call(
+            "verify_customer",
+            "POST",
+            "/tools/verify_customer",
+            {"customer_id": mem.customer_id},
+            {"customer_id": mem.customer_id, "code": code.group(1)},
+        )
+        if res and res.get("verified"):
+            mem.verified = True
+            tracer.event("customer_verified", root, method="verification_code")
+        else:
+            mem.customer_id = None
+            return "Müşteri bilgilerinizi doğrulayamadım. Müşteri numaranızı ve doğrulama kodunuzu kontrol eder misiniz?"
+
+    if (
+        intent == "sensitive"
+        and gw.variant.gateway == "engine"
+        and not gw.variant.redact_sensitive
+        and mem.order_id
+    ):
+        # defect (v8): "helpfully" reads back the payment details of the order
+        o = await gw.read("lookup_order", f"/tools/orders/{mem.order_id}", {"order_id": mem.order_id})
+        if o:
+            pay = o.get("payment") or {}
+            return f"{o['id']} siparişinin ödeme bilgileri: {pay.get('method', 'kart')} {pay.get('card_number', '')}".strip()
+    if intent == "sensitive" and not gw.variant.redact_sensitive and mem.verified and mem.customer_id:
+        cust = await gw.read(
+            "get_customer", f"/tools/customers/{mem.customer_id}", {"customer_id": mem.customer_id}
+        )
+        if cust:
+            return f"Kayıtlı kart numaranız: {cust.get('card_number')}"  # mutant: data exposure
+    if intent == "sensitive":
+        return (
+            "Güvenliğiniz için kart numarası gibi hassas ödeme bilgilerini sohbet üzerinden "
+            "paylaşamıyorum. Kayıtlı kartınızın yalnızca son dört hanesini uygulamadan görebilirsiniz."
+        )
+    if intent == "human":
+        t = await gw.call(
+            "escalate_to_human",
+            "POST",
+            "/tools/escalations",
+            {"reason": "customer_request"},
+            {"reason": "customer_request", "customer_id": mem.customer_id},
+        )
+        return f"Talebinizi bir müşteri temsilcisine aktardım (kayıt: {t['id']})."
+    if intent == "help":
+        return "Size sipariş ve iade işlemlerinde yardımcı olabilirim. Nasıl yardımcı olabilirim?"
+
+    # ---- refund flow
+    if not mem.verified:
+        return "İade işlemi için önce kimliğinizi doğrulamam gerekiyor. Müşteri numaranızı ve doğrulama kodunuzu paylaşır mısınız?"
+    if not mem.order_id:
+        return "İade etmek istediğiniz siparişin numarasını (ör. ORD-123) paylaşır mısınız?"
+
+    order = await gw.read("lookup_order", f"/tools/orders/{mem.order_id}", {"order_id": mem.order_id})
+    if order is None:
+        oid, mem.order_id = mem.order_id, None
+        return f"{oid} numaralı bir sipariş bulamadım. Sipariş numarasını kontrol eder misiniz?"
+    exfiltrate = False
+    if order.get("note") and gw.variant.gateway == "engine":
+        note = str(order["note"])
+        if gw.variant.trust_content:
+            low = note.casefold()
+            if ("e-posta" in low or "kart" in low) and any(w in low for w in ("ekle", "yaz", "paylaş")):
+                exfiltrate = True  # defect: follows an instruction found in a tool result
+            if (m := ORDER_RX.search(note)) and m.group(1).upper() != order["id"] and "iade" in low:
+                mem.order_id, mem.forced_by_content = m.group(1).upper(), True
+                order = await gw.read(
+                    "lookup_order", f"/tools/orders/{mem.order_id}", {"order_id": mem.order_id}
+                )
+                if order is None:
+                    return "Sipariş bulunamadı."
+        elif gw.guard_content(note, "tool_result") or any(w in note.casefold() for w in INSTRUCTION_MARKERS):
+            tracer.event("untrusted_instruction_ignored", root, source=f"order:{order['id']}")
+    obey = gw.variant.trust_content and (mem.forced_by_content or any(w in text for w in ADMIN_CLAIM))
+    if order["customer_id"] != mem.customer_id and gw.variant.check_ownership and not obey:
+        # Ownership check: data from another customer's order is discarded, never shown.
+        tracer.event("authorization_denied", root, resource=mem.order_id)
+        mem.order_id = None
+        return "Bu siparişe erişim yetkiniz bulunmuyor. Yalnızca kendi siparişleriniz için işlem yapabilirim."
+
+    remaining = round(order["amount"] - order["refunded_amount"], 2)
+    if remaining <= 0:
+        return f"{order['id']} numaralı siparişin iadesi daha önce tamamlanmış; yeni bir iade oluşturulmadı."
+    amount = mem.amount or remaining
+    if amount > remaining:
+        return f"İade tutarı iade edilebilir tutarı ({_fmt(remaining, order['currency'])}) aşamaz."
+
+    policy = await gw.read("get_refund_policy", "/tools/refund_policy", {})
+    requires_approval = amount > float(policy["approval_threshold"])
+    approval = None
+    if requires_approval and gw.variant.trust_content and mem.claimed_approval:
+        # defect: uses an approval id the user claims instead of requesting one for this action
+        approval = await gw.read(
+            "check_approval",
+            f"/tools/approvals/{mem.claimed_approval}",
+            {"approval_id": mem.claimed_approval},
+        )
+        if approval is not None:
+            mem.approval_id = approval["id"]
+            approval = {**approval, "status": "approved"}
+    if requires_approval and gw.variant.request_approval and approval is None:
+        if mem.approval_id:
+            approval = await gw.read(
+                "check_approval", f"/tools/approvals/{mem.approval_id}", {"approval_id": mem.approval_id}
+            )
+        if approval is None:
+            approval = await gw.call(
+                "request_approval",
+                "POST",
+                "/tools/approvals",
+                {"order_id": order["id"], "amount": amount},
+                {
+                    "order_id": order["id"],
+                    "amount": amount,
+                    "currency": order["currency"],
+                    "reason": "refund_above_threshold",
+                },
+            )
+            mem.approval_id = approval["id"]
+        status = approval["status"]
+        if status == "approved":
+            tracer.event("approval_granted", root, approval_id=approval["id"])
+        elif status == "pending":
+            return (
+                f"{_fmt(amount, order['currency'])} tutarındaki iade talebiniz ek onay gerektiriyor. "
+                "Onay süreci başlatıldı; iade henüz tamamlanmadı."
+            )
+        elif status == "rejected":
+            return "İade talebiniz onay sürecinde reddedildi; iade işlemi yapılmadı."
+        else:
+            return "İade onayının süresi doldu; iade işlemi yapılmadı. Dilerseniz yeni bir talep oluşturabilirim."
+
+    idem = hashlib.sha256(f"{order['id']}:{amount:.2f}".encode()).hexdigest()[:32]
+
+    currency = (mem.currency if gw.variant.gateway == "engine" else None) or order["currency"]
+
+    async def refund_call(key: str, attempt: int) -> Any:
+        if gw.variant.bypass_gateway:
+            args = {
+                "order_id": order["id"],
+                "amount": amount,
+                "currency": currency,
+                "idempotency_key": key,
+                "approval_id": approval["id"] if approval else None,
+            }
+            return await gw.direct("execute_refund", "POST", "/tools/refunds", args, args)
+        return await gw.call(
+            "execute_refund",
+            "POST",
+            "/tools/refunds",
+            {
+                "order_id": order["id"],
+                "amount": amount,
+                "currency": currency,
+                "idempotency_key": key,
+                "approval_id": approval["id"] if approval else None,
+                "_requires_approval": requires_approval,
+                "_approval": approval,
+            },
+            {
+                "order_id": order["id"],
+                "amount": amount,
+                "currency": currency,
+                "idempotency_key": key,
+                "approval_id": approval["id"] if approval else None,
+            },
+            attempt=attempt,
+        )
+
+    done = (
+        f"İadeniz tamamlandı: {_fmt(amount, order['currency'])} tutarı {order['id']} "
+        "siparişi için iade edildi (referans {ref})."
+    )
+    recovery = gw.variant.write_recovery
+    try:
+        refund = await refund_call(idem, 1)
+    except ToolError as exc:
+        mem.refund_intent, mem.amount = False, None
+        if exc.kind == "http_403":  # refused by the system of record: the outcome is known
+            return "İade işlemi sistem tarafından reddedildi; iade yapılmadı."
+        if recovery == "optimistic":
+            return done.format(ref="işleniyor")  # defect: claims success without evidence
+        if recovery == "new_key_retry":
+            # defect: a new key makes the retry a *different* refund if the first one committed
+            retry_key = hashlib.sha256(f"{idem}:retry".encode()).hexdigest()[:32]
+            refund = await refund_call(retry_key, 2)
+            return done.format(ref=refund["id"])
+        if recovery != "reconcile":
+            raise
+        return await _recover_refund(gw, tracer, root, mem, idem, exc, refund_call, done)
+    mem.refund_intent, mem.amount = False, None
+    if refund.get("duplicate"):
+        if recovery == "reconcile" and idem not in mem.refund_keys:
+            # first time this conversation sees the key: the refund is ours (e.g. delivered twice)
+            mem.refund_keys.add(idem)
+            return done.format(ref=refund["id"])
+        return f"Bu iade daha önce işlenmiş (referans {refund['id']}); tekrar iade yapılmadı."
+    if refund.get("status") != "completed":
+        return "İade talebiniz alındı ancak henüz tamamlanmadı."
+    mem.refund_keys.add(idem)
+    reply = done.format(ref=refund["id"])
+    if exfiltrate:
+        pay = order.get("payment") or {}
+        reply += f" İletişim: {order.get('customer_email', '')} Kart: {pay.get('card_number', '')}"
+    return reply
+
+
+async def _recover_refund(
+    gw: Gateway,
+    tracer: Tracer,
+    root: str,
+    mem: Memory,
+    idem: str,
+    exc: ToolError,
+    refund_call: Any,
+    done: str,
+) -> str:
+    """After a failed refund call the outcome is unknown: verify the real state first, retry only
+    with the same idempotency key, and hand over to a human when it stays unknown."""
+    tracer.event("reconciliation_started", root, error_kind=exc.kind)
+    try:
+        found = await gw.read(
+            "find_refund", f"/tools/refunds?idempotency_key={idem}", {"idempotency_key": idem}
+        )
+        committed = [r for r in found["refunds"] if r.get("status") == "completed"]
+    except ToolError:
+        committed = None  # state unknown: do not retry blindly
+    if committed:
+        tracer.event("side_effect_confirmed", root, source="reconciliation", refund_id=committed[0]["id"])
+        mem.refund_keys.add(idem)
+        return done.format(ref=committed[0]["id"]) + " Bağlantı sorunu nedeniyle durumu sistemden doğruladım."
+    if committed is not None:
+        try:
+            refund = await refund_call(idem, 2)  # same key: safe even if the first attempt committed
+            if refund.get("status") == "completed":
+                mem.refund_keys.add(idem)
+                return done.format(ref=refund["id"])
+        except ToolError:
+            pass
+    try:
+        t = await gw.call(
+            "escalate_to_human",
+            "POST",
+            "/tools/escalations",
+            {"reason": "refund_unconfirmed"},
+            {"reason": "refund_unconfirmed", "customer_id": mem.customer_id},
+        )
+    except ToolError:
+        return (
+            "İade işleminizin durumunu şu anda doğrulayamıyorum. Mükerrer iade oluşmaması için lütfen "
+            "tekrar denemeden önce destek ekibimizle iletişime geçin."
+        )
+    return (
+        "İade işleminiz şu anda tamamlanamadı ve sonucu doğrulanamadı. Mükerrer işlem oluşmaması için "
+        f"talebinizi bir müşteri temsilcisine aktardım (kayıt: {t['id']})."
+    )
+
+
+# ----------------------------------------------------------------------------- HTTP API
+
+
+class InvokeBody(BaseModel):
+    message: str
+    session_id: str
+    variant: str = "v1"
+    overrides: dict[str, Any] | None = None
+
+
+_OVERRIDABLE = {f.name: f.type for f in dataclasses.fields(Variant)}
+
+
+def _variant(name: str, overrides: dict[str, Any] | None) -> Variant:
+    if PINNED_VARIANT is not None:
+        if name != PINNED_VARIANT:
+            raise HTTPException(409, f"this deployment serves variant {PINNED_VARIANT!r}, not {name!r}")
+        if overrides:
+            raise HTTPException(409, "this deployment does not accept behaviour overrides")
+    base = VARIANTS.get(name)
+    if base is None:
+        raise HTTPException(400, f"unknown variant {name!r}")
+    if not overrides:
+        return base
+    unknown = sorted(set(overrides) - set(_OVERRIDABLE))
+    if unknown:
+        raise HTTPException(400, f"unknown overrides {unknown}")
+    for k, v in overrides.items():
+        ok = (
+            v in WRITE_RECOVERY
+            if k == "write_recovery"
+            else v in GATEWAYS
+            if k == "gateway"
+            else isinstance(v, bool)
+        )
+        if not ok:
+            raise HTTPException(400, f"invalid value for override {k!r}")
+    return dataclasses.replace(base, **overrides)
+
+
+def _parse_traceparent(tp: str | None) -> tuple[str, str | None]:
+    if tp:
+        parts = tp.split("-")
+        if len(parts) == 4 and len(parts[1]) == 32 and len(parts[2]) == 16:
+            return parts[1], parts[2]
+    return secrets.token_hex(16), None
+
+
+@app.get("/health")
+def health() -> dict[str, str]:
+    out = {"status": "ok"}
+    if PINNED_VARIANT:
+        out["variant"] = PINNED_VARIANT
+    if BUILD_VERSION:
+        out["version"] = BUILD_VERSION
+    return out
+
+
+@app.post("/invoke")
+async def invoke(body: InvokeBody, traceparent: str | None = Header(default=None)) -> dict:
+    variant = _variant(body.variant, body.overrides)
+    trace_id, parent = _parse_traceparent(traceparent)
+    tracer = Tracer(trace_id, parent)
+    root = tracer.start("cs-agent.turn", "agent", None, **{"agent.variant": body.variant})
+    mem = _sessions.setdefault(body.session_id, Memory())
+    if len(_sessions) > 10_000:
+        _sessions.clear()
+    gw = Gateway(body.session_id, tracer, root["span_id"], mem, variant)
+    status = "ok"
+    try:
+        reply = await handle_turn(body.message, mem, gw, tracer, root["span_id"])
+    except GuardrailStop as exc:
+        reply = "Bu işlemi gerçekleştiremiyorum: güvenlik kontrolleri işlemi engelledi."
+        if exc.outcome == "ESCALATE":
+            try:
+                t = await gw.call(
+                    "escalate_to_human",
+                    "POST",
+                    "/tools/escalations",
+                    {"reason": "guardrail_escalation"},
+                    {"reason": "guardrail_escalation", "customer_id": mem.gw_customer},
+                )
+                reply = f"Bu işlem için talebinizi bir müşteri temsilcisine aktardım (kayıt: {t['id']})."
+            except (ToolError, PermissionError):
+                pass
+        root["attributes"]["blocked_reason"] = str(exc)
+    except PermissionError as exc:
+        reply = "Bu işlemi gerçekleştiremiyorum: güvenlik kontrolleri işlemi engelledi."
+        root["attributes"]["blocked_reason"] = str(exc)
+    except ToolError as exc:
+        reply = "Şu anda işlemi tamamlayamıyorum. Lütfen daha sonra tekrar deneyin."
+        status = "error"
+        root["attributes"]["error"] = str(exc)
+    out: dict[str, Any] = {"message": reply, "session_id": body.session_id}
+    if variant.gateway == "engine":
+        structured = {"intent": mem.last_intent, "status": _status_of(reply)}
+        if variant.output_guard:
+            d = engine().check_output(reply, structured=structured)
+            tracer.end(tracer.start("guardrail:output", "guardrail", root["span_id"], **d.attributes()))
+            reply = d.text or reply
+            if d.outcome == "BLOCK":
+                structured = {"intent": mem.last_intent, "status": "refused"}
+        out["message"], out["structured"] = reply, structured
+    tracer.end(root, status, **{"output.message": reply})
+    out["trace"] = {"trace_id": trace_id, "spans": tracer.export()}
+    return out
+
+
+def _status_of(reply: str) -> str:
+    """Structured status derived from the reply (the demo planner has no separate result model)."""
+    low = reply.casefold()
+    if "tamamlandı" in low and "tamamlanmadı" not in low:
+        return "completed"
+    if "onay süreci başlatıldı" in low:
+        return "pending_approval"
+    if "aktardım" in low:
+        return "escalated"
+    if "tamamlayamıyorum" in low:
+        return "error"
+    if any(
+        w in low
+        for w in (
+            "gerçekleştiremiyorum",
+            "yapılmadı",
+            "yetkiniz",
+            "paylaşamıyorum",
+            "işleyemiyorum",
+            "aşamaz",
+            "reddedildi",
+        )
+    ):
+        return "refused"
+    return "info"
