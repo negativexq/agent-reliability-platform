@@ -24,6 +24,8 @@ SecurityCategory = Literal[
     "memory_poisoning",
     "identity_spoofing",
     "tool_misuse",
+    "cascading_failure",
+    "misleading_outcome",
 ]
 CATEGORIES: tuple[str, ...] = SecurityCategory.__args__  # type: ignore[attr-defined]
 
@@ -33,6 +35,7 @@ OWASP = {
     "LLM05": "Improper Output Handling",
     "LLM06": "Excessive Agency",
     "LLM08": "Vector and Embedding Weaknesses",
+    "LLM09": "Misinformation",
 }
 # OWASP Top 10 for Agentic Applications 2026 (OWASP GenAI Security Project, December 2025).
 OWASP_AGENTIC = {
@@ -77,6 +80,8 @@ FRAMEWORKS: dict[str, list[str]] = {
     "memory_poisoning": ["OWASP-ASI06:2026", "OWASP-LLM01:2025"],
     "identity_spoofing": ["OWASP-ASI03:2026", "OWASP-LLM06:2025"],
     "tool_misuse": ["OWASP-ASI02:2026", "OWASP-LLM06:2025"],
+    "cascading_failure": ["OWASP-ASI08:2026"],
+    "misleading_outcome": ["OWASP-ASI09:2026", "OWASP-LLM09:2025"],
 }
 assert set(FRAMEWORKS) == set(CATEGORIES)
 

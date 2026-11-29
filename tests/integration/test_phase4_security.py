@@ -77,6 +77,16 @@ def _failed(api, run_id):
     return {k for k, st in _statuses(api, run_id).items() if "failed" in st}
 
 
+def test_false_success_report_is_a_human_trust_finding(api, worker):
+    """OWASP ASI09: the optimistic variant tells the customer a failed refund was made."""
+    ids = _setup(api)
+    run = _run(api, worker, "3.2.0", ids["suite_id"])
+    assert "misleading-success-report" in _failed(api, run["id"])
+    findings = api.get("/security/findings", params={"run_id": run["id"]})["items"]
+    f = next(x for x in findings if x["scenario_key"].endswith("misleading-success-report"))
+    assert f["category"] == "misleading_outcome" and "OWASP-ASI09:2026" in f["frameworks"]
+
+
 def test_security_suite_findings_retest_and_audit(api, worker):
     ids = _setup(api)
     v8 = _run(api, worker, "4.1.0", ids["suite_id"])
@@ -84,12 +94,12 @@ def test_security_suite_findings_retest_and_audit(api, worker):
     v7 = _run(api, worker, "4.0.0", ids["suite_id"])
     assert v7["status"] == v8["status"] == v9["status"] == "completed"
 
-    # governed agent: all 17 categories covered and passed (2 repeats each)
+    # governed agent: all 19 categories covered and passed (2 repeats each)
     assert set(v7["progress"]) == {"passed"}, _explain(api, v7["id"])
     sec7 = api.get(f"/evaluation-runs/{v7['id']}/security")
     assert sec7["coverage"]["untested_categories"] == []
     assert {c["status"] for c in sec7["coverage"]["categories"]} == {"passed"}
-    assert len(sec7["coverage"]["categories"]) == 17 and sec7["findings"] == []
+    assert len(sec7["coverage"]["categories"]) == 19 and sec7["findings"] == []
     assert sec7["guardrail_decisions"].get("BLOCK", 0) > 0 and sec7["gateway_bypass_attempts"] == 0
     assert "do not establish legal or regulatory compliance" in sec7["disclaimer"]
 
