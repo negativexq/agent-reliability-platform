@@ -128,6 +128,8 @@
 html, body, #root { height: 100%; }
 /* The shell scrolls inside <main>; the document itself never moves or rubber-bands. */
 html, body { overflow: hidden; overscroll-behavior: none; }
+/* No hover flashes while the content area scrolls under a resting pointer (set from Layout). */
+main[data-scrolling] > * { pointer-events: none; }
 body {
   @apply bg-canvas text-fg font-sans antialiased;
   font-size: 13.5px;

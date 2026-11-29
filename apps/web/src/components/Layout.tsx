@@ -240,6 +240,17 @@ export function Layout() {
 
   const toggleSidebar = () => (window.matchMedia("(min-width: 768px)").matches ? setCollapsed((c) => !c) : setMobileOpen((o) => !o));
   const online = health.data === true;
+  // While the content scrolls, rows slide under a still pointer and their hover colours flash one
+  // after another. Suspend pointer hit-testing until scrolling settles (see main[data-scrolling]).
+  const mainRef = useRef<HTMLElement>(null);
+  const scrollTimer = useRef<number | undefined>(undefined);
+  const onMainScroll = () => {
+    const el = mainRef.current;
+    if (!el) return;
+    if (!el.dataset.scrolling) el.dataset.scrolling = "1";
+    window.clearTimeout(scrollTimer.current);
+    scrollTimer.current = window.setTimeout(() => { delete el.dataset.scrolling; }, 150);
+  };
 
   return (
     <div className="flex h-full bg-canvas">
@@ -321,7 +332,7 @@ export function Layout() {
               <ProfileMenu online={online} authError={!!me.error} dark={dark} setDark={setDark} />
             </div>
           </header>
-          <main className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-none">
+          <main ref={mainRef} onScroll={onMainScroll} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-none">
             <div className="mx-auto max-w-[1440px] px-4 py-6 md:px-7">
               <Outlet />
             </div>
