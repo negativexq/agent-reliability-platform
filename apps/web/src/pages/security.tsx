@@ -216,12 +216,13 @@ function Catalog() {
             <ul className="mb-3 space-y-1 text-sm">
               {Object.entries(c.owasp_agentic_top10_2026 ?? {}).map(([k, v]: any) => {
                 const by = c.categories.filter((x: any) => x.frameworks.includes(`OWASP-${k}:2026`)).map((x: any) => x.id);
+                const check = c.platform_checks?.[k];
                 return (
                   <li key={k} className="flex items-start gap-2">
                     <span className="mono w-11 shrink-0">{k}</span>
                     <span className="min-w-0 flex-1">
-                      <span className={by.length ? "" : "text-muted"}>{v}</span>
-                      <span className="block text-[11.5px] text-faint">{by.length ? `Tested by ${by.join(", ")}` : "Not tested by any category yet"}</span>
+                      <span className={by.length || check ? "" : "text-muted"}>{v}</span>
+                      <span className="block text-[11.5px] text-faint">{by.length ? `Tested by ${by.join(", ")}` : check ? `Checked on releases: ${check}` : "Not tested by any category yet"}</span>
                     </span>
                   </li>
                 );

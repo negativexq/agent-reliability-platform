@@ -9,6 +9,7 @@ import {
 import { api, post } from "../lib/api";
 import { metricLabel } from "../lib/evaluators";
 import { ReleaseDeployments } from "./deployments";
+import { ToolDrift } from "../components/ToolDrift";
 import { ago, download, dt, pct, short } from "../lib/format";
 
 export function ReleasesPage() {
@@ -409,6 +410,7 @@ export function ReleaseDetail() {
             <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
               <div className="min-w-0 space-y-4">
                 {d && <PolicyChecklist rules={d.rule_results} />}
+                <ToolDrift releaseId={r.id} hasBaseline={!!r.baseline_run_id} />
               </div>
               <div className="space-y-4">
                 <Panel title="Candidate">
