@@ -3,7 +3,7 @@ export PYTHONPATH := .
 UV ?= uv
 API_KEY ?= $(shell grep -E '^AGENTREL_BOOTSTRAP_ADMIN_KEY=' .env 2>/dev/null | cut -d= -f2)
 
-.PHONY: help setup db migrate seed dev api worker demo-services web test test-unit test-integration test-e2e lint typecheck demo ci-gate clean
+.PHONY: help setup db migrate seed dev api worker demo-services web test test-unit test-integration test-e2e lint typecheck demo ci-gate images demo-images release-candidate clean
 
 help: ## list targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
@@ -59,6 +59,15 @@ typecheck: ## mypy + tsc
 
 demo: ## register demo + run v1/v2/v3 + release gates (needs `make dev` running)
 	AGENTREL_API_KEY=$(API_KEY) ./scripts/demo.sh
+
+images: ## build the platform image (agentrel-py:dev)
+	docker build -f infra/python.Dockerfile -t agentrel-py:dev .
+
+demo-images: images ## build the deployable demo agent images (5.0.0, 5.1.0, 5.1.1)
+	./scripts/build_demo_images.sh
+
+release-candidate: ## deploy VERSION to test, evaluate it there and gate it (needs `make dev`)
+	AGENTREL_API_KEY=$(API_KEY) ./scripts/release_pipeline.sh candidate $(VERSION)
 
 clean: ## stop containers and remove volumes
 	docker compose down -v
