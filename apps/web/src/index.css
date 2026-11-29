@@ -78,12 +78,12 @@
   --line-strong: oklch(0.86 0.008 240);
   --fg: oklch(0.21 0.015 240);
   --muted: oklch(0.47 0.016 240);
-  --faint: oklch(0.56 0.013 240);
+  --faint: oklch(0.53 0.013 240);
   --accent: oklch(0.21 0.015 240);
-  --pass: oklch(0.56 0.14 155);
-  --fail: oklch(0.57 0.2 25);
-  --warn: oklch(0.64 0.15 65);
-  --info: oklch(0.56 0.16 250);
+  --pass: oklch(0.52 0.14 155);
+  --fail: oklch(0.55 0.2 25);
+  --warn: oklch(0.54 0.135 60);
+  --info: oklch(0.53 0.16 250);
   /* Brand layer from palette "Mindful Palettes no. 206" (Alex Cristache): Midnight Dreams
    * #002233, Neptune's Wrath #11425D, Pacific Panorama #C0D6EA, Isotonic Water #DDFF55.
    * Brand marks primary actions and identity; status colours above keep their meaning. */
