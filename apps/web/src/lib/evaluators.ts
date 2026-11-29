@@ -55,4 +55,13 @@ const METRIC_LABELS: Record<string, string> = {
   judges_calibrated: "LLM judges calibrated",
 };
 
-export const metricLabel = (id: string | null | undefined) => (id ? METRIC_LABELS[id] ?? humanize(id) : "");
+export const metricLabel = (id: string | null | undefined) => {
+  if (!id) return "";
+  if (METRIC_LABELS[id]) return METRIC_LABELS[id];
+  // Per-item policy rules: "owasp_agentic:ASI01", "security_coverage:pii_leakage", "security_findings:high".
+  const [kind, item] = id.split(":", 2);
+  if (item && kind === "owasp_agentic") return `OWASP agentic risk ${item}`;
+  if (item && kind === "security_coverage") return `Security tests: ${humanize(item).toLowerCase()}`;
+  if (item && kind === "security_findings") return `${humanize(item)} security findings`;
+  return humanize(id);
+};
