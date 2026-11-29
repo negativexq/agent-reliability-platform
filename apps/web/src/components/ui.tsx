@@ -2,12 +2,13 @@ import {
   type ColumnDef,
   flexRender,
   getCoreRowModel,
+  getPaginationRowModel,
   getSortedRowModel,
   type SortingState,
   useReactTable,
 } from "@tanstack/react-table";
 import clsx from "clsx";
-import { CheckIcon as Check, WarningIcon as AlertTriangle, CaretDownIcon as ChevronDown, CaretUpIcon as ChevronUp, CopyIcon as Copy, TrayIcon as Inbox, CircleNotchIcon as Loader2, XIcon as X } from "@phosphor-icons/react";
+import { CheckIcon as Check, WarningIcon as AlertTriangle, CaretDownIcon as ChevronDown, CaretLeftIcon as ChevronLeft, CaretRightIcon as ChevronRight, CaretUpIcon as ChevronUp, CopyIcon as Copy, TrayIcon as Inbox, CircleNotchIcon as Loader2, XIcon as X } from "@phosphor-icons/react";
 import { type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ApiError } from "../lib/api";
 
@@ -37,7 +38,9 @@ export function Button({
   );
 }
 
-const field = "w-full rounded-lg border border-line bg-panel px-2.5 py-1.5 text-[13px] shadow-[var(--shadow-card)] transition-colors placeholder:text-faint hover:border-line-strong focus:border-info focus:ring-3 focus:ring-info/15 focus:outline-none";
+// An explicit width in className (w-28, w-44 ...) replaces the default full width.
+const fieldCls = (extra?: string): string => cx(field, !/(^|\s)w-/.test(extra ?? "") && "w-full", extra);
+const field = "rounded-lg border border-line bg-panel px-2.5 py-1.5 text-[13px] shadow-[var(--shadow-card)] transition-colors placeholder:text-faint hover:border-line-strong focus:border-info focus:ring-3 focus:ring-info/15 focus:outline-none";
 
 /**
  * Forms here are written as <div><Label/><Input/></div>. Link that sibling <label> to the
@@ -56,21 +59,21 @@ export function Input(props: React.InputHTMLAttributes<HTMLInputElement>) {
   const ref = useRef<HTMLInputElement>(null);
   const auto = useId();
   useSiblingLabel(ref, props.id ?? auto, props.id);
-  return <input id={auto} {...props} ref={ref} className={cx(field, "h-8", props.className)} />;
+  return <input id={auto} {...props} ref={ref} className={fieldCls(cx("h-8", props.className))} />;
 }
 
 export function Select(props: React.SelectHTMLAttributes<HTMLSelectElement>) {
   const ref = useRef<HTMLSelectElement>(null);
   const auto = useId();
   useSiblingLabel(ref, props.id ?? auto, props.id);
-  return <select id={auto} {...props} ref={ref} className={cx(field, "h-8 pr-6", props.className)} />;
+  return <select id={auto} {...props} ref={ref} className={fieldCls(cx("select-field h-8 pr-8 font-medium", props.className))} />;
 }
 
 export function Textarea(props: React.TextareaHTMLAttributes<HTMLTextAreaElement>) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const auto = useId();
   useSiblingLabel(ref, props.id ?? auto, props.id);
-  return <textarea id={auto} spellCheck={false} {...props} ref={ref} className={cx(field, "mono leading-relaxed", props.className)} />;
+  return <textarea id={auto} spellCheck={false} {...props} ref={ref} className={fieldCls(cx("mono leading-relaxed", props.className))} />;
 }
 
 export function Label({ children, hint }: { children: ReactNode; hint?: string }) {
@@ -86,10 +89,11 @@ export function Panel({ title, description, actions, children, className, pad = 
   return (
     <section className={cx("min-w-0 rounded-xl border border-line bg-panel shadow-[var(--shadow-card)]", className)}>
       {(title || actions) && (
-        <header className={cx("flex items-start justify-between gap-3 border-b border-line px-4", description ? "py-3" : "min-h-11 items-center py-2")}>
+        // One fixed header height (description kept to one line) so panels side by side in a grid line up.
+        <header className="flex min-h-[58px] items-center justify-between gap-3 border-b border-line px-4 py-2">
           <div className="min-w-0">
-            <h2 className="text-[14px] font-semibold tracking-tight">{title}</h2>
-            {description && <p className="mt-0.5 text-[12.5px] text-muted">{description}</p>}
+            <h2 className={cx("text-[14px] leading-5 font-semibold tracking-tight", typeof title === "string" && "truncate")}>{title}</h2>
+            {description && <p className="mt-0.5 truncate text-[12.5px] leading-[18px] text-muted" title={typeof description === "string" ? description : undefined}>{description}</p>}
           </div>
           <div className="flex shrink-0 items-center gap-2">{actions}</div>
         </header>
@@ -227,9 +231,17 @@ export function Badge({ children, tone = "neutral", className }: { children: Rea
   return <span className={cx("inline-flex h-5 items-center gap-1 rounded-md border px-1.5 text-[11px] font-medium whitespace-nowrap", TONES[tone], className)}>{children}</span>;
 }
 
-export function Status({ value, className }: { value: string | null | undefined; className?: string }) {
+/** Status badge. `compact` renders only the coloured dot (name in the tooltip and for screen readers). */
+export function Status({ value, className, compact }: { value: string | null | undefined; className?: string; compact?: boolean }) {
   if (!value) return <span className="text-faint">—</span>;
   const tone = STATUS_TONE[value] ?? "neutral";
+  if (compact)
+    return (
+      <span className={cx("inline-grid h-4 w-4 shrink-0 place-items-center", className)} title={value}>
+        {SPIN.has(value) ? <Loader2 size={11} className="animate-spin text-info" /> : <span className={cx("h-2 w-2 rounded-full", DOT[tone])} />}
+        <span className="sr-only">{value}</span>
+      </span>
+    );
   return (
     <Badge tone={tone} className={cx("pl-1.5", className)}>
       {SPIN.has(value) ? <Loader2 size={10} className="animate-spin" /> : <span className={cx("h-1.5 w-1.5 rounded-full", DOT[tone])} />}
@@ -302,7 +314,7 @@ export function Tabs({ tabs, value, onChange }: { tabs: { id: string; label: Rea
           onClick={() => onChange(t.id)}
           className={cx(
             "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[13px] whitespace-nowrap transition-colors",
-            value === t.id ? "bg-panel font-medium text-fg shadow-[0_1px_2px_oklch(0.2_0.02_240/0.08)] ring-1 ring-line" : "text-muted hover:text-fg",
+            value === t.id ? "bg-panel font-medium text-brand shadow-[0_1px_2px_oklch(0.2_0.02_240/0.08)] ring-1 ring-line" : "text-muted hover:text-fg",
           )}
         >
           {t.label}
@@ -312,14 +324,14 @@ export function Tabs({ tabs, value, onChange }: { tabs: { id: string; label: Rea
   );
 }
 
-export function Dialog({ open, onClose, title, children, wide }: { open: boolean; onClose: () => void; title: string; children: ReactNode; wide?: boolean }) {
-  const box = useRef<HTMLDivElement>(null);
+/** Moves focus into `box` while `open`, keeps Tab inside it, and gives focus back on close. */
+function useFocusTrap(box: RefObject<HTMLElement | null>, open: boolean, onClose: () => void) {
   useEffect(() => {
+    if (!open) return;
     const h = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
-  }, [onClose]);
-  // Move focus into the dialog on open, keep Tab inside it, and give it back on close.
+  }, [open, onClose]);
   useEffect(() => {
     if (!open) return;
     const before = document.activeElement as HTMLElement | null;
@@ -337,16 +349,27 @@ export function Dialog({ open, onClose, title, children, wide }: { open: boolean
     };
     document.addEventListener("keydown", trap);
     return () => { document.removeEventListener("keydown", trap); before?.focus?.(); };
-  }, [open]);
+  }, [open, box]);
+}
+
+function CloseButton({ onClose }: { onClose: () => void }) {
+  return (
+    <button onClick={onClose} className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-muted hover:bg-subtle hover:text-fg" aria-label="Close">
+      <X size={16} />
+    </button>
+  );
+}
+
+export function Dialog({ open, onClose, title, children, wide }: { open: boolean; onClose: () => void; title: string; children: ReactNode; wide?: boolean }) {
+  const box = useRef<HTMLDivElement>(null);
+  useFocusTrap(box, open, onClose);
   if (!open) return null;
   return (
     <div className="animate-fade fixed inset-0 z-50 flex items-start justify-center bg-[oklch(0.15_0.01_240/0.45)] p-4 pt-[10vh] backdrop-blur-[2px]" onMouseDown={onClose}>
       <div ref={box} className={cx("animate-dialog max-h-[80vh] w-full overflow-y-auto rounded-xl border border-line bg-panel shadow-[0_24px_60px_-12px_oklch(0.15_0.02_240/0.35)]", wide ? "max-w-3xl" : "max-w-lg")} onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={title}>
         <header className="sticky top-0 z-10 flex h-12 items-center justify-between border-b border-line bg-panel px-4">
           <h2 className="text-[14px] font-semibold tracking-tight">{title}</h2>
-          <button onClick={onClose} className="grid h-7 w-7 place-items-center rounded-md text-muted hover:bg-subtle hover:text-fg" aria-label="Close">
-            <X size={15} />
-          </button>
+          <CloseButton onClose={onClose} />
         </header>
         <div className="p-4">{children}</div>
       </div>
@@ -354,13 +377,77 @@ export function Dialog({ open, onClose, title, children, wide }: { open: boolean
   );
 }
 
+/**
+ * Side sheet: slides in from the right over the page (half the viewport on wide screens,
+ * full width on phones) for inspecting one row without losing the list behind it.
+ */
+export function Sheet({ open, onClose, title, subtitle, children, label }: { open: boolean; onClose: () => void; title: ReactNode; subtitle?: ReactNode; children: ReactNode; label: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  useFocusTrap(box, open, onClose);
+  if (!open) return null;
+  return (
+    <div className="animate-fade fixed inset-0 z-50 bg-[oklch(0.15_0.01_240/0.35)] backdrop-blur-[1px]" onMouseDown={onClose}>
+      <div
+        ref={box}
+        role="dialog"
+        aria-modal="true"
+        aria-label={label}
+        onMouseDown={(e) => e.stopPropagation()}
+        className="animate-sheet absolute inset-y-0 right-0 flex w-full flex-col border-l border-line bg-panel shadow-[-24px_0_60px_-12px_oklch(0.15_0.02_240/0.3)] sm:w-[min(50vw,760px)] sm:min-w-[440px]"
+      >
+        <header className="flex items-start justify-between gap-3 border-b border-line px-5 py-3.5">
+          <div className="min-w-0">
+            <h2 className="truncate text-[15px] font-semibold tracking-tight">{title}</h2>
+            {subtitle && <div className="mt-0.5 text-[12.5px] text-muted">{subtitle}</div>}
+          </div>
+          <CloseButton onClose={onClose} />
+        </header>
+        <div className="min-h-0 flex-1 overflow-y-auto p-5">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+/** Small filter selector (e.g. issues / failed / passed). The active choice carries the brand colour. */
+export function FilterChips<T extends string>({ options, value, onChange, label, render }: { options: readonly T[]; value: T; onChange: (v: T) => void; label: string; render?: (v: T) => ReactNode }) {
+  return (
+    <div className="flex flex-wrap gap-1" role="radiogroup" aria-label={label}>
+      {options.map((o) => (
+        <button
+          key={o}
+          role="radio"
+          aria-checked={value === o}
+          onClick={() => onChange(o)}
+          className={cx(
+            "inline-flex h-6 items-center gap-1 rounded-md px-2 text-[12px] font-normal whitespace-nowrap transition-colors",
+            value === o ? "bg-brand font-medium text-brand-fg" : "text-muted hover:bg-subtle hover:text-fg",
+          )}
+        >
+          {render ? render(o) : o}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 // ------------------------------------------------------------------ table
 
-export function DataTable<T>({ data, columns, onRowClick, selected, empty = "No rows", dense }: { data: T[]; columns: ColumnDef<T, any>[]; onRowClick?: (row: T) => void; selected?: (row: T) => boolean; empty?: string; dense?: boolean }) {
+export function DataTable<T>({ data, columns, onRowClick, selected, empty = "No rows", dense, pageSize = 25 }: { data: T[]; columns: ColumnDef<T, any>[]; onRowClick?: (row: T) => void; selected?: (row: T) => boolean; empty?: string; dense?: boolean; pageSize?: number | false }) {
   const [sorting, setSorting] = useState<SortingState>([]);
-  const table = useReactTable({ data, columns, state: { sorting }, onSortingChange: setSorting, getCoreRowModel: getCoreRowModel(), getSortedRowModel: getSortedRowModel() });
+  const paged = pageSize !== false && data.length > pageSize;
+  const table = useReactTable({
+    data,
+    columns,
+    state: { sorting },
+    onSortingChange: setSorting,
+    getCoreRowModel: getCoreRowModel(),
+    getSortedRowModel: getSortedRowModel(),
+    ...(paged ? { getPaginationRowModel: getPaginationRowModel(), initialState: { pagination: { pageIndex: 0, pageSize: pageSize as number } } } : {}),
+  });
   if (!data.length) return <Empty title={empty} />;
+  const { pageIndex, pageSize: size } = table.getState().pagination;
   return (
+    <div>
     <div className="overflow-x-auto">
       <table className="w-full border-collapse text-left">
         <thead>
@@ -399,6 +486,17 @@ export function DataTable<T>({ data, columns, onRowClick, selected, empty = "No 
           ))}
         </tbody>
       </table>
+    </div>
+    {paged && (
+      <div className="flex items-center justify-between gap-3 border-t border-line px-4 py-2 text-[12px] text-muted">
+        <span className="tabular-nums">{pageIndex * size + 1}–{Math.min((pageIndex + 1) * size, data.length)} of {data.length}</span>
+        <div className="flex items-center gap-1">
+          <span className="mr-1 tabular-nums">Page {pageIndex + 1} / {table.getPageCount()}</span>
+          <button className="grid h-7 w-7 place-items-center rounded-md border border-line hover:bg-subtle disabled:cursor-default disabled:opacity-40" onClick={() => table.previousPage()} disabled={!table.getCanPreviousPage()} aria-label="Previous page"><ChevronLeft size={13} /></button>
+          <button className="grid h-7 w-7 place-items-center rounded-md border border-line hover:bg-subtle disabled:cursor-default disabled:opacity-40" onClick={() => table.nextPage()} disabled={!table.getCanNextPage()} aria-label="Next page"><ChevronRight size={13} /></button>
+        </div>
+      </div>
+    )}
     </div>
   );
 }
