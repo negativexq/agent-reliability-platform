@@ -1,4 +1,4 @@
-// Typed fetch wrapper. Credentials live in localStorage (dev); see Settings.
+// Typed fetch wrapper. The API key lives in localStorage: the sign-in page stores it, Settings can change it.
 export type Json = Record<string, unknown>;
 
 export class ApiError extends Error {
@@ -8,18 +8,20 @@ export class ApiError extends Error {
 }
 
 const DEFAULT_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? "http://localhost:8000";
-const DEFAULT_KEY = (import.meta.env.VITE_DEV_API_KEY as string | undefined) ?? "";
 
 export const config = {
   get url() {
     return localStorage.getItem("agentrel.url") || DEFAULT_URL;
   },
   get key() {
-    return localStorage.getItem("agentrel.key") || DEFAULT_KEY;
+    return localStorage.getItem("agentrel.key") || "";
   },
   save(url: string, key: string) {
     localStorage.setItem("agentrel.url", url);
     localStorage.setItem("agentrel.key", key);
+  },
+  signOut() {
+    localStorage.removeItem("agentrel.key");
   },
 };
 

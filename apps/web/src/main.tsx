@@ -35,6 +35,7 @@ const qc = new QueryClient({
 const page = <M extends Record<string, unknown>>(load: () => Promise<M>, name: keyof M & string) => async () => ({ Component: (await load())[name] as React.ComponentType });
 
 const router = createBrowserRouter([
+  { path: "/login", lazy: page(() => import("./pages/login"), "LoginPage"), errorElement: <RouteError /> },
   {
     element: <Layout />,
     children: [{ errorElement: <RouteError />, children: [

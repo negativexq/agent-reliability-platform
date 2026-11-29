@@ -1,9 +1,9 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTheme } from "../lib/theme";
-import { KeyIcon as Key, PlugsConnectedIcon as PlugsConnected, UserCircleIcon as UserCircle, PulseIcon as Activity, RobotIcon as Bot, CubeIcon as Boxes, BugIcon as Bug, CaretRightIcon as ChevronRight, CpuIcon as Cpu, DatabaseIcon as Database, ClockCounterClockwiseIcon as FileClock, FlaskIcon as FlaskConical, GaugeIcon as Gauge, GavelIcon as Gavel, GitDiffIcon as GitCompare, TrayIcon as Inbox, ListChecksIcon as ListChecks, MoonIcon as Moon, SidebarSimpleIcon as PanelLeft, RocketLaunchIcon as Rocket, ScalesIcon as Scale, MagnifyingGlassIcon as Search, HardDrivesIcon as Server, GearSixIcon as Settings, ShieldWarningIcon as ShieldAlert, ShieldCheckIcon as ShieldCheck, SlidersHorizontalIcon as SlidersHorizontal, StampIcon as Stamp, SunIcon as Sun, PathIcon as Waypoints, LightningIcon as Zap } from "@phosphor-icons/react";
+import { KeyIcon as Key, PlugsConnectedIcon as PlugsConnected, UserCircleIcon as UserCircle, PulseIcon as Activity, RobotIcon as Bot, CubeIcon as Boxes, BugIcon as Bug, CaretRightIcon as ChevronRight, CpuIcon as Cpu, DatabaseIcon as Database, ClockCounterClockwiseIcon as FileClock, FlaskIcon as FlaskConical, GaugeIcon as Gauge, GavelIcon as Gavel, GitDiffIcon as GitCompare, TrayIcon as Inbox, ListChecksIcon as ListChecks, MoonIcon as Moon, SignOutIcon as SignOut, SidebarSimpleIcon as PanelLeft, RocketLaunchIcon as Rocket, ScalesIcon as Scale, MagnifyingGlassIcon as Search, HardDrivesIcon as Server, GearSixIcon as Settings, ShieldWarningIcon as ShieldAlert, ShieldCheckIcon as ShieldCheck, SlidersHorizontalIcon as SlidersHorizontal, StampIcon as Stamp, SunIcon as Sun, PathIcon as Waypoints, LightningIcon as Zap } from "@phosphor-icons/react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { api, config } from "../lib/api";
+import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { api, ApiError, config, post } from "../lib/api";
 import { cx } from "./ui";
 
 type NavItem = { to: string; label: string; icon: any; hint?: string };
@@ -160,7 +160,16 @@ function ProfileMenu({ online, authError, dark, setDark }: { online: boolean; au
   }, [open]);
   const email: string | undefined = me.data?.email;
   const name: string = me.data?.name || (email ? email.split("@")[0]! : authError ? "Not signed in" : "…");
+  const qc = useQueryClient();
   const go = (to: string) => { setOpen(false); nav(to); };
+  // Revokes the key when it came from a sign-in (other API keys are kept), then forgets it here.
+  const signOut = async () => {
+    setOpen(false);
+    await post("/auth/sign-out").catch(() => undefined);
+    config.signOut();
+    qc.clear();
+    nav("/login", { replace: true });
+  };
   const host = config.url.replace(/^https?:\/\//, "");
   const item = "flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[13px] text-fg hover:bg-subtle";
   return (
@@ -182,6 +191,8 @@ function ProfileMenu({ online, authError, dark, setDark }: { online: boolean; au
           <button role="menuitem" className={item} onClick={() => go("/settings?tab=keys")}><Key size={16} className="text-muted" />API keys</button>
           <div className="my-1 h-px bg-line" />
           <button role="menuitem" className={item} onClick={() => setDark(!dark)}>{dark ? <Sun size={16} className="text-muted" /> : <Moon size={16} className="text-muted" />}{dark ? "Light mode" : "Dark mode"}</button>
+          <div className="my-1 h-px bg-line" />
+          <button role="menuitem" className={item} onClick={signOut}><SignOut size={16} className="text-muted" />Sign out</button>
         </div>
       )}
       <button
@@ -229,6 +240,8 @@ export function Layout() {
 
   const toggleSidebar = () => (window.matchMedia("(min-width: 768px)").matches ? setCollapsed((c) => !c) : setMobileOpen((o) => !o));
   const online = health.data === true;
+  const session = useQuery({ queryKey: ["me"], queryFn: () => api("/me"), retry: false, enabled: !!config.key });
+  const signedOut = !config.key || (session.error instanceof ApiError && session.error.status === 401);
   // While the content scrolls, rows slide under a still pointer and their hover colours flash one
   // after another. Suspend pointer hit-testing until scrolling settles (see main[data-scrolling]).
   const mainRef = useRef<HTMLElement>(null);
@@ -240,6 +253,8 @@ export function Layout() {
     window.clearTimeout(scrollTimer.current);
     scrollTimer.current = window.setTimeout(() => { delete el.dataset.scrolling; }, 150);
   };
+
+  if (signedOut) return <Navigate to={`/login?next=${encodeURIComponent(loc.pathname + loc.search)}`} replace />;
 
   return (
     <div className="flex h-full bg-canvas">
