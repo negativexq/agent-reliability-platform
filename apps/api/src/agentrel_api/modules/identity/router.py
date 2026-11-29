@@ -1,5 +1,11 @@
-"""API key management. Plaintext keys are shown exactly once, at creation."""
+"""API key management and console sign-in. Plaintext keys are shown exactly once, at creation.
 
+Signing in with an email and password issues an ordinary API key named "console sign-in"; the
+console sends it like any other key, and signing out revokes it.
+"""
+
+import time
+from collections import defaultdict, deque
 from typing import Any
 from uuid import UUID
 
@@ -11,7 +17,8 @@ from sqlalchemy.orm import Session
 from agentrel_api.core.auth import ROLE_RANK, Principal, generate_key, hash_key, reader
 from agentrel_api.core.config import get_settings
 from agentrel_api.core.db import get_db, utcnow
-from agentrel_api.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
+from agentrel_api.core.errors import AppError, Conflict, Forbidden, NotFound, Unauthorized, ValidationFailed
+from agentrel_api.core.passwords import verify_password
 from agentrel_api.modules.audit.service import record
 from agentrel_api.modules.identity.models import ApiKey, Membership, User, Workspace
 
@@ -28,6 +35,70 @@ def key_out(k: ApiKey, email: str) -> dict[str, Any]:
         "last_used_at": k.last_used_at,
         "revoked_at": k.revoked_at,
     }
+
+
+SIGN_IN_KEY_NAME = "console sign-in"
+# Failed sign-ins per email in this process: after MAX_FAILURES within WINDOW seconds, wait.
+MAX_FAILURES, WINDOW = 10, 600
+_failures: dict[str, deque[float]] = defaultdict(deque)
+
+
+class TooManyAttempts(AppError):
+    status_code = 429
+    code = "too_many_attempts"
+
+
+class SignIn(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+    password: str = Field(min_length=1, max_length=200)
+
+
+@router.post("/auth/sign-in")
+def sign_in(body: SignIn, db: Session = Depends(get_db)) -> dict[str, Any]:
+    email = body.email.strip().lower()
+    recent = _failures[email]
+    now = time.monotonic()
+    while recent and now - recent[0] > WINDOW:
+        recent.popleft()
+    if len(recent) >= MAX_FAILURES:
+        raise TooManyAttempts("Too many failed sign-ins for this email. Try again in a few minutes.")
+    user = db.scalar(select(User).where(func.lower(User.email) == email))
+    membership = (
+        db.scalar(select(Membership).where(Membership.user_id == user.id).order_by(Membership.created_at))
+        if user
+        else None
+    )
+    if not verify_password(body.password, user.password_hash if user else None) or membership is None:
+        recent.append(now)
+        raise Unauthorized("Wrong email or password.")
+    recent.clear()
+    raw = generate_key()
+    k = ApiKey(
+        workspace_id=membership.workspace_id,
+        user_id=user.id,
+        name=SIGN_IN_KEY_NAME,
+        prefix=raw[:11],
+        key_hash=hash_key(raw),
+        scopes=[],
+    )
+    db.add(k)
+    db.flush()
+    p = Principal(membership.workspace_id, user.id, user.email, membership.role, k.id)
+    record(db, p, "auth.sign_in", "user", user.id, data={"api_key": k.prefix})
+    db.commit()
+    return {"key": raw, "email": user.email, "name": user.name, "role": membership.role}
+
+
+@router.post("/auth/sign-out")
+def sign_out(p: Principal = Depends(reader), db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Revokes the calling key when it came from a sign-in; other API keys are left alone."""
+    k = db.get(ApiKey, p.api_key_id, with_for_update=True)
+    revoked = k is not None and k.name == SIGN_IN_KEY_NAME and k.revoked_at is None
+    if revoked:
+        k.revoked_at = utcnow()
+        record(db, p, "auth.sign_out", "user", p.user_id, data={"api_key": k.prefix})
+    db.commit()
+    return {"ok": True, "revoked": revoked}
 
 
 @router.get("/me")

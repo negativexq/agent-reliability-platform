@@ -3,6 +3,7 @@
 Creates the `demo` workspace with an admin and a reviewer. API keys are taken from
 AGENTREL_BOOTSTRAP_ADMIN_KEY / AGENTREL_BOOTSTRAP_REVIEWER_KEY when set (development only),
 otherwise generated and printed once. Keys are stored only as hashes.
+AGENTREL_BOOTSTRAP_ADMIN_PASSWORD, when set, becomes the admin's console sign-in password.
 """
 
 import sys
@@ -13,6 +14,7 @@ from sqlalchemy.orm import Session
 from agentrel_api.core.auth import generate_key, hash_key
 from agentrel_api.core.config import get_settings
 from agentrel_api.core.db import session_scope
+from agentrel_api.core.passwords import hash_password, verify_password
 from agentrel_api.modules.identity.models import ApiKey, Membership, User, Workspace
 
 
@@ -78,6 +80,9 @@ def seed() -> None:
         ws = ensure_workspace(db)
         admin = ensure_member(db, ws, "admin@agentrel.local", "admin")
         rev = ensure_member(db, ws, "reviewer@agentrel.local", "reviewer")
+        pw = s.bootstrap_admin_password
+        if pw and not verify_password(pw, admin.password_hash):
+            admin.password_hash = hash_password(pw)
         for user, name, raw in (
             (admin, "bootstrap-admin", s.bootstrap_admin_key),
             (rev, "bootstrap-reviewer", s.bootstrap_reviewer_key),

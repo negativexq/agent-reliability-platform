@@ -20,6 +20,8 @@ class User(IdMixin, CreatedMixin, Base):
     __tablename__ = "users"
     email: Mapped[str] = mapped_column(String(320), unique=True)
     name: Mapped[str] = mapped_column(String(200))
+    # scrypt hash for console sign-in (core/passwords.py); NULL: the user signs in with API keys only.
+    password_hash: Mapped[str | None] = mapped_column(String(255))
 
 
 class Membership(IdMixin, CreatedMixin, Base):

@@ -13,6 +13,7 @@ TEST_DB = os.environ.get(
 os.environ["AGENTREL_DATABASE_URL"] = TEST_DB
 os.environ["AGENTREL_BOOTSTRAP_ADMIN_KEY"] = "ar_test_admin_key_000000000000000000000000000000"
 os.environ["AGENTREL_BOOTSTRAP_REVIEWER_KEY"] = "ar_test_reviewer_key_0000000000000000000000000"
+os.environ["AGENTREL_BOOTSTRAP_ADMIN_PASSWORD"] = "test-admin-password"
 os.environ["AGENTREL_ALLOWED_AGENT_HOSTS"] = "localhost,127.0.0.1"
 os.environ["AGENTREL_LOG_LEVEL"] = "WARNING"
 # Shared key of the demo tool gateway and the strict demo backend (test-only value).

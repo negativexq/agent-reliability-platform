@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     # Dev bootstrap: keys created by `seed` when present. Never set in production.
     bootstrap_admin_key: str | None = None
     bootstrap_reviewer_key: str | None = None
+    # Dev bootstrap: console sign-in password `seed` sets for the demo admin. Never set in production.
+    bootstrap_admin_password: str | None = None
 
     cors_origins: str = "http://localhost:5173"
     max_request_bytes: int = 5 * 1024 * 1024
