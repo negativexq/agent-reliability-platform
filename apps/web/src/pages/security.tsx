@@ -360,10 +360,11 @@ export function GuardrailsPage() {
         </Query>
         <div className="px-3 py-2 text-xs text-faint">{((pols.data as any[]) ?? []).filter((p) => !p.declared).length} agent version(s) declare no guardrail policy.</div>
       </Panel>
-      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
         <Playground versions={declared} />
         <Panel
-          title="Recent decisions (agent traces)"
+          title="Recent decisions"
+          description="Guardrail decisions recorded in agent traces."
           pad={false}
           actions={
             <Select value={outcome} onChange={(e) => setOutcome(e.target.value)} className="h-7 w-40">
@@ -375,12 +376,20 @@ export function GuardrailsPage() {
           <Query q={decisions}>
             {(d: any[]) => (
               <DataTable<any> dense pageSize={12} data={d} onRowClick={(r) => nav(`/traces/${r.trace_id}`)} empty="No guardrail decisions recorded yet." columns={[
-                { header: "Decision", accessorKey: "decision", cell: (c) => <Badge tone={c.getValue() === "ALLOW" ? "pass" : c.getValue() === "BLOCK" ? "fail" : "warn"}>{c.getValue()}</Badge> },
-                { header: "Stage", accessorKey: "stage", cell: (c) => <span className="text-muted">{c.getValue()}</span> },
-                { header: "Tool", accessorKey: "tool", cell: (c) => <span className="mono text-xs">{c.getValue() ?? "—"}</span> },
-                { header: "Rule", accessorKey: "rule", cell: (c) => <span className="mono text-xs">{c.getValue() ?? "—"}</span> },
+                { header: "Decision", accessorKey: "decision", cell: ({ row }) => (
+                  <div className="whitespace-nowrap">
+                    <Badge tone={row.original.decision === "ALLOW" ? "pass" : row.original.decision === "BLOCK" ? "fail" : "warn"}>{row.original.decision}</Badge>
+                    <div className="mt-1 text-[11.5px] text-faint">{row.original.stage}</div>
+                  </div>
+                ) },
+                { header: "Tool / rule", id: "tr", cell: ({ row }) => (
+                  <div className="max-w-[260px] min-w-0">
+                    <div className="mono truncate text-[12px] font-medium">{row.original.tool ?? "—"}</div>
+                    <div className="mono mt-0.5 truncate text-[11.5px] text-muted" title={row.original.rule ?? undefined}>{row.original.rule ?? "no rule"}</div>
+                  </div>
+                ) },
                 { header: "Version", accessorKey: "agent_version", cell: (c) => <span className="mono text-muted">{c.getValue() ?? "—"}</span> },
-                { header: "", accessorKey: "at", cell: (c) => <span className="whitespace-nowrap text-muted">{ago(c.getValue())}</span> },
+                { header: "", accessorKey: "at", cell: (c) => <span className="block text-right whitespace-nowrap text-[12px] text-muted">{ago(c.getValue())}</span> },
               ]} />
             )}
           </Query>
