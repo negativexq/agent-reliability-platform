@@ -1,0 +1,33 @@
+# One image for the API, worker and demo services (uv workspace).
+FROM python:3.12-slim
+
+COPY --from=ghcr.io/astral-sh/uv:0.8 /uv /usr/local/bin/uv
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PROJECT_ENVIRONMENT=/opt/venv \
+    PATH="/opt/venv/bin:$PATH" PYTHONPATH=/app PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+
+WORKDIR /app
+COPY pyproject.toml uv.lock ./
+COPY apps/api/pyproject.toml apps/api/
+COPY packages/cli/pyproject.toml packages/cli/
+COPY packages/sdk/pyproject.toml packages/sdk/
+COPY packages/guardrails/pyproject.toml packages/guardrails/
+COPY examples/customer-service/pyproject.toml examples/customer-service/
+COPY examples/sdk-agent/pyproject.toml examples/sdk-agent/
+COPY apps/api/src apps/api/src
+COPY packages/cli/src packages/cli/src
+COPY packages/sdk/src packages/sdk/src
+COPY packages/guardrails/src packages/guardrails/src
+COPY examples/customer-service/src examples/customer-service/src
+COPY examples/sdk-agent/src examples/sdk-agent/src
+RUN uv sync --frozen --no-dev --all-packages
+
+COPY alembic.ini ./
+COPY migrations migrations
+COPY scenarios scenarios
+COPY policies policies
+COPY datasets datasets
+COPY infra/deploy-targets.yaml infra/
+
+RUN useradd --system --uid 10001 agentrel
+USER agentrel
+EXPOSE 8000

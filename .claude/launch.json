@@ -1,0 +1,84 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "web",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "apps/web",
+        "run",
+        "dev"
+      ],
+      "port": 5173
+    },
+    {
+      "name": "api",
+      "runtimeExecutable": "uv",
+      "runtimeArgs": [
+        "run",
+        "uvicorn",
+        "agentrel_api.main:app",
+        "--port",
+        "8000"
+      ],
+      "port": 8000
+    },
+    {
+      "name": "worker",
+      "runtimeExecutable": "uv",
+      "runtimeArgs": [
+        "run",
+        "--env-file",
+        ".env",
+        "python",
+        "-m",
+        "agentrel_api.workers.runner"
+      ]
+    },
+    {
+      "name": "demo-agent",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "CS_BACKEND_TIMEOUT_S=3",
+        "uv",
+        "run",
+        "--env-file",
+        ".env",
+        "uvicorn",
+        "cs_demo.agent:app",
+        "--port",
+        "8100"
+      ],
+      "port": 8100
+    },
+    {
+      "name": "demo-backend",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "CS_FAULT_TIMEOUT_DELAY_S=5",
+        "uv",
+        "run",
+        "--env-file",
+        ".env",
+        "uvicorn",
+        "cs_demo.backend:app",
+        "--port",
+        "8101"
+      ],
+      "port": 8101
+    },
+    {
+      "name": "sdk-agent",
+      "runtimeExecutable": "uv",
+      "runtimeArgs": [
+        "run",
+        "uvicorn",
+        "sdk_demo.agent:app",
+        "--port",
+        "8200"
+      ],
+      "port": 8200
+    }
+  ]
+}

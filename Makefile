@@ -1,0 +1,64 @@
+SHELL := /bin/bash
+export PYTHONPATH := .
+UV ?= uv
+API_KEY ?= $(shell grep -E '^AGENTREL_BOOTSTRAP_ADMIN_KEY=' .env 2>/dev/null | cut -d= -f2)
+
+.PHONY: help setup db migrate seed dev api worker demo-services web test test-unit test-integration test-e2e lint typecheck demo ci-gate clean
+
+help: ## list targets
+	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
+
+setup: ## install Python + web dependencies, create .env
+	@test -f .env || cp .env.example .env
+	python3 scripts/ensure_gateway_key.py
+	$(UV) sync --all-packages
+	cd apps/web && npm install
+
+db: ## start PostgreSQL (docker compose)
+	docker compose up -d --wait postgres
+
+migrate: db ## apply database migrations
+	$(UV) run alembic upgrade head
+
+seed: migrate ## create demo workspace and dev API keys
+	$(UV) run python -m agentrel_api.seed
+
+dev: seed ## run API, worker, demo agent/backend and web UI (Ctrl-C stops all)
+	./scripts/dev.sh
+
+api: ## run only the API
+	$(UV) run uvicorn agentrel_api.main:app --reload --port 8000
+
+worker: ## run only the worker
+	$(UV) run --env-file .env python -m agentrel_api.workers.runner
+
+demo-services: ## run the demo agent (8100) and mock backend (8101)
+	$(UV) run --env-file .env uvicorn cs_demo.backend:app --port 8101 & $(UV) run --env-file .env uvicorn cs_demo.agent:app --port 8100
+
+web: ## run the web UI (Vite)
+	cd apps/web && npm run dev
+
+test: test-unit test-integration ## all tests (needs `make db`)
+
+test-unit: ## unit tests (no database)
+	$(UV) run pytest tests/unit
+
+test-integration: db ## integration + e2e tests against real PostgreSQL
+	$(UV) run pytest tests/integration tests/e2e
+
+test-e2e: db ## end-to-end release story only
+	$(UV) run pytest tests/e2e
+
+lint: ## ruff lint + format check
+	$(UV) run ruff check apps packages examples tests
+	$(UV) run ruff format --check apps packages examples tests
+
+typecheck: ## mypy + tsc
+	$(UV) run mypy apps/api/src packages/cli/src packages/sdk/src
+	cd apps/web && npx tsc -b
+
+demo: ## register demo + run v1/v2/v3 + release gates (needs `make dev` running)
+	AGENTREL_API_KEY=$(API_KEY) ./scripts/demo.sh
+
+clean: ## stop containers and remove volumes
+	docker compose down -v

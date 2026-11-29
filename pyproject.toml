@@ -1,0 +1,53 @@
+[project]
+name = "agent-reliability-platform"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = []
+
+[tool.uv.workspace]
+members = ["apps/api", "packages/cli", "packages/sdk", "packages/guardrails", "examples/customer-service", "examples/sdk-agent"]
+
+[tool.uv.sources]
+agentrel-api = { workspace = true }
+agentrel-cli = { workspace = true }
+cs-demo = { workspace = true }
+agentrel-sdk = { workspace = true }
+agentrel-guardrails = { workspace = true }
+sdk-demo = { workspace = true }
+
+[dependency-groups]
+dev = [
+  "agentrel-api",
+  "agentrel-cli",
+  "cs-demo",
+  "agentrel-sdk",
+  "agentrel-guardrails",
+  "sdk-demo",
+  "pytest>=8.3",
+  "ruff>=0.8",
+  "mypy>=1.13",
+  "types-PyYAML",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = ["integration: needs PostgreSQL", "e2e: starts demo services"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "SIM"]
+ignore = ["S101", "B008", "S105", "S106", "UP046"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S"]
+"examples/**/agent.py" = ["E501"]
+"migrations/versions/*.py" = ["E501", "E402"]
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+check_untyped_defs = true

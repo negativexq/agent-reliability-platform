@@ -1,0 +1,7 @@
+.venv
+**/node_modules
+apps/web/dist
+artifacts
+.env
+**/__pycache__
+.git
