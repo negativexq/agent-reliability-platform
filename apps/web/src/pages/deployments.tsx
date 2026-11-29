@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CaretRightIcon as ChevronRight, HeartbeatIcon as HeartPulse, LockSimpleIcon as Lock, RocketLaunchIcon as Rocket, HardDrivesIcon as Server, ArrowCounterClockwiseIcon as Undo2 } from "@phosphor-icons/react";
-import { useState } from "react";
+import { BuildingsIcon, CodeIcon, CubeIcon, FlaskIcon, GlobeHemisphereWestIcon, HeartbeatIcon as HeartPulse, LockSimpleIcon as Lock, LockSimpleOpenIcon as Unlock, RocketLaunchIcon as Rocket, HardDrivesIcon as Server, StackIcon, ArrowCounterClockwiseIcon as Undo2 } from "@phosphor-icons/react";
+import type { Icon } from "@phosphor-icons/react";
+import { type ReactNode, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   Badge, Button, cx, DataTable, Dialog, Empty, ErrorState, Json, KV, Label, Mono, PageHeader, Panel, Query, Select, Status, Textarea,
@@ -34,6 +35,11 @@ export function EnvironmentsPage() {
   const deps = useQuery({ queryKey: ["deployments"], queryFn: () => api("/deployments?limit=100"), refetchInterval: 4000 });
   const [deployTo, setDeployTo] = useState<string | null>(null);
   const nav = useNavigate();
+  const rows: any[] = (envs.data as any[]) ?? [];
+  const serving = rows.filter((e) => e.active).length;
+  const healthy = rows.filter((e) => e.active?.status === "HEALTHY").length;
+  const attention = rows.filter((e) => ["UNHEALTHY", "FAILED"].includes(e.active?.status) || e.target?.missing).length;
+  const inFlight = rows.filter((e) => e.last && ["CREATED", "EVALUATING", "APPROVED", "DEPLOYING", "ROLLING_BACK"].includes(e.last.status)).length;
   return (
     <>
       <PageHeader
@@ -41,38 +47,52 @@ export function EnvironmentsPage() {
         subtitle="Where agent versions run. Gated environments accept only an artifact whose release decision is PASS and that ran healthy in the previous environment."
         actions={<Button variant="primary" onClick={() => setDeployTo("")}><Rocket size={13} /> Deploy</Button>}
       />
-      <Query q={envs} empty={(rows: any[]) => (rows.length ? null : <Panel><Empty title="No environments">An administrator creates environments and points each at a deployment target configured by the operator (<span className="mono">infra/deploy-targets.yaml</span>). The demo creates them with <span className="mono">agentrel demo-release-setup</span>.</Empty></Panel>)}>
-        {(rows: any[]) => (
-          <section className="dot-grid mb-5 overflow-x-auto rounded-xl border border-line bg-panel p-4 shadow-[var(--shadow-card)]" aria-label="Promotion pipeline">
-            <div className="flex flex-wrap items-stretch gap-y-4">
-              {rows.map((e, i) => (
-                <div key={e.id} className="flex items-stretch">
-                  {i > 0 && (
-                    <div className="flex w-10 items-center" aria-hidden>
-                      <span className="h-px flex-1 bg-line-strong" />
-                      <span className="grid h-5 w-5 place-items-center rounded-full border border-line bg-panel text-faint"><ChevronRight size={12} /></span>
-                      <span className="h-px flex-1 bg-line-strong" />
-                    </div>
-                  )}
-                  <EnvCard env={e} onDeploy={() => setDeployTo(e.slug)} />
-                </div>
-              ))}
+      <Query q={envs} empty={(r: any[]) => (r.length ? null : <Panel><Empty title="No environments">An administrator creates environments and points each at a deployment target configured by the operator (<span className="mono">infra/deploy-targets.yaml</span>). The demo creates them with <span className="mono">agentrel demo-release-setup</span>.</Empty></Panel>)}>
+        {() => (
+          <section className="mb-5 overflow-hidden rounded-xl border border-line bg-panel shadow-[var(--shadow-card)]" aria-label="Promotion pipeline">
+            <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
+              <div>
+                <h2 className="text-[14px] leading-5 font-semibold tracking-tight">Promotion pipeline</h2>
+                <p className="mt-0.5 text-[12.5px] text-muted">An artifact moves left to right; each gate checks the release decision and the previous stage.</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
+                <Summary tone="pass" label="healthy" value={`${healthy}/${serving || 0}`} />
+                <Summary tone="info" label="in progress" value={inFlight} />
+                <Summary tone={attention ? "fail" : "neutral"} label="need attention" value={attention} />
+              </div>
+            </header>
+            <div className="dot-grid p-4">
+              <ol className="grid grid-cols-[repeat(auto-fit,minmax(196px,1fr))] gap-x-4 gap-y-5">
+                {rows.map((e, i) => (
+                  <li key={e.id} className="flex min-w-0 flex-col">
+                    <StageRail env={e} index={i} last={i === rows.length - 1} />
+                    <EnvCard env={e} onDeploy={() => setDeployTo(e.slug)} />
+                  </li>
+                ))}
+              </ol>
             </div>
           </section>
         )}
       </Query>
       <Panel title="Deployments" description="Every deployment request, refused or not, with the checks that decided it." pad={false}>
         <Query q={deps}>
-          {(rows: any[]) => (
-            <DataTable data={rows} empty="No deployments yet" onRowClick={(r: any) => nav(`/deployments/${r.id}`)} columns={[
-              { header: "Environment", accessorKey: "environment", cell: (c) => <span className="font-medium">{c.getValue()}</span> },
-              { header: "Agent", id: "a", cell: ({ row }) => <span>{row.original.agent?.slug}<span className="mono text-faint">@{row.original.agent_version?.version}</span></span> },
-              { header: "Kind", accessorKey: "kind", cell: (c) => c.getValue() === "rollback" ? <Badge tone="warn">rollback</Badge> : <span className="text-muted">deploy</span> },
-              { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} /> },
-              { header: "Health", accessorKey: "health_status", cell: (c) => <Status value={c.getValue()} /> },
-              { header: "Release", id: "r", cell: ({ row }) => row.original.release ? <span className="flex items-center gap-1.5"><span className="mono">{short(row.original.release.id)}</span><Status value={row.original.decision} /></span> : <span className="text-faint">—</span> },
+          {(r: any[]) => (
+            <DataTable data={r} empty="No deployments yet" onRowClick={(d: any) => nav(`/deployments/${d.id}`)} columns={[
+              { header: "Environment", accessorKey: "environment", cell: ({ row }) => {
+                const k = kindStyle(rows.find((e) => e.slug === row.original.environment)?.kind);
+                return <span className="inline-flex items-center gap-2 whitespace-nowrap font-medium"><span className={cx("grid h-6 w-6 place-items-center rounded-md", k.tile)}><k.icon size={13} weight="duotone" /></span>{row.original.environment}</span>;
+              } },
+              { header: "Version", id: "a", cell: ({ row }) => (
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">{row.original.agent?.slug}<span className="mono text-faint">@{row.original.agent_version?.version}</span>{row.original.kind === "rollback" && <Badge tone="warn"><Undo2 size={10} /> rollback</Badge>}</span>
+              ) },
+              { header: "Status", accessorKey: "status", cell: ({ row }) => (
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap"><Status value={row.original.status} />{row.original.health_status && row.original.health_status !== "healthy" && row.original.status !== "HEALTHY" && <Status value={row.original.health_status} />}</span>
+              ) },
+              { header: "Release", id: "r", cell: ({ row }) => row.original.release ? <span className="inline-flex items-center gap-1.5 whitespace-nowrap"><Status value={row.original.decision} /><span className="mono text-faint">{short(row.original.release.id)}</span></span> : <span className="text-faint">no release</span> },
               { header: "Artifact", accessorKey: "artifact_digest", cell: (c) => <Mono>{short(c.getValue(), 12)}</Mono> },
-              { header: "Requested", id: "q", cell: ({ row }) => <span className="text-muted">{row.original.requested_by} · {ago(row.original.created_at)}</span> },
+              { header: "Requested", id: "q", cell: ({ row }) => (
+                <div className="text-[12px] whitespace-nowrap"><div className="text-muted">{ago(row.original.created_at)}</div><div className="text-faint">{row.original.requested_by}</div></div>
+              ) },
             ]} />
           )}
         </Query>
@@ -82,57 +102,122 @@ export function EnvironmentsPage() {
   );
 }
 
-function envTone(env: any): string {
+function Summary({ tone, label, value }: { tone: "pass" | "info" | "fail" | "neutral"; label: string; value: ReactNode }) {
+  const dot = { pass: "bg-pass", info: "bg-info", fail: "bg-fail", neutral: "bg-line-strong" }[tone];
+  return (
+    <span className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-line bg-subtle/50 px-2.5">
+      <span className={cx("h-1.5 w-1.5 rounded-full", dot)} aria-hidden />
+      <span className="font-semibold tabular-nums text-fg">{value}</span>
+      <span className="text-muted">{label}</span>
+    </span>
+  );
+}
+
+/** Visual identity per environment kind: icon and a tinted tile (kinds, not states). */
+function kindStyle(kind?: string): { icon: Icon; tile: string } {
+  switch (kind) {
+    case "development": return { icon: CodeIcon, tile: "bg-cat-cyan/12 text-cat-cyan" };
+    case "test": return { icon: FlaskIcon, tile: "bg-cat-violet/12 text-cat-violet" };
+    case "staging": return { icon: StackIcon, tile: "bg-warn/12 text-warn" };
+    case "production": return { icon: GlobeHemisphereWestIcon, tile: "bg-brand/10 text-brand dark:bg-brand/15" };
+    case "onprem": return { icon: BuildingsIcon, tile: "bg-cat-pink/12 text-cat-pink" };
+    default: return { icon: Server, tile: "bg-subtle text-muted" };
+  }
+}
+
+function envState(env: any): { label: string; dot: string; text: string } {
   const a = env.active;
-  if (!a) return "bg-line-strong";
-  if (a.status === "UNHEALTHY" || a.status === "FAILED") return "bg-fail";
-  if (a.status === "HEALTHY") return "bg-pass";
-  if (IN_FLIGHT.has(a.status)) return "bg-info";
-  return "bg-faint";
+  if (env.target?.missing) return { label: "Target missing", dot: "bg-fail", text: "text-fail" };
+  if (!a) return { label: "Idle", dot: "bg-line-strong", text: "text-faint" };
+  if (a.status === "UNHEALTHY" || a.status === "FAILED") return { label: "Unhealthy", dot: "bg-fail", text: "text-fail" };
+  if (a.status === "HEALTHY") return { label: "Healthy", dot: "bg-pass live-dot text-pass", text: "text-pass" };
+  if (a.health_status === "not_observable") return { label: "Delivered", dot: "bg-info", text: "text-info" };
+  if (IN_FLIGHT.has(a.status)) return { label: "In progress", dot: "bg-info", text: "text-info" };
+  return { label: a.status.toLowerCase(), dot: "bg-faint", text: "text-muted" };
+}
+
+/** Stage marker above each card: number, state dot and a rail that runs to the next stage. */
+function StageRail({ env, index, last }: { env: any; index: number; last: boolean }) {
+  const st = envState(env);
+  return (
+    <div className="mb-2.5 flex items-center gap-2 pl-1" aria-hidden>
+      <span className="grid h-5 min-w-5 place-items-center rounded-full border border-line-strong bg-panel px-1 text-[10.5px] font-semibold tabular-nums text-muted">{index + 1}</span>
+      <span className={cx("h-2 w-2 shrink-0 rounded-full", st.dot)} />
+      {!last && <span className="-mr-4 h-px flex-1 bg-gradient-to-r from-line-strong to-line-strong/40" />}
+    </div>
+  );
 }
 
 function EnvCard({ env, onDeploy }: { env: any; onDeploy: () => void }) {
   const t = env.target;
   const a = env.active;
+  const k = kindStyle(env.kind);
+  const st = envState(env);
+  const gated = env.gate === "release";
   return (
-    <div className={cx("relative flex w-[248px] flex-col overflow-hidden rounded-xl border bg-panel shadow-[0_1px_3px_oklch(0.2_0.02_240/0.06)]", a?.status === "UNHEALTHY" ? "border-fail/40" : "border-line")}>
-      <span className={cx("absolute inset-y-0 left-0 w-[3px]", envTone(env))} aria-hidden />
-      <div className="flex items-start gap-2 px-4 pt-3.5">
-        <Server size={14} className="mt-0.5 shrink-0 text-faint" />
-        <Link to={`/environments/${env.slug}`} className="leading-snug font-semibold tracking-tight hover:underline">{env.name}</Link>
-        <span className="mt-0.5 ml-auto shrink-0 text-xs text-faint">{env.kind}</span>
-      </div>
-      <div className="mt-2 flex flex-wrap gap-1 px-4">
-        {env.gate === "release" ? <Badge tone="info"><Lock size={10} /> release gate</Badge> : <Badge>no gate</Badge>}
-        {env.promote_from && <Badge>from {env.promote_from}</Badge>}
-        <Badge>{env.required_role}+</Badge>
-      </div>
-      <div className="mx-4 mt-3 rounded-lg border border-line bg-subtle/50 px-3 py-2.5">
+    <article className={cx(
+      "group flex flex-1 flex-col rounded-xl border bg-panel shadow-[0_1px_2px_oklch(0.2_0.02_240/0.05)] transition-[border-color,box-shadow] hover:border-line-strong hover:shadow-[0_6px_20px_-8px_oklch(0.2_0.02_240/0.18)]",
+      st.text === "text-fail" ? "border-fail/40" : "border-line",
+    )}>
+      <header className="flex items-start gap-3 p-4 pb-3">
+        <span className={cx("grid h-9 w-9 shrink-0 place-items-center rounded-lg", k.tile)}><k.icon size={18} weight="duotone" /></span>
+        <div className="min-w-0 flex-1">
+          <Link to={`/environments/${env.slug}`} className="block truncate text-[14px] leading-5 font-semibold tracking-tight hover:underline">{env.name}</Link>
+          <div className={cx("mt-0.5 flex items-center gap-1.5 text-[12px] font-medium", st.text)}>
+            <span className={cx("h-1.5 w-1.5 rounded-full", st.dot)} aria-hidden />{st.label}
+          </div>
+        </div>
+      </header>
+
+      <div className="mx-4 rounded-lg border border-line bg-subtle/45 px-3 py-3">
         {a ? (
           <>
-            <Link to={`/deployments/${a.id}`} className="block truncate hover:underline">
-              <span className="font-medium">{a.agent?.slug}</span>
-            </Link>
-            <div className="mt-0.5 flex items-center justify-between gap-2">
-              <span className="mono text-[15px] font-semibold text-fg">{a.agent_version?.version}</span>
-              <span className="flex items-center gap-1">
-                <Status value={a.status} />
-                {a.kind === "rollback" && <Badge tone="warn"><Undo2 size={10} /> rollback</Badge>}
-              </span>
+            <div className="flex items-center justify-between gap-2 text-[12px] text-muted">
+              <Link to={`/deployments/${a.id}`} className="truncate hover:text-fg hover:underline">{a.agent?.slug}</Link>
+              {a.kind === "rollback" && <Badge tone="warn"><Undo2 size={10} /> rollback</Badge>}
             </div>
-            {a.health_status !== "healthy" && a.status !== "HEALTHY" && <div className="mt-1"><Status value={a.health_status} /></div>}
-            <div className="mt-1.5 text-xs text-faint">since {ago(a.deployed_at)} · <span className="mono">{short(a.artifact_digest, 10)}</span></div>
+            <div className="mono mt-1 text-[22px] leading-7 font-semibold tracking-tight text-fg">{a.agent_version?.version}</div>
+            <div className="mt-1.5 flex items-center justify-between gap-2 text-[11.5px] text-faint">
+              <span className="whitespace-nowrap">since {ago(a.deployed_at)}</span>
+              <span className="mono truncate">{short(a.artifact_digest, 10)}</span>
+            </div>
           </>
         ) : (
-          <div className="py-2 text-center text-[12.5px] text-faint">Nothing deployed</div>
+          <div className="grid place-items-center gap-1 py-3 text-center">
+            <CubeIcon size={18} className="text-faint" aria-hidden />
+            <span className="text-[12.5px] text-faint">Nothing deployed yet</span>
+          </div>
         )}
       </div>
-      <div className="mt-2.5 space-y-0.5 px-4 text-xs text-muted">
-        {t.missing ? <span className="text-fail">Target {t.name} is not configured</span> : <div className="truncate">{t.name} · {t.adapter}{t.endpoint && <> · <span className="mono">{t.endpoint.replace("http://", "")}</span></>}</div>}
-        {env.last && env.last.id !== a?.id && <div className="flex items-center gap-1">Last request <Link className="mono hover:underline" to={`/deployments/${env.last.id}`}>{env.last.agent_version?.version}</Link> <Status value={env.last.status} /></div>}
-      </div>
-      <div className="mt-auto px-4 pt-3 pb-3.5"><Button className="w-full" onClick={onDeploy} disabled={!!t.missing}><Rocket size={13} /> Deploy here</Button></div>
-    </div>
+
+      <dl className="space-y-1.5 px-4 pt-3 text-[12px]">
+        <div className="flex items-center justify-between gap-2">
+          <dt className="text-faint">Gate</dt>
+          <dd className={cx("inline-flex items-center gap-1 font-medium", gated ? "text-brand" : "text-muted")}>{gated ? <><Lock size={11} weight="bold" /> release PASS</> : <><Unlock size={11} /> none</>}</dd>
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <dt className="text-faint">Promotes from</dt>
+          <dd className="font-medium text-muted">{env.promote_from ?? "—"}</dd>
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <dt className="text-faint">Deploy role</dt>
+          <dd className="font-medium text-muted">{env.required_role}+</dd>
+        </div>
+        {env.last && env.last.id !== a?.id && (
+          <div className="flex items-center justify-between gap-2">
+            <dt className="text-faint">Last request</dt>
+            <dd className="inline-flex items-center gap-1"><Link className="mono hover:underline" to={`/deployments/${env.last.id}`}>{env.last.agent_version?.version}</Link><Status value={env.last.status} /></dd>
+          </div>
+        )}
+      </dl>
+
+      <footer className="mt-auto flex items-center gap-2 border-t border-line px-4 py-3 mt-4">
+        <span className="min-w-0 flex-1 truncate text-[11.5px] text-faint" title={t.missing ? undefined : `${t.name} · ${t.adapter}${t.endpoint ? ` · ${t.endpoint}` : ""}`}>
+          {t.missing ? <span className="text-fail">Target {t.name} not configured</span> : <><span className="text-muted">{t.adapter}</span>{t.endpoint ? <> · <span className="mono">{t.endpoint.replace(/^https?:\/\//, "")}</span></> : <> · {t.name}</>}</>}
+        </span>
+        <Button size="sm" variant={a ? "default" : "primary"} onClick={onDeploy} disabled={!!t.missing}><Rocket size={12} /> Deploy</Button>
+      </footer>
+    </article>
   );
 }
 
