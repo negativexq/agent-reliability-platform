@@ -236,6 +236,26 @@ def executions(
     ]
 
 
+@router.get("/scenario-executions/{execution_id}/regression-draft")
+def regression_draft(execution_id: UUID, db: Session = Depends(get_db), p: Principal = Depends(reader)):
+    """A scenario that replays this execution, for the author to review and save (not saved here)."""
+    from agentrel_api.modules.evaluations.regression import build_draft
+
+    e = db.get(ScenarioExecution, execution_id)
+    if e is None or e.workspace_id != p.workspace_id:
+        raise NotFound("execution not found")
+    run = db.get(EvaluationRun, e.run_id)
+    results = db.scalars(
+        select(EvaluationResult)
+        .where(EvaluationResult.execution_id == e.id)
+        .order_by(EvaluationResult.assertion_index)
+    ).all()
+    try:
+        return build_draft(e, list(results), run.name if run else "")
+    except ValueError as exc:
+        raise ValidationFailed(str(exc)) from exc
+
+
 @router.get("/scenario-executions/{execution_id}")
 def execution_detail(execution_id: UUID, db: Session = Depends(get_db), p: Principal = Depends(reader)):
     e = db.get(ScenarioExecution, execution_id)
