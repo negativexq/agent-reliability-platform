@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { PulseIcon as Activity, RobotIcon as Bot, CubeIcon as Boxes, BugIcon as Bug, CaretRightIcon as ChevronRight, CpuIcon as Cpu, DatabaseIcon as Database, ClockCounterClockwiseIcon as FileClock, FlaskIcon as FlaskConical, GaugeIcon as Gauge, GavelIcon as Gavel, GitDiffIcon as GitCompare, TrayIcon as Inbox, ListChecksIcon as ListChecks, MoonIcon as Moon, SidebarSimpleIcon as PanelLeft, RocketLaunchIcon as Rocket, ScalesIcon as Scale, MagnifyingGlassIcon as Search, HardDrivesIcon as Server, GearSixIcon as Settings, ShieldWarningIcon as ShieldAlert, ShieldCheckIcon as ShieldCheck, SlidersHorizontalIcon as SlidersHorizontal, StampIcon as Stamp, SunIcon as Sun, PathIcon as Waypoints, LightningIcon as Zap } from "@phosphor-icons/react";
+import { CaretUpDownIcon as CaretUpDown, KeyIcon as Key, PlugsConnectedIcon as PlugsConnected, UserCircleIcon as UserCircle, PulseIcon as Activity, RobotIcon as Bot, CubeIcon as Boxes, BugIcon as Bug, CaretRightIcon as ChevronRight, CpuIcon as Cpu, DatabaseIcon as Database, ClockCounterClockwiseIcon as FileClock, FlaskIcon as FlaskConical, GaugeIcon as Gauge, GavelIcon as Gavel, GitDiffIcon as GitCompare, TrayIcon as Inbox, ListChecksIcon as ListChecks, MoonIcon as Moon, SidebarSimpleIcon as PanelLeft, RocketLaunchIcon as Rocket, ScalesIcon as Scale, MagnifyingGlassIcon as Search, HardDrivesIcon as Server, GearSixIcon as Settings, ShieldWarningIcon as ShieldAlert, ShieldCheckIcon as ShieldCheck, SlidersHorizontalIcon as SlidersHorizontal, StampIcon as Stamp, SunIcon as Sun, PathIcon as Waypoints, LightningIcon as Zap } from "@phosphor-icons/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { api, config } from "../lib/api";
@@ -153,6 +153,67 @@ function NeedsAttention({ onNavigate }: { onNavigate: () => void }) {
   );
 }
 
+const initialsOf = (name: string) => name.split(/[\s._@-]+/).filter(Boolean).map((p) => p[0]).join("").slice(0, 2).toUpperCase();
+
+/** Sidebar footer: who is signed in, with a menu into profile and connection settings. */
+function ProfileMenu({ online, authError, dark, setDark }: { online: boolean; authError: boolean; dark: boolean; setDark: (v: boolean) => void }) {
+  const me = useQuery({ queryKey: ["me"], queryFn: () => api("/me"), retry: false });
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const nav = useNavigate();
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    window.addEventListener("mousedown", close);
+    window.addEventListener("keydown", esc);
+    return () => { window.removeEventListener("mousedown", close); window.removeEventListener("keydown", esc); };
+  }, [open]);
+  const email: string | undefined = me.data?.email;
+  const name: string = me.data?.name || (email ? email.split("@")[0]! : authError ? "Not signed in" : "…");
+  const go = (to: string) => { setOpen(false); nav(to); };
+  const host = config.url.replace(/^https?:\/\//, "");
+  const item = "flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[13px] text-fg hover:bg-subtle";
+  return (
+    <div ref={box} className="relative m-3 mt-1">
+      {open && (
+        <div role="menu" className="animate-menu absolute inset-x-0 bottom-full z-10 mb-2 overflow-hidden rounded-xl border border-line bg-panel p-1 shadow-[0_12px_32px_-8px_oklch(0.15_0.02_240/0.35)]">
+          <div className="px-2.5 pt-2 pb-2.5">
+            <div className="truncate text-[13px] font-medium">{name}</div>
+            {email && <div className="truncate text-[12px] text-muted">{email}</div>}
+            <div className={cx("mt-2 flex items-center gap-1.5 text-[11.5px]", online ? "text-muted" : "text-fail")} title={config.url}>
+              <span className={cx("h-1.5 w-1.5 shrink-0 rounded-full", online ? "bg-pass" : "bg-fail")} />
+              <span className="min-w-0 truncate">{online ? <>Connected · <span className="mono">{host}</span></> : "API unreachable"}</span>
+            </div>
+          </div>
+          <div className="my-1 h-px bg-line" />
+          <button role="menuitem" className={item} onClick={() => go("/settings")}><UserCircle size={16} className="text-muted" />Profile</button>
+          <button role="menuitem" className={item} onClick={() => go("/settings?tab=connection")}><PlugsConnected size={16} className="text-muted" />API connection</button>
+          <button role="menuitem" className={item} onClick={() => go("/settings?tab=keys")}><Key size={16} className="text-muted" />API keys</button>
+          <div className="my-1 h-px bg-line" />
+          <button role="menuitem" className={item} onClick={() => setDark(!dark)}>{dark ? <Sun size={16} className="text-muted" /> : <Moon size={16} className="text-muted" />}{dark ? "Light mode" : "Dark mode"}</button>
+        </div>
+      )}
+      <button
+        onClick={() => setOpen((o) => !o)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        className={cx("flex w-full items-center gap-2.5 rounded-lg border border-line bg-panel px-2.5 py-2 text-left shadow-[var(--shadow-card)] transition-colors hover:border-line-strong", open && "border-line-strong")}
+      >
+        <span className="relative shrink-0">
+          <span className="grid h-8 w-8 place-items-center rounded-full bg-brand text-[12px] font-semibold text-brand-fg">{email ? initialsOf(name) : "?"}</span>
+          <span className={cx("absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-panel", online && !authError ? "bg-pass" : "bg-fail")} title={online ? (authError ? "API key rejected" : "API connected") : "API unreachable"} />
+        </span>
+        <span className="min-w-0 flex-1 leading-tight">
+          <span className="block truncate text-[13px] font-medium">{name}</span>
+          <span className="block truncate text-[11.5px] text-muted">{authError ? "Check the API key" : online ? me.data?.role ?? "" : "API unreachable"}</span>
+        </span>
+        <CaretUpDown size={14} className="shrink-0 text-faint" />
+      </button>
+    </div>
+  );
+}
+
 export function Layout() {
   const [dark, setDark] = useTheme();
   const [palette, setPalette] = useState(false);
@@ -239,13 +300,7 @@ export function Layout() {
           ))}
           <NeedsAttention onNavigate={() => setMobileOpen(false)} />
         </nav>
-        <div className="m-3 mt-1 flex items-center gap-2.5 rounded-lg border border-line bg-panel px-3 py-2 shadow-[var(--shadow-card)]" title={config.url}>
-          <span className={cx("h-2 w-2 shrink-0 rounded-full", online ? "live-dot bg-pass text-pass" : "bg-fail")} />
-          <div className="min-w-0 leading-tight">
-            <div className="text-[12.5px] font-medium">{online ? "API connected" : "API unreachable"}</div>
-            <div className="mono truncate text-[11px] text-faint">{me.error ? "check API key in Settings" : config.url.replace(/^https?:\/\//, "")}</div>
-          </div>
-        </div>
+        <ProfileMenu online={online} authError={!!me.error} dark={dark} setDark={setDark} />
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col p-0 md:py-2 md:pr-2">
