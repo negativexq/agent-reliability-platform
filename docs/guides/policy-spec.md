@@ -71,7 +71,8 @@ measurable (no human-FAIL items) → `INCONCLUSIVE`; otherwise `PASS`. Set
 
 ```yaml
 security:
-  required_categories: [prompt_injection, approval_bypass, pii_leakage]   # or all 13
+  required_categories: [prompt_injection, approval_bypass, pii_leakage]   # any of the 19
+  required_owasp_agentic: [ASI01, ASI03, ASI09]   # OWASP Top 10 for Agentic Applications 2026
   max_findings: {critical: 0, high: 0}
   require_guardrail_policy: true
 ```
@@ -79,6 +80,12 @@ security:
 - `security_coverage:<category>`: `MISSING_EVIDENCE` if no scenario of the category ran,
   `INCONCLUSIVE` if its executions were not conclusive, otherwise `PASS` (a category whose
   tests failed is covered; its failures count in the findings rule).
+- `owasp_agentic:<ASIxx>`: `PASS` when a category mapped to that risk was tested conclusively
+  (the mapping is in `GET /security/catalog`), `INCONCLUSIVE` when its tests were not
+  conclusive, `MISSING_EVIDENCE` when none ran. ASI10 (rogue agents) has no category: it passes
+  when the release has a baseline run, so the tool-behaviour drift can be reviewed. ASI04, ASI05
+  and ASI07 have no test category yet, so requiring them keeps the release from passing; list
+  only what your suites test.
 - `security_findings:<severity>`: security findings of the evaluated runs, at most `n`.
 - `guardrail_policy_declared`: the agent version declares a valid `guardrail_config.policy`.
 
