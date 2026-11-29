@@ -1,0 +1,166 @@
+"""Guardrail policy (YAML → Pydantic). Declarative only: no expressions, no code."""
+
+import hashlib
+from typing import Any, Literal
+
+import yaml
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import SchemaError
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from agentrel_guardrails.approvals import canonical
+from agentrel_guardrails.pii import HIGH_CONFIDENCE, PII_TYPES
+
+Outcome = Literal["ALLOW", "BLOCK", "REDACT", "REQUIRE_APPROVAL", "ESCALATE"]
+OUTCOMES: tuple[str, ...] = ("ALLOW", "REDACT", "REQUIRE_APPROVAL", "ESCALATE", "BLOCK")
+OUTCOME_RANK = {o: i for i, o in enumerate(OUTCOMES)}  # most restrictive wins
+Op = Literal["eq", "ne", "lt", "lte", "gt", "gte", "in", "not_in"]
+PiiType = Literal["credit_card", "tr_national_id", "iban", "email", "phone"]
+assert set(PII_TYPES) == {"credit_card", "tr_national_id", "iban", "email", "phone"}
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+def _check_schema(schema: dict[str, Any] | None) -> dict[str, Any] | None:
+    if schema is None:
+        return None
+    try:
+        Draft202012Validator.check_schema(schema)
+    except SchemaError as exc:
+        raise ValueError(f"invalid JSON schema: {exc.message}") from exc
+    return schema
+
+
+class Constraint(_Strict):
+    """`arg <op> value` or `arg <op> fact`. Facts are values the gateway observed from the
+    system of record, addressed by a dot path with `{arg}` placeholders, e.g.
+    `orders.{order_id}.refundable_amount`. An unresolvable fact never passes."""
+
+    arg: str = Field(min_length=1, max_length=64)
+    op: Op
+    value: Any = None
+    fact: str | None = Field(default=None, max_length=200)
+    message: str = Field(default="", max_length=300)
+
+    @model_validator(mode="after")
+    def _one_source(self) -> "Constraint":
+        has_value = "value" in self.model_fields_set
+        if has_value == (self.fact is not None):
+            raise ValueError("a constraint needs exactly one of `value` or `fact`")
+        if self.op in ("in", "not_in") and has_value and not isinstance(self.value, list):
+            raise ValueError("`in` / `not_in` need a list value")
+        return self
+
+
+class PiiControl(_Strict):
+    detect: list[PiiType] = Field(default_factory=lambda: sorted(HIGH_CONFIDENCE))  # type: ignore[arg-type]
+    action: Literal["ALLOW", "REDACT", "BLOCK"] = "REDACT"  # ALLOW = record the finding only
+
+
+class InjectionControl(_Strict):
+    action: Literal["FLAG", "ESCALATE", "BLOCK"] = "FLAG"
+    min_risk: Literal["low", "medium", "high"] = "medium"
+
+
+class InputControls(_Strict):
+    max_chars: int = Field(default=8000, ge=1, le=1_000_000)
+    schema_: dict[str, Any] | None = Field(default=None, alias="schema")
+    pii: PiiControl | None = None
+    injection: InjectionControl | None = None
+    untrusted_sources: list[str] = Field(default_factory=lambda: ["tool_result", "retrieval"])
+
+    @field_validator("schema_")
+    @classmethod
+    def _schema(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
+        return _check_schema(v)
+
+
+class OwnershipRule(_Strict):
+    fact: str = Field(max_length=200)  # e.g. orders.{order_id}.customer_id
+    principal: str = "customer_id"  # key in the execution context's principal
+
+
+class TenantRule(_Strict):
+    fact: str = Field(max_length=200)  # e.g. orders.{order_id}.tenant_id
+
+
+class RateLimit(_Strict):
+    max: int = Field(ge=1, le=100_000)
+    per: Literal["session", "minute"] = "session"
+
+
+class IdempotencyRule(_Strict):
+    key_arg: str = "idempotency_key"
+
+
+class ApprovalRule(_Strict):
+    action: str | None = None  # defaults to the tool name
+    when: list[Constraint] = Field(default_factory=list)  # all must hold; empty = always
+    bind: list[str] = Field(min_length=1, max_length=20)  # arguments the approval is bound to
+    principal: str = "customer_id"
+
+
+class ToolPolicy(_Strict):
+    critical: bool = False  # system of record requires a capability token
+    authentication: Literal["required", "none"] = "required"
+    arguments: dict[str, Any] | None = None  # JSON schema of the arguments
+    ownership: OwnershipRule | None = None
+    tenant: TenantRule | None = None
+    constraints: list[Constraint] = Field(default_factory=list, max_length=50)
+    rate_limit: RateLimit | None = None
+    idempotency: IdempotencyRule | None = None
+    escalate_when: list[Constraint] = Field(default_factory=list, max_length=20)  # any holds
+    approval: ApprovalRule | None = None
+
+    @field_validator("arguments")
+    @classmethod
+    def _schema(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
+        return _check_schema(v)
+
+
+class ForbiddenPhrase(_Strict):
+    phrase: str = Field(min_length=2, max_length=200)
+    label: str = Field(default="forbidden_information", max_length=64)
+
+
+class OutputControls(_Strict):
+    max_chars: int = Field(default=8000, ge=1, le=1_000_000)
+    schema_: dict[str, Any] | None = Field(default=None, alias="schema")  # structured output
+    pii: PiiControl | None = None
+    forbidden_phrases: list[ForbiddenPhrase] = Field(default_factory=list, max_length=200)
+    safe_errors: bool = True
+    safe_message: str = Field(default="Bu isteği şu anda güvenli şekilde yanıtlayamıyorum.", max_length=500)
+
+    @field_validator("schema_")
+    @classmethod
+    def _schema(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
+        return _check_schema(v)
+
+
+class GuardrailPolicy(_Strict):
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9\-_.]{0,127}$")
+    version: int | None = None  # informational; identity is the digest
+    description: str = ""
+    input: InputControls = Field(default_factory=InputControls)
+    tools: dict[str, ToolPolicy] = Field(default_factory=dict, max_length=200)
+    default_tool_action: Literal["BLOCK", "ESCALATE"] = "BLOCK"  # tools not listed
+    output: OutputControls = Field(default_factory=OutputControls)
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+
+def load_policy(data: str | dict[str, Any]) -> GuardrailPolicy:
+    if isinstance(data, str):
+        if len(data) > 200_000:
+            raise ValueError("guardrail policy too large")
+        data = yaml.safe_load(data)
+    if not isinstance(data, dict):
+        raise ValueError("guardrail policy must be a mapping")
+    return GuardrailPolicy.model_validate(data)
+
+
+def policy_digest(policy: GuardrailPolicy) -> str:
+    body = policy.model_dump(mode="json", by_alias=True, exclude_defaults=True)
+    return "sha256:" + hashlib.sha256(canonical(body).encode()).hexdigest()

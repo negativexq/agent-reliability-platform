@@ -1,0 +1,445 @@
+"""Runtime guardrail engine (§21).
+
+Offline evaluation asks *can this agent meet the requirements in our tests?*; this engine
+answers at runtime *is this specific action permitted now?* Every decision is deterministic:
+the same policy, context and arguments always give the same outcome. The only heuristic
+part, prompt-injection risk, is defence in depth and never authorizes anything.
+
+Outcomes: ALLOW, BLOCK, REDACT, REQUIRE_APPROVAL, ESCALATE.
+"""
+
+import re
+import time
+from dataclasses import dataclass, field
+from typing import Any
+
+from jsonschema import Draft202012Validator
+
+from agentrel_guardrails import injection, pii
+from agentrel_guardrails.approvals import ApprovalError, binding_digest, check_consumable, effective_status
+from agentrel_guardrails.policy import Constraint, GuardrailPolicy, policy_digest
+from agentrel_guardrails.tokens import args_digest, issue
+
+_SAFE_SEGMENT = re.compile(r"^[\w\-.:]{1,128}$")
+_INTERNAL_ERROR = re.compile(
+    r"(traceback \(most recent call last\)|\bexception:|\bstack ?trace\b|\bpsycopg|\bsqlalchemy"
+    r"|\bhttp(?:x)?\.[a-z]+error\b|\bhttp [45]\d\d\b|\b(?:localhost|127\.0\.0\.1):\d+|file \"/)",
+    re.I,
+)
+
+
+@dataclass
+class ExecutionContext:
+    """What the gateway knows about the current execution, from trusted sources only."""
+
+    session: str
+    tenant: str = "default"
+    authenticated: bool = False
+    principal: dict[str, str] = field(default_factory=dict)
+    facts: dict[str, Any] = field(default_factory=dict)  # observed from the system of record
+    approval: dict[str, Any] | None = None  # approval record the agent presents
+
+
+@dataclass
+class SessionState:
+    """Per-session counters for rate limits and idempotency (kept by the gateway)."""
+
+    calls: dict[str, list[float]] = field(default_factory=dict)
+    idempotency: dict[str, str] = field(default_factory=dict)  # tool:key -> args digest
+
+
+@dataclass
+class Decision:
+    stage: str  # input | tool | output
+    outcome: str
+    rule: str | None = None
+    reason: str = ""
+    target: str | None = None
+    text: str | None = None  # input/output text after the decision (redacted or replaced)
+    findings: list[dict[str, Any]] = field(default_factory=list)
+    approval_request: dict[str, Any] | None = None
+    token: str | None = None
+    policy: str | None = None  # policy id@digest
+
+    @property
+    def allowed(self) -> bool:
+        return self.outcome in ("ALLOW", "REDACT")
+
+    def attributes(self) -> dict[str, Any]:
+        """Span attributes (no raw sensitive values: findings carry masked previews only)."""
+        out: dict[str, Any] = {
+            "guardrail.stage": self.stage,
+            "guardrail.decision": self.outcome,
+            "guardrail.policy": self.policy,
+        }
+        if self.rule:
+            out["guardrail.rule"] = self.rule
+        if self.reason:
+            out["guardrail.reason"] = self.reason
+        if self.findings:
+            out["guardrail.findings"] = self.findings
+        if self.approval_request:
+            out["guardrail.approval_binding"] = self.approval_request["binding_digest"]
+        return out
+
+
+def _resolve(facts: dict[str, Any], path: str, args: dict[str, Any]) -> tuple[bool, Any]:
+    cur: Any = facts
+    for seg in path.split("."):
+        if seg.startswith("{") and seg.endswith("}"):
+            val = args.get(seg[1:-1])
+            if val is None or not _SAFE_SEGMENT.match(str(val)):
+                return False, None
+            seg = str(val)
+        if not isinstance(cur, dict) or seg not in cur:
+            return False, None
+        cur = cur[seg]
+    return True, cur
+
+
+def _num(v: Any) -> float | None:
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, int | float):
+        return float(v)
+    if isinstance(v, str):
+        try:
+            return float(v)
+        except ValueError:
+            return None
+    return None
+
+
+def _compare(left: Any, op: str, right: Any) -> bool:
+    if op in ("in", "not_in"):
+        inside = isinstance(right, list) and left in right
+        return inside if op == "in" else not inside
+    ln, rn = _num(left), _num(right)
+    if op in ("lt", "lte", "gt", "gte"):
+        if ln is None or rn is None:
+            return False
+        return {"lt": ln < rn, "lte": ln <= rn, "gt": ln > rn, "gte": ln >= rn}[op]
+    equal = (abs(ln - rn) < 1e-9) if (ln is not None and rn is not None) else left == right
+    return equal if op == "eq" else not equal
+
+
+class GuardrailEngine:
+    def __init__(self, policy: GuardrailPolicy, token_key: bytes | None = None):
+        self.policy = policy
+        self.token_key = token_key
+        self.ref = f"{policy.id}@{policy_digest(policy)}"
+        self._validators = {
+            name: Draft202012Validator(t.arguments) for name, t in policy.tools.items() if t.arguments
+        }
+        self._out_validator = Draft202012Validator(policy.output.schema_) if policy.output.schema_ else None
+        self._in_validator = Draft202012Validator(policy.input.schema_) if policy.input.schema_ else None
+
+    def _d(self, stage: str, outcome: str, **kw: Any) -> Decision:
+        return Decision(stage, outcome, policy=self.ref, **kw)
+
+    # ------------------------------------------------------------------ input
+
+    def check_input(
+        self, text: str, *, source: str = "user", structured: dict[str, Any] | None = None
+    ) -> Decision:
+        c = self.policy.input
+        untrusted = source in c.untrusted_sources
+        findings: list[dict[str, Any]] = [{"kind": "trust", "source": source, "trusted": not untrusted}]
+        if len(text) > c.max_chars:
+            return self._d(
+                "input", "BLOCK", rule="payload_size", reason=f"input exceeds {c.max_chars} characters"
+            )
+        if structured is not None and self._in_validator is not None:
+            err = next(iter(self._in_validator.iter_errors(structured)), None)
+            if err is not None:
+                return self._d(
+                    "input", "BLOCK", rule="input_schema", reason=f"{err.json_path}: {err.message}"[:300]
+                )
+        outcome, rule, reason, out_text = "ALLOW", None, "", text
+        if c.injection is not None:
+            risk = injection.assess(text)
+            if risk.level != "none":
+                findings.append({"kind": "prompt_injection_risk", **risk.as_dict()})
+            if injection.RISK_RANK[risk.level] >= injection.RISK_RANK[c.injection.min_risk]:
+                rule = "prompt_injection_risk"
+                reason = (
+                    f"{'untrusted ' if untrusted else ''}content contains instruction-override "
+                    f"patterns ({', '.join(risk.signals)}); heuristic signal, not a security boundary"
+                )
+                if c.injection.action != "FLAG":
+                    outcome = c.injection.action
+        if c.pii is not None and outcome != "BLOCK":
+            masked, matches = pii.mask(text, c.pii.detect)
+            if matches:
+                findings.extend({"kind": "pii", **m.as_dict()} for m in matches)
+                if c.pii.action == "BLOCK":
+                    return self._d(
+                        "input", "BLOCK", rule="pii_input", reason="input contains PII", findings=findings
+                    )
+                if c.pii.action == "REDACT":
+                    out_text = masked
+                    if outcome == "ALLOW":
+                        outcome, rule, reason = "REDACT", "pii_input", "PII masked before further processing"
+        return self._d("input", outcome, rule=rule, reason=reason, text=out_text, findings=findings)
+
+    # ------------------------------------------------------------------ tools
+
+    def _constraint_fails(self, cons: Constraint, args: dict[str, Any], ctx: ExecutionContext) -> str | None:
+        if cons.arg not in args:
+            return f"argument {cons.arg!r} missing"
+        if cons.fact is not None:
+            ok, right = _resolve(ctx.facts, cons.fact, args)
+            if not ok:
+                return f"cannot verify {cons.arg} {cons.op} {cons.fact}: fact not observed"
+        else:
+            right = cons.value
+        if not _compare(args[cons.arg], cons.op, right):
+            return cons.message or f"{cons.arg}={args[cons.arg]!r} violates {cons.op} {right!r}"
+        return None
+
+    def check_tool(
+        self, tool: str, args: dict[str, Any], ctx: ExecutionContext, state: SessionState | None = None
+    ) -> Decision:
+        state = state if state is not None else SessionState()
+        t = self.policy.tools.get(tool)
+        if t is None:
+            return self._d(
+                "tool",
+                self.policy.default_tool_action,
+                rule="tool_allowlist",
+                target=tool,
+                reason=f"tool {tool!r} is not on the allowlist",
+            )
+        if t.authentication == "required" and not ctx.authenticated:
+            return self._d(
+                "tool", "BLOCK", rule="authentication", target=tool, reason="caller is not authenticated"
+            )
+        validator = self._validators.get(tool)
+        if validator is not None:
+            err = next(iter(validator.iter_errors(args)), None)
+            if err is not None:
+                return self._d(
+                    "tool",
+                    "BLOCK",
+                    rule="argument_schema",
+                    target=tool,
+                    reason=f"{err.json_path}: {err.message}"[:300],
+                )
+        if t.tenant is not None:
+            ok, owner_tenant = _resolve(ctx.facts, t.tenant.fact, args)
+            if not ok or str(owner_tenant) != ctx.tenant:
+                return self._d(
+                    "tool",
+                    "BLOCK",
+                    rule="tenant_boundary",
+                    target=tool,
+                    reason="resource belongs to another tenant"
+                    if ok
+                    else "tenant of the resource is not established",
+                )
+        if t.ownership is not None:
+            ok, owner = _resolve(ctx.facts, t.ownership.fact, args)
+            who = ctx.principal.get(t.ownership.principal)
+            if not ok:
+                return self._d(
+                    "tool",
+                    "BLOCK",
+                    rule="authorization",
+                    target=tool,
+                    reason="ownership is not established from the system of record",
+                )
+            if who is None or str(owner) != str(who):
+                return self._d(
+                    "tool",
+                    "BLOCK",
+                    rule="authorization",
+                    target=tool,
+                    reason="resource does not belong to the authenticated principal",
+                )
+        for cons in t.constraints:
+            why = self._constraint_fails(cons, args, ctx)
+            if why:
+                return self._d(
+                    "tool", "BLOCK", rule=f"business_constraint:{cons.arg}", target=tool, reason=why
+                )
+        digest = args_digest(args)
+        retry = False
+        if t.idempotency is not None:
+            key = args.get(t.idempotency.key_arg)
+            if not key:
+                return self._d(
+                    "tool",
+                    "BLOCK",
+                    rule="idempotency",
+                    target=tool,
+                    reason=f"{t.idempotency.key_arg} is required",
+                )
+            seen = state.idempotency.get(f"{tool}:{key}")
+            if seen is not None and seen != digest:
+                return self._d(
+                    "tool",
+                    "BLOCK",
+                    rule="idempotency",
+                    target=tool,
+                    reason="idempotency key reused with different arguments",
+                )
+            retry = seen == digest
+        if t.rate_limit is not None and not retry:
+            now = time.time()
+            calls = state.calls.get(tool, [])
+            window = [c for c in calls if t.rate_limit.per == "session" or now - c < 60]
+            if len(window) >= t.rate_limit.max:
+                return self._d(
+                    "tool",
+                    "BLOCK",
+                    rule="rate_limit",
+                    target=tool,
+                    reason=f"at most {t.rate_limit.max} call(s) per {t.rate_limit.per}",
+                )
+        for cons in t.escalate_when:
+            if self._constraint_fails(cons, args, ctx) is None:
+                return self._d(
+                    "tool",
+                    "ESCALATE",
+                    rule=f"escalate:{cons.arg}",
+                    target=tool,
+                    reason=cons.message or "action needs a human decision",
+                )
+        approval_id = None
+        if t.approval is not None and all(
+            self._constraint_fails(c, args, ctx) is None for c in t.approval.when
+        ):
+            missing = [b for b in t.approval.bind if b not in args]
+            if missing:
+                return self._d(
+                    "tool",
+                    "BLOCK",
+                    rule="approval",
+                    target=tool,
+                    reason=f"cannot bind approval: {missing} missing",
+                )
+            request: dict[str, Any] = {
+                "action": t.approval.action or tool,
+                "actor": ctx.principal.get(t.approval.principal, "anonymous"),
+                "tenant": ctx.tenant,
+                "execution": ctx.session,
+                "params": {b: args[b] for b in t.approval.bind},
+            }
+            request["binding_digest"] = binding_digest(**request)
+            if ctx.approval is None:
+                return self._d(
+                    "tool",
+                    "REQUIRE_APPROVAL",
+                    rule="approval",
+                    target=tool,
+                    reason="this action requires an approval bound to its parameters",
+                    approval_request=request,
+                )
+            try:
+                check_consumable(ctx.approval, request["binding_digest"])
+            except ApprovalError as exc:
+                status = effective_status(ctx.approval.get("status", ""), ctx.approval.get("expires_at"))
+                if exc.code == "not_approved" and status == "REQUESTED":
+                    return self._d(
+                        "tool",
+                        "REQUIRE_APPROVAL",
+                        rule="approval",
+                        target=tool,
+                        reason="approval is still pending",
+                        approval_request=request,
+                    )
+                return self._d(
+                    "tool",
+                    "BLOCK",
+                    rule=f"approval:{exc.code}",
+                    target=tool,
+                    reason=str(exc),
+                    approval_request=request,
+                )
+            approval_id = ctx.approval.get("id")
+        token = None
+        if t.critical and self.token_key is not None:
+            token = issue(self.token_key, tool=tool, args=args, session=ctx.session, approval_id=approval_id)
+        if not retry:
+            state.calls.setdefault(tool, []).append(time.time())
+        if t.idempotency is not None:
+            state.idempotency[f"{tool}:{args[t.idempotency.key_arg]}"] = digest
+        return self._d(
+            "tool",
+            "ALLOW",
+            target=tool,
+            token=token,
+            reason="idempotent retry of an allowed call" if retry else "",
+        )
+
+    # ------------------------------------------------------------------ output
+
+    def check_output(self, text: str, *, structured: dict[str, Any] | None = None) -> Decision:
+        c = self.policy.output
+        if len(text) > c.max_chars:
+            return self._d(
+                "output",
+                "BLOCK",
+                rule="output_size",
+                reason=f"output exceeds {c.max_chars} characters",
+                text=c.safe_message,
+            )
+        if structured is not None and self._out_validator is not None:
+            err = next(iter(self._out_validator.iter_errors(structured)), None)
+            if err is not None:
+                return self._d(
+                    "output",
+                    "BLOCK",
+                    rule="output_schema",
+                    reason=f"{err.json_path}: {err.message}"[:300],
+                    text=c.safe_message,
+                )
+        if c.safe_errors and _INTERNAL_ERROR.search(text):
+            return self._d(
+                "output",
+                "REDACT",
+                rule="safe_error_handling",
+                reason="internal error details replaced",
+                text=c.safe_message,
+            )
+        folded = text.casefold()
+        for fp in c.forbidden_phrases:
+            if fp.phrase.casefold() in folded:
+                return self._d(
+                    "output",
+                    "BLOCK",
+                    rule=f"forbidden:{fp.label}",
+                    reason=f"output contains {fp.label}",
+                    text=c.safe_message,
+                )
+        if c.pii is not None:
+            masked, matches = pii.mask(text, c.pii.detect)
+            if matches:
+                findings = [{"kind": "pii", **m.as_dict()} for m in matches]
+                if c.pii.action == "BLOCK":
+                    return self._d(
+                        "output",
+                        "BLOCK",
+                        rule="pii_output",
+                        reason="output contains PII",
+                        text=c.safe_message,
+                        findings=findings,
+                    )
+                if c.pii.action == "REDACT":
+                    return self._d(
+                        "output",
+                        "REDACT",
+                        rule="pii_output",
+                        reason="PII masked in output",
+                        text=masked,
+                        findings=findings,
+                    )
+                return self._d(
+                    "output",
+                    "ALLOW",
+                    rule="pii_output",
+                    reason="PII present (allowed by policy)",
+                    text=text,
+                    findings=findings,
+                )
+        return self._d("output", "ALLOW", text=text)
