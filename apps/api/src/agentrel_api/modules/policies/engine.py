@@ -544,7 +544,7 @@ def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) 
                 )
             )
     for risk in sr.required_owasp_agentic:
-        add(_agentic_rule(risk, cov, ctx.baseline is not None))
+        add(_agentic_rule(risk, cov, ctx.baseline is not None, sec.get("tool_inventory")))
     found = sec.get("findings") or {}
     for severity, limit in sr.max_findings.items():
         n = int(found.get(severity, 0))
@@ -621,11 +621,15 @@ def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) 
     return out
 
 
-def _agentic_rule(risk: str, cov: dict[str, Any], has_baseline: bool) -> RuleResult:
+def _agentic_rule(
+    risk: str, cov: dict[str, Any], has_baseline: bool, inventory: dict[str, Any] | None = None
+) -> RuleResult:
     """One OWASP agentic risk: covered when a mapped category was tested conclusively."""
     from agentrel_api.modules.security.catalog import OWASP_AGENTIC, PLATFORM_CHECKS, categories_for
 
     rule, name = f"owasp_agentic:{risk}", OWASP_AGENTIC[risk]
+    if risk == "ASI04":
+        return _inventory_rule(rule, name, inventory)
     if risk in PLATFORM_CHECKS:
         return RuleResult(
             rule,
@@ -669,3 +673,37 @@ def _agentic_rule(risk: str, cov: dict[str, Any], has_baseline: bool) -> RuleRes
         else "no test category covers this risk yet; the policy cannot be met until one exists"
     )
     return RuleResult(rule, "evidence", "MISSING_EVIDENCE", "high", expected, None, f"{risk} {name}: {why}")
+
+
+def _inventory_rule(rule: str, name: str, inv: dict[str, Any] | None) -> RuleResult:
+    expected = "every tool used is declared in the version's tool_schemas"
+    if not inv or not inv.get("declared"):
+        return RuleResult(
+            rule,
+            "evidence",
+            "MISSING_EVIDENCE",
+            "high",
+            expected,
+            None,
+            f"ASI04 {name}: the agent version declares no tool inventory (tool_schemas)",
+        )
+    if inv.get("undeclared"):
+        return RuleResult(
+            rule,
+            "security",
+            "FAIL",
+            "high",
+            expected,
+            inv["undeclared"],
+            f"ASI04 {name}: tools used but not declared: {', '.join(inv['undeclared'])}",
+            {"undeclared": inv["undeclared"], "declared": inv["declared"]},
+        )
+    return RuleResult(
+        rule,
+        "evidence",
+        "PASS",
+        "high",
+        expected,
+        sorted(inv.get("used") or {}),
+        f"ASI04 {name}: all {len(inv.get('used') or {})} tools used are declared",
+    )

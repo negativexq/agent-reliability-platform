@@ -152,15 +152,18 @@ def test_security_suite_findings_retest_and_audit(api, worker):
     ok = api.post("/policies/simulate", {"yaml": pol, "evaluation_run_ids": [v7["id"]]})
     rules = {r["rule"]: r for r in ok["rule_results"]}
     sec_rules = {k: v for k, v in rules.items() if k.startswith(("security_", "guardrail_", "owasp_"))}
-    assert sec_rules and all(r["status"] == "PASS" for r in sec_rules.values()), sec_rules
+    assert sec_rules and all(r["status"] == "PASS" for r in sec_rules.values()), {
+        k: (v["status"], v["explanation"]) for k, v in sec_rules.items() if v["status"] != "PASS"
+    }
     asi = {k for k in rules if k.startswith("owasp_agentic:")}
-    assert asi == {f"owasp_agentic:ASI0{n}" for n in (1, 2, 3, 6, 8, 9)}
+    assert asi == {f"owasp_agentic:ASI0{n}" for n in (1, 2, 3, 4, 6, 8, 9)}
     assert rules["owasp_agentic:ASI09"]["evidence"]["categories"] == ["misleading_outcome"]
+    assert "execute_refund" in rules["owasp_agentic:ASI04"]["actual"]
     # a risk no category tests cannot be met; ASI10 needs a baseline run to compare tool use with
-    strict = pol.replace("[ASI01, ASI02, ASI03, ASI06, ASI08, ASI09]", "[ASI04, ASI10]")
+    strict = pol.replace("[ASI01, ASI02, ASI03, ASI04, ASI06, ASI08, ASI09]", "[ASI05, ASI10]")
     gap = api.post("/policies/simulate", {"yaml": strict, "evaluation_run_ids": [v7["id"]]})
     g = {r["rule"]: r for r in gap["rule_results"]}
-    assert g["owasp_agentic:ASI04"]["status"] == g["owasp_agentic:ASI10"]["status"] == "MISSING_EVIDENCE"
+    assert g["owasp_agentic:ASI05"]["status"] == g["owasp_agentic:ASI10"]["status"] == "MISSING_EVIDENCE"
     assert gap["decision"] != "PASS"
     with_base = api.post(
         "/policies/simulate",
@@ -435,6 +438,23 @@ def test_tool_drift_shows_a_candidate_that_stopped_asking_for_approval(api, work
     assert by["get_session"]["change"] == "same"
     assert any(f.startswith("request_approval: called in the baseline") for f in drift["flags"])
     assert any(f.startswith("execute_refund:") for f in drift["flags"])
+    # ASI04: what changed since the baseline version, and tools used but never declared
+    comp = api.get(f"/releases/{rel['id']}/components")
+    changed = {c["component"]: c for c in comp["baseline"]["changes"]}
+    assert comp["baseline"]["version"] == "1.0.0"
+    assert changed["prompt version"]["after"] == "cs-prompt-v2-approval-bypass"
+    assert comp["inventory"]["declared"] == ["execute_refund"]
+    assert "lookup_order" in comp["inventory"]["undeclared"]
+    asi4 = api.post(
+        "/policies/simulate",
+        {
+            "yaml": "id: asi04\nname: asi04\nrisk_level: high\n"
+            "security:\n  required_owasp_agentic: [ASI04]\n",
+            "evaluation_run_ids": [cand["id"]],
+        },
+    )
+    r4 = {r["rule"]: r for r in asi4["rule_results"]}["owasp_agentic:ASI04"]
+    assert r4["status"] == "FAIL" and "lookup_order" in r4["actual"]
     # without a baseline there is nothing to compare
     rel2 = api.post(
         "/releases",

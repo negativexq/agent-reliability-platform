@@ -17,6 +17,7 @@ from agentrel_api.modules.agents.models import AgentVersion
 from agentrel_api.modules.audit.service import record
 from agentrel_api.modules.evaluations.models import EvaluationResult, EvaluationRun, ScenarioExecution
 from agentrel_api.modules.security.catalog import CATEGORIES, FRAMEWORKS
+from agentrel_api.modules.security.components import tool_inventory
 from agentrel_api.modules.security.models import SecurityFinding
 from agentrel_api.modules.tracing.models import Span, Trace
 from agentrel_api.modules.tracing.normalize import mask_pii
@@ -282,4 +283,5 @@ def policy_security_context(db: Session, run_ids: list[UUID], av: AgentVersion) 
         "coverage": status,
         "findings": counts,
         "guardrail_policy": (av.guardrail_config or {}).get("policy_digest"),
+        "tool_inventory": tool_inventory(db, av.workspace_id, run_ids, av),
     }

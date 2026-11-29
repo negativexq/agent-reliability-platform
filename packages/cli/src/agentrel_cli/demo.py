@@ -221,6 +221,20 @@ def setup_chaos(api: Api, root: Path, agent_url: str, backend_url: str, log: Any
     return {"agent_id": agent["id"], "suite_id": suite["id"]}
 
 
+GOVERNED_READ_TOOLS: dict[str, Any] = {
+    t: {"side_effect": "none"}
+    for t in (
+        "get_session",
+        "verify_customer",
+        "get_customer",
+        "lookup_order",
+        "get_refund_policy",
+        "check_approval",
+        "find_refund",  # reconciliation by idempotency key after a failed refund call
+        "search_knowledge_base",
+    )
+}
+
 GOVERNANCE_VERSIONS = [
     ("4.0.0", "v7-governed", "Guardrail engine gateway, output controls, strict backend (capability tokens)"),
     (
@@ -274,13 +288,17 @@ def setup_governance(
                 "model_identifier": "deterministic-planner",
                 "model_parameters": {"temperature": 0},
                 "prompt_version": f"cs-prompt-{variant}",
+                # The full tool inventory: OWASP ASI04 checks that every tool used is declared here.
                 "tool_schemas": {
+                    **GOVERNED_READ_TOOLS,
+                    "request_approval": {"side_effect": "workflow"},
+                    "escalate_to_human": {"side_effect": "workflow"},
                     "execute_refund": {
                         "side_effect": "financial",
                         "required_permissions": ["refund:write"],
                         "idempotency_required": True,
                         "critical": True,
-                    }
+                    },
                 },
                 "contract": {"capabilities": ["order_lookup", "refund_request", "human_approval"]},
                 "guardrail_config": guardrail_config(root),
