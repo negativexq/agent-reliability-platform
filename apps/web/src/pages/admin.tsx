@@ -121,7 +121,7 @@ export function SettingsPage() {
     <>
       <PageHeader title="Settings" subtitle="Your account, how this browser connects to the API, and who can access the workspace." />
       <div className="grid grid-cols-1 gap-6 md:grid-cols-[200px_minmax(0,1fr)]">
-        <nav aria-label="Settings sections" className="flex gap-1 overflow-x-auto md:flex-col md:overflow-visible">
+        <nav aria-label="Settings sections" className="flex gap-1 self-start overflow-x-auto md:flex-col md:overflow-visible">
           {nav.map((n) => {
             const active = n.id === tab.id;
             return (
