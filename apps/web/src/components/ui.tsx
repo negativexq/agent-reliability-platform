@@ -8,8 +8,9 @@ import {
   useReactTable,
 } from "@tanstack/react-table";
 import clsx from "clsx";
-import { CheckIcon as Check, WarningIcon as AlertTriangle, CaretDownIcon as ChevronDown, CaretLeftIcon as ChevronLeft, CaretRightIcon as ChevronRight, CaretUpIcon as ChevronUp, CopyIcon as Copy, TrayIcon as Inbox, CircleNotchIcon as Loader2, XIcon as X } from "@phosphor-icons/react";
-import { type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { CheckIcon as Check, WarningIcon as AlertTriangle, CaretDownIcon as ChevronDown, CaretLeftIcon as ChevronLeft, CaretRightIcon as ChevronRight, CaretUpIcon as ChevronUp, CaretUpDownIcon as ChevronUpDown, CopyIcon as Copy, TrayIcon as Inbox, CircleNotchIcon as Loader2, XIcon as X } from "@phosphor-icons/react";
+import { Children, Fragment, isValidElement, type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { ApiError } from "../lib/api";
 
 export const cx = clsx;
@@ -62,11 +63,193 @@ export function Input(props: React.InputHTMLAttributes<HTMLInputElement>) {
   return <input id={auto} {...props} ref={ref} className={fieldCls(cx("h-8", props.className))} />;
 }
 
-export function Select(props: React.SelectHTMLAttributes<HTMLSelectElement>) {
-  const ref = useRef<HTMLSelectElement>(null);
+type SelectOption = { value: string; label: ReactNode; text: string; disabled: boolean };
+
+function nodeText(n: ReactNode): string {
+  if (n == null || typeof n === "boolean") return "";
+  if (typeof n === "string" || typeof n === "number") return String(n);
+  if (Array.isArray(n)) return n.map(nodeText).join("");
+  if (isValidElement(n)) return nodeText((n.props as { children?: ReactNode }).children);
+  return "";
+}
+
+/** Reads <option> children (through arrays and fragments) the way a native <select> would. */
+function readOptions(children: ReactNode): SelectOption[] {
+  const out: SelectOption[] = [];
+  Children.forEach(children, (c) => {
+    if (!isValidElement(c)) return;
+    const props = c.props as { value?: unknown; children?: ReactNode; disabled?: boolean };
+    if (c.type === Fragment) { out.push(...readOptions(props.children)); return; }
+    if (c.type !== "option") return;
+    const text = nodeText(props.children);
+    out.push({ value: props.value == null ? text : String(props.value), label: props.children, text, disabled: !!props.disabled });
+  });
+  return out;
+}
+
+type SelectProps = {
+  value?: string | number | null;
+  onChange?: (e: { target: { value: string } }) => void;
+  children?: ReactNode;
+  className?: string;
+  disabled?: boolean;
+  id?: string;
+  "aria-label"?: string;
+};
+
+/**
+ * Select with a custom listbox menu (same API as a native select: <option> children,
+ * onChange(e) with e.target.value). Keyboard: arrows / Home / End / type-ahead, Enter or
+ * Space to pick, Escape or Tab to close. Focus stays on the button (aria-activedescendant).
+ */
+export function Select({ value, onChange, children, className, disabled, id, "aria-label": ariaLabel }: SelectProps) {
+  const ref = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
   const auto = useId();
-  useSiblingLabel(ref, props.id ?? auto, props.id);
-  return <select id={auto} {...props} ref={ref} className={fieldCls(cx("select-field h-8 pr-8 font-medium", props.className))} />;
+  const btnId = id ?? auto;
+  useSiblingLabel(ref, btnId, id);
+  const options = readOptions(children);
+  const current = String(value ?? "");
+  const selIndex = options.findIndex((o) => o.value === current);
+  const selected = options[selIndex] ?? options[0];
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number; width: number; maxHeight: number } | null>(null);
+  const typed = useRef({ text: "", at: 0 });
+
+  const place = () => {
+    const r = ref.current?.getBoundingClientRect();
+    if (!r) return;
+    const below = window.innerHeight - r.bottom - 8;
+    const above = r.top - 8;
+    const up = below < 220 && above > below;
+    setPos({ left: r.left, width: r.width, maxHeight: Math.min(320, (up ? above : below) - 4), ...(up ? { bottom: window.innerHeight - r.top + 4 } : { top: r.bottom + 4 }) });
+  };
+  const show = () => {
+    if (disabled || !options.length) return;
+    place();
+    setActive(Math.max(0, selIndex));
+    setOpen(true);
+  };
+  const pick = (i: number) => {
+    const o = options[i];
+    if (!o || o.disabled) return;
+    setOpen(false);
+    if (o.value !== current) onChange?.({ target: { value: o.value } });
+  };
+  const step = (from: number, dir: 1 | -1) => {
+    for (let i = from + dir; i >= 0 && i < options.length; i += dir) if (!options[i]!.disabled) return i;
+    return from;
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const outside = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (!menu.current?.contains(t) && !ref.current?.contains(t)) setOpen(false);
+    };
+    const scroll = (e: Event) => { if (!menu.current?.contains(e.target as Node)) setOpen(false); };
+    const resize = () => setOpen(false);
+    // Capture phase on window: an open menu takes Escape before a surrounding dialog or sheet does.
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+      ref.current?.focus();
+    };
+    window.addEventListener("keydown", esc, true);
+    document.addEventListener("mousedown", outside);
+    window.addEventListener("scroll", scroll, true);
+    window.addEventListener("resize", resize);
+    return () => { window.removeEventListener("keydown", esc, true); document.removeEventListener("mousedown", outside); window.removeEventListener("scroll", scroll, true); window.removeEventListener("resize", resize); };
+  }, [open]);
+  useEffect(() => {
+    if (open) menu.current?.querySelector<HTMLElement>(`[data-i="${active}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [open, active]);
+
+  const onKey = (e: React.KeyboardEvent) => {
+    if (!open) {
+      if (["ArrowDown", "ArrowUp", "Enter", " "].includes(e.key)) { e.preventDefault(); show(); }
+      return;
+    }
+    if (e.key === "Tab") setOpen(false);
+    else if (e.key === "ArrowDown") { e.preventDefault(); setActive((a) => step(a, 1)); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); setActive((a) => step(a, -1)); }
+    else if (e.key === "Home") { e.preventDefault(); setActive(step(-1, 1)); }
+    else if (e.key === "End") { e.preventDefault(); setActive(step(options.length, -1)); }
+    else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(active); }
+    else if (e.key.length === 1) {
+      const now = Date.now();
+      typed.current = { text: (now - typed.current.at < 600 ? typed.current.text : "") + e.key.toLowerCase(), at: now };
+      const i = options.findIndex((o) => !o.disabled && o.text.toLowerCase().startsWith(typed.current.text));
+      if (i >= 0) setActive(i);
+    }
+  };
+
+  return (
+    <>
+      <button
+        ref={ref}
+        id={btnId}
+        type="button"
+        disabled={disabled}
+        aria-label={ariaLabel}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={open ? `${btnId}-list` : undefined}
+        aria-activedescendant={open ? `${btnId}-o${active}` : undefined}
+        onClick={() => (open ? setOpen(false) : show())}
+        onKeyDown={onKey}
+        className={fieldCls(cx(
+          "inline-flex h-8 min-w-0 items-center justify-between gap-2 text-left font-medium disabled:cursor-not-allowed disabled:opacity-50",
+          open && "border-info ring-3 ring-info/15",
+          className,
+        ))}
+      >
+        <span className={cx("truncate", !selected?.value && "text-muted")}>{selected?.label ?? ""}</span>
+        <ChevronUpDown size={13} className="shrink-0 text-faint" aria-hidden />
+      </button>
+      {open && pos && createPortal(
+        <div
+          ref={menu}
+          id={`${btnId}-list`}
+          role="listbox"
+          aria-labelledby={btnId}
+          onMouseDown={(e) => e.preventDefault()}
+          style={{ position: "fixed", left: pos.left, top: pos.top, bottom: pos.bottom, minWidth: Math.max(pos.width, 160), maxWidth: Math.max(pos.width, 360), maxHeight: pos.maxHeight }}
+          className="animate-menu z-[70] overflow-y-auto rounded-lg border border-line bg-panel p-1 shadow-[0_12px_32px_-8px_oklch(0.15_0.02_240/0.28),0_2px_6px_oklch(0.15_0.02_240/0.06)]"
+        >
+          {options.map((o, i) => {
+            const isSel = i === selIndex || (selIndex < 0 && i === 0);
+            return (
+              <div
+                key={`${o.value}-${i}`}
+                id={`${btnId}-o${i}`}
+                data-i={i}
+                role="option"
+                aria-selected={isSel}
+                aria-disabled={o.disabled || undefined}
+                onMouseEnter={() => !o.disabled && setActive(i)}
+                onClick={() => pick(i)}
+                className={cx(
+                  "flex min-h-8 cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 text-[13px]",
+                  i === active && "bg-subtle",
+                  isSel ? "font-medium text-brand" : "text-fg",
+                  !o.value && !isSel && "text-muted",
+                  o.disabled && "cursor-default opacity-40",
+                )}
+              >
+                <span className="truncate">{o.label}</span>
+                {isSel && <Check size={13} weight="bold" className="shrink-0" aria-hidden />}
+              </div>
+            );
+          })}
+        </div>,
+        document.body,
+      )}
+    </>
+  );
 }
 
 export function Textarea(props: React.TextareaHTMLAttributes<HTMLTextAreaElement>) {
