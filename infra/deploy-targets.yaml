@@ -1,0 +1,68 @@
+# Deployment targets (§28, ADR-0016). Operator configuration, read by the worker only.
+#
+# Users choose a target by name when an administrator creates an environment; nothing they
+# send through the API reaches the Docker CLI. Containers are published on 127.0.0.1, run
+# without Linux capabilities, read-only, with resource limits. Values `secret:NAME` are
+# resolved from AGENTREL_SECRET_NAME in the worker's environment at deploy time and never
+# stored (the same convention as secret references in agent adapter configs).
+targets:
+  local-dev:
+    adapter: docker_local
+    description: Developer sandbox on the local Docker engine.
+    container_name: agentrel-cs-dev
+    host_port: 18110
+    container_port: 8100
+    require_labels: {org.agentrel.agent: customer-service}
+    env:
+      CS_BACKEND_URL: http://host.docker.internal:8101
+      CS_GATEWAY_TOKEN_KEY: secret:CS_GATEWAY_TOKEN_KEY
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    health_timeout_seconds: 30
+
+  local-test:
+    adapter: docker_local
+    description: Isolated test environment; candidates are evaluated here.
+    container_name: agentrel-cs-test
+    host_port: 18120
+    container_port: 8100
+    require_labels: {org.agentrel.agent: customer-service}
+    env:
+      CS_BACKEND_URL: http://host.docker.internal:8101
+      CS_GATEWAY_TOKEN_KEY: secret:CS_GATEWAY_TOKEN_KEY
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    health_timeout_seconds: 30
+
+  local-staging:
+    adapter: docker_local
+    description: Pre-production; only PASS releases promoted from test.
+    container_name: agentrel-cs-staging
+    host_port: 18130
+    container_port: 8100
+    require_labels: {org.agentrel.agent: customer-service}
+    env:
+      CS_BACKEND_URL: http://host.docker.internal:8101
+      CS_GATEWAY_TOKEN_KEY: secret:CS_GATEWAY_TOKEN_KEY
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    health_timeout_seconds: 30
+
+  local-production:
+    adapter: docker_local
+    description: Controlled demo "production" on the local Docker engine.
+    container_name: agentrel-cs-production
+    host_port: 18140
+    container_port: 8100
+    require_labels: {org.agentrel.agent: customer-service}
+    env:
+      CS_BACKEND_URL: http://host.docker.internal:8101
+      CS_GATEWAY_TOKEN_KEY: secret:CS_GATEWAY_TOKEN_KEY
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    health_timeout_seconds: 30
+
+  acme-onprem:
+    adapter: manifest
+    description: Customer-operated environment. The platform hands over a digest-pinned manifest; it cannot observe health.
+    require_labels: {org.agentrel.agent: customer-service}
+    registry: registry.acme.example/agents
+    env:
+      CS_BACKEND_URL: https://backend.acme.internal
+      CS_GATEWAY_TOKEN_KEY: secret:CS_GATEWAY_TOKEN_KEY
