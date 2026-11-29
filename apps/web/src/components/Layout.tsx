@@ -268,7 +268,7 @@ export function Layout() {
               </button>
             </div>
           </header>
-          <main className="min-h-0 flex-1 overflow-y-auto">
+          <main className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">
             <div className="mx-auto max-w-[1440px] px-4 py-6 md:px-7">
               <Outlet />
             </div>
