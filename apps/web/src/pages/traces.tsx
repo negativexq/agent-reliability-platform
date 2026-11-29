@@ -2,7 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { CaretDownIcon as ChevronDown, CaretRightIcon as ChevronRight } from "@phosphor-icons/react";
 import { useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { cx, DataTable, Input, Json, KV, Mono, PageHeader, Panel, Query, Select, Status } from "../components/ui";
+import { cx, DataTable, FilterChips, Input, Json, KV, Mono, PageHeader, Panel, Query, Select, Status } from "../components/ui";
+import { stepsOf, TraceGraph } from "../components/TraceGraph";
 import { api } from "../lib/api";
 import { ago, ms, short } from "../lib/format";
 
@@ -78,6 +79,7 @@ export function TraceExplorer() {
   const [sel, setSel] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [filter, setFilter] = useState("");
+  const [view, setView] = useState<"tree" | "graph">("tree");
   const flat = useMemo(() => (q.data ? buildTree(q.data.spans) : []), [q.data]);
 
   return (
@@ -108,7 +110,12 @@ export function TraceExplorer() {
               actions={<Input placeholder="Filter spans" value={filter} onChange={(e) => setFilter(e.target.value)} className="w-52" />}
             />
             <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(320px,1fr)]">
-              <Panel pad={false} title="Span tree & waterfall">
+              <Panel pad={false} title={
+                <FilterChips label="Trace view" options={["tree", "graph"] as const} value={view} onChange={setView} render={(v) => (v === "tree" ? "Span tree & waterfall" : `Tool call graph (${stepsOf(t.spans).length} calls)`)} />
+              }>
+                {view === "graph" ? (
+                  <TraceGraph spans={t.spans} evidence={t.evaluator_evidence} selected={selected?.span_id} onSelect={setSel} />
+                ) : (<>
                 <div className="max-h-[70vh] overflow-auto">
                   {visible.map((n) => {
                     const start = new Date(n.start_time).getTime() - t0;
@@ -144,6 +151,7 @@ export function TraceExplorer() {
                 <div className="flex flex-wrap gap-3 border-t border-line px-3 py-2 text-xs text-muted">
                   {Object.entries(KIND_COLOR).map(([k, c]) => <span key={k} className="flex items-center gap-1"><span className={cx("h-2 w-2 rounded-sm", c)} />{k}</span>)}
                 </div>
+                </>)}
               </Panel>
               <div className="space-y-4">
                 {selected && (
