@@ -13,6 +13,7 @@ import { api, post } from "../lib/api";
 import { controlLabel, evaluatorLabel } from "../lib/evaluators";
 import { ReasonText } from "../components/ReasonText";
 import { RegressionButton } from "../components/RegressionDialog";
+import { RescoreButton } from "../components/RescoreDialog";
 import { ago, diffState, dt, ms, pct, short } from "../lib/format";
 import { ExecutionFaults, MutationDialog, ResiliencePanel } from "./chaos";
 import { JudgeEvidence } from "./judges";
@@ -114,6 +115,7 @@ export function RunDetail() {
               }
               actions={<>
                 {!active && r.status === "completed" && r.mode !== "mutation" && <Button onClick={() => setMutate(true)}><Bug size={12} /> Mutate traces</Button>}
+                {!active && r.mode !== "mutation" && <RescoreButton runId={r.id} />}
                 {!active && <ReviewButton runId={r.id} hasSemantic={Object.keys(s.semantic ?? {}).length > 0} />}
                 {active && r.status !== "cancelling" && <Button variant="danger" onClick={async () => { if (await confirmAction({ title: "Cancel this run?", body: "Executions that have not started are skipped and the run ends as cancelled. A cancelled run cannot gate a release.", confirmLabel: "Cancel run" })) cancel.mutate(); }} disabled={cancel.isPending}><Square size={12} /> Cancel run</Button>}
               </>}
