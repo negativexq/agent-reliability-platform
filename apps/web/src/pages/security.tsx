@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ShieldWarningIcon as ShieldAlert } from "@phosphor-icons/react";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -41,7 +41,7 @@ export function SecurityPage() {
 function Findings() {
   const [retest, setRetest] = useState("");
   const [open, setOpen] = useState<any>(null);
-  const q = useQuery({ queryKey: ["security-findings", retest], queryFn: () => api(`/security/findings?limit=500${retest ? `&retest=${retest}` : ""}`) });
+  const q = useQuery({ queryKey: ["security-findings", retest], queryFn: () => api(`/security/findings?limit=500${retest ? `&retest=${retest}` : ""}`), placeholderData: keepPreviousData });
   const items: any[] = (q.data as any)?.items ?? [];
   const counts = (k: string) => items.filter((f) => f.severity === k).length;
   return (
@@ -228,7 +228,7 @@ function Catalog() {
 export function ApprovalsPage() {
   const [state, setState] = useState("REQUESTED");
   const [open, setOpen] = useState<any>(null);
-  const q = useQuery({ queryKey: ["approvals", state], queryFn: () => api(`/approvals?limit=200${state ? `&state=${state}` : ""}`), refetchInterval: 10000 });
+  const q = useQuery({ queryKey: ["approvals", state], queryFn: () => api(`/approvals?limit=200${state ? `&state=${state}` : ""}`), refetchInterval: 10000, placeholderData: keepPreviousData });
   const counts = (q.data as any)?.counts ?? {};
   return (
     <>
@@ -348,7 +348,7 @@ const CHECK_EXAMPLE = {
 export function GuardrailsPage() {
   const pols = useQuery({ queryKey: ["guardrail-policies"], queryFn: () => api("/guardrails/policies") });
   const [outcome, setOutcome] = useState("");
-  const decisions = useQuery({ queryKey: ["guardrail-decisions", outcome], queryFn: () => api(`/guardrails/decisions?limit=200${outcome ? `&outcome=${outcome}` : ""}`) });
+  const decisions = useQuery({ queryKey: ["guardrail-decisions", outcome], queryFn: () => api(`/guardrails/decisions?limit=200${outcome ? `&outcome=${outcome}` : ""}`), placeholderData: keepPreviousData });
   const [view, setView] = useState<any>(null);
   const nav = useNavigate();
   const declared = ((pols.data as any[]) ?? []).filter((p) => p.declared);

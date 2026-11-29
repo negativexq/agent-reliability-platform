@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type Icon, KeyIcon as Key, PlugsConnectedIcon as PlugsConnected, UserCircleIcon as UserCircle, UsersThreeIcon as UsersThree } from "@phosphor-icons/react";
 import { type ReactNode, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -17,7 +17,7 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 
 export function AuditPage() {
   const [type, setType] = useState("");
-  const q = useQuery({ queryKey: ["audit", type], queryFn: () => api(`/audit-events?limit=200${type ? `&resource_type=${type}` : ""}`) });
+  const q = useQuery({ queryKey: ["audit", type], queryFn: () => api(`/audit-events?limit=200${type ? `&resource_type=${type}` : ""}`), placeholderData: keepPreviousData });
   const [sel, setSel] = useState<any>(null);
   return (
     <>

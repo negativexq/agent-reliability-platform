@@ -128,6 +128,9 @@
 html, body, #root { height: 100%; }
 /* The shell scrolls inside <main>; the document itself never moves or rubber-bands. */
 html, body { overflow: hidden; overscroll-behavior: none; }
+.skeleton { background: linear-gradient(90deg, var(--color-subtle) 0%, color-mix(in oklch, var(--color-subtle) 55%, var(--color-panel)) 50%, var(--color-subtle) 100%); background-size: 200% 100%; animation: skeleton-shine 1.4s ease-in-out infinite; }
+@keyframes skeleton-shine { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
 /* No hover flashes while the content area scrolls under a resting pointer (set from Layout). */
 main[data-scrolling] > * { pointer-events: none; }
 body {

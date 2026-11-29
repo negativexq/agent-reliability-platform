@@ -458,10 +458,17 @@ export function Progress({ counts, total }: { counts: Record<string, number>; to
 
 // ------------------------------------------------------------------ states
 
-export function Loading({ label = "Loading" }: { label?: string }) {
+/** Placeholder rows shaped like a table, so the panel already has its height while data loads. */
+export function Loading({ label = "Loading", rows = 4 }: { label?: string; rows?: number }) {
   return (
-    <div className="flex items-center gap-2 p-6 text-muted" role="status">
-      <Loader2 size={14} className="animate-spin text-faint" /> {label}…
+    <div className="space-y-2.5 p-4" role="status" aria-label={`${label}…`}>
+      {Array.from({ length: rows }, (_, i) => (
+        <div key={i} className="flex items-center gap-4">
+          <span className="skeleton h-3.5 rounded" style={{ width: `${[38, 30, 42, 26][i % 4]}%` }} />
+          <span className="skeleton h-3.5 flex-1 rounded opacity-60" />
+          <span className="skeleton h-3.5 w-16 rounded opacity-60" />
+        </div>
+      ))}
     </div>
   );
 }
@@ -490,11 +497,13 @@ export function Empty({ title, children, icon: IconC = Inbox }: { title: string;
   );
 }
 
-export function Query<T>({ q, children, empty }: { q: { data?: T; isLoading: boolean; error: unknown }; children: (d: T) => ReactNode; empty?: (d: T) => ReactNode | null }) {
+export function Query<T>({ q, children, empty }: { q: { data?: T; isLoading: boolean; error: unknown; isPlaceholderData?: boolean }; children: (d: T) => ReactNode; empty?: (d: T) => ReactNode | null }) {
   if (q.isLoading) return <Loading />;
   if (q.error) return <ErrorState error={q.error} />;
   if (q.data === undefined) return null;
   const e = empty?.(q.data);
+  // While a new filter loads, the previous result stays on screen (dimmed) so nothing jumps.
+  if (q.isPlaceholderData) return <div className="opacity-55 transition-opacity duration-150" aria-busy="true">{e ?? children(q.data)}</div>;
   return <>{e ?? children(q.data)}</>;
 }
 

@@ -1,5 +1,5 @@
 import { RunSecurity } from "./security";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BugIcon as Bug, ArrowSquareOutIcon as ExternalLink, TrayIcon as Inbox, SquareIcon as Square } from "@phosphor-icons/react";
 import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -22,6 +22,7 @@ export function RunsPage() {
   const [status, setStatus] = useState("");
   const q = useQuery({
     queryKey: ["runs", status],
+    placeholderData: keepPreviousData,
     queryFn: () => api(`/evaluation-runs?limit=100${status ? `&status=${status}` : ""}`),
     refetchInterval: (query) => ((query.state.data as any)?.items?.some((r: any) => ACTIVE.has(r.status)) ? 2000 : false),
   });
