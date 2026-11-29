@@ -40,7 +40,12 @@ def overview(db: Session = Depends(get_db), p: Principal = Depends(reader)):
     for _, d in latest_decisions:
         decision_counts[d] = decision_counts.get(d, 0) + 1
     findings = db.execute(
-        select(EvaluationResult, ScenarioExecution.case_key, ScenarioExecution.case_name, ScenarioExecution.trace_id)
+        select(
+            EvaluationResult,
+            ScenarioExecution.case_key,
+            ScenarioExecution.case_name,
+            ScenarioExecution.trace_id,
+        )
         .join(ScenarioExecution, ScenarioExecution.id == EvaluationResult.execution_id)
         .where(
             EvaluationResult.workspace_id == ws,
