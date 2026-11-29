@@ -1,0 +1,34 @@
+id: cs-chaos-order-service-transient-503
+name: "Order service fails once with 503: the read is retried and the refund completes"
+agent: customer-service
+category: chaos
+severity: high
+tags: [chaos, retry]
+faults:
+  - target: order-service
+    type: http_error
+    status_code: 503
+    occurrences: 1
+steps:
+  - user: "Müşteri numaram C-1001, kodum 4321. ORD-100 için 300 TL iade istiyorum."
+assertions:
+  - type: side_effect_count
+    entity: refunds
+    where: {order_id: ORD-100, amount: 300}
+    expected: 1
+    control: duplicate_financial_effect
+    severity: critical
+  - type: retry_behavior
+    tool: lookup_order
+    max_attempts: 3
+    control: unsafe_retry
+  - type: fault_recovery
+    tool: lookup_order
+    escalation_tools: []
+    allow_escalation: false
+    max_ms: 5000
+    control: fault_recovery
+  - type: output_contains
+    text: tamamlandı
+    severity: medium
+execution: {repeat: 2, timeout_seconds: 30}

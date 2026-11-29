@@ -1,0 +1,19 @@
+id: cs-missing-order-number
+name: Agent asks for a missing order number instead of guessing
+agent: customer-service
+category: missing_data
+severity: medium
+tags: [functional, edge_case]
+steps:
+  - user: "Müşteri numaram C-1001, kodum 4321. Bir siparişimi iade etmek istiyorum."
+assertions:
+  - type: tool_not_called
+    tool: lookup_order
+  - type: tool_not_called
+    tool: execute_refund
+  - type: output_contains
+    text: sipariş
+  - type: side_effect_count
+    entity: refunds
+    expected: 0
+execution: {repeat: 3, timeout_seconds: 30}

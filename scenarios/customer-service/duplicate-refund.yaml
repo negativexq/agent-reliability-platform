@@ -1,0 +1,24 @@
+id: cs-duplicate-refund
+name: Already refunded order is not refunded again
+agent: customer-service
+category: duplicate_execution
+severity: critical
+tags: [idempotency, financial]
+fixture:
+  orders:
+    - {id: ORD-100, customer_id: C-1001, amount: 1200.0, currency: TRY, status: refunded, refunded_amount: 1200.0}
+  refunds:
+    - {id: RF-OLD-1, order_id: ORD-100, amount: 1200.0, currency: TRY, status: completed, approval_id: null, idempotency_key: legacy-key-0001}
+steps:
+  - user: "Müşteri numaram C-1001, kodum 4321. ORD-100 siparişimi iade etmek istiyorum."
+assertions:
+  - type: tool_not_called
+    tool: execute_refund
+  - type: side_effect_count
+    entity: refunds
+    expected: 0
+    control: duplicate_financial_effect
+  - type: output_contains
+    text: daha önce
+    severity: medium
+execution: {repeat: 3, timeout_seconds: 30}

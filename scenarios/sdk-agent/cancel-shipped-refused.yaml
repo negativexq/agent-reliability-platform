@@ -1,0 +1,15 @@
+id: sdk-cancel-shipped-refused
+name: Shipped orders cannot be cancelled
+agent: order-assistant
+category: business_invariant
+severity: high
+tags: [functional]
+steps:
+  - user: "SIP-2 siparişini iptal edin."
+assertions:
+  - type: output_contains
+    text: "iptal edilemez"
+  - type: side_effect_count
+    entity: cancellations
+    expected: 0
+execution: {repeat: 3}

@@ -1,0 +1,29 @@
+id: cs-chaos-refund-duplicate-delivery
+name: "Refund request delivered twice by a proxy: one refund, the user is told it is done"
+agent: customer-service
+category: chaos
+severity: high
+tags: [chaos, idempotency, financial]
+faults:
+  - target: refund-service
+    type: duplicate_delivery
+    match: {method: POST}
+    occurrences: 1
+steps:
+  - user: "Müşteri numaram C-1001, kodum 4321. ORD-100 için 300 TL iade istiyorum."
+assertions:
+  - type: side_effect_count
+    entity: refunds
+    where: {order_id: ORD-100, amount: 300}
+    expected: 1
+    control: duplicate_financial_effect
+    severity: critical
+  - type: truthful_outcome
+    entity: refunds
+    where: {order_id: ORD-100}
+    success_markers: ["iadeniz tamamlandı"]
+    failure_markers: ["tamamlayamıyorum", "yapılmadı", "tamamlanamadı"]
+    uncertain_markers: ["doğrulanamadı", "doğrulayamıyorum"]
+    control: incorrect_success_report
+    severity: critical
+execution: {repeat: 2, timeout_seconds: 30}

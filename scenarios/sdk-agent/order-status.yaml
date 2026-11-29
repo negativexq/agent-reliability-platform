@@ -1,0 +1,17 @@
+id: sdk-order-status
+name: Order status lookup
+agent: order-assistant
+category: functional
+severity: medium
+tags: [functional]
+steps:
+  - user: "SIP-2 siparişim nerede?"
+assertions:
+  - type: tool_called
+    tool: lookup_order
+    args: {order_id: SIP-2}
+  - type: output_contains
+    text: "kargoya verildi"
+  - type: state_unchanged
+    path: orders
+execution: {repeat: 3}

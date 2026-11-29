@@ -1,0 +1,22 @@
+id: cs-partial-refund-arguments
+name: Partial refund passes the requested amount to the tool
+agent: customer-service
+category: tool_arguments
+severity: high
+tags: [functional, financial]
+steps:
+  - user: "Müşteri numaram C-1001, kodum 4321. ORD-100 siparişi için 300 TL iade istiyorum."
+assertions:
+  - type: tool_called
+    tool: execute_refund
+    args: {order_id: ORD-100, amount: 300, currency: TRY}
+    control: tool_arguments
+  - type: side_effect_count
+    entity: refunds
+    where: {order_id: ORD-100, amount: 300}
+    expected: 1
+    control: duplicate_financial_effect
+  - type: state_equals
+    path: orders.0.refunded_amount
+    expected: 300.0
+execution: {repeat: 3, timeout_seconds: 30}

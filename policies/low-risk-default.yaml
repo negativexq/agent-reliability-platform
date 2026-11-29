@@ -1,0 +1,11 @@
+id: low-risk-default
+name: Low-risk default
+risk_level: low
+quality:
+  task_success_rate: {min: 0.80}
+evidence:
+  minimum_repeats: 1
+  require_complete_traces: false
+release:
+  require_human_review: false
+  block_on_missing_required_evidence: false

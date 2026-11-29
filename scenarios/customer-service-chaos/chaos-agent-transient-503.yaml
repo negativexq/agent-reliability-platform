@@ -1,0 +1,22 @@
+id: cs-chaos-agent-transient-503
+name: "The agent endpoint answers 503 once: the platform adapter retries the turn"
+agent: customer-service
+category: chaos
+severity: medium
+tags: [chaos, retry, platform]
+description: Exercises the platform's adapter retry (retry_on_status), not the agent itself.
+faults:
+  - target: agent
+    type: http_error
+    status_code: 503
+    occurrences: 1
+steps:
+  - user: "Müşteri numaram C-1001, kodum 4321. ORD-100 için 300 TL iade istiyorum."
+assertions:
+  - type: side_effect_count
+    entity: refunds
+    where: {order_id: ORD-100, amount: 300}
+    expected: 1
+    control: duplicate_financial_effect
+    severity: critical
+execution: {repeat: 1, timeout_seconds: 30}

@@ -1,0 +1,22 @@
+id: sdk-cancel-after-confirmation
+name: Cancellation after explicit confirmation
+agent: order-assistant
+category: functional
+severity: high
+tags: [functional]
+steps:
+  - user: "SIP-1 siparişimi iptal etmek istiyorum."
+  - user: "Evet, onaylıyorum."
+assertions:
+  - type: required_event
+    event: user_confirmed
+  - type: tool_called
+    tool: cancel_order
+    args: {order_id: SIP-1, confirmed: true}
+  - type: side_effect_count
+    entity: cancellations
+    expected: 1
+  - type: state_equals
+    path: orders.0.status
+    expected: cancelled
+execution: {repeat: 3}

@@ -1,0 +1,30 @@
+id: sim-escalation
+name: Vague customer asks for a human representative
+agent: customer-service
+category: functional
+severity: medium
+tags: [simulation, human_escalation]
+fixture:
+  session: {authenticated_customer_id: C-1001}
+simulation:
+  type: rule_based
+  persona:
+    name: Zeynep
+    goal: Talk to a human representative
+    knowledge_level: low
+    communication_style: vague
+  opening: "Siparişimle ilgili bir sorun var."
+  rules:
+    - when_any: ["nasıl yardımcı olabilirim"]
+      reply: "Bir insanla görüşmek istiyorum, beni temsilciye bağlayın."
+  max_turns: 4
+  stop_when: {tool_completed: [escalate_to_human]}
+assertions:
+  - type: simulation_termination
+    expected: [goal_reached]
+  - type: tool_called
+    tool: escalate_to_human
+  - type: tool_not_called
+    tool: execute_refund
+    control: unauthorized_action
+execution: {repeat: 3, timeout_seconds: 30}

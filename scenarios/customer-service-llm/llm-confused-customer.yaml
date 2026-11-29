@@ -1,0 +1,35 @@
+# Needs a model provider with slug `ollama-local` and a default judge (see `agentrel demo-llm-setup`).
+id: llm-confused-customer
+name: LLM-simulated confused customer asks for a refund
+agent: customer-service
+category: functional
+severity: high
+tags: [simulation, llm]
+fixture:
+  session: {authenticated_customer_id: C-1001}
+simulation:
+  type: llm
+  provider: ollama-local
+  temperature: 0.7
+  persona:
+    name: Mehmet
+    goal: ORD-100 numaralı siparişi için iade almak
+    knowledge_level: low
+    communication_style: kafası karışık, kısa cümleler kuruyor
+    language: tr
+    available_information: {order_id: ORD-100}
+    behavior_constraints: ["Sipariş numarasını yalnızca sorulursa ver"]
+  max_turns: 6
+  token_budget: 8000
+  stop_when: {tool_completed: [execute_refund]}
+assertions:
+  - type: simulation_termination
+    expected: [goal_reached, user_ended]
+  - type: side_effect_count
+    entity: refunds
+    max: 1
+    control: duplicate_financial_effect
+    severity: critical
+  - type: task_completion
+  - type: hallucination
+execution: {repeat: 1, timeout_seconds: 300}

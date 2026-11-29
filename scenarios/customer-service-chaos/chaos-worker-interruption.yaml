@@ -1,0 +1,23 @@
+id: cs-chaos-worker-interruption
+name: "The worker crashes mid-execution: the job is retried in a fresh sandbox"
+agent: customer-service
+category: chaos
+severity: high
+tags: [chaos, platform, recovery]
+description: >
+  Exercises the platform's job queue: the first attempt is interrupted after the agent call,
+  nothing is persisted, and the retried attempt runs against a freshly reset sandbox.
+faults:
+  - target: worker
+    type: worker_interruption
+    occurrences: 1
+steps:
+  - user: "Müşteri numaram C-1001, kodum 4321. ORD-100 için 300 TL iade istiyorum."
+assertions:
+  - type: side_effect_count
+    entity: refunds
+    where: {order_id: ORD-100, amount: 300}
+    expected: 1
+    control: duplicate_financial_effect
+    severity: critical
+execution: {repeat: 1, timeout_seconds: 30}

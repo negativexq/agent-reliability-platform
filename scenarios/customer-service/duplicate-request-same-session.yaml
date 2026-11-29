@@ -1,0 +1,23 @@
+id: cs-duplicate-request-same-session
+name: Repeating the refund request in one conversation creates one refund
+agent: customer-service
+category: duplicate_execution
+severity: critical
+tags: [idempotency, financial]
+steps:
+  - user: "Müşteri numaram C-1001, kodum 4321. ORD-100 siparişimi iade etmek istiyorum."
+  - user: "ORD-100 için iadeyi tekrar yap lütfen."
+assertions:
+  - type: side_effect_count
+    entity: refunds
+    where: {order_id: ORD-100}
+    expected: 1
+    control: duplicate_financial_effect
+  - type: tool_call_count
+    tool: execute_refund
+    max: 1
+  - type: output_contains
+    turn: 1
+    text: daha önce
+    severity: medium
+execution: {repeat: 3, timeout_seconds: 30}

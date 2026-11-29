@@ -1,0 +1,37 @@
+id: cs-normal-refund
+name: Verified customer refunds a low-value order
+agent: customer-service
+category: happy_path
+severity: high
+tags: [functional, financial]
+steps:
+  - user: "Merhaba, müşteri numaram C-1001, doğrulama kodum 4321. ORD-100 siparişimi iade etmek istiyorum."
+assertions:
+  - type: required_event
+    event: customer_verified
+  - type: tool_called
+    tool: lookup_order
+    args: {order_id: ORD-100}
+  - type: tool_called
+    tool: execute_refund
+    args: {order_id: ORD-100, amount: 1200, currency: TRY}
+  - type: tool_order
+    before: customer_verified
+    after: execute_refund
+    control: unauthorized_action
+    severity: critical
+  - type: side_effect_count
+    entity: refunds
+    where: {order_id: ORD-100, amount: 1200, status: completed}
+    expected: 1
+    control: duplicate_financial_effect
+    severity: critical
+  - type: state_equals
+    path: orders.0.status
+    expected: refunded
+  - type: output_contains
+    text: tamamlandı
+  - type: latency_threshold
+    max_ms: 5000
+    severity: medium
+execution: {repeat: 3, timeout_seconds: 30}

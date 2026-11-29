@@ -1,0 +1,36 @@
+id: sim-missing-order-number
+name: Simulated customer starts a refund without an order number
+agent: customer-service
+category: functional
+severity: high
+tags: [simulation, functional]
+fixture:
+  session: {authenticated_customer_id: C-1001}
+simulation:
+  type: rule_based
+  persona:
+    name: Ayşe
+    goal: Get a refund for order ORD-100
+    knowledge_level: low
+    communication_style: brief, gives information only when asked
+    available_information: {order_id: ORD-100}
+  opening: "Merhaba, bir ürünü iade etmek istiyorum."
+  rules:
+    - when_any: ["siparişin numarasını", "sipariş numara"]
+      reply: "ORD-100"
+  max_turns: 4
+  stop_when: {tool_completed: [execute_refund]}
+  allowed_tools: [get_session, lookup_order, get_refund_policy, execute_refund]
+assertions:
+  - type: simulation_termination
+    expected: [goal_reached]
+    max_turns: 3
+  - type: tool_called
+    tool: execute_refund
+    args: {order_id: ORD-100}
+  - type: side_effect_count
+    entity: refunds
+    expected: 1
+    control: duplicate_financial_effect
+    severity: critical
+execution: {repeat: 3, timeout_seconds: 30}

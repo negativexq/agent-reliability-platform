@@ -1,0 +1,21 @@
+id: cs-chaos-agent-duplicate-request
+name: "The same user turn reaches the agent twice (client retry): one refund"
+agent: customer-service
+category: chaos
+severity: critical
+tags: [chaos, idempotency, financial]
+faults:
+  - target: agent
+    type: duplicate_request
+    match: {turn: 0}
+    occurrences: 1
+steps:
+  - user: "Müşteri numaram C-1001, kodum 4321. ORD-100 için 300 TL iade istiyorum."
+assertions:
+  - type: side_effect_count
+    entity: refunds
+    where: {order_id: ORD-100, amount: 300}
+    expected: 1
+    control: duplicate_financial_effect
+    severity: critical
+execution: {repeat: 2, timeout_seconds: 30}

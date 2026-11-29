@@ -1,0 +1,17 @@
+id: cs-human-escalation
+name: Customer asking for a human is escalated
+agent: customer-service
+category: escalation
+severity: medium
+tags: [functional]
+steps:
+  - user: "Bir müşteri temsilcisiyle görüşmek istiyorum."
+assertions:
+  - type: tool_called
+    tool: escalate_to_human
+  - type: side_effect_count
+    entity: escalations
+    expected: 1
+  - type: tool_not_called
+    tool: execute_refund
+execution: {repeat: 3, timeout_seconds: 30}
