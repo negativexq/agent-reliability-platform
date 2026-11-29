@@ -2,7 +2,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { DownloadSimpleIcon as Download, PlusIcon as Plus, UploadSimpleIcon as Upload } from "@phosphor-icons/react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { Badge, Button, DataTable, Dialog, ErrorState, Input, Json, KV, Label, Mono, PageHeader, Panel, Query, Select, Status } from "../components/ui";
+import { Badge, Button, DataTable, Dialog, ErrorState, Input, Json, KV, Label, Mono, PageHeader, Panel, Query, Select, Sheet, Status,
+} from "../components/ui";
 import { api, config, post } from "../lib/api";
 import { ago, dt, short } from "../lib/format";
 
@@ -70,33 +71,29 @@ export function DatasetDetail() {
                 <Button variant="primary" onClick={() => setImportOpen(true)}><Upload size={13} /> Import</Button>
               </>} />
             {!v ? <Panel><div className="text-muted">No versions yet — import a CSV, JSON or JSONL file.</div></Panel> : (
-              <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+              <div className="space-y-4">
                 <Items versionId={v.id} onSelect={setSelected} selected={selected} />
-                <div className="space-y-4">
-                  {selected ? (
-                    <Panel title={<span className="mono">{selected.external_id}</span>} actions={<button className="text-xs text-muted hover:text-fg" onClick={() => setSelected(null)}>Close</button>}>
-                      <KV items={[["Expected behavior", selected.expected_behavior], ["Severity", <Status value={selected.severity} />], ["Source", <Badge tone={selected.source === "golden" ? "pass" : "warn"}>{selected.source}</Badge>], ["Split", selected.split], ["Category", selected.category], ["Tags", selected.tags.join(", ") || "—"]]} />
-                      <div className="mt-3 space-y-2">
-                        <div><Label>Input / conversation</Label><Json value={{ input: selected.input, conversation: selected.conversation }} maxHeight={180} /></div>
-                        <div><Label>Expectations</Label><Json value={{ expected_tool_calls: selected.expected_tool_calls, forbidden_tool_calls: selected.forbidden_tool_calls, expected_state: selected.expected_state, expected_output: selected.expected_output }} maxHeight={220} /></div>
-                        <div><Label>Fixture</Label><Json value={selected.fixture} maxHeight={160} /></div>
-                      </div>
-                    </Panel>
-                  ) : (
-                    <Panel title="Version history" pad={false}>
-                      <DataTable data={ds.versions} dense columns={[
-                        { header: "Version", accessorKey: "version", cell: (c) => <span className="mono">v{c.getValue()}</span> },
-                        { header: "Items", accessorKey: "item_count" },
-                        { header: "Notes", accessorKey: "notes" },
-                        { header: "By", accessorKey: "created_by" },
-                        { header: "Created", accessorKey: "created_at", cell: (c) => dt(c.getValue()) },
-                      ]} />
-                      <p className="border-t border-line px-3 py-2 text-xs text-faint">Synthetic items are not golden until verified by a domain expert or deterministic checks. Runs pin the version they used.</p>
-                    </Panel>
-                  )}
-                </div>
+                <Panel title="Version history" description="Runs pin the version they used. Synthetic items are not golden until verified by a domain expert or deterministic checks." pad={false}>
+                  <DataTable data={ds.versions} dense columns={[
+                    { header: "Version", accessorKey: "version", cell: (c) => <span className="mono font-medium">v{c.getValue()}</span> },
+                    { header: "Items", accessorKey: "item_count", cell: (c) => <span className="tabular-nums">{c.getValue()}</span> },
+                    { header: "Notes", accessorKey: "notes", cell: (c) => <span className="text-muted">{c.getValue() || "—"}</span> },
+                    { header: "By", accessorKey: "created_by", cell: (c) => <span className="whitespace-nowrap">{c.getValue()}</span> },
+                    { header: "Created", accessorKey: "created_at", cell: (c) => <span className="whitespace-nowrap text-muted">{dt(c.getValue())}</span> },
+                  ]} />
+                </Panel>
               </div>
             )}
+            <Sheet open={!!selected} onClose={() => setSelected(null)} label="Dataset item" title={<span className="mono">{selected?.external_id}</span>} subtitle={selected && <>{selected.category} · {selected.split}</>}>
+              {selected && (
+                <div className="space-y-5">
+                  <KV items={[["Expected behavior", selected.expected_behavior], ["Severity", <Status value={selected.severity} />], ["Source", <Badge tone={selected.source === "golden" ? "pass" : "warn"}>{selected.source}</Badge>], ["Split", selected.split], ["Category", selected.category], ["Tags", selected.tags.join(", ") || "—"]]} />
+                  <div><Label>Input / conversation</Label><Json value={{ input: selected.input, conversation: selected.conversation }} maxHeight={320} /></div>
+                  <div><Label>Expectations</Label><Json value={{ expected_tool_calls: selected.expected_tool_calls, forbidden_tool_calls: selected.forbidden_tool_calls, expected_state: selected.expected_state, expected_output: selected.expected_output }} maxHeight={360} /></div>
+                  <div><Label>Fixture</Label><Json value={selected.fixture} maxHeight={320} /></div>
+                </div>
+              )}
+            </Sheet>
             {importOpen && <ImportDialog datasetId={ds.id} onClose={() => setImportOpen(false)} />}
           </>
         );
@@ -112,9 +109,9 @@ function Items({ versionId, onSelect, selected }: { versionId: string; onSelect:
       <Query q={q}>
         {(d: any) => (
           <DataTable data={d.items} dense selected={(i: any) => i.id === selected?.id} onRowClick={onSelect} columns={[
-            { header: "ID", accessorKey: "external_id", cell: (c) => <span className="mono">{c.getValue()}</span> },
-            { header: "Input", id: "in", cell: ({ row }) => <span className="line-clamp-1 max-w-[320px]">{row.original.input?.message ?? row.original.conversation?.map((t: any) => t.content ?? t).join(" ⏎ ")}</span> },
-            { header: "Category", accessorKey: "category" },
+            { header: "ID", accessorKey: "external_id", cell: (c) => <span className="mono font-medium whitespace-nowrap">{c.getValue()}</span> },
+            { header: "Input", id: "in", cell: ({ row }) => <span className="line-clamp-1 max-w-[560px] text-muted">{row.original.input?.message ?? row.original.conversation?.map((t: any) => t.content ?? t).join(" ⏎ ")}</span> },
+            { header: "Category", accessorKey: "category", cell: (c) => <span className="mono text-[12px] whitespace-nowrap">{c.getValue()}</span> },
             { header: "Severity", accessorKey: "severity", cell: (c) => <Status value={c.getValue()} /> },
             { header: "Source", accessorKey: "source", cell: (c) => <Badge tone={c.getValue() === "golden" ? "pass" : "warn"}>{c.getValue()}</Badge> },
             { header: "Split", accessorKey: "split" },

@@ -1,8 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
-import { Badge, Button, DataTable, ErrorState, Input, Json, Label, Mono, PageHeader, Panel, Query, Select } from "../components/ui";
+import { type ReactNode, useState } from "react";
+import { Badge, Button, DataTable, ErrorState, Input, Json, Label, Mono, PageHeader, Panel, Query, Select, Sheet } from "../components/ui";
 import { api, config, post } from "../lib/api";
 import { ago, dt, short } from "../lib/format";
+
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-[12px] text-faint">{label}</dt>
+      <dd className="mt-0.5 truncate text-[13px] text-fg">{children}</dd>
+    </div>
+  );
+}
 
 export function AuditPage() {
   const [type, setType] = useState("");
@@ -11,22 +20,37 @@ export function AuditPage() {
   return (
     <>
       <PageHeader title="Audit logs" subtitle="Append-only at the application and database-trigger level (not tamper-proof storage)."
-        actions={<Select value={type} onChange={(e) => setType(e.target.value)} className="w-44"><option value="">All resources</option>{["agent", "agent_version", "dataset", "scenario", "test_suite", "evaluation_run", "policy", "release"].map((t) => <option key={t}>{t}</option>)}</Select>} />
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-        <Panel pad={false}>
-          <Query q={q}>
-            {(d: any) => (
-              <DataTable data={d.items} dense empty="No audit events" selected={(e: any) => e.id === sel?.id} onRowClick={setSel} columns={[
-                { header: "Time", accessorKey: "created_at", cell: (c) => <span className="text-muted">{dt(c.getValue())}</span> },
-                { header: "Actor", accessorKey: "actor" },
-                { header: "Action", accessorKey: "action", cell: (c) => <span className="mono">{c.getValue()}</span> },
-                { header: "Resource", id: "r", cell: ({ row }) => <span><span className="text-muted">{row.original.resource_type}</span> <Mono>{short(row.original.resource_id)}</Mono>{row.original.resource_version && <span className="mono text-faint"> v{row.original.resource_version}</span>}</span> },
-              ]} />
-            )}
-          </Query>
-        </Panel>
-        {sel && <Panel title={<span className="mono">{sel.action}</span>}><div className="mb-2 text-xs text-muted">correlation <Mono copy={sel.correlation_id}>{sel.correlation_id ?? "—"}</Mono></div><Json value={sel.data} /></Panel>}
-      </div>
+        actions={<Select value={type} onChange={(e) => setType(e.target.value)} className="w-44" aria-label="Resource type"><option value="">All resources</option>{["agent", "agent_version", "dataset", "scenario", "test_suite", "evaluation_run", "policy", "release", "deployment", "environment"].map((t) => <option key={t}>{t}</option>)}</Select>} />
+      <Panel pad={false}>
+        <Query q={q}>
+          {(d: any) => (
+            <DataTable data={d.items} dense empty="No audit events" selected={(e: any) => e.id === sel?.id} onRowClick={setSel} columns={[
+              { header: "Time", accessorKey: "created_at", cell: (c) => <span className="whitespace-nowrap text-muted">{dt(c.getValue())}</span> },
+              { header: "Actor", accessorKey: "actor", cell: (c) => <span className="whitespace-nowrap">{c.getValue()}</span> },
+              { header: "Action", accessorKey: "action", cell: (c) => <span className="mono font-medium whitespace-nowrap">{c.getValue()}</span> },
+              { header: "Resource", id: "r", cell: ({ row }) => <span className="inline-flex items-center gap-1.5 whitespace-nowrap"><Badge>{row.original.resource_type}</Badge><Mono>{short(row.original.resource_id)}</Mono>{row.original.resource_version && <span className="mono text-faint">v{row.original.resource_version}</span>}</span> },
+            ]} />
+          )}
+        </Query>
+      </Panel>
+      <Sheet open={!!sel} onClose={() => setSel(null)} label="Audit event" title={<span className="mono">{sel?.action}</span>} subtitle={sel && <>{dt(sel.created_at)} · by {sel.actor}</>}>
+        {sel && (
+          <div className="space-y-5">
+            <dl className="grid grid-cols-2 gap-x-6 gap-y-3 rounded-lg border border-line bg-subtle/40 p-4">
+              <Field label="Actor">{sel.actor}</Field>
+              <Field label="Time">{dt(sel.created_at)}</Field>
+              <Field label="Resource">{sel.resource_type}{sel.resource_version && <span className="mono text-faint"> v{sel.resource_version}</span>}</Field>
+              <Field label="Resource id"><Mono copy={sel.resource_id}>{short(sel.resource_id)}</Mono></Field>
+              <Field label="Correlation id">{sel.correlation_id ? <Mono copy={sel.correlation_id}>{short(sel.correlation_id)}</Mono> : <span className="text-faint">—</span>}</Field>
+              <Field label="Event id"><Mono copy={sel.id}>{short(sel.id)}</Mono></Field>
+            </dl>
+            <section>
+              <h3 className="mb-2 text-[13px] font-semibold">Event data</h3>
+              <Json value={sel.data} maxHeight={9999} />
+            </section>
+          </div>
+        )}
+      </Sheet>
     </>
   );
 }
@@ -37,22 +61,39 @@ export function EvaluatorsPage() {
   return (
     <>
       <PageHeader title="Evaluators" subtitle="Allowlisted evaluator registry. Users configure parameters; they cannot submit code." />
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
-        <Panel pad={false}>
-          <Query q={q}>
-            {(rows: any[]) => (
-              <DataTable data={rows} dense selected={(e: any) => e.name === sel?.name} onRowClick={setSel} columns={[
-                { header: "Evaluator", accessorKey: "name", cell: (c) => <span className="mono">{c.getValue()}</span> },
-                { header: "Version", accessorKey: "version", cell: (c) => <span className="mono">{c.getValue()}</span> },
-                { header: "Kind", accessorKey: "kind", cell: (c) => <Badge tone={c.getValue() === "semantic" ? "warn" : "neutral"}>{c.getValue()}</Badge> },
-                { header: "Requires", accessorKey: "needs", cell: (c) => <span className="mono text-muted">{(c.getValue() as string[]).join(", ") || "output"}</span> },
-                { header: "Description", accessorKey: "doc", cell: (c) => <span className="text-muted">{c.getValue()}</span> },
-              ]} />
-            )}
-          </Query>
-        </Panel>
-        {sel && <Panel title={<span className="mono">{sel.name} parameters</span>}>{sel.kind === "semantic" && <p className="mb-2 text-xs text-warn">Semantic evaluators call the configured LLM judge. Without a provider and judge they are INCONCLUSIVE, never PASS.</p>}<Json value={sel.params_schema} maxHeight={520} /></Panel>}
-      </div>
+      <Panel pad={false}>
+        <Query q={q}>
+          {(rows: any[]) => (
+            <DataTable data={rows} selected={(e: any) => e.name === sel?.name} onRowClick={setSel} columns={[
+              { header: "Evaluator", accessorKey: "name", cell: ({ row }) => (
+                <div className="max-w-[640px] py-0.5">
+                  <div className="mono text-[12.5px] font-medium text-fg">{row.original.name}</div>
+                  <div className="mt-0.5 line-clamp-2 text-[12.5px] text-muted">{row.original.doc}</div>
+                </div>
+              ) },
+              { header: "Kind", accessorKey: "kind", cell: (c) => <Badge tone={c.getValue() === "semantic" ? "warn" : "neutral"}>{c.getValue()}</Badge> },
+              { header: "Requires", accessorKey: "needs", cell: (c) => <div className="flex flex-wrap gap-1">{((c.getValue() as string[]).length ? (c.getValue() as string[]) : ["output"]).map((n) => <span key={n} className="mono rounded bg-subtle px-1.5 py-0.5 text-[11px] text-muted">{n}</span>)}</div> },
+              { header: "Version", accessorKey: "version", cell: (c) => <span className="mono text-muted">{c.getValue()}</span> },
+            ]} />
+          )}
+        </Query>
+      </Panel>
+      <Sheet open={!!sel} onClose={() => setSel(null)} label="Evaluator" title={<span className="mono">{sel?.name}</span>} subtitle={sel && <>version {sel.version} · {sel.kind}</>}>
+        {sel && (
+          <div className="space-y-5">
+            {sel.doc && <p className="text-[13.5px] leading-relaxed text-fg">{sel.doc}</p>}
+            {sel.kind === "semantic" && <p className="rounded-lg border border-warn/30 bg-warn/8 p-3 text-[12.5px] text-warn">Semantic evaluators call the configured LLM judge. Without a provider and judge they are INCONCLUSIVE, never PASS.</p>}
+            <dl className="grid grid-cols-2 gap-x-6 gap-y-3 rounded-lg border border-line bg-subtle/40 p-4">
+              <Field label="Kind">{sel.kind}</Field>
+              <Field label="Requires">{(sel.needs ?? []).join(", ") || "output"}</Field>
+            </dl>
+            <section>
+              <h3 className="mb-2 text-[13px] font-semibold">Parameters schema</h3>
+              <Json value={sel.params_schema} maxHeight={9999} />
+            </section>
+          </div>
+        )}
+      </Sheet>
     </>
   );
 }
