@@ -422,6 +422,15 @@ export function Badge({ children, tone = "neutral", className }: { children: Rea
 export function Status({ value, className, compact, slot }: { value: string | null | undefined; className?: string; compact?: boolean; slot?: boolean }) {
   if (slot) return <span className="inline-flex min-w-[4.25rem] shrink-0"><Status value={value} className={className} compact={compact} /></span>;
   if (!value) return <span className="text-faint">—</span>;
+  // "completed" is the normal outcome of a run: show a quiet check so the states that need
+  // attention (running, failed, cancelled) are the ones that stand out.
+  if (value === "completed")
+    return (
+      <span className={cx("inline-flex shrink-0 items-center text-pass", className)} title="Completed">
+        <CheckCircle size={compact ? 14 : 16} weight="fill" aria-hidden />
+        <span className="sr-only">completed</span>
+      </span>
+    );
   const tone = STATUS_TONE[value] ?? "neutral";
   if (compact)
     return (
