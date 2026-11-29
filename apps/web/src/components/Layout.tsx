@@ -254,12 +254,12 @@ export function Layout() {
 
   return (
     <div className="flex h-full bg-canvas">
-      {mobileOpen && <div className="animate-fade fixed inset-0 z-30 bg-black/30 md:hidden" onClick={() => setMobileOpen(false)} />}
+      {mobileOpen && <div className="animate-fade fixed inset-0 z-30 bg-black/50 md:hidden" onClick={() => setMobileOpen(false)} />}
       <aside
         className={cx(
           "z-40 flex w-60 shrink-0 flex-col bg-canvas transition-[margin,transform] duration-200",
           "fixed inset-y-0 left-0 md:static",
-          mobileOpen ? "translate-x-0 shadow-xl" : "-translate-x-full md:translate-x-0",
+          mobileOpen ? "translate-x-0 border-r border-line shadow-xl" : "-translate-x-full md:translate-x-0",
           collapsed && "md:-ml-60",
         )}
       >
@@ -276,7 +276,7 @@ export function Layout() {
           <button onClick={() => setPalette(true)} className="flex h-8 w-full items-center gap-2 rounded-lg border border-line bg-panel px-2.5 text-[13px] text-faint shadow-[var(--shadow-card)] hover:border-line-strong hover:text-muted">
             <Search size={14} />
             Search…
-            <kbd className="mono ml-auto rounded border border-line px-1 text-[10.5px]">⌘K</kbd>
+            <kbd className="mono ml-auto hidden rounded border border-line px-1 text-[10.5px] md:inline">⌘K</kbd>
           </button>
         </div>
         <nav className="flex-1 overflow-y-auto overscroll-none px-3 py-2" aria-label="Main">
