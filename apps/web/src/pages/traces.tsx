@@ -51,7 +51,7 @@ export function TracesPage() {
 type SpanNode = any & { children: SpanNode[]; depth: number };
 
 const KIND_COLOR: Record<string, string> = {
-  agent: "bg-info", tool: "bg-pass", llm: "bg-[#a78bfa]", approval: "bg-warn", internal: "bg-faint", guardrail: "bg-fail", retrieval: "bg-[#22d3ee]", backend: "bg-[#f472b6]",
+  agent: "bg-info", tool: "bg-pass", llm: "bg-cat-violet", approval: "bg-warn", internal: "bg-faint", guardrail: "bg-fail", retrieval: "bg-cat-cyan", backend: "bg-cat-pink",
 };
 
 function buildTree(spans: any[]): SpanNode[] {
@@ -136,7 +136,7 @@ export function TraceExplorer() {
                         </div>
                         <div className="relative h-7 border-l border-line">
                           <div className={cx("absolute top-2 h-3 rounded-sm opacity-80", KIND_COLOR[n.kind] ?? "bg-faint")} style={{ left: `${(start / total) * 100}%`, width: `max(2px, ${(dur / total) * 100}%)` }} />
-                          <span className="absolute top-1.5 right-1 text-[10.5px] text-faint tabular-nums">{ms(dur)}</span>
+                          <span className="absolute top-1.5 right-1 text-[11px] text-faint tabular-nums">{ms(dur)}</span>
                         </div>
                       </div>
                     );
