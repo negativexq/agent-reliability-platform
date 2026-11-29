@@ -290,7 +290,7 @@ export function DeployDialog({ env, release, onClose }: { env?: string; release?
   const version = versions.find((v) => v.id === versionId);
   const candidates = ((releases.data ?? []) as any[]).filter((r) => r.agent_version?.id === versionId);
   const lowRole = target && me.data && ROLE_RANK[me.data.role]! < ROLE_RANK[target.required_role]!;
-  const submit = useMutation({
+  const submit = useMutation({ meta: { success: "Deployment requested" }, 
     mutationFn: () => post("/deployments", {
       environment: envSlug,
       reason,
@@ -362,7 +362,7 @@ export function DeploymentDetail() {
     refetchInterval: (query) => (IN_FLIGHT.has((query.state.data as any)?.status) ? 1500 : 6000),
   });
   const [rbOpen, setRbOpen] = useState(false);
-  const health = useMutation({ mutationFn: () => post(`/deployments/${id}/health-check`), onSuccess: () => setTimeout(() => qc.invalidateQueries({ queryKey: ["deployment", id] }), 1500) });
+  const health = useMutation({ meta: { success: "Health check started", errorToast: true },  mutationFn: () => post(`/deployments/${id}/health-check`), onSuccess: () => setTimeout(() => qc.invalidateQueries({ queryKey: ["deployment", id] }), 1500) });
   return (
     <Query q={q}>
       {(d: any) => {
@@ -455,7 +455,7 @@ function RollbackDialog({ dep, onClose }: { dep: any; onClose: () => void }) {
   const nav = useNavigate();
   const qc = useQueryClient();
   const cand = dep.rollback_candidate;
-  const m = useMutation({
+  const m = useMutation({ meta: { success: "Rollback requested" }, 
     mutationFn: () => post(`/deployments/${dep.id}/rollback`, { reason }),
     onSuccess: (d) => { qc.invalidateQueries(); onClose(); nav(`/deployments/${d.id}`); },
   });

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import { Badge, Button, DataTable, ErrorState, Input, Json, Label, Mono, PageHeader, Panel, Query, Select, Sheet } from "../components/ui";
+import { Badge, Button, DataTable, ErrorState, Input, Json, Label, Mono, PageHeader, Panel, Query, Select, Sheet, confirmAction } from "../components/ui";
 import { api, config, post } from "../lib/api";
 import { ago, dt, short } from "../lib/format";
 
@@ -128,8 +128,8 @@ function ApiKeysPanel() {
   const qc = useQueryClient();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
-  const create = useMutation({ mutationFn: () => post("/api-keys", { name, email: email || null }), onSuccess: () => { setName(""); qc.invalidateQueries({ queryKey: ["api-keys"] }); } });
-  const revoke = useMutation({ mutationFn: (id: string) => api(`/api-keys/${id}`, { method: "DELETE" }), onSuccess: () => qc.invalidateQueries({ queryKey: ["api-keys"] }) });
+  const create = useMutation({ meta: { success: "API key created" },  mutationFn: () => post("/api-keys", { name, email: email || null }), onSuccess: () => { setName(""); qc.invalidateQueries({ queryKey: ["api-keys"] }); } });
+  const revoke = useMutation({ meta: { success: "API key revoked", errorToast: true },  mutationFn: (id: string) => api(`/api-keys/${id}`, { method: "DELETE" }), onSuccess: () => qc.invalidateQueries({ queryKey: ["api-keys"] }) });
   const isAdmin = me.data?.role === "admin";
   return (
     <Panel title="API keys" className="mt-4" actions={me.data && <span className="text-xs text-muted">{me.data.email} · <Badge>{me.data.role}</Badge></span>}>
@@ -155,7 +155,7 @@ function ApiKeysPanel() {
             { header: "Created", accessorKey: "created_at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
             { header: "Last used", accessorKey: "last_used_at", cell: (c) => <span className="text-muted">{c.getValue() ? ago(c.getValue()) : "never"}</span> },
             { header: "Status", id: "s", cell: ({ row }) => row.original.revoked_at ? <Badge tone="fail">revoked {ago(row.original.revoked_at)}</Badge> : row.original.id === me.data?.api_key_id ? <Badge tone="info">this browser</Badge> : <Badge tone="pass">active</Badge> },
-            { header: "", id: "a", cell: ({ row }) => !row.original.revoked_at && row.original.id !== me.data?.api_key_id && <Button size="sm" variant="danger" onClick={() => confirm(`Revoke key "${row.original.name}"? Clients using it will get 401.`) && revoke.mutate(row.original.id)}>Revoke</Button> },
+            { header: "", id: "a", cell: ({ row }) => !row.original.revoked_at && row.original.id !== me.data?.api_key_id && <Button size="sm" variant="danger" onClick={async () => { if (await confirmAction({ title: `Revoke "${row.original.name}"?`, body: "Clients using this key get 401 from now on. A revoked key cannot be restored; create a new one instead.", confirmLabel: "Revoke key" })) revoke.mutate(row.original.id); }}>Revoke</Button> },
           ]} />
         )}
       </Query>

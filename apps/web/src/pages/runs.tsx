@@ -7,6 +7,7 @@ import {
   Badge, Button, cx, DataTable, Dialog, Empty, ErrorState, Input, Json, KV, Label, Mono, PageHeader, Panel, Progress, Query,
   Select, Stat, Status, Tabs,
   FilterChips,
+  confirmAction,
 } from "../components/ui";
 import { api, post } from "../lib/api";
 import { ago, diffState, dt, ms, pct, short } from "../lib/format";
@@ -84,7 +85,7 @@ export function RunDetail() {
   });
   const active = ACTIVE.has(run.data?.status);
   const execs = useQuery({ queryKey: ["run-execs", id], queryFn: () => api(`/evaluation-runs/${id}/executions`), refetchInterval: active ? 1500 : false });
-  const cancel = useMutation({ mutationFn: () => post(`/evaluation-runs/${id}/cancel`), onSuccess: () => qc.invalidateQueries({ queryKey: ["run", id] }) });
+  const cancel = useMutation({ meta: { success: "Cancellation requested", errorToast: true },  mutationFn: () => post(`/evaluation-runs/${id}/cancel`), onSuccess: () => qc.invalidateQueries({ queryKey: ["run", id] }) });
   const selected = params.get("execution");
 
   return (
@@ -110,7 +111,7 @@ export function RunDetail() {
               actions={<>
                 {!active && r.status === "completed" && r.mode !== "mutation" && <Button onClick={() => setMutate(true)}><Bug size={12} /> Mutate traces</Button>}
                 {!active && <ReviewButton runId={r.id} hasSemantic={Object.keys(s.semantic ?? {}).length > 0} />}
-                {active && r.status !== "cancelling" && <Button variant="danger" onClick={() => cancel.mutate()} disabled={cancel.isPending}><Square size={12} /> Cancel run</Button>}
+                {active && r.status !== "cancelling" && <Button variant="danger" onClick={async () => { if (await confirmAction({ title: "Cancel this run?", body: "Executions that have not started are skipped and the run ends as cancelled. A cancelled run cannot gate a release.", confirmLabel: "Cancel run" })) cancel.mutate(); }} disabled={cancel.isPending}><Square size={12} /> Cancel run</Button>}
               </>}
             />
             {r.error && <div className="mb-3"><ErrorState error={{ message: r.error }} /></div>}
@@ -337,7 +338,7 @@ function ReviewButton({ runId, hasSemantic }: { runId: string; hasSemantic: bool
   const [open, setOpen] = useState(false);
   const [scope, setScope] = useState(hasSemantic ? "semantic" : "failed");
   const [required, setRequired] = useState(1);
-  const m = useMutation({ mutationFn: () => post(`/evaluation-runs/${runId}/annotation-tasks`, { scope, required_annotations: required }) });
+  const m = useMutation({ meta: { success: "Review tasks created" },  mutationFn: () => post(`/evaluation-runs/${runId}/annotation-tasks`, { scope, required_annotations: required }) });
   return (
     <>
       <Button onClick={() => setOpen(true)}><Inbox size={12} /> Send to review</Button>
@@ -362,7 +363,7 @@ function ReviewButton({ runId, hasSemantic }: { runId: string; hasSemantic: bool
 function SendExecutionToReview({ executionId }: { executionId: string }) {
   const crit = useQuery({ queryKey: ["criteria"], queryFn: () => api("/judges/criteria") });
   const [criterion, setCriterion] = useState("task_completion");
-  const m = useMutation({ mutationFn: () => post("/annotation-tasks", { execution_id: executionId, criterion }) });
+  const m = useMutation({ meta: { success: "Sent to the review queue" },  mutationFn: () => post("/annotation-tasks", { execution_id: executionId, criterion }) });
   if (m.data) return <Link className="ml-auto text-info hover:underline" to={`/review/${m.data.id}`}>review task created</Link>;
   return (
     <span className="ml-auto flex items-center gap-1.5">

@@ -27,7 +27,7 @@ export function RunDialog({ open, onClose, versions, defaultVersion }: { open: b
     resolver: zodResolver(schema),
     defaultValues: { agent_version_id: defaultVersion ?? versions[0]?.id, suite_id: "", dataset_version_id: "", repeat: "" },
   });
-  const m = useMutation({
+  const m = useMutation({ meta: { success: "Evaluation run started" }, 
     mutationFn: (f: Form) =>
       post("/evaluation-runs", {
         agent_version_id: f.agent_version_id,

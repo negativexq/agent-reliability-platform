@@ -65,10 +65,10 @@ export function ReviewTask() {
   const [score, setScore] = useState("");
   const [comment, setComment] = useState("");
   const [setId, setSetId] = useState("");
-  const annotate = useMutation({ mutationFn: () => post(`/annotation-tasks/${id}/annotations`, { verdict, score: score === "" ? null : Number(score), comment }), onSuccess: () => { setComment(""); refresh(); } });
-  const adjudicate = useMutation({ mutationFn: () => post(`/annotation-tasks/${id}/adjudicate`, { verdict, score: score === "" ? null : Number(score), comment }), onSuccess: () => { setComment(""); refresh(); } });
+  const annotate = useMutation({ meta: { success: "Annotation saved", errorToast: true },  mutationFn: () => post(`/annotation-tasks/${id}/annotations`, { verdict, score: score === "" ? null : Number(score), comment }), onSuccess: () => { setComment(""); refresh(); } });
+  const adjudicate = useMutation({ meta: { success: "Adjudication saved", errorToast: true },  mutationFn: () => post(`/annotation-tasks/${id}/adjudicate`, { verdict, score: score === "" ? null : Number(score), comment }), onSuccess: () => { setComment(""); refresh(); } });
   const sets = useQuery({ queryKey: ["cal-sets"], queryFn: () => api("/calibration-sets") });
-  const promote = useMutation({ mutationFn: () => post(`/annotation-tasks/${id}/promote`, { calibration_set_id: setId }) });
+  const promote = useMutation({ meta: { success: "Added to the calibration set", errorToast: true },  mutationFn: () => post(`/annotation-tasks/${id}/promote`, { calibration_set_id: setId }) });
   return (
     <Query q={q}>
       {(t: any) => {

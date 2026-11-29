@@ -56,7 +56,7 @@ function LaunchDialog({ onClose }: { onClose: () => void }) {
   const [f, setF] = useState({ name: "", hypothesis: "", baseline_version_id: "", candidate_version_id: "", suite_id: "", repeat: "" });
   const nav = useNavigate();
   const qc = useQueryClient();
-  const save = useMutation({
+  const save = useMutation({ meta: { success: "Experiment started" }, 
     mutationFn: () => post("/experiments", { ...f, repeat: f.repeat ? Number(f.repeat) : null }),
     onSuccess: (e: any) => { qc.invalidateQueries({ queryKey: ["experiments"] }); nav(`/experiments/${e.id}`); },
   });
@@ -84,7 +84,7 @@ function AttachDialog({ onClose }: { onClose: () => void }) {
   const runs = useQuery({ queryKey: ["runs", "completed"], queryFn: () => api("/evaluation-runs?limit=100&status=completed") });
   const [f, setF] = useState({ name: "", baseline_run_id: "", candidate_run_id: "" });
   const nav = useNavigate();
-  const save = useMutation({ mutationFn: () => post("/experiments/attach", f), onSuccess: (e: any) => nav(`/experiments/${e.id}`) });
+  const save = useMutation({ meta: { success: "Runs attached to a new experiment" },  mutationFn: () => post("/experiments/attach", f), onSuccess: (e: any) => nav(`/experiments/${e.id}`) });
   const label = (r: any) => `${r.agent?.slug}@${r.agent_version?.version} · ${r.suite?.slug ?? "dataset"} · ${short(r.id)}`;
   return (
     <Dialog open onClose={onClose} title="Compare two existing runs" wide>

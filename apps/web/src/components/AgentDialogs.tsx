@@ -160,11 +160,11 @@ export function RegisterAgentDialog({ onClose }: { onClose: () => void }) {
   const slug = a.slugEdited ? a.slug : slugify(a.name);
   const slugOk = /^[a-z0-9][a-z0-9-]{1,63}$/.test(slug);
 
-  const createAgent = useMutation({
+  const createAgent = useMutation({ meta: { success: "Agent registered" }, 
     mutationFn: () => post("/agents", { slug, name: a.name.trim(), description: a.description, team: a.team, owner: a.owner, domain: a.domain, risk_level: a.risk_level, agent_type: a.agent_type, framework: a.framework || "custom", integration_method: a.integration_method }),
     onSuccess: (agent) => { setCreated(agent); qc.invalidateQueries({ queryKey: ["agents"] }); setStep(2); },
   });
-  const createVersion = useMutation({
+  const createVersion = useMutation({ meta: { success: "Version created" }, 
     mutationFn: () => post(`/agents/${created.id}/versions`, versionPayload(a.integration_method, v)),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["agents"] }); nav(`/agents/${created.id}`); onClose(); },
   });
@@ -230,7 +230,7 @@ export function NewVersionDialog({ agent, onClose, onCreated }: { agent: any; on
     return { ...emptyVersion, version: bump, advanced: true, raw: JSON.stringify(latest.adapter_config, null, 2) };
   }, [latest]);
   const [v, setV] = useState<VersionDraft>(initial);
-  const save = useMutation({
+  const save = useMutation({ meta: { success: "Version created" }, 
     mutationFn: () => {
       // Everything except the adapter carries over from the latest version; the artifact binding does not.
       const keep = latest ? Object.fromEntries(CARRY.filter((k) => latest[k] != null).map((k) => [k, latest[k]])) : {};

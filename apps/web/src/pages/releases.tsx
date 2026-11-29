@@ -49,7 +49,7 @@ function NewRelease({ onClose }: { onClose: () => void }) {
   const [baseline, setBaseline] = useState("");
   const nav = useNavigate();
   const qc = useQueryClient();
-  const create = useMutation({
+  const create = useMutation({ meta: { success: "Release created" }, 
     mutationFn: async () => {
       const rel = await post("/releases", { agent_version_id: versionId, policy_version_id: policyVersion, evaluation_run_ids: picked, baseline_run_id: baseline || null });
       await post(`/releases/${rel.id}/evaluate`);
@@ -149,8 +149,8 @@ export function ReleaseDetail() {
   const q = useQuery({ queryKey: ["release", id], queryFn: () => api(`/releases/${id}`) });
   const [comment, setComment] = useState("");
   const refresh = () => qc.invalidateQueries({ queryKey: ["release", id] });
-  const evaluate = useMutation({ mutationFn: () => post(`/releases/${id}/evaluate`), onSuccess: refresh });
-  const review = useMutation({ mutationFn: (verdict: string) => post(`/releases/${id}/reviews`, { verdict, comment }), onSuccess: () => { setComment(""); refresh(); } });
+  const evaluate = useMutation({ meta: { success: "Release gate evaluated", errorToast: true },  mutationFn: () => post(`/releases/${id}/evaluate`), onSuccess: refresh });
+  const review = useMutation({ meta: { success: "Review recorded", errorToast: true },  mutationFn: (verdict: string) => post(`/releases/${id}/reviews`, { verdict, comment }), onSuccess: () => { setComment(""); refresh(); } });
   const exportEvidence = async () => download(`release-${id}-evidence.json`, await api(`/releases/${id}/evidence`));
   return (
     <Query q={q}>

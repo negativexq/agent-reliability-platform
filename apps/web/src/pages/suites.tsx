@@ -72,7 +72,7 @@ function ScenarioEditor({ initial, onSaved, existingId }: { initial: string; onS
   const [yaml, setYaml] = useState(initial);
   const qc = useQueryClient();
   const validate = useMutation({ mutationFn: () => post("/scenarios/validate", { yaml }) });
-  const save = useMutation({
+  const save = useMutation({ meta: { success: "Scenario saved" }, 
     mutationFn: () => (existingId ? post(`/scenarios/${existingId}/versions`, { yaml }) : put("/scenarios", { yaml })),
     onSuccess: (r) => { qc.invalidateQueries(); onSaved(r.id); },
   });

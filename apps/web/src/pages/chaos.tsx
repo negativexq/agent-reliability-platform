@@ -109,7 +109,7 @@ function ChaosRunDialog({ onClose }: { onClose: () => void }) {
   const [f, setF] = useState({ agent_version_id: "", suite_id: "", repeat: "", overlay: false, faults_yaml: FAULT_EXAMPLE, name: "" });
   const nav = useNavigate();
   const qc = useQueryClient();
-  const save = useMutation({
+  const save = useMutation({ meta: { success: "Chaos run started" }, 
     mutationFn: () => post("/evaluation-runs", {
       agent_version_id: f.agent_version_id,
       suite_id: f.suite_id,
@@ -269,7 +269,7 @@ export function MutationDialog({ onClose, sourceRunId }: { onClose: () => void; 
   const [repeat, setRepeat] = useState("1");
   const nav = useNavigate();
   const qc = useQueryClient();
-  const save = useMutation({
+  const save = useMutation({ meta: { success: "Mutation run started" }, 
     mutationFn: () => post("/mutation-runs", kind === "trace"
       ? { kind, source_run_id: source, operators: selected }
       : { kind, source_run_id: source, mutants_yaml: yaml, repeat: repeat ? Number(repeat) : null }),

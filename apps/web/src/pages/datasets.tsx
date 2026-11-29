@@ -38,7 +38,7 @@ function NewDataset({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState("");
   const nav = useNavigate();
   const qc = useQueryClient();
-  const m = useMutation({ mutationFn: () => post("/datasets", { slug, name }), onSuccess: (d) => { qc.invalidateQueries({ queryKey: ["datasets"] }); nav(`/datasets/${d.id}`); } });
+  const m = useMutation({ meta: { success: "Dataset created" },  mutationFn: () => post("/datasets", { slug, name }), onSuccess: (d) => { qc.invalidateQueries({ queryKey: ["datasets"] }); nav(`/datasets/${d.id}`); } });
   return (
     <Dialog open onClose={onClose} title="New dataset">
       <div className="space-y-3">
@@ -135,7 +135,7 @@ function ImportDialog({ datasetId, onClose }: { datasetId: string; onClose: () =
   const [file, setFile] = useState<File | null>(null);
   const [mode, setMode] = useState("append");
   const qc = useQueryClient();
-  const m = useMutation({
+  const m = useMutation({ meta: { success: "New dataset version imported" }, 
     mutationFn: () => {
       const fd = new FormData();
       fd.append("file", file!);

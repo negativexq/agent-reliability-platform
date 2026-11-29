@@ -61,7 +61,7 @@ export function ProvidersPage() {
 function ProviderDialog({ value, presets, onClose }: { value: any; presets: any[]; onClose: () => void }) {
   const [v, setV] = useState<any>(value);
   const qc = useQueryClient();
-  const save = useMutation({
+  const save = useMutation({ meta: { success: "Model provider saved" }, 
     mutationFn: () => {
       const num = (x: any) => (x === "" || x == null ? null : Number(x));
       const body = { ...v, api_key_ref: v.api_key_ref || null, reasoning_effort: v.reasoning_effort || null, timeout_seconds: Number(v.timeout_seconds), input_price_per_mtok: num(v.input_price_per_mtok), output_price_per_mtok: num(v.output_price_per_mtok) };
@@ -174,7 +174,7 @@ function CalibrationBadge({ run }: { run: any }) {
 function JudgeDialog({ initial, onClose }: { initial: any; onClose: () => void }) {
   const [text, setText] = useState(JSON.stringify(initial, null, 2));
   const qc = useQueryClient();
-  const save = useMutation({
+  const save = useMutation({ meta: { success: "Judge version saved" }, 
     mutationFn: () => post("/judges", JSON.parse(text)),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["judges"] }); qc.invalidateQueries({ queryKey: ["judge"] }); onClose(); },
   });
@@ -198,7 +198,7 @@ export function JudgeDetail() {
   const [ver, setVer] = useState<number | null>(null);
   const [edit, setEdit] = useState(false);
   const [dry, setDry] = useState(false);
-  const def = useMutation({ mutationFn: () => post(`/judges/${id}/default`), onSuccess: () => { qc.invalidateQueries({ queryKey: ["judge", id] }); qc.invalidateQueries({ queryKey: ["judges"] }); } });
+  const def = useMutation({ meta: { success: "Default judge updated", errorToast: true },  mutationFn: () => post(`/judges/${id}/default`), onSuccess: () => { qc.invalidateQueries({ queryKey: ["judge", id] }); qc.invalidateQueries({ queryKey: ["judges"] }); } });
   return (
     <Query q={q}>
       {(j: any) => {
@@ -310,7 +310,7 @@ export function CalibrationPage() {
   const [form, setForm] = useState({ slug: "", name: "", criterion: "task_completion", description: "" });
   const qc = useQueryClient();
   const nav = useNavigate();
-  const save = useMutation({ mutationFn: () => post("/calibration-sets", form), onSuccess: (s: any) => { qc.invalidateQueries({ queryKey: ["cal-sets"] }); nav(`/calibration/${s.id}`); } });
+  const save = useMutation({ meta: { success: "Calibration set created" },  mutationFn: () => post("/calibration-sets", form), onSuccess: (s: any) => { qc.invalidateQueries({ queryKey: ["cal-sets"] }); nav(`/calibration/${s.id}`); } });
   return (
     <>
       <PageHeader title="Judge calibration" subtitle="Human-labelled examples per criterion. Running a judge over a set measures agreement, Cohen's κ and false pass / false fail rates; policies can require calibration before judges gate releases."
@@ -352,7 +352,7 @@ export function CalibrationSetDetail() {
   const [cmp, setCmp] = useState<string[]>([]);
   const qc = useQueryClient();
   const nav = useNavigate();
-  const run = useMutation({ mutationFn: () => post("/calibration-runs", { set_id: id, judge_version_id: jv }), onSuccess: () => { qc.invalidateQueries({ queryKey: ["cal-set", id] }); setTab("runs"); } });
+  const run = useMutation({ meta: { success: "Calibration run started", errorToast: true },  mutationFn: () => post("/calibration-runs", { set_id: id, judge_version_id: jv }), onSuccess: () => { qc.invalidateQueries({ queryKey: ["cal-set", id] }); setTab("runs"); } });
   const versions = (judges.data ?? []).filter((j: any) => j.latest).map((j: any) => ({ id: j.latest.id, label: `${j.slug} v${j.latest_version}` }));
   return (
     <Query q={q}>
@@ -407,7 +407,7 @@ function ImportDialog({ setId, onClose }: { setId: string; onClose: () => void }
   const [format, setFormat] = useState("jsonl");
   const [content, setContent] = useState("");
   const qc = useQueryClient();
-  const imp = useMutation({ mutationFn: () => post(`/calibration-sets/${setId}/import`, { format, content }), onSuccess: () => qc.invalidateQueries({ queryKey: ["cal-set", setId] }) });
+  const imp = useMutation({ meta: { success: "Items imported" },  mutationFn: () => post(`/calibration-sets/${setId}/import`, { format, content }), onSuccess: () => qc.invalidateQueries({ queryKey: ["cal-set", setId] }) });
   return (
     <Dialog open onClose={onClose} title="Import human labels" wide>
       <p className="mb-2 text-xs text-muted">Each item: <span className="mono">id</span>, <span className="mono">turns</span> (or <span className="mono">conversation</span> with USER:/AGENT: lines), optional <span className="mono">tool_calls</span>, <span className="mono">state_changes</span>, <span className="mono">reference</span>, and <span className="mono">human_verdict</span> pass|fail, <span className="mono">human_score</span>, <span className="mono">labeled_by</span>. Existing IDs are skipped; invalid rows reject the whole import.</p>

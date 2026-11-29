@@ -68,7 +68,7 @@ function PolicyEditor({ initial, onDone }: { initial: string; onDone: (policyId?
   const qc = useQueryClient();
   useEffect(() => setYaml(initial), [initial]);
   const validate = useMutation({ mutationFn: () => post("/policies/validate", { yaml }) });
-  const save = useMutation({
+  const save = useMutation({ meta: { success: "Policy version saved" }, 
     mutationFn: () => post("/policies", { yaml }),
     onSuccess: (p) => {
       qc.invalidateQueries({ queryKey: ["policies"] });

@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   Badge, Button, cx, DataTable, Dialog, ErrorState, Json, KV, Label, Mono, PageHeader, Panel, Query, Select, Stat, Status,
-  Tabs, Textarea,
+  Tabs, Textarea, confirmAction,
 } from "../components/ui";
 import { api, post } from "../lib/api";
 import { ago, dt, short } from "../lib/format";
@@ -267,8 +267,8 @@ function ApprovalDialog({ a, onClose }: { a: any; onClose: () => void }) {
   const qc = useQueryClient();
   const [comment, setComment] = useState("");
   const done = () => { qc.invalidateQueries({ queryKey: ["approvals"] }); onClose(); };
-  const decide = useMutation({ mutationFn: (decision: string) => post(`/approvals/${a.id}/decide`, { decision, comment }), onSuccess: done });
-  const cancel = useMutation({ mutationFn: () => post(`/approvals/${a.id}/cancel`), onSuccess: done });
+  const decide = useMutation({ meta: { success: (_d: any, decision: string) => `Approval ${String(decision).toLowerCase()}`, errorToast: true },  mutationFn: (decision: string) => post(`/approvals/${a.id}/decide`, { decision, comment }), onSuccess: done });
+  const cancel = useMutation({ meta: { success: "Approval request cancelled", errorToast: true },  mutationFn: () => post(`/approvals/${a.id}/cancel`), onSuccess: done });
   const audit = useQuery({ queryKey: ["audit", a.id], queryFn: () => api(`/audit-events?resource_type=approval_request&resource_id=${a.id}`) });
   const pending = a.state === "REQUESTED";
   return (
@@ -292,7 +292,7 @@ function ApprovalDialog({ a, onClose }: { a: any; onClose: () => void }) {
           <div className="mt-2 flex gap-2">
             <Button variant="primary" onClick={() => decide.mutate("approve")} disabled={decide.isPending}>Approve</Button>
             <Button onClick={() => decide.mutate("reject")} disabled={decide.isPending || !comment.trim()}>Reject</Button>
-            <Button onClick={() => cancel.mutate()} disabled={cancel.isPending}>Cancel request</Button>
+            <Button onClick={async () => { if (await confirmAction({ title: "Cancel this approval request?", body: "The pending action stays blocked; the agent has to ask for approval again.", confirmLabel: "Cancel request" })) cancel.mutate(); }} disabled={cancel.isPending}>Cancel request</Button>
           </div>
           <div className="mt-1 text-xs text-faint">Needs the reviewer role. A request cannot be decided by the key that created it (four-eyes rule).</div>
           {(decide.error || cancel.error) && <div className="mt-2"><ErrorState error={decide.error || cancel.error} /></div>}
