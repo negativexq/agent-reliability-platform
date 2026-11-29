@@ -1,13 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
 import { WarningOctagonIcon as AlertOctagon, RobotIcon as Bot, FlaskIcon as FlaskConical, ShieldSlashIcon as ShieldX, WarningIcon as TriangleAlert } from "@phosphor-icons/react";
+import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { DataTable, Empty, PageHeader, Panel, Progress, Query, Stat, Status } from "../components/ui";
+import { Badge, DataTable, Empty, KV, Mono, PageHeader, Panel, Progress, Query, Sheet, Stat, Status } from "../components/ui";
+import { controlLabel, evaluatorLabel } from "../lib/evaluators";
 import { api } from "../lib/api";
 import { ago, pct } from "../lib/format";
 
 export function OverviewPage() {
   const q = useQuery({ queryKey: ["overview"], queryFn: () => api("/overview"), refetchInterval: 10_000 });
   const nav = useNavigate();
+  const [finding, setFinding] = useState<any>(null);
   return (
     <>
       <PageHeader title="Fleet overview" subtitle="Every number on this page is computed from recorded evaluation data." />
@@ -75,18 +78,18 @@ export function OverviewPage() {
                   ) : (
                     <ul className="divide-y divide-line">
                       {d.critical_findings.map((f: any, i: number) => (
-                        <li key={i} className="px-4 py-3 transition-colors hover:bg-subtle/40">
-                          <div className="flex items-center gap-2">
-                            <Status value="FAIL" />
-                            <span className="mono">{f.evaluator}</span>
-                            {f.control && <span className="mono text-warn">{f.control}</span>}
-                            <span className="ml-auto text-xs text-faint">{ago(f.created_at)}</span>
-                          </div>
-                          <div className="mt-0.5 text-muted">{f.reason}</div>
-                          <div className="mt-0.5 flex gap-3 text-xs">
-                            <Link className="text-info hover:underline" to={`/runs/${f.run_id}?execution=${f.execution_id}`}>{f.case_key}</Link>
-                            {f.trace_id && <Link className="text-info hover:underline" to={`/traces/${f.trace_id}`}>trace</Link>}
-                          </div>
+                        <li key={i}>
+                          <button onClick={() => setFinding(f)} className="flex w-full items-start gap-3 px-4 py-2.5 text-left transition-colors hover:bg-subtle/50">
+                            <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-fail" aria-hidden />
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate font-medium">{f.case_name ?? f.case_key}</span>
+                              <span className="mt-0.5 flex min-w-0 items-center gap-2 text-xs text-muted">
+                                <span className="truncate">{evaluatorLabel(f.evaluator)}</span>
+                                {f.control && <Badge tone="warn" className="shrink-0">{controlLabel(f.control)}</Badge>}
+                              </span>
+                            </span>
+                            <span className="shrink-0 pt-0.5 text-xs text-faint">{ago(f.created_at)}</span>
+                          </button>
                         </li>
                       ))}
                     </ul>
@@ -97,6 +100,31 @@ export function OverviewPage() {
           );
         }}
       </Query>
+      <Sheet open={!!finding} onClose={() => setFinding(null)} label="Critical finding" title={finding?.case_name ?? finding?.case_key} subtitle={finding && <span className="inline-flex items-center gap-2"><Status value="FAIL" /><Status value="critical" /><span>{ago(finding.created_at)}</span></span>}>
+        {finding && (
+          <div className="space-y-5">
+            <section>
+              <h3 className="mb-1 text-xs font-medium text-muted">What went wrong</h3>
+              <p className="text-[15px] font-medium">{evaluatorLabel(finding.evaluator)}</p>
+              {finding.control && <p className="mt-1 text-[13px] text-muted">Breaks the <span className="font-medium text-warn">{controlLabel(finding.control)}</span> control.</p>}
+            </section>
+            <section>
+              <h3 className="mb-1 text-xs font-medium text-muted">Evaluator explanation</h3>
+              <p className="rounded-lg border border-line bg-subtle/40 px-3 py-2.5 text-[13px] leading-relaxed whitespace-pre-wrap">{finding.reason}</p>
+            </section>
+            <KV items={[
+              ["Scenario", <Mono>{finding.case_key}</Mono>],
+              ["Evaluator", <Mono>{finding.evaluator}</Mono>],
+              ["Control", finding.control ? <Mono>{finding.control}</Mono> : "—"],
+              ["Execution", <Mono copy={finding.execution_id}>{String(finding.execution_id).slice(0, 8)}</Mono>],
+            ]} />
+            <div className="flex flex-wrap gap-2">
+              <Link className="inline-flex h-8 items-center rounded-md bg-brand px-3 text-[13px] font-medium text-brand-fg hover:opacity-90" to={`/runs/${finding.run_id}?execution=${finding.execution_id}`}>Open execution</Link>
+              {finding.trace_id && <Link className="inline-flex h-8 items-center rounded-md border border-line px-3 text-[13px] hover:bg-subtle" to={`/traces/${finding.trace_id}`}>View trace</Link>}
+            </div>
+          </div>
+        )}
+      </Sheet>
     </>
   );
 }

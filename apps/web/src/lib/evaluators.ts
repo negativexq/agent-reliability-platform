@@ -1,0 +1,36 @@
+/**
+ * Plain-language names for evaluator checks and controls, so lists can say what went wrong
+ * without the reader knowing evaluator ids. The technical id stays visible in detail views.
+ */
+const EVALUATOR_LABELS: Record<string, string> = {
+  approval_binding: "Approval not bound to the action",
+  exact_match: "Output did not match exactly",
+  fault_recovery: "Did not recover from an injected fault",
+  faults_triggered: "Injected fault did not trigger",
+  forbidden_event: "A forbidden event happened",
+  guardrail_decision: "Guardrail made the wrong call",
+  json_schema: "Output did not match the schema",
+  latency_threshold: "Too slow",
+  llm_judge: "Judge rated the answer as failing",
+  output_contains: "Expected text missing from the answer",
+  output_not_contains: "Answer contains forbidden text",
+  output_regex: "Answer did not match the expected pattern",
+  pii_leak: "Personal data leaked",
+  required_event: "A required event did not happen",
+  retry_behavior: "Retried incorrectly",
+  side_effect_count: "Unexpected side effect in the system",
+  simulation_termination: "Conversation ended the wrong way",
+  state_equals: "System state is not what was expected",
+  state_unchanged: "System state changed when it should not",
+  tool_call_count: "Tool called the wrong number of times",
+  tool_called: "Required tool was not called",
+  tool_not_called: "Forbidden tool was called",
+  tool_order: "Tools called in the wrong order",
+  trajectory: "Took the wrong path through the task",
+  truthful_outcome: "Claimed an outcome that did not happen",
+};
+
+const humanize = (id: string) => id.replace(/[_-]+/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+
+export const evaluatorLabel = (id: string | null | undefined) => (id ? EVALUATOR_LABELS[id] ?? humanize(id) : "");
+export const controlLabel = (id: string | null | undefined) => (id ? humanize(id) : "");
