@@ -51,15 +51,15 @@ export function RunsPage() {
                     </div>
                   </div>
                 ) },
-                { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} /> },
-                { header: "Results", id: "p", cell: ({ row }) => (
+                { header: "Status", meta: { width: "8.5rem" }, accessorKey: "status", cell: (c) => <Status value={c.getValue()} slot="lg" /> },
+                { header: "Results", meta: { width: "13rem" }, id: "p", cell: ({ row }) => (
                   <div className="flex items-center gap-2.5">
                     <div className="w-24 xl:w-32"><Progress counts={row.original.progress} total={row.original.total_executions} /></div>
                     <span className="w-11 text-right text-[12px] tabular-nums">{pct(row.original.pass_rate)}</span>
                   </div>
                 ) },
-                { header: "Critical", accessorKey: "critical_failures", cell: (c) => (c.getValue() ? <span className="font-medium tabular-nums text-fail">{c.getValue()}</span> : <span className="text-faint">{c.getValue() ?? "—"}</span>) },
-                { header: "Created", accessorKey: "created_at", cell: ({ row }) => (
+                { header: "Critical", meta: { width: "6rem" }, accessorKey: "critical_failures", cell: (c) => (c.getValue() ? <span className="font-medium tabular-nums text-fail">{c.getValue()}</span> : <span className="text-faint">{c.getValue() ?? "—"}</span>) },
+                { header: "Created", meta: { width: "7rem" }, accessorKey: "created_at", cell: ({ row }) => (
                   <div className="whitespace-nowrap text-[12px]">
                     <div className="text-muted">{ago(row.original.created_at)}</div>
                     <div className="text-faint">{row.original.created_by}</div>
@@ -92,7 +92,7 @@ export function RunDetail() {
   const selected = params.get("execution");
 
   return (
-    <Query q={run}>
+    <Query q={run} skeleton="page">
       {(r: any) => {
         const s = r.summary ?? {};
         const ts = s.task_success ?? {};
@@ -173,10 +173,10 @@ export function RunDetail() {
                         onRowClick={(e: any) => setParams({ execution: e.id })}
                         columns={[
                           { header: "Scenario", accessorKey: "case_name", cell: ({ row }) => <div className="max-w-[340px]"><div className="truncate">{row.original.case_name}</div><div className="mono truncate text-faint">{row.original.case_key}#{row.original.repeat_index}</div></div> },
-                          { header: "Severity", accessorKey: "severity", cell: (c) => <Status value={c.getValue()} /> },
-                          { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} /> },
-                          { header: "Failures", id: "f", cell: ({ row }) => <span className="line-clamp-2 max-w-[280px] text-xs text-muted">{row.original.failures[0] ?? row.original.error ?? ""}</span> },
-                          { header: "Latency", accessorKey: "latency_ms", cell: (c) => <span className="tabular-nums">{ms(c.getValue())}</span> },
+                          { header: "Severity", meta: { width: "7.5rem" }, accessorKey: "severity", cell: (c) => <Status value={c.getValue()} slot="md" /> },
+                          { header: "Status", meta: { width: "8.5rem" }, accessorKey: "status", cell: (c) => <Status value={c.getValue()} slot="lg" /> },
+                          { header: "Failures", meta: { width: "36%" }, id: "f", cell: ({ row }) => <span className="line-clamp-2 max-w-[280px] text-xs text-muted">{row.original.failures[0] ?? row.original.error ?? ""}</span> },
+                          { header: "Latency", meta: { width: "6rem" }, accessorKey: "latency_ms", cell: (c) => <span className="tabular-nums">{ms(c.getValue())}</span> },
                         ]}
                       />
                     )}
@@ -190,7 +190,7 @@ export function RunDetail() {
                 <DataTable<any> data={s.per_case ?? []} empty={active ? "Available when the run finishes" : "No data"} columns={[
                   { header: "Scenario", accessorKey: "name", cell: ({ row }) => <div><div>{row.original.name}</div><div className="mono text-faint">{row.original.case_key}</div></div> },
                   { header: "Category", accessorKey: "category" },
-                  { header: "Severity", accessorKey: "severity", cell: (c) => <Status value={c.getValue()} /> },
+                  { header: "Severity", accessorKey: "severity", cell: (c) => <Status value={c.getValue()} slot="md" /> },
                   { header: "Samples", accessorKey: "n" },
                   { header: "Observed pass rate", accessorKey: "rate", cell: (c) => <span className={cx("tabular-nums", c.getValue() === 1 ? "text-pass" : "text-fail")}>{pct(c.getValue())}</span> },
                   { header: "95% Wilson CI", id: "ci", cell: ({ row }) => <span className="tabular-nums text-muted">{pct(row.original.ci_low, 0)} – {pct(row.original.ci_high, 0)}</span> },

@@ -2,7 +2,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { type Icon, KeyIcon as Key, PlugsConnectedIcon as PlugsConnected, UserCircleIcon as UserCircle, UsersThreeIcon as UsersThree } from "@phosphor-icons/react";
 import { type ReactNode, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Badge, Button, cx, DataTable, Dialog, ErrorState, Input, Json, Label, Mono, PageHeader, Panel, Query, Select, Sheet, confirmAction } from "../components/ui";
+import { Badge, Button, cx, DataTable, Dialog, ErrorState, Input, Json, Label, Mono, PageHeader, Panel, Query, Select, Sheet, confirmAction, Slot } from "../components/ui";
 import { api, config, post } from "../lib/api";
 import { ago, dt, short } from "../lib/format";
 
@@ -27,9 +27,9 @@ export function AuditPage() {
         <Query q={q}>
           {(d: any) => (
             <DataTable data={d.items} dense empty="No audit events" selected={(e: any) => e.id === sel?.id} onRowClick={setSel} columns={[
-              { header: "Time", accessorKey: "created_at", cell: (c) => <span className="whitespace-nowrap text-muted">{dt(c.getValue())}</span> },
-              { header: "Actor", accessorKey: "actor", cell: (c) => <span className="whitespace-nowrap">{c.getValue()}</span> },
-              { header: "Action", accessorKey: "action", cell: (c) => <span className="mono font-medium whitespace-nowrap">{c.getValue()}</span> },
+              { header: "Time", meta: { width: "11rem" }, accessorKey: "created_at", cell: (c) => <span className="whitespace-nowrap text-muted">{dt(c.getValue())}</span> },
+              { header: "Actor", meta: { width: "13rem" }, accessorKey: "actor", cell: (c) => <span className="whitespace-nowrap">{c.getValue()}</span> },
+              { header: "Action", meta: { width: "14rem" }, accessorKey: "action", cell: (c) => <span className="mono font-medium whitespace-nowrap">{c.getValue()}</span> },
               { header: "Resource", id: "r", cell: ({ row }) => <span className="inline-flex items-center gap-1.5 whitespace-nowrap"><Badge>{row.original.resource_type}</Badge><Mono>{short(row.original.resource_id)}</Mono>{row.original.resource_version && <span className="mono text-faint">v{row.original.resource_version}</span>}</span> },
             ]} />
           )}
@@ -73,7 +73,7 @@ export function EvaluatorsPage() {
                   <div className="mt-0.5 line-clamp-2 text-[12.5px] text-muted">{row.original.doc}</div>
                 </div>
               ) },
-              { header: "Kind", accessorKey: "kind", cell: (c) => <Badge tone={c.getValue() === "semantic" ? "warn" : "neutral"}>{c.getValue()}</Badge> },
+              { header: "Kind", accessorKey: "kind", cell: (c) => <Slot size="md"><Badge tone={c.getValue() === "semantic" ? "warn" : "neutral"}>{c.getValue()}</Badge></Slot> },
               { header: "Requires", accessorKey: "needs", cell: (c) => <div className="flex flex-wrap gap-1">{((c.getValue() as string[]).length ? (c.getValue() as string[]) : ["output"]).map((n) => <span key={n} className="mono rounded bg-subtle px-1.5 py-0.5 text-[11px] text-muted">{n}</span>)}</div> },
               { header: "Version", accessorKey: "version", cell: (c) => <span className="mono text-muted">{c.getValue()}</span> },
             ]} />

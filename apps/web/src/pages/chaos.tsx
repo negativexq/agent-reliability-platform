@@ -6,6 +6,7 @@ import {
   Badge, Button, cx, DataTable, Dialog, Empty, ErrorState, Input, Label, PageHeader, Panel, Query, Select, Stat, Status,
   Tabs, Textarea,
   FilterChips,
+Slot,
 } from "../components/ui";
 import { api, post } from "../lib/api";
 import { ago, ms, pct, short } from "../lib/format";
@@ -64,7 +65,7 @@ export function ChaosLabPage() {
                   </span>
                 );
               } },
-              { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} /> },
+              { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} slot="lg" /> },
               { header: "Created", accessorKey: "created_at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
             ]} />
           )}
@@ -257,7 +258,7 @@ export function MutationLabPage() {
               { header: "Agent", id: "a", cell: ({ row }) => <span className="mono">{row.original.agent?.slug}@{row.original.agent_version}</span> },
               { header: "Score", accessorKey: "score", cell: (c) => <span className="tabular-nums">{pct(c.getValue(), 0)}</span> },
               { header: "Killed / survived", id: "ks", cell: ({ row }) => row.original.total != null ? <span className="tabular-nums"><span className="text-pass">{row.original.killed}</span> / <span className={row.original.survived ? "text-fail" : ""}>{row.original.survived}</span></span> : "—" },
-              { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} /> },
+              { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} slot="lg" /> },
               { header: "Created", accessorKey: "created_at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
             ]} />
           )}
@@ -338,7 +339,7 @@ export function MutationRunDetail() {
   });
   const [filter, setFilter] = useState("SURVIVED");
   return (
-    <Query q={q}>
+    <Query q={q} skeleton="page">
       {(m: any) => {
         const s = m.summary ?? {};
         const bs = s.by_status ?? {};
@@ -394,10 +395,10 @@ export function MutationRunDetail() {
                 render={(f) => <>{f.toLowerCase()}{f !== "all" && <span className="tabular-nums opacity-70">{bs[f] ?? 0}</span>}</>} />
             }>
               <DataTable<any> data={rows} dense empty="No mutants with this status" columns={[
-                { header: "Status", accessorKey: "status", cell: (c) => <Badge tone={MUTANT_TONE[c.getValue()]}>{c.getValue()}</Badge> },
-                { header: "Operator", accessorKey: "operator", cell: (c) => <span className="mono text-xs">{c.getValue()}</span> },
+                { header: "Status", meta: { width: "8.5rem" }, accessorKey: "status", cell: (c) => <Slot size="lg"><Badge tone={MUTANT_TONE[c.getValue()]}>{c.getValue()}</Badge></Slot> },
+                { header: "Operator", meta: { width: "10rem" }, accessorKey: "operator", cell: (c) => <span className="mono text-xs">{c.getValue()}</span> },
                 { header: "Target", accessorKey: "target", cell: (c) => <span className="mono text-xs">{c.getValue()}</span> },
-                { header: "Case", accessorKey: "case_key", cell: ({ row }) => row.original.execution_id
+                { header: "Case", meta: { width: "12rem" }, accessorKey: "case_key", cell: ({ row }) => row.original.execution_id
                   ? <Link className="mono text-xs text-info hover:underline" to={`/runs/${m.source_run?.id}?execution=${row.original.execution_id}`}>{(row.original.case_key ?? "").replace("scenario:", "")}</Link>
                   : row.original.evaluation_run_id ? <Link className="mono text-xs text-info hover:underline" to={`/runs/${row.original.evaluation_run_id}`}>mutant run {short(row.original.evaluation_run_id)}</Link> : "—" },
                 { header: "Result", id: "r", cell: ({ row }) => (
