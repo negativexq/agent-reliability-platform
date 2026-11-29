@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Badge, DataTable, Empty, KV, Mono, PageHeader, Panel, Progress, Query, Sheet, Stat, Status } from "../components/ui";
 import { controlLabel, evaluatorLabel } from "../lib/evaluators";
+import { ReasonText } from "../components/ReasonText";
 import { api } from "../lib/api";
 import { ago, pct } from "../lib/format";
 
@@ -110,7 +111,7 @@ export function OverviewPage() {
             </section>
             <section>
               <h3 className="mb-1 text-xs font-medium text-muted">Evaluator explanation</h3>
-              <p className="rounded-lg border border-line bg-subtle/40 px-3 py-2.5 text-[13px] leading-relaxed whitespace-pre-wrap">{finding.reason}</p>
+              <ReasonText reason={finding.reason} />
             </section>
             <KV items={[
               ["Scenario", <Mono>{finding.case_key}</Mono>],
