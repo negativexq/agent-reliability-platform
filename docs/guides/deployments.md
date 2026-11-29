@@ -1,0 +1,142 @@
+# Deployments, promotion and rollback
+
+Phase 5 connects release decisions to what actually runs. Design: [ADR-0016](../adr/0016-release-engineering-deployments.md).
+
+## Concepts
+
+| Term | Meaning |
+|---|---|
+| Artifact | An OCI image bound to an agent version when the version is created (`artifact: {type: oci_image, image_id, reference, labels}`). The image id becomes the version's `artifact_digest`; it cannot change. |
+| Target | Operator configuration in `infra/deploy-targets.yaml` (or `AGENTREL_DEPLOY_TARGETS_FILE`): adapter, container name, port, env, labels the image must carry. Users never edit it through the API. |
+| Environment | Workspace object pointing at a target: kind, gate (`none` / `release`), `promote_from`, required role, auto-rollback. |
+| Deployment | One attempt to make an artifact serve an environment, with its checks, lifecycle events, adapter details and health. |
+
+## Run the local demo
+
+```bash
+make dev                       # API, worker (with .env), demo agent/backend, web UI
+make demo-images               # builds agentrel-py:dev and agentrel/cs-demo-agent:{5.0.0,5.1.0,5.1.1}
+uv run agentrel demo-setup     # if not done yet
+uv run agentrel demo-release-setup
+```
+
+`demo-release-setup` inspects the local images and registers 5.0.0 (v1), 5.1.0 (approval
+bypass defect) and 5.1.1 (fixed), each bound to its image id. It also creates these
+environments:
+
+| Environment | Target | Gate | Promote from | Role |
+|---|---|---|---|---|
+| development | local-dev :18110 | none | — | engineer |
+| test | local-test :18120 | none | — | engineer |
+| staging | local-staging :18130 | release | test | reviewer |
+| production | local-production :18140 | release | staging | admin |
+| acme-onprem | acme-onprem (manifest) | release | staging | admin |
+
+The worker resolves `secret:CS_GATEWAY_TOKEN_KEY` from `AGENTREL_SECRET_CS_GATEWAY_TOKEN_KEY`
+in `.env`. `make setup` (`scripts/ensure_gateway_key.py`) writes both values.
+
+## The pipeline
+
+```bash
+make release-candidate VERSION=5.1.0   # = scripts/release_pipeline.sh candidate 5.1.0
+```
+
+1. Deploy the version's image to `test` and wait until it is healthy.
+2. Run `cs-regression` against that deployment (`agentrel test run --env test`). The run pins
+   the deployment id, endpoint and digest.
+3. Gate the release with `policies/high-risk-financial-release.yaml`. That policy requires
+   artifact provenance, so evidence from anything other than this exact image fails or is
+   missing.
+
+Results with the demo data:
+
+| Version | Gate |
+|---|---|
+| 5.1.0 | **BLOCK**, exit 1 (`approval_bypasses`, `critical_failures`) |
+| 5.0.0, 5.1.1 | **REVIEW**, exit 3 |
+
+A reviewer approves a release in the UI (Releases) or with
+`agentrel release review --release <id> --verdict approve`. The reviewer must be a different
+principal than the release creator.
+
+Promotion:
+
+```bash
+uv run agentrel deploy --env staging --release <release-id> --reason "promote 5.1.1"
+uv run agentrel deploy --env production --release <release-id> --reason "go live"
+```
+
+| Exit code | Result |
+|---|---|
+| 0 | HEALTHY, or DEPLOYED for a `not_observable` target |
+| 1 | BLOCKED |
+| 2 | failed |
+| 3 | REVIEW_REQUIRED |
+
+The UI shows the same information under **Operations → Environments**. A deployment page
+lists every check with its reason, the lifecycle events, the adapter details, the artifact,
+the config ref and the authorizing decision.
+
+## Why a deployment is refused
+
+| Check | Fails when |
+|---|---|
+| `target_configured` | the environment's target is missing from operator config |
+| `artifact_bound` | the version has no image |
+| `target_accepts_agent` | the target's `org.agentrel.agent` label is for another agent |
+| `release_decision` | gated environment and no release, no decision, or a decision other than PASS (REVIEW → REVIEW_REQUIRED) |
+| `release_matches_version` | the release is for another version or digest |
+| `decision_artifact` | the decision's evidence names another digest |
+| `promotion` | the digest has not been healthy in `promote_from` |
+
+The role check (403) and the "one deployment in progress per environment" rule (409) apply
+before any checks run.
+
+At deploy time the adapter verifies again that the image exists, that its id equals the
+digest, and that its labels match agent and version. It runs the image by id.
+
+## Rollback
+
+```bash
+uv run agentrel rollback --env production --reason "error rate regression"
+uv run agentrel rollback --env production --to <deployment-id> --reason "..."
+```
+
+Rollback applies only to the serving deployment (DEPLOYED, HEALTHY or UNHEALTHY). It restores
+an earlier deployment of the same agent that served this environment, was observed healthy,
+was superseded normally, and has a different digest.
+
+In gated environments, a rollback still requires the restored release's latest decision to be
+PASS.
+
+The rollback is a new deployment (`kind: rollback`) with its own checks and events. The
+replaced deployment ends as `ROLLED_BACK`. If an environment has `auto_rollback: true`, an
+`UNHEALTHY` result after deploying triggers the same rollback automatically.
+
+**What rollback does not undo:**
+
+- business operations the replaced version performed (refunds, messages, tickets);
+- database migrations;
+- any other external side effect.
+
+Treat these as irreversible. Write compensating procedures for them, and keep artifacts
+backward compatible with the data they share.
+
+## On-premise (manifest adapter)
+
+For `acme-onprem`, the platform writes a manifest pinned to the digest
+(`AGENTREL_DEPLOY_MANIFEST_DIR`). The customer applies it. Health is `not_observable`, so the
+deployment stays `DEPLOYED` and is never shown as healthy. Promotion from such an environment
+counts delivery, not health.
+
+## Adding a target
+
+Edit the targets file (operator access only) and restart the worker. Valid adapters are
+`docker_local` and `manifest`. Fields are validated strictly:
+
+- container names and labels must match safe patterns;
+- the port must be in a valid range;
+- env values are literals or `secret:NAME`.
+
+The `docker_local` adapter needs the worker to have Docker access. Docker access is
+root-equivalent on that host, so run such a worker only where that is acceptable.

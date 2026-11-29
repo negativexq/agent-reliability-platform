@@ -24,9 +24,26 @@ agentrel gate --agent customer-service --release 2.0.1 --policy high-risk-financ
 
 1. **test** — ruff, the full pytest suite against a PostgreSQL service container, and the
    strict TypeScript build of the web UI.
-2. **reliability-gate** — migrates a fresh database, starts the API, worker, demo backend
-   and demo agent, runs the baseline and candidate suites, and runs the gate. BLOCK and
-   errors fail the job; REVIEW/INCONCLUSIVE emit a warning. JUnit, run JSON, evidence and
-   service logs are uploaded as the `reliability-evidence` artifact.
+2. **reliability-gate** — the Phase 5 release pipeline
+   ([deployments guide](deployments.md), ADR-0016). It works like this:
+   - It migrates a fresh database and builds `agentrel-py:dev` plus the demo agent images on
+     the runner's Docker engine. Each version's artifact digest is its image id.
+   - It starts the API, worker and demo backend, then registers the image-bound versions and
+     the environments (`demo-release-setup`).
+   - **Negative control:** `scripts/release_pipeline.sh candidate 5.1.0` must end in BLOCK
+     (exit 1), and promoting that release to `staging` must be refused (exit 1). If either
+     succeeds, the job fails. This shows that a failing candidate cannot be promoted through
+     the pipeline.
+   - **Candidate:** `release_pipeline.sh candidate $CANDIDATE` deploys the image to `test`,
+     runs `cs-regression` against that deployment and gates it with
+     `high-risk-financial-release`, which requires artifact provenance. BLOCK and errors fail
+     the job. REVIEW only warns: a reviewer must approve in the UI before
+     `release_pipeline.sh promote <release> staging` can succeed, and CI cannot approve on a
+     reviewer's behalf.
+   - JUnit, run JSON, evidence, deploy JSON and service logs are uploaded as the
+     `reliability-evidence` artifact.
+
+Deploy and rollback exit codes are 0 for HEALTHY/DEPLOYED, 1 for BLOCKED, 2 for failure and
+3 for REVIEW_REQUIRED.
 
 The admin key used in CI is generated per run for a throw-away database; never commit keys.

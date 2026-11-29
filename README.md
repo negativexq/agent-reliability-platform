@@ -5,7 +5,7 @@ scenarios against it, inspect evidence (conversation, tool trajectory, traces, s
 state diff), and get a deterministic **PASS / BLOCK / REVIEW / INCONCLUSIVE** release
 decision from a versioned policy. No paid LLM is required.
 
-> Status: **Phase 2 complete** (semantic evaluation, simulation, experiments, review queue, SDK). See [PROGRESS.md](PROGRESS.md), [SPEC.md](SPEC.md)
+> Status: **Phase 5 complete** (release engineering: image-bound artifacts, environments, gated promotion, Docker deployment, rollback). See [PROGRESS.md](PROGRESS.md), [SPEC.md](SPEC.md)
 > and [known limitations](docs/known-limitations.md).
 
 ## Quick start
@@ -46,6 +46,14 @@ a bound approval), 4.1.0 follows instructions found in content and has no output
 4.2.0 calls the backend around the gateway; suite `cs-security` (13 categories). Policy
 `policies/high-risk-financial-governed.yaml` adds security coverage and findings rules.
 
+Release engineering demo versions (`make demo-images`, `uv run agentrel demo-release-setup`):
+5.0.0 v1, 5.1.0 approval bypass, 5.1.1 fixed. Each is a Docker image whose id is the
+version's artifact digest. `make release-candidate VERSION=5.1.0` deploys the image to
+`test`, evaluates that deployment and gates it: 5.1.0 is **BLOCK**ed, and staging refuses
+it. 5.1.1 is REVIEW; after a reviewer approves, it is promoted test → staging → production
+on the local Docker engine and can be rolled back. See the
+[deployments guide](docs/guides/deployments.md).
+
 A second demo, `examples/sdk-agent`, is an order assistant integrated through the Python
 SDK (1.0.0 asks for confirmation before cancelling; 1.1.0 is a controlled defect that does not).
 
@@ -71,6 +79,7 @@ docs/               architecture, ADRs, threat model, guides
 make test        # unit + integration + e2e (needs `make db`)
 make lint        # ruff
 make typecheck   # mypy + tsc
+make demo-images # build the deployable demo agent images (Phase 5)
 docker compose --profile full up --build   # everything in containers
 ```
 
@@ -81,6 +90,7 @@ docker compose --profile full up --build   # everything in containers
 [Evaluators](docs/guides/evaluators.md) ·
 [Agent integration & trace spec](docs/guides/agent-integration.md) ·
 [CI/CD](docs/guides/ci-cd.md) ·
+[Deployments & rollback](docs/guides/deployments.md) ·
 [Testing strategy](docs/guides/testing-strategy.md) ·
 [Judges & calibration](docs/guides/judges-and-calibration.md) ·
 [Simulation](docs/guides/simulation.md) ·
