@@ -1,0 +1,109 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: agentrel
+          POSTGRES_PASSWORD: agentrel
+          POSTGRES_DB: agentrel
+        ports: ["5433:5432"]
+        options: >-
+          --health-cmd "pg_isready -U agentrel" --health-interval 2s --health-timeout 3s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with: { python-version: "3.12" }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22", cache: npm, cache-dependency-path: apps/web/package-lock.json }
+      - run: uv sync --frozen --all-packages
+      - name: Lint
+        run: |
+          uv run ruff check apps packages examples tests
+          uv run ruff format --check apps packages examples tests
+      - name: Python tests (unit, integration, e2e against PostgreSQL)
+        env:
+          PYTHONPATH: .
+        run: uv run pytest -q
+      - name: Web build (tsc strict + vite)
+        working-directory: apps/web
+        run: npm ci && npm run build
+
+  reliability-gate:
+    # Runs the real demo agent through the platform and gates the candidate release.
+    needs: test
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: agentrel
+          POSTGRES_PASSWORD: agentrel
+          POSTGRES_DB: agentrel
+        ports: ["5433:5432"]
+        options: >-
+          --health-cmd "pg_isready -U agentrel" --health-interval 2s --health-timeout 3s --health-retries 30
+    env:
+      PYTHONPATH: .
+      AGENTREL_DATABASE_URL: postgresql+psycopg://agentrel:agentrel@localhost:5433/agentrel
+      AGENTREL_ALLOWED_AGENT_HOSTS: localhost,127.0.0.1
+      CANDIDATE: "2.0.1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with: { python-version: "3.12" }
+      - run: uv sync --frozen --all-packages
+      - name: Generate ephemeral admin key
+        run: echo "AGENTREL_BOOTSTRAP_ADMIN_KEY=ar_ci$(openssl rand -hex 4)_$(openssl rand -hex 24)" >> "$GITHUB_ENV"
+      - name: Migrate and seed
+        run: |
+          uv run alembic upgrade head
+          uv run python -m agentrel_api.seed
+      - name: Start platform and demo agent
+        run: |
+          mkdir -p artifacts
+          nohup uv run uvicorn cs_demo.backend:app --port 8101 > artifacts/demo-backend.log 2>&1 &
+          nohup uv run uvicorn cs_demo.agent:app --port 8100 > artifacts/demo-agent.log 2>&1 &
+          nohup uv run uvicorn agentrel_api.main:app --port 8000 > artifacts/api.log 2>&1 &
+          nohup uv run python -m agentrel_api.workers.runner > artifacts/worker.log 2>&1 &
+          for i in $(seq 1 60); do curl -fs localhost:8000/health && curl -fs localhost:8100/health && exit 0; sleep 1; done; exit 1
+      - name: Register demo and run suites
+        env:
+          AGENTREL_API_KEY: ${{ env.AGENTREL_BOOTSTRAP_ADMIN_KEY }}
+        run: |
+          uv run agentrel demo-setup
+          uv run agentrel --json test run --agent customer-service --version 1.0.0 --suite cs-regression \
+            --junit artifacts/junit-1.0.0.xml > artifacts/run-1.0.0.json
+          uv run agentrel --json test run --agent customer-service --version "$CANDIDATE" --suite cs-regression \
+            --junit artifacts/junit-$CANDIDATE.xml > artifacts/run-$CANDIDATE.json || true
+      - name: Release gate (fails on BLOCK)
+        env:
+          AGENTREL_API_KEY: ${{ env.AGENTREL_BOOTSTRAP_ADMIN_KEY }}
+        run: |
+          rid() { python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['run']['id'])" "$1"; }
+          set +e
+          uv run agentrel gate --agent customer-service --release "$CANDIDATE" --policy high-risk-financial-agent \
+            --run "$(rid artifacts/run-$CANDIDATE.json)" --baseline-run "$(rid artifacts/run-1.0.0.json)" \
+            --evidence artifacts/evidence-$CANDIDATE.json
+          code=$?
+          set -e
+          # 0 PASS, 3 REVIEW/INCONCLUSIVE (human action required; not a pipeline failure), 1 BLOCK, 2 error
+          if [ "$code" = "3" ]; then echo "::warning::release requires human review or is inconclusive"; exit 0; fi
+          exit $code
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reliability-evidence
+          path: artifacts/
