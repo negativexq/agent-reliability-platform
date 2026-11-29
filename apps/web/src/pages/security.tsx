@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   Badge, Button, cx, DataTable, Dialog, ErrorState, Json, KV, Label, Mono, PageHeader, Panel, Query, Select, Stat, Status,
-  Tabs, Textarea, confirmAction,
+  FilterChips, Tabs, Textarea, confirmAction,
 } from "../components/ui";
 import { api, post } from "../lib/api";
 import { ago, dt, short } from "../lib/format";
@@ -236,7 +236,7 @@ export function ApprovalsPage() {
         title="Business Approvals"
         subtitle="Human approvals of agent actions (e.g. refunds above a threshold). Each approval is bound to actor, tenant, execution, action and exact parameters, expires, and can be consumed once. The requester cannot decide its own request. This is separate from the evaluation Review Queue."
       />
-      <Tabs value={state} onChange={setState} tabs={["REQUESTED", "APPROVED", "CONSUMED", "REJECTED", "EXPIRED", "CANCELLED", ""].map((s) => ({ id: s, label: <span>{s ? s.toLowerCase() : "all"}{s && counts[s] != null && s !== "REQUESTED" && s !== "EXPIRED" ? <span className="ml-1 text-faint">{counts[s]}</span> : null}</span> }))} />
+      <div className="mb-4"><FilterChips label="Approval state" options={["REQUESTED", "APPROVED", "CONSUMED", "REJECTED", "EXPIRED", "CANCELLED", ""]} value={state} onChange={setState} render={(s) => <>{s ? s.toLowerCase() : "all"}{s && counts[s] != null && s !== "REQUESTED" && s !== "EXPIRED" ? <span className="ml-1 tabular-nums opacity-60">{counts[s]}</span> : null}</>} /></div>
       <Panel pad={false} className="mt-4">
         <Query q={q}>
           {(d: any) => (
