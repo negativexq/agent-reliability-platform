@@ -3,7 +3,7 @@ import { WarningIcon as AlertTriangle, ArrowDownIcon as ArrowDown, ArrowUpIcon a
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
-  Badge, Button, cx, DataTable, Dialog, Empty, ErrorState, Input, Label, Mono, PageHeader, Panel, Query, Select, Status,
+  Badge, Button, cx, DataTable, Dialog, Empty, ErrorState, FilterChips, Input, Label, Mono, PageHeader, Panel, Query, Select, Status,
   Tabs, Textarea,
 } from "../components/ui";
 import { api, post } from "../lib/api";
@@ -176,7 +176,7 @@ export function ExperimentDetail() {
             )}
             {tab === "cases" && (
               <div className={cx("grid grid-cols-[minmax(0,1fr)] gap-4", caseKey && "xl:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]")}>
-                <Panel pad={false} title={<div className="flex flex-wrap gap-1">{["changed", "newly_failing", "regression", "newly_passing", "improvement", "inconclusive", "all"].map((k) => <button key={k} onClick={() => setCaseFilter(k)} className={cx("rounded px-1.5 py-0.5 text-xs font-normal", caseFilter === k ? "bg-subtle font-medium text-fg" : "text-muted hover:text-fg")}>{k.replace("_", " ")}</button>)}</div>}>
+                <Panel pad={false} title={<FilterChips label="Case filter" options={["changed", "newly_failing", "regression", "newly_passing", "improvement", "inconclusive", "all"]} value={caseFilter} onChange={setCaseFilter} render={(k) => k.replace("_", " ")} />}>
                   <DataTable<any> data={cases} dense empty="No scenarios in this filter" selected={(x: any) => x.case_key === caseKey} onRowClick={(x: any) => setCaseKey(x.case_key)} columns={[
                     { header: "Scenario", accessorKey: "name", cell: ({ row }) => <div className="max-w-[320px]"><div className="truncate">{row.original.name}</div><div className="mono truncate text-faint">{row.original.case_key}</div></div> },
                     { header: "Severity", accessorKey: "severity", cell: (cc) => <Status value={cc.getValue()} /> },
@@ -224,7 +224,7 @@ function SideBySide({ expId, caseKey, onClose }: { expId: string; caseKey: strin
           const n = Math.max(d.baseline?.length ?? 0, d.candidate?.length ?? 0);
           return (
             <>
-              {n > 1 && <div className="mb-2 flex items-center gap-1 text-xs text-muted">Repeat {Array.from({ length: n }, (_, i) => <button key={i} onClick={() => setIdx(i)} className={cx("rounded px-1.5", i === idx ? "bg-subtle font-medium text-fg" : "hover:text-fg")}>#{i}</button>)}</div>}
+              {n > 1 && <div className="mb-2 flex items-center gap-2 text-xs text-muted">Repeat <FilterChips label="Repeat" options={Array.from({ length: n }, (_, i) => String(i))} value={String(idx)} onChange={(v) => setIdx(Number(v))} render={(v) => `#${v}`} /></div>}
               <div className="grid grid-cols-2 gap-3">
                 {(["baseline", "candidate"] as const).map((role) => {
                   const x = d[role]?.[idx];
