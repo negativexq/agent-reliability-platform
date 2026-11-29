@@ -223,13 +223,13 @@ export function Layout() {
                   className={({ isActive }) =>
                     cx(
                       "flex h-8 items-center gap-2.5 rounded-lg px-2 text-[13.5px] transition-colors",
-                      isActive ? "bg-panel font-medium text-fg shadow-[0_1px_2px_oklch(0.2_0.02_240/0.06)] ring-1 ring-line [&>svg]:text-brand" : "text-muted hover:bg-panel/70 hover:text-fg",
+                      isActive ? "bg-brand font-medium text-brand-fg shadow-[var(--shadow-card)]" : "text-muted hover:bg-panel/70 hover:text-fg",
                     )
                   }
                 >
                   {({ isActive }) => (
                     <>
-                      <i.icon size={16} weight={isActive ? "duotone" : "regular"} className="shrink-0" />
+                      <i.icon size={16} weight={isActive ? "fill" : "regular"} className="shrink-0" />
                       {i.label}
                     </>
                   )}
