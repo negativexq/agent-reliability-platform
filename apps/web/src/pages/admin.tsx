@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type Icon, KeyIcon as Key, PlugsConnectedIcon as PlugsConnected, UserCircleIcon as UserCircle, UsersThreeIcon as UsersThree } from "@phosphor-icons/react";
 import { type ReactNode, useState } from "react";
-import { Badge, Button, DataTable, ErrorState, Input, Json, Label, Mono, PageHeader, Panel, Query, Select, Sheet, confirmAction } from "../components/ui";
+import { useSearchParams } from "react-router-dom";
+import { Badge, Button, cx, DataTable, Dialog, ErrorState, Input, Json, Label, Mono, PageHeader, Panel, Query, Select, Sheet, confirmAction } from "../components/ui";
 import { api, config, post } from "../lib/api";
 import { ago, dt, short } from "../lib/format";
 
@@ -98,68 +100,213 @@ export function EvaluatorsPage() {
   );
 }
 
+const initials = (email?: string) => (email ?? "?").split("@")[0]!.split(/[._-]/).map((p) => p[0]).join("").slice(0, 2).toUpperCase();
+const ROLE_TONE: Record<string, "info" | "pass" | "warn" | "neutral"> = { admin: "info", reviewer: "pass", operator: "warn" };
+
+type SettingsTab = "account" | "connection" | "keys" | "members";
+const SETTINGS_NAV: { id: SettingsTab; label: string; icon: Icon; title: string; description: string; adminOnly?: boolean }[] = [
+  { id: "account", label: "Account", icon: UserCircle, title: "Account", description: "Who this browser is signed in as. Every action you take is recorded under this identity in the audit log." },
+  { id: "connection", label: "API connection", icon: PlugsConnected, title: "API connection", description: "The server this console talks to and the key it uses. Stored in this browser only; other browsers keep their own." },
+  { id: "keys", label: "API keys", icon: Key, title: "API keys", description: "Keys for CI pipelines, SDKs and agents. A key is shown once and never has more access than its member's role." },
+  { id: "members", label: "Members", icon: UsersThree, title: "Members", description: "People with access to this workspace and their roles.", adminOnly: true },
+];
+
 export function SettingsPage() {
-  const [url, setUrl] = useState(config.url);
-  const [key, setKey] = useState(config.key);
-  const [saved, setSaved] = useState(false);
+  const me = useQuery({ queryKey: ["me"], queryFn: () => api("/me") });
+  const [params, setParams] = useSearchParams();
+  const isAdmin = me.data?.role === "admin";
+  const nav = SETTINGS_NAV.filter((n) => !n.adminOnly || isAdmin);
+  const tab = (nav.find((n) => n.id === params.get("tab")) ?? nav[0])!;
   return (
     <>
-      <PageHeader title="Settings" subtitle="Connection settings are stored in this browser only." />
-      <Panel title="API connection" className="max-w-xl">
-        <div className="space-y-3">
-          <div><Label>API URL</Label><Input value={url} onChange={(e) => setUrl(e.target.value)} /></div>
-          <div><Label hint="workspace-scoped bearer key">API key</Label><Input type="password" value={key} onChange={(e) => setKey(e.target.value)} /></div>
-          <div className="flex items-center gap-2">
-            <Button variant="primary" onClick={() => { config.save(url, key); setSaved(true); setTimeout(() => location.reload(), 300); }}>Save</Button>
-            {saved && <span className="text-pass">Saved</span>}
+      <PageHeader title="Settings" subtitle="Your account, how this browser connects to the API, and who can access the workspace." />
+      <div className="grid grid-cols-1 gap-6 md:grid-cols-[200px_minmax(0,1fr)]">
+        <nav aria-label="Settings sections" className="flex gap-1 overflow-x-auto md:flex-col md:overflow-visible">
+          {nav.map((n) => {
+            const active = n.id === tab.id;
+            return (
+              <button
+                key={n.id}
+                onClick={() => setParams(n.id === nav[0]!.id ? {} : { tab: n.id }, { replace: true })}
+                aria-current={active ? "page" : undefined}
+                className={cx(
+                  "flex shrink-0 items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] transition-colors",
+                  active ? "bg-brand font-medium text-brand-fg" : "text-muted hover:bg-subtle hover:text-fg",
+                )}
+              >
+                <n.icon size={16} weight={active ? "fill" : "regular"} />
+                {n.label}
+              </button>
+            );
+          })}
+        </nav>
+        <section key={tab.id} className="animate-fade min-w-0 max-w-3xl">
+          <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-[16px] font-semibold tracking-tight">{tab.title}</h2>
+              <p className="mt-1 max-w-xl text-[13px] leading-relaxed text-muted">{tab.description}</p>
+            </div>
+            {tab.id === "keys" && <NewKeyButton isAdmin={isAdmin} />}
           </div>
-          <p className="text-xs text-faint">Development mode uses API keys in the browser. Session-based sign-in and SSO are planned for Phase 7.</p>
-        </div>
-      </Panel>
-      <ApiKeysPanel />
+          {tab.id === "account" && (
+            <Query q={me}>
+              {(m: any) => (
+                <div className="overflow-hidden rounded-xl border border-line bg-panel">
+                  <div className="flex items-center gap-4 p-4">
+                    <span className="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-brand text-[15px] font-semibold text-brand-fg">{initials(m.email)}</span>
+                    <div className="min-w-0">
+                      <div className="truncate text-[15px] font-medium">{m.email}</div>
+                      <div className="mt-1"><Badge tone={ROLE_TONE[m.role] ?? "neutral"}>{m.role}</Badge></div>
+                    </div>
+                  </div>
+                  <dl className="grid grid-cols-1 gap-4 border-t border-line bg-subtle/40 px-4 py-3 sm:grid-cols-2">
+                    <Field label="Workspace"><Mono copy={m.workspace_id}>{short(m.workspace_id)}</Mono></Field>
+                    <Field label="Signed in with">{m.api_key_id ? <span>API key <Mono>{short(m.api_key_id)}</Mono></span> : "Session"}</Field>
+                  </dl>
+                </div>
+              )}
+            </Query>
+          )}
+          {tab.id === "connection" && <ConnectionForm />}
+          {tab.id === "keys" && <ApiKeysTable meKeyId={me.data?.api_key_id} />}
+          {tab.id === "members" && <MembersList />}
+        </section>
+      </div>
     </>
   );
 }
 
-function ApiKeysPanel() {
-  const me = useQuery({ queryKey: ["me"], queryFn: () => api("/me") });
-  const keys = useQuery({ queryKey: ["api-keys"], queryFn: () => api("/api-keys") });
-  const members = useQuery({ queryKey: ["members"], queryFn: () => api("/members"), enabled: me.data?.role === "admin" });
-  const qc = useQueryClient();
+type Probe = { state: "idle" | "testing" | "ok" | "fail"; detail?: string };
+
+function ConnectionForm() {
+  const [url, setUrl] = useState(config.url);
+  const [key, setKey] = useState(config.key);
+  const [show, setShow] = useState(false);
+  const [probe, setProbe] = useState<Probe>({ state: "idle" });
+  const dirty = url !== config.url || key !== config.key;
+
+  async function test() {
+    setProbe({ state: "testing" });
+    const started = performance.now();
+    try {
+      const res = await fetch(`${url.replace(/\/$/, "")}/api/v1/me`, { headers: { Authorization: `Bearer ${key}` } });
+      const took = Math.round(performance.now() - started);
+      if (res.ok) {
+        const body = await res.json();
+        setProbe({ state: "ok", detail: `Signed in as ${body.email} (${body.role}) · ${took} ms` });
+      } else setProbe({ state: "fail", detail: res.status === 401 ? "The server rejected this key (401)." : `Server answered ${res.status}.` });
+    } catch {
+      setProbe({ state: "fail", detail: "Could not reach the server. Check the URL and that the API is running." });
+    }
+  }
+
+  return (
+    <div className="rounded-xl border border-line bg-panel">
+      <div className="grid grid-cols-1 gap-4 p-4 md:grid-cols-2">
+        <div><Label>API URL</Label><Input value={url} onChange={(e) => { setUrl(e.target.value); setProbe({ state: "idle" }); }} placeholder="http://localhost:8000" spellCheck={false} /></div>
+        <div>
+          <Label hint="workspace-scoped bearer key">API key</Label>
+          <div className="relative">
+            <Input type={show ? "text" : "password"} value={key} onChange={(e) => { setKey(e.target.value); setProbe({ state: "idle" }); }} className="pr-14 mono" spellCheck={false} autoComplete="off" />
+            <button type="button" onClick={() => setShow((v) => !v)} className="absolute inset-y-0 right-1 my-1 rounded px-2 text-[12px] text-muted hover:bg-subtle hover:text-fg">{show ? "Hide" : "Show"}</button>
+          </div>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-3 border-t border-line bg-subtle/40 px-4 py-2.5">
+        <div className="min-w-0 flex-1 text-[12.5px]" aria-live="polite">
+          {probe.state === "idle" && <span className="text-faint">{dirty ? "Unsaved changes. Test the connection before saving." : "Saved in this browser."}</span>}
+          {probe.state === "testing" && <span className="text-muted">Testing connection…</span>}
+          {probe.state === "ok" && <span className="inline-flex items-center gap-1.5 text-pass"><span className="h-2 w-2 rounded-full bg-pass" />{probe.detail}</span>}
+          {probe.state === "fail" && <span className="inline-flex items-center gap-1.5 text-fail"><span className="h-2 w-2 rounded-full bg-fail" />{probe.detail}</span>}
+        </div>
+        <Button onClick={test} disabled={!url || probe.state === "testing"}>Test connection</Button>
+        <Button variant="primary" disabled={!dirty} onClick={() => { config.save(url, key); location.reload(); }}>Save and reload</Button>
+      </div>
+    </div>
+  );
+}
+
+function NewKeyButton({ isAdmin }: { isAdmin: boolean }) {
+  const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
-  const create = useMutation({ meta: { success: "API key created" },  mutationFn: () => post("/api-keys", { name, email: email || null }), onSuccess: () => { setName(""); qc.invalidateQueries({ queryKey: ["api-keys"] }); } });
-  const revoke = useMutation({ meta: { success: "API key revoked", errorToast: true },  mutationFn: (id: string) => api(`/api-keys/${id}`, { method: "DELETE" }), onSuccess: () => qc.invalidateQueries({ queryKey: ["api-keys"] }) });
-  const isAdmin = me.data?.role === "admin";
+  const qc = useQueryClient();
+  const members = useQuery({ queryKey: ["members"], queryFn: () => api("/members"), enabled: isAdmin && open });
+  const create = useMutation({ meta: { success: "API key created" }, mutationFn: () => post("/api-keys", { name, email: email || null }), onSuccess: () => qc.invalidateQueries({ queryKey: ["api-keys"] }) });
+  const close = () => { setOpen(false); setName(""); setEmail(""); create.reset(); };
   return (
-    <Panel title="API keys" className="mt-4" actions={me.data && <span className="text-xs text-muted">{me.data.email} · <Badge>{me.data.role}</Badge></span>}>
-      <div className="mb-3 flex flex-wrap items-end gap-2">
-        <div className="w-56"><Label>Key name</Label><Input value={name} onChange={(e) => setName(e.target.value)} placeholder="ci-pipeline" /></div>
-        {isAdmin && <div className="w-64"><Label hint="admins only">For member</Label><Select value={email} onChange={(e) => setEmail(e.target.value)}><option value="">myself</option>{(members.data ?? []).map((m: any) => <option key={m.email} value={m.email}>{m.email} ({m.role})</option>)}</Select></div>}
-        <Button variant="primary" disabled={!name || create.isPending} onClick={() => create.mutate()}>Create key</Button>
-      </div>
-      {create.error && <div className="mb-3"><ErrorState error={create.error} /></div>}
-      {create.data && (
-        <div className="mb-3 rounded-md border border-warn/40 bg-warn/5 p-2.5">
-          <div className="mb-1 text-xs font-medium text-warn">{create.data.warning}</div>
-          <Mono copy={create.data.key} className="text-fg">{create.data.key}</Mono>
-        </div>
-      )}
-      {revoke.error && <div className="mb-3"><ErrorState error={revoke.error} /></div>}
-      <Query q={keys}>
-        {(rows: any[]) => (
-          <DataTable data={rows} dense empty="No keys" columns={[
-            { header: "Name", accessorKey: "name" },
-            { header: "Prefix", accessorKey: "prefix", cell: (c) => <span className="mono">{c.getValue()}…</span> },
-            { header: "Member", accessorKey: "user", cell: (c) => <span className="text-muted">{c.getValue()}</span> },
-            { header: "Created", accessorKey: "created_at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
-            { header: "Last used", accessorKey: "last_used_at", cell: (c) => <span className="text-muted">{c.getValue() ? ago(c.getValue()) : "never"}</span> },
-            { header: "Status", id: "s", cell: ({ row }) => row.original.revoked_at ? <Badge tone="fail">revoked {ago(row.original.revoked_at)}</Badge> : row.original.id === me.data?.api_key_id ? <Badge tone="info">this browser</Badge> : <Badge tone="pass">active</Badge> },
-            { header: "", id: "a", cell: ({ row }) => !row.original.revoked_at && row.original.id !== me.data?.api_key_id && <Button size="sm" variant="danger" onClick={async () => { if (await confirmAction({ title: `Revoke "${row.original.name}"?`, body: "Clients using this key get 401 from now on. A revoked key cannot be restored; create a new one instead.", confirmLabel: "Revoke key" })) revoke.mutate(row.original.id); }}>Revoke</Button> },
-          ]} />
+    <>
+      <Button variant="primary" onClick={() => setOpen(true)}>New API key</Button>
+      <Dialog open={open} onClose={close} title={create.data ? "Copy your new key" : "New API key"}>
+        {create.data ? (
+          <div className="space-y-4">
+            <p className="text-[13px] text-muted">{create.data.warning}</p>
+            <div className="rounded-lg border border-warn/40 bg-warn/5 px-3 py-2.5"><Mono copy={create.data.key} className="break-all text-fg">{create.data.key}</Mono></div>
+            <div className="flex justify-end"><Button variant="primary" onClick={close}>I've copied it</Button></div>
+          </div>
+        ) : (
+          <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (name) create.mutate(); }}>
+            <div><Label hint="where it will be used">Name</Label><Input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="ci-pipeline" /></div>
+            {isAdmin && (
+              <div><Label hint="admins can issue keys for others">For member</Label>
+                <Select value={email} onChange={(e) => setEmail(e.target.value)}><option value="">Myself</option>{(members.data ?? []).map((m: any) => <option key={m.email} value={m.email}>{m.email} ({m.role})</option>)}</Select>
+              </div>
+            )}
+            {create.error && <ErrorState error={create.error} />}
+            <div className="flex justify-end gap-2"><Button type="button" onClick={close}>Cancel</Button><Button type="submit" variant="primary" disabled={!name || create.isPending}>{create.isPending ? "Creating…" : "Create key"}</Button></div>
+          </form>
         )}
-      </Query>
-      <p className="mt-2 text-xs text-faint">Keys are stored hashed and shown once. A key never has more privileges than its member's role.</p>
-    </Panel>
+      </Dialog>
+    </>
+  );
+}
+
+function ApiKeysTable({ meKeyId }: { meKeyId?: string }) {
+  const keys = useQuery({ queryKey: ["api-keys"], queryFn: () => api("/api-keys") });
+  const qc = useQueryClient();
+  const [showRevoked, setShowRevoked] = useState(false);
+  const revoke = useMutation({ meta: { success: "API key revoked", errorToast: true }, mutationFn: (id: string) => api(`/api-keys/${id}`, { method: "DELETE" }), onSuccess: () => qc.invalidateQueries({ queryKey: ["api-keys"] }) });
+  return (
+    <Query q={keys}>
+      {(rows: any[]) => {
+        const revoked = rows.filter((r) => r.revoked_at).length;
+        const shown = showRevoked ? rows : rows.filter((r) => !r.revoked_at);
+        return (
+          <div className="overflow-hidden rounded-xl border border-line bg-panel">
+            <DataTable data={shown} dense empty="No active keys" columns={[
+              { header: "Name", accessorKey: "name", cell: ({ row }) => <div><div className={row.original.revoked_at ? "text-faint line-through" : "font-medium"}>{row.original.name}</div><div className="mono text-[11.5px] text-faint">{row.original.prefix}…</div></div> },
+              { header: "Member", accessorKey: "user", cell: (c) => <span className="text-muted">{c.getValue()}</span> },
+              { header: "Last used", accessorKey: "last_used_at", cell: ({ row }) => <span className="text-muted" title={`Created ${dt(row.original.created_at)}`}>{row.original.last_used_at ? ago(row.original.last_used_at) : "never"}</span> },
+              { header: "Status", id: "s", cell: ({ row }) => row.original.revoked_at ? <Badge tone="fail">revoked</Badge> : row.original.id === meKeyId ? <Badge tone="info">this browser</Badge> : <Badge tone="pass">active</Badge> },
+              { header: "", id: "a", cell: ({ row }) => <div className="flex justify-end">{!row.original.revoked_at && row.original.id !== meKeyId && <Button size="sm" variant="danger" disabled={revoke.isPending} onClick={async () => { if (await confirmAction({ title: `Revoke "${row.original.name}"?`, body: "Clients using this key get 401 from now on. A revoked key cannot be restored; create a new one instead.", confirmLabel: "Revoke key" })) revoke.mutate(row.original.id); }}>Revoke</Button>}</div> },
+            ]} />
+            {revoked > 0 && (
+              <button onClick={() => setShowRevoked((v) => !v)} className="w-full border-t border-line px-4 py-2 text-left text-[12.5px] text-muted hover:bg-subtle hover:text-fg">
+                {showRevoked ? "Hide revoked keys" : `Show ${revoked} revoked ${revoked === 1 ? "key" : "keys"}`}
+              </button>
+            )}
+          </div>
+        );
+      }}
+    </Query>
+  );
+}
+
+function MembersList() {
+  const members = useQuery({ queryKey: ["members"], queryFn: () => api("/members") });
+  return (
+    <Query q={members}>
+      {(rows: any[]) => (
+        <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-panel">
+          {rows.map((m) => (
+            <li key={m.email} className="flex items-center gap-3 px-4 py-2.5">
+              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-subtle text-[11.5px] font-semibold text-muted">{initials(m.email)}</span>
+              <div className="min-w-0 flex-1"><div className="truncate text-[13px] font-medium">{m.name || m.email}</div>{m.name && <div className="truncate text-[12px] text-muted">{m.email}</div>}</div>
+              <Badge tone={ROLE_TONE[m.role] ?? "neutral"}>{m.role}</Badge>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Query>
   );
 }
