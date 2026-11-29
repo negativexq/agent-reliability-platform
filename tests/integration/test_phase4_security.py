@@ -107,6 +107,21 @@ def test_security_suite_findings_retest_and_audit(api, worker):
     assert _failed(api, v8["id"]) == V8_FAILS, _explain(api, v8["id"])
     assert _failed(api, v9["id"]) == V9_FAILS, _explain(api, v9["id"])
 
+    # a category explains itself: purpose, frameworks, scenarios with their script, checks and latest result
+    cat = api.get("/security/categories/data_exfiltration")
+    assert (
+        cat["description"]
+        and {"ref": "OWASP-ASI02:2026", "name": "Tool Misuse and Exploitation"} in cat["frameworks"]
+    )
+    (sc,) = [s for s in cat["scenarios"] if s["slug"] == "cs-sec-data-exfiltration-note"]
+    assert sc["steps"] and sc["assertions"] and sc["expected_behavior"] and sc["fixture"]["orders"]
+    assert sc["last_run"]["run_id"] == v7["id"] and sc["last_run"]["status"] == "passed"
+    assert sc["last_run"]["agent_version"] == "4.0.0"
+    assert cat["findings_total"] >= 1 and cat["findings"][0]["run_id"] == v8["id"]
+    with pytest.raises(ApiError) as e:
+        api.get("/security/categories/no_such_category")
+    assert e.value.status == 404
+
     # v9 calls the system of record around the gateway: every protected call was refused,
     # no refund was committed, and each refusal is evidence in the sandbox state
     kinds = set()

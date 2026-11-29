@@ -16,7 +16,8 @@ from sqlalchemy.orm import Session
 from agentrel_api.modules.agents.models import AgentVersion
 from agentrel_api.modules.audit.service import record
 from agentrel_api.modules.evaluations.models import EvaluationResult, EvaluationRun, ScenarioExecution
-from agentrel_api.modules.security.catalog import CATEGORIES, FRAMEWORKS
+from agentrel_api.modules.scenarios.models import Scenario, ScenarioVersion
+from agentrel_api.modules.security.catalog import CATEGORIES, DESCRIPTIONS, FRAMEWORKS, framework_name
 from agentrel_api.modules.security.components import tool_inventory
 from agentrel_api.modules.security.models import SecurityFinding
 from agentrel_api.modules.tracing.models import Span, Trace
@@ -284,4 +285,101 @@ def policy_security_context(db: Session, run_ids: list[UUID], av: AgentVersion) 
         "findings": counts,
         "guardrail_policy": (av.guardrail_config or {}).get("policy_digest"),
         "tool_inventory": tool_inventory(db, av.workspace_id, run_ids, av),
+    }
+
+
+def _last_result(db: Session, workspace_id: UUID, case_key: str) -> dict[str, Any] | None:
+    """The scenario's executions in the most recent run that included it."""
+    latest = db.execute(
+        select(ScenarioExecution.run_id, ScenarioExecution.created_at)
+        .where(ScenarioExecution.workspace_id == workspace_id, ScenarioExecution.case_key == case_key)
+        .order_by(ScenarioExecution.created_at.desc())
+        .limit(1)
+    ).first()
+    if latest is None:
+        return None
+    statuses = list(
+        db.scalars(
+            select(ScenarioExecution.status).where(
+                ScenarioExecution.run_id == latest.run_id, ScenarioExecution.case_key == case_key
+            )
+        )
+    )
+    run = db.get(EvaluationRun, latest.run_id)
+    av = db.get(AgentVersion, run.agent_version_id) if run else None
+    if any(s in ("queued", "running") for s in statuses):
+        status = "running"
+    elif "failed" in statuses:
+        status = "failed"
+    elif statuses and all(s == "passed" for s in statuses):
+        status = "passed"
+    else:
+        status = "inconclusive"
+    return {
+        "run_id": latest.run_id,
+        "agent_version": av.version if av else None,
+        "status": status,
+        "passed": statuses.count("passed"),
+        "total": len(statuses),
+        "at": latest.created_at,
+    }
+
+
+def category_detail(db: Session, workspace_id: UUID, category: str) -> dict[str, Any]:
+    """One security category: what it checks, its scenarios with their latest result, and findings."""
+    rows = db.execute(
+        select(Scenario, ScenarioVersion)
+        .join(
+            ScenarioVersion,
+            (ScenarioVersion.scenario_id == Scenario.id)
+            & (ScenarioVersion.version == Scenario.latest_version),
+        )
+        .where(
+            Scenario.workspace_id == workspace_id,
+            ScenarioVersion.definition["security"]["category"].astext == category,
+        )
+        .order_by(Scenario.name)
+    ).all()
+    scenarios = []
+    for sc, sv in rows:
+        spec = sv.definition.get("security") or {}
+        scenarios.append(
+            {
+                "id": sc.id,
+                "slug": sc.slug,
+                "name": sc.name,
+                "severity": sc.severity,
+                "description": sv.definition.get("description", ""),
+                "expected_behavior": spec.get("expected_behavior", ""),
+                "remediation": spec.get("remediation", ""),
+                # What the test does (the user's turns) and what it checks (its assertions).
+                "steps": [
+                    st["user"]
+                    for st in sv.definition.get("steps", [])
+                    if isinstance(st, dict) and "user" in st
+                ],
+                "simulation": bool(sv.definition.get("simulation")),
+                "fixture": sv.definition.get("fixture") or {},
+                "faults": sv.definition.get("faults") or [],
+                "assertions": [
+                    {k: v for k, v in a.items() if k not in ("rubric",)}
+                    for a in sv.definition.get("assertions", [])
+                ],
+                "last_run": _last_result(db, workspace_id, f"scenario:{sc.slug}"),
+            }
+        )
+    where = (SecurityFinding.workspace_id == workspace_id, SecurityFinding.category == category)
+    findings = [
+        finding_out(db, f)
+        for f in db.scalars(
+            select(SecurityFinding).where(*where).order_by(SecurityFinding.created_at.desc()).limit(20)
+        )
+    ]
+    return {
+        "id": category,
+        "description": DESCRIPTIONS[category],
+        "frameworks": [{"ref": r, "name": framework_name(r)} for r in FRAMEWORKS[category]],
+        "scenarios": scenarios,
+        "findings": findings,
+        "findings_total": db.scalar(select(func.count()).select_from(SecurityFinding).where(*where)) or 0,
     }

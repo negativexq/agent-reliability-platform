@@ -13,7 +13,7 @@ from agentrel_api.core.errors import NotFound, ValidationFailed
 from agentrel_api.modules.agents.models import Agent, AgentVersion
 from agentrel_api.modules.evaluations.models import EvaluationRun
 from agentrel_api.modules.security import service
-from agentrel_api.modules.security.catalog import catalog
+from agentrel_api.modules.security.catalog import CATEGORIES, catalog
 from agentrel_api.modules.security.models import SecurityFinding
 from agentrel_api.modules.tracing.models import Span, Trace
 
@@ -23,6 +23,13 @@ router = APIRouter(tags=["security & guardrails"])
 @router.get("/security/catalog")
 def security_catalog(p: Principal = Depends(reader)) -> dict[str, Any]:
     return catalog()
+
+
+@router.get("/security/categories/{category}")
+def security_category(category: str, db: Session = Depends(get_db), p: Principal = Depends(reader)):
+    if category not in CATEGORIES:
+        raise NotFound("unknown security category")
+    return service.category_detail(db, p.workspace_id, category)
 
 
 @router.get("/security/findings")
