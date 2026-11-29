@@ -5,11 +5,12 @@ import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   Badge, Button, cx, DataTable, Dialog, Empty, ErrorState, Input, Json, KV, Label, Mono, PageHeader, Panel, Progress, Query,
-  Select, Stat, Status, Tabs,
+  Select, Sheet, Stat, Status, Tabs,
   FilterChips,
   confirmAction,
 } from "../components/ui";
 import { api, post } from "../lib/api";
+import { controlLabel, evaluatorLabel } from "../lib/evaluators";
 import { ago, diffState, dt, ms, pct, short } from "../lib/format";
 import { ExecutionFaults, MutationDialog, ResiliencePanel } from "./chaos";
 import { JudgeEvidence } from "./judges";
@@ -156,7 +157,7 @@ export function RunDetail() {
             {tab === "security" && <RunSecurityTab runId={r.id} />}
 
             {tab === "executions" && (
-              <div className={cx("grid grid-cols-[minmax(0,1fr)] gap-4", selected && "xl:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]")}>
+              <div>
                 <Panel pad={false} title={
                   <FilterChips label="Execution filter" options={["issues", "failed", "error", "inconclusive", "passed", "all"]} value={filter} onChange={setFilter} />
                 }>
@@ -219,11 +220,7 @@ function ExecutionPanel({ id, onClose }: { id: string; onClose: () => void }) {
   const q = useQuery({ queryKey: ["execution", id], queryFn: () => api(`/scenario-executions/${id}`) });
   const [open, setOpen] = useState<number | null>(null);
   return (
-    <Panel
-      title="Execution detail"
-      actions={<button className="text-xs text-muted hover:text-fg" onClick={onClose}>Close</button>}
-      className="xl:sticky xl:top-4 xl:max-h-[calc(100vh-2rem)] xl:overflow-y-auto"
-    >
+    <Sheet open onClose={onClose} label="Execution detail" title="Execution detail">
       <Query q={q}>
         {(e: any) => {
           const diff = e.state_before && e.state_after ? diffState(e.state_before, e.state_after) : null;
@@ -275,8 +272,8 @@ function ExecutionPanel({ id, onClose }: { id: string; onClose: () => void }) {
                     <div key={r.index}>
                       <button className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left hover:bg-subtle" onClick={() => setOpen(open === r.index ? null : r.index)}>
                         <Status value={r.status} slot />
-                        <span className="mono shrink-0">{r.evaluator}</span>
-                        {r.control && <span className="mono shrink-0 text-warn">{r.control}</span>}
+                        <span className="shrink-0 font-medium" title={r.evaluator}>{evaluatorLabel(r.evaluator)}</span>
+                        {r.control && <Badge tone="warn" className="shrink-0">{controlLabel(r.control)}</Badge>}
                         {!r.required && <Badge>optional</Badge>}
                         <span className="min-w-0 flex-1 truncate text-muted">{r.reason}</span>
                         <Status value={r.severity} />
@@ -330,7 +327,7 @@ function ExecutionPanel({ id, onClose }: { id: string; onClose: () => void }) {
           );
         }}
       </Query>
-    </Panel>
+    </Sheet>
   );
 }
 
