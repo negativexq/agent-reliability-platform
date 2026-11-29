@@ -5,14 +5,15 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from agentrel_api.core.auth import ROLE_RANK, Principal, generate_key, hash_key, reader
+from agentrel_api.core.config import get_settings
 from agentrel_api.core.db import get_db, utcnow
 from agentrel_api.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from agentrel_api.modules.audit.service import record
-from agentrel_api.modules.identity.models import ApiKey, Membership, User
+from agentrel_api.modules.identity.models import ApiKey, Membership, User, Workspace
 
 router = APIRouter(tags=["identity"])
 
@@ -32,7 +33,94 @@ def key_out(k: ApiKey, email: str) -> dict[str, Any]:
 @router.get("/me")
 def me(p: Principal = Depends(reader), db: Session = Depends(get_db)) -> dict[str, Any]:
     name = db.scalar(select(User.name).where(User.email == p.email))
-    return {"email": p.email, "name": name, "role": p.role, "workspace_id": p.workspace_id, "api_key_id": p.api_key_id}
+    return {
+        "email": p.email,
+        "name": name,
+        "role": p.role,
+        "workspace_id": p.workspace_id,
+        "api_key_id": p.api_key_id,
+    }
+
+
+# Ceilings the API actually enforces (see core/config.py). Settings that exist but are not
+# enforced anywhere are deliberately left out, so the console never shows a limit that does nothing.
+LIMITS: list[tuple[str, str, str, str]] = [
+    (
+        "max_executions_per_run",
+        "Executions per evaluation run",
+        "count",
+        "Scenarios x repeats; larger runs are rejected.",
+    ),
+    (
+        "max_repeats",
+        "Repeats per scenario",
+        "count",
+        "How many times one scenario may run in a single evaluation.",
+    ),
+    ("max_import_items", "Items per dataset import", "count", "Rows accepted in one dataset upload."),
+    ("max_request_bytes", "Request size", "bytes", "Largest request body the API accepts."),
+    (
+        "max_judge_calls_per_execution",
+        "LLM judge calls per execution",
+        "count",
+        "Stops runaway model usage in one execution.",
+    ),
+    (
+        "max_calibration_items",
+        "Items per calibration set",
+        "count",
+        "Human-labelled items a calibration run may use.",
+    ),
+    (
+        "worker_concurrency",
+        "Parallel jobs per worker",
+        "count",
+        "Executions one worker process runs at the same time.",
+    ),
+]
+
+
+@router.get("/workspace")
+def workspace(p: Principal = Depends(reader), db: Session = Depends(get_db)) -> dict[str, Any]:
+    """The caller's workspace: identity, what it contains, and the limits the server enforces."""
+    from agentrel_api.modules.agents.models import Agent
+    from agentrel_api.modules.datasets.models import Dataset
+    from agentrel_api.modules.evaluations.models import EvaluationRun
+    from agentrel_api.modules.releases.models import Release
+
+    ws = db.get(Workspace, p.workspace_id)
+    if ws is None:
+        raise NotFound("workspace not found")
+
+    def count(model: Any, *where: Any) -> int:
+        return (
+            db.scalar(select(func.count()).select_from(model).where(model.workspace_id == ws.id, *where)) or 0
+        )
+
+    s = get_settings()
+    out: dict[str, Any] = {
+        "id": ws.id,
+        "slug": ws.slug,
+        "name": ws.name,
+        "created_at": ws.created_at,
+        "usage": {
+            "members": count(Membership),
+            "active_api_keys": count(ApiKey, ApiKey.revoked_at.is_(None)),
+            "agents": count(Agent),
+            "datasets": count(Dataset),
+            "evaluation_runs": count(EvaluationRun),
+            "releases": count(Release),
+        },
+        "limits": [
+            {"key": k, "label": label, "unit": unit, "value": getattr(s, k), "description": d}
+            for k, label, unit, d in LIMITS
+        ],
+    }
+    # Host allowlists describe internal infrastructure: only admins see them.
+    if p.has_role("admin"):
+        out["allowed_agent_hosts"] = s.allowed_hosts
+        out["allowed_model_hosts"] = s.model_hosts
+    return out
 
 
 @router.get("/members")
