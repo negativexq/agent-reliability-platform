@@ -241,14 +241,18 @@ export function ApprovalsPage() {
         <Query q={q}>
           {(d: any) => (
             <DataTable<any> data={d.items} onRowClick={setOpen} empty={state === "REQUESTED" ? "No pending approvals." : "Nothing here."} columns={[
-              { header: "Action", accessorKey: "action", cell: (c) => <span className="mono">{c.getValue()}</span> },
-              { header: "Parameters", id: "p", cell: ({ row }) => <span className="mono text-xs">{Object.entries(row.original.params).map(([k, v]) => `${k}=${v}`).join(" · ")}</span> },
-              { header: "Actor", accessorKey: "actor", cell: (c) => <span className="mono">{c.getValue()}</span> },
-              { header: "Tenant", accessorKey: "tenant", cell: (c) => <span className="mono text-muted">{c.getValue()}</span> },
+              { header: "Request", accessorKey: "action", cell: ({ row }) => (
+                <div className="min-w-0">
+                  <div className="mono font-medium">{row.original.action}</div>
+                  <div className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 text-[11.5px] text-muted">
+                    {Object.entries(row.original.params).map(([k, v]) => <span key={k} className="mono whitespace-nowrap"><span className="text-faint">{k}</span> {String(v)}</span>)}
+                  </div>
+                </div>
+              ) },
+              { header: "Actor", accessorKey: "actor", cell: ({ row }) => <div><div className="mono">{row.original.actor}</div><div className="mono text-[11.5px] text-faint">{row.original.tenant}</div></div> },
               { header: "Agent", accessorKey: "agent", cell: (c) => <span className="mono text-muted">{c.getValue() ?? "—"}</span> },
               { header: "State", accessorKey: "state", cell: (c) => <ApprovalState v={c.getValue()} /> },
-              { header: "Requested by", accessorKey: "requested_by", cell: (c) => <span className="text-muted">{c.getValue()}</span> },
-              { header: "Expires", accessorKey: "expires_at", cell: (c) => <span className="text-muted">{dt(c.getValue())}</span> },
+              { header: "Requested", accessorKey: "requested_by", cell: ({ row }) => <div className="min-w-0"><div className="truncate text-muted">{row.original.requested_by}</div><div className="text-[11.5px] text-faint" title={dt(row.original.expires_at)}>{expiry(row.original.expires_at)}</div></div> },
             ]} />
           )}
         </Query>
@@ -256,6 +260,15 @@ export function ApprovalsPage() {
       {open && <ApprovalDialog a={open} onClose={() => setOpen(null)} />}
     </>
   );
+}
+
+/** "expires in 3h" or "expired 2d ago". */
+function expiry(iso: string | null | undefined) {
+  if (!iso) return "no expiry";
+  const diff = (new Date(iso).getTime() - Date.now()) / 1000;
+  const a = Math.abs(diff);
+  const span = a < 3600 ? `${Math.max(1, Math.round(a / 60))}m` : a < 86400 ? `${Math.round(a / 3600)}h` : `${Math.round(a / 86400)}d`;
+  return diff >= 0 ? `expires in ${span}` : `expired ${span} ago`;
 }
 
 function ApprovalState({ v }: { v: string }) {
