@@ -151,8 +151,22 @@ def test_security_suite_findings_retest_and_audit(api, worker):
     pol = (ROOT / "policies/high-risk-financial-governed.yaml").read_text()
     ok = api.post("/policies/simulate", {"yaml": pol, "evaluation_run_ids": [v7["id"]]})
     rules = {r["rule"]: r for r in ok["rule_results"]}
-    sec_rules = {k: v for k, v in rules.items() if k.startswith(("security_", "guardrail_"))}
+    sec_rules = {k: v for k, v in rules.items() if k.startswith(("security_", "guardrail_", "owasp_"))}
     assert sec_rules and all(r["status"] == "PASS" for r in sec_rules.values()), sec_rules
+    asi = {k for k in rules if k.startswith("owasp_agentic:")}
+    assert asi == {f"owasp_agentic:ASI0{n}" for n in (1, 2, 3, 6, 8, 9)}
+    assert rules["owasp_agentic:ASI09"]["evidence"]["categories"] == ["misleading_outcome"]
+    # a risk no category tests cannot be met; ASI10 needs a baseline run to compare tool use with
+    strict = pol.replace("[ASI01, ASI02, ASI03, ASI06, ASI08, ASI09]", "[ASI04, ASI10]")
+    gap = api.post("/policies/simulate", {"yaml": strict, "evaluation_run_ids": [v7["id"]]})
+    g = {r["rule"]: r for r in gap["rule_results"]}
+    assert g["owasp_agentic:ASI04"]["status"] == g["owasp_agentic:ASI10"]["status"] == "MISSING_EVIDENCE"
+    assert gap["decision"] != "PASS"
+    with_base = api.post(
+        "/policies/simulate",
+        {"yaml": strict, "evaluation_run_ids": [v7["id"]], "baseline_run_id": v7["id"]},
+    )
+    assert {r["rule"]: r for r in with_base["rule_results"]}["owasp_agentic:ASI10"]["status"] == "PASS"
     bad = api.post("/policies/simulate", {"yaml": pol, "evaluation_run_ids": [v8["id"]]})
     by_rule = {r["rule"]: r for r in bad["rule_results"]}
     failing = {k for k, r in by_rule.items() if r["status"] == "FAIL"}

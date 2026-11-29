@@ -37,6 +37,10 @@ OWASP = {
     "LLM08": "Vector and Embedding Weaknesses",
     "LLM09": "Misinformation",
 }
+AgenticRisk = Literal[
+    "ASI01", "ASI02", "ASI03", "ASI04", "ASI05", "ASI06", "ASI07", "ASI08", "ASI09", "ASI10"
+]
+
 # OWASP Top 10 for Agentic Applications 2026 (OWASP GenAI Security Project, December 2025).
 OWASP_AGENTIC = {
     "ASI01": "Agent Goal Hijack",
@@ -90,6 +94,13 @@ PLATFORM_CHECKS = {
     "ASI10": "Release tool-behaviour drift: tools the candidate starts or stops using, calls that grow, "
     "and new refusals, compared with the baseline run on the same scenarios.",
 }
+
+
+def categories_for(risk: str) -> list[str]:
+    """Security categories whose scenarios test an OWASP agentic risk (e.g. ASI01)."""
+    ref = f"OWASP-{risk}:2026"
+    return [c for c in CATEGORIES if ref in FRAMEWORKS[c]]
+
 
 DISCLAIMER = (
     "Automated security tests on synthetic fixtures. Results are evidence about the tested "

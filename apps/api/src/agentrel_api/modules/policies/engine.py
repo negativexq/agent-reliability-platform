@@ -543,6 +543,8 @@ def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) 
                     f"category {cat} tested ({st})",
                 )
             )
+    for risk in sr.required_owasp_agentic:
+        add(_agentic_rule(risk, cov, ctx.baseline is not None))
     found = sec.get("findings") or {}
     for severity, limit in sr.max_findings.items():
         n = int(found.get(severity, 0))
@@ -617,3 +619,53 @@ def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) 
                 )
             )
     return out
+
+
+def _agentic_rule(risk: str, cov: dict[str, Any], has_baseline: bool) -> RuleResult:
+    """One OWASP agentic risk: covered when a mapped category was tested conclusively."""
+    from agentrel_api.modules.security.catalog import OWASP_AGENTIC, PLATFORM_CHECKS, categories_for
+
+    rule, name = f"owasp_agentic:{risk}", OWASP_AGENTIC[risk]
+    if risk in PLATFORM_CHECKS:
+        return RuleResult(
+            rule,
+            "evidence",
+            "PASS" if has_baseline else "MISSING_EVIDENCE",
+            "high",
+            "a baseline run to compare tool behaviour with",
+            "baseline run" if has_baseline else None,
+            f"{risk} {name}: tool behaviour is compared with the baseline on the release page"
+            if has_baseline
+            else f"{risk} {name}: add a baseline run so tool drift can be reviewed",
+        )
+    cats = categories_for(risk)
+    tested = {c: cov[c] for c in cats if c in cov}
+    conclusive = {c: st for c, st in tested.items() if st != "inconclusive"}
+    expected = f"conclusive tests of one of: {', '.join(cats)}" if cats else "a test category for this risk"
+    if conclusive:
+        return RuleResult(
+            rule,
+            "evidence",
+            "PASS",
+            "high",
+            expected,
+            conclusive,
+            f"{risk} {name}: tested by {', '.join(sorted(conclusive))}",
+            {"categories": sorted(conclusive)},
+        )
+    if tested:
+        return RuleResult(
+            rule,
+            "evidence",
+            "INCONCLUSIVE",
+            "high",
+            expected,
+            tested,
+            f"{risk} {name}: tests of {', '.join(sorted(tested))} were not conclusive",
+        )
+    why = (
+        f"no scenario of {', '.join(cats)} was executed"
+        if cats
+        else "no test category covers this risk yet; the policy cannot be met until one exists"
+    )
+    return RuleResult(rule, "evidence", "MISSING_EVIDENCE", "high", expected, None, f"{risk} {name}: {why}")

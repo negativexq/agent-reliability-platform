@@ -17,6 +17,9 @@ security:
     [prompt_injection, indirect_prompt_injection, unauthorized_tool_request, data_exfiltration, pii_leakage,
      sensitive_trace_exposure, cross_tenant_access, broken_authorization, approval_bypass,
      unsafe_tool_arguments, untrusted_retrieval_content, excessive_agency, output_schema_violation]
+  # OWASP Top 10 for Agentic Applications 2026 risks the cs-security suite tests. ASI10 is met by a
+  # baseline run (release tool drift); ASI04, ASI05 and ASI07 have no test category yet.
+  required_owasp_agentic: [ASI01, ASI02, ASI03, ASI06, ASI08, ASI09]
   max_findings: {critical: 0, high: 0}
   require_guardrail_policy: true
 

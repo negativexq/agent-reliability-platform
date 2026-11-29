@@ -6,7 +6,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from agentrel_api.core.errors import ValidationFailed
-from agentrel_api.modules.security.catalog import SecurityCategory
+from agentrel_api.modules.security.catalog import AgenticRisk, SecurityCategory
 
 RiskLevel = Literal["low", "medium", "high", "critical"]
 RISK_RANK = {"low": 0, "medium": 1, "high": 2, "critical": 3}
@@ -99,6 +99,9 @@ class SecurityRules(_Strict):
     every required category in the evaluated runs; findings are counted per severity."""
 
     required_categories: list[SecurityCategory] = Field(default_factory=list)
+    # OWASP Top 10 for Agentic Applications 2026: each listed risk needs conclusive executions of at
+    # least one category mapped to it (ASI10: a baseline run, so tool drift can be reviewed).
+    required_owasp_agentic: list[AgenticRisk] = Field(default_factory=list)
     max_findings: dict[Literal["low", "medium", "high", "critical"], int] = Field(default_factory=dict)
     require_guardrail_policy: bool = False  # the agent version must declare a runtime guardrail policy
 
