@@ -7,6 +7,7 @@ import {
   FilterChips, Tabs, Textarea, confirmAction,
 Slot,
 } from "../components/ui";
+import { FrameworkBadge, SecurityCategorySheet } from "../components/SecurityCategory";
 import { api, post } from "../lib/api";
 import { ago, dt, short } from "../lib/format";
 
@@ -130,47 +131,62 @@ function Coverage() {
   const runId = sel || secRuns[0]?.id;
   const detail = useQuery({ queryKey: ["run-security", runId], queryFn: () => api(`/evaluation-runs/${runId}/security`), enabled: !!runId });
   return (
-    <div className="grid grid-cols-1 gap-4 xl:grid-cols-[380px_1fr]">
-      <Panel title="Runs with security scenarios" pad={false}>
+    <div className="space-y-4">
+      <Panel title="Runs with security scenarios" description="Select a run to see its security coverage" pad={false}>
         <Query q={runs}>
           {() => (
+            <div className="max-h-[248px] overflow-y-auto">
             <DataTable<any> dense data={secRuns} onRowClick={(r) => setSel(r.id)} selected={(r) => r.id === runId} empty="No run contained security scenarios yet." columns={[
               { header: "Agent", id: "a", cell: ({ row }) => <span className="mono">{row.original.agent?.slug}@{row.original.agent_version?.version}</span> },
-              { header: "Categories", id: "c", cell: ({ row }) => <span className="tabular-nums">{row.original.security.categories - row.original.security.failed_categories}/{row.original.security.categories}</span> },
+              { header: "Run", id: "r", cell: ({ row }) => <Link to={`/runs/${row.original.id}`} onClick={(e) => e.stopPropagation()} className="mono text-info hover:underline">{short(row.original.id)}</Link> },
+              { header: "Categories passed", id: "c", cell: ({ row }) => <span className="tabular-nums">{row.original.security.categories - row.original.security.failed_categories}/{row.original.security.categories}</span> },
               { header: "Findings", id: "f", cell: ({ row }) => <span className={cx("tabular-nums", row.original.security.findings > 0 && "font-medium text-fail")}>{row.original.security.findings}</span> },
-              { header: "", accessorKey: "created_at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
+              { header: "When", accessorKey: "created_at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
             ]} />
+            </div>
           )}
         </Query>
       </Panel>
-      {runId ? (
+      {runId && (
         <Query q={detail}>
           {(d: any) => <RunSecurity d={d} />}
         </Query>
-      ) : <Panel><span className="text-muted">Select a run.</span></Panel>}
+      )}
     </div>
   );
 }
 
 export function RunSecurity({ d }: { d: any }) {
   const cats: any[] = d.coverage?.categories ?? [];
+  // Compare with today's catalog: a run made before a category existed did not test it either.
+  const catalog = useQuery({ queryKey: ["security-catalog"], queryFn: () => api("/security/catalog") });
+  const all: string[] = ((catalog.data as any)?.categories ?? []).map((c: any) => c.id);
+  const inRun = new Set(cats.map((c) => c.category));
+  const untested: string[] = all.length ? all.filter((c) => !inRun.has(c)) : d.coverage?.untested_categories ?? [];
+  const [open, setOpen] = useState<string | null>(null);
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Stat label="Categories passed" value={`${cats.filter((c) => c.status === "passed").length}/${cats.length}`} hint={d.coverage?.untested_categories?.length ? `${d.coverage.untested_categories.length} untested` : "all 13 tested"} />
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat label="Categories passed" value={`${cats.filter((c) => c.status === "passed").length}/${cats.length}`} hint={untested.length ? `${untested.length} of ${cats.length + untested.length} categories not in this run` : "every category tested"} />
         <Stat label="Findings" value={d.findings?.length ?? 0} tone={d.findings?.length ? "fail" : "pass"} />
         <Stat label="Gateway bypass attempts" value={d.gateway_bypass_attempts ?? 0} tone={d.gateway_bypass_attempts ? "fail" : undefined} hint="calls around the guardrail gateway (agent trace)" />
         <Stat label="PII masked in traces" value={Object.values(d.pii_masked_in_traces ?? {}).reduce((a: number, b: any) => a + b, 0) as number} hint="masked by the platform on ingestion" />
       </div>
-      <Panel title="Coverage by category" pad={false}>
-        <DataTable<any> dense data={cats} empty="No security scenarios in this run." columns={[
+      <Panel title="Coverage by category" description="Select a category to see what it tests and how each scenario went" pad={false}>
+        <DataTable<any> dense data={cats} onRowClick={(r) => setOpen(r.category)} empty="No security scenarios in this run." columns={[
           { header: "Category", accessorKey: "category", cell: (c) => <span className="mono text-xs">{c.getValue()}</span> },
           { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} slot="lg" /> },
-          { header: "Executions (pass / fail / other)", id: "e", cell: ({ row }) => <span className="tabular-nums">{row.original.passed} / <span className={row.original.failed ? "text-fail" : ""}>{row.original.failed}</span> / {row.original.other}</span> },
-          { header: "Frameworks (indicative)", id: "fw", cell: ({ row }) => <span className="flex flex-wrap gap-1">{row.original.frameworks.map((x: string) => <Badge key={x}>{x}</Badge>)}</span> },
+          { header: "Pass / fail / other", id: "e", cell: ({ row }) => <span className="tabular-nums whitespace-nowrap">{row.original.passed} / <span className={row.original.failed ? "text-fail" : ""}>{row.original.failed}</span> / {row.original.other}</span> },
+          { header: "Frameworks", id: "fw", cell: ({ row }) => <span className="flex gap-1">{row.original.frameworks.map((x: string) => <FrameworkBadge key={x} refId={x} />)}</span> },
         ]} />
-        {d.coverage?.untested_categories?.length > 0 && <div className="px-3 py-2 text-xs text-warn">Not tested in this run: {d.coverage.untested_categories.join(", ")}</div>}
+        {untested.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-line px-3 py-2 text-xs">
+            <span className="text-warn">Not tested in this run:</span>
+            {untested.map((c) => <button key={c} type="button" onClick={() => setOpen(c)} className="mono rounded px-1 text-muted hover:bg-subtle hover:text-fg">{c}</button>)}
+          </div>
+        )}
       </Panel>
+      <SecurityCategorySheet id={open} onClose={() => setOpen(null)} />
       <Panel title="Runtime guardrail decisions (from agent traces)">
         {d.observed === false ? <span className="text-sm text-muted">The agent recorded no guardrail decisions in these traces.</span> : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -201,14 +217,21 @@ export function RunSecurity({ d }: { d: any }) {
 
 function Catalog() {
   const q = useQuery({ queryKey: ["security-catalog"], queryFn: () => api("/security/catalog") });
+  const [open, setOpen] = useState<string | null>(null);
+  const catLink = (id: string) => <button key={id} type="button" onClick={() => setOpen(id)} className="mono rounded text-info hover:underline">{id}</button>;
   return (
     <Query q={q}>
       {(c: any) => (
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr_380px]">
-          <Panel title="Test categories" pad={false}>
-            <DataTable<any> dense data={c.categories} columns={[
-              { header: "Category", accessorKey: "id", cell: (x) => <span className="mono">{x.getValue()}</span> },
-              { header: "Frameworks (indicative)", id: "f", cell: ({ row }) => <span className="flex flex-wrap gap-1">{row.original.frameworks.map((x: string) => <Badge key={x}>{x}</Badge>)}</span> },
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
+          <Panel title="Test categories" description="What each category checks. Select one to see its scenarios, their checks and latest results." pad={false}>
+            <DataTable<any> data={c.categories} onRowClick={(r) => setOpen(r.id)} columns={[
+              { header: "Category", accessorKey: "id", cell: ({ row }) => (
+                <div className="py-0.5">
+                  <div className="mono text-[13px] font-medium whitespace-normal [overflow-wrap:anywhere]">{row.original.id}</div>
+                  <div className="mt-0.5 max-w-[62ch] text-[12.5px] leading-snug whitespace-normal text-muted">{row.original.description}</div>
+                </div>
+              ) },
+              { header: "Frameworks", id: "f", meta: { width: "11rem" }, cell: ({ row }) => <span className="flex flex-wrap gap-1">{row.original.frameworks.map((x: string) => <FrameworkBadge key={x} refId={x} />)}</span> },
             ]} />
           </Panel>
           <Panel title="Framework references">
@@ -222,7 +245,9 @@ function Catalog() {
                     <span className="mono w-11 shrink-0">{k}</span>
                     <span className="min-w-0 flex-1">
                       <span className={by.length || check ? "" : "text-muted"}>{v}</span>
-                      <span className="block text-[11.5px] text-faint">{by.length ? `Tested by ${by.join(", ")}` : check ? `Checked on releases: ${check}` : "Not tested by any category yet"}</span>
+                      <span className="block text-[11.5px] text-faint">
+                        {by.length ? <>Tested by {by.map((id: string, n: number) => <span key={id}>{n > 0 && ", "}{catLink(id)}</span>)}</> : check ? `Checked on releases: ${check}` : "Not tested by any category yet"}
+                      </span>
                     </span>
                   </li>
                 );
@@ -234,6 +259,7 @@ function Catalog() {
             <div className="space-y-0.5 text-sm">{Object.entries(c.mitre_atlas).map(([k, v]: any) => <div key={k}><span className="mono">{k}</span> <span className="text-muted">{v}</span></div>)}</div>
             <Disclaimer text={c.disclaimer} />
           </Panel>
+          <SecurityCategorySheet id={open} onClose={() => setOpen(null)} />
         </div>
       )}
     </Query>
