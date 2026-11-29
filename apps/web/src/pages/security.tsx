@@ -251,7 +251,7 @@ export function ApprovalsPage() {
               ) },
               { header: "Actor", accessorKey: "actor", cell: ({ row }) => <div><div className="mono">{row.original.actor}</div><div className="mono text-[11.5px] text-faint">{row.original.tenant}</div></div> },
               { header: "Agent", accessorKey: "agent", cell: (c) => <span className="mono text-muted">{c.getValue() ?? "—"}</span> },
-              { header: "State", accessorKey: "state", cell: (c) => <ApprovalState v={c.getValue()} /> },
+              { header: "State", accessorKey: "state", cell: (c) => <span className="inline-flex min-w-[6.75rem]"><ApprovalState v={c.getValue()} /></span> },
               { header: "Requested", accessorKey: "requested_by", cell: ({ row }) => <div className="min-w-0"><div className="truncate text-muted">{row.original.requested_by}</div><div className="text-[11.5px] text-faint" title={dt(row.original.expires_at)}>{expiry(row.original.expires_at)}</div></div> },
             ]} />
           )}
