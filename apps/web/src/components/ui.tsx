@@ -419,8 +419,20 @@ export function Badge({ children, tone = "neutral", className }: { children: Rea
  * Status badge. `slot` reserves a fixed width so the text after it lines up across list rows
  * (PASS and FAIL, or BLOCK and REVIEW, are different widths).
  */
-export function Status({ value, className, compact, slot }: { value: string | null | undefined; className?: string; compact?: boolean; slot?: boolean }) {
-  if (slot) return <span className="inline-flex min-w-[4.25rem] shrink-0"><Status value={value} className={className} compact={compact} /></span>;
+const SLOT_W = { sm: "min-w-[4.25rem]", md: "min-w-[5.75rem]", lg: "min-w-[7.25rem]" } as const;
+type SlotSize = keyof typeof SLOT_W;
+
+/**
+ * Reserves a fixed width for a badge so its column (or the text after it) does not move when the
+ * value changes, e.g. CONSUMED vs EXPIRED after a filter or page change.
+ * sm: PASS / FAIL verdicts · md: severity and risk · lg: run status and release decisions.
+ */
+export function Slot({ size = "md", children }: { size?: SlotSize; children: ReactNode }) {
+  return <span className={cx("inline-flex shrink-0", SLOT_W[size])}>{children}</span>;
+}
+
+export function Status({ value, className, compact, slot }: { value: string | null | undefined; className?: string; compact?: boolean; slot?: boolean | SlotSize }) {
+  if (slot) return <Slot size={slot === true ? "sm" : slot}><Status value={value} className={className} compact={compact} /></Slot>;
   if (!value) return <span className="text-faint">—</span>;
   // "completed" is the normal outcome of a run: show a quiet check so the states that need
   // attention (running, failed, cancelled) are the ones that stand out.
@@ -497,8 +509,43 @@ export function Empty({ title, children, icon: IconC = Inbox }: { title: string;
   );
 }
 
-export function Query<T>({ q, children, empty }: { q: { data?: T; isLoading: boolean; error: unknown; isPlaceholderData?: boolean }; children: (d: T) => ReactNode; empty?: (d: T) => ReactNode | null }) {
-  if (q.isLoading) return <Loading />;
+/**
+ * Page-shaped placeholder for detail pages and dashboards that load in one request:
+ * a title block (unless the page header is already rendered), a row of summary cards and two panels.
+ */
+export function PageSkeleton({ header = true }: { header?: boolean }) {
+  return (
+    <div className="space-y-4" role="status" aria-label="Loading…">
+      {header && (
+        <div className="mb-6 space-y-2.5 pt-1">
+          <span className="skeleton block h-3 w-28 rounded" />
+          <span className="skeleton block h-6 w-72 rounded" />
+          <span className="skeleton block h-3.5 w-[min(32rem,80%)] rounded opacity-60" />
+        </div>
+      )}
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className="space-y-3 rounded-xl border border-line bg-panel p-4">
+            <span className="skeleton block h-3 w-24 rounded opacity-70" />
+            <span className="skeleton block h-7 w-16 rounded" />
+          </div>
+        ))}
+      </div>
+      {[0, 1].map((i) => (
+        <div key={i} className="overflow-hidden rounded-xl border border-line bg-panel">
+          <div className="space-y-2 border-b border-line px-4 py-3.5">
+            <span className="skeleton block h-3.5 w-40 rounded" />
+            <span className="skeleton block h-3 w-64 rounded opacity-60" />
+          </div>
+          <Loading rows={i === 0 ? 5 : 3} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function Query<T>({ q, children, empty, skeleton = "rows" }: { q: { data?: T; isLoading: boolean; error: unknown; isPlaceholderData?: boolean }; children: (d: T) => ReactNode; empty?: (d: T) => ReactNode | null; skeleton?: "rows" | "page" | "content" }) {
+  if (q.isLoading) return skeleton === "rows" ? <Loading /> : <PageSkeleton header={skeleton === "page"} />;
   if (q.error) return <ErrorState error={q.error} />;
   if (q.data === undefined) return null;
   const e = empty?.(q.data);
@@ -689,6 +736,9 @@ export function FilterChips<T extends string>({ options, value, onChange, label,
 
 // ------------------------------------------------------------------ table
 
+/** Optional per-column settings: `width` (any CSS length) pins the column width. */
+export type ColMeta = { width?: string };
+
 export function DataTable<T>({ data, columns, onRowClick, selected, empty = "No rows", dense, pageSize = 25 }: { data: T[]; columns: ColumnDef<T, any>[]; onRowClick?: (row: T) => void; selected?: (row: T) => boolean; empty?: string; dense?: boolean; pageSize?: number | false }) {
   const [sorting, setSorting] = useState<SortingState>([]);
   const paged = pageSize !== false && data.length > pageSize;
@@ -703,10 +753,25 @@ export function DataTable<T>({ data, columns, onRowClick, selected, empty = "No 
   });
   if (!data.length) return <Empty title={empty} />;
   const { pageIndex, pageSize: size } = table.getState().pagination;
+  // Columns that declare meta.width switch the table to a fixed layout: widths no longer depend on
+  // which rows are shown, so filters and pagination do not make the columns jump.
+  const fixedLayout = columns.some((c) => (c.meta as ColMeta | undefined)?.width);
+  // With table-fixed, unsized columns share what is left; keep them readable by letting the table scroll instead.
+  const minWidth = fixedLayout
+    ? `${columns.reduce((sum, c) => {
+        const w = (c.meta as ColMeta | undefined)?.width;
+        return sum + (w?.endsWith("rem") ? parseFloat(w) : 12);
+      }, 0)}rem`
+    : undefined;
   return (
     <div>
     <div className="overflow-x-auto">
-      <table className="w-full border-collapse text-left">
+      <table className={cx("w-full border-collapse text-left", fixedLayout && "table-fixed")} style={{ minWidth }}>
+        {fixedLayout && (
+          <colgroup>
+            {table.getVisibleLeafColumns().map((c) => <col key={c.id} style={{ width: (c.columnDef.meta as ColMeta | undefined)?.width }} />)}
+          </colgroup>
+        )}
         <thead>
           {table.getHeaderGroups().map((hg) => (
             <tr key={hg.id} className="border-b border-line bg-subtle/40">
@@ -735,7 +800,7 @@ export function DataTable<T>({ data, columns, onRowClick, selected, empty = "No 
               className={cx("border-b border-line transition-colors last:border-0", onRowClick && "cursor-pointer hover:bg-subtle/60 focus-visible:bg-subtle/60 focus-visible:outline-offset-[-2px]", selected?.(r.original) && "bg-info/5 shadow-[inset_2px_0_0_var(--info)]")}
             >
               {r.getVisibleCells().map((c) => (
-                <td key={c.id} className={cx("px-4 align-middle", dense ? "py-1.5" : "py-2.5")}>
+                <td key={c.id} className={cx("px-4 align-middle", dense ? "py-1.5" : "py-2.5", fixedLayout && "overflow-hidden")}>
                   {flexRender(c.column.columnDef.cell, c.getContext())}
                 </td>
               ))}
