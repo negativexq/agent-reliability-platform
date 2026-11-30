@@ -235,3 +235,7 @@ mutation testing, security and governance, and release engineering. Progress is 
 
 What it doesn't do yet is written down in [known limitations](docs/known-limitations.md).
 Read it before relying on LLM judges or simulated users.
+
+## License
+
+[MIT](LICENSE)
