@@ -37,12 +37,37 @@ _SPANS = """
 """
 
 
+MAX_RANGE = timedelta(days=180)
+# custom ranges: the finest bucket that keeps a chart readable (at most ~60 bars)
+STEPS = (
+    timedelta(minutes=5),
+    timedelta(minutes=15),
+    timedelta(hours=1),
+    timedelta(hours=6),
+    timedelta(days=1),
+    timedelta(days=7),
+)
+
+
+def _floor(t: datetime, step: timedelta) -> datetime:
+    return ORIGIN + ((t - ORIGIN) // step) * step
+
+
 def bounds(window: str, now: datetime | None = None) -> tuple[timedelta, int, datetime, datetime]:
     """Bucket size and count, and the [start, end) the buckets cover, aligned to the bucket."""
     step, n = WINDOWS[window]
     now = now or datetime.now(UTC)
-    last = ORIGIN + ((now - ORIGIN) // step) * step
+    last = _floor(now, step)
     return step, n, last - (n - 1) * step, now
+
+
+def custom_bounds(start: datetime, end: datetime) -> tuple[timedelta, int, datetime, datetime]:
+    """Buckets for an arbitrary [start, end): the bucket size is picked from the range's length."""
+    span = end - start
+    step = next((st for st in STEPS if span / st <= 60), STEPS[-1])
+    first = _floor(start, step)
+    n = max(1, -(-(end - first) // step))  # ceil
+    return step, n, first, end
 
 
 def _totals(db: Session, params: dict[str, Any]) -> dict[str, Any]:
@@ -67,8 +92,18 @@ def _totals(db: Session, params: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def trace_metrics(db: Session, workspace_id: UUID, window: str, source: str | None) -> dict[str, Any]:
-    step, n, start, end = bounds(window)
+def trace_metrics(
+    db: Session,
+    workspace_id: UUID,
+    window: str | None,
+    source: str | None,
+    start: datetime | None = None,
+    end: datetime | None = None,
+) -> dict[str, Any]:
+    if start is not None and end is not None:
+        step, n, start, end = custom_bounds(start, end)
+    else:
+        step, n, start, end = bounds(window or "24h")
     params: dict[str, Any] = {"ws": workspace_id, "start": start, "end": end, "source": source}
 
     series = db.execute(
@@ -100,7 +135,7 @@ def trace_metrics(db: Session, workspace_id: UUID, window: str, source: str | No
     models = db.execute(
         text(
             f"""
-            SELECT coalesce(s.model, 'unknown') AS model, count(*) AS calls,
+            SELECT s.model AS model, count(*) AS calls,
                    count(*) FILTER (WHERE s.status = 'error') AS errors,
                    sum(s.input_tokens) AS input_tokens, sum(s.output_tokens) AS output_tokens,
                    sum(s.cost_usd) AS cost_usd,
@@ -108,7 +143,7 @@ def trace_metrics(db: Session, workspace_id: UUID, window: str, source: str | No
                    percentile_cont(0.5) WITHIN GROUP (ORDER BY s.duration_ms) AS p50_ms,
                    percentile_cont(0.95) WITHIN GROUP (ORDER BY s.duration_ms) AS p95_ms
             {_SPANS}
-            GROUP BY 1 ORDER BY calls DESC, model LIMIT {TOP}
+            GROUP BY 1 ORDER BY calls DESC, model NULLS LAST LIMIT {TOP}
             """  # noqa: S608
         ),
         {**params, "kind": "llm"},
@@ -130,9 +165,9 @@ def trace_metrics(db: Session, workspace_id: UUID, window: str, source: str | No
         {**params, "kind": "tool"},
     ).all()
 
-    previous = _totals(db, {**params, "start": start - n * step, "end": start})
+    previous = _totals(db, {**params, "start": start - (end - start), "end": start})
     return {
-        "window": window,
+        "window": window if window else None,
         "bucket_seconds": int(step.total_seconds()),
         "start": start,
         "end": end,
@@ -142,3 +177,30 @@ def trace_metrics(db: Session, workspace_id: UUID, window: str, source: str | No
         "models": [dict(r._mapping) for r in models],
         "tools": [dict(r._mapping) for r in tools],
     }
+
+
+def daily_activity(db: Session, workspace_id: UUID, days: int, source: str | None) -> list[dict[str, Any]]:
+    """Traces and failures per UTC day over the last `days` days, empty days included."""
+    today = datetime.now(UTC).date()
+    start = datetime.combine(today - timedelta(days=days - 1), datetime.min.time(), tzinfo=UTC)
+    rows = db.execute(
+        text(
+            """
+            WITH d AS (SELECT generate_series(CAST(:start AS timestamptz), CAST(:last AS timestamptz),
+                                              interval '1 day') AS day)
+            SELECT to_char(d.day AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS date,
+                   count(t.id) AS traces, count(t.id) FILTER (WHERE t.status = 'error') AS errors
+            FROM d LEFT JOIN traces t
+              ON t.workspace_id = :ws AND t.started_at >= d.day AND t.started_at < d.day + interval '1 day'
+             AND (CAST(:source AS text) IS NULL OR t.source = :source)
+            GROUP BY d.day ORDER BY d.day
+            """  # noqa: S608
+        ),
+        {
+            "ws": workspace_id,
+            "start": start,
+            "last": datetime.combine(today, datetime.min.time(), tzinfo=UTC),
+            "source": source,
+        },
+    ).all()
+    return [dict(r._mapping) for r in rows]

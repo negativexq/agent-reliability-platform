@@ -140,3 +140,50 @@ def test_metrics_over_the_last_day(api):
     with pytest.raises(ApiError) as e:
         api.get("/metrics/traces", params={"window": "1y"})
     assert e.value.status in (400, 422)
+
+
+def test_custom_range_and_daily_activity(api):
+    from datetime import UTC, datetime, timedelta
+
+    two_days_ago = datetime.now(UTC) - timedelta(days=2)
+    start_ns = int(two_days_ago.timestamp() * 1e9)
+    api.post(
+        "/traces/otlp",
+        _otlp(_span("c" * 32, "7" * 16, {"gen_ai.operation.name": "invoke_agent"}, start_ns, 500, status=2)),
+    )
+    # a one-hour custom range around it: 5-minute buckets, the trace in exactly one
+    lo = (two_days_ago - timedelta(minutes=30)).isoformat()
+    hi = (two_days_ago + timedelta(minutes=30)).isoformat()
+    d = api.get("/metrics/traces", params={"start": lo, "end": hi})
+    assert d["window"] is None
+    assert d["bucket_seconds"] == 300
+    assert d["totals"]["traces"] == 1
+    assert sum(b["traces"] for b in d["series"]) == 1
+    assert 12 <= len(d["series"]) <= 13
+
+    # a 30-day custom range picks daily buckets
+    month = api.get(
+        "/metrics/traces",
+        params={
+            "start": (datetime.now(UTC) - timedelta(days=30)).isoformat(),
+            "end": datetime.now(UTC).isoformat(),
+        },
+    )
+    assert month["bucket_seconds"] == 86400
+
+    for bad in (
+        {"start": hi},
+        {"start": hi, "end": lo},
+        {"start": "2026-01-01T00:00:00Z", "end": "2026-12-01T00:00:00Z"},
+    ):
+        with pytest.raises(ApiError):
+            api.get("/metrics/traces", params=bad)
+
+    days = api.get("/metrics/activity", params={"days": 14})["days"]
+    assert len(days) == 14
+    assert days[-1]["date"] == datetime.now(UTC).date().isoformat()
+    hit = next(x for x in days if x["date"] == two_days_ago.date().isoformat())
+    assert hit == {"date": two_days_ago.date().isoformat(), "traces": 1, "errors": 1}
+    assert sum(x["traces"] for x in days) == 1
+    with pytest.raises(ApiError):
+        api.get("/metrics/activity", params={"days": 3})

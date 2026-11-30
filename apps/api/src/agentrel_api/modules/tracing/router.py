@@ -1,4 +1,5 @@
 from collections import defaultdict
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -345,11 +346,43 @@ def get_session(session_id: str, db: Session = Depends(get_db), p: Principal = D
 @router.get("/metrics/traces")
 def trace_metrics(
     window: str = "24h",
+    start: datetime | None = None,
+    end: datetime | None = None,
     source: str | None = None,
     db: Session = Depends(get_db),
     p: Principal = Depends(reader),
 ):
-    """Volume, errors, latency, tokens and cost over the window, by time bucket, model and tool."""
+    """Volume, errors, latency, tokens and cost by time bucket, model and tool.
+
+    Over a preset `window`, or over a custom `start` to `end` (ISO times, at most 180 days),
+    whose bucket size follows the range's length.
+    """
+    if start is not None or end is not None:
+        if start is None or end is None:
+            raise ValidationFailed("give both start and end, or neither")
+        start, end = _aware(start), _aware(end)
+        if end <= start:
+            raise ValidationFailed("end must be after start")
+        if end - start > metrics.MAX_RANGE:
+            raise ValidationFailed("the range can be at most 180 days")
+        return metrics.trace_metrics(db, p.workspace_id, None, source or None, start, end)
     if window not in metrics.WINDOWS:
         raise ValidationFailed(f"window must be one of {', '.join(metrics.WINDOWS)}")
     return metrics.trace_metrics(db, p.workspace_id, window, source or None)
+
+
+def _aware(t: datetime) -> datetime:
+    return t if t.tzinfo else t.replace(tzinfo=UTC)
+
+
+@router.get("/metrics/activity")
+def trace_activity(
+    days: int = 182,
+    source: str | None = None,
+    db: Session = Depends(get_db),
+    p: Principal = Depends(reader),
+):
+    """Traces and failures per day (UTC), for an activity calendar."""
+    if not 7 <= days <= 371:
+        raise ValidationFailed("days must be between 7 and 371")
+    return {"days": metrics.daily_activity(db, p.workspace_id, days, source or None)}
