@@ -5,7 +5,7 @@ import { DefinitionEditor } from "../components/forms";
 import { BLANK_POLICY, normalizePolicy, PolicyForm, policyYaml, type Policy } from "../components/PolicyForm";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { RuleTable } from "./releases";
-import { Badge, Button, DataTable, ErrorState, Json, Label, Mono, PageHeader, Panel, Query, Status, Tabs, Slot } from "../components/ui";
+import { Badge, Button, DataTable, FilterChips, ErrorState, Json, Label, Mono, PageHeader, Panel, Query, Status, Tabs, Slot } from "../components/ui";
 import { api, post } from "../lib/api";
 import { ago, dt, short } from "../lib/format";
 
@@ -16,9 +16,14 @@ export function PoliciesPage() {
   const [creating, setCreating] = useState(false);
   const [initial, setInitial] = useState<{ key: string; def: Policy }>({ key: "blank", def: BLANK_POLICY });
   const templates = useQuery({ queryKey: ["policy-templates"], queryFn: () => api("/policy-templates"), enabled: creating });
-  const applyTemplate = async (t: any) => {
-    const r = await post("/policies/validate", { yaml: t.yaml });
-    if (r.valid) setInitial({ key: t.risk_level, def: { ...r.definition, id: "", name: "" } });
+  const [picked, setPicked] = useState("blank");
+  // The choice switches at once; the template's definition follows when the server has read it.
+  const pick = async (key: string) => {
+    setPicked(key);
+    if (key === "blank") { setInitial({ key, def: BLANK_POLICY }); return; }
+    const t = ((templates.data as any[]) ?? []).find((x) => x.risk_level === key);
+    const r = t ? await post("/policies/validate", { yaml: t.yaml }) : null;
+    if (r?.valid) setInitial({ key, def: { ...r.definition, id: "", name: "" } });
   };
   return (
     <>
@@ -26,11 +31,10 @@ export function PoliciesPage() {
       {creating ? (
         <>
           <div className="mb-4 flex flex-wrap items-center gap-2 text-sm">
-            <span className="text-muted">Start from:</span>
-            <Button size="sm" variant={initial.key === "blank" ? "primary" : undefined} onClick={() => setInitial({ key: "blank", def: BLANK_POLICY })}>Blank</Button>
-            {((templates.data as any[]) ?? []).map((t) => (
-              <Button key={t.risk_level} size="sm" variant={initial.key === t.risk_level ? "primary" : undefined} onClick={() => applyTemplate(t)}>{t.risk_level} risk template</Button>
-            ))}
+            <span className="text-muted">Start from</span>
+            <FilterChips label="Start from" value={picked} onChange={pick}
+              options={["blank", ...((templates.data as any[]) ?? []).map((t) => t.risk_level as string)]}
+              render={(k) => (k === "blank" ? "Blank" : `${k[0]!.toUpperCase()}${k.slice(1)} risk template`)} />
             <span className="text-xs text-faint">Thresholds in templates are illustrative starting points, not universal standards.</span>
             <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setCreating(false)}>Cancel</Button>
           </div>
