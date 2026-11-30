@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTheme } from "../lib/theme";
-import { KeyIcon as Key, PlugsConnectedIcon as PlugsConnected, UserCircleIcon as UserCircle, PulseIcon as Activity, RobotIcon as Bot, CubeIcon as Boxes, BugIcon as Bug, CaretRightIcon as ChevronRight, CpuIcon as Cpu, DatabaseIcon as Database, ClockCounterClockwiseIcon as FileClock, FlaskIcon as FlaskConical, GaugeIcon as Gauge, GavelIcon as Gavel, GitDiffIcon as GitCompare, TrayIcon as Inbox, ListChecksIcon as ListChecks, MoonIcon as Moon, SignOutIcon as SignOut, SidebarSimpleIcon as PanelLeft, RocketLaunchIcon as Rocket, ScalesIcon as Scale, MagnifyingGlassIcon as Search, HardDrivesIcon as Server, GearSixIcon as Settings, ShieldWarningIcon as ShieldAlert, ShieldCheckIcon as ShieldCheck, SlidersHorizontalIcon as SlidersHorizontal, StampIcon as Stamp, SunIcon as Sun, PathIcon as Waypoints, LightningIcon as Zap } from "@phosphor-icons/react";
+import { BellIcon as Bell, CheckCircleIcon as CheckCircle, KeyIcon as Key, PlugsConnectedIcon as PlugsConnected, UserCircleIcon as UserCircle, PulseIcon as Activity, RobotIcon as Bot, CubeIcon as Boxes, BugIcon as Bug, CaretRightIcon as ChevronRight, CpuIcon as Cpu, DatabaseIcon as Database, ClockCounterClockwiseIcon as FileClock, FlaskIcon as FlaskConical, GaugeIcon as Gauge, GavelIcon as Gavel, GitDiffIcon as GitCompare, TrayIcon as Inbox, ListChecksIcon as ListChecks, MoonIcon as Moon, SignOutIcon as SignOut, SidebarSimpleIcon as PanelLeft, RocketLaunchIcon as Rocket, ScalesIcon as Scale, MagnifyingGlassIcon as Search, HardDrivesIcon as Server, GearSixIcon as Settings, ShieldWarningIcon as ShieldAlert, ShieldCheckIcon as ShieldCheck, SlidersHorizontalIcon as SlidersHorizontal, StampIcon as Stamp, SunIcon as Sun, PathIcon as Waypoints, LightningIcon as Zap } from "@phosphor-icons/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { api, ApiError, config, post } from "../lib/api";
@@ -124,20 +124,79 @@ function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void 
   );
 }
 
-function NeedsAttention({ onNavigate }: { onNavigate: () => void }) {
+/** Closes a popover on an outside click or Escape. */
+function useDismiss(open: boolean, box: React.RefObject<HTMLElement | null>, close: () => void) {
+  useEffect(() => {
+    if (!open) return;
+    const out = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) close(); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
+    window.addEventListener("mousedown", out);
+    window.addEventListener("keydown", esc);
+    return () => { window.removeEventListener("mousedown", out); window.removeEventListener("keydown", esc); };
+  }, [open, box, close]);
+}
+
+/**
+ * Top-bar bell: agents whose latest release is blocked or whose last run had critical failures.
+ * The count shows on the bell, so it is visible from every page without scrolling the sidebar.
+ */
+function AttentionBell() {
   const q = useQuery({ queryKey: ["overview"], queryFn: () => api("/overview"), refetchInterval: 30_000, retry: false });
-  const items = ((q.data as any)?.fleet ?? []).filter((a: any) => a.release_status === "BLOCK" || (a.last_run?.critical_failures ?? 0) > 0);
-  if (!items.length) return null;
+  const items: any[] = ((q.data as any)?.fleet ?? []).filter((a: any) => a.release_status === "BLOCK" || (a.last_run?.critical_failures ?? 0) > 0);
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const close = useMemo(() => () => setOpen(false), []);
+  useDismiss(open, box, close);
+  const label = items.length ? `${items.length} agent${items.length > 1 ? "s" : ""} need${items.length > 1 ? "" : "s"} attention` : "Nothing needs attention";
   return (
-    <div className="mb-4">
-      <div className="mb-1 px-2 text-[12px] font-medium text-faint">Needs attention</div>
-      {items.slice(0, 5).map((a: any) => (
-        <Link key={a.id} to={`/agents/${a.id}`} onClick={onNavigate} className="flex h-7 items-center gap-2 rounded-md px-2 text-[13px] text-muted hover:bg-panel hover:text-fg" title={a.release_status === "BLOCK" ? "latest release blocked" : "critical failures in the last run"}>
-          <span className={cx("h-1.5 w-1.5 shrink-0 rounded-full", a.release_status === "BLOCK" ? "bg-fail" : "bg-warn")} />
-          <span className="mono truncate text-fg">{a.slug}</span>
-          <span className="mono ml-auto shrink-0 text-[11px] text-faint">{a.latest_version}</span>
-        </Link>
-      ))}
+    <div ref={box} className="relative">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        aria-haspopup="menu" aria-expanded={open} aria-label={label} title={label}
+        className={cx("relative grid h-8 w-8 place-items-center rounded-md text-muted hover:bg-subtle hover:text-fg", open && "bg-subtle text-fg")}
+      >
+        <Bell size={17} weight={items.length ? "fill" : "regular"} className={items.length ? "text-fg" : undefined} />
+        {items.length > 0 && (
+          <span className="absolute top-0.5 right-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-fail px-1 text-[10px] leading-none font-semibold text-white tabular-nums ring-2 ring-bg">
+            {items.length > 9 ? "9+" : items.length}
+          </span>
+        )}
+      </button>
+      {open && (
+        <div role="menu" className="animate-menu absolute top-full right-0 z-50 mt-2 w-80 overflow-hidden rounded-xl border border-line bg-panel shadow-[0_12px_32px_-8px_oklch(0.15_0.02_240/0.35)]">
+          <div className="flex items-center justify-between border-b border-line px-3.5 py-2.5">
+            <span className="text-[13px] font-semibold">Needs attention</span>
+            {items.length > 0 && <span className="text-[12px] text-faint tabular-nums">{items.length}</span>}
+          </div>
+          {items.length === 0 ? (
+            <div className="flex items-center gap-2 px-3.5 py-5 text-[13px] text-muted"><CheckCircle size={16} className="text-pass" /> No blocked releases or critical failures.</div>
+          ) : (
+            <ul className="max-h-[60vh] overflow-y-auto p-1">
+              {items.map((a) => {
+                const blocked = a.release_status === "BLOCK";
+                const crit = a.last_run?.critical_failures ?? 0;
+                return (
+                  <li key={a.id}>
+                    <Link role="menuitem" to={`/agents/${a.id}`} onClick={close} className="flex items-start gap-2.5 rounded-lg px-2.5 py-2 hover:bg-subtle">
+                      <span className={cx("mt-[6px] h-2 w-2 shrink-0 rounded-full", blocked ? "bg-fail" : "bg-warn")} aria-hidden />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-baseline gap-2">
+                          <span className="truncate text-[13px] font-medium text-fg">{a.name}</span>
+                          <span className="mono ml-auto shrink-0 text-[11px] text-faint">{a.latest_version}</span>
+                        </span>
+                        <span className="block text-[12px] text-muted">
+                          {[blocked && "Latest release blocked", crit > 0 && `${crit} critical failure${crit > 1 ? "s" : ""} in the last run`].filter(Boolean).join(" · ")}
+                        </span>
+                      </span>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <Link to="/" onClick={close} className="block border-t border-line px-3.5 py-2 text-[12.5px] font-medium text-info hover:bg-subtle">Open overview</Link>
+        </div>
+      )}
     </div>
   );
 }
@@ -150,14 +209,8 @@ function ProfileMenu({ online, authError, dark, setDark }: { online: boolean; au
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const nav = useNavigate();
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
-    window.addEventListener("mousedown", close);
-    window.addEventListener("keydown", esc);
-    return () => { window.removeEventListener("mousedown", close); window.removeEventListener("keydown", esc); };
-  }, [open]);
+  const closeMenu = useMemo(() => () => setOpen(false), []);
+  useDismiss(open, box, closeMenu);
   const email: string | undefined = me.data?.email;
   const name: string = me.data?.name || (email ? email.split("@")[0]! : authError ? "Not signed in" : "…");
   const qc = useQueryClient();
@@ -309,7 +362,6 @@ export function Layout() {
               ))}
             </div>
           ))}
-          <NeedsAttention onNavigate={() => setMobileOpen(false)} />
         </nav>
       </aside>
 
@@ -333,6 +385,7 @@ export function Layout() {
               <button onClick={() => setPalette(true)} className="grid h-7 w-7 place-items-center rounded-md text-muted hover:bg-subtle hover:text-fg md:hidden" aria-label="Search pages">
                 <Search size={15} />
               </button>
+              <AttentionBell />
               <ProfileMenu online={online} authError={!!me.error} dark={dark} setDark={(d) => setTheme(d ? "dark" : "light")} />
             </div>
           </header>
