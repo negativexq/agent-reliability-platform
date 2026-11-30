@@ -769,7 +769,7 @@ const hideClass = (meta: unknown) => {
   return h ? HIDE_BELOW[h] : undefined;
 };
 
-export function DataTable<T>({ data, columns, onRowClick, rowHref, selected, empty = "No rows", dense, pageSize = 25 }: { data: T[]; columns: ColumnDef<T, any>[]; onRowClick?: (row: T) => void; rowHref?: (row: T) => string; selected?: (row: T) => boolean; empty?: string; dense?: boolean; pageSize?: number | false }) {
+export function DataTable<T>({ data, columns, onRowClick, rowHref, selected, empty = "No rows", dense, pageSize = 25 }: { data: T[]; columns: ColumnDef<T, any>[]; onRowClick?: (row: T) => void; rowHref?: (row: T) => string | null; selected?: (row: T) => boolean; empty?: string; dense?: boolean; pageSize?: number | false }) {
   const [sorting, setSorting] = useState<SortingState>([]);
   const navigate = useNavigate();
   const clickable = !!(onRowClick || rowHref);
@@ -779,6 +779,7 @@ export function DataTable<T>({ data, columns, onRowClick, rowHref, selected, emp
     if (e.target !== e.currentTarget && (e.target as HTMLElement).closest("a,button,input,select,textarea,label")) return;
     if (rowHref) {
       const href = rowHref(row);
+      if (!href) return;
       if (newTab || e.metaKey || e.ctrlKey || e.shiftKey) window.open(href, "_blank", "noopener");
       else navigate(href);
     } else onRowClick?.(row);
@@ -837,15 +838,18 @@ export function DataTable<T>({ data, columns, onRowClick, rowHref, selected, emp
               <td colSpan={table.getVisibleLeafColumns().length} className="p-0"><Empty title={empty} /></td>
             </tr>
           )}
-          {table.getRowModel().rows.map((r) => (
+          {table.getRowModel().rows.map((r) => {
+            // a row whose rowHref is null links nowhere
+            const live = clickable && (!rowHref || !!rowHref(r.original));
+            return (
             <tr
               key={r.id}
-              onClick={clickable ? (e) => activate(r.original, e) : undefined}
-              onAuxClick={rowHref ? (e) => { if (e.button === 1) activate(r.original, e, true); } : undefined}
-              onKeyDown={clickable ? (e) => { if (e.key === "Enter" && e.target === e.currentTarget) activate(r.original, e); } : undefined}
-              tabIndex={clickable ? 0 : undefined}
-              role={rowHref ? "link" : undefined}
-              className={cx("border-b border-line transition-colors last:border-0", clickable && "cursor-pointer hover:bg-subtle/60 focus-visible:bg-subtle/60 focus-visible:outline-offset-[-2px]", selected?.(r.original) && "bg-info/5 shadow-[inset_2px_0_0_var(--info)]")}
+              onClick={live ? (e) => activate(r.original, e) : undefined}
+              onAuxClick={rowHref && live ? (e) => { if (e.button === 1) activate(r.original, e, true); } : undefined}
+              onKeyDown={live ? (e) => { if (e.key === "Enter" && e.target === e.currentTarget) activate(r.original, e); } : undefined}
+              tabIndex={live ? 0 : undefined}
+              role={rowHref && live ? "link" : undefined}
+              className={cx("border-b border-line transition-colors last:border-0", live && "cursor-pointer hover:bg-subtle/60 focus-visible:bg-subtle/60 focus-visible:outline-offset-[-2px]", selected?.(r.original) && "bg-info/5 shadow-[inset_2px_0_0_var(--info)]")}
             >
               {r.getVisibleCells().map((c) => (
                 <td key={c.id} className={cx("px-4 align-middle", dense ? "py-1.5" : "py-2.5", fixedLayout && "overflow-hidden", hideClass(c.column.columnDef.meta))}>
@@ -853,7 +857,8 @@ export function DataTable<T>({ data, columns, onRowClick, rowHref, selected, emp
                 </td>
               ))}
             </tr>
-          ))}
+            );
+          })}
         </tbody>
       </table>
     </div>

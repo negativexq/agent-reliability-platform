@@ -100,8 +100,16 @@ bars), and the range stays in the page address so a zoomed view can be shared. A
 calendar shows traces per day over the last year; a day opens it in the charts. LLM spans that
 name no model are listed as **Not reported**: set `gen_ai.request.model` (or `llm.model_name`).
 
+Every number opens the traces behind it, over the same range: the Traces, Failure rate and
+Latency cards (all, failed, slowest first), a bar or point on the Traces and Latency charts (that
+bucket; the Failed or Succeeded part of a bar narrows to those), a model row, a tool row, and a
+tool's failure rate or blocked count (traces with a failed or blocked call to it). The trace list
+shows each of these as a filter you can remove.
+
 `GET /api/v1/metrics/traces?window=24h|7d|30d&source=` (or `?start=&end=` with ISO times)
 returns the same data, and `GET /api/v1/metrics/activity?days=` the traces and failures per UTC day.
+`GET /api/v1/traces` takes the same slices: `start` and `end` (trace start time), `model`, `tool`
+with an optional `tool_status=failed|blocked`, and `sort=slowest`.
 
 Native span:
 

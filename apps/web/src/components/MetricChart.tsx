@@ -1,4 +1,5 @@
-import { useState } from "react";
+import type React from "react";
+import { useRef, useState } from "react";
 import { Area, Bar, CartesianGrid, ComposedChart, Line, ReferenceArea, XAxis, YAxis } from "recharts";
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "./vendor/chart";
 
@@ -6,6 +7,8 @@ import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } f
  * One time-bucketed metric chart on Recharts: stacked bars, lines or a gradient area on a
  * single y-axis. Charts that share a `syncId` move their crosshair together, and dragging
  * across any of them selects a time range to zoom into (`onZoom` gets its ISO start and end).
+ * A click without a drag picks one bucket (`onPick` gets its start, end and, on a bar, the
+ * series clicked), so a page can open the records behind it.
  */
 export type MetricSeries = { key: string; type: "bar" | "line" | "area"; stack?: string };
 
@@ -19,7 +22,7 @@ export function bucketLabel(iso: string, bucketSeconds: number, long = false) {
   return long || bucketSeconds >= 6 * 3600 ? `${day} ${time}` : time;
 }
 
-export function MetricChart({ rows, config, series, format, bucketSeconds, label, syncId, onZoom, height = 190 }: {
+export function MetricChart({ rows, config, series, format, bucketSeconds, label, syncId, onZoom, onPick, height = 190 }: {
   rows: Row[];
   config: ChartConfig;
   series: MetricSeries[];
@@ -28,30 +31,50 @@ export function MetricChart({ rows, config, series, format, bucketSeconds, label
   label: string;
   syncId?: string;
   onZoom?: (start: string, end: string) => void;
+  onPick?: (start: string, end: string, key?: string) => void;
   height?: number;
 }) {
   const [drag, setDrag] = useState<{ a: string; b: string } | null>(null);
   const end = (t: string) => new Date(new Date(t).getTime() + bucketSeconds * 1000).toISOString();
 
-  const finish = () => {
+  // the bar under the pointer on a plain click; its click event lands after the chart's mouseup
+  const barKey = useRef<string | undefined>(undefined);
+  // where the button went down: a pick needs the pointer to stay put, so a drag that never
+  // crossed a bucket does nothing rather than open the bucket it started in
+  const downAt = useRef<{ x: number; y: number } | null>(null);
+
+  const finish = (e?: React.MouseEvent) => {
+    const moved = !!(e && downAt.current && Math.hypot(e.clientX - downAt.current.x, e.clientY - downAt.current.y) > 5);
+    downAt.current = null;
     if (drag && onZoom && drag.a !== drag.b) {
       const [lo, hi] = [drag.a, drag.b].sort();
       onZoom(lo!, end(hi!));
-    }
+      barKey.current = undefined;
+    } else if (drag && onPick && !moved) {
+      const at = drag.a;
+      setTimeout(() => {
+        onPick(at, end(at), barKey.current);
+        barKey.current = undefined;
+      });
+    } else barKey.current = undefined;
     setDrag(null);
   };
 
   return (
-    <div role="img" aria-label={label} className={onZoom ? "cursor-crosshair select-none" : undefined}>
+    <div role="img" aria-label={label} className={onPick ? "cursor-pointer select-none" : onZoom ? "cursor-crosshair select-none" : undefined}>
       <ChartContainer config={config} style={{ height }}>
         <ComposedChart
           data={rows}
           syncId={syncId}
           margin={{ top: 8, right: 8, bottom: 0, left: 0 }}
           barCategoryGap="22%"
-          onMouseDown={(s) => s?.activeLabel != null && onZoom && setDrag({ a: String(s.activeLabel), b: String(s.activeLabel) })}
+          onMouseDown={(s, e) => {
+            if (s?.activeLabel == null || !(onZoom || onPick)) return;
+            downAt.current = { x: e.clientX, y: e.clientY };
+            setDrag({ a: String(s.activeLabel), b: String(s.activeLabel) });
+          }}
           onMouseMove={(s) => drag && s?.activeLabel != null && setDrag({ ...drag, b: String(s.activeLabel) })}
-          onMouseUp={finish}
+          onMouseUp={(_, e) => finish(e)}
           onMouseLeave={() => setDrag(null)}
         >
           <defs>
@@ -75,7 +98,7 @@ export function MetricChart({ rows, config, series, format, bucketSeconds, label
             const c = config[s.key];
             if (s.type === "bar") {
               const last = series.filter((x) => x.type === "bar" && x.stack === s.stack).at(-1)?.key === s.key;
-              return <Bar key={s.key} dataKey={s.key} stackId={s.stack} fill={color} radius={last ? [3, 3, 0, 0] : 0} maxBarSize={28} isAnimationActive={false} />;
+              return <Bar key={s.key} dataKey={s.key} stackId={s.stack} fill={color} radius={last ? [3, 3, 0, 0] : 0} maxBarSize={28} isAnimationActive={false} onMouseDown={() => (barKey.current = s.key)} />;
             }
             if (s.type === "area") {
               return <Area key={s.key} dataKey={s.key} type="monotone" stroke={color} strokeWidth={2} fill={`url(#fill-${s.key})`} connectNulls={false} dot={false} activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--panel)" }} isAnimationActive={false} />;

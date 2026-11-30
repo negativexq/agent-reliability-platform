@@ -1,9 +1,9 @@
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
-import { CalendarBlankIcon, ChartLineIcon, CaretDownIcon as Down, CaretUpIcon as Up, XIcon } from "@phosphor-icons/react";
+import { CalendarBlankIcon, CaretRightIcon, ChartLineIcon, CaretDownIcon as Down, CaretUpIcon as Up, XIcon } from "@phosphor-icons/react";
 import { addDays, format as fmtDate, startOfDay, subDays } from "date-fns";
 import { useState } from "react";
 import type { DateRange } from "@daypicker/react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { MetricChart, type MetricSeries } from "../components/MetricChart";
 import { Sparkline } from "../components/Sparkline";
 import { Calendar } from "../components/vendor/calendar";
@@ -198,17 +198,23 @@ function Delta({ now, before, better, kind = "rel" }: { now: number | null; befo
   );
 }
 
-function Kpi({ label, value, delta, spark, color, foot }: { label: string; value: string; delta: React.ReactNode; spark?: (number | null)[]; color?: string; foot?: React.ReactNode }) {
+/** A stat card. With `to` the whole card opens that page (a stretched link), and links in `foot` stay their own. */
+function Kpi({ label, value, delta, spark, color, foot, to, toLabel }: { label: string; value: string; delta: React.ReactNode; spark?: (number | null)[]; color?: string; foot?: React.ReactNode; to?: string; toLabel?: string }) {
   return (
-    <div className="flex min-w-0 flex-col rounded-xl border border-line bg-panel px-4 pt-3.5 pb-3 shadow-[var(--shadow-card)]">
-      <div className="text-[12.5px] text-muted">{label}</div>
+    <div className={cx("relative flex min-w-0 flex-col rounded-xl border border-line bg-panel px-4 pt-3.5 pb-3 shadow-[var(--shadow-card)]", to && "transition-colors hover:border-line-strong has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-info/50")}>
+      {to ? (
+        <Link to={to} aria-label={toLabel} className="group text-[12.5px] text-muted outline-none after:absolute after:inset-0 after:rounded-xl">
+          {label}
+          <CaretRightIcon size={11} weight="bold" className="ml-0.5 inline opacity-0 transition-opacity group-hover:opacity-100" aria-hidden />
+        </Link>
+      ) : <div className="text-[12.5px] text-muted">{label}</div>}
       <div className="mt-2 flex h-8 items-end justify-between gap-2">
         <div className="text-[26px] leading-none font-semibold tracking-tight tabular-nums"><Num>{value}</Num></div>
         {spark && spark.some((v) => v) && <Sparkline values={spark} color={color} className="hidden h-8 w-20 min-w-0 shrink xl:block" />}
       </div>
       <div className="mt-2.5 flex h-5 min-w-0 items-center gap-x-2 overflow-hidden text-xs whitespace-nowrap text-muted">
         <span className="shrink-0">{delta}</span>
-        {foot && <span className="min-w-0 truncate">{foot}</span>}
+        {foot && <span className="relative z-[1] min-w-0 truncate">{foot}</span>}
       </div>
     </div>
   );
@@ -314,6 +320,7 @@ function MetricsSkeleton() {
 
 export function MetricsPage() {
   const { custom, win, set } = useRange();
+  const navigate = useNavigate();
   const [source, setSource] = useState("");
   const zoom = (start: string, end: string) => set({ start, end });
   const rangeLabel = custom ? rangeText(custom.start, custom.end) : WINDOW_LABEL[win];
@@ -351,14 +358,22 @@ export function MetricsPage() {
           const maxModel = Math.max(0, ...d.models.map((m: any) => m.calls));
           const maxTool = Math.max(0, ...d.tools.map((m: any) => m.calls));
           const knownCost = t.cost_usd;
+          // links into the trace list, over exactly the range these numbers cover
+          const traces = (extra: Record<string, string> = {}, range: { start: string; end: string } = d) =>
+            `/traces?${new URLSearchParams({ start: range.start, end: range.end, ...(source && { source }), ...extra })}`;
+          const bucket = (start: string, end: string) => ({
+            start: start < d.start ? d.start : start,
+            end: end > d.end ? d.end : end,
+          });
+          const pick = (extra: (key?: string) => Record<string, string>) => (start: string, end: string, key?: string) => navigate(traces(extra(key), bucket(start, end)));
           return (
             <div className="animate-fade space-y-4">
               <div className="grid grid-cols-2 gap-3 lg:grid-cols-5 [&>:last-child]:col-span-2 lg:[&>:last-child]:col-span-1">
-                <Kpi label="Traces" value={count(t.traces)} spark={d.series.map((r: any) => r.traces)} color="var(--info)"
-                  delta={<Delta now={t.traces} before={p.traces} />} foot={t.sessions ? `${count(t.sessions)} sessions` : undefined} />
-                <Kpi label="Failure rate" value={pct(t.error_rate)} spark={d.series.map((r: any) => (r.traces ? r.errors / r.traces : null))} color="var(--fail)"
+                <Kpi label="Traces" value={count(t.traces)} spark={d.series.map((r: any) => r.traces)} color="var(--info)" to={traces()} toLabel={`Traces: ${count(t.traces)}. Open these traces`}
+                  delta={<Delta now={t.traces} before={p.traces} />} foot={t.sessions ? <Link to="/sessions" className="hover:text-fg hover:underline">{count(t.sessions)} sessions</Link> : undefined} />
+                <Kpi label="Failure rate" to={traces({ status: "error" })} toLabel={`Failure rate: ${pct(t.error_rate)}. Open the ${count(t.errors)} failed traces`} value={pct(t.error_rate)} spark={d.series.map((r: any) => (r.traces ? r.errors / r.traces : null))} color="var(--fail)"
                   delta={<Delta now={t.error_rate} before={p.error_rate} better="down" kind="pts" />} foot={`${count(t.errors)} failed`} />
-                <Kpi label="Latency p95" value={ms(t.p95_ms)} spark={d.series.map((r: any) => r.p95_ms)} color="var(--info)"
+                <Kpi label="Latency p95" to={traces({ sort: "slowest" })} toLabel={`Latency p95: ${ms(t.p95_ms)}. Open the slowest traces`} value={ms(t.p95_ms)} spark={d.series.map((r: any) => r.p95_ms)} color="var(--info)"
                   delta={<Delta now={t.p95_ms} before={p.p95_ms} better="down" />} foot={`p50 ${ms(t.p50_ms)}`} />
                 <Kpi label="Tokens" value={tokens((t.input_tokens ?? 0) + (t.output_tokens ?? 0) || null)} spark={d.series.map((r: any) => r.tokens)} color="var(--cat-violet)"
                   delta={<Delta now={t.input_tokens == null ? null : t.input_tokens + (t.output_tokens ?? 0)} before={p.input_tokens == null ? null : p.input_tokens + (p.output_tokens ?? 0)} />}
@@ -378,10 +393,10 @@ export function MetricsPage() {
               ) : (<>
               <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
                 <ChartPanel title="Traces" total={`${count(t.traces)} ${custom ? `between ${rangeLabel}` : `in the ${rangeLabel.toLowerCase()}`}`} config={VOLUME}>
-                  <MetricChart syncId="metrics" onZoom={zoom} rows={rows} config={VOLUME} series={SERIES.volume!} format={count} bucketSeconds={d.bucket_seconds} label={`Traces per bucket, ${rangeLabel}: ${t.traces} total, ${t.errors} failed`} />
+                  <MetricChart syncId="metrics" onZoom={zoom} onPick={pick((k): Record<string, string> => (k === "errors" ? { status: "error" } : k === "ok" ? { status: "ok" } : {}))} rows={rows} config={VOLUME} series={SERIES.volume!} format={count} bucketSeconds={d.bucket_seconds} label={`Traces per bucket, ${rangeLabel}: ${t.traces} total, ${t.errors} failed`} />
                 </ChartPanel>
                 <ChartPanel title="Latency" total="Trace duration, per bucket" config={LATENCY}>
-                  <MetricChart syncId="metrics" onZoom={zoom} rows={rows} config={LATENCY} series={SERIES.latency!} format={ms} bucketSeconds={d.bucket_seconds} label={`Trace latency, ${rangeLabel}: p50 ${ms(t.p50_ms)}, p95 ${ms(t.p95_ms)}`} />
+                  <MetricChart syncId="metrics" onZoom={zoom} onPick={pick(() => ({ sort: "slowest" }))} rows={rows} config={LATENCY} series={SERIES.latency!} format={ms} bucketSeconds={d.bucket_seconds} label={`Trace latency, ${rangeLabel}: p50 ${ms(t.p50_ms)}, p95 ${ms(t.p95_ms)}`} />
                 </ChartPanel>
                 <ChartPanel title="Tokens" total="Input and output tokens reported by model calls" config={TOKENS}>
                   <MetricChart syncId="metrics" onZoom={zoom} rows={rows} config={TOKENS} series={SERIES.tokens!} format={tokens} bucketSeconds={d.bucket_seconds} label={`Tokens per bucket, ${rangeLabel}`} />
@@ -393,7 +408,7 @@ export function MetricsPage() {
 
               <div className="grid grid-cols-1 gap-3 2xl:grid-cols-2">
                 <Panel title="Models" description="LLM spans in the window" pad={false}>
-                  <DataTable<any> data={d.models} pageSize={false} dense empty="No model calls in this window" columns={[
+                  <DataTable<any> data={d.models} pageSize={false} dense empty="No model calls in this window" rowHref={(m) => (m.model ? traces({ model: m.model }) : null)} columns={[
                     { header: "Model", accessorKey: "model", cell: (c) => c.getValue() ? <span className="mono block truncate" title={c.getValue()}>{c.getValue()}</span> : <span className="text-faint" title="These LLM spans name no model: report gen_ai.request.model (or llm.model_name) on them">Not reported</span> },
                     { header: "Calls", accessorKey: "calls", meta: { width: "10rem" }, cell: (c) => <Meter value={c.getValue()} max={maxModel}>{count(c.getValue())}</Meter> },
                     { header: "Failed", accessorKey: "errors", meta: { width: "4.5rem" }, cell: (c) => <span className={cx("tabular-nums", c.getValue() ? "text-fail" : "text-faint")}>{c.getValue()}</span> },
@@ -403,18 +418,22 @@ export function MetricsPage() {
                   ]} />
                 </Panel>
                 <Panel title="Tools" description="Tool spans in the window" pad={false}>
-                  <DataTable<any> data={d.tools} pageSize={false} dense empty="No tool calls in this window" columns={[
+                  <DataTable<any> data={d.tools} pageSize={false} dense empty="No tool calls in this window" rowHref={(r) => traces({ tool: r.tool })} columns={[
                     { header: "Tool", accessorKey: "tool", cell: (c) => <span className="mono block truncate" title={c.getValue()}>{c.getValue()}</span> },
                     { header: "Calls", accessorKey: "calls", meta: { width: "9rem" }, cell: (c) => <Meter value={c.getValue()} max={maxTool}>{count(c.getValue())}</Meter> },
-                    { header: "Failure rate", id: "fail", meta: { width: "6.5rem" }, cell: ({ row }) => { const r = row.original.failed / row.original.calls; return <span className={cx("tabular-nums", r > 0 ? "text-fail" : "text-faint")} title={`${row.original.failed} failed`}>{pct(r)}</span>; } },
-                    { header: "Blocked", accessorKey: "blocked", meta: { width: "5rem" }, cell: (c) => <span className={cx("tabular-nums", c.getValue() ? "text-warn" : "text-faint")}>{c.getValue()}</span> },
+                    { header: "Failure rate", id: "fail", meta: { width: "6.5rem" }, cell: ({ row }) => { const r = row.original.failed / row.original.calls; return r > 0
+                      ? <Link to={traces({ tool: row.original.tool, tool_status: "failed" })} className="tabular-nums text-fail hover:underline" title={`Open traces with one of the ${row.original.failed} failed calls`}>{pct(r)}</Link>
+                      : <span className="tabular-nums text-faint">{pct(r)}</span>; } },
+                    { header: "Blocked", accessorKey: "blocked", meta: { width: "5rem" }, cell: ({ row }) => row.original.blocked
+                      ? <Link to={traces({ tool: row.original.tool, tool_status: "blocked" })} className="tabular-nums text-warn hover:underline" title={`Open traces with one of the ${row.original.blocked} blocked calls`}>{row.original.blocked}</Link>
+                      : <span className="tabular-nums text-faint">0</span> },
                     { header: "p95", accessorKey: "p95_ms", meta: { width: "5rem" }, cell: (c) => <span className="tabular-nums">{ms(c.getValue())}</span> },
                   ]} />
                 </Panel>
               </div>
               </>)}
               <p className="text-xs text-faint">
-                Compared with the {custom ? "same length of time just before" : WINDOW_LABEL[win].toLowerCase().replace("last", "previous")}. Drag across a chart to zoom in. Updates every minute. <Link className="text-info hover:underline" to="/traces">Browse traces</Link>
+                Compared with the {custom ? "same length of time just before" : WINDOW_LABEL[win].toLowerCase().replace("last", "previous")}. Drag across a chart to zoom in; click a bar or a point to open its traces. Updates every minute. <Link className="text-info hover:underline" to="/traces">Browse traces</Link>
               </p>
             </div>
           );
