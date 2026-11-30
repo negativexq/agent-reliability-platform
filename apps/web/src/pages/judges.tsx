@@ -344,13 +344,16 @@ export function JudgeDetail() {
               </Panel>
               <Panel title="Calibration runs" pad={false}>
                 <DataTable<any> data={j.calibration_runs} dense empty="Not calibrated. Import human labels in Calibration and run this judge against them." columns={[
-                  { header: "Run", accessorKey: "id", cell: ({ row }) => <Link className="mono text-info hover:underline" to={`/calibration-runs/${row.original.id}`}>{short(row.original.id)}</Link> },
-                  { header: "Version", id: "v", cell: ({ row }) => <span className="mono">v{row.original.judge?.version}</span> },
-                  { header: "Set", id: "s", cell: ({ row }) => <span className="mono">{row.original.set?.slug}</span> },
-                  { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} slot="lg" /> },
-                  { header: "Agreement", id: "a", cell: ({ row }) => <span className="tabular-nums">{pct(row.original.metrics?.agreement?.rate, 0)}</span> },
-                  { header: "κ", id: "k", cell: ({ row }) => <span className="tabular-nums">{row.original.metrics?.kappa?.toFixed?.(2) ?? "—"}</span> },
-                  { header: "When", accessorKey: "created_at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
+                  { header: "Run", accessorKey: "id", meta: { width: "7rem" }, cell: ({ row }) => (
+                    <div className="whitespace-nowrap">
+                      <Link className="mono text-info hover:underline" to={`/calibration-runs/${row.original.id}`}>{short(row.original.id)}</Link>
+                      <div className="text-[11.5px] text-faint"><span className="mono">v{row.original.judge?.version}</span> · {ago(row.original.created_at)}</div>
+                    </div>
+                  ) },
+                  { header: "Set", id: "s", meta: { width: "9rem" }, cell: ({ row }) => <span className="mono block truncate" title={row.original.set?.slug}>{row.original.set?.slug}</span> },
+                  { header: "Status", accessorKey: "status", meta: { width: "4rem" }, cell: (c) => <Status value={c.getValue()} /> },
+                  { header: "Agreement", id: "a", meta: { width: "6rem" }, cell: ({ row }) => <span className="block text-right tabular-nums">{pct(row.original.metrics?.agreement?.rate, 0)}</span> },
+                  { header: "κ", id: "k", meta: { width: "3.5rem" }, cell: ({ row }) => <span className="block text-right tabular-nums">{row.original.metrics?.kappa?.toFixed?.(2) ?? "—"}</span> },
                 ]} />
               </Panel>
             </div>
