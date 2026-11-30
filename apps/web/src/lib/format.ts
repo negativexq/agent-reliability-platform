@@ -7,6 +7,23 @@ export function ms(v: number | null | undefined) {
   return v >= 1000 ? `${(v / 1000).toFixed(2)}s` : `${Math.round(v)}ms`;
 }
 
+/** Token count, compact: 950, 12.4k, 3.1M. */
+export function tokens(v: number | null | undefined) {
+  if (v == null) return "—";
+  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
+  if (v >= 10_000) return `${Math.round(v / 1000)}k`;
+  if (v >= 1000) return `${(v / 1000).toFixed(1)}k`;
+  return String(v);
+}
+
+/** USD cost; unknown stays "unknown", never $0. Small amounts keep their significant digits. */
+export function usd(v: number | null | undefined) {
+  if (v == null) return "unknown";
+  if (v === 0) return "$0";
+  if (v < 0.01) return `$${v.toPrecision(2)}`;
+  return `$${v.toFixed(v < 1 ? 3 : 2)}`;
+}
+
 export function ago(iso: string | null | undefined) {
   if (!iso) return "—";
   const s = (Date.now() - new Date(iso).getTime()) / 1000;

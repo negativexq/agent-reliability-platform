@@ -6,7 +6,7 @@ import { cx, DataTable, FilterChips, Input, Json, KV, Mono, PageHeader, Panel, Q
 import { usePaged } from "../lib/paging";
 import { stepsOf, TraceGraph } from "../components/TraceGraph";
 import { api } from "../lib/api";
-import { ago, ms, short } from "../lib/format";
+import { ago, ms, short, tokens, usd } from "../lib/format";
 
 export function TracesPage() {
   const [source, setSource] = useState("");
@@ -36,6 +36,7 @@ export function TracesPage() {
               { header: "Source", accessorKey: "source", meta: { width: "7rem" } },
               { header: "Status", accessorKey: "status", meta: { width: "9.5rem" }, cell: (c) => <Status value={c.getValue()} slot="lg" /> },
               { header: "Spans", accessorKey: "span_count", meta: { width: "5rem" } },
+              { header: "Usage", id: "usage", meta: { width: "7.5rem" }, cell: ({ row }) => <Usage t={row.original} /> },
               { header: "Duration", accessorKey: "duration_ms", meta: { width: "6.5rem" }, cell: (c) => <span className="whitespace-nowrap">{ms(c.getValue())}</span> },
               { header: "Started", accessorKey: "started_at", meta: { width: "6.5rem" }, cell: (c) => <span className="whitespace-nowrap text-muted">{ago(c.getValue())}</span> },
             ]} />
@@ -53,6 +54,18 @@ type SpanNode = any & { children: SpanNode[]; depth: number };
 const KIND_COLOR: Record<string, string> = {
   agent: "bg-info", tool: "bg-pass", llm: "bg-cat-violet", approval: "bg-warn", internal: "bg-faint", guardrail: "bg-fail", retrieval: "bg-cat-cyan", backend: "bg-cat-pink",
 };
+
+/** Tokens over cost; a dash when the trace reported no usage at all. */
+function Usage({ t }: { t: any }) {
+  if (t.input_tokens == null && t.cost_usd == null) return <span className="text-faint">—</span>;
+  const total = (t.input_tokens ?? 0) + (t.output_tokens ?? 0);
+  return (
+    <div className="min-w-0 leading-tight" title={`${t.input_tokens ?? "?"} input · ${t.output_tokens ?? "?"} output tokens`}>
+      <div className="tabular-nums">{tokens(total)} tok</div>
+      <div className="text-[11.5px] text-muted">{usd(t.cost_usd)}</div>
+    </div>
+  );
+}
 
 function buildTree(spans: any[]): SpanNode[] {
   const byId = new Map<string, SpanNode>();
@@ -104,6 +117,9 @@ export function TraceExplorer() {
                   <Mono copy={t.trace_id}>{t.trace_id}</Mono>
                   <Status value={t.status} />
                   <span>{t.span_count} spans · {ms(total)}</span>
+                  {t.input_tokens != null && <span title={`${t.input_tokens} input · ${t.output_tokens ?? "?"} output tokens`}>{tokens(t.input_tokens)} in · {tokens(t.output_tokens)} out</span>}
+                  {(t.input_tokens != null || t.cost_usd != null) && <span title={t.cost_usd == null ? "Set a price for the model under Model providers, or report gen_ai.usage.cost" : undefined}>{usd(t.cost_usd)}</span>}
+                  {t.models?.length > 0 && <span className="mono">{t.models.join(", ")}</span>}
                   {t.execution && <Link className="text-info hover:underline" to={`/runs/${t.execution.run_id}?execution=${t.execution.id}`}>execution {t.execution.case_key} ({t.execution.status})</Link>}
                 </span>
               }
@@ -161,6 +177,13 @@ export function TraceExplorer() {
                       ["Parent", <Mono>{selected.parent_span_id ?? "—"}</Mono>],
                       ["Kind", selected.kind], ["Status", <Status value={selected.status} />],
                       ["Duration", ms(selected.duration_ms)],
+                      ...(selected.model || selected.input_tokens != null || selected.cost_usd != null
+                        ? ([
+                            ["Model", <span className="mono">{selected.model ?? "—"}</span>],
+                            ["Tokens", `${tokens(selected.input_tokens)} in · ${tokens(selected.output_tokens)} out`],
+                            ["Cost", usd(selected.cost_usd)],
+                          ] as [string, React.ReactNode][])
+                        : []),
                       ["Source", selected.attributes?.["agentrel.source"] === "platform" ? "platform (observer)" : "agent (self-reported)"],
                     ]} />
                     <div className="mt-3 mb-1 text-xs text-muted">Attributes</div>
