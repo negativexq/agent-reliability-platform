@@ -1,4 +1,4 @@
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -56,8 +56,16 @@ def session_scope() -> Iterator[Session]:
         s.close()
 
 
-def get_db() -> Iterator[Session]:
-    """FastAPI dependency. Routers commit explicitly through services."""
+async def get_db() -> AsyncIterator[Session]:
+    """FastAPI dependency. Routers commit explicitly through services.
+
+    Async on purpose, although the session is synchronous: FastAPI runs a sync generator's
+    teardown in the same thread pool as the handlers. Under load every pool thread can be busy
+    waiting for a database connection while the requests that hold the connections wait for a
+    thread to close their session, and nothing moves until the pool's checkout timeout fires. As
+    an async generator the session is closed on the event loop, so its connection always goes
+    back to the pool as soon as the request is done.
+    """
     s = new_session()
     try:
         yield s

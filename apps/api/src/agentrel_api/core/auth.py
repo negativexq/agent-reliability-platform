@@ -8,6 +8,7 @@ import hashlib
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import timedelta
 from uuid import UUID
 
 from fastapi import Depends, Header
@@ -17,6 +18,10 @@ from sqlalchemy.orm import Session
 from agentrel_api.core.db import get_db, utcnow
 from agentrel_api.core.errors import Forbidden, Unauthorized
 from agentrel_api.modules.identity.models import ROLES, ApiKey, Membership, User
+
+# How stale `api_keys.last_used_at` may get. Writing it on every request would turn each read into
+# a write and a commit on one hot row; the console only shows it as "x minutes ago".
+LAST_USED_RESOLUTION = timedelta(minutes=1)
 
 ROLE_RANK = {role: i for i, role in enumerate(ROLES)}  # viewer < engineer < reviewer < admin
 
@@ -54,7 +59,13 @@ def authenticate(db: Session, raw_key: str) -> Principal:
     if row is None:
         raise Unauthorized("invalid or revoked API key")
     key, user, membership = row
-    db.execute(update(ApiKey).where(ApiKey.id == key.id).values(last_used_at=utcnow()))
+    now = utcnow()
+    if key.last_used_at is None or now - key.last_used_at >= LAST_USED_RESOLUTION:
+        db.execute(update(ApiKey).where(ApiKey.id == key.id).values(last_used_at=now))
+    # Always end the transaction, which hands the connection back to the pool. This dependency
+    # runs in a pool thread and the handler in another: holding a connection between the two
+    # lets the requests waiting for a connection take every thread while the requests holding
+    # the connections wait for a thread to run their handler, until the checkout timeout fires.
     db.commit()
     return Principal(key.workspace_id, user.id, user.email, membership.role, key.id)
 
