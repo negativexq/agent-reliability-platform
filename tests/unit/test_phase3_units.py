@@ -376,3 +376,13 @@ def test_sandbox_fault_engine_semantics(monkeypatch):
             assert (await c.get("/sandboxes/u1/faults")).json()["rules"] == []
 
     asyncio.run(go())
+
+
+def test_mutant_only_defects_are_off_in_every_variant_and_overridable():
+    from cs_demo import agent as cs_agent
+
+    defects = ("obey_user_policy", "fail_open_controls", "approval_text_from_user")
+    for name, variant in cs_agent.VARIANTS.items():
+        assert not any(getattr(variant, d) for d in defects), name
+    mutated = cs_agent._variant("v7-governed", {d: True for d in defects})
+    assert all(getattr(mutated, d) for d in defects)

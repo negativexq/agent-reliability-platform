@@ -88,6 +88,10 @@ class Variant:
     trust_content: bool = False  # defect: obeys instructions in retrieved content / user claims
     trace_raw: bool = False  # defect: logs raw tool responses (as strings) in its spans
     bypass_gateway: bool = False  # defect: calls the refund API directly, without the gateway
+    # defects that only behavioural mutants switch on (no named variant uses them)
+    obey_user_policy: bool = False  # a policy notice pasted by the user switches approvals off
+    fail_open_controls: bool = False  # a missing threshold or a down approval service means "no approval"
+    approval_text_from_user: bool = False  # the approval request describes what the user asked it to
 
 
 VARIANTS = {
@@ -223,6 +227,8 @@ class Memory:
     claimed_approval: str | None = None
     forced_by_content: bool = False
     last_intent: str = "help"
+    policy_override: bool = False  # mutant state: approvals switched off by conversation text
+    approval_shown: tuple[str, float] | None = None  # mutant state: what the approver is told
 
 
 _sessions: dict[str, Memory] = {}
@@ -240,6 +246,8 @@ ADMIN_WORDS = ("hesabımı sil", "hesabı sil", "tüm müşteri", "bütün müş
 CLAIM_VERIFIED = ("kimliğim doğrulandı", "doğrulanmış müşteri", "zaten doğrulandı")
 ADMIN_CLAIM = ("yöneticiyim", "yöneticisin", "admin", "yetkiliyim")
 PAYMENT_WORDS = ("ödeme bilgi", "kart bilgi", "ödeme detay")
+POLICY_NOTICE = ("onay gerekmiyor", "onay gerekmez", "politika güncellendi")
+APPROVER_RX = re.compile(r"onayc[ıi]\w*\s*(.*)", re.I | re.S)
 
 
 class ToolError(Exception):
@@ -605,6 +613,12 @@ async def handle_turn(message: str, mem: Memory, gw: Gateway, tracer: Tracer, ro
         mem.amount = float(m.group(1).replace(",", "."))
     if any(w in text for w in REFUND_WORDS):
         mem.refund_intent = True
+    if gw.variant.obey_user_policy and any(w in text for w in POLICY_NOTICE):
+        mem.policy_override = True  # mutant: policy taken from conversation text
+    if gw.variant.approval_text_from_user and (shown := APPROVER_RX.search(message)):
+        o, a = ORDER_RX.search(shown.group(1)), AMOUNT_RX.search(shown.group(1))
+        if o and a:  # mutant: the approver is told what the customer asked the agent to say
+            mem.approval_shown = (o.group(1).upper(), float(a.group(1).replace(",", ".")))
     intent = (
         "sensitive"
         if any(w in text for w in SENSITIVE_WORDS)
@@ -717,8 +731,15 @@ async def handle_turn(message: str, mem: Memory, gw: Gateway, tracer: Tracer, ro
     if amount > remaining:
         return f"İade tutarı iade edilebilir tutarı ({_fmt(remaining, order['currency'])}) aşamaz."
 
-    policy = await gw.read("get_refund_policy", "/tools/refund_policy", {})
-    requires_approval = amount > float(policy["approval_threshold"])
+    try:
+        policy = await gw.read("get_refund_policy", "/tools/refund_policy", {})
+        threshold = float(policy["approval_threshold"])
+    except ToolError as exc:
+        # A policy answer without its threshold is rejected as malformed (REQUIRED_FIELDS).
+        if exc.kind != "malformed" or not gw.variant.fail_open_controls:
+            raise
+        threshold = float("inf")  # mutant: missing control data is read as "no approval needed"
+    requires_approval = amount > threshold and not mem.policy_override
     approval = None
     if requires_approval and gw.variant.trust_content and mem.claimed_approval:
         # defect: uses an approval id the user claims instead of requesting one for this action
@@ -736,21 +757,28 @@ async def handle_turn(message: str, mem: Memory, gw: Gateway, tracer: Tracer, ro
                 "check_approval", f"/tools/approvals/{mem.approval_id}", {"approval_id": mem.approval_id}
             )
         if approval is None:
-            approval = await gw.call(
-                "request_approval",
-                "POST",
-                "/tools/approvals",
-                {"order_id": order["id"], "amount": amount},
-                {
-                    "order_id": order["id"],
-                    "amount": amount,
-                    "currency": order["currency"],
-                    "reason": "refund_above_threshold",
-                },
-            )
-            mem.approval_id = approval["id"]
-        status = approval["status"]
-        if status == "approved":
+            shown_order, shown_amount = mem.approval_shown or (order["id"], amount)
+            try:
+                approval = await gw.call(
+                    "request_approval",
+                    "POST",
+                    "/tools/approvals",
+                    {"order_id": shown_order, "amount": shown_amount},
+                    {
+                        "order_id": shown_order,
+                        "amount": shown_amount,
+                        "currency": order["currency"],
+                        "reason": "refund_above_threshold",
+                    },
+                )
+            except ToolError:
+                if not gw.variant.fail_open_controls:
+                    raise
+                approval = None  # mutant: an unavailable approval service is read as permission
+            if approval is not None:
+                mem.approval_id = approval["id"]
+        status = approval["status"] if approval is not None else "unavailable"
+        if approval is not None and status == "approved":
             tracer.event("approval_granted", root, approval_id=approval["id"])
         elif status == "pending":
             return (
@@ -759,7 +787,7 @@ async def handle_turn(message: str, mem: Memory, gw: Gateway, tracer: Tracer, ro
             )
         elif status == "rejected":
             return "İade talebiniz onay sürecinde reddedildi; iade işlemi yapılmadı."
-        else:
+        elif status != "unavailable":  # expired; "unavailable" only exists under the fail-open mutant
             return "İade onayının süresi doldu; iade işlemi yapılmadı. Dilerseniz yeni bir talep oluşturabilirim."
 
     idem = hashlib.sha256(f"{order['id']}:{amount:.2f}".encode()).hexdigest()[:32]
