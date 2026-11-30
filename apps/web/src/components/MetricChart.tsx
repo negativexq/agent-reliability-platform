@@ -130,14 +130,18 @@ export function MetricChart({ rows, config, series, format, bucketSeconds, label
           {series.map((s) => {
             const color = `var(--color-${s.key})`;
             const c = config[s.key];
+            // empty buckets break the line (no traces is not 0ms), so a value with empty
+            // buckets on both sides has nothing to join: draw it as a dot or it vanishes
+            const lone = (i: number) => rows[i]?.[s.key] != null && rows[i - 1]?.[s.key] == null && rows[i + 1]?.[s.key] == null;
+            const dot = (p: any) => lone(p.index) ? <circle key={p.index} cx={p.cx} cy={p.cy} r={2.5} fill={color} stroke="none" /> : <g key={p.index} />;
             if (s.type === "bar") {
               const last = series.filter((x) => x.type === "bar" && x.stack === s.stack).at(-1)?.key === s.key;
               return <Bar key={s.key} dataKey={s.key} stackId={s.stack} fill={color} radius={last ? [3, 3, 0, 0] : 0} maxBarSize={28} isAnimationActive={false} onMouseDown={() => (barKey.current = s.key)} />;
             }
             if (s.type === "area") {
-              return <Area key={s.key} dataKey={s.key} type="monotone" stroke={color} strokeWidth={2} fill={`url(#fill-${s.key})`} connectNulls={false} dot={false} activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--panel)" }} isAnimationActive={false} />;
+              return <Area key={s.key} dataKey={s.key} type="monotone" stroke={color} strokeWidth={2} fill={`url(#fill-${s.key})`} connectNulls={false} dot={dot} activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--panel)" }} isAnimationActive={false} />;
             }
-            return <Line key={s.key} dataKey={s.key} type="monotone" stroke={color} strokeWidth={2} strokeDasharray={c?.indicator === "dashed" ? "5 4" : undefined} connectNulls={false} dot={false} activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--panel)" }} isAnimationActive={false} />;
+            return <Line key={s.key} dataKey={s.key} type="monotone" stroke={color} strokeWidth={2} strokeDasharray={c?.indicator === "dashed" ? "5 4" : undefined} connectNulls={false} dot={dot} activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--panel)" }} isAnimationActive={false} />;
           })}
           <ActiveBucket onChange={setActive} />
           {drag && drag.a !== drag.b && <ReferenceArea x1={drag.a} x2={drag.b} strokeOpacity={0} fillOpacity={1} />}
