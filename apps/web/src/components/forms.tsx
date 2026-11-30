@@ -130,7 +130,7 @@ export function KeyValueEditor({ value, onChange, keyLabel = "Field", valueLabel
     <div className="space-y-1.5">
       {rows.map(([k, v], i) => (
         <div key={i} className="flex gap-1.5">
-          <Input value={k} placeholder={keyLabel} aria-label={keyLabel} onChange={(e) => commit(rows.map((r, j) => (j === i ? [e.target.value, r[1]] : r)))} className="mono w-2/5" />
+          <Input value={k} placeholder={keyLabel} aria-label={keyLabel} onChange={(e) => commit(rows.map((r, j) => (j === i ? [e.target.value, r[1]] : r)))} className="mono w-1/2" />
           <Input value={v} placeholder={valueLabel} aria-label={valueLabel} onChange={(e) => commit(rows.map((r, j) => (j === i ? [r[0], e.target.value] : r)))} />
           <IconButton label="Remove" onClick={() => commit(rows.filter((_, j) => j !== i))}><TrashIcon size={13} /></IconButton>
         </div>

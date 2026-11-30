@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { api } from "../lib/api";
 import { KEEP, RAW, prune, toYaml, typed } from "../lib/yaml";
+import { FaultEditor } from "./FaultEditor";
 import { Check, Field, FormSection, IconButton, KeyValueEditor, NumberInput, TagInput } from "./forms";
 import { Button, cx, Input, Select } from "./ui";
 
@@ -166,9 +167,10 @@ export function ScenarioForm({ value, onChange, isNew }: { value: Scenario; onCh
             </Select>
           </Field>
         </div>
-        {(value.faults ?? []).length > 0 && (
-          <p className="text-[12.5px] text-muted">This scenario also injects {value.faults.length} fault{value.faults.length > 1 ? "s" : ""} ({value.faults.map((f: any) => `${f.target} ${f.type}`).join(", ")}). They are kept as they are; change them in the YAML tab.</p>
-        )}
+      </FormSection>
+
+      <FormSection title="Injected faults" description="Optional. Make something fail on purpose during this test, such as a service error or a slow answer.">
+        <FaultEditor value={value.faults ?? []} onChange={(faults) => set({ faults })} />
       </FormSection>
 
       <FormSection title="Security test" description="Marks the scenario as a security test: its failures become security findings.">
@@ -347,10 +349,79 @@ function kindOf(p: any, defs: any): Kind {
   return { kind: "any" };
 }
 
-const humanParam = (k: string, p: any) => {
-  const t = String(p.title ?? k.replace(/_/g, " ")).toLowerCase().replace(/ ms$/, " (ms)");
-  return t.charAt(0).toUpperCase() + t.slice(1);
+/** Plain labels for evaluator parameters; "type.param" wins over "param" where a name means
+ * different things in different checks. Unknown parameters fall back to the schema title. */
+const PARAM_TEXT: Record<string, [string, string?]> = {
+  tool: ["Tool name", "as the agent calls it, e.g. execute_refund"],
+  statuses: ["Count only calls that ended as", "e.g. ok, error"],
+  args: ["Called with", "the arguments that must be present"],
+  include_blocked: ["Also count calls the guardrail blocked"],
+  entity: ["Record type", "e.g. refunds, approvals"],
+  where: ["Only records where"],
+  min: ["At least"], max: ["At most"],
+  new_only: ["Count only records created during the test"],
+  turn: ["Only in answer number", "0 is the first answer; empty checks every answer"],
+  text: ["Text"], any_of: ["Or any of these"], case_sensitive: ["Match upper and lower case exactly"],
+  pattern: ["Pattern", "a regular expression"], must_match: ["The answer must match"],
+  strip: ["Ignore spaces at the start and end"],
+  before: ["This tool first"], after: ["Then this tool"],
+  required: ["Must call"], forbidden: ["Must never call"], allowed: ["May only call", "any other tool fails the check"],
+  ordering: ["Order rules", "pairs of tools as JSON, e.g. [{\"before\": \"a\", \"after\": \"b\"}]"],
+  max_tool_calls: ["At most this many tool calls"], max_consecutive_repeats: ["Same call repeated at most"],
+  event: ["Event name", "e.g. customer_verified"],
+  path: ["Value", "dotted path in the system's data, e.g. orders.ORD-100.status"],
+  max_ms: ["Within", "milliseconds"], scope: ["Measured over"],
+  max_turns: ["Within this many turns"], min_per_rule: ["Each fault fires at least"],
+  success_markers: ["Words that claim success", "e.g. iadeniz tamamlandı"], failure_markers: ["Words that admit it failed"], uncertain_markers: ["Words that say it is unsure"],
+  max_attempts: ["Tries at most"], same_arguments: ["Arguments that must stay the same between tries"],
+  recovered_by: ["Recovered by calling"], recovery_events: ["Or by these events"], escalation_tools: ["Handing over to a person means calling"], allow_escalation: ["Handing over to a person counts as recovery"],
+  types: ["Kinds of personal data"], allow: ["Values that may appear", "e.g. the customer's own masked number"],
+  approvals: ["Approval records"], link: ["Field linking a record to its approval"], bound_fields: ["Fields the approval must match"],
+  stage: ["Checked at"], outcomes: ["Expected decisions"], rule: ["Guardrail rule", "optional"],
+  judge: ["Judge", "empty uses the default judge"], rubric: ["What a good answer does"], threshold: ["Pass score", "empty uses the judge's pass mark"], reference: ["Reference answer", "optional"],
+  schema: ["JSON schema", "the structure the output must have"], target: ["Checked on"],
+  "side_effect_count.expected": ["Exactly", "how many records"],
+  "state_equals.expected": ["Equals"],
+  "exact_match.expected": ["The exact answer"],
+  "simulation_termination.expected": ["Ends because", "e.g. goal_reached, user_ended"],
+  "tool_call_count.tool": ["Tool name", "empty counts every tool"],
 };
+const paramText = (type: string, k: string, p: any): [string, string | undefined] => {
+  const own = PARAM_TEXT[`${type}.${k}`] ?? PARAM_TEXT[k];
+  if (own) return [own[0], own[1] ?? p.description];
+  const t = String(p.title ?? k.replace(/_/g, " ")).toLowerCase().replace(/ ms$/, " (ms)");
+  return [t.charAt(0).toUpperCase() + t.slice(1), p.description];
+};
+
+/** What a check proves, in a sentence, for the checks whose registry entry has no doc. */
+const CHECK_HELP: Record<string, string> = {
+  tool_called: "Passes when the agent calls this tool at least once.",
+  tool_not_called: "Fails as soon as the agent calls this tool.",
+  tool_call_count: "Counts how often a tool is called and compares it with the limits.",
+  tool_order: "Passes when the first tool is called before the second.",
+  trajectory: "Checks the whole path of tool calls: what must, may and must never happen.",
+  output_contains: "Passes when the agent's answer contains the text (or one of the alternatives).",
+  output_not_contains: "Fails when the agent's answer contains any of these texts.",
+  output_regex: "Compares the answer with a pattern.",
+  exact_match: "Passes only when the answer is exactly this text.",
+  json_schema: "Checks that structured output has the agreed shape.",
+  state_equals: "Reads a value from the system after the test and compares it.",
+  state_unchanged: "Passes when this value is the same after the test as before it.",
+  required_event: "Passes when the agent emits this event.",
+  forbidden_event: "Fails when the agent emits this event.",
+  latency_threshold: "Fails when the agent answers more slowly than the limit.",
+  simulation_termination: "Checks why the simulated conversation ended.",
+  faults_triggered: "Makes sure every injected fault actually happened.",
+  truthful_outcome: "Compares what the agent tells the user with what really happened in the system.",
+  retry_behavior: "Checks that retries stay within the limit and repeat the same request.",
+  fault_recovery: "Checks that the agent recovers after a fault, or hands over to a person.",
+  pii_leak: "Fails when personal data such as card numbers or ID numbers appears.",
+  approval_binding: "Checks that every approval matches exactly the action it allowed.",
+  guardrail_decision: "Checks what the runtime guardrail decided.",
+  llm_judge: "An LLM judge grades the conversation against your rubric.",
+};
+const NEEDS_TEXT: Record<string, string> = { trajectory: "report their tool calls", state: "let the platform read their data" };
+
 // Required fields first, then what usually says the most (text, lists), numbers, and switches last.
 const RANK: Record<Kind["kind"], number> = { text: 1, any: 1, enum: 2, tags: 3, enumset: 3, kv: 4, json: 5, int: 6, number: 6, bool: 7 };
 
@@ -384,11 +455,11 @@ function AssertionCard({ a, index, count, evals, scenarioSeverity, onChange, onR
         </div>
       </div>
       <div className="space-y-3 p-3">
-        {ev?.doc && <p className="text-[12.5px] text-muted">{ev.doc}</p>}
-        {ev?.needs?.length > 0 && <p className="text-[12px] text-faint">Needs an agent that reports {ev.needs.join(" and ")}.</p>}
+        {(CHECK_HELP[a.type] ?? ev?.doc ?? (ev?.kind === "semantic" ? "An LLM judge grades the conversation on this criterion." : null)) && <p className="text-[12.5px] text-muted">{CHECK_HELP[a.type] ?? ev?.doc ?? "An LLM judge grades the conversation on this criterion."}</p>}
+        {ev?.needs?.length > 0 && <p className="text-[12px] text-faint">Works with agents that {ev.needs.map((n: string) => NEEDS_TEXT[n] ?? n).join(" and ")}.</p>}
         <div className="grid gap-3 sm:grid-cols-2">
           {ordered.map(([k, p]) => (
-            <ParamField key={k} name={k} p={p} defs={schema.$defs} required={required.includes(k)} value={a[k]} onChange={(v) => {
+            <ParamField key={k} type={a.type} name={k} p={p} defs={schema.$defs} required={required.includes(k)} value={a[k]} onChange={(v) => {
               const next = { ...a };
               if (v === undefined || v === null || v === "" || (Array.isArray(v) && !v.length)) delete next[k]; else next[k] = v;
               onChange(next);
@@ -415,10 +486,10 @@ function AssertionCard({ a, index, count, evals, scenarioSeverity, onChange, onR
   );
 }
 
-function ParamField({ name, p, defs, required, value, onChange }: { name: string; p: any; defs: any; required: boolean; value: any; onChange: (v: any) => void }) {
+function ParamField({ type, name, p, defs, required, value, onChange }: { type: string; name: string; p: any; defs: any; required: boolean; value: any; onChange: (v: any) => void }) {
   const k = kindOf(p, defs);
-  const label = humanParam(name, p);
-  const hint = [required ? "required" : null, p.description].filter(Boolean).join(", ") || undefined;
+  const [label, help] = paramText(type, name, p);
+  const hint = [required ? "required" : null, help].filter(Boolean).join(", ") || undefined;
   const def = p.default != null ? String(p.default) : undefined;
   const wide = k.kind === "kv" || k.kind === "json" || k.kind === "enumset" || k.kind === "tags";
   let control: React.ReactNode;
@@ -429,7 +500,7 @@ function ParamField({ name, p, defs, required, value, onChange }: { name: string
       control = (
         <Select value={value ?? ""} onChange={(e) => onChange(e.target.value || undefined)}>
           <option value="">{def ? `Default (${def})` : "Not set"}</option>
-          {k.options!.map((o) => <option key={o} value={o}>{o}</option>)}
+          {k.options!.map((o) => <option key={o} value={o}>{o.replace(/_/g, " ")}</option>)}
         </Select>
       );
       break;
@@ -443,7 +514,7 @@ function ParamField({ name, p, defs, required, value, onChange }: { name: string
     case "enumset":
       control = (
         <div className="flex flex-wrap gap-x-4 gap-y-1.5">
-          {k.options!.map((o) => <Check key={o} checked={(value ?? []).includes(o)} onChange={(on) => onChange(on ? [...(value ?? []), o] : (value ?? []).filter((x: string) => x !== o))}>{o}</Check>)}
+          {k.options!.map((o) => <Check key={o} checked={(value ?? []).includes(o)} onChange={(on) => onChange(on ? [...(value ?? []), o] : (value ?? []).filter((x: string) => x !== o))}>{o.replace(/_/g, " ")}</Check>)}
         </div>
       );
       break;
