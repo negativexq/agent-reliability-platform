@@ -92,7 +92,9 @@ Stated plainly so nobody mistakes them for features.
 ## Experiments
 
 - Latency verdicts use simple thresholds (10% or 5 ms), not a statistical test.
-- Agent cost is `unknown`: adapters do not report it yet. Evaluation-model tokens are shown.
+- Agent cost is known only when the agent's spans report tokens (OpenTelemetry GenAI or
+  OpenInference) and its model has a price under Model providers, or report a cost
+  themselves; otherwise it is `unknown`. Spans stored before this was added carry no usage.
 - Repeated executions are not independent samples; Wilson intervals are approximations.
 
 ## Release engineering (Phase 5)

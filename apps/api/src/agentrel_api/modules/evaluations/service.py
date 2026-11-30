@@ -34,6 +34,7 @@ from agentrel_api.modules.scenarios.models import (
     SuiteScenario,
     TestSuite,
 )
+from agentrel_api.modules.tracing import usage as trace_usage
 from agentrel_api.modules.tracing.models import Span, Trace
 from agentrel_api.modules.tracing.normalize import mask_pii
 from agentrel_api.workers import queue
@@ -400,6 +401,7 @@ def persist_outcome(
         return False
     if o.spans:
         root = o.spans[0]
+        trace_usage.price_spans(db, ws_id, o.spans)
         db.execute(
             insert(Trace)
             .values(
@@ -414,6 +416,7 @@ def persist_outcome(
                 ended_at=root["end_time"],
                 span_count=len(o.spans),
                 attributes={"run_id": str(run_id)},
+                **trace_usage.summarize(o.spans),
                 created_at=utcnow(),
             )
             .on_conflict_do_nothing(index_elements=["workspace_id", "trace_id"])

@@ -13,6 +13,7 @@ from agentrel_api.core.db import get_db, utcnow
 from agentrel_api.core.errors import NotFound, ValidationFailed
 from agentrel_api.core.pagination import page
 from agentrel_api.modules.evaluations.models import EvaluationResult, ScenarioExecution
+from agentrel_api.modules.tracing import usage
 from agentrel_api.modules.tracing.models import Span, Trace
 from agentrel_api.modules.tracing.normalize import SpanFormatError, from_otlp_json, normalize_span
 
@@ -36,12 +37,26 @@ def _span_out(s: Span) -> dict[str, Any]:
         "duration_ms": s.duration_ms,
         "attributes": s.attributes,
         "events": s.events,
+        "model": s.model,
+        "input_tokens": s.input_tokens,
+        "output_tokens": s.output_tokens,
+        "cost_usd": s.cost_usd,
+    }
+
+
+def _usage_out(t: Trace) -> dict[str, Any]:
+    return {
+        "models": t.models or [],
+        "input_tokens": t.input_tokens,
+        "output_tokens": t.output_tokens,
+        "cost_usd": t.cost_usd,
     }
 
 
 def _store(
     db: Session, p: Principal, spans: list[dict[str, Any]], agent_version_id: UUID | None
 ) -> dict[str, Any]:
+    usage.price_spans(db, p.workspace_id, spans)
     by_trace: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for s in spans:
         by_trace[s["trace_id"]].append(s)
@@ -82,6 +97,8 @@ def _store(
             existing.span_count, existing.started_at, existing.ended_at = stats
             if has_error:
                 existing.status = "error"
+        db.flush()
+        usage.rollup(db, p.workspace_id, trace_id)
     db.commit()
     return {"accepted_spans": len(spans), "traces": sorted(by_trace)}
 
@@ -148,6 +165,7 @@ def list_traces(
                 "duration_ms": (t.ended_at - t.started_at).total_seconds() * 1000
                 if t.started_at and t.ended_at
                 else None,
+                **_usage_out(t),
             }
             for t in rows
         ],
@@ -208,6 +226,7 @@ def get_trace(
         "started_at": t.started_at,
         "ended_at": t.ended_at,
         "span_count": t.span_count,
+        **_usage_out(t),
         "execution": execution,
         "evaluator_evidence": evidence,
         "spans": [_span_out(s) for s in spans],

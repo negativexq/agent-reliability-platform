@@ -1,0 +1,165 @@
+"""Read spans written to the OpenTelemetry GenAI conventions and to OpenInference.
+
+Agents built on common frameworks describe LLM calls, tool calls and agent steps with one of
+two vocabularies:
+
+- OpenTelemetry GenAI semantic conventions (`gen_ai.*`; https://opentelemetry.io/docs/specs/semconv/gen-ai/),
+  still marked Development, so older attribute names are accepted too;
+- OpenInference (`openinference.span.kind`, `llm.*`, `tool.*`, `input.value`; used by Phoenix
+  and its instrumentations).
+
+This module maps both onto what the platform's evaluators and views read: the span kind,
+`tool.name` / `tool.arguments` / `tool.result` / `tool.status` for tool calls, and the model
+and token counts for LLM calls. It only fills keys that are missing: whatever the agent wrote
+itself, and every native span, is kept as is.
+"""
+
+import json
+import math
+from typing import Any
+
+# OpenInference span kinds (upper case on the wire).
+_OPENINFERENCE_KINDS = {
+    "LLM": "llm",
+    "EMBEDDING": "llm",
+    "TOOL": "tool",
+    "AGENT": "agent",
+    "RETRIEVER": "retrieval",
+    "RERANKER": "retrieval",
+    "GUARDRAIL": "guardrail",
+    "CHAIN": "internal",
+    "EVALUATOR": "internal",
+    "PROMPT": "internal",
+}
+# `gen_ai.operation.name` values.
+_GENAI_OPERATIONS = {
+    "chat": "llm",
+    "text_completion": "llm",
+    "generate_content": "llm",
+    "embeddings": "llm",
+    "execute_tool": "tool",
+    "invoke_agent": "agent",
+    "create_agent": "agent",
+}
+
+# First key present wins.
+_MODEL_KEYS = ("gen_ai.response.model", "gen_ai.request.model", "llm.model_name")
+_INPUT_TOKEN_KEYS = ("gen_ai.usage.input_tokens", "gen_ai.usage.prompt_tokens", "llm.token_count.prompt")
+_OUTPUT_TOKEN_KEYS = (
+    "gen_ai.usage.output_tokens",
+    "gen_ai.usage.completion_tokens",
+    "llm.token_count.completion",
+)
+# A cost the agent or its framework reported itself, in USD.
+_COST_KEYS = ("agentrel.cost_usd", "gen_ai.usage.cost", "llm.cost.total")
+
+
+def _first(attrs: dict[str, Any], keys: tuple[str, ...]) -> Any:
+    for k in keys:
+        v = attrs.get(k)
+        if v is not None and v != "":
+            return v
+    return None
+
+
+def _count(v: Any) -> int | None:
+    try:
+        n = int(v)
+    except (TypeError, ValueError):
+        return None
+    return n if n >= 0 else None
+
+
+def _amount(v: Any) -> float | None:
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return x if math.isfinite(x) and x >= 0 else None
+
+
+def _json_or_text(v: Any) -> Any:
+    if isinstance(v, str):
+        try:
+            return json.loads(v)
+        except ValueError:
+            return v
+    return v
+
+
+def convention_kind(attrs: dict[str, Any]) -> str | None:
+    """The platform span kind implied by OpenInference or GenAI attributes, if any."""
+    oi = attrs.get("openinference.span.kind")
+    if oi is not None and str(oi).upper() in _OPENINFERENCE_KINDS:
+        return _OPENINFERENCE_KINDS[str(oi).upper()]
+    op = attrs.get("gen_ai.operation.name")
+    if op is not None and str(op).lower() in _GENAI_OPERATIONS:
+        return _GENAI_OPERATIONS[str(op).lower()]
+    return None
+
+
+def enrich(kind: str, status: str, attrs: dict[str, Any]) -> dict[str, Any]:
+    """Fill the platform's tool attributes from GenAI or OpenInference ones. Returns a copy;
+    keys already present are never replaced."""
+    out = dict(attrs)
+    if kind != "tool":
+        return out
+    oi_tool = str(attrs.get("openinference.span.kind", "")).upper() == "TOOL"
+    sources: dict[str, Any] = {
+        "tool.name": attrs.get("gen_ai.tool.name"),
+        "tool.call_id": attrs.get("gen_ai.tool.call.id"),
+        "tool.arguments": _json_or_text(
+            attrs.get("gen_ai.tool.call.arguments", attrs.get("input.value") if oi_tool else None)
+        ),
+        "tool.result": _json_or_text(
+            attrs.get("gen_ai.tool.call.result", attrs.get("output.value") if oi_tool else None)
+        ),
+    }
+    from_convention = False
+    for key, value in sources.items():
+        if value is not None and key not in out:
+            out[key] = value
+            from_convention = True
+    # Only spans written to a convention get a derived status: a native tool span without one
+    # means something else to the evaluators (not reached, still pending).
+    if "tool.status" not in out and (from_convention or oi_tool or "gen_ai.operation.name" in attrs):
+        out["tool.status"] = "failed" if status == "error" else "completed"
+    return out
+
+
+def usage(attrs: dict[str, Any]) -> dict[str, Any]:
+    """Model, token counts and any self-reported cost of one span (None where not reported)."""
+    model = _first(attrs, _MODEL_KEYS)
+    return {
+        "model": str(model)[:200] if model is not None else None,
+        "input_tokens": _count(_first(attrs, _INPUT_TOKEN_KEYS)),
+        "output_tokens": _count(_first(attrs, _OUTPUT_TOKEN_KEYS)),
+        "reported_cost_usd": _amount(_first(attrs, _COST_KEYS)),
+    }
+
+
+def price_for(span: dict[str, Any], prices: dict[str, tuple[float, float]]) -> tuple[float, float] | None:
+    """The price of the model a span used: the answering model, then the requested one; a
+    dated snapshot (`gpt-4o-mini-2024-07-18`) takes the price of its base name (`gpt-4o-mini`)."""
+    attrs = span.get("attributes") or {}
+    names = [span.get("model"), attrs.get("gen_ai.request.model"), attrs.get("llm.model_name")]
+    candidates = [str(n) for n in names if n]
+    for name in candidates:
+        if name in prices:
+            return prices[name]
+    for name in candidates:
+        bases = [k for k in prices if name.startswith(k + "-")]
+        if bases:
+            return prices[max(bases, key=len)]
+    return None
+
+
+def cost_usd(span: dict[str, Any], prices: dict[str, tuple[float, float]]) -> float | None:
+    """A span's cost: what it reported, else tokens × the workspace's price for its model.
+    Unknown stays None, never zero."""
+    if span.get("reported_cost_usd") is not None:
+        return span["reported_cost_usd"]
+    price = price_for(span, prices)
+    if price is None or span.get("input_tokens") is None or span.get("output_tokens") is None:
+        return None
+    return (span["input_tokens"] * price[0] + span["output_tokens"] * price[1]) / 1_000_000

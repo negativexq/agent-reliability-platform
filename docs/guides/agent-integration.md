@@ -43,8 +43,30 @@ immutable snapshot; its digest is the release artifact identity.
 
 Each invocation sends `traceparent: 00-<trace_id>-<parent_span_id>-01`. Agents should
 return spans (at `response_mapping.spans`) or send them to `POST /api/v1/traces/ingest`
-(native) or `POST /api/v1/traces/otlp` (OTLP/JSON, kind from attribute `agentrel.kind`
-or `openinference.span.kind`).
+(native) or `POST /api/v1/traces/otlp` (OTLP/JSON; protobuf needs a collector in front).
+
+### OpenTelemetry GenAI and OpenInference spans
+
+Agents instrumented with the OpenTelemetry GenAI conventions (`gen_ai.*`) or with
+OpenInference (Phoenix instrumentations) need no mapping of their own. The platform reads:
+
+| What | GenAI | OpenInference |
+|---|---|---|
+| Span kind | `gen_ai.operation.name`: `chat`, `text_completion`, `generate_content`, `embeddings` → llm; `execute_tool` → tool; `invoke_agent`, `create_agent` → agent | `openinference.span.kind`: LLM/EMBEDDING → llm, TOOL, AGENT, RETRIEVER/RERANKER → retrieval, GUARDRAIL |
+| Tool call | `gen_ai.tool.name`, `gen_ai.tool.call.id`, `gen_ai.tool.call.arguments`, `gen_ai.tool.call.result` | `tool.name`, `input.value`, `output.value` |
+| Model | `gen_ai.response.model`, else `gen_ai.request.model` | `llm.model_name` |
+| Tokens | `gen_ai.usage.input_tokens` / `output_tokens` (also the older `prompt_tokens` / `completion_tokens`) | `llm.token_count.prompt` / `completion` |
+| Cost (USD) | `gen_ai.usage.cost` or `agentrel.cost_usd` | `llm.cost.total` |
+
+Tool calls are filled into `tool.name`, `tool.arguments`, `tool.result` and `tool.status`
+(`failed` when the span's status is error), so trajectory, resilience and security evaluators
+work on these traces as on native ones. Nothing the agent set itself is replaced, and an
+explicit `kind` (or `agentrel.kind`) wins over the conventions.
+
+Cost is what the span reported, else its tokens times the price of its model under **Model
+providers** (input and output USD per 1M tokens, matched on the provider's model name; a dated
+snapshot such as `gpt-4o-mini-2024-07-18` takes the price of `gpt-4o-mini`). A trace's cost
+is the sum over its LLM spans, and stays `unknown` if any of them has no cost: never zero.
 
 Native span:
 

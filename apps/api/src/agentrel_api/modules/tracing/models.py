@@ -30,6 +30,11 @@ class Trace(IdMixin, CreatedMixin, Base):
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     span_count: Mapped[int] = mapped_column(Integer, default=0)
     attributes: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    # Rolled up from the spans (see tracing.usage). NULL means not reported, never zero.
+    models: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    input_tokens: Mapped[int | None] = mapped_column(Integer)
+    output_tokens: Mapped[int | None] = mapped_column(Integer)
+    cost_usd: Mapped[float | None] = mapped_column(Float)
 
 
 class Span(IdMixin, Base):
@@ -50,3 +55,8 @@ class Span(IdMixin, Base):
     duration_ms: Mapped[float | None] = mapped_column(Float)
     attributes: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     events: Mapped[list[Any]] = mapped_column(JSONB, default=list)
+    # Read from GenAI / OpenInference attributes (tracing.genai). NULL means not reported.
+    model: Mapped[str | None] = mapped_column(String(200))
+    input_tokens: Mapped[int | None] = mapped_column(Integer)
+    output_tokens: Mapped[int | None] = mapped_column(Integer)
+    cost_usd: Mapped[float | None] = mapped_column(Float)

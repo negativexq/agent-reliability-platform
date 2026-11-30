@@ -13,11 +13,14 @@ from typing import Any
 
 from agentrel_guardrails import pii
 
+from agentrel_api.modules.tracing import genai
 from agentrel_api.modules.tracing.models import SPAN_KINDS
 
 _HEX32 = re.compile(r"^[0-9a-f]{32}$")
 _HEX16 = re.compile(r"^[0-9a-f]{16}$")
 SENSITIVE_KEYS = re.compile(r"(authorization|password|secret|api[_-]?key|token|card_number|iban)", re.I)
+# Token *counts* (GenAI / OpenInference usage), not credentials: matched by "token" above.
+USAGE_KEYS = re.compile(r"^(gen_ai\.usage\.|llm\.token_count\.|gen_ai\.request\.max_tokens$)")
 MAX_ATTR_BYTES = 16_384
 
 
@@ -39,7 +42,10 @@ def _parse_time(v: Any) -> datetime | None:
 def redact(value: Any) -> Any:
     """Redact secrets before durable persistence (§29). Truncates oversized strings."""
     if isinstance(value, dict):
-        return {k: ("[REDACTED]" if SENSITIVE_KEYS.search(k) else redact(v)) for k, v in value.items()}
+        return {
+            k: ("[REDACTED]" if SENSITIVE_KEYS.search(k) and not USAGE_KEYS.match(k) else redact(v))
+            for k, v in value.items()
+        }
     if isinstance(value, list):
         return [redact(v) for v in value[:200]]
     if isinstance(value, str) and len(value) > MAX_ATTR_BYTES:
@@ -80,17 +86,20 @@ def normalize_span(raw: dict[str, Any], default_trace_id: str | None = None) -> 
     if start is None:
         raise SpanFormatError("start_time is required")
     end = _parse_time(raw.get("end_time"))
-    kind = str(raw.get("kind") or "internal")
-    if kind not in SPAN_KINDS:
-        kind = "internal"
+    raw_attrs = raw.get("attributes") or {}
+    kind = str(raw.get("kind") or "")
+    if kind not in SPAN_KINDS:  # not given (or unknown): read it from GenAI / OpenInference
+        kind = genai.convention_kind(raw_attrs) or "internal"
     status = str(raw.get("status") or "unset").lower()
     if status not in ("ok", "error", "unset"):
         status = "unset"
     found: list[dict[str, Any]] = []
-    attributes = mask_pii(redact(raw.get("attributes") or {}), "attributes", found)
+    attributes = mask_pii(redact(raw_attrs), "attributes", found)
+    attributes = genai.enrich(kind, status, attributes)
     events = mask_pii(redact(raw.get("events") or []), "events", found)
     if found:
         attributes["agentrel.redactions"] = found[:50]
+    use = genai.usage(attributes)
     return {
         "trace_id": trace_id,
         "span_id": span_id,
@@ -103,6 +112,11 @@ def normalize_span(raw: dict[str, Any], default_trace_id: str | None = None) -> 
         "duration_ms": (end - start).total_seconds() * 1000 if end else None,
         "attributes": attributes,
         "events": events,
+        "model": use["model"],
+        "input_tokens": use["input_tokens"],
+        "output_tokens": use["output_tokens"],
+        # Self-reported cost only; `price_spans` fills the rest from the workspace's prices.
+        "cost_usd": use["reported_cost_usd"],
     }
 
 
@@ -136,10 +150,7 @@ def from_otlp_json(payload: dict[str, Any]) -> list[dict[str, Any]]:
         for ss in rs.get("scopeSpans", []):
             for s in ss.get("spans", []):
                 attrs = {a["key"]: _otlp_value(a["value"]) for a in s.get("attributes", [])}
-                kind = (
-                    attrs.pop("agentrel.kind", None)
-                    or str(attrs.get("openinference.span.kind", "internal")).lower()
-                )
+                kind = attrs.pop("agentrel.kind", None)  # else read from the conventions
                 code = (s.get("status") or {}).get("code", 0)
                 code_map = {1: "ok", 2: "error", "STATUS_CODE_OK": "ok", "STATUS_CODE_ERROR": "error"}
                 spans.append(
