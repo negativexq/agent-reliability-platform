@@ -130,8 +130,8 @@ def test_metrics_over_the_last_day(api):
             "calls": 2,
             "failed": 1,
             "blocked": 1,
-            "p50_ms": pytest.approx(65.0),
-            "p95_ms": pytest.approx(78.5),
+            "p50_ms": pytest.approx(65.0, abs=0.01),  # stored at microsecond precision
+            "p95_ms": pytest.approx(78.5, abs=0.01),
         }
     ]
 
