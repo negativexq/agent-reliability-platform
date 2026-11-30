@@ -3,7 +3,8 @@ import { CaretDownIcon as Down, CaretUpIcon as Up } from "@phosphor-icons/react"
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { ChartLegend, Sparkline, TimeChart, type ChartSeries } from "../components/TimeChart";
-import { cx, DataTable, FilterChips, PageHeader, Panel, Query, Select } from "../components/ui";
+import { cx, DataTable, Empty, FilterChips, PageHeader, Panel, Query, Select } from "../components/ui";
+import { ChartLineIcon } from "@phosphor-icons/react";
 import { api } from "../lib/api";
 import { ms, pct, tokens, usd } from "../lib/format";
 
@@ -44,7 +45,7 @@ function Kpi({ label, value, delta, spark, color, foot }: { label: string; value
       <div className="text-[12.5px] text-muted">{label}</div>
       <div className="mt-2 flex items-end justify-between gap-2">
         <div className="text-[26px] leading-none font-semibold tracking-tight tabular-nums"><Num>{value}</Num></div>
-        {spark && <Sparkline values={spark} color={color} className="h-8 w-20 min-w-0 shrink" />}
+        {spark && spark.some((v) => v) && <Sparkline values={spark} color={color} className="h-8 w-20 min-w-0 shrink" />}
       </div>
       <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
         {delta}
@@ -139,11 +140,18 @@ export function MetricsPage() {
                 <Kpi label="Tokens" value={tokens((t.input_tokens ?? 0) + (t.output_tokens ?? 0) || null)} spark={d.series.map((r: any) => r.tokens)} color="var(--cat-violet)"
                   delta={<Delta now={t.input_tokens == null ? null : t.input_tokens + (t.output_tokens ?? 0)} before={p.input_tokens == null ? null : p.input_tokens + (p.output_tokens ?? 0)} />}
                   foot={t.input_tokens != null ? `${tokens(t.input_tokens)} in · ${tokens(t.output_tokens)} out` : undefined} />
-                <Kpi label="Cost" value={usd(knownCost)} spark={d.series.map((r: any) => r.cost_usd)} color="var(--cat-cyan)"
+                <Kpi label="Cost" value={t.traces ? usd(knownCost) : "—"} spark={d.series.map((r: any) => r.cost_usd)} color="var(--cat-cyan)"
                   delta={<Delta now={knownCost} before={p.cost_usd} />}
                   foot={t.unpriced_traces ? <span className="text-warn" title="These traces used a model without a price. Set one under Model providers.">{count(t.unpriced_traces)} unpriced</span> : undefined} />
               </div>
 
+              {t.traces === 0 ? (
+                <Panel>
+                  <Empty icon={ChartLineIcon} title={`No ${source === "evaluation" ? "evaluation " : source === "ingest" ? "production " : ""}traces in the ${WINDOW_LABEL[win].toLowerCase()}`}>
+                    {source ? "Try All sources or a longer time range." : <>Send your agent's spans to <span className="mono">/api/v1/traces/otlp</span>, or pick a longer time range.</>}
+                  </Empty>
+                </Panel>
+              ) : (<>
               <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
                 <ChartPanel title="Traces" total={`${count(t.traces)} in the ${WINDOW_LABEL[win].toLowerCase()}`} series={VOLUME}>
                   <TimeChart rows={rows} series={VOLUME} format={count} bucketSeconds={d.bucket_seconds} label={`Traces per bucket, ${WINDOW_LABEL[win]}: ${t.traces} total, ${t.errors} failed`} />
@@ -180,6 +188,7 @@ export function MetricsPage() {
                   ]} />
                 </Panel>
               </div>
+              </>)}
               <p className="text-xs text-faint">
                 Compared with the {WINDOW_LABEL[win].toLowerCase().replace("last", "previous")}. Updates every minute. <Link className="text-info hover:underline" to="/traces">Browse traces</Link>
               </p>
