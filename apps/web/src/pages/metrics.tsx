@@ -1,5 +1,5 @@
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
-import { ArrowCounterClockwiseIcon, CalendarBlankIcon, ChartLineIcon, CaretDownIcon as Down, CaretUpIcon as Up } from "@phosphor-icons/react";
+import { CalendarBlankIcon, ChartLineIcon, CaretDownIcon as Down, CaretUpIcon as Up, XIcon } from "@phosphor-icons/react";
 import { addDays, format as fmtDate, startOfDay, subDays } from "date-fns";
 import { useState } from "react";
 import type { DateRange } from "@daypicker/react";
@@ -10,7 +10,7 @@ import { Calendar } from "../components/vendor/calendar";
 import { ChartLegendRow, type ChartConfig } from "../components/vendor/chart";
 import { ContributionGraph, ContributionGraphBlock, ContributionGraphCalendar, ContributionGraphLegend, type Activity } from "../components/vendor/contribution-graph";
 import { Popover, PopoverClose, PopoverPopup, PopoverTrigger } from "../components/vendor/popover";
-import { Button, cx, DataTable, Empty, FilterChips, PageHeader, Panel, Query, Select } from "../components/ui";
+import { cx, DataTable, Empty, FilterChips, PageHeader, Panel, Query, Select } from "../components/ui";
 import { api } from "../lib/api";
 import { ms, pct, tokens, usd } from "../lib/format";
 
@@ -38,27 +38,48 @@ function rangeText(start: string, end: string) {
   const sameDay = a.toDateString() === new Date(b.getTime() - 1).toDateString();
   const day = (d: Date) => d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
   const time = (d: Date) => d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  const utcMidnight = (d: Date) => d.getUTCHours() === 0 && d.getUTCMinutes() === 0;
+  if (utcMidnight(a) && utcMidnight(b) && a.getHours() !== 0) {
+    const utcDay = (d: Date) => d.toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
+    const last = new Date(b.getTime() - 1);
+    return utcDay(a) === utcDay(last) ? `${utcDay(a)} UTC` : `${utcDay(a)} – ${utcDay(last)} UTC`;
+  }
   const wholeDays = a.getHours() === 0 && a.getMinutes() === 0 && b.getHours() === 0 && b.getMinutes() === 0;
   if (wholeDays) return sameDay ? day(a) : `${day(a)} – ${day(new Date(b.getTime() - 1))}`;
   return sameDay ? `${day(a)} ${time(a)} – ${time(b)}` : `${day(a)} ${time(a)} – ${day(b)} ${time(b)}`;
 }
 
 /** Custom range: two months of calendar, applied as whole local days. */
-function RangePicker({ active, onApply }: { active: { start: string; end: string } | null; onApply: (start: string, end: string) => void }) {
+function RangePicker({ active, onApply, onClear }: { active: { start: string; end: string } | null; onApply: (start: string, end: string) => void; onClear: () => void }) {
   const [sel, setSel] = useState<DateRange | undefined>(active ? { from: new Date(active.start), to: new Date(new Date(active.end).getTime() - 1) } : undefined);
   const today = new Date();
   const tooLong = !!(sel?.from && sel?.to && (sel.to.getTime() - sel.from.getTime()) / 86400000 > 179);
   return (
     <Popover>
-      <PopoverTrigger
-        className={cx(
-          "inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[12.5px] transition-colors",
-          active ? "border-brand bg-brand text-brand-fg" : "border-line bg-panel text-muted hover:text-fg",
+      {/* fixed width, so picking a range never reflows the header */}
+      <div className="relative w-52">
+        <PopoverTrigger
+          title={active ? rangeText(active.start, active.end) : undefined}
+          className={cx(
+            "inline-flex h-8 w-full items-center gap-1.5 rounded-lg border px-2.5 text-left text-[12.5px] transition-colors",
+            active ? "border-brand bg-brand pr-8 text-brand-fg" : "border-line bg-panel text-muted hover:text-fg",
+          )}
+        >
+          <CalendarBlankIcon size={14} className="shrink-0" aria-hidden />
+          <span className="min-w-0 truncate tabular-nums">{active ? rangeText(active.start, active.end) : "Custom range"}</span>
+        </PopoverTrigger>
+        {active && (
+          <button
+            type="button"
+            onClick={onClear}
+            aria-label="Clear the custom range"
+            title="Back to the preset range"
+            className="absolute top-1/2 right-1 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-brand-fg/80 hover:bg-white/15 hover:text-brand-fg"
+          >
+            <XIcon size={13} weight="bold" aria-hidden />
+          </button>
         )}
-      >
-        <CalendarBlankIcon size={14} aria-hidden />
-        {active ? rangeText(active.start, active.end) : "Custom"}
-      </PopoverTrigger>
+      </div>
       <PopoverPopup className="p-3">
         <Calendar mode="range" numberOfMonths={2} selected={sel} onSelect={setSel} defaultMonth={subDays(today, 30)} disabled={{ after: today }} weekStartsOn={1} />
         <div className="mt-2 flex items-center justify-between gap-3 border-t border-line pt-3 text-xs">
@@ -318,12 +339,7 @@ export function MetricsPage() {
             <div className="rounded-lg border border-line bg-panel p-0.5">
               <FilterChips label="Time range" options={WINDOWS} value={custom ? ("" as Window) : win} onChange={(w) => set({ window: w })} />
             </div>
-            <RangePicker key={custom ? `${custom.start}|${custom.end}` : "none"} active={custom} onApply={zoom} />
-            {custom && (
-              <Button variant="ghost" size="sm" onClick={() => set({ window: win })} aria-label="Back to the preset range">
-                <ArrowCounterClockwiseIcon size={14} aria-hidden /> Reset
-              </Button>
-            )}
+            <RangePicker key={custom ? `${custom.start}|${custom.end}` : "none"} active={custom} onApply={zoom} onClear={() => set({ window: win })} />
           </>
         }
       />
