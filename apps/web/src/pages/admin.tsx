@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type Icon, BuildingsIcon as Buildings, KeyIcon as Key, MonitorIcon as Monitor, MoonIcon as Moon, PaintBrushIcon as PaintBrush, SunIcon as Sun, PlugsConnectedIcon as PlugsConnected, UserCircleIcon as UserCircle, UsersThreeIcon as UsersThree } from "@phosphor-icons/react";
 import { type ReactNode, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Badge, Button, cx, DataTable, Dialog, ErrorState, Input, Json, Label, Mono, PageHeader, Panel, Query, Select, Sheet, confirmAction, Slot, LoadMore } from "../components/ui";
+import { Badge, Button, cx, DataTable, Dialog, ErrorState, FilterChips, Input, Json, Label, Mono, PageHeader, Panel, Query, Select, Sheet, confirmAction, Slot, LoadMore } from "../components/ui";
 import { usePaged } from "../lib/paging";
 import { type ThemeMode, useTheme } from "../lib/theme";
 import { api, config, post } from "../lib/api";
@@ -63,13 +63,35 @@ export function AuditPage() {
 export function EvaluatorsPage() {
   const q = useQuery({ queryKey: ["evaluators"], queryFn: () => api("/evaluators") });
   const [sel, setSel] = useState<any>(null);
+  // the kind filter lives in the address, so a filtered list can be linked to
+  const [search, setSearch] = useSearchParams();
+  const all: any[] = q.data ?? [];
+  const kinds = ["all", ...Array.from(new Set(all.map((e) => e.kind as string))).sort()];
+  const kind = kinds.includes(search.get("kind") ?? "") ? search.get("kind")! : "all";
+  const setKind = (k: string) => {
+    const next = new URLSearchParams(search);
+    if (k === "all") next.delete("kind");
+    else next.set("kind", k);
+    setSearch(next, { replace: true });
+  };
   return (
     <>
-      <PageHeader title="Evaluators" subtitle="The built-in checks a scenario can use to decide pass or fail." />
+      <PageHeader
+        title="Evaluators"
+        subtitle="The built-in checks a scenario can use to decide pass or fail."
+        actions={all.length > 0 && (
+          <div className="rounded-lg border border-line bg-panel p-0.5">
+            <FilterChips label="Kind" options={kinds} value={kind} onChange={setKind}
+              render={(k) => <>{k === "all" ? "All" : k} <span className="ml-0.5 tabular-nums opacity-60">{k === "all" ? all.length : all.filter((e) => e.kind === k).length}</span></>} />
+          </div>
+        )}
+      />
       <Panel pad={false}>
         <Query q={q}>
-          {(rows: any[]) => (
-            <DataTable data={rows} selected={(e: any) => e.name === sel?.name} onRowClick={setSel} columns={[
+          {(data: any[]) => {
+            const rows = kind === "all" ? data : data.filter((e) => e.kind === kind);
+            return (
+            <DataTable data={rows} empty={`No ${kind} evaluators`} selected={(e: any) => e.name === sel?.name} onRowClick={setSel} columns={[
               { header: "Evaluator", accessorKey: "name", cell: ({ row }) => (
                 <div className="min-w-0 py-0.5">
                   <div className="mono text-[12.5px] font-medium text-fg">{row.original.name}</div>
@@ -80,7 +102,8 @@ export function EvaluatorsPage() {
               { header: "Requires", accessorKey: "needs", meta: { width: "16rem" }, cell: (c) => <div className="flex flex-wrap gap-1">{((c.getValue() as string[]).length ? (c.getValue() as string[]) : ["output"]).map((n) => <span key={n} className="mono rounded bg-subtle px-1.5 py-0.5 text-[11px] text-muted">{n}</span>)}</div> },
               { header: "Version", accessorKey: "version", meta: { width: "6rem" }, cell: (c) => <span className="mono text-muted">{c.getValue()}</span> },
             ]} />
-          )}
+            );
+          }}
         </Query>
       </Panel>
       <Sheet open={!!sel} onClose={() => setSel(null)} label="Evaluator" title={<span className="mono">{sel?.name}</span>} subtitle={sel && <>version {sel.version} · {sel.kind}</>}>
