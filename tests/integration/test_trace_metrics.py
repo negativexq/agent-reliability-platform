@@ -113,6 +113,7 @@ def test_metrics_over_the_last_day(api):
     assert t["unpriced_traces"] == 1  # the m-free trace: known cost only, never a zero
     assert t["cost_usd"] == pytest.approx(0.002)
     assert t["sessions"] == 1
+    assert (t["tool_calls"], t["tool_failed"], t["tool_blocked"]) == (2, 1, 1)
     assert d["previous"]["traces"] == 0
 
     assert d["bucket_seconds"] == 3600
@@ -210,6 +211,7 @@ def test_trace_list_drill_down_filters(api):
                 now,
                 20,
                 "1" * 16,
+                status=2,  # a blocked call ends in error too; it counts as blocked, not failed
             ),
         ),
     )
@@ -252,7 +254,15 @@ def test_trace_list_drill_down_filters(api):
     assert [t["trace_id"] for t in second["items"]] == [c]
     assert second["next_cursor"] is None
 
-    for bad in ({"tool_status": "failed"}, {"tool": "lookup", "tool_status": "odd"}, {"sort": "random"}):
+    # any tool, and how each listed trace's calls went
+    assert ids(tool_status="failed") == [d]
+    listed = api.get("/traces", params={"tool": "lookup"})["items"]
+    outcome = {t["trace_id"]: t["tool_calls"] for t in listed}
+    assert outcome[c] == {"calls": 1, "failed": 0, "blocked": 1}
+    assert outcome[d] == {"calls": 1, "failed": 1, "blocked": 0}
+    assert "tool_calls" not in api.get("/traces")["items"][0]
+
+    for bad in ({"tool": "lookup", "tool_status": "odd"}, {"sort": "random"}):
         with pytest.raises(ApiError) as e:
             api.get("/traces", params=bad)
         assert e.value.status in (400, 422)

@@ -157,10 +157,9 @@ def list_traces(
 ):
     """Traces, newest first. `start`/`end` bound the trace start time (as the metrics do);
     `model` keeps traces with a model call to it, `tool` those with a call to that tool, and
-    `tool_status` (failed, blocked) only those where that call failed or was blocked.
+    `tool_status` (failed, blocked) only those where such a call (to any tool, without `tool`)
+    failed or was blocked; with either, each item carries `tool_calls`: those calls' counts.
     `sort=slowest` orders by duration, longest first."""
-    if tool_status and not tool:
-        raise ValidationFailed("tool_status needs tool")
     if tool_status not in (None, "failed", "blocked"):
         raise ValidationFailed("tool_status must be failed or blocked")
     if sort not in ("newest", "slowest"):
@@ -191,18 +190,21 @@ def list_traces(
             )
             .exists()
         )
+    tool_name = func.coalesce(Span.attributes["tool.name"].astext, Span.name)
+    tool_blocked = Span.attributes["tool.status"].astext == "blocked"
+    # a blocked call also ends in error; it counts as blocked, never also as failed
+    tool_failed = (
+        (Span.status == "error") | (Span.attributes["tool.status"].astext == "failed")
+    ) & Span.attributes["tool.status"].astext.is_distinct_from("blocked")
+    tool_scope = [Span.workspace_id == p.workspace_id, Span.kind == "tool"]
     if tool:
-        tool_name = func.coalesce(Span.attributes["tool.name"].astext, Span.name)
-        conds = [
-            Span.workspace_id == p.workspace_id,
-            Span.trace_id == Trace.trace_id,
-            Span.kind == "tool",
-            tool_name == tool,
-        ]
+        tool_scope.append(tool_name == tool)
+    if tool or tool_status:
+        conds = [*tool_scope, Span.trace_id == Trace.trace_id]
         if tool_status == "failed":
-            conds.append((Span.status == "error") | (Span.attributes["tool.status"].astext == "failed"))
+            conds.append(tool_failed)
         elif tool_status == "blocked":
-            conds.append(Span.attributes["tool.status"].astext == "blocked")
+            conds.append(tool_blocked)
         query = query.where(select(Span.id).where(*conds).exists())
     total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
     limit = max(1, min(limit, 200))
@@ -223,6 +225,20 @@ def list_traces(
         next_cursor = None
     else:
         rows, next_cursor = page(db, query, Trace.created_at, Trace.id, cursor, limit)
+    # with a tool filter, how each listed trace's calls in scope went (its status alone hides this)
+    calls: dict[str, dict[str, int]] = {}
+    if (tool or tool_status) and rows:
+        for tid, n, failed, blocked in db.execute(
+            select(
+                Span.trace_id,
+                func.count(),
+                func.count().filter(tool_failed),
+                func.count().filter(tool_blocked),
+            )
+            .where(*tool_scope, Span.trace_id.in_([t.trace_id for t in rows]))
+            .group_by(Span.trace_id)
+        ).all():
+            calls[tid] = {"calls": n, "failed": failed, "blocked": blocked}
     return {
         "items": [
             {
@@ -240,6 +256,7 @@ def list_traces(
                 **_usage_out(t),
                 "session_id": t.session_id,
                 "user_id": t.user_id,
+                **({"tool_calls": calls.get(t.trace_id)} if tool or tool_status else {}),
             }
             for t in rows
         ],

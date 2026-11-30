@@ -23,6 +23,11 @@ TOP = 20
 
 _DURATION = "extract(epoch from (t.ended_at - t.started_at)) * 1000"
 _UNPRICED = "(t.cost_usd IS NULL AND (t.input_tokens IS NOT NULL OR jsonb_array_length(t.models) > 0))"
+# a blocked call also ends in error; it counts as blocked, never also as failed
+_TOOL_FAILED = (
+    "(s.status = 'error' OR s.attributes->>'tool.status' = 'failed')"
+    " AND s.attributes->>'tool.status' IS DISTINCT FROM 'blocked'"
+)
 _TRACES = """
     FROM traces t
     WHERE t.workspace_id = :ws AND t.started_at >= :start AND t.started_at < :end
@@ -89,6 +94,19 @@ def _totals(db: Session, params: dict[str, Any]) -> dict[str, Any]:
     ).one()
     out = dict(r._mapping)
     out["error_rate"] = out["errors"] / out["traces"] if out["traces"] else None
+    # tool calls fail on their own: a trace can end "ok" after a failed or blocked call
+    tc = db.execute(
+        text(
+            f"""
+            SELECT count(*) AS tool_calls,
+                   count(*) FILTER (WHERE {_TOOL_FAILED}) AS tool_failed,
+                   count(*) FILTER (WHERE s.attributes->>'tool.status' = 'blocked') AS tool_blocked
+            {_SPANS}
+            """  # noqa: S608  (fragments are the constants above; values are bound)
+        ),
+        {**params, "kind": "tool"},
+    ).one()
+    out.update(dict(tc._mapping))
     return out
 
 
@@ -153,8 +171,7 @@ def trace_metrics(
         text(
             f"""
             SELECT coalesce(s.attributes->>'tool.name', s.name) AS tool, count(*) AS calls,
-                   count(*) FILTER (WHERE s.status = 'error'
-                                    OR s.attributes->>'tool.status' = 'failed') AS failed,
+                   count(*) FILTER (WHERE {_TOOL_FAILED}) AS failed,
                    count(*) FILTER (WHERE s.attributes->>'tool.status' = 'blocked') AS blocked,
                    percentile_cont(0.5) WITHIN GROUP (ORDER BY s.duration_ms) AS p50_ms,
                    percentile_cont(0.95) WITHIN GROUP (ORDER BY s.duration_ms) AS p95_ms
