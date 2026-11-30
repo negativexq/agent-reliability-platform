@@ -59,10 +59,10 @@ export function RunsPage() {
                   </div>
                 ) },
                 { header: "Critical", meta: { width: "6rem" }, accessorKey: "critical_failures", cell: (c) => (c.getValue() ? <span className="font-medium tabular-nums text-fail">{c.getValue()}</span> : <span className="text-faint">{c.getValue() ?? "—"}</span>) },
-                { header: "Created", meta: { width: "7rem" }, accessorKey: "created_at", cell: ({ row }) => (
-                  <div className="whitespace-nowrap text-[12px]">
+                { header: "Created", meta: { width: "10rem" }, accessorKey: "created_at", cell: ({ row }) => (
+                  <div className="min-w-0 whitespace-nowrap text-[12px]">
                     <div className="text-muted">{ago(row.original.created_at)}</div>
-                    <div className="text-faint">{row.original.created_by}</div>
+                    <div className="truncate text-faint" title={row.original.created_by}>{row.original.created_by}</div>
                   </div>
                 ) },
               ]}
