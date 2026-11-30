@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
 from agentrel_api.core.auth import Principal, reader
@@ -12,7 +13,7 @@ from agentrel_api.modules.evaluations.models import (
     EvaluationRun,
     ScenarioExecution,
 )
-from agentrel_api.modules.evaluations.router import run_out
+from agentrel_api.modules.evaluations.router import runs_out
 from agentrel_api.modules.releases.models import Release, ReleaseDecision
 
 router = APIRouter(tags=["overview"])
@@ -32,7 +33,7 @@ def overview(db: Session = Depends(get_db), p: Principal = Depends(reader)):
     ).all()
     latest_decisions = db.execute(
         select(ReleaseDecision.release_id, ReleaseDecision.decision)
-        .distinct(ReleaseDecision.release_id)
+        .ext(distinct_on(ReleaseDecision.release_id))
         .where(ReleaseDecision.workspace_id == ws)
         .order_by(ReleaseDecision.release_id, ReleaseDecision.created_at.desc())
     ).all()
@@ -73,7 +74,7 @@ def overview(db: Session = Depends(get_db), p: Principal = Depends(reader)):
             ),
         },
         "fleet": fleet,
-        "recent_runs": [run_out(db, r) for r in runs],
+        "recent_runs": runs_out(db, runs),
         "critical_findings": [
             {
                 "execution_id": r.execution_id,

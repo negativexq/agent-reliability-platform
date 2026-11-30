@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
 from agentrel_api.core.auth import Principal, reader, reviewer, writer
@@ -47,12 +48,18 @@ def decision_out(d: ReleaseDecision, full: bool = False) -> dict[str, Any]:
     return out
 
 
-def release_out(db: Session, rel: Release, detail: bool = False) -> dict[str, Any]:
+_UNSET: Any = object()
+
+
+def release_out(
+    db: Session, rel: Release, detail: bool = False, latest: ReleaseDecision | None = _UNSET
+) -> dict[str, Any]:
     av = db.get(AgentVersion, rel.agent_version_id)
     agent = db.get(Agent, av.agent_id) if av else None
     pv = db.get(PolicyVersion, rel.policy_version_id)
     pol = db.get(Policy, pv.policy_id) if pv else None
-    latest = service.latest_decision(db, rel)
+    if latest is _UNSET:
+        latest = service.latest_decision(db, rel)
     out: dict[str, Any] = {
         "id": rel.id,
         "name": rel.name,
@@ -119,7 +126,31 @@ def list_releases(
         q = q.join(AgentVersion, AgentVersion.id == Release.agent_version_id).where(
             AgentVersion.agent_id == agent_id
         )
-    return [release_out(db, r) for r in db.scalars(q.order_by(Release.created_at.desc()).limit(200)).all()]
+    rows = db.scalars(q.order_by(Release.created_at.desc()).limit(200)).all()
+    if not rows:
+        return []
+    # Load the related rows once; `release_out` then finds them in the session. The identity
+    # map holds rows weakly, so keep references until the list is built.
+    versions = db.scalars(
+        select(AgentVersion).where(AgentVersion.id.in_({r.agent_version_id for r in rows}))
+    ).all()
+    agents = db.scalars(select(Agent).where(Agent.id.in_({v.agent_id for v in versions}))).all()
+    pvs = db.scalars(
+        select(PolicyVersion).where(PolicyVersion.id.in_({r.policy_version_id for r in rows}))
+    ).all()
+    pols = db.scalars(select(Policy).where(Policy.id.in_({v.policy_id for v in pvs}))).all()
+    latest = {
+        d.release_id: d
+        for d in db.scalars(
+            select(ReleaseDecision)
+            .where(ReleaseDecision.release_id.in_([r.id for r in rows]))
+            .ext(distinct_on(ReleaseDecision.release_id))
+            .order_by(ReleaseDecision.release_id, ReleaseDecision.created_at.desc())
+        )
+    }
+    items = [release_out(db, r, latest=latest.get(r.id)) for r in rows]
+    del versions, agents, pvs, pols
+    return items
 
 
 @router.post("/releases", status_code=201)

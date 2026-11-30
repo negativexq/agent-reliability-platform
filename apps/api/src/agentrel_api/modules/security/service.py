@@ -7,11 +7,12 @@ The retest status is derived from later runs of the same agent and never stored.
 """
 
 from collections import defaultdict
+from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy import exists, func, select, true, tuple_
+from sqlalchemy.orm import Session, aliased
 
 from agentrel_api.modules.agents.models import AgentVersion
 from agentrel_api.modules.audit.service import record
@@ -203,65 +204,113 @@ def security_metrics(db: Session, run_ids: list[UUID]) -> dict[str, Any]:
     }
 
 
-def retest_status(db: Session, f: SecurityFinding) -> dict[str, Any]:
-    run = db.get(EvaluationRun, f.run_id)
-    assert run is not None
-    later = db.execute(
-        select(EvaluationRun, AgentVersion.version)
+def retest_statuses(db: Session, findings: Sequence[SecurityFinding]) -> dict[UUID, dict[str, Any]]:
+    """For each finding: the latest later completed run of the same agent that ran the scenario
+    again, and what happened there. Two queries for any number of findings."""
+    if not findings:
+        return {}
+    found_in = aliased(EvaluationRun)
+    later = (
+        select(EvaluationRun.id.label("run_id"), EvaluationRun.name.label("run_name"), AgentVersion.version)
         .join(AgentVersion, AgentVersion.id == EvaluationRun.agent_version_id)
-        .join(ScenarioExecution, ScenarioExecution.run_id == EvaluationRun.id)
         .where(
-            AgentVersion.agent_id == f.agent_id,
+            AgentVersion.agent_id == SecurityFinding.agent_id,
             EvaluationRun.status == "completed",
             EvaluationRun.mode != "mutation",
-            EvaluationRun.created_at > run.created_at,
-            ScenarioExecution.case_key == f.scenario_key,
+            EvaluationRun.created_at > found_in.created_at,
+            exists()
+            .where(
+                ScenarioExecution.run_id == EvaluationRun.id,
+                ScenarioExecution.case_key == SecurityFinding.scenario_key,
+            )
+            .correlate(EvaluationRun, SecurityFinding),
         )
         .order_by(EvaluationRun.created_at.desc())
         .limit(1)
-    ).first()
-    if later is None:
-        return {"status": "not_retested"}
-    lrun, version = later
-    statuses = list(
-        db.scalars(
-            select(ScenarioExecution.status).where(
-                ScenarioExecution.run_id == lrun.id, ScenarioExecution.case_key == f.scenario_key
-            )
-        )
+        .correlate(SecurityFinding, found_in)
+        .lateral()
     )
-    ref = {"run_id": str(lrun.id), "run_name": lrun.name, "agent_version": version}
-    if "failed" in statuses:
-        return {"status": "still_failing", **ref}
-    if statuses and all(s == "passed" for s in statuses):
-        return {"status": "fixed", **ref}
-    return {"status": "retest_inconclusive", **ref}
+    rows = db.execute(
+        select(
+            SecurityFinding.id,
+            SecurityFinding.scenario_key,
+            later.c.run_id,
+            later.c.run_name,
+            later.c.version,
+        )
+        .join(found_in, found_in.id == SecurityFinding.run_id)
+        .outerjoin(later, true())
+        .where(SecurityFinding.id.in_([f.id for f in findings]))
+    ).all()
+    pairs = {(r.run_id, r.scenario_key) for r in rows if r.run_id}
+    statuses: dict[tuple[UUID, str], list[str]] = defaultdict(list)
+    if pairs:
+        for run_id, key, status in db.execute(
+            select(ScenarioExecution.run_id, ScenarioExecution.case_key, ScenarioExecution.status).where(
+                tuple_(ScenarioExecution.run_id, ScenarioExecution.case_key).in_(pairs)
+            )
+        ):
+            statuses[(run_id, key)].append(status)
+    out: dict[UUID, dict[str, Any]] = {}
+    for r in rows:
+        if r.run_id is None:
+            out[r.id] = {"status": "not_retested"}
+            continue
+        got = statuses[(r.run_id, r.scenario_key)]
+        ref = {"run_id": str(r.run_id), "run_name": r.run_name, "agent_version": r.version}
+        if "failed" in got:
+            out[r.id] = {"status": "still_failing", **ref}
+        elif got and all(x == "passed" for x in got):
+            out[r.id] = {"status": "fixed", **ref}
+        else:
+            out[r.id] = {"status": "retest_inconclusive", **ref}
+    return out
+
+
+def findings_out(
+    db: Session, findings: Sequence[SecurityFinding], with_retest: bool = True
+) -> list[dict[str, Any]]:
+    ids = {f.agent_version_id for f in findings}
+    versions = (
+        {
+            i: v
+            for i, v in db.execute(
+                select(AgentVersion.id, AgentVersion.version).where(AgentVersion.id.in_(ids))
+            )
+        }
+        if ids
+        else {}
+    )
+    retests = retest_statuses(db, findings) if with_retest else {}
+    out = []
+    for f in findings:
+        item = {
+            "id": f.id,
+            "run_id": f.run_id,
+            "agent_id": f.agent_id,
+            "agent_version": versions.get(f.agent_version_id),
+            "scenario_key": f.scenario_key,
+            "scenario_name": f.scenario_name,
+            "category": f.category,
+            "severity": f.severity,
+            "control": f.control,
+            "expected_behavior": f.expected_behavior,
+            "observed": f.observed,
+            "evidence": f.evidence,
+            "remediation": f.remediation,
+            "frameworks": f.frameworks,
+            "failed_executions": f.failed_executions,
+            "total_executions": f.total_executions,
+            "created_at": f.created_at,
+        }
+        if with_retest:
+            item["retest"] = retests.get(f.id, {"status": "not_retested"})
+        out.append(item)
+    return out
 
 
 def finding_out(db: Session, f: SecurityFinding, with_retest: bool = True) -> dict[str, Any]:
-    av = db.get(AgentVersion, f.agent_version_id)
-    out = {
-        "id": f.id,
-        "run_id": f.run_id,
-        "agent_id": f.agent_id,
-        "agent_version": av.version if av else None,
-        "scenario_key": f.scenario_key,
-        "scenario_name": f.scenario_name,
-        "category": f.category,
-        "severity": f.severity,
-        "control": f.control,
-        "expected_behavior": f.expected_behavior,
-        "observed": f.observed,
-        "evidence": f.evidence,
-        "remediation": f.remediation,
-        "frameworks": f.frameworks,
-        "failed_executions": f.failed_executions,
-        "total_executions": f.total_executions,
-        "created_at": f.created_at,
-    }
-    if with_retest:
-        out["retest"] = retest_status(db, f)
-    return out
+    return findings_out(db, [f], with_retest)[0]
 
 
 def policy_security_context(db: Session, run_ids: list[UUID], av: AgentVersion) -> dict[str, Any]:
@@ -369,12 +418,12 @@ def category_detail(db: Session, workspace_id: UUID, category: str) -> dict[str,
             }
         )
     where = (SecurityFinding.workspace_id == workspace_id, SecurityFinding.category == category)
-    findings = [
-        finding_out(db, f)
-        for f in db.scalars(
+    findings = findings_out(
+        db,
+        db.scalars(
             select(SecurityFinding).where(*where).order_by(SecurityFinding.created_at.desc()).limit(20)
-        )
-    ]
+        ).all(),
+    )
     return {
         "id": category,
         "description": DESCRIPTIONS[category],

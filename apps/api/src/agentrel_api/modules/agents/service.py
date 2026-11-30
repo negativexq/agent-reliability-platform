@@ -5,6 +5,7 @@ from uuid import UUID
 from agentrel_guardrails import load_policy, policy_digest
 from pydantic import ValidationError
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -172,38 +173,52 @@ def create_version(db: Session, p: Principal, agent: Agent, body: AgentVersionCr
 
 
 def summaries(db: Session, p: Principal, agents: list[Agent]) -> list[dict[str, Any]]:
+    """Agents with their latest version, latest run and latest release decision. Three queries
+    for the whole list (versions, latest run per agent, latest decision per agent)."""
+    ids = [a.id for a in agents]
+    by_agent: dict[Any, list[AgentVersion]] = {i: [] for i in ids}
+    if ids:
+        for v in db.scalars(
+            select(AgentVersion)
+            .where(AgentVersion.agent_id.in_(ids))
+            .order_by(AgentVersion.created_at.desc())
+        ):
+            by_agent[v.agent_id].append(v)
+    runs: dict[Any, EvaluationRun] = {}
+    decisions: dict[Any, str] = {}
+    if ids:
+        latest_run = (
+            select(AgentVersion.agent_id, EvaluationRun)
+            .join(EvaluationRun, EvaluationRun.agent_version_id == AgentVersion.id)
+            .where(AgentVersion.agent_id.in_(ids))
+            .ext(distinct_on(AgentVersion.agent_id))
+            .order_by(AgentVersion.agent_id, EvaluationRun.created_at.desc())
+        )
+        runs = {agent_id: run for agent_id, run in db.execute(latest_run)}
+        latest_decision = (
+            select(AgentVersion.agent_id, ReleaseDecision.decision)
+            .join(Release, Release.agent_version_id == AgentVersion.id)
+            .join(ReleaseDecision, ReleaseDecision.release_id == Release.id)
+            .where(AgentVersion.agent_id.in_(ids))
+            .ext(distinct_on(AgentVersion.agent_id))
+            .order_by(AgentVersion.agent_id, ReleaseDecision.created_at.desc())
+        )
+        decisions = {agent_id: d for agent_id, d in db.execute(latest_decision)}
     out = []
     for a in agents:
-        versions = db.scalars(
-            select(AgentVersion).where(AgentVersion.agent_id == a.id).order_by(AgentVersion.created_at.desc())
-        ).all()
-        version_ids = [v.id for v in versions]
+        versions = by_agent[a.id]
+        run = runs.get(a.id)
         last_run = None
-        release_status = None
-        if version_ids:
-            run = db.scalars(
-                select(EvaluationRun)
-                .where(EvaluationRun.agent_version_id.in_(version_ids))
-                .order_by(EvaluationRun.created_at.desc())
-                .limit(1)
-            ).first()
-            if run:
-                ts = (run.summary or {}).get("task_success", {})
-                last_run = {
-                    "id": str(run.id),
-                    "status": run.status,
-                    "created_at": run.created_at,
-                    "pass_rate": ts.get("rate"),
-                    "critical_failures": (run.summary or {}).get("critical_failures"),
-                }
-            dec = db.execute(
-                select(ReleaseDecision.decision)
-                .join(Release, Release.id == ReleaseDecision.release_id)
-                .where(Release.agent_version_id.in_(version_ids))
-                .order_by(ReleaseDecision.created_at.desc())
-                .limit(1)
-            ).scalar_one_or_none()
-            release_status = dec
+        if run:
+            ts = (run.summary or {}).get("task_success", {})
+            last_run = {
+                "id": str(run.id),
+                "status": run.status,
+                "created_at": run.created_at,
+                "pass_rate": ts.get("rate"),
+                "critical_failures": (run.summary or {}).get("critical_failures"),
+            }
+        release_status = decisions.get(a.id)
         out.append(
             {
                 **{
