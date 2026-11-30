@@ -69,6 +69,7 @@ const router = createBrowserRouter([
       { path: "/approvals", lazy: page(() => import("./pages/security"), "ApprovalsPage") },
       { path: "/traces", lazy: page(() => import("./pages/traces"), "TracesPage") },
       { path: "/traces/:traceId", lazy: page(() => import("./pages/traces"), "TraceExplorer") },
+      { path: "/metrics", lazy: page(() => import("./pages/metrics"), "MetricsPage") },
       { path: "/sessions", lazy: page(() => import("./pages/sessions"), "SessionsPage") },
       { path: "/sessions/:sessionId", lazy: page(() => import("./pages/sessions"), "SessionView") },
       { path: "/releases", lazy: page(() => import("./pages/releases"), "ReleasesPage") },
