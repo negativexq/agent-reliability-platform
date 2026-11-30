@@ -1,8 +1,9 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type Icon, BuildingsIcon as Buildings, KeyIcon as Key, MonitorIcon as Monitor, MoonIcon as Moon, PaintBrushIcon as PaintBrush, SunIcon as Sun, PlugsConnectedIcon as PlugsConnected, UserCircleIcon as UserCircle, UsersThreeIcon as UsersThree } from "@phosphor-icons/react";
 import { type ReactNode, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Badge, Button, cx, DataTable, Dialog, ErrorState, Input, Json, Label, Mono, PageHeader, Panel, Query, Select, Sheet, confirmAction, Slot } from "../components/ui";
+import { Badge, Button, cx, DataTable, Dialog, ErrorState, Input, Json, Label, Mono, PageHeader, Panel, Query, Select, Sheet, confirmAction, Slot, LoadMore } from "../components/ui";
+import { usePaged } from "../lib/paging";
 import { type ThemeMode, useTheme } from "../lib/theme";
 import { api, config, post } from "../lib/api";
 import { ago, dt, short } from "../lib/format";
@@ -18,7 +19,7 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 
 export function AuditPage() {
   const [type, setType] = useState("");
-  const q = useQuery({ queryKey: ["audit", type], queryFn: () => api(`/audit-events?limit=200${type ? `&resource_type=${type}` : ""}`), placeholderData: keepPreviousData });
+  const q = usePaged(["audit", type], `/audit-events${type ? `?resource_type=${type}` : ""}`, { pageSize: 100 });
   const [sel, setSel] = useState<any>(null);
   return (
     <>
@@ -27,7 +28,7 @@ export function AuditPage() {
       <Panel pad={false}>
         <Query q={q}>
           {(d: any) => (
-            <DataTable data={d.items} dense empty="No audit events" selected={(e: any) => e.id === sel?.id} onRowClick={setSel} columns={[
+            <DataTable data={d.items} pageSize={false} dense empty="No audit events" selected={(e: any) => e.id === sel?.id} onRowClick={setSel} columns={[
               { header: "Time", meta: { width: "11rem" }, accessorKey: "created_at", cell: (c) => <span className="whitespace-nowrap text-muted">{dt(c.getValue())}</span> },
               { header: "Actor", meta: { width: "13rem" }, accessorKey: "actor", cell: (c) => <span className="whitespace-nowrap">{c.getValue()}</span> },
               { header: "Action", meta: { width: "14rem" }, accessorKey: "action", cell: (c) => <span className="mono font-medium whitespace-nowrap">{c.getValue()}</span> },
@@ -35,6 +36,7 @@ export function AuditPage() {
             ]} />
           )}
         </Query>
+        <LoadMore more={q.more} />
       </Panel>
       <Sheet open={!!sel} onClose={() => setSel(null)} label="Audit event" title={<span className="mono">{sel?.action}</span>} subtitle={sel && <>{dt(sel.created_at)} · by {sel.actor}</>}>
         {sel && (

@@ -5,10 +5,11 @@ import { Link } from "react-router-dom";
 import {
   Badge, Button, cx, DataTable, Dialog, ErrorState, Json, KV, Label, Mono, PageHeader, Panel, Query, Select, Stat, Status,
   FilterChips, Tabs, Textarea, confirmAction,
-Slot,
+Slot, LoadMore,
 } from "../components/ui";
 import { FrameworkBadge, SecurityCategorySheet } from "../components/SecurityCategory";
 import { api, post } from "../lib/api";
+import { usePaged } from "../lib/paging";
 import { ago, dt, short } from "../lib/format";
 
 const RETEST_TONE: Record<string, "pass" | "fail" | "warn" | "neutral"> = {
@@ -43,8 +44,8 @@ export function SecurityPage() {
 function Findings() {
   const [retest, setRetest] = useState("");
   const [open, setOpen] = useState<any>(null);
-  const q = useQuery({ queryKey: ["security-findings", retest], queryFn: () => api(`/security/findings?limit=500${retest ? `&retest=${retest}` : ""}`), placeholderData: keepPreviousData });
-  const items: any[] = (q.data as any)?.items ?? [];
+  const q = usePaged(["security-findings", retest], `/security/findings${retest ? `?retest=${retest}` : ""}`, { pageSize: 500 });
+  const items: any[] = q.data?.items ?? [];
   const counts = (k: string) => items.filter((f) => f.severity === k).length;
   return (
     <>
@@ -82,7 +83,8 @@ function Findings() {
             ]} />
           )}
         </Query>
-        <div className="px-3 pb-3"><Disclaimer text={(q.data as any)?.disclaimer} /></div>
+        <LoadMore more={q.more} />
+        <div className="px-3 pb-3"><Disclaimer text={q.data?.first?.disclaimer} /></div>
       </Panel>
       {open && <FindingDialog f={open} onClose={() => setOpen(null)} />}
     </>
@@ -125,7 +127,7 @@ function FindingDialog({ f, onClose }: { f: any; onClose: () => void }) {
 }
 
 function Coverage() {
-  const runs = useQuery({ queryKey: ["runs", "security"], queryFn: () => api("/evaluation-runs?limit=200") });
+  const runs = useQuery({ queryKey: ["runs", "security"], queryFn: () => api("/evaluation-runs?kind=security&limit=200") });
   const secRuns: any[] = ((runs.data as any)?.items ?? []).filter((r: any) => r.security);
   const [sel, setSel] = useState<string>("");
   const runId = sel || secRuns[0]?.id;
@@ -280,8 +282,8 @@ const APPROVAL_EMPTY: Record<string, string> = {
 export function ApprovalsPage() {
   const [state, setState] = useState("REQUESTED");
   const [open, setOpen] = useState<any>(null);
-  const q = useQuery({ queryKey: ["approvals", state], queryFn: () => api(`/approvals?limit=200${state ? `&state=${state}` : ""}`), refetchInterval: 10000, placeholderData: keepPreviousData });
-  const counts = (q.data as any)?.counts ?? {};
+  const q = usePaged(["approvals", state], `/approvals${state ? `?state=${state}` : ""}`, { refetchInterval: () => 10000 });
+  const counts = q.data?.first?.counts ?? {};
   return (
     <>
       <PageHeader
@@ -292,7 +294,7 @@ export function ApprovalsPage() {
       <Panel pad={false} className="mt-4">
         <Query q={q}>
           {(d: any) => (
-            <DataTable<any> data={d.items} onRowClick={setOpen} empty={APPROVAL_EMPTY[state] ?? "No approvals yet."} columns={[
+            <DataTable<any> data={d.items} pageSize={false} onRowClick={setOpen} empty={APPROVAL_EMPTY[state] ?? "No approvals yet."} columns={[
               { header: "Request", accessorKey: "action", cell: ({ row }) => (
                 <div className="min-w-0">
                   <div className="mono font-medium">{row.original.action}</div>
@@ -308,6 +310,7 @@ export function ApprovalsPage() {
             ]} />
           )}
         </Query>
+        <LoadMore more={q.more} />
       </Panel>
       {open && <ApprovalDialog a={open} onClose={() => setOpen(null)} />}
     </>
@@ -438,8 +441,8 @@ export function GuardrailsPage() {
           }
         >
           <Query q={decisions}>
-            {(d: any[]) => (
-              <DataTable<any> dense pageSize={12} data={d} rowHref={(r) => `/traces/${r.trace_id}`} empty="No guardrail decisions recorded yet." columns={[
+            {(d: any) => (
+              <DataTable<any> dense pageSize={12} data={d.items} rowHref={(r) => `/traces/${r.trace_id}`} empty="No guardrail decisions recorded yet." columns={[
                 { header: "Decision", meta: { width: "10rem" }, accessorKey: "decision", cell: ({ row }) => (
                   <div className="whitespace-nowrap">
                     <Badge tone={row.original.decision === "ALLOW" ? "pass" : row.original.decision === "BLOCK" ? "fail" : "warn"}>{row.original.decision}</Badge>

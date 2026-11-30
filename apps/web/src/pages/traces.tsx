@@ -2,7 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { CaretDownIcon as ChevronDown, CaretRightIcon as ChevronRight } from "@phosphor-icons/react";
 import { useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { cx, DataTable, FilterChips, Input, Json, KV, Mono, PageHeader, Panel, Query, Select, Status } from "../components/ui";
+import { cx, DataTable, FilterChips, Input, Json, KV, Mono, PageHeader, Panel, Query, Select, Status, LoadMore } from "../components/ui";
+import { usePaged } from "../lib/paging";
 import { stepsOf, TraceGraph } from "../components/TraceGraph";
 import { api } from "../lib/api";
 import { ago, ms, short } from "../lib/format";
@@ -11,10 +12,8 @@ export function TracesPage() {
   const [source, setSource] = useState("");
   const [status, setStatus] = useState("");
   const [q, setQ] = useState("");
-  const query = useQuery({
-    queryKey: ["traces", source, status, q],
-    queryFn: () => api(`/traces?limit=100${source ? `&source=${source}` : ""}${status ? `&status=${status}` : ""}${q ? `&q=${encodeURIComponent(q)}` : ""}`),
-  });
+  const params = new URLSearchParams({ ...(source && { source }), ...(status && { status }), ...(q && { q }) }).toString();
+  const query = usePaged(["traces", source, status, q], `/traces${params ? `?${params}` : ""}`, { pageSize: 100 });
   return (
     <>
       <PageHeader
@@ -31,7 +30,7 @@ export function TracesPage() {
       <Panel pad={false}>
         <Query q={query}>
           {(d: any) => (
-            <DataTable data={d.items} empty="No traces" dense rowHref={(t: any) => `/traces/${t.trace_id}`} columns={[
+            <DataTable data={d.items} pageSize={false} empty="No traces" dense rowHref={(t: any) => `/traces/${t.trace_id}`} columns={[
               { header: "Root", accessorKey: "root_name", cell: (c) => <span className="mono">{c.getValue()}</span> },
               { header: "Trace id", accessorKey: "trace_id", cell: (c) => <Mono>{short(c.getValue(), 16)}</Mono> },
               { header: "Source", accessorKey: "source" },
@@ -42,7 +41,8 @@ export function TracesPage() {
             ]} />
           )}
         </Query>
-        {query.data && query.data.total > query.data.items.length && <div className="border-t border-line px-3 py-2 text-xs text-faint">Showing {query.data.items.length} of {query.data.total}</div>}
+        {query.data && query.data.first.total > query.data.items.length && <div className="border-t border-line px-3 py-2 text-xs text-faint">Showing {query.data.items.length} of {query.data.first.total}</div>}
+        <LoadMore more={query.more} />
       </Panel>
     </>
   );

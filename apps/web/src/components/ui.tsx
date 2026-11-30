@@ -500,6 +500,16 @@ export function ErrorState({ error }: { error: unknown }) {
   );
 }
 
+/** Footer of a server-paged list: loads the next page. Renders nothing on the last page. */
+export function LoadMore({ more }: { more: { has: boolean; load: () => void; loading: boolean } }) {
+  if (!more.has) return null;
+  return (
+    <div className="flex justify-center border-t border-line px-4 py-2.5">
+      <Button size="sm" variant="ghost" onClick={more.load} disabled={more.loading}>{more.loading ? "Loading…" : "Load more"}</Button>
+    </div>
+  );
+}
+
 export function Empty({ title, children, icon: IconC = Inbox }: { title: string; children?: ReactNode; icon?: React.ComponentType<{ size?: number; className?: string; weight?: "duotone" }> }) {
   return (
     <div className="flex flex-col items-center justify-center gap-1.5 px-6 py-10 text-center text-muted">

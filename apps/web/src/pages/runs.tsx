@@ -1,5 +1,5 @@
 import { RunSecurity } from "./security";
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BugIcon as Bug, ArrowSquareOutIcon as ExternalLink, TrayIcon as Inbox, SquareIcon as Square } from "@phosphor-icons/react";
 import { useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
@@ -7,9 +7,10 @@ import {
   Badge, Button, cx, DataTable, Dialog, Empty, ErrorState, Input, Json, KV, Label, Mono, PageHeader, Panel, Progress, Query,
   Select, Sheet, Stat, Status, Tabs,
   FilterChips,
-  confirmAction,
+  confirmAction, LoadMore,
 } from "../components/ui";
 import { api, post } from "../lib/api";
+import { usePaged } from "../lib/paging";
 import { controlLabel, evaluatorLabel } from "../lib/evaluators";
 import { ReasonText } from "../components/ReasonText";
 import { RegressionButton } from "../components/RegressionDialog";
@@ -22,11 +23,8 @@ const ACTIVE = new Set(["queued", "running", "cancelling"]);
 
 export function RunsPage() {
   const [status, setStatus] = useState("");
-  const q = useQuery({
-    queryKey: ["runs", status],
-    placeholderData: keepPreviousData,
-    queryFn: () => api(`/evaluation-runs?limit=100${status ? `&status=${status}` : ""}`),
-    refetchInterval: (query) => ((query.state.data as any)?.items?.some((r: any) => ACTIVE.has(r.status)) ? 2000 : false),
+  const q = usePaged(["runs", status], `/evaluation-runs${status ? `?status=${status}` : ""}`, {
+    refetchInterval: (items: any[]) => (items.some((r) => ACTIVE.has(r.status)) ? 2000 : false),
   });
   return (
     <>
@@ -37,6 +35,7 @@ export function RunsPage() {
           {(d: any) => (
             <DataTable
               data={d.items}
+              pageSize={false}
               empty="No evaluation runs"
               rowHref={(r: any) => `/runs/${r.id}`}
               columns={[
@@ -70,6 +69,7 @@ export function RunsPage() {
             />
           )}
         </Query>
+        <LoadMore more={q.more} />
       </Panel>
     </>
   );

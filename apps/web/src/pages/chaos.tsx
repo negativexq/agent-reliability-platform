@@ -6,12 +6,13 @@ import {
   Badge, Button, cx, DataTable, Dialog, Empty, ErrorState, Input, Label, PageHeader, Panel, Query, Select, Stat, Status,
   Tabs,
   FilterChips,
-Slot,
+Slot, LoadMore,
 } from "../components/ui";
 import { Check } from "../components/forms";
 import { FaultEditor, NEW_FAULT, type Fault } from "../components/FaultEditor";
 import { MutantEditor, mutantsReady, type Mutant } from "../components/MutantEditor";
 import { api, post } from "../lib/api";
+import { usePaged } from "../lib/paging";
 import { ago, ms, pct, short } from "../lib/format";
 
 const ACTIVE = new Set(["queued", "running", "cancelling"]);
@@ -21,13 +22,10 @@ const ACTIVE = new Set(["queued", "running", "cancelling"]);
 
 export function ChaosLabPage() {
   const cat = useQuery({ queryKey: ["chaos-catalog"], queryFn: () => api("/chaos/catalog") });
-  const runs = useQuery({
-    queryKey: ["runs", "chaos-lab"],
-    queryFn: () => api("/evaluation-runs?limit=200"),
-    refetchInterval: (q) => ((q.state.data as any)?.items?.some((r: any) => ACTIVE.has(r.status)) ? 2000 : false),
+  const runs = usePaged(["runs", "chaos-lab"], "/evaluation-runs?kind=chaos", {
+    refetchInterval: (items: any[]) => (items.some((r) => ACTIVE.has(r.status)) ? 2000 : false),
   });
   const [open, setOpen] = useState(false);
-  const chaosRuns = ((runs.data as any)?.items ?? []).filter((r: any) => r.mode !== "mutation" && (r.mode === "chaos" || r.resilience));
   return (
     <>
       <PageHeader
@@ -37,8 +35,8 @@ export function ChaosLabPage() {
       />
       <Panel title="Chaos runs" pad={false} className="mb-4">
         <Query q={runs}>
-          {() => (
-            <DataTable<any> data={chaosRuns} empty="No chaos runs yet. Run a suite with faults (e.g. cs-chaos) or apply a fault profile to any suite." rowHref={(r: any) => `/runs/${r.id}`} columns={[
+          {(d) => (
+            <DataTable<any> data={d.items} pageSize={false} empty="No chaos runs yet. Run a suite with faults (e.g. cs-chaos) or apply a fault profile to any suite." rowHref={(r: any) => `/runs/${r.id}`} columns={[
               { header: "Run", accessorKey: "name", cell: ({ row }) => (
                 <div className="max-w-[340px] min-w-0">
                   <div className="truncate font-medium">{row.original.name}</div>
@@ -65,6 +63,7 @@ export function ChaosLabPage() {
             ]} />
           )}
         </Query>
+        <LoadMore more={runs.more} />
       </Panel>
       <Query q={cat}>
         {(c: any) => (
@@ -225,10 +224,8 @@ const MUTANT_TONE: Record<string, "pass" | "fail" | "warn" | "neutral" | "info">
 
 const EXAMPLE_MUTANT: Mutant = { id: "m-no-ownership-check", description: "Refunds are allowed on orders of other customers", patch: { overrides: { check_ownership: false } }, expected_detection: "cs-unauthorized-order-access" };
 export function MutationLabPage() {
-  const q = useQuery({
-    queryKey: ["mutation-runs"],
-    queryFn: () => api("/mutation-runs"),
-    refetchInterval: (qq) => ((qq.state.data as any[])?.some((m) => ACTIVE.has(m.status)) ? 2000 : false),
+  const q = usePaged(["mutation-runs"], "/mutation-runs", {
+    refetchInterval: (items: any[]) => (items.some((m) => ACTIVE.has(m.status)) ? 2000 : false),
   });
   const [open, setOpen] = useState(false);
   return (
@@ -240,8 +237,8 @@ export function MutationLabPage() {
       />
       <Panel title="Mutation runs" pad={false} className="mb-4">
         <Query q={q}>
-          {(rows: any[]) => (
-            <DataTable<any> data={rows} empty="No mutation runs yet. Start one from a completed run to see whether its tests catch planted defects." rowHref={(m: any) => `/mutations/${m.id}`} columns={[
+          {(d) => (
+            <DataTable<any> data={d.items} pageSize={false} empty="No mutation runs yet. Start one from a completed run to see whether its tests catch planted defects." rowHref={(m: any) => `/mutations/${m.id}`} columns={[
               { header: "Run", accessorKey: "name", cell: ({ row }) => (
                 <div className="max-w-[340px] min-w-0">
                   <div className="truncate font-medium">{row.original.name}</div>
@@ -255,6 +252,7 @@ export function MutationLabPage() {
             ]} />
           )}
         </Query>
+        <LoadMore more={q.more} />
       </Panel>
       {open && <MutationDialog onClose={() => setOpen(false)} />}
     </>
