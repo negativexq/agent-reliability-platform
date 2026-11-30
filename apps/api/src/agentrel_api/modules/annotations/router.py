@@ -1,13 +1,15 @@
+from collections.abc import Sequence
 from typing import Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from agentrel_api.core.auth import Principal, reader, reviewer, writer
 from agentrel_api.core.db import get_db
+from agentrel_api.core.pagination import page
 from agentrel_api.modules.agents.models import Agent, AgentVersion
 from agentrel_api.modules.annotations import service
 from agentrel_api.modules.annotations.models import Annotation, AnnotationTask
@@ -54,16 +56,73 @@ class PromoteIn(BaseModel):
 
 
 def task_out(db: Session, t: AnnotationTask, p: Principal | None = None) -> dict[str, Any]:
-    ex = db.get(ScenarioExecution, t.execution_id)
-    run = db.get(EvaluationRun, t.run_id)
-    av = db.get(AgentVersion, run.agent_version_id) if run else None
-    agent = db.get(Agent, av.agent_id) if av else None
-    n = db.scalar(select(func.count()).select_from(Annotation).where(Annotation.task_id == t.id))
+    return tasks_out(db, [t], p)[0]
+
+
+def tasks_out(
+    db: Session, tasks: Sequence[AnnotationTask], p: Principal | None = None
+) -> list[dict[str, Any]]:
+    """Tasks with their execution, agent and annotation counts: a fixed number of queries for
+    the whole list. The session holds rows weakly, so the loaded rows are kept in locals."""
+    if not tasks:
+        return []
+    ids = [t.id for t in tasks]
+    execs = {
+        e.id: e
+        for e in db.scalars(
+            select(ScenarioExecution).where(ScenarioExecution.id.in_({t.execution_id for t in tasks}))
+        )
+    }
+    runs = {
+        r.id: r
+        for r in db.scalars(select(EvaluationRun).where(EvaluationRun.id.in_({t.run_id for t in tasks})))
+    }
+    versions = {
+        v.id: v
+        for v in db.scalars(
+            select(AgentVersion).where(AgentVersion.id.in_({r.agent_version_id for r in runs.values()}))
+        )
+    }
+    agents = {
+        a.id: a
+        for a in db.scalars(select(Agent).where(Agent.id.in_({v.agent_id for v in versions.values()})))
+    }
+    counts = {
+        task_id: n
+        for task_id, n in db.execute(
+            select(Annotation.task_id, func.count())
+            .where(Annotation.task_id.in_(ids))
+            .group_by(Annotation.task_id)
+        )
+    }
     mine = (
-        db.scalar(select(Annotation.id).where(Annotation.task_id == t.id, Annotation.reviewer == p.email))
+        set(
+            db.scalars(
+                select(Annotation.task_id).where(Annotation.task_id.in_(ids), Annotation.reviewer == p.email)
+            )
+        )
         if p
-        else None
+        else set()
     )
+    out = []
+    for t in tasks:
+        ex = execs.get(t.execution_id)
+        run = runs.get(t.run_id)
+        av = versions.get(run.agent_version_id) if run else None
+        agent = agents.get(av.agent_id) if av else None
+        out.append(_task_dict(t, p, ex, av, agent, counts.get(t.id, 0), t.id in mine))
+    return out
+
+
+def _task_dict(
+    t: AnnotationTask,
+    p: Principal | None,
+    ex: ScenarioExecution | None,
+    av: AgentVersion | None,
+    agent: Agent | None,
+    n: int,
+    mine: bool,
+) -> dict[str, Any]:
     return {
         "id": t.id,
         "status": t.status,
@@ -97,23 +156,37 @@ def list_tasks(
     status: str | None = None,
     mine: bool = False,
     run_id: UUID | None = None,
-    limit: int = 100,
-    offset: int = 0,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int | None = Query(default=None, ge=0),
+    cursor: str | None = None,
     p: Principal = Depends(reader),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    """Newest first, paged with `cursor` (`offset` still works for old clients). `mine` keeps
+    open tasks assigned to the caller (or to anyone) that the caller has not annotated yet."""
     q = select(AnnotationTask).where(AnnotationTask.workspace_id == p.workspace_id)
     if status:
         q = q.where(AnnotationTask.status == status)
     if run_id:
         q = q.where(AnnotationTask.run_id == run_id)
-    rows = db.scalars(q.order_by(AnnotationTask.created_at.desc())).all()
-    items = [task_out(db, t, p) for t in rows]
     if mine:
-        items = [
-            i for i in items if i["assigned_to_me"] and not i["annotated_by_me"] and i["status"] == "open"
-        ]
-    return {"items": items[offset : offset + min(limit, 500)], "total": len(items)}
+        q = q.where(
+            AnnotationTask.status == "open",
+            or_(
+                func.coalesce(func.jsonb_array_length(AnnotationTask.assignees), 0) == 0,
+                AnnotationTask.assignees.contains([p.email.lower()]),
+            ),
+            ~exists().where(Annotation.task_id == AnnotationTask.id, Annotation.reviewer == p.email),
+        )
+    total = db.scalar(select(func.count()).select_from(q.subquery())) or 0
+    if offset is not None and not cursor:
+        rows: Sequence[AnnotationTask] = db.scalars(
+            q.order_by(AnnotationTask.created_at.desc(), AnnotationTask.id.desc()).offset(offset).limit(limit)
+        ).all()
+        next_cursor = None
+    else:
+        rows, next_cursor = page(db, q, AnnotationTask.created_at, AnnotationTask.id, cursor, limit)
+    return {"items": tasks_out(db, rows, p), "total": total, "next_cursor": next_cursor}
 
 
 @router.post("/annotation-tasks", status_code=201)

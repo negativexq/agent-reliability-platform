@@ -159,3 +159,53 @@ def test_retest_filter_is_applied_before_the_limit(api):
     assert api.get("/security/findings?retest=fixed&limit=2")["items"] == []
     page = api.get("/security/findings?retest=not_retested&limit=2")
     assert len(page["items"]) == 2 and page["next_cursor"]
+
+
+def _add_tasks(ids: dict, specs: list[tuple[str, list[str], bool]], me: str) -> dict[str, str]:
+    """One task per (name, assignees, annotated_by_me) on a fresh run; returns name -> task id."""
+    from agentrel_api.core.db import session_scope
+    from agentrel_api.modules.annotations.models import Annotation, AnnotationTask
+    from agentrel_api.modules.evaluations.models import ScenarioExecution
+
+    run_ids = _add_runs(ids, len(specs))
+    made = {}
+    with session_scope() as db:
+        for run_id, (name, assignees, annotated) in zip(run_ids, specs, strict=True):
+            ex = db.scalars(select(ScenarioExecution).where(ScenarioExecution.run_id == run_id)).first()
+            t = AnnotationTask(
+                workspace_id=ex.workspace_id,
+                run_id=run_id,
+                execution_id=ex.id,
+                dedupe_key=f"budget:{name}",
+                criterion="task_completion",
+                assignees=assignees,
+                created_by="budget@test",
+            )
+            db.add(t)
+            db.flush()
+            if annotated:
+                db.add(Annotation(task_id=t.id, workspace_id=t.workspace_id, reviewer=me, verdict="pass"))
+            made[name] = str(t.id)
+    return made
+
+
+def test_review_queue_mine_filter_and_query_count(api):
+    me = api.get("/me")["email"]
+    ids = _agent(api, "budget-review")
+    tasks = _add_tasks(
+        ids,
+        [
+            ("anyone", [], False),
+            ("assigned-to-me", [me.lower(), "other@test"], False),
+            ("assigned-to-other", ["other@test"], False),
+            ("already-annotated", [], True),
+        ],
+        me,
+    )
+    mine = {t["id"] for t in api.get("/annotation-tasks?mine=true&limit=500")["items"]}
+    assert tasks["anyone"] in mine and tasks["assigned-to-me"] in mine
+    assert tasks["assigned-to-other"] not in mine and tasks["already-annotated"] not in mine
+
+    few = queries(api, "/annotation-tasks?limit=100")
+    _add_tasks(ids, [(f"more-{i}", [], False) for i in range(30)], me)
+    assert queries(api, "/annotation-tasks?limit=100") == few
