@@ -15,6 +15,7 @@ Future = documented, not exposed in UI until built.
 - [x] Trace persistence + native/OTLP-JSON ingest + trace viewer
 - [x] OpenTelemetry GenAI and OpenInference spans: kinds, tool calls, model, tokens and cost per trace
 - [x] Sessions: traces grouped into conversations by `session.id` / `gen_ai.conversation.id`, with a turn-by-turn view
+- [x] Metrics dashboard: volume, failures, latency p50/p95, tokens and cost over time, by model and by tool
 - [x] Policy-as-code + deterministic release gate + human review
 - [x] CLI (`agentrel`) with exit codes, JSON & JUnit output
 - [x] Web UI on real API data

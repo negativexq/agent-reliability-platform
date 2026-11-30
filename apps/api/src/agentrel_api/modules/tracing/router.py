@@ -13,7 +13,7 @@ from agentrel_api.core.db import get_db, utcnow
 from agentrel_api.core.errors import NotFound, ValidationFailed
 from agentrel_api.core.pagination import page
 from agentrel_api.modules.evaluations.models import EvaluationResult, ScenarioExecution
-from agentrel_api.modules.tracing import sessions, usage
+from agentrel_api.modules.tracing import metrics, sessions, usage
 from agentrel_api.modules.tracing.models import Span, Trace, TraceSession
 from agentrel_api.modules.tracing.normalize import SpanFormatError, from_otlp_json, normalize_span
 
@@ -340,3 +340,16 @@ def get_session(session_id: str, db: Session = Depends(get_db), p: Principal = D
         ],
         "truncated": s.trace_count > len(traces),
     }
+
+
+@router.get("/metrics/traces")
+def trace_metrics(
+    window: str = "24h",
+    source: str | None = None,
+    db: Session = Depends(get_db),
+    p: Principal = Depends(reader),
+):
+    """Volume, errors, latency, tokens and cost over the window, by time bucket, model and tool."""
+    if window not in metrics.WINDOWS:
+        raise ValidationFailed(f"window must be one of {', '.join(metrics.WINDOWS)}")
+    return metrics.trace_metrics(db, p.workspace_id, window, source or None)

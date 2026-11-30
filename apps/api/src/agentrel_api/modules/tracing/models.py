@@ -72,6 +72,7 @@ class Span(IdMixin, Base):
     __table_args__ = (
         UniqueConstraint("workspace_id", "trace_id", "span_id"),
         Index("ix_spans_trace", "workspace_id", "trace_id", "start_time"),
+        Index("ix_spans_ws_kind_start", "workspace_id", "kind", "start_time"),
     )
     workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
     trace_id: Mapped[str] = mapped_column(String(32))

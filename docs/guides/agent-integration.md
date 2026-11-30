@@ -87,6 +87,16 @@ is unknown when any turn's cost is. `GET /api/v1/sessions` lists sessions (searc
 filter with `user_id`), `GET /api/v1/sessions/{id}` returns one with its turns, and
 `GET /api/v1/traces?session_id=` lists a session's traces.
 
+### Metrics
+
+**Metrics** charts the reported traces over the last 24 hours, 7 days or 30 days (hourly,
+6-hourly or daily buckets; empty buckets count as zero), compared with the window before:
+trace volume and failure rate, trace latency p50 / p95, tokens, and cost, with per-model
+(calls, failures, tokens, cost, latency) and per-tool (calls, failure rate, blocked calls,
+latency) breakdowns. Cost is the known cost; traces whose model has no price are counted as
+unpriced instead of adding zero. `GET /api/v1/metrics/traces?window=24h|7d|30d&source=` returns
+the same data.
+
 Native span:
 
 ```json
