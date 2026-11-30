@@ -55,6 +55,8 @@ def run_out(db: Session, r: CalibrationRun) -> dict[str, Any]:
         "started_at": r.started_at,
         "finished_at": r.finished_at,
         "items_total": len(r.item_ids),
+        "runtime": r.runtime,
+        "runtime_digest": r.runtime_digest,
         "items_done": done,
         "judge": {"id": judge.id, "slug": judge.slug, "version": jv.version, "version_id": jv.id}
         if judge and jv

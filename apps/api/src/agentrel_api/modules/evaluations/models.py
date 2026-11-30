@@ -92,6 +92,10 @@ class EvaluationResult(IdMixin, CreatedMixin, Base):
     __table_args__ = (
         UniqueConstraint("execution_id", "assertion_index"),
         CheckConstraint(f"status IN {RESULT_STATUSES}", name="status_valid"),
+        CheckConstraint(
+            "trust IS NULL OR trust IN ('judged', 'self_reported', 'observed', 'verified')",
+            name="trust_valid",
+        ),
         Index("ix_results_run_status", "run_id", "status"),
         Index("ix_results_ws_status_severity_created", "workspace_id", "status", "severity", "created_at"),
     )
@@ -108,4 +112,6 @@ class EvaluationResult(IdMixin, CreatedMixin, Base):
     control: Mapped[str | None] = mapped_column(String(64))
     reason: Mapped[str] = mapped_column(Text)
     evidence: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    # judged | self_reported | observed | verified; None for undecided results (ADR-0018)
+    trust: Mapped[str | None] = mapped_column(String(16))
     duration_ms: Mapped[float] = mapped_column(Float, default=0)

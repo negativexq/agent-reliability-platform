@@ -96,6 +96,32 @@ ONLINE_EVALUATORS = frozenset(
 )
 
 
+# How much a conclusive result can be trusted, weakest first (ADR-0018):
+# - judged: an LLM judge's opinion of the conversation (trusted only through calibration);
+# - self_reported: read from spans the agent sent about itself (tool calls, events);
+# - observed: recorded by the platform itself (the replies it received, latency, injected faults);
+# - verified: read from the system of record (state snapshots taken by the platform).
+TRUST_LEVELS = ("judged", "self_reported", "observed", "verified")
+
+
+def evidence_trust(name: str, status: str) -> str | None:
+    """Trust level of a result's evidence; None when the result decided nothing."""
+    if status not in ("PASS", "FAIL"):
+        return None
+    cls = EVALUATORS.get(name)
+    if cls is None or getattr(cls, "semantic", False):
+        return "judged"
+    if "trajectory" in cls.needs:  # the weakest source an evaluator reads decides
+        return "self_reported"
+    if "state" in cls.needs:
+        return "verified"
+    return "observed"
+
+
+def trust_rank(level: str | None) -> int:
+    return TRUST_LEVELS.index(level) if level in TRUST_LEVELS else -1
+
+
 def is_semantic(name: str) -> bool:
     return bool(getattr(EVALUATORS.get(name), "semantic", False))
 
@@ -148,6 +174,7 @@ def describe() -> list[dict[str, Any]]:
             "name": cls.name,
             "version": cls.version,
             "needs": list(cls.needs),
+            "trust": evidence_trust(cls.name, "PASS"),
             "kind": "semantic" if getattr(cls, "semantic", False) else "deterministic",
             "online": cls.name in ONLINE_EVALUATORS,
             "doc": (cls.__doc__ or "").strip().split("\n")[0],

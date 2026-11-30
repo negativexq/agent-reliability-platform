@@ -18,6 +18,7 @@ from agentrel_api.modules.chaos.faults import FaultSpec
 from agentrel_api.modules.datasets.models import Dataset, DatasetVersion
 from agentrel_api.modules.deployments import service as deployments
 from agentrel_api.modules.evaluations import service
+from agentrel_api.modules.evaluations.evaluators.registry import evidence_trust
 from agentrel_api.modules.evaluations.models import (
     EvaluationResult,
     EvaluationRun,
@@ -381,6 +382,7 @@ def execution_detail(execution_id: UUID, db: Session = Depends(get_db), p: Princ
                 "control": r.control,
                 "reason": r.reason,
                 "evidence": r.evidence,
+                "trust": r.trust or evidence_trust(r.evaluator, r.status),
                 "duration_ms": r.duration_ms,
                 "assertion": (e.case_snapshot.get("assertions") or [None] * (r.assertion_index + 1))[
                     r.assertion_index

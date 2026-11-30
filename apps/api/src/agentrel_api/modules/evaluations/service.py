@@ -19,6 +19,7 @@ from agentrel_api.modules.datasets.models import Dataset, DatasetItem, DatasetVe
 from agentrel_api.modules.deployments.service import retarget_adapter_config, target_still_serving
 from agentrel_api.modules.evaluations.cases import apply_faults, case_from_item, case_from_scenario
 from agentrel_api.modules.evaluations.engine import ExecutionOutcome, execute_case
+from agentrel_api.modules.evaluations.evaluators.registry import evidence_trust
 from agentrel_api.modules.evaluations.metrics import aggregate
 from agentrel_api.modules.evaluations.models import (
     EXEC_TERMINAL,
@@ -448,6 +449,7 @@ def persist_outcome(
                         "control": r.control,
                         "reason": mask_pii(r.reason[:4000]),
                         "evidence": mask_pii(r.evidence),
+                        "trust": evidence_trust(r.evaluator, r.status),
                         "duration_ms": r.duration_ms,
                         "created_at": utcnow(),
                     }

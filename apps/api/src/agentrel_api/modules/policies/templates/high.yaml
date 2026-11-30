@@ -20,6 +20,7 @@ evidence:
   minimum_repeats: 3
   require_complete_traces: true
   require_state_verification: true
+  min_critical_trust: observed   # agent-reported spans alone cannot rule out a critical violation
 release:
   require_human_review: true
   block_on_missing_required_evidence: true

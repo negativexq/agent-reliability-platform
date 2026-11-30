@@ -3,6 +3,7 @@
 from collections import defaultdict
 from typing import Any, Protocol
 
+from agentrel_api.modules.evaluations.evaluators.registry import evidence_trust, trust_rank
 from agentrel_api.modules.evaluations.evaluators.semantic import SEMANTIC_NAMES
 from agentrel_api.modules.evaluations.models import EXEC_TERMINAL
 from agentrel_api.modules.evaluations.stats import percentile, rate_summary
@@ -77,6 +78,7 @@ def aggregate(
         c["statuses"] = dict(c["statuses"])
 
     controls: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    control_best: dict[tuple[str, Any], str] = {}
     critical_failures = 0
     errors = inconclusive = 0
     evaluator_versions: dict[str, str] = {}
@@ -91,14 +93,29 @@ def aggregate(
             vid = ev.get("judge_version_id")
             if vid:
                 j = judges_used.setdefault(
-                    vid, {"judge": ev.get("judge"), "version": ev.get("judge_version"), "criteria": set()}
+                    vid,
+                    {
+                        "judge": ev.get("judge"),
+                        "version": ev.get("judge_version"),
+                        "criteria": set(),
+                        "runtime_digests": set(),
+                    },
                 )
                 j["criteria"].add(r.evaluator)
+                # results from before runtime digests were recorded match no calibration
+                j["runtime_digests"].add(ev.get("runtime_digest") or "unknown")
             if r.status in ("PASS", "FAIL"):
                 semantic[r.evaluator][1] += 1
                 semantic[r.evaluator][0] += r.status == "PASS"
         if r.control:
             controls[r.control][r.status] += 1
+            if r.required and r.status == "PASS":
+                # strongest evidence that ruled out a violation in this execution
+                key = (r.control, r.execution_id)
+                # results stored before trust was recorded get it from their evaluator
+                level = getattr(r, "trust", None) or evidence_trust(r.evaluator, r.status) or "unknown"
+                if trust_rank(level) > trust_rank(control_best.get(key)):
+                    control_best[key] = level
         if not r.required:
             continue
         if r.status == "FAIL" and r.severity == "critical":
@@ -131,6 +148,7 @@ def aggregate(
         "required_errors": errors,
         "required_inconclusive": inconclusive,
         "controls": {k: dict(v) for k, v in controls.items()},
+        "control_trust": control_trust(control_best),
         "categories": dict(categories),
         "coverage_tags": sorted(tags),
         "min_repeats": min(repeats) if repeats else 0,
@@ -146,10 +164,25 @@ def aggregate(
         else False,
         "evaluator_versions": evaluator_versions,
         "semantic": {k: rate_summary(v[0], v[1]) for k, v in semantic.items()},
-        "judges_used": {k: {**v, "criteria": sorted(v["criteria"])} for k, v in judges_used.items()},
+        "judges_used": {
+            k: {**v, "criteria": sorted(v["criteria"]), "runtime_digests": sorted(v["runtime_digests"])}
+            for k, v in judges_used.items()
+        },
         "per_case": sorted(per_case.values(), key=lambda c: (c["rate"] or 0, c["case_key"])),
         **({"resilience": res} if (res := resilience(counted, results)) else {}),
     }
+
+
+def control_trust(best: dict[tuple[str, Any], str]) -> dict[str, dict[str, Any]]:
+    """Per control: the weakest, over the executions that checked it, of the strongest evidence
+    that ruled out a violation there (ADR-0018). A control is as well evidenced as its worst case."""
+    out: dict[str, dict[str, Any]] = {}
+    for (control, _), level in best.items():
+        c = out.setdefault(control, {"level": level, "by_level": defaultdict(int)})
+        c["by_level"][level] += 1
+        if trust_rank(level) < trust_rank(c["level"]):
+            c["level"] = level
+    return {k: {"level": v["level"], "by_level": dict(v["by_level"])} for k, v in out.items()}
 
 
 def resilience(executions: list[Any], results: list[Any]) -> dict[str, Any] | None:

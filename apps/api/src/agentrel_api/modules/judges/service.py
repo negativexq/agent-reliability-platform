@@ -409,6 +409,8 @@ def handle_calibration_run(job: ClaimedJob) -> None:
         assert jv is not None and cs is not None
         snap = snapshot(db, jv)
         ws = run.workspace_id
+        if run.runtime is None:
+            run.runtime, run.runtime_digest = snap.runtime, snap.runtime_digest
 
     for start in range(0, len(todo), CHUNK):
         chunk = todo[start : start + CHUNK]
@@ -453,6 +455,15 @@ def handle_calibration_run(job: ClaimedJob) -> None:
         if run is None or run.status != "running":
             return
         run.metrics = calibration_metrics(db, run)
+        # A calibration measures one judge + provider configuration. If the provider changed
+        # while it ran (a retried job), it measured a mix and counts for none.
+        used = {
+            (e or {}).get("runtime_digest")
+            for e in db.scalars(select(CalibrationResult.evidence).where(CalibrationResult.run_id == run.id))
+        }
+        if used != {run.runtime_digest}:
+            run.runtime_digest = None
+            run.metrics = {**run.metrics, "runtime_mixed": True}
         run.status, run.finished_at = "completed", utcnow()
 
 
@@ -499,7 +510,14 @@ def calibration_for_versions(db: Session, ws: UUID, version_ids: list[str]) -> d
     for run, cs in rows:
         entry = out.setdefault(str(run.judge_version_id), {"runs": []})
         entry["runs"].append(
-            {"run_id": str(run.id), "set": cs.slug, "criterion": cs.criterion, **run.metrics}
+            {
+                "run_id": str(run.id),
+                "set": cs.slug,
+                "criterion": cs.criterion,
+                "runtime_digest": run.runtime_digest,
+                "runtime": run.runtime,
+                **run.metrics,
+            }
         )
     return out
 

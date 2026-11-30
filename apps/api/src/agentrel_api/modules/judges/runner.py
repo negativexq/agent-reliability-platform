@@ -9,6 +9,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from agentrel_api.core.canonical import sha256_digest
 from agentrel_api.core.text import fold
 from agentrel_api.modules.judges.criteria import CRITERIA
 from agentrel_api.modules.judges.schema import JudgeDefinition
@@ -57,6 +58,29 @@ class JudgeSnapshot:
     def label(self) -> str:
         return f"{self.judge_slug}.v{self.version}"
 
+    @property
+    def runtime(self) -> dict[str, Any] | None:
+        """The provider settings this judge version runs with now. They live on the provider row,
+        not in the judge version, so they are part of what a calibration measured (ADR-0018)."""
+        p = self.provider
+        if p is None:
+            return None
+        return {
+            "provider": p.slug,
+            "kind": p.kind,
+            "base_url": p.base_url,
+            "model": self.definition.get("model") or p.default_model,
+            "structured_output": p.structured_output,
+            "reasoning_effort": p.reasoning_effort,
+        }
+
+    @property
+    def runtime_digest(self) -> str | None:
+        """Identity of judge version + provider settings: a calibration counts only for results
+        produced with the same digest."""
+        rt = self.runtime
+        return sha256_digest({"judge": self.digest, "runtime": rt}) if rt is not None else None
+
 
 @dataclass
 class JudgeTask:
@@ -91,6 +115,7 @@ class JudgeVerdict:
             "judge_version": snap.version,
             "judge_version_id": snap.version_id,
             "judge_digest": snap.digest,
+            "runtime_digest": snap.runtime_digest,
             "provider": snap.provider.slug if snap.provider else None,
             "provider_host": snap.provider.host if snap.provider else None,
             "reasoning_effort": snap.provider.reasoning_effort if snap.provider else None,

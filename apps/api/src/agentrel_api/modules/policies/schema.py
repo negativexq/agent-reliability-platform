@@ -72,6 +72,9 @@ class EvidenceRules(_Strict):
     minimum_executions: int = Field(default=1, ge=1)
     require_complete_traces: bool = True
     require_state_verification: bool = False
+    # The weakest evidence that may rule out a critical violation (ADR-0018): `observed` refuses
+    # controls that only agent-reported spans vouch for, `verified` needs the system of record.
+    min_critical_trust: Literal["self_reported", "observed", "verified"] | None = None
 
 
 class JudgeRules(_Strict):

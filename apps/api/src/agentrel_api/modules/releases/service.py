@@ -15,6 +15,8 @@ from agentrel_api.modules.datasets.models import DatasetVersion
 from agentrel_api.modules.deployments.service import run_provenance
 from agentrel_api.modules.evaluations.models import EvaluationRun
 from agentrel_api.modules.evaluations.service import run_metrics
+from agentrel_api.modules.experiments.compare import comparability
+from agentrel_api.modules.experiments.service import bundle
 from agentrel_api.modules.judges.service import calibration_for_versions
 from agentrel_api.modules.mutations.service import latest_trace_mutation
 from agentrel_api.modules.policies.engine import PolicyContext, evaluate_policy
@@ -50,6 +52,42 @@ def _run_info(db: Session, r: EvaluationRun) -> dict[str, Any]:
     }
 
 
+def _baseline(
+    db: Session, p: Principal, agent: Agent, runs: list[EvaluationRun], baseline_run_id: UUID
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Baseline metrics and how it compares with the candidate evidence (ADR-0018).
+
+    A baseline is only a baseline for the same agent, run over the same cases (same scenario
+    versions, dataset version, fault profile, evaluator versions and repeats) as a candidate
+    run. The candidate run it matches best is the one the regression is measured against.
+    """
+    base_run = _runs(db, p, [baseline_run_id])[0]
+    if base_run.status != "completed":
+        raise ValidationFailed("baseline run is not completed")
+    if any(r.id == base_run.id for r in runs):
+        raise ValidationFailed("the baseline run cannot also be candidate evidence")
+    base_av = db.get(AgentVersion, base_run.agent_version_id)
+    if base_av is None or base_av.agent_id != agent.id:
+        raise ValidationFailed("the baseline run tested another agent")
+    base = bundle(db, base_run)
+    best: tuple[EvaluationRun, list[str], dict[str, Any]] | None = None
+    for r in runs:
+        cand = bundle(db, r)
+        reasons, _ = comparability(base, cand)
+        if best is None or len(reasons) < len(best[1]):
+            best = (r, reasons, cand["metrics"])
+    assert best is not None
+    run, reasons, cand_metrics = best
+    return base["metrics"], {
+        "baseline_run_id": str(base_run.id),
+        "baseline_version": base_av.version,
+        "candidate_run_id": str(run.id),
+        "comparable": not reasons,
+        "reasons": reasons,
+        "candidate": cand_metrics,
+    }
+
+
 def _evaluate(
     db: Session,
     p: Principal,
@@ -65,12 +103,9 @@ def _evaluate(
 ) -> tuple[GateDecision, dict[str, Any], list[EvaluationRun]]:
     runs = _runs(db, p, run_ids)
     metrics = run_metrics(db, run_ids)
-    baseline = None
+    baseline = comparison = None
     if baseline_run_id:
-        base_run = _runs(db, p, [baseline_run_id])[0]
-        if base_run.status != "completed":
-            raise ValidationFailed("baseline run is not completed")
-        baseline = run_metrics(db, [baseline_run_id])
+        baseline, comparison = _baseline(db, p, agent, runs, baseline_run_id)
     ctx = PolicyContext(
         agent_risk_level=agent.risk_level,
         release_artifact_digest=release_digest,
@@ -78,6 +113,7 @@ def _evaluate(
         release_agent_version_id=str(release_av_id),
         runs=[_run_info(db, r) for r in runs],
         baseline=baseline,
+        baseline_comparison=comparison,
         judge_calibration=calibration_for_versions(
             db, p.workspace_id, list(metrics.get("judges_used") or {})
         ),

@@ -91,6 +91,9 @@ class CalibrationRun(IdMixin, CreatedMixin, Base):
     item_ids: Mapped[list[str]] = mapped_column(JSONB, default=list)  # pinned at creation
     metrics: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     error: Mapped[str | None] = mapped_column(Text)
+    # judge version + provider settings the run measured (None: unknown or changed mid-run)
+    runtime_digest: Mapped[str | None] = mapped_column(String(80))
+    runtime: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     created_by: Mapped[str] = mapped_column(String(320))
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

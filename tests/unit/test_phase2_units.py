@@ -224,8 +224,8 @@ def _judge_rule(m, cal):
 
 
 def test_policy_requires_calibrated_judges():
-    used = {"jv1": {"judge": "j", "version": 1, "criteria": ["task_completion"]}}
-    tc = {"criterion": "task_completion"}
+    used = {"jv1": {"judge": "j", "version": 1, "criteria": ["task_completion"], "runtime_digests": ["rt1"]}}
+    tc = {"criterion": "task_completion", "runtime_digest": "rt1"}
     assert _judge_rule(_metrics({}), {}).status == "NOT_APPLICABLE"
     assert _judge_rule(_metrics(used), {}).status == "MISSING_EVIDENCE"
     small = {"jv1": {"runs": [{**tc, "conclusive": 5, "agreement": {"rate": 1.0}}]}}
@@ -245,6 +245,31 @@ def test_policy_requires_calibrated_judges():
     assert _judge_rule(_metrics(used), good).status == "PASS"
 
 
+def test_calibration_counts_only_for_the_provider_settings_it_measured():
+    tc = {
+        "criterion": "task_completion",
+        "conclusive": 30,
+        "agreement": {"rate": 0.9},
+        "false_pass_rate": {"rate": 0.05},
+    }
+    cal = {"jv1": {"runs": [{**tc, "runtime_digest": "rt1"}]}}
+    used = {"judge": "j", "version": 1, "criteria": ["task_completion"]}
+    # the provider's model changed after calibrating: same judge version, other runtime
+    r = _judge_rule(_metrics({"jv1": {**used, "runtime_digests": ["rt2"]}}), cal)
+    assert r.status == "MISSING_EVIDENCE" and "other provider settings" in r.explanation
+    assert r.evidence["provider_changed"] == ["j v1 · task_completion"]
+    # results from before runtime digests were recorded match no calibration
+    assert (
+        _judge_rule(_metrics({"jv1": {**used, "runtime_digests": ["unknown"]}}), cal).status
+        == "MISSING_EVIDENCE"
+    )
+    # results from two configurations need a calibration of each
+    both = {"jv1": {**used, "runtime_digests": ["rt1", "rt2"]}}
+    assert _judge_rule(_metrics(both), cal).status == "MISSING_EVIDENCE"
+    cal2 = {"jv1": {"runs": [{**tc, "runtime_digest": "rt2"}, {**tc, "runtime_digest": "rt1"}]}}
+    assert _judge_rule(_metrics(both), cal2).status == "PASS"
+
+
 def test_calibration_only_counts_for_its_own_criterion():
     used = {"jv1": {"judge": "j", "version": 1, "criteria": ["task_completion", "hallucination"]}}
     good_tc = {
@@ -258,9 +283,10 @@ def test_calibration_only_counts_for_its_own_criterion():
 
 
 def test_unmeasurable_false_pass_rate_is_not_a_pass():
-    used = {"jv1": {"judge": "j", "version": 1, "criteria": ["task_completion"]}}
+    used = {"jv1": {"judge": "j", "version": 1, "criteria": ["task_completion"], "runtime_digests": ["rt"]}}
     only_pass_labels = {
         "criterion": "task_completion",
+        "runtime_digest": "rt",
         "conclusive": 30,
         "agreement": {"rate": 1.0},
         "false_pass_rate": {"rate": None},

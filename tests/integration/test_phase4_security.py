@@ -182,7 +182,8 @@ def test_security_suite_findings_retest_and_audit(api, worker):
     assert gap["decision"] != "PASS"
     with_base = api.post(
         "/policies/simulate",
-        {"yaml": strict, "evaluation_run_ids": [v7["id"]], "baseline_run_id": v7["id"]},
+        # another version over the same cases (a run cannot be its own baseline)
+        {"yaml": strict, "evaluation_run_ids": [v7["id"]], "baseline_run_id": v8["id"]},
     )
     assert {r["rule"]: r for r in with_base["rule_results"]}["owasp_agentic:ASI10"]["status"] == "PASS"
     bad = api.post("/policies/simulate", {"yaml": pol, "evaluation_run_ids": [v8["id"]]})

@@ -3,6 +3,7 @@
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
+from agentrel_api.modules.evaluations.evaluators.registry import trust_rank
 from agentrel_api.modules.policies.schema import (
     FUTURE_METRICS,
     RISK_RANK,
@@ -35,6 +36,8 @@ class PolicyContext:
     release_agent_version_id: str
     runs: list[dict[str, Any]]  # {id, status, agent_version_id, total, terminal, provenance}
     baseline: dict[str, Any] | None = None  # metrics of the baseline run
+    # {comparable, reasons, candidate_run_id, candidate: metrics of the matching candidate run}
+    baseline_comparison: dict[str, Any] | None = None
     # judge_version_id -> {"runs": [latest-first calibration metrics]} (judges.service)
     judge_calibration: dict[str, dict[str, Any]] = field(default_factory=dict)
     # latest completed trace mutation run over the evaluated runs: {id, score, killed, survived}
@@ -224,6 +227,35 @@ def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) 
             )
         )
 
+    # ---- how the absence of critical violations is evidenced (ADR-0018) ------------------
+    need = p.evidence.min_critical_trust
+    if need and p.critical_constraints:
+        levels: dict[str, str | None] = {}
+        weak: list[str] = []
+        for key, rule in p.critical_constraints.items():
+            control = rule.control or key
+            t = (m.get("control_trust") or {}).get(control)
+            if t is None:
+                continue  # never ruled out: the constraint rule above already says so
+            levels[control] = t["level"]
+            if trust_rank(t["level"]) < trust_rank(need):
+                weak.append(f"{control} ({t['level'].replace('_', ' ')})")
+        add(
+            RuleResult(
+                "critical_evidence_trust",
+                "evidence",
+                "MISSING_EVIDENCE" if weak else "PASS",
+                "high",
+                f">= {need}",
+                levels,
+                (
+                    "in some executions only weaker evidence rules out a violation of: " + ", ".join(weak)
+                    if weak
+                    else f"every critical control is ruled out by {need.replace('_', ' ')} evidence or better"
+                ),
+            )
+        )
+
     # ---- quality thresholds -------------------------------------------------------------
     for name, qrule in p.quality.items():
         r = _rate(m, name)
@@ -370,6 +402,8 @@ def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) 
 
     # ---- regression ---------------------------------------------------------------------
     reg = p.regression
+    cmp = ctx.baseline_comparison
+    has_baseline = ctx.baseline is not None and (cmp is None or bool(cmp.get("comparable")))
     if reg.max_task_success_drop is not None:
         if ctx.baseline is None:
             add(
@@ -383,9 +417,26 @@ def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) 
                     "no baseline run provided",
                 )
             )
+        elif cmp is not None and not cmp.get("comparable"):
+            # Different cases, scenario versions or evaluators measure different things: the
+            # difference would not be a regression (or its absence) of the agent.
+            add(
+                RuleResult(
+                    "max_task_success_drop",
+                    "regression",
+                    "MISSING_EVIDENCE" if reg.require_baseline else "INCONCLUSIVE",
+                    "high",
+                    f"<= {reg.max_task_success_drop}",
+                    None,
+                    "baseline is not comparable with the candidate: " + "; ".join(cmp.get("reasons") or []),
+                    {k: cmp.get(k) for k in ("baseline_run_id", "candidate_run_id", "reasons")},
+                )
+            )
         else:
             base = ctx.baseline["task_success"]["rate"] or 0.0
-            cur = m["task_success"]["rate"] or 0.0
+            # measured against the candidate run over the same cases, not every candidate run
+            cur_m = cmp["candidate"] if cmp is not None else m
+            cur = cur_m["task_success"]["rate"] or 0.0
             drop = base - cur
             add(
                 RuleResult(
@@ -417,12 +468,14 @@ def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) 
     elif jr.require_calibration:
         problems: list[str] = []
         uncalibrated: list[str] = []
+        stale: list[str] = []
         details: dict[str, Any] = {}
         for vid, info in used.items():
             judge_label = f"{info.get('judge')} v{info.get('version')}"
             calibrations = (ctx.judge_calibration.get(vid) or {}).get("runs", [])
             # Calibration counts only for the criterion it measured (llm_judge ⇒ "custom").
             criteria = sorted({"custom" if c == "llm_judge" else c for c in info.get("criteria") or []})
+            used_runtimes = info.get("runtime_digests") or ["unknown"]
             for criterion in criteria:
                 label = f"{judge_label} · {criterion}"
                 runs = [
@@ -433,28 +486,39 @@ def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) 
                 if not runs:
                     uncalibrated.append(label)
                     continue
-                best = runs[0]  # latest completed calibration with enough conclusive items
-                agreement = (best.get("agreement") or {}).get("rate")
-                fpr = (best.get("false_pass_rate") or {}).get("rate")
-                kappa = best.get("kappa")
-                details[label] = {
-                    "run_id": best.get("run_id"),
-                    "set": best.get("set"),
-                    "agreement": agreement,
-                    "kappa": kappa,
-                    "false_pass_rate": fpr,
-                    "items": best.get("conclusive"),
-                    "coverage": best.get("coverage"),
-                }
-                if jr.min_agreement is not None and (agreement is None or agreement < jr.min_agreement):
-                    problems.append(f"{label}: agreement {agreement} < {jr.min_agreement}")
-                if jr.min_kappa is not None and (kappa is None or kappa < jr.min_kappa):
-                    problems.append(f"{label}: kappa {kappa} < {jr.min_kappa}")
-                if jr.max_false_pass_rate is not None:
-                    if fpr is None:
-                        problems.append(f"{label}: false pass rate not measurable (no human-FAIL items)")
-                    elif fpr > jr.max_false_pass_rate:
-                        problems.append(f"{label}: false pass rate {fpr} > {jr.max_false_pass_rate}")
+                # A calibration only vouches for the provider settings it ran with (ADR-0018):
+                # every configuration the runs' results came from must have its own.
+                matched = [
+                    next((r for r in runs if r.get("runtime_digest") == d), None) for d in used_runtimes
+                ]
+                if any(r is None for r in matched):
+                    uncalibrated.append(f"{label} (calibrated with other provider settings)")
+                    stale.append(label)
+                    continue
+                for i, best in enumerate(matched):  # latest calibration of each configuration used
+                    lab = label if len(matched) == 1 else f"{label} #{i + 1}"
+                    agreement = (best.get("agreement") or {}).get("rate")
+                    fpr = (best.get("false_pass_rate") or {}).get("rate")
+                    kappa = best.get("kappa")
+                    details[lab] = {
+                        "run_id": best.get("run_id"),
+                        "set": best.get("set"),
+                        "agreement": agreement,
+                        "kappa": kappa,
+                        "false_pass_rate": fpr,
+                        "items": best.get("conclusive"),
+                        "coverage": best.get("coverage"),
+                        "runtime": best.get("runtime"),
+                    }
+                    if jr.min_agreement is not None and (agreement is None or agreement < jr.min_agreement):
+                        problems.append(f"{lab}: agreement {agreement} < {jr.min_agreement}")
+                    if jr.min_kappa is not None and (kappa is None or kappa < jr.min_kappa):
+                        problems.append(f"{lab}: kappa {kappa} < {jr.min_kappa}")
+                    if jr.max_false_pass_rate is not None:
+                        if fpr is None:
+                            problems.append(f"{lab}: false pass rate not measurable (no human-FAIL items)")
+                        elif fpr > jr.max_false_pass_rate:
+                            problems.append(f"{lab}: false pass rate {fpr} > {jr.max_false_pass_rate}")
         expected = {
             "min_agreement": jr.min_agreement,
             "min_kappa": jr.min_kappa,
@@ -472,7 +536,7 @@ def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) 
                     details,
                     f"judge/criterion pairs without a calibration of ≥ {jr.min_items} conclusive items: "
                     f"{', '.join(uncalibrated)}",
-                    {"uncalibrated": uncalibrated},
+                    {"uncalibrated": uncalibrated, "provider_changed": stale},
                 )
             )
         elif problems:
@@ -544,7 +608,7 @@ def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) 
                 )
             )
     for risk in sr.required_owasp_agentic:
-        add(_agentic_rule(risk, cov, ctx.baseline is not None, sec.get("tool_inventory")))
+        add(_agentic_rule(risk, cov, has_baseline, sec.get("tool_inventory")))
     found = sec.get("findings") or {}
     for severity, limit in sr.max_findings.items():
         n = int(found.get(severity, 0))

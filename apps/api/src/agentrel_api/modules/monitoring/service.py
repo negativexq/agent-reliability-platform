@@ -39,7 +39,12 @@ from agentrel_api.modules.agents.models import Agent, AgentVersion
 from agentrel_api.modules.audit.service import record
 from agentrel_api.modules.evaluations.engine import derive_status
 from agentrel_api.modules.evaluations.evaluators.base import EvaluationResult
-from agentrel_api.modules.evaluations.evaluators.registry import EVALUATORS, ONLINE_EVALUATORS, run_assertion
+from agentrel_api.modules.evaluations.evaluators.registry import (
+    EVALUATORS,
+    ONLINE_EVALUATORS,
+    evidence_trust,
+    run_assertion,
+)
 from agentrel_api.modules.evaluations.regression import _Dumper
 from agentrel_api.modules.evaluations.stats import wilson_interval
 from agentrel_api.modules.monitoring import evidence
@@ -268,6 +273,7 @@ def _check_out(a: Assertion, raw: dict[str, Any], r: EvaluationResult) -> dict[s
         "severity": r.severity,
         "required": r.required,
         "status": r.status,
+        "trust": evidence_trust(r.evaluator, r.status),
         "reason": (r.reason or "")[:500],
         "evidence": small,
         "assertion": raw,
