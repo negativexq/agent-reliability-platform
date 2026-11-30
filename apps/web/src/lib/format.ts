@@ -1,3 +1,9 @@
+/**
+ * The console is written in English, so dates and numbers are formatted in English too,
+ * whatever language the browser is set to ("Nov 30" and "1,421", not "30 Kas" and "1.421").
+ */
+export const LOCALE = "en-US";
+
 export function pct(v: number | null | undefined, digits = 1) {
   return v == null ? "—" : `${(v * 100).toFixed(digits)}%`;
 }
@@ -30,11 +36,11 @@ export function ago(iso: string | null | undefined) {
   if (s < 60) return `${Math.max(0, Math.round(s))}s ago`;
   if (s < 3600) return `${Math.round(s / 60)}m ago`;
   if (s < 86400) return `${Math.round(s / 3600)}h ago`;
-  return new Date(iso).toLocaleDateString();
+  return new Date(iso).toLocaleDateString(LOCALE, { month: "short", day: "numeric", year: "numeric" });
 }
 
 export function dt(iso: string | null | undefined) {
-  return iso ? new Date(iso).toLocaleString() : "—";
+  return iso ? new Date(iso).toLocaleString(LOCALE, { month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) : "—";
 }
 
 export function short(id: string | null | undefined, n = 8) {

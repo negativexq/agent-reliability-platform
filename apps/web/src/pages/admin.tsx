@@ -6,7 +6,7 @@ import { Badge, Button, cx, DataTable, Dialog, ErrorState, FilterChips, Input, J
 import { usePaged } from "../lib/paging";
 import { type ThemeMode, useTheme } from "../lib/theme";
 import { api, config, post } from "../lib/api";
-import { ago, dt, short } from "../lib/format";
+import { ago, dt, LOCALE, short } from "../lib/format";
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -394,7 +394,7 @@ const USAGE: [key: string, label: string, to?: string][] = [
 ];
 
 const fmtLimit = (v: number, unit: string) => {
-  if (unit !== "bytes") return v.toLocaleString("en-US");
+  if (unit !== "bytes") return v.toLocaleString(LOCALE);
   const mb = v / (1024 * 1024);
   return mb >= 1 ? `${Number.isInteger(mb) ? mb : mb.toFixed(1)} MB` : `${Math.round(v / 1024)} KB`;
 };
@@ -415,7 +415,7 @@ function WorkspaceSettings() {
               {USAGE.map(([k, label, to]) => (
                 <Link key={k} to={to!} className="group bg-panel px-4 py-3 transition-colors hover:bg-subtle">
                   <div className="text-[12px] text-faint group-hover:text-muted">{label}</div>
-                  <div className="mt-0.5 text-[18px] font-semibold tabular-nums">{(w.usage?.[k] ?? 0).toLocaleString("en-US")}</div>
+                  <div className="mt-0.5 text-[18px] font-semibold tabular-nums">{(w.usage?.[k] ?? 0).toLocaleString(LOCALE)}</div>
                 </Link>
               ))}
             </div>
