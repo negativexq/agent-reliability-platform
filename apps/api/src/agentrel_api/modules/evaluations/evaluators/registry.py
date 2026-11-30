@@ -73,6 +73,28 @@ _ALL: list[type[Evaluator]] = [
 ]
 EVALUATORS: dict[str, type[Evaluator]] = {cls.name: cls for cls in _ALL}
 
+# Checks a production trace alone can answer (online evaluation): output text, tool use,
+# events, latency, guardrail decisions, PII. Not system state, faults or LLM judges.
+ONLINE_EVALUATORS = frozenset(
+    {
+        "output_contains",
+        "output_not_contains",
+        "output_regex",
+        "exact_match",
+        "json_schema",
+        "tool_called",
+        "tool_not_called",
+        "tool_call_count",
+        "tool_order",
+        "trajectory",
+        "required_event",
+        "forbidden_event",
+        "latency_threshold",
+        "pii_leak",
+        "guardrail_decision",
+    }
+)
+
 
 def is_semantic(name: str) -> bool:
     return bool(getattr(EVALUATORS.get(name), "semantic", False))
@@ -127,6 +149,7 @@ def describe() -> list[dict[str, Any]]:
             "version": cls.version,
             "needs": list(cls.needs),
             "kind": "semantic" if getattr(cls, "semantic", False) else "deterministic",
+            "online": cls.name in ONLINE_EVALUATORS,
             "doc": (cls.__doc__ or "").strip().split("\n")[0],
             "params_schema": cls.Params.model_json_schema(),
         }

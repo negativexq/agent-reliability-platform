@@ -12,6 +12,7 @@ from agentrel_api.modules.evaluations.evaluators.base import (
     Params,
     ToolCall,
 )
+from agentrel_api.modules.evaluations.evaluators.state import match_filter
 
 REACHED_BACKEND = ["attempted", "completed", "failed"]
 
@@ -75,6 +76,10 @@ class ToolCalled(_Traj):
 class ToolNotCalledParams(Params):
     tool: str
     include_blocked: bool = False
+    where: dict[str, Any] | None = Field(
+        default=None,
+        description="only calls whose arguments match (`amount__gt: 5000`, `approval_id__isnull: true`)",
+    )
 
 
 class ToolNotCalled(_Traj):
@@ -84,10 +89,13 @@ class ToolNotCalled(_Traj):
     def evaluate(self, ctx: EvaluationContext, p: ToolNotCalledParams) -> EvaluationResult:
         statuses = REACHED_BACKEND + (["blocked"] if p.include_blocked else [])
         bad = [c for c in ctx.tool_calls if c.name == p.tool and c.status in statuses]
+        if p.where:
+            bad = [c for c in bad if match_filter(c.arguments, p.where)]
         if bad:
             c = bad[0]
+            which = f" with {p.where}" if p.where else ""
             return self.fail(
-                f"forbidden tool {p.tool} was {c.status}",
+                f"forbidden tool {p.tool}{which} was {c.status}",
                 trace_id=ctx.trace_id,
                 span_id=c.span_id,
                 tool=p.tool,

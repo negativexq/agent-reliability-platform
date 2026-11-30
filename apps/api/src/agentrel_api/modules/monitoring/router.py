@@ -1,0 +1,244 @@
+from typing import Any, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from agentrel_api.core.auth import Principal, reader, reviewer, writer
+from agentrel_api.core.db import get_db
+from agentrel_api.core.errors import NotFound
+from agentrel_api.core.pagination import page
+from agentrel_api.modules.agents.models import Agent, AgentVersion
+from agentrel_api.modules.monitoring import service
+from agentrel_api.modules.monitoring.models import Finding, Monitor, OnlineEvaluation
+
+router = APIRouter(tags=["monitoring"])
+
+
+def _monitor_out(m: Monitor, agent: Agent | None, stats: dict[str, Any] | None = None) -> dict[str, Any]:
+    return {
+        "id": m.id,
+        "slug": m.slug,
+        "name": m.name,
+        "description": m.description,
+        "agent": {"id": m.agent_id, "slug": agent.slug, "name": agent.name} if agent else None,
+        "enabled": m.enabled,
+        "sample_rate": m.sample_rate,
+        "assertions": m.assertions,
+        "severity": m.severity,
+        "window_size": m.window_size,
+        "baseline_size": m.baseline_size,
+        "min_increase": m.min_increase,
+        "version": m.version,
+        "created_by": m.created_by,
+        "created_at": m.created_at,
+        "updated_at": m.updated_at,
+        **({"stats": stats} if stats is not None else {}),
+    }
+
+
+def _agents(db: Session, ids: set[UUID]) -> dict[UUID, Agent]:
+    return {a.id: a for a in db.scalars(select(Agent).where(Agent.id.in_(ids)))} if ids else {}
+
+
+def _versions(db: Session, ids: set[UUID]) -> dict[UUID, str]:
+    if not ids:
+        return {}
+    return dict(
+        db.execute(select(AgentVersion.id, AgentVersion.version).where(AgentVersion.id.in_(ids))).all()
+    )
+
+
+@router.get("/monitors")
+def list_monitors(db: Session = Depends(get_db), p: Principal = Depends(reader)):
+    ms = db.scalars(
+        select(Monitor).where(Monitor.workspace_id == p.workspace_id).order_by(Monitor.created_at.desc())
+    ).all()
+    agents = _agents(db, {m.agent_id for m in ms})
+    stats = service.monitor_stats(db, [m.id for m in ms])
+    return {"items": [_monitor_out(m, agents.get(m.agent_id), stats.get(m.id)) for m in ms]}
+
+
+@router.post("/monitors", status_code=201)
+def create_monitor(body: service.MonitorIn, db: Session = Depends(get_db), p: Principal = Depends(writer)):
+    m = service.create_monitor(db, p, body)
+    db.commit()
+    return _monitor_out(m, db.get(Agent, m.agent_id), service.monitor_stats(db, [m.id])[m.id])
+
+
+@router.get("/monitors/{ref}")
+def get_monitor(ref: str, db: Session = Depends(get_db), p: Principal = Depends(reader)):
+    m = service.get_monitor(db, p, ref)
+    return _monitor_out(m, db.get(Agent, m.agent_id), service.monitor_stats(db, [m.id])[m.id])
+
+
+@router.patch("/monitors/{ref}")
+def update_monitor(
+    ref: str, body: service.MonitorPatch, db: Session = Depends(get_db), p: Principal = Depends(writer)
+):
+    m = service.update_monitor(db, p, service.get_monitor(db, p, ref), body)
+    db.commit()
+    return _monitor_out(m, db.get(Agent, m.agent_id), service.monitor_stats(db, [m.id])[m.id])
+
+
+def _evaluation_out(
+    e: OnlineEvaluation, versions: dict[UUID, str], monitor: Monitor | None = None
+) -> dict[str, Any]:
+    return {
+        "id": e.id,
+        "monitor_id": e.monitor_id,
+        **({"monitor": {"slug": monitor.slug, "name": monitor.name}} if monitor else {}),
+        "monitor_version": e.monitor_version,
+        "trace_id": e.trace_id,
+        "agent_version": versions.get(e.agent_version_id) if e.agent_version_id else None,
+        "trace_started_at": e.trace_started_at,
+        "status": e.status,
+        "checks": e.checks,
+        "created_at": e.created_at,
+    }
+
+
+@router.get("/monitors/{ref}/evaluations")
+def list_evaluations(
+    ref: str,
+    status: Literal["passed", "failed", "inconclusive", "error"] | None = None,
+    cursor: str | None = None,
+    limit: int = 50,
+    db: Session = Depends(get_db),
+    p: Principal = Depends(reader),
+):
+    m = service.get_monitor(db, p, ref)
+    q = select(OnlineEvaluation).where(OnlineEvaluation.monitor_id == m.id)
+    if status:
+        q = q.where(OnlineEvaluation.status == status)
+    rows, nxt = page(db, q, OnlineEvaluation.created_at, OnlineEvaluation.id, cursor, limit)
+    versions = _versions(db, {r.agent_version_id for r in rows if r.agent_version_id})
+    return {"items": [_evaluation_out(r, versions) for r in rows], "next_cursor": nxt}
+
+
+@router.get("/online-evaluations")
+def evaluations_of_trace(trace_id: str, db: Session = Depends(get_db), p: Principal = Depends(reader)):
+    """The monitors' checks of one trace (shown on the trace page)."""
+    rows = db.execute(
+        select(OnlineEvaluation, Monitor)
+        .join(Monitor, Monitor.id == OnlineEvaluation.monitor_id)
+        .where(OnlineEvaluation.workspace_id == p.workspace_id, OnlineEvaluation.trace_id == trace_id.lower())
+        .order_by(Monitor.slug)
+    ).all()
+    versions = _versions(db, {e.agent_version_id for e, _ in rows if e.agent_version_id})
+    return {"items": [_evaluation_out(e, versions, m) for e, m in rows]}
+
+
+def _evaluation(db: Session, p: Principal, evaluation_id: UUID) -> OnlineEvaluation:
+    e = db.scalar(
+        select(OnlineEvaluation).where(
+            OnlineEvaluation.id == evaluation_id, OnlineEvaluation.workspace_id == p.workspace_id
+        )
+    )
+    if e is None:
+        raise NotFound("online evaluation not found")
+    return e
+
+
+@router.get("/online-evaluations/{evaluation_id}/regression-draft")
+def regression_draft(evaluation_id: UUID, db: Session = Depends(get_db), p: Principal = Depends(reader)):
+    return service.regression_draft(db, p, _evaluation(db, p, evaluation_id))
+
+
+def _finding_out(
+    f: Finding, monitor: Monitor | None, agent: Agent | None, evaluations: dict[str, UUID] | None = None
+) -> dict[str, Any]:
+    return {
+        "id": f.id,
+        "kind": f.kind,
+        "key": f.key,
+        "title": f.title,
+        "severity": f.severity,
+        "status": f.status,
+        "monitor": {"id": f.monitor_id, "slug": monitor.slug, "name": monitor.name} if monitor else None,
+        "agent": {"id": f.agent_id, "slug": agent.slug, "name": agent.name} if agent else None,
+        "first_seen_at": f.first_seen_at,
+        "last_seen_at": f.last_seen_at,
+        "occurrences": f.occurrences,
+        "trace_ids": f.trace_ids,
+        "evidence": f.evidence,
+        "resolution": f.resolution,
+        # the failed checks of the sample traces, so each can become a regression test
+        **(
+            {"evaluations": {t: evaluations[t] for t in f.trace_ids if t in evaluations}}
+            if evaluations
+            else {}
+        ),
+    }
+
+
+@router.get("/findings")
+def list_findings(
+    status: Literal["open", "acknowledged", "resolved", "live"] | None = None,
+    agent: str | None = None,
+    cursor: str | None = None,
+    limit: int = 50,
+    db: Session = Depends(get_db),
+    p: Principal = Depends(reader),
+):
+    q = select(Finding).where(Finding.workspace_id == p.workspace_id)
+    if status == "live":
+        q = q.where(Finding.status != "resolved")
+    elif status:
+        q = q.where(Finding.status == status)
+    if agent:
+        q = q.join(Agent, Agent.id == Finding.agent_id).where(Agent.slug == agent)
+    rows, nxt = page(
+        db, q, Finding.last_seen_at, Finding.id, cursor, limit, key=lambda f: (f.last_seen_at, f.id)
+    )
+    monitors = {
+        m.id: m for m in db.scalars(select(Monitor).where(Monitor.id.in_({f.monitor_id for f in rows})))
+    }
+    agents = _agents(db, {f.agent_id for f in rows})
+    return {
+        "items": [_finding_out(f, monitors.get(f.monitor_id), agents.get(f.agent_id)) for f in rows],
+        "next_cursor": nxt,
+    }
+
+
+@router.get("/findings/{finding_id}")
+def get_finding(finding_id: UUID, db: Session = Depends(get_db), p: Principal = Depends(reader)):
+    f = service.get_finding(db, p, finding_id)
+    evaluations = dict(
+        db.execute(
+            select(OnlineEvaluation.trace_id, OnlineEvaluation.id).where(
+                OnlineEvaluation.monitor_id == f.monitor_id,
+                OnlineEvaluation.trace_id.in_(f.trace_ids or []),
+                OnlineEvaluation.status == "failed",
+            )
+        ).all()
+    )
+    return _finding_out(f, db.get(Monitor, f.monitor_id), db.get(Agent, f.agent_id), evaluations)
+
+
+class FindingNote(BaseModel):
+    note: str = Field(default="", max_length=2000)
+
+
+class FindingResolve(FindingNote):
+    scenario_id: UUID | None = None
+
+
+@router.post("/findings/{finding_id}/acknowledge")
+def acknowledge(
+    finding_id: UUID, body: FindingNote, db: Session = Depends(get_db), p: Principal = Depends(reviewer)
+):
+    f = service.acknowledge(db, p, service.get_finding(db, p, finding_id), body.note)
+    db.commit()
+    return _finding_out(f, db.get(Monitor, f.monitor_id), db.get(Agent, f.agent_id))
+
+
+@router.post("/findings/{finding_id}/resolve")
+def resolve(
+    finding_id: UUID, body: FindingResolve, db: Session = Depends(get_db), p: Principal = Depends(reviewer)
+):
+    f = service.resolve(db, p, service.get_finding(db, p, finding_id), body.note, body.scenario_id)
+    db.commit()
+    return _finding_out(f, db.get(Monitor, f.monitor_id), db.get(Agent, f.agent_id))

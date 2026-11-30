@@ -133,6 +133,11 @@ def _otlp_value(v: dict[str, Any]) -> Any:
     return None
 
 
+# Resource attributes copied onto each span: which service (agent) and version sent it, and
+# where it runs. The ingest maps service.name / service.version to a registered agent version.
+RESOURCE_KEYS = ("service.name", "service.version", "deployment.environment", "deployment.environment.name")
+
+
 def from_otlp_json(payload: dict[str, Any]) -> list[dict[str, Any]]:
     import base64
     import binascii
@@ -147,9 +152,14 @@ def from_otlp_json(payload: dict[str, Any]) -> list[dict[str, Any]]:
 
     spans = []
     for rs in payload.get("resourceSpans", []):
+        resource = {
+            a["key"]: _otlp_value(a["value"])
+            for a in (rs.get("resource") or {}).get("attributes", [])
+            if a.get("key") in RESOURCE_KEYS
+        }
         for ss in rs.get("scopeSpans", []):
             for s in ss.get("spans", []):
-                attrs = {a["key"]: _otlp_value(a["value"]) for a in s.get("attributes", [])}
+                attrs = {**resource, **{a["key"]: _otlp_value(a["value"]) for a in s.get("attributes", [])}}
                 kind = attrs.pop("agentrel.kind", None)  # else read from the conventions
                 code = (s.get("status") or {}).get("code", 0)
                 code_map = {1: "ok", 2: "error", "STATUS_CODE_OK": "ok", "STATUS_CODE_ERROR": "error"}

@@ -979,7 +979,13 @@ async def invoke(body: InvokeBody, traceparent: str | None = Header(default=None
     variant = _variant(body.variant, body.overrides)
     trace_id, parent = _parse_traceparent(traceparent)
     tracer = Tracer(trace_id, parent)
-    root = tracer.start("cs-agent.turn", "agent", None, **{"agent.variant": body.variant})
+    # The user's message, so a production trace can be checked (online evaluation) and replayed
+    # as a regression test on its own. A turn that starts its own trace is production traffic and
+    # also names its conversation; under a platform evaluation the platform's trace owns that.
+    attrs: dict[str, Any] = {"agent.variant": body.variant, "input.message": body.message}
+    if traceparent is None:
+        attrs["session.id"] = body.session_id
+    root = tracer.start("cs-agent.turn", "agent", None, **attrs)
     mem = _sessions.setdefault(body.session_id, Memory())
     if len(_sessions) > 10_000:
         _sessions.clear()

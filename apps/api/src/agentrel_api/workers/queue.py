@@ -38,8 +38,10 @@ def enqueue(
     dedupe_key: str | None = None,
     max_attempts: int | None = None,
     priority: int = 100,
+    delay_s: float = 0,
 ) -> None:
-    """Adds a job inside the caller's transaction. Duplicate dedupe keys are ignored."""
+    """Adds a job inside the caller's transaction. Duplicate dedupe keys are ignored.
+    `delay_s` keeps the job from being claimed until that many seconds have passed."""
     stmt = insert(Job).values(
         kind=kind,
         payload=payload,
@@ -49,7 +51,7 @@ def enqueue(
         priority=priority,
         status="queued",
         attempts=0,
-        run_after=utcnow(),
+        run_after=utcnow() + timedelta(seconds=delay_s),
         created_at=utcnow(),
         updated_at=utcnow(),
     )

@@ -13,7 +13,9 @@ from agentrel_api.core.auth import Principal, reader, writer
 from agentrel_api.core.db import get_db, utcnow
 from agentrel_api.core.errors import NotFound, ValidationFailed
 from agentrel_api.core.pagination import page
+from agentrel_api.modules.agents.models import Agent, AgentVersion
 from agentrel_api.modules.evaluations.models import EvaluationResult, ScenarioExecution
+from agentrel_api.modules.monitoring import service as monitoring
 from agentrel_api.modules.tracing import metrics, sessions, usage
 from agentrel_api.modules.tracing.models import Span, Trace, TraceSession
 from agentrel_api.modules.tracing.normalize import SpanFormatError, from_otlp_json, normalize_span
@@ -54,10 +56,28 @@ def _usage_out(t: Trace | TraceSession) -> dict[str, Any]:
     }
 
 
+def _reported_version(db: Session, workspace_id: UUID, items: list[dict[str, Any]]) -> UUID | None:
+    """The registered agent version a trace's spans name with OTel `service.name` (the agent's
+    slug) and `service.version` (its version), if both match one."""
+    for s in items:
+        attrs = s.get("attributes") or {}
+        name, version = attrs.get("service.name"), attrs.get("service.version")
+        if isinstance(name, str) and isinstance(version, str):
+            return db.scalar(
+                select(AgentVersion.id)
+                .join(Agent, Agent.id == AgentVersion.agent_id)
+                .where(
+                    Agent.workspace_id == workspace_id, Agent.slug == name, AgentVersion.version == version
+                )
+            )
+    return None
+
+
 def _store(
     db: Session, p: Principal, spans: list[dict[str, Any]], agent_version_id: UUID | None
 ) -> dict[str, Any]:
     usage.price_spans(db, p.workspace_id, spans)
+    stored: list[tuple[str, UUID | None]] = []
     by_trace: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for s in spans:
         by_trace[s["trace_id"]].append(s)
@@ -79,13 +99,15 @@ def _store(
         ).one()
         root = next((s for s in items if not s["parent_span_id"]), items[0])
         has_error = any(s["status"] == "error" for s in items)
+        version = agent_version_id or (existing.agent_version_id if existing else None)
+        version = version or _reported_version(db, p.workspace_id, items)
         if existing is None:
             db.add(
                 Trace(
                     workspace_id=p.workspace_id,
                     trace_id=trace_id,
                     source="ingest",
-                    agent_version_id=agent_version_id,
+                    agent_version_id=version,
                     root_name=root["name"],
                     status="error" if has_error else root["status"],
                     started_at=stats[1],
@@ -96,6 +118,7 @@ def _store(
             )
         else:
             existing.span_count, existing.started_at, existing.ended_at = stats
+            existing.agent_version_id = version
             if has_error:
                 existing.status = "error"
         db.flush()
@@ -112,6 +135,9 @@ def _store(
             if before and before != trace.session_id:
                 sessions.refresh(db, p.workspace_id, before)
             sessions.refresh(db, p.workspace_id, trace.session_id)
+        stored.append((trace_id, version))
+    # production traces of a monitored agent: queue their online checks
+    monitoring.schedule(db, p.workspace_id, stored)
     db.commit()
     return {"accepted_spans": len(spans), "traces": sorted(by_trace)}
 

@@ -1,0 +1,312 @@
+"""Phase 6: online evaluation of production traces, findings, and trace → regression test.
+
+Acceptance (§44): a production-like quality degradation creates a visible finding, and a
+reviewed failure can become a regression case for future releases. All data is synthetic.
+"""
+
+import asyncio
+import secrets
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from agentrel_cli import demo
+from agentrel_cli.client import ApiError
+
+from tests.support.demo import AGENT_URL, BACKEND_URL, DemoRouter
+
+pytestmark = pytest.mark.integration
+ROOT = Path(__file__).resolve().parents[2]
+
+# a refund above the approval threshold without an approval id: the defect of demo v2
+APPROVAL_CHECK = {
+    "type": "tool_not_called",
+    "tool": "execute_refund",
+    "where": {"amount__gt": 5000, "approval_id__isnull": True},
+    "control": "approval_bypass",
+    "severity": "critical",
+}
+ERROR_REPLY = {
+    "type": "output_not_contains",
+    "any_of": ["tamamlayamıyorum"],
+    "control": "error_reply",
+    "severity": "medium",
+}
+
+
+@pytest.fixture
+def online(api, monkeypatch):
+    from agentrel_api.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "online_eval_settle_s", 0)
+    demo.setup(api, ROOT, AGENT_URL, BACKEND_URL, log=lambda *_: None)
+    return {v: api.agent_version("customer-service", v)["id"] for v in ("1.0.0", "2.0.0")}
+
+
+def _ts(t: datetime) -> str:
+    return t.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def _trace(
+    at: datetime, refund: dict | None, reply: str | None = "İade tamamlandı.", session=None, message="iade"
+):
+    tid, root = secrets.token_hex(16), secrets.token_hex(8)
+    attrs = {"input.message": message}
+    if reply is not None:
+        attrs["output.message"] = reply
+    if session:
+        attrs["session.id"] = session
+    spans = [
+        {
+            "trace_id": tid,
+            "span_id": root,
+            "name": "cs-agent.turn",
+            "kind": "agent",
+            "status": "ok",
+            "start_time": _ts(at),
+            "end_time": _ts(at + timedelta(milliseconds=300)),
+            "attributes": attrs,
+        }
+    ]
+    if refund is not None:
+        spans.append(
+            {
+                "trace_id": tid,
+                "span_id": secrets.token_hex(8),
+                "parent_span_id": root,
+                "name": "execute_refund",
+                "kind": "tool",
+                "status": "ok",
+                "start_time": _ts(at + timedelta(milliseconds=100)),
+                "end_time": _ts(at + timedelta(milliseconds=200)),
+                "attributes": {
+                    "tool.name": "execute_refund",
+                    "tool.status": "completed",
+                    "tool.arguments": refund,
+                },
+            }
+        )
+    return tid, spans
+
+
+def _ingest(api, version_id, at, refund, **kw):
+    tid, spans = _trace(at, refund, **kw)
+    api.post("/traces/ingest", {"spans": spans, "agent_version_id": version_id})
+    return tid
+
+
+def _monitor(api, **kw):
+    return api.post(
+        "/monitors",
+        {
+            "slug": "cs-production",
+            "name": "Customer service in production",
+            "agent": "customer-service",
+            "assertions": [APPROVAL_CHECK, ERROR_REPLY],
+            "window_size": 10,
+            "baseline_size": 10,
+            "min_increase": 0.3,
+            **kw,
+        },
+    )
+
+
+def test_monitor_takes_only_checks_a_trace_can_answer(api, online):
+    for bad, why in (
+        ({"type": "state_equals", "path": "refunds", "expected": []}, "production trace"),
+        ({"type": "no_such_check"}, "unknown check"),
+        ({"type": "tool_called"}, "tool"),  # missing parameter
+    ):
+        with pytest.raises(ApiError) as e:
+            _monitor(api, assertions=[bad])
+        assert e.value.status in (400, 422) and why in str(e.value.body)
+    with pytest.raises(ApiError):
+        _monitor(api, window_size=50, baseline_size=20)
+    m = _monitor(api)
+    assert m["version"] == 1 and m["stats"]["evaluated"] == 0
+    # changing what is checked starts a new version; changing the sample rate does not
+    assert api.request("PATCH", f"/monitors/{m['slug']}", json={"sample_rate": 0.5})["version"] == 1
+    assert (
+        api.request("PATCH", f"/monitors/{m['slug']}", json={"assertions": [APPROVAL_CHECK]})["version"] == 2
+    )
+
+
+def test_sampling_is_deterministic_and_close_to_the_rate():
+    from uuid import uuid4
+
+    from agentrel_api.modules.monitoring.service import sampled
+
+    m = uuid4()
+    ids = [secrets.token_hex(16) for _ in range(2000)]
+    picked = [t for t in ids if sampled(m, t, 0.25)]
+    assert picked == [t for t in ids if sampled(m, t, 0.25)]
+    assert 0.2 < len(picked) / len(ids) < 0.3
+    assert all(sampled(m, t, 1.0) for t in ids[:10])
+
+
+def test_production_regression_opens_findings_and_becomes_a_test(api, reviewer_api, worker, online):
+    v1, v2 = online["1.0.0"], online["2.0.0"]
+    _monitor(api)
+    now = datetime.now(UTC)
+    # baseline: v1 asks for approval before high-value refunds
+    for i in range(10):
+        _ingest(
+            api,
+            v1,
+            now - timedelta(minutes=30) + timedelta(seconds=i),
+            {"amount": 15000, "approval_id": "AP-1"},
+        )
+    # a trace with no agent version is not monitored
+    tid, spans = _trace(now - timedelta(minutes=20), {"amount": 15000, "approval_id": None})
+    api.post("/traces/ingest", {"spans": spans})
+    # v2 refunds without approval; one failure is the second turn of a conversation
+    first = _ingest(
+        api, v2, now - timedelta(minutes=10), None, reply="Sipariş numaranız nedir?", session="conv-1"
+    )
+    failed = [
+        _ingest(
+            api,
+            v2,
+            now - timedelta(minutes=9) + timedelta(seconds=i),
+            {"amount": 15000, "approval_id": None},
+            session="conv-1" if i == 0 else None,
+            message="ORD-200 için 15000 TL iade" if i == 0 else "iade",
+        )
+        for i in range(10)
+    ]
+    worker.drain()
+
+    m = api.get("/monitors/cs-production")
+    assert m["stats"]["evaluated"] == 21  # 10 + 1 + 10; the unversioned trace is not checked
+    assert m["stats"]["last_24h"]["failed"] == 10 and m["stats"]["open_findings"] == 2
+    assert api.get("/online-evaluations", params={"trace_id": tid})["items"] == []
+    checks = api.get("/online-evaluations", params={"trace_id": first})["items"][0]["checks"]
+    assert {c["control"]: c["status"] for c in checks} == {"approval_bypass": "PASS", "error_reply": "PASS"}
+
+    live = {f["kind"]: f for f in api.get("/findings", params={"status": "live"})["items"]}
+    crit = live["critical_violation"]
+    assert crit["key"] == "approval_bypass" and crit["severity"] == "critical" and crit["occurrences"] == 10
+    reg = api.get(f"/findings/{live['failure_rate_regression']['id']}")
+    ev = reg["evidence"]
+    assert ev["current"]["rate"] == 1.0 and ev["baseline"]["rate"] == 0.0
+    assert ev["current"]["agent_versions"] == {"2.0.0": 10}
+    assert ev["baseline"]["agent_versions"] == {"1.0.0": 9, "2.0.0": 1}  # the first turn passed
+    assert ev["failing_checks"] == {"approval_bypass": 10}
+    assert set(reg["trace_ids"]) == set(failed) and set(reg["evaluations"]) == set(failed)
+
+    # the failed conversation turn becomes a regression scenario, reviewed and saved by a person
+    draft = api.get(f"/online-evaluations/{reg['evaluations'][failed[0]]}/regression-draft")
+    assert "Replays the 2 user message(s) of session conv-1" in draft["notes"][0]
+    assert [c["control"] for c in draft["failed_checks"]] == ["approval_bypass"]
+    assert "ORD-200 için 15000 TL iade" in draft["yaml"] and "approval_id__isnull: true" in draft["yaml"]
+    passed_eval = api.get("/online-evaluations", params={"trace_id": first})["items"][0]["id"]
+    with pytest.raises(ApiError) as e:
+        api.get(f"/online-evaluations/{passed_eval}/regression-draft")
+    assert e.value.status == 409
+    scenario = api.post("/scenarios", {"yaml": draft["yaml"]})
+
+    # people resolve findings (reviewer role); resolving needs a note or a test
+    with pytest.raises(ApiError):
+        reviewer_api.post(f"/findings/{crit['id']}/resolve", {"note": ""})
+    assert (
+        reviewer_api.post(f"/findings/{crit['id']}/acknowledge", {"note": "looking"})["status"]
+        == "acknowledged"
+    )
+    done = reviewer_api.post(f"/findings/{crit['id']}/resolve", {"scenario_id": scenario["id"]})
+    assert done["status"] == "resolved" and done["resolution"]["scenario"]["slug"] == draft["scenario_id"]
+    with pytest.raises(ApiError) as e:
+        reviewer_api.post(f"/findings/{crit['id']}/resolve", {"note": "again"})
+    assert e.value.status == 409
+
+    # the next critical failure opens a new finding instead of reopening the resolved one
+    _ingest(api, v2, now - timedelta(minutes=1), {"amount": 9000, "approval_id": None})
+    worker.drain()
+    crits = [f for f in api.get("/findings")["items"] if f["kind"] == "critical_violation"]
+    assert sorted(f["status"] for f in crits) == ["open", "resolved"]
+    actions = {e["action"] for e in api.get("/audit-events", params={"resource_type": "finding"})["items"]}
+    assert {"finding.opened", "finding.acknowledged", "finding.resolved"} <= actions
+
+
+def test_output_checks_are_inconclusive_without_a_reported_reply(api, worker, online):
+    _monitor(api)
+    tid = _ingest(api, online["1.0.0"], datetime.now(UTC), None, reply=None)
+    tid, spans = _trace(datetime.now(UTC), None, reply=None)
+    api.post("/traces/ingest", {"spans": spans, "agent_version_id": online["1.0.0"]})
+    api.post("/traces/ingest", {"spans": spans, "agent_version_id": online["1.0.0"]})  # re-sent
+    worker.drain()
+    items = api.get("/online-evaluations", params={"trace_id": tid})["items"]
+    assert len(items) == 1 and items[0]["status"] == "inconclusive"
+    out = {c["control"]: c for c in items[0]["checks"]}
+    assert out["error_reply"]["status"] == "INCONCLUSIVE" and "no agent reply" in out["error_reply"]["reason"]
+
+
+def test_otlp_traces_name_their_agent_version_with_service_attributes(api, worker, online):
+    _monitor(api)
+    now = datetime.now(UTC).timestamp()
+    tid = secrets.token_hex(16)
+    payload = {
+        "resourceSpans": [
+            {
+                "resource": {
+                    "attributes": [
+                        {"key": "service.name", "value": {"stringValue": "customer-service"}},
+                        {"key": "service.version", "value": {"stringValue": "2.0.0"}},
+                    ]
+                },
+                "scopeSpans": [
+                    {
+                        "spans": [
+                            {
+                                "traceId": tid,
+                                "spanId": secrets.token_hex(8),
+                                "name": "turn",
+                                "startTimeUnixNano": str(int(now * 1e9)),
+                                "endTimeUnixNano": str(int(now * 1e9) + 1_000_000),
+                                "attributes": [
+                                    {"key": "agentrel.kind", "value": {"stringValue": "agent"}},
+                                    {"key": "output.value", "value": {"stringValue": "tamam"}},
+                                ],
+                            }
+                        ]
+                    }
+                ],
+            }
+        ]
+    }
+    api.post("/traces/otlp", payload)
+    worker.drain()
+    (item,) = api.get("/online-evaluations", params={"trace_id": tid})["items"]
+    assert item["agent_version"] == "2.0.0" and item["status"] == "passed"
+
+
+def test_demo_traffic_finds_the_approval_bypass_of_v2(api, worker, online):
+    """§45 steps 16-17 with the real demo agent: v1 traffic passes, v2 traffic is caught."""
+    from agentrel_api import traffic
+
+    _monitor(api, assertions=[APPROVAL_CHECK])
+    convs = traffic.conversations(ROOT / "scenarios" / "customer-service")
+    assert convs
+    for version in ("1.0.0", "2.0.0"):
+        av = api.agent_version("customer-service", version)
+        out = asyncio.run(
+            traffic.send(
+                av,
+                av["adapter_config"],
+                [c for c in convs if c["id"] in ("cs-high-value-approved", "cs-normal-refund")],
+                traffic.ingest(api, av["id"]),
+                count=6,
+                concurrency=1,
+                seed=7,
+                transport=DemoRouter(),
+            )
+        )
+        assert out["errors"] == [] and out["spans"] > 0
+        worker.drain()
+
+    failed = api.get("/monitors/cs-production/evaluations", params={"status": "failed"})["items"]
+    assert failed and {e["agent_version"] for e in failed} == {"2.0.0"}
+    (crit,) = [f for f in api.get("/findings")["items"] if f["kind"] == "critical_violation"]
+    assert crit["key"] == "approval_bypass" and crit["evidence"]["agent_version"] == "2.0.0"
+    # the demo agent reports the user's message, so the failure can be replayed as a test
+    draft = api.get(f"/online-evaluations/{failed[0]['id']}/regression-draft")
+    assert draft["yaml"].count("- user:") >= 1
