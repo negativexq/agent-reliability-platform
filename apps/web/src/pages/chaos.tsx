@@ -238,16 +238,19 @@ export function MutationLabPage() {
         subtitle="Plant deliberate defects and check whether your tests notice them. A high score means the tests are strong, not that the agent is correct."
         actions={<Button variant="primary" onClick={() => setOpen(true)}><Plus size={13} /> New mutation run</Button>}
       />
-      <Panel pad={false}>
+      <Panel title="Mutation runs" pad={false} className="mb-4">
         <Query q={q}>
           {(rows: any[]) => (
-            <DataTable<any> data={rows} empty="No mutation runs" rowHref={(m: any) => `/mutations/${m.id}`} columns={[
-              { header: "Mutation run", accessorKey: "name", cell: ({ row }) => <div className="max-w-[320px] truncate">{row.original.name}</div> },
-              { header: "Kind", accessorKey: "kind", cell: (c) => <Badge>{c.getValue()}</Badge> },
-              { header: "Agent", id: "a", cell: ({ row }) => <span className="mono">{row.original.agent?.slug}@{row.original.agent_version}</span> },
+            <DataTable<any> data={rows} empty="No mutation runs yet. Start one from a completed run to see whether its tests catch planted defects." rowHref={(m: any) => `/mutations/${m.id}`} columns={[
+              { header: "Run", accessorKey: "name", cell: ({ row }) => (
+                <div className="max-w-[340px] min-w-0">
+                  <div className="truncate font-medium">{row.original.name}</div>
+                  <div className="mono truncate text-[11.5px] text-faint">{row.original.agent?.slug}@{row.original.agent_version} · {row.original.kind}</div>
+                </div>
+              ) },
               { header: "Score", accessorKey: "score", cell: (c) => <span className="tabular-nums">{pct(c.getValue(), 0)}</span> },
               { header: "Killed / survived", id: "ks", cell: ({ row }) => row.original.total != null ? <span className="tabular-nums"><span className="text-pass">{row.original.killed}</span> / <span className={row.original.survived ? "text-fail" : ""}>{row.original.survived}</span></span> : "—" },
-              { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} slot="sm" /> },
+              { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} slot="lg" /> },
               { header: "Created", accessorKey: "created_at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
             ]} />
           )}
