@@ -182,6 +182,8 @@ def handle_start(job: ClaimedJob) -> None:
         if run is None or run.status not in ("queued", "running"):
             return
         cases = resolve_cases(db, run)
+        run.has_faults = run.mode == "chaos" or any(c.get("faults") for c in cases)
+        run.has_security = any(c.get("security") for c in cases)
         override = (run.config or {}).get("repeat_override")
         rows = []
         for case in cases:

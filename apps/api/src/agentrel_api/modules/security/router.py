@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from agentrel_api.core.auth import Principal, reader
 from agentrel_api.core.db import get_db
 from agentrel_api.core.errors import NotFound, ValidationFailed
+from agentrel_api.core.pagination import encode_cursor, page
 from agentrel_api.modules.agents.models import Agent, AgentVersion
 from agentrel_api.modules.evaluations.models import EvaluationRun
 from agentrel_api.modules.security import service
@@ -39,9 +40,13 @@ def findings(
     category: str | None = None,
     retest: str | None = None,
     limit: int = Query(default=100, ge=1, le=500),
+    cursor: str | None = None,
     db: Session = Depends(get_db),
     p: Principal = Depends(reader),
 ):
+    """Newest first, paged with `cursor`. The retest status is derived from later runs, so the
+    `retest` filter reads findings in batches until the page is full: it is applied before the
+    limit, never after it."""
     q = select(SecurityFinding).where(SecurityFinding.workspace_id == p.workspace_id)
     if agent_id:
         q = q.where(SecurityFinding.agent_id == agent_id)
@@ -49,13 +54,25 @@ def findings(
         q = q.where(SecurityFinding.run_id == run_id)
     if category:
         q = q.where(SecurityFinding.category == category)
-    rows = [
-        service.finding_out(db, f)
-        for f in db.scalars(q.order_by(SecurityFinding.created_at.desc()).limit(limit))
-    ]
-    if retest:
-        rows = [r for r in rows if r["retest"]["status"] == retest]
-    return {"items": rows, "disclaimer": catalog()["disclaimer"]}
+    items: list[dict] = []
+    next_cursor = cursor
+    while True:
+        rows, next_cursor = page(db, q, SecurityFinding.created_at, SecurityFinding.id, next_cursor, limit)
+        batch = service.findings_out(db, rows)
+        for f, item in zip(rows, batch, strict=True):
+            if retest and item["retest"]["status"] != retest:
+                continue
+            items.append(item)
+            if len(items) == limit:
+                # The page is full: continue after this finding next time.
+                more = next_cursor is not None or f is not rows[-1]
+                return {
+                    "items": items,
+                    "next_cursor": encode_cursor(f.created_at, f.id) if more else None,
+                    "disclaimer": catalog()["disclaimer"],
+                }
+        if next_cursor is None:
+            return {"items": items, "next_cursor": None, "disclaimer": catalog()["disclaimer"]}
 
 
 @router.get("/evaluation-runs/{run_id}/security")
@@ -69,7 +86,7 @@ def run_security(run_id: UUID, db: Session = Depends(get_db), p: Principal = Dep
     rows = db.scalars(select(SecurityFinding).where(SecurityFinding.run_id == run_id)).all()
     return {
         **sec,
-        "findings": [service.finding_out(db, f) for f in rows],
+        "findings": service.findings_out(db, rows),
         "disclaimer": catalog()["disclaimer"],
     }
 
@@ -198,10 +215,11 @@ def decisions(
     agent_version_id: UUID | None = None,
     outcome: str | None = None,
     limit: int = Query(default=100, ge=1, le=500),
+    cursor: str | None = None,
     db: Session = Depends(get_db),
     p: Principal = Depends(reader),
 ):
-    """Guardrail decisions the agents recorded in their traces (newest first)."""
+    """Guardrail decisions the agents recorded in their traces (newest first, paged with `cursor`)."""
     q = (
         select(Span, Trace.agent_version_id, Trace.execution_id)
         .join(Trace, (Trace.trace_id == Span.trace_id) & (Trace.workspace_id == Span.workspace_id))
@@ -211,12 +229,28 @@ def decisions(
         q = q.where(Trace.agent_version_id == agent_version_id)
     if outcome:
         q = q.where(Span.attributes["guardrail.decision"].astext == outcome)
-    rows = db.execute(q.order_by(Span.start_time.desc()).limit(limit)).all()
-    versions = {
-        av.id: av.version
-        for av in db.scalars(select(AgentVersion).where(AgentVersion.workspace_id == p.workspace_id))
-    }
-    return [
+    rows, next_cursor = page(
+        db,
+        q,
+        Span.start_time,
+        Span.id,
+        cursor,
+        limit,
+        scalars=False,
+        key=lambda r: (r[0].start_time, r[0].id),
+    )
+    ids = {av for _, av, _ in rows if av}
+    versions = (
+        {
+            i: v
+            for i, v in db.execute(
+                select(AgentVersion.id, AgentVersion.version).where(AgentVersion.id.in_(ids))
+            )
+        }
+        if ids
+        else {}
+    )
+    items = [
         {
             "trace_id": s.trace_id,
             "span_id": s.span_id,
@@ -231,3 +265,4 @@ def decisions(
         }
         for s, av, ex in rows
     ]
+    return {"items": items, "next_cursor": next_cursor}

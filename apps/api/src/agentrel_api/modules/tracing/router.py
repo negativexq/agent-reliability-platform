@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from agentrel_api.core.auth import Principal, reader, writer
 from agentrel_api.core.db import get_db, utcnow
 from agentrel_api.core.errors import NotFound, ValidationFailed
+from agentrel_api.core.pagination import page
 from agentrel_api.modules.evaluations.models import EvaluationResult, ScenarioExecution
 from agentrel_api.modules.tracing.models import Span, Trace
 from agentrel_api.modules.tracing.normalize import SpanFormatError, from_otlp_json, normalize_span
@@ -112,6 +113,7 @@ def list_traces(
     status: str | None = None,
     q: str | None = None,
     limit: int = 50,
+    cursor: str | None = None,
     offset: int = 0,
     db: Session = Depends(get_db),
     p: Principal = Depends(reader),
@@ -125,7 +127,13 @@ def list_traces(
         query = query.where(Trace.root_name.ilike(f"%{q}%") | (Trace.trace_id == q.lower()))
     total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
     limit = max(1, min(limit, 200))
-    rows = db.scalars(query.order_by(Trace.created_at.desc()).limit(limit).offset(offset)).all()
+    if offset and not cursor:  # older clients
+        rows = db.scalars(
+            query.order_by(Trace.created_at.desc(), Trace.id.desc()).limit(limit).offset(offset)
+        ).all()
+        next_cursor = None
+    else:
+        rows, next_cursor = page(db, query, Trace.created_at, Trace.id, cursor, limit)
     return {
         "items": [
             {
@@ -146,6 +154,7 @@ def list_traces(
         "total": total,
         "limit": limit,
         "offset": offset,
+        "next_cursor": next_cursor,
     }
 
 

@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 
 from agentrel_api.core.auth import Principal, reader
 from agentrel_api.core.db import get_db
+from agentrel_api.core.pagination import page
 from agentrel_api.modules.audit.models import AuditEvent
 
 router = APIRouter(tags=["audit"])
@@ -15,6 +16,7 @@ def list_events(
     resource_id: str | None = None,
     action: str | None = None,
     limit: int = 100,
+    cursor: str | None = None,
     offset: int = 0,
     db: Session = Depends(get_db),
     p: Principal = Depends(reader),
@@ -28,7 +30,13 @@ def list_events(
         q = q.where(AuditEvent.action.startswith(action))
     total = db.scalar(select(func.count()).select_from(q.subquery())) or 0
     limit = max(1, min(limit, 500))
-    rows = db.scalars(q.order_by(AuditEvent.created_at.desc()).limit(limit).offset(offset)).all()
+    if offset and not cursor:  # older clients
+        rows = db.scalars(
+            q.order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc()).limit(limit).offset(offset)
+        ).all()
+        next_cursor = None
+    else:
+        rows, next_cursor = page(db, q, AuditEvent.created_at, AuditEvent.id, cursor, limit)
     return {
         "items": [
             {
@@ -47,4 +55,5 @@ def list_events(
         "total": total,
         "limit": limit,
         "offset": offset,
+        "next_cursor": next_cursor,
     }

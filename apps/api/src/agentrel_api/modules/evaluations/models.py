@@ -3,6 +3,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
     Float,
@@ -12,6 +13,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -29,6 +31,10 @@ class EvaluationRun(IdMixin, CreatedMixin, Base):
     __table_args__ = (
         CheckConstraint(f"status IN {RUN_STATUSES}", name="status_valid"),
         Index("ix_runs_ws_created", "workspace_id", "created_at"),
+        Index("ix_runs_ws_faults_created", "workspace_id", "created_at", postgresql_where=text("has_faults")),
+        Index(
+            "ix_runs_ws_security_created", "workspace_id", "created_at", postgresql_where=text("has_security")
+        ),
     )
     workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
     agent_version_id: Mapped[UUID] = mapped_column(ForeignKey("agent_versions.id"), index=True)
@@ -36,6 +42,9 @@ class EvaluationRun(IdMixin, CreatedMixin, Base):
     dataset_version_id: Mapped[UUID | None] = mapped_column(ForeignKey("dataset_versions.id"))
     name: Mapped[str] = mapped_column(String(200), default="")
     mode: Mapped[str] = mapped_column(String(32), default="regression")
+    # Set when the run starts, from its cases: lets lists filter by kind in SQL.
+    has_faults: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    has_security: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     status: Mapped[str] = mapped_column(String(16), default="queued")
     config: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     summary: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)

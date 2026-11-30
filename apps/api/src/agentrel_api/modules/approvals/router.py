@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 from agentrel_api.core.auth import Principal, reader, reviewer, writer
 from agentrel_api.core.db import get_db
 from agentrel_api.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
+from agentrel_api.core.pagination import page
 from agentrel_api.modules.agents.models import Agent
 from agentrel_api.modules.approvals.models import ApprovalRequest
 from agentrel_api.modules.audit.service import record
@@ -144,6 +145,7 @@ def create(body: ApprovalCreate, db: Session = Depends(get_db), p: Principal = D
 def list_(
     state: str | None = None,
     limit: int = Query(default=100, ge=1, le=500),
+    cursor: str | None = None,
     db: Session = Depends(get_db),
     p: Principal = Depends(reader),
 ):
@@ -158,7 +160,7 @@ def list_(
         )
     elif state:
         q = q.where(ApprovalRequest.state == state)
-    rows = db.scalars(q.order_by(ApprovalRequest.created_at.desc()).limit(limit)).all()
+    rows, next_cursor = page(db, q, ApprovalRequest.created_at, ApprovalRequest.id, cursor, limit)
     counts = dict(
         db.execute(
             select(ApprovalRequest.state, func.count())
@@ -166,7 +168,7 @@ def list_(
             .group_by(ApprovalRequest.state)
         ).all()
     )
-    return {"items": [out(db, a) for a in rows], "counts": counts}
+    return {"items": [out(db, a) for a in rows], "counts": counts, "next_cursor": next_cursor}
 
 
 @router.get("/approvals/{approval_id}")

@@ -1,3 +1,5 @@
+from collections import defaultdict
+from collections.abc import Sequence
 from typing import Any, Literal
 from uuid import UUID
 
@@ -10,6 +12,7 @@ from sqlalchemy.orm import Session
 from agentrel_api.core.auth import Principal, reader, writer
 from agentrel_api.core.db import get_db
 from agentrel_api.core.errors import NotFound, ValidationFailed
+from agentrel_api.core.pagination import page
 from agentrel_api.modules.agents.models import Agent, AgentVersion
 from agentrel_api.modules.chaos.faults import FaultSpec
 from agentrel_api.modules.datasets.models import Dataset, DatasetVersion
@@ -72,19 +75,53 @@ def _security_brief(sec: dict[str, Any] | None) -> dict[str, Any] | None:
     }
 
 
+def runs_out(db: Session, runs: Sequence[EvaluationRun], detail: bool = False) -> list[dict[str, Any]]:
+    """Runs as API objects. Related rows are loaded in one query per table for the whole list,
+    so the number of queries does not grow with the number of runs."""
+    if not runs:
+        return []
+
+    def by_id(model: Any, ids: set[Any]) -> dict[Any, Any]:
+        ids.discard(None)
+        return {r.id: r for r in db.scalars(select(model).where(model.id.in_(ids)))} if ids else {}
+
+    versions = by_id(AgentVersion, {r.agent_version_id for r in runs})
+    agents = by_id(Agent, {v.agent_id for v in versions.values()})
+    suites = by_id(TestSuite, {r.suite_id for r in runs})
+    dvs = by_id(DatasetVersion, {r.dataset_version_id for r in runs})
+    datasets = by_id(Dataset, {dv.dataset_id for dv in dvs.values()})
+    counts: dict[Any, dict[str, int]] = defaultdict(dict)
+    for run_id, status, n in db.execute(
+        select(ScenarioExecution.run_id, ScenarioExecution.status, func.count())
+        .where(ScenarioExecution.run_id.in_([r.id for r in runs]))
+        .group_by(ScenarioExecution.run_id, ScenarioExecution.status)
+    ):
+        counts[run_id][status] = n
+    out = []
+    for run in runs:
+        av = versions.get(run.agent_version_id)
+        agent = agents.get(av.agent_id) if av else None
+        suite = suites.get(run.suite_id)
+        dv = dvs.get(run.dataset_version_id)
+        ds = datasets.get(dv.dataset_id) if dv else None
+        out.append(_run_dict(run, av, agent, suite, dv, ds, counts.get(run.id, {}), detail))
+    return out
+
+
 def run_out(db: Session, run: EvaluationRun, detail: bool = False) -> dict[str, Any]:
-    av = db.get(AgentVersion, run.agent_version_id)
-    agent = db.get(Agent, av.agent_id) if av else None
-    counts = dict(
-        db.execute(
-            select(ScenarioExecution.status, func.count())
-            .where(ScenarioExecution.run_id == run.id)
-            .group_by(ScenarioExecution.status)
-        ).all()
-    )
-    suite = db.get(TestSuite, run.suite_id) if run.suite_id else None
-    dv = db.get(DatasetVersion, run.dataset_version_id) if run.dataset_version_id else None
-    ds = db.get(Dataset, dv.dataset_id) if dv else None
+    return runs_out(db, [run], detail)[0]
+
+
+def _run_dict(
+    run: EvaluationRun,
+    av: AgentVersion | None,
+    agent: Agent | None,
+    suite: TestSuite | None,
+    dv: DatasetVersion | None,
+    ds: Dataset | None,
+    counts: dict[str, int],
+    detail: bool,
+) -> dict[str, Any]:
     summary = run.summary or {}
     out: dict[str, Any] = {
         "id": run.id,
@@ -158,11 +195,15 @@ def list_runs(
     agent_id: UUID | None = None,
     agent_version_id: UUID | None = None,
     status: str | None = None,
+    kind: Literal["chaos", "security", "mutation"] | None = None,
     limit: int = 50,
+    cursor: str | None = None,
     offset: int = 0,
     db: Session = Depends(get_db),
     p: Principal = Depends(reader),
 ):
+    """Newest first. Page with `cursor` (the previous page's `next_cursor`); `offset` is kept
+    for older clients. `kind` keeps chaos runs, runs with security scenarios, or mutants."""
     q = select(EvaluationRun).where(EvaluationRun.workspace_id == p.workspace_id)
     if agent_version_id:
         q = q.where(EvaluationRun.agent_version_id == agent_version_id)
@@ -172,10 +213,27 @@ def list_runs(
         )
     if status:
         q = q.where(EvaluationRun.status == status)
+    if kind == "mutation":
+        q = q.where(EvaluationRun.mode == "mutation")
+    elif kind:
+        flag = EvaluationRun.has_faults if kind == "chaos" else EvaluationRun.has_security
+        q = q.where(EvaluationRun.mode != "mutation", flag.is_(True))
     total = db.scalar(select(func.count()).select_from(q.subquery())) or 0
     limit = max(1, min(limit, 200))
-    rows = db.scalars(q.order_by(EvaluationRun.created_at.desc()).limit(limit).offset(offset)).all()
-    return {"items": [run_out(db, r) for r in rows], "total": total, "limit": limit, "offset": offset}
+    if offset and not cursor:
+        rows = db.scalars(
+            q.order_by(EvaluationRun.created_at.desc(), EvaluationRun.id.desc()).limit(limit).offset(offset)
+        ).all()
+        next_cursor = None
+    else:
+        rows, next_cursor = page(db, q, EvaluationRun.created_at, EvaluationRun.id, cursor, limit)
+    return {
+        "items": runs_out(db, rows),
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "next_cursor": next_cursor,
+    }
 
 
 @router.get("/evaluation-runs/{run_id}")

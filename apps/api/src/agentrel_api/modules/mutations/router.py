@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from agentrel_api.core.auth import Principal, reader, writer
 from agentrel_api.core.db import get_db
 from agentrel_api.core.errors import NotFound, ValidationFailed
+from agentrel_api.core.pagination import page
 from agentrel_api.modules.agents.models import Agent, AgentVersion
 from agentrel_api.modules.chaos.faults import catalog
 from agentrel_api.modules.evaluations.models import EvaluationRun
@@ -89,13 +90,27 @@ def create(body: MutationRunCreate, db: Session = Depends(get_db), p: Principal 
 def list_runs(
     source_run_id: UUID | None = None,
     limit: int = Query(default=50, ge=1, le=200),
+    cursor: str | None = None,
     db: Session = Depends(get_db),
     p: Principal = Depends(reader),
 ):
+    """Newest first, paged with `cursor`."""
     q = select(MutationRun).where(MutationRun.workspace_id == p.workspace_id)
     if source_run_id:
         q = q.where(MutationRun.source_run_id == source_run_id)
-    return [_out(db, mr) for mr in db.scalars(q.order_by(MutationRun.created_at.desc()).limit(limit))]
+    rows, next_cursor = page(db, q, MutationRun.created_at, MutationRun.id, cursor, limit)
+    # Load the related rows once; `_out` then finds them in the session instead of querying per
+    # run. The session's identity map holds rows weakly, so keep references while `_out` runs.
+    versions = db.scalars(
+        select(AgentVersion).where(AgentVersion.id.in_({r.agent_version_id for r in rows}))
+    ).all()
+    agents = db.scalars(select(Agent).where(Agent.id.in_({v.agent_id for v in versions}))).all()
+    sources = db.scalars(
+        select(EvaluationRun).where(EvaluationRun.id.in_({r.source_run_id for r in rows}))
+    ).all()
+    items = [_out(db, mr) for mr in rows]
+    del versions, agents, sources
+    return {"items": items, "next_cursor": next_cursor}
 
 
 @router.get("/mutation-runs/{mutation_run_id}")
