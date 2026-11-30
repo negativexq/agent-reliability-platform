@@ -569,7 +569,7 @@ export function CalibrationRunDetail() {
           <>
             <PageHeader crumbs={<span><Link to="/calibration" className="hover:text-fg">Calibration</Link> / <Link className="hover:text-fg" to={`/calibration/${r.set?.id}`}>{r.set?.slug}</Link></span>}
               title={<span className="flex items-center gap-2">Calibration run <Mono>{short(r.id)}</Mono><Status value={r.status} /></span>}
-              subtitle={<span>judge <Link to={`/judges/${r.judge?.id}`} className="mono hover:text-fg">{r.judge?.slug} v{r.judge?.version}</Link> · criterion <span className="mono">{r.set?.criterion}</span> · {r.items_done}/{r.items_total} items · {dt(r.created_at)}</span>} />
+              subtitle={<span>judge <Link to={`/judges/${r.judge?.id}`} className="mono hover:text-fg">{r.judge?.slug} v{r.judge?.version}</Link> · criterion <span className="mono">{r.set?.criterion}</span> · {r.items_done}/{r.items_total} items · {dt(r.created_at)}{r.runtime ? <> · <span className="mono" title="Provider settings this calibration measured. It counts only for judge results produced with the same settings.">{r.runtime.provider} / {r.runtime.model}{r.runtime.reasoning_effort ? ` (reasoning ${r.runtime.reasoning_effort})` : ""}</span></> : r.status === "completed" ? <span className="text-warn" title="Recorded before provider settings were tracked, or the provider changed while it ran"> · provider settings unknown: counts for no release</span> : null}</span>} />
             {r.error && <div className="mb-3"><ErrorState error={{ message: r.error }} /></div>}
             {r.status !== "completed" ? <Panel><Empty title={`Run ${r.status}`}>Metrics appear when all items are judged.</Empty></Panel> : (
               <>
