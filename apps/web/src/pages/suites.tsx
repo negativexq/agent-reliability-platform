@@ -86,7 +86,13 @@ export function ScenarioDetail() {
                   <Panel title="Assertions" pad={false}>
                     <DataTable<any> data={v.definition.assertions} dense columns={[
                       { header: "Type", accessorKey: "type", meta: { width: "11rem" }, cell: ({ row }) => <div className="min-w-0"><div className="mono truncate" title={row.original.type}>{row.original.type}</div>{row.original.control && <div className="mono truncate text-[11.5px] text-warn" title={row.original.control}>{row.original.control}</div>}</div> },
-                      { header: "Parameters", id: "p", cell: ({ row }) => { const { type, severity, control, required, description, ...rest } = row.original; return <span className="mono block truncate text-muted" title={JSON.stringify(rest)}>{JSON.stringify(rest)}</span>; } },
+                      { header: "Parameters", id: "p", cell: ({ row }) => { const { type, severity, control, required, description, ...rest } = row.original; return (
+                        <dl className="space-y-0.5 font-mono text-[12px]">
+                          {Object.entries(rest).map(([k, val]) => (
+                            <div key={k} className="break-all"><dt className="inline text-faint">{k}: </dt><dd className="inline text-muted">{typeof val === "string" ? val : JSON.stringify(val)}</dd></div>
+                          ))}
+                        </dl>
+                      ); } },
                       { header: "Severity", id: "s", meta: { width: "6.5rem" }, cell: ({ row }) => <Status value={row.original.severity ?? v.definition.severity} /> },
                     ]} />
                   </Panel>
