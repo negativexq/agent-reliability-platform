@@ -8,6 +8,7 @@ import { usePaged } from "../lib/paging";
 import { stepsOf, TraceGraph } from "../components/TraceGraph";
 import { api } from "../lib/api";
 import { ago, LOCALE, ms, short, tokens, usd } from "../lib/format";
+import { ProductionChecks } from "./monitoring";
 
 /** Filters the trace list reads from the URL, so other pages can link straight to a slice. */
 const URL_FILTERS = ["source", "status", "session_id", "start", "end", "model", "tool", "tool_status", "sort"] as const;
@@ -241,6 +242,7 @@ export function TraceExplorer() {
                 </>)}
               </Panel>
               <div className="space-y-4">
+                <ProductionChecks traceId={t.trace_id} />
                 {selected && (
                   <Panel title={<span className="mono">{selected.name}</span>}>
                     <KV items={[

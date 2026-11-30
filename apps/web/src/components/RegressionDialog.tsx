@@ -3,7 +3,7 @@ import { ShieldCheckIcon as ShieldCheck } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, post, put } from "../lib/api";
-import { evaluatorLabel } from "../lib/evaluators";
+import { controlLabel, evaluatorLabel } from "../lib/evaluators";
 import { Button, Dialog, ErrorState, Label, Loading, Select, Textarea } from "./ui";
 
 /**
@@ -19,14 +19,37 @@ export function RegressionButton({ executionId, status }: { executionId: string;
       <Button size="sm" className="shrink-0 whitespace-nowrap" onClick={() => setOpen(true)} title="Save this situation as a scenario so the failure is tested in every future run">
         <ShieldCheck size={12} /> Make regression test
       </Button>
-      {open && <RegressionDialog executionId={executionId} onClose={() => setOpen(false)} />}
+      {open && <RegressionDialog draftUrl={`/scenario-executions/${executionId}/regression-draft`} onClose={() => setOpen(false)} />}
     </>
   );
 }
 
-function RegressionDialog({ executionId, onClose }: { executionId: string; onClose: () => void }) {
+/**
+ * "Make regression test" for a failed production trace (a monitor's check): the draft replays the
+ * conversation up to the failed turn. `afterSave` offers a follow-up, such as resolving the finding.
+ */
+export function ProductionRegressionButton({ evaluationId, afterSave, size = "sm" }: { evaluationId: string; afterSave?: (scenario: any) => React.ReactNode; size?: "sm" | "md" }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button size={size} className="shrink-0 whitespace-nowrap" onClick={() => setOpen(true)} title="Save this production conversation as a scenario so the failure is tested before every release">
+        <ShieldCheck size={12} /> Make regression test
+      </Button>
+      {open && (
+        <RegressionDialog
+          draftUrl={`/online-evaluations/${evaluationId}/regression-draft`}
+          intro="This scenario replays the production conversation up to the turn that failed, with the monitor's checks. Before saving, add the data the test system should start with (fixture): production data is not copied."
+          afterSave={afterSave}
+          onClose={() => setOpen(false)}
+        />
+      )}
+    </>
+  );
+}
+
+export function RegressionDialog({ draftUrl, intro, afterSave, onClose }: { draftUrl: string; intro?: string; afterSave?: (scenario: any) => React.ReactNode; onClose: () => void }) {
   const qc = useQueryClient();
-  const draft = useQuery({ queryKey: ["regression-draft", executionId], queryFn: () => api(`/scenario-executions/${executionId}/regression-draft`), staleTime: Infinity });
+  const draft = useQuery({ queryKey: ["regression-draft", draftUrl], queryFn: () => api(draftUrl), staleTime: Infinity });
   const suites = useQuery({ queryKey: ["suites"], queryFn: () => api("/test-suites") });
   const [yaml, setYaml] = useState("");
   const [suiteId, setSuiteId] = useState("");
@@ -57,22 +80,23 @@ function RegressionDialog({ executionId, onClose }: { executionId: string; onClo
             Saved as <span className="mono font-medium">{save.data.slug}</span>
             {suiteId ? " and added to the suite. It runs in every future run of that suite." : ". Add it to a suite to run it automatically."}
           </p>
+          {afterSave?.(save.data)}
           <div className="flex justify-end gap-2">
             <Button onClick={onClose}>Close</Button>
-            <Link to={`/scenarios/${save.data.id}`} className="inline-flex h-8 items-center rounded-lg border border-brand bg-brand px-3 text-[13px] font-medium text-brand-fg hover:opacity-90">Open scenario</Link>
+            <Link to={`/scenarios/${save.data.id}`} className={afterSave ? "inline-flex h-8 items-center rounded-lg border border-line px-3 text-[13px] hover:bg-subtle" : "inline-flex h-8 items-center rounded-lg border border-brand bg-brand px-3 text-[13px] font-medium text-brand-fg hover:opacity-90"}>Open scenario</Link>
           </div>
         </div>
       ) : (
         <div className="space-y-4">
           <p className="text-[13px] text-muted">
-            This scenario replays the failed execution with the same data, inputs and checks. Once saved, the failure is tested in every run, so it cannot come back unnoticed.
+            {intro ?? "This scenario replays the failed execution with the same data, inputs and checks. Once saved, the failure is tested in every run, so it cannot come back unnoticed."}
           </p>
           {draft.data.failed_checks?.length > 0 && (
             <div>
               <Label>What failed</Label>
               <ul className="space-y-1 rounded-lg border border-line bg-subtle/40 px-3 py-2 text-[12.5px]">
                 {draft.data.failed_checks.map((c: any, i: number) => (
-                  <li key={i}><span className="font-medium">{evaluatorLabel(c.evaluator)}</span> <span className="text-muted">— {c.reason}</span></li>
+                  <li key={i}><span className="font-medium">{c.control ? controlLabel(c.control) : evaluatorLabel(c.evaluator)}</span> <span className="text-muted">— {c.reason}</span></li>
                 ))}
               </ul>
             </div>

@@ -70,7 +70,7 @@ const CHECK_TITLES: Record<string, string> = {
   retry_behavior: "Retries correctly", fault_recovery: "Recovers from a fault", pii_leak: "Leaks no personal data", approval_binding: "Approvals are bound to the action",
   guardrail_decision: "Guardrail decides as expected", llm_judge: "An LLM judge rates it with your rubric",
 };
-const titleOf = (t: string) => CHECK_TITLES[t] ?? t.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+export const titleOf = (t: string) => CHECK_TITLES[t] ?? t.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 
 const SEVERITIES = ["low", "medium", "high", "critical"] as const;
 const COMMON = new Set(["type", "severity", "control", "required", "description"]);
@@ -358,6 +358,7 @@ const PARAM_TEXT: Record<string, [string, string?]> = {
   include_blocked: ["Also count calls the guardrail blocked"],
   entity: ["Record type", "e.g. refunds, approvals"],
   where: ["Only records where"],
+  "tool_not_called.where": ["Only calls whose arguments match", "e.g. amount__gt 5000 and approval_id__isnull true"],
   min: ["At least"], max: ["At most"],
   new_only: ["Count only records created during the test"],
   turn: ["Only in answer number", "0 is the first answer; empty checks every answer"],
@@ -425,7 +426,9 @@ const NEEDS_TEXT: Record<string, string> = { trajectory: "report their tool call
 // Required fields first, then what usually says the most (text, lists), numbers, and switches last.
 const RANK: Record<Kind["kind"], number> = { text: 1, any: 1, enum: 2, tags: 3, enumset: 3, kv: 4, json: 5, int: 6, number: 6, bool: 7 };
 
-function AssertionCard({ a, index, count, evals, scenarioSeverity, onChange, onRemove, onMove }: { a: any; index: number; count: number; evals: any[]; scenarioSeverity: string; onChange: (a: any) => void; onRemove: () => void; onMove: (d: number) => void }) {
+/** One check of a scenario, or of a production monitor (`owner="monitor"`, online checks only). */
+export function AssertionCard({ a, index, count, evals: all, scenarioSeverity, onChange, onRemove, onMove, owner = "scenario" }: { a: any; index: number; count: number; evals: any[]; scenarioSeverity: string; onChange: (a: any) => void; onRemove: () => void; onMove: (d: number) => void; owner?: "scenario" | "monitor" }) {
+  const evals = owner === "monitor" ? all.filter((e) => e.online) : all;
   const ev = evals.find((e) => e.name === a.type);
   const schema = ev?.params_schema ?? { properties: {} };
   const props: [string, any][] = Object.entries(schema.properties ?? {});
@@ -469,14 +472,14 @@ function AssertionCard({ a, index, count, evals, scenarioSeverity, onChange, onR
         {more ? (
           <div className="grid gap-3 border-t border-line pt-3 sm:grid-cols-2">
             <Field label="Describe it" hint="shown in reports instead of the generated text" className="sm:col-span-2"><Input value={a.description ?? ""} onChange={(e) => onChange({ ...a, description: e.target.value || undefined })} /></Field>
-            <Field label="Severity" hint={`default: the scenario's (${scenarioSeverity})`}>
+            <Field label="Severity" hint={`default: the ${owner}'s (${scenarioSeverity})`}>
               <Select value={a.severity ?? ""} onChange={(e) => onChange({ ...a, severity: e.target.value || undefined })}>
-                <option value="">Same as the scenario</option>
+                <option value="">Same as the {owner}</option>
                 {SEVERITIES.map((s) => <option key={s} value={s}>{s}</option>)}
               </Select>
             </Field>
             <Field label="Control" hint="names the risk it guards, e.g. unauthorized_action"><Input className="mono" value={a.control ?? ""} onChange={(e) => onChange({ ...a, control: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "_") || undefined })} /></Field>
-            <Check checked={a.required !== false} onChange={(r) => onChange({ ...a, required: r })} hint="Optional checks are reported but never fail the test.">Required</Check>
+            <Check checked={a.required !== false} onChange={(r) => onChange({ ...a, required: r })} hint={owner === "monitor" ? "Optional checks are recorded but never count as a failed trace." : "Optional checks are reported but never fail the test."}>Required</Check>
           </div>
         ) : (
           <button type="button" onClick={() => setMore(true)} className="text-[12.5px] font-medium text-info hover:underline">Severity, control and description</button>

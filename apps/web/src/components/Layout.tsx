@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTheme } from "../lib/theme";
-import { BellIcon as Bell, ChartLineIcon as ChartLine, ChatsCircleIcon as Chats, CheckCircleIcon as CheckCircle, KeyIcon as Key, PlugsConnectedIcon as PlugsConnected, UserCircleIcon as UserCircle, PulseIcon as Activity, RobotIcon as Bot, CubeIcon as Boxes, BugIcon as Bug, CaretRightIcon as ChevronRight, CpuIcon as Cpu, DatabaseIcon as Database, ClockCounterClockwiseIcon as FileClock, FlaskIcon as FlaskConical, GaugeIcon as Gauge, GavelIcon as Gavel, GitDiffIcon as GitCompare, TrayIcon as Inbox, ListChecksIcon as ListChecks, MoonIcon as Moon, SignOutIcon as SignOut, SidebarSimpleIcon as PanelLeft, RocketLaunchIcon as Rocket, ScalesIcon as Scale, MagnifyingGlassIcon as Search, HardDrivesIcon as Server, GearSixIcon as Settings, ShieldWarningIcon as ShieldAlert, ShieldCheckIcon as ShieldCheck, SlidersHorizontalIcon as SlidersHorizontal, StampIcon as Stamp, SunIcon as Sun, PathIcon as Waypoints, LightningIcon as Zap } from "@phosphor-icons/react";
+import { BellIcon as Bell, BinocularsIcon as Binoculars, SirenIcon as Siren, ChartLineIcon as ChartLine, ChatsCircleIcon as Chats, CheckCircleIcon as CheckCircle, KeyIcon as Key, PlugsConnectedIcon as PlugsConnected, UserCircleIcon as UserCircle, PulseIcon as Activity, RobotIcon as Bot, CubeIcon as Boxes, BugIcon as Bug, CaretRightIcon as ChevronRight, CpuIcon as Cpu, DatabaseIcon as Database, ClockCounterClockwiseIcon as FileClock, FlaskIcon as FlaskConical, GaugeIcon as Gauge, GavelIcon as Gavel, GitDiffIcon as GitCompare, TrayIcon as Inbox, ListChecksIcon as ListChecks, MoonIcon as Moon, SignOutIcon as SignOut, SidebarSimpleIcon as PanelLeft, RocketLaunchIcon as Rocket, ScalesIcon as Scale, MagnifyingGlassIcon as Search, HardDrivesIcon as Server, GearSixIcon as Settings, ShieldWarningIcon as ShieldAlert, ShieldCheckIcon as ShieldCheck, SlidersHorizontalIcon as SlidersHorizontal, StampIcon as Stamp, SunIcon as Sun, PathIcon as Waypoints, LightningIcon as Zap } from "@phosphor-icons/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { api, ApiError, config, post } from "../lib/api";
@@ -41,6 +41,8 @@ const NAV: { group: string; items: NavItem[] }[] = [
     { to: "/releases", label: "Releases", icon: Rocket, hint: "release decisions and reviews" },
     { to: "/environments", label: "Environments", icon: Server, hint: "deployments, promotion, rollback" },
     { to: "/metrics", label: "Metrics", icon: ChartLine },
+    { to: "/monitors", label: "Monitors", icon: Binoculars, hint: "checks on production traces" },
+    { to: "/findings", label: "Findings", icon: Siren, hint: "production regressions and critical failures" },
     { to: "/traces", label: "Traces", icon: Waypoints },
     { to: "/sessions", label: "Sessions", icon: Chats },
   ] },
@@ -145,11 +147,14 @@ function useDismiss(open: boolean, box: React.RefObject<HTMLElement | null>, clo
 function AttentionBell() {
   const q = useQuery({ queryKey: ["overview"], queryFn: () => api("/overview"), refetchInterval: 30_000, retry: false });
   const items: any[] = ((q.data as any)?.fleet ?? []).filter((a: any) => a.release_status === "BLOCK" || (a.last_run?.critical_failures ?? 0) > 0);
+  const fq = useQuery({ queryKey: ["findings", "bell"], queryFn: () => api("/findings?status=live&limit=20"), refetchInterval: 30_000, retry: false });
+  const findings: any[] = (fq.data as any)?.items ?? [];
+  const count = items.length + findings.length;
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const close = useMemo(() => () => setOpen(false), []);
   useDismiss(open, box, close);
-  const label = items.length ? `${items.length} agent${items.length > 1 ? "s" : ""} need${items.length > 1 ? "" : "s"} attention` : "Nothing needs attention";
+  const label = count ? `${count} item${count > 1 ? "s" : ""} need${count > 1 ? "" : "s"} attention` : "Nothing needs attention";
   return (
     <div ref={box} className="relative">
       <button
@@ -157,10 +162,10 @@ function AttentionBell() {
         aria-haspopup="menu" aria-expanded={open} aria-label={label} title={label}
         className={cx("relative grid h-8 w-8 place-items-center rounded-md text-muted hover:bg-subtle hover:text-fg", open && "bg-subtle text-fg")}
       >
-        <Bell size={17} weight={items.length ? "fill" : "regular"} className={items.length ? "text-fg" : undefined} />
-        {items.length > 0 && (
+        <Bell size={17} weight={count ? "fill" : "regular"} className={count ? "text-fg" : undefined} />
+        {count > 0 && (
           <span className="absolute top-0.5 right-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-fail px-1 text-[10px] leading-none font-semibold text-white tabular-nums ring-2 ring-bg">
-            {items.length > 9 ? "9+" : items.length}
+            {count > 9 ? "9+" : count}
           </span>
         )}
       </button>
@@ -168,12 +173,23 @@ function AttentionBell() {
         <div role="menu" className="animate-menu absolute top-full right-0 z-50 mt-2 w-80 overflow-hidden rounded-xl border border-line bg-panel shadow-[0_12px_32px_-8px_oklch(0.15_0.02_240/0.35)]">
           <div className="flex items-center justify-between border-b border-line px-3.5 py-2.5">
             <span className="text-[13px] font-semibold">Needs attention</span>
-            {items.length > 0 && <span className="text-[12px] text-faint tabular-nums">{items.length}</span>}
+            {count > 0 && <span className="text-[12px] text-faint tabular-nums">{count}</span>}
           </div>
-          {items.length === 0 ? (
-            <div className="flex items-center gap-2 px-3.5 py-5 text-[13px] text-muted"><CheckCircle size={16} className="text-pass" /> No blocked releases or critical failures.</div>
+          {count === 0 ? (
+            <div className="flex items-center gap-2 px-3.5 py-5 text-[13px] text-muted"><CheckCircle size={16} className="text-pass" /> No blocked releases, critical failures or production findings.</div>
           ) : (
             <ul className="max-h-[60vh] overflow-y-auto p-1">
+              {findings.map((f) => (
+                <li key={f.id}>
+                  <Link role="menuitem" to={`/findings/${f.id}`} onClick={close} className="flex items-start gap-2.5 rounded-lg px-2.5 py-2 hover:bg-subtle">
+                    <span className={cx("mt-[6px] h-2 w-2 shrink-0 rounded-full", f.severity === "critical" ? "bg-fail" : "bg-warn")} aria-hidden />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[13px] font-medium text-fg">{f.title}</span>
+                      <span className="block text-[12px] text-muted">In production · {f.agent?.name ?? "agent"} · {f.occurrences} {f.occurrences === 1 ? "trace" : "traces"}{f.status === "acknowledged" ? " · acknowledged" : ""}</span>
+                    </span>
+                  </Link>
+                </li>
+              ))}
               {items.map((a) => {
                 const blocked = a.release_status === "BLOCK";
                 const crit = a.last_run?.critical_failures ?? 0;

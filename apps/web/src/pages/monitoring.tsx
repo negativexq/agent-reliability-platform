@@ -1,0 +1,552 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { PlusIcon } from "@phosphor-icons/react";
+import { useState } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Field, FormSection, NumberInput, PercentInput } from "../components/forms";
+import { ProductionRegressionButton } from "../components/RegressionDialog";
+import { AssertionCard, slugify, titleOf } from "../components/ScenarioForm";
+import { Badge, Button, cx, DataTable, Dialog, ErrorState, FilterChips, Input, KV, LoadMore, PageHeader, Panel, Query, Select, Stat, Status, Textarea } from "../components/ui";
+import { api, post } from "../lib/api";
+import { controlLabel, evaluatorLabel } from "../lib/evaluators";
+import { ago, dt, pct, short } from "../lib/format";
+import { usePaged } from "../lib/paging";
+
+/*
+ * Production monitoring (§4.3, §44 phase 6): monitors check a sample of an agent's production
+ * traces with the checks a trace alone can answer; a critical failure or a statistically
+ * significant rise in the failure rate opens a finding. A failed trace becomes a regression test.
+ */
+
+/** A check's name: its description or control, else what it expects (or, once failed, what went wrong). */
+const checkName = (c: any) => {
+  const type = c.evaluator ?? c.type;
+  return c.description || controlLabel(c.control) || (c.status === "FAIL" ? evaluatorLabel(type) : titleOf(type));
+};
+const failedChecks = (e: any) => (e.checks ?? []).filter((c: any) => c.status === "FAIL" || c.status === "ERROR");
+
+const HOW_TRACES_ARRIVE = (
+  <>Traces are matched to an agent by the <span className="mono">agent_version_id</span> you send with them, or by the OpenTelemetry resource attributes <span className="mono">service.name</span> (the agent's slug) and <span className="mono">service.version</span>.</>
+);
+
+export function MonitorsPage() {
+  const q = useQuery({ queryKey: ["monitors"], queryFn: () => api("/monitors"), refetchInterval: 30_000 });
+  return (
+    <>
+      <PageHeader
+        title="Monitors"
+        subtitle="Checks that run on a sample of each agent's production traces, and raise a finding when the agent gets worse."
+        actions={<Link to="/monitors/new" className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-brand bg-brand px-3 text-[13px] font-medium text-brand-fg hover:opacity-90"><PlusIcon size={13} /> New monitor</Link>}
+      />
+      <Panel pad={false}>
+        <Query q={q}>
+          {(d: any) => (
+            <DataTable data={d.items} pageSize={false} rowHref={(m: any) => `/monitors/${m.id}`}
+              empty="No monitors yet. Create one to check production traces as they arrive."
+              columns={[
+                {
+                  header: "Monitor", accessorKey: "name",
+                  cell: ({ row }) => (
+                    <div className="min-w-0 leading-tight">
+                      <div className="truncate font-medium">{row.original.name}</div>
+                      <div className="truncate text-[11.5px] text-muted">{row.original.agent?.name ?? "—"} · {row.original.assertions.length} {row.original.assertions.length === 1 ? "check" : "checks"}</div>
+                    </div>
+                  ),
+                },
+                { header: "State", accessorKey: "enabled", meta: { width: "6rem", hideBelow: "md" }, cell: (c) => <Badge tone={c.getValue() ? "pass" : "neutral"}>{c.getValue() ? "Active" : "Paused"}</Badge> },
+                { header: "Sampled", accessorKey: "sample_rate", meta: { width: "6rem", hideBelow: "lg" }, cell: (c) => <span className="tabular-nums">{pct(c.getValue(), 0)}</span> },
+                { header: "Checked 24h", id: "n24", meta: { width: "7rem", hideBelow: "md" }, accessorFn: (m: any) => m.stats.last_24h.passed + m.stats.last_24h.failed + m.stats.last_24h.inconclusive + m.stats.last_24h.error, cell: (c) => <span className="tabular-nums">{c.getValue()}</span> },
+                { header: "Failed 24h", id: "rate", meta: { width: "7rem", narrow: "4.5rem" }, accessorFn: (m: any) => m.stats.last_24h.failure_rate, cell: (c) => <span className={cx("tabular-nums", (c.getValue() ?? 0) > 0 ? "text-fail" : "text-faint")}>{pct(c.getValue())}</span> },
+                { header: "Findings", id: "findings", meta: { width: "6.5rem", narrow: "4.5rem" }, accessorFn: (m: any) => m.stats.open_findings, cell: (c) => <span className={cx("tabular-nums", c.getValue() > 0 ? "font-medium text-fail" : "text-faint")}>{c.getValue()}</span> },
+                { header: "Last check", id: "last", meta: { width: "7rem", hideBelow: "lg" }, accessorFn: (m: any) => m.stats.last_evaluated_at, cell: (c) => <span className="whitespace-nowrap text-muted">{ago(c.getValue())}</span> },
+              ]} />
+          )}
+        </Query>
+      </Panel>
+      <p className="mt-3 max-w-3xl text-xs text-faint">{HOW_TRACES_ARRIVE}</p>
+    </>
+  );
+}
+
+type Draft = Record<string, any>;
+const BLANK: Draft = { name: "", slug: "", description: "", agent: "", enabled: true, sample_rate: 1, severity: "high", assertions: [{ type: "tool_not_called" }], window_size: 50, baseline_size: 200, min_increase: 0.1 };
+const EDITABLE = ["name", "description", "enabled", "sample_rate", "severity", "assertions", "window_size", "baseline_size", "min_increase"];
+
+/** /monitors/new and /monitors/:id/edit */
+export function MonitorEditor() {
+  const { id } = useParams();
+  const existing = useQuery({ queryKey: ["monitor", id], queryFn: () => api(`/monitors/${id}`), enabled: !!id });
+  if (id) return <Query q={existing} skeleton="page">{(m: any) => <MonitorForm initial={{ ...m, agent: m.agent?.slug ?? "" }} id={m.id} />}</Query>;
+  return <MonitorForm initial={BLANK} />;
+}
+
+function MonitorForm({ initial, id }: { initial: Draft; id?: string }) {
+  const [v, setV] = useState<Draft>(initial);
+  const [slugTouched, setSlugTouched] = useState(!!id);
+  const set = (patch: Draft) => setV((x) => ({ ...x, ...patch }));
+  const agents = useQuery({ queryKey: ["agents"], queryFn: () => api("/agents") });
+  const evaluators = useQuery({ queryKey: ["evaluators"], queryFn: () => api("/evaluators") });
+  const evals: any[] = (evaluators.data as any[]) ?? [];
+  const qc = useQueryClient();
+  const nav = useNavigate();
+  const save = useMutation({
+    mutationFn: () => {
+      const assertions = v.assertions.map((a: any) => Object.fromEntries(Object.entries(a).filter(([, x]) => x !== undefined)));
+      return id
+        ? api(`/monitors/${id}`, { method: "PATCH", json: Object.fromEntries(EDITABLE.map((k) => [k, k === "assertions" ? assertions : v[k]])) })
+        : post("/monitors", { ...Object.fromEntries(EDITABLE.map((k) => [k, k === "assertions" ? assertions : v[k]])), slug: v.slug, agent: v.agent });
+    },
+    meta: { success: id ? "Monitor saved" : "Monitor created" },
+    onSuccess: (m: any) => {
+      qc.invalidateQueries({ queryKey: ["monitors"] });
+      qc.invalidateQueries({ queryKey: ["monitor", m.id] });
+      nav(`/monitors/${m.id}`);
+    },
+  });
+  const checks: any[] = v.assertions;
+  const setCheck = (i: number, a: any) => set({ assertions: checks.map((x, j) => (j === i ? a : x)) });
+  const move = (i: number, d: number) => {
+    const next = [...checks];
+    [next[i], next[i + d]] = [next[i + d], next[i]];
+    set({ assertions: next });
+  };
+  return (
+    <>
+      <PageHeader
+        crumbs={<><Link to="/monitors" className="hover:text-fg">Monitors</Link>{id && <> / <Link to={`/monitors/${id}`} className="hover:text-fg">{initial.name}</Link></>}</>}
+        title={id ? "Edit monitor" : "New monitor"}
+        subtitle={id ? "Changing the checks or severity starts a new monitor version: failure rates are compared only within one version." : "Pick the agent, the checks every sampled production trace must pass, and how many traces to check."}
+      />
+      <form className="max-w-4xl space-y-6" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
+        <FormSection title="What to watch">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Name"><Input value={v.name} onChange={(e) => set({ name: e.target.value, ...(slugTouched ? {} : { slug: slugify(e.target.value) }) })} placeholder="Refund safety" required /></Field>
+            <Field label="ID" hint="lowercase, used in links and by the API">
+              <Input className="mono" value={v.slug} disabled={!!id} onChange={(e) => { setSlugTouched(true); set({ slug: e.target.value }); }} required />
+            </Field>
+            <Field label="Agent">
+              <Select value={v.agent} disabled={!!id} onChange={(e) => set({ agent: e.target.value })} aria-label="Agent">
+                <option value="">Choose an agent</option>
+                {((agents.data as any[]) ?? []).map((a) => <option key={a.slug} value={a.slug}>{a.name} ({a.slug})</option>)}
+              </Select>
+            </Field>
+            <Field label="Traces checked" hint="share of the agent's production traces">
+              <PercentInput value={v.sample_rate} onChange={(x) => set({ sample_rate: x ?? 1 })} aria-label="Sample rate" />
+            </Field>
+            <Field label="Description" hint="optional" className="sm:col-span-2"><Input value={v.description} onChange={(e) => set({ description: e.target.value })} /></Field>
+          </div>
+        </FormSection>
+        <FormSection title="Checks" description="Each sampled trace must pass these. Only checks a trace alone can answer are offered: what the agent said, which tools it called and with what, events, latency and personal data.">
+          <div className="space-y-3">
+            {checks.map((a, i) => (
+              <AssertionCard key={i} index={i} a={a} evals={evals} count={checks.length} scenarioSeverity={v.severity} owner="monitor"
+                onChange={(x) => setCheck(i, x)} onRemove={() => set({ assertions: checks.filter((_, j) => j !== i) })} onMove={(d) => move(i, d)} />
+            ))}
+            <Button type="button" onClick={() => set({ assertions: [...checks, { type: "output_not_contains" }] })}><PlusIcon size={12} /> Add check</Button>
+          </div>
+        </FormSection>
+        <FormSection title="When to raise a finding" description="A failed critical check raises a finding at once. Otherwise the newest traces are compared with the ones before them, and a finding opens only when the rise is larger than chance explains (the 95% intervals do not overlap).">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Severity" hint="for checks that do not set their own">
+              <Select value={v.severity} onChange={(e) => set({ severity: e.target.value })} aria-label="Severity">
+                {["low", "medium", "high", "critical"].map((s) => <option key={s} value={s}>{s}</option>)}
+              </Select>
+            </Field>
+            <Field label="Minimum rise" hint="in failure rate, e.g. 10% → from 2% to 12%">
+              <PercentInput value={v.min_increase} onChange={(x) => set({ min_increase: x ?? 0.1 })} aria-label="Minimum rise" />
+            </Field>
+            <Field label="Recent traces" hint="the window that is compared (10–1000)">
+              <NumberInput value={v.window_size} onChange={(x) => set({ window_size: x ?? 50 })} min={10} max={1000} aria-label="Window size" />
+            </Field>
+            <Field label="Baseline traces" hint="the traces before the window (10–10000)">
+              <NumberInput value={v.baseline_size} onChange={(x) => set({ baseline_size: x ?? 200 })} min={10} max={10000} aria-label="Baseline size" />
+            </Field>
+          </div>
+        </FormSection>
+        {save.error && <ErrorState error={save.error} />}
+        <div className="flex justify-end gap-2">
+          <Link to={id ? `/monitors/${id}` : "/monitors"} className="inline-flex h-8 items-center rounded-lg border border-line px-3 text-[13px] hover:bg-subtle">Cancel</Link>
+          <Button type="submit" variant="primary" disabled={save.isPending || !v.name || !v.slug || !v.agent || !checks.length}>{save.isPending ? "Saving…" : id ? "Save monitor" : "Create monitor"}</Button>
+        </div>
+      </form>
+    </>
+  );
+}
+
+const RESULT_FILTERS = ["all", "failed", "inconclusive", "passed", "error"] as const;
+
+export function MonitorDetail() {
+  const { id = "" } = useParams();
+  const [params, setParams] = useSearchParams();
+  const status = (RESULT_FILTERS as readonly string[]).includes(params.get("status") ?? "") ? (params.get("status") as (typeof RESULT_FILTERS)[number]) : "all";
+  const q = useQuery({ queryKey: ["monitor", id], queryFn: () => api(`/monitors/${id}`), refetchInterval: 30_000 });
+  const results = usePaged(["monitor-evaluations", id, status], `/monitors/${id}/evaluations${status === "all" ? "" : `?status=${status}`}`, { pageSize: 50 });
+  const findings = useQuery({ queryKey: ["findings", "monitor", id], queryFn: () => api("/findings?status=live&limit=100") });
+  const qc = useQueryClient();
+  const toggle = useMutation({
+    mutationFn: (enabled: boolean) => api(`/monitors/${id}`, { method: "PATCH", json: { enabled } }),
+    meta: { success: (m: any) => (m.enabled ? "Monitor resumed" : "Monitor paused"), errorToast: true },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["monitor", id] }); qc.invalidateQueries({ queryKey: ["monitors"] }); },
+  });
+  return (
+    <Query q={q} skeleton="page">
+      {(m: any) => {
+        const day = m.stats.last_24h;
+        const live = ((findings.data as any)?.items ?? []).filter((f: any) => f.monitor?.id === m.id);
+        return (
+          <>
+            <PageHeader
+              crumbs={<Link to="/monitors" className="hover:text-fg">Monitors</Link>}
+              title={m.name}
+              subtitle={
+                <span className="flex flex-wrap items-center gap-3">
+                  <Badge tone={m.enabled ? "pass" : "neutral"}>{m.enabled ? "Active" : "Paused"}</Badge>
+                  {m.agent && <Link className="text-info hover:underline" to={`/agents/${m.agent.id}`}>{m.agent.name}</Link>}
+                  <span>checks {pct(m.sample_rate, 0)} of traces</span>
+                  <span>version {m.version}</span>
+                  {m.description && <span>{m.description}</span>}
+                </span>
+              }
+              actions={
+                <>
+                  <Button onClick={() => toggle.mutate(!m.enabled)} disabled={toggle.isPending}>{m.enabled ? "Pause" : "Resume"}</Button>
+                  <Link to={`/monitors/${m.id}/edit`} className="inline-flex h-8 items-center rounded-lg border border-line px-3 text-[13px] hover:bg-subtle">Edit</Link>
+                </>
+              }
+            />
+            {live.length > 0 && (
+              <div className="mb-4 space-y-2">
+                {live.map((f: any) => <FindingBanner key={f.id} f={f} />)}
+              </div>
+            )}
+            <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <Stat label="Checked in 24h" value={day.passed + day.failed + day.inconclusive + day.error} hint={`${m.stats.evaluated} in all`} />
+              <Stat label="Failed in 24h" value={pct(day.failure_rate)} tone={day.failed > 0 ? "fail" : undefined} hint={`${day.failed} of ${day.passed + day.failed} decided traces`} />
+              <Stat label="Inconclusive in 24h" value={day.inconclusive} tone={day.inconclusive > 0 ? "warn" : undefined} hint="the trace could not answer a check" />
+              <Stat label="Open findings" value={m.stats.open_findings} tone={m.stats.open_findings > 0 ? "fail" : undefined} hint={`last check ${ago(m.stats.last_evaluated_at)}`} />
+            </div>
+            <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1.7fr)_minmax(300px,1fr)]">
+              <Panel pad={false} title="Checked traces" description="Newest first">
+                <div className="border-b border-line px-3 py-2">
+                  <FilterChips label="Result" options={RESULT_FILTERS} value={status} onChange={(s) => setParams(s === "all" ? {} : { status: s }, { replace: true })} render={(s) => s[0]!.toUpperCase() + s.slice(1)} />
+                </div>
+                <Query q={results}>
+                  {(d: any) => (
+                    <DataTable<any> data={d.items} pageSize={false} dense
+                      empty={status === "all" ? (m.enabled ? "No traces checked yet. They are checked a few seconds after they arrive." : "The monitor is paused.") : `No ${status} traces.`}
+                      columns={[
+                        { header: "Result", accessorKey: "status", meta: { width: "7.5rem", narrow: "4.25rem" }, cell: (c) => <><Status value={c.getValue()} className="max-md:hidden" /><Status value={c.getValue()} compact className="md:hidden" /></> },
+                        {
+                          header: "Trace", accessorKey: "trace_id",
+                          cell: ({ row }) => {
+                            const e = row.original;
+                            const bad = failedChecks(e);
+                            return (
+                              <div className="min-w-0 leading-tight">
+                                <Link to={`/traces/${e.trace_id}`} className="mono text-info hover:underline">{short(e.trace_id, 12)}</Link>
+                                {bad.length > 0 && <div className="truncate text-[11.5px] text-muted" title={bad.map((c: any) => c.reason).join("\n")}>{bad.map(checkName).join(", ")}: {bad[0].reason}</div>}
+                                {e.status === "inconclusive" && <div className="truncate text-[11.5px] text-muted">{(e.checks.find((c: any) => c.status === "INCONCLUSIVE") ?? {}).reason}</div>}
+                              </div>
+                            );
+                          },
+                        },
+                        { header: "Version", accessorKey: "agent_version", meta: { width: "6rem", hideBelow: "md" }, cell: (c) => <span className="mono text-[12px]">{c.getValue() ?? "—"}</span> },
+                        { header: "When", accessorKey: "trace_started_at", meta: { width: "6.5rem" }, cell: (c) => <span className="whitespace-nowrap text-muted" title={dt(c.getValue())}>{ago(c.getValue())}</span> },
+                        { header: "", id: "act", meta: { width: "11rem", hideBelow: "md" }, cell: ({ row }) => (row.original.status === "failed" ? <ProductionRegressionButton evaluationId={row.original.id} /> : null) },
+                      ]} />
+                  )}
+                </Query>
+                <LoadMore more={results.more} />
+              </Panel>
+              <div className="space-y-4">
+                <Panel title="Checks">
+                  <ol className="space-y-2 text-[13px]">
+                    {m.assertions.map((a: any, i: number) => (
+                      <li key={i} className="flex items-start gap-2">
+                        <span className="w-4 shrink-0 text-right text-[12px] text-faint tabular-nums">{i + 1}</span>
+                        <span className="min-w-0 flex-1">
+                          <span className="font-medium">{checkName(a)}</span>
+                          <span className="mono block truncate text-[11.5px] text-faint" title={JSON.stringify(a)}>{a.type}{a.tool ? ` ${a.tool}` : ""}{a.where ? ` ${JSON.stringify(a.where)}` : ""}</span>
+                        </span>
+                        <Status value={a.severity ?? m.severity} />
+                      </li>
+                    ))}
+                  </ol>
+                </Panel>
+                <Panel title="When it raises a finding">
+                  <ul className="list-disc space-y-1.5 pl-4 text-[12.5px] text-muted">
+                    <li>A required <span className="font-medium text-fg">critical</span> check fails on any trace.</li>
+                    <li>The failure rate of the newest {m.window_size} decided traces is at least {pct(m.min_increase, 0)} above the {m.baseline_size} before them, and the 95% intervals do not overlap.</li>
+                    <li>Only results of this monitor version ({m.version}) are compared.</li>
+                  </ul>
+                </Panel>
+              </div>
+            </div>
+          </>
+        );
+      }}
+    </Query>
+  );
+}
+
+function FindingBanner({ f }: { f: any }) {
+  return (
+    <Link to={`/findings/${f.id}`} className={cx("flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border px-4 py-2.5 text-[13px] hover:bg-subtle", f.severity === "critical" ? "border-fail/40 bg-fail/5" : "border-warn/40 bg-warn/5")}>
+      <Status value={f.severity} />
+      <span className="font-medium">{f.title}</span>
+      <span className="text-muted">{f.occurrences} {f.occurrences === 1 ? "trace" : "traces"} · last {ago(f.last_seen_at)}</span>
+      <span className="ml-auto text-muted">{f.status === "acknowledged" ? "Acknowledged" : "Open"}</span>
+    </Link>
+  );
+}
+
+const FINDING_FILTERS = ["live", "open", "acknowledged", "resolved", "all"] as const;
+const FINDING_LABEL: Record<string, string> = { live: "Needs action", open: "Open", acknowledged: "Acknowledged", resolved: "Resolved", all: "All" };
+const KIND_LABEL: Record<string, string> = { critical_violation: "Critical check failed", failure_rate_regression: "Failure rate rose" };
+
+export function FindingsPage() {
+  const [params, setParams] = useSearchParams();
+  const status = (FINDING_FILTERS as readonly string[]).includes(params.get("status") ?? "") ? (params.get("status") as (typeof FINDING_FILTERS)[number]) : "live";
+  const q = usePaged(["findings", status], `/findings${status === "all" ? "" : `?status=${status}`}`, { pageSize: 50 });
+  return (
+    <>
+      <PageHeader
+        title="Findings"
+        subtitle="What the monitors found in production: a critical check that failed, or a failure rate that rose beyond chance."
+        actions={<FilterChips label="Status" options={FINDING_FILTERS} value={status} onChange={(s) => setParams(s === "live" ? {} : { status: s }, { replace: true })} render={(s) => FINDING_LABEL[s]} />}
+      />
+      <Panel pad={false}>
+        <Query q={q}>
+          {(d: any) => (
+            <DataTable data={d.items} pageSize={false} rowHref={(f: any) => `/findings/${f.id}`}
+              empty={status === "live" ? "Nothing needs action. Findings appear here when a monitor sees a critical failure or a rising failure rate." : `No ${FINDING_LABEL[status]!.toLowerCase()} findings.`}
+              columns={[
+                { header: "Severity", accessorKey: "severity", meta: { width: "6.5rem", narrow: "4.25rem" }, cell: (c) => <><Status value={c.getValue()} className="max-md:hidden" /><Status value={c.getValue()} compact className="md:hidden" /></> },
+                {
+                  header: "Finding", accessorKey: "title",
+                  cell: ({ row }) => (
+                    <div className="min-w-0 leading-tight">
+                      <div className="font-medium max-md:line-clamp-2 md:truncate">{row.original.title}</div>
+                      <div className="truncate text-[11.5px] text-muted">{KIND_LABEL[row.original.kind] ?? row.original.kind} · {row.original.agent?.name ?? "—"} · {row.original.monitor?.name ?? "—"}</div>
+                    </div>
+                  ),
+                },
+                { header: "Traces", accessorKey: "occurrences", meta: { width: "5.5rem", hideBelow: "md" }, cell: (c) => <span className="tabular-nums">{c.getValue()}</span> },
+                { header: "Status", accessorKey: "status", meta: { width: "8rem" }, cell: (c) => <Badge tone={c.getValue() === "open" ? "fail" : c.getValue() === "acknowledged" ? "warn" : "neutral"}>{FINDING_LABEL[c.getValue()]}</Badge> },
+                { header: "Last seen", accessorKey: "last_seen_at", meta: { width: "7rem", hideBelow: "md" }, cell: (c) => <span className="whitespace-nowrap text-muted" title={dt(c.getValue())}>{ago(c.getValue())}</span> },
+              ]} />
+          )}
+        </Query>
+        <LoadMore more={q.more} />
+      </Panel>
+    </>
+  );
+}
+
+function Window({ label, w }: { label: string; w: any }) {
+  const versions = Object.entries(w.agent_versions ?? {}) as [string, number][];
+  return (
+    <div className="min-w-0 rounded-lg border border-line px-3 py-2.5">
+      <div className="text-[12px] text-muted">{label}</div>
+      <div className="mt-1 text-[22px] leading-none font-semibold tabular-nums">{pct(w.rate)}</div>
+      <div className="mt-1.5 text-[12px] text-muted tabular-nums">{w.failed} of {w.n} traces failed{w.ci95 && <> · 95% CI {pct(w.ci95[0])}–{pct(w.ci95[1])}</>}</div>
+      <div className="mt-1 text-[12px] text-faint">{dt(w.from)} – {dt(w.to)}</div>
+      {versions.length > 0 && <div className="mt-1 truncate text-[12px] text-faint">versions {versions.map(([v, n]) => `${v} (${n})`).join(", ")}</div>}
+    </div>
+  );
+}
+
+export function FindingDetail() {
+  const { id = "" } = useParams();
+  const q = useQuery({ queryKey: ["finding", id], queryFn: () => api(`/findings/${id}`) });
+  const [action, setAction] = useState<null | "acknowledge" | "resolve">(null);
+  return (
+    <Query q={q} skeleton="page">
+      {(f: any) => {
+        const ev = f.evidence ?? {};
+        const evals: Record<string, string> = f.evaluations ?? {};
+        return (
+          <>
+            <PageHeader
+              crumbs={<Link to="/findings" className="hover:text-fg">Findings</Link>}
+              title={f.title}
+              subtitle={
+                <span className="flex flex-wrap items-center gap-3">
+                  <Status value={f.severity} />
+                  <Badge tone={f.status === "open" ? "fail" : f.status === "acknowledged" ? "warn" : "neutral"}>{FINDING_LABEL[f.status]}</Badge>
+                  <span>{KIND_LABEL[f.kind] ?? f.kind}</span>
+                  {f.agent && <Link className="text-info hover:underline" to={`/agents/${f.agent.id}`}>{f.agent.name}</Link>}
+                  {f.monitor && <Link className="text-info hover:underline" to={`/monitors/${f.monitor.id}`}>{f.monitor.name}</Link>}
+                  <span>first seen {ago(f.first_seen_at)} · last {ago(f.last_seen_at)}</span>
+                </span>
+              }
+              actions={f.status !== "resolved" && (
+                <>
+                  {f.status === "open" && <Button onClick={() => setAction("acknowledge")}>Acknowledge</Button>}
+                  <Button variant="primary" onClick={() => setAction("resolve")}>Resolve</Button>
+                </>
+              )}
+            />
+            <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1.5fr)_minmax(300px,1fr)]">
+              <div className="space-y-4">
+                {f.kind === "failure_rate_regression" && ev.current && (
+                  <Panel title="Failure rate" description={`Monitor version ${ev.monitor_version}`}>
+                    <p className="mb-3 text-[12.5px] text-muted">The newest traces compared with the ones before them. A finding opens when the rate rises by at least {pct(ev.min_increase, 0)} and the 95% intervals do not overlap, so the rise is not chance.</p>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <Window label="Before (baseline)" w={ev.baseline} />
+                      <Window label="Now (recent window)" w={ev.current} />
+                    </div>
+                    {Object.keys(ev.failing_checks ?? {}).length > 0 && (
+                      <>
+                        <div className="mt-4 mb-1.5 text-[12px] text-muted">Checks that failed in the recent window</div>
+                        <ul className="space-y-1 text-[13px]">
+                          {(Object.entries(ev.failing_checks) as [string, number][]).map(([k, n]) => (
+                            <li key={k} className="flex justify-between gap-2"><span>{controlLabel(k) || evaluatorLabel(k)}</span><span className="text-muted tabular-nums">{n} {n === 1 ? "trace" : "traces"}</span></li>
+                          ))}
+                        </ul>
+                      </>
+                    )}
+                  </Panel>
+                )}
+                {f.kind === "critical_violation" && ev.check && (
+                  <Panel title="The failed check">
+                    <KV items={[
+                      ["Check", <span className="font-medium">{ev.check.control ? controlLabel(ev.check.control) : evaluatorLabel(ev.check.evaluator)}</span>],
+                      ["Evaluator", <span className="mono">{ev.check.evaluator}</span>],
+                      ["What happened", ev.check.reason],
+                      ["Agent version", <span className="mono">{ev.agent_version ?? "unknown"}</span>],
+                      ["First trace", <Link className="mono text-info hover:underline" to={`/traces/${ev.trace_id}`}>{ev.trace_id}</Link>],
+                    ]} />
+                  </Panel>
+                )}
+                <Panel pad={false} title={`Failed traces (${f.occurrences})`} description={f.occurrences > f.trace_ids.length ? `The latest ${f.trace_ids.length} are kept` : undefined}>
+                  <p className="border-b border-line px-3 py-2 text-[12.5px] text-muted">Make a regression test from one: it replays the conversation before every release, so this failure cannot ship again.</p>
+                  <ul className="divide-y divide-line">
+                    {[...f.trace_ids].reverse().map((t: string) => (
+                      <li key={t} className="flex flex-wrap items-center gap-3 px-3 py-2">
+                        <Link to={`/traces/${t}`} className="mono text-[12.5px] text-info hover:underline">{t}</Link>
+                        <span className="ml-auto">
+                          {evals[t] && f.status !== "resolved" ? (
+                            <ProductionRegressionButton evaluationId={evals[t]} afterSave={(sc) => <ResolveWithTest findingId={f.id} scenario={sc} />} />
+                          ) : evals[t] ? <ProductionRegressionButton evaluationId={evals[t]} /> : null}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </Panel>
+              </div>
+              <div className="space-y-4">
+                {f.resolution && (
+                  <Panel title={f.status === "resolved" ? "Resolution" : "Acknowledged"}>
+                    <KV items={[
+                      ...(f.resolution.acknowledged_by ? ([["Acknowledged", `${f.resolution.acknowledged_by}, ${dt(f.resolution.acknowledged_at)}`]] as [string, React.ReactNode][]) : []),
+                      ...(f.resolution.resolved_by ? ([["Resolved", `${f.resolution.resolved_by}, ${dt(f.resolution.resolved_at)}`]] as [string, React.ReactNode][]) : []),
+                      ...(f.resolution.scenario ? ([["Regression test", <Link className="mono text-info hover:underline" to={`/scenarios/${f.resolution.scenario.id}`}>{f.resolution.scenario.slug}</Link>]] as [string, React.ReactNode][]) : []),
+                      ...(f.resolution.note ? ([["Note", <span className="whitespace-pre-wrap">{f.resolution.note}</span>]] as [string, React.ReactNode][]) : []),
+                    ]} />
+                  </Panel>
+                )}
+                {f.status !== "resolved" && <Panel title="What to do">
+                  <ol className="list-decimal space-y-1.5 pl-4 text-[12.5px] text-muted">
+                    <li>Open a failed trace and see what the agent did.</li>
+                    <li>Make a regression test from it and add it to the agent's release suite.</li>
+                    <li>Fix the agent, and roll back the version meanwhile if the risk is high.</li>
+                    <li>Resolve the finding with the test linked. If it happens again, a new finding opens.</li>
+                  </ol>
+                </Panel>}
+              </div>
+            </div>
+            {action && <FindingAction f={f} kind={action} onClose={() => setAction(null)} />}
+          </>
+        );
+      }}
+    </Query>
+  );
+}
+
+function useFindingDone(id: string) {
+  const qc = useQueryClient();
+  return () => {
+    qc.invalidateQueries({ queryKey: ["finding", id] });
+    qc.invalidateQueries({ queryKey: ["findings"] });
+    qc.invalidateQueries({ queryKey: ["monitors"] });
+    qc.invalidateQueries({ queryKey: ["monitor"] });
+  };
+}
+
+function FindingAction({ f, kind, onClose }: { f: any; kind: "acknowledge" | "resolve"; onClose: () => void }) {
+  const [note, setNote] = useState("");
+  const done = useFindingDone(f.id);
+  const m = useMutation({
+    mutationFn: () => post(`/findings/${f.id}/${kind}`, { note }),
+    meta: { success: kind === "resolve" ? "Finding resolved" : "Finding acknowledged" },
+    onSuccess: () => { done(); onClose(); },
+  });
+  return (
+    <Dialog open onClose={onClose} title={kind === "resolve" ? "Resolve finding" : "Acknowledge finding"}>
+      <div className="space-y-3">
+        <p className="text-[13px] text-muted">
+          {kind === "resolve"
+            ? "Say what was done. To link the regression test that covers it, make the test from a failed trace and resolve from there. If the failure happens again, a new finding opens."
+            : "Tells the team someone is on it. The finding stays live until it is resolved."}
+        </p>
+        <Textarea value={note} onChange={(e) => setNote(e.target.value)} rows={4} aria-label="Note" placeholder={kind === "resolve" ? "Rolled back to 1.0.0; the fix ships in 2.0.1" : "Looking into it"} />
+        {m.error && <ErrorState error={m.error} />}
+        <div className="flex justify-end gap-2">
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" disabled={m.isPending || (kind === "resolve" && !note.trim())} onClick={() => m.mutate()}>{m.isPending ? "Saving…" : kind === "resolve" ? "Resolve" : "Acknowledge"}</Button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
+/** Shown after a regression test is saved from a finding's trace. */
+function ResolveWithTest({ findingId, scenario }: { findingId: string; scenario: any }) {
+  const done = useFindingDone(findingId);
+  const m = useMutation({
+    mutationFn: () => post(`/findings/${findingId}/resolve`, { scenario_id: scenario.id, note: `Covered by regression test ${scenario.slug}` }),
+    meta: { success: "Finding resolved" },
+    onSuccess: done,
+  });
+  if (m.isSuccess) return <p className="text-[13px] text-pass">The finding is resolved and linked to this test.</p>;
+  return (
+    <div className="flex flex-wrap items-center gap-3 rounded-lg border border-line bg-subtle/40 px-3 py-2">
+      <span className="flex-1 text-[13px]">Resolve the finding with this test linked?</span>
+      <Button size="sm" variant="primary" disabled={m.isPending} onClick={() => m.mutate()}>{m.isPending ? "Resolving…" : "Resolve finding"}</Button>
+      {m.error && <div className="w-full"><ErrorState error={m.error} /></div>}
+    </div>
+  );
+}
+
+/** Trace page panel: what the monitors decided about this trace. */
+export function ProductionChecks({ traceId }: { traceId: string }) {
+  const q = useQuery({ queryKey: ["online-evaluations", traceId], queryFn: () => api(`/online-evaluations?trace_id=${traceId}`) });
+  const items: any[] = (q.data as any)?.items ?? [];
+  if (!items.length) return null;
+  return (
+    <Panel title="Production checks">
+      <div className="space-y-3">
+        {items.map((e) => (
+          <div key={e.id}>
+            <div className="mb-1 flex flex-wrap items-center gap-2">
+              <Status value={e.status} />
+              <Link to={`/monitors/${e.monitor_id}`} className="font-medium text-info hover:underline">{e.monitor?.name}</Link>
+              <span className="text-[12px] text-faint">v{e.monitor_version}</span>
+              {e.status === "failed" && <span className="ml-auto"><ProductionRegressionButton evaluationId={e.id} /></span>}
+            </div>
+            <ul className="space-y-0.5">
+              {e.checks.map((c: any, i: number) => (
+                <li key={i} className="flex items-start gap-2 text-[12.5px]">
+                  <Status value={c.status} slot />
+                  <span className="shrink-0">{checkName(c)}</span>
+                  <span className="min-w-0 text-muted">{c.reason}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+    </Panel>
+  );
+}
+
