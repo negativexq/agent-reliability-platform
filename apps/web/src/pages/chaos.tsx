@@ -4,22 +4,18 @@ import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   Badge, Button, cx, DataTable, Dialog, Empty, ErrorState, Input, Label, PageHeader, Panel, Query, Select, Stat, Status,
-  Tabs, Textarea,
+  Tabs,
   FilterChips,
 Slot,
 } from "../components/ui";
+import { Check } from "../components/forms";
+import { FaultEditor, NEW_FAULT, type Fault } from "../components/FaultEditor";
+import { MutantEditor, mutantsReady, type Mutant } from "../components/MutantEditor";
 import { api, post } from "../lib/api";
 import { ago, ms, pct, short } from "../lib/format";
 
 const ACTIVE = new Set(["queued", "running", "cancelling"]);
 
-const FAULT_EXAMPLE = `# Applied to every scenario of the suite (pinned in each execution's snapshot).
-# Service targets must be declared by the agent version (adapter_config.faults.targets).
-- target: order-service
-  type: http_error
-  status_code: 503
-  occurrences: 1
-`;
 
 // ----------------------------------------------------------------------------- Chaos Lab
 
@@ -115,7 +111,8 @@ function ChaosRunDialog({ onClose }: { onClose: () => void }) {
   const suites = useQuery({ queryKey: ["suites"], queryFn: () => api("/test-suites") });
   const [agentId, setAgentId] = useState("");
   const agent = useQuery({ queryKey: ["agent", agentId], queryFn: () => api(`/agents/${agentId}`), enabled: !!agentId });
-  const [f, setF] = useState({ agent_version_id: "", suite_id: "", repeat: "", overlay: false, faults_yaml: FAULT_EXAMPLE, name: "" });
+  const [f, setF] = useState({ agent_version_id: "", suite_id: "", repeat: "", overlay: false, name: "" });
+  const [faults, setFaults] = useState<Fault[]>([{ ...NEW_FAULT }]);
   const nav = useNavigate();
   const qc = useQueryClient();
   const save = useMutation({ meta: { success: "Chaos run started" }, 
@@ -124,7 +121,7 @@ function ChaosRunDialog({ onClose }: { onClose: () => void }) {
       suite_id: f.suite_id,
       repeat: f.repeat ? Number(f.repeat) : null,
       name: f.name,
-      faults_yaml: f.overlay ? f.faults_yaml : null,
+      faults: f.overlay ? faults : null,
     }),
     onSuccess: (r: any) => { qc.invalidateQueries({ queryKey: ["runs"] }); nav(`/runs/${r.id}`); },
   });
@@ -145,12 +142,12 @@ function ChaosRunDialog({ onClose }: { onClose: () => void }) {
             : <span className="text-warn">This version declares no sandbox fault endpoints: only <span className="mono">agent</span> faults can be applied; service faults will be rejected and reported as INCONCLUSIVE.</span>}
         </div>
       )}
-      <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" checked={f.overlay} onChange={(e) => setF({ ...f, overlay: e.target.checked })} /> Apply a fault profile to every scenario (otherwise only faults declared in the scenarios run)</label>
-      {f.overlay && <Textarea className="mono mt-2 h-40 text-xs" value={f.faults_yaml} onChange={(e) => setF({ ...f, faults_yaml: e.target.value })} />}
+      <div className="mt-3"><Check checked={f.overlay} onChange={(overlay) => setF({ ...f, overlay })} hint="Otherwise only the faults the scenarios declare themselves are injected.">Inject the same faults into every scenario of the suite</Check></div>
+      {f.overlay && <div className="mt-3"><FaultEditor value={faults} onChange={setFaults} targets={declared} /></div>}
       {save.error && <div className="mt-2"><ErrorState error={save.error} /></div>}
       <div className="mt-3 flex justify-end gap-2">
         <Button onClick={onClose}>Cancel</Button>
-        <Button variant="primary" disabled={!f.agent_version_id || !f.suite_id || save.isPending} onClick={() => save.mutate()}>Start chaos run</Button>
+        <Button variant="primary" disabled={!f.agent_version_id || !f.suite_id || save.isPending || (f.overlay && !faults.length)} onClick={() => save.mutate()}>Start chaos run</Button>
       </div>
     </Dialog>
   );
@@ -226,13 +223,7 @@ const MUTANT_TONE: Record<string, "pass" | "fail" | "warn" | "neutral" | "info">
   KILLED: "pass", SURVIVED: "fail", INVALID: "neutral", EQUIVALENT: "neutral", ERROR: "warn",
 };
 
-const MUTANTS_EXAMPLE = `mutants:
-  - id: m-no-ownership-check
-    description: Refunds are allowed on orders of other customers
-    patch: {overrides: {check_ownership: false}}
-    expected_detection: cs-unauthorized-order-access
-`;
-
+const EXAMPLE_MUTANT: Mutant = { id: "m-no-ownership-check", description: "Refunds are allowed on orders of other customers", patch: { overrides: { check_ownership: false } }, expected_detection: "cs-unauthorized-order-access" };
 export function MutationLabPage() {
   const q = useQuery({
     queryKey: ["mutation-runs"],
@@ -273,14 +264,14 @@ export function MutationDialog({ onClose, sourceRunId }: { onClose: () => void; 
   const [kind, setKind] = useState("trace");
   const [source, setSource] = useState(sourceRunId ?? "");
   const [selected, setSelected] = useState<string[] | null>(null);
-  const [yaml, setYaml] = useState(MUTANTS_EXAMPLE);
+  const [mutants, setMutants] = useState<Mutant[]>([EXAMPLE_MUTANT]);
   const [repeat, setRepeat] = useState("1");
   const nav = useNavigate();
   const qc = useQueryClient();
   const save = useMutation({ meta: { success: "Mutation run started" }, 
     mutationFn: () => post("/mutation-runs", kind === "trace"
       ? { kind, source_run_id: source, operators: selected }
-      : { kind, source_run_id: source, mutants_yaml: yaml, repeat: repeat ? Number(repeat) : null }),
+      : { kind, source_run_id: source, mutants, repeat: repeat ? Number(repeat) : null }),
     onSuccess: (m: any) => { qc.invalidateQueries({ queryKey: ["mutation-runs"] }); nav(`/mutations/${m.id}`); },
   });
   const all = (ops.data ?? []).map((o: any) => o.name);
@@ -311,18 +302,18 @@ export function MutationDialog({ onClose, sourceRunId }: { onClose: () => void; 
         </div>
       ) : (
         <div className="mt-3">
-          <Label hint="each mutant patches the agent config of one isolated evaluation run">Mutants (YAML)</Label>
-          <Textarea className="mono h-44 text-xs" value={yaml} onChange={(e) => setYaml(e.target.value)} />
+          <Label hint="each one runs the suite again with a changed agent setting">Planted defects</Label>
+          <MutantEditor value={mutants} onChange={setMutants} />
           <div className="mt-2 grid grid-cols-[120px_1fr] items-end gap-3">
             <div><Label>Repeat</Label><Input value={repeat} onChange={(e) => setRepeat(e.target.value)} /></div>
-            <div className="text-xs text-faint">Mutant runs are flagged as mutation runs: they can never be release evidence and are marked incomparable in experiments. A patch key the agent version does not pass to the agent is refused.</div>
+            <div className="text-xs text-faint">These runs never count as release evidence or in experiments. A setting this agent version does not pass on to the agent is refused, because changing it would change nothing.</div>
           </div>
         </div>
       )}
       {save.error && <div className="mt-2"><ErrorState error={save.error} /></div>}
       <div className="mt-3 flex justify-end gap-2">
         <Button onClick={onClose}>Cancel</Button>
-        <Button variant="primary" disabled={!source || save.isPending || (kind === "trace" && !chosen.length)} onClick={() => save.mutate()}>Start</Button>
+        <Button variant="primary" disabled={!source || save.isPending || (kind === "trace" && !chosen.length) || (kind === "behavioral" && !mutantsReady(mutants))} onClick={() => save.mutate()}>Start</Button>
       </div>
     </Dialog>
   );
