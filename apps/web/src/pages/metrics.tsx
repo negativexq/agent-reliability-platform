@@ -21,6 +21,12 @@ const WINDOW_LABEL: Record<Window, string> = { "24h": "Last 24 hours", "7d": "La
 /** The time range lives in the URL (?window=7d, or ?start=…&end=…), so a zoomed view can be shared. */
 const SOURCES = ["", "ingest", "evaluation"];
 
+
+/** An ISO time cut to whole seconds (rounded up for a range end, so no record falls outside), for shorter links. */
+function wholeSecond(iso: string, up = false) {
+  const t = new Date(iso).getTime();
+  return new Date((up ? Math.ceil(t / 1000) : Math.floor(t / 1000)) * 1000).toISOString().replace(".000Z", "Z");
+}
 function useRange() {
   const [params, setParams] = useSearchParams();
   const start = params.get("start"), end = params.get("end");
@@ -71,8 +77,8 @@ function RangePicker({ active, onApply, onClear }: { active: { start: string; en
         <PopoverTrigger
           title={active ? rangeText(active.start, active.end) : undefined}
           className={cx(
-            "inline-flex h-8 w-full items-center gap-1.5 rounded-lg border px-2.5 text-left text-[12.5px] transition-colors",
-            active ? "border-brand bg-brand pr-8 text-brand-fg" : "border-line bg-panel text-muted hover:text-fg",
+            "inline-flex h-8 w-full items-center gap-1.5 rounded-lg border px-2.5 pointer-coarse:h-10 text-left text-[12.5px] transition-colors",
+            active ? "border-brand bg-brand pr-8 text-brand-fg pointer-coarse:pr-10" : "border-line bg-panel text-muted hover:text-fg",
           )}
         >
           <CalendarBlankIcon size={14} className="shrink-0" aria-hidden />
@@ -84,7 +90,7 @@ function RangePicker({ active, onApply, onClear }: { active: { start: string; en
             onClick={onClear}
             aria-label="Clear the custom range"
             title="Back to the preset range"
-            className="absolute top-1/2 right-1 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-brand-fg/80 hover:bg-white/15 hover:text-brand-fg"
+            className="absolute top-1/2 right-1 flex size-6 -translate-y-1/2 pointer-coarse:size-8 items-center justify-center rounded-md text-brand-fg/80 hover:bg-white/15 hover:text-brand-fg"
           >
             <XIcon size={13} weight="bold" aria-hidden />
           </button>
@@ -380,7 +386,7 @@ export function MetricsPage() {
           const knownCost = t.cost_usd;
           // links into the trace list, over exactly the range these numbers cover
           const traces = (extra: Record<string, string> = {}, range: { start: string; end: string } = d) =>
-            `/traces?${new URLSearchParams({ start: range.start, end: range.end, ...(source && { source }), ...extra })}`;
+            `/traces?${new URLSearchParams({ start: wholeSecond(range.start), end: wholeSecond(range.end, true), ...(source && { source }), ...extra })}`;
           const bucket = (start: string, end: string) => ({
             start: start < d.start ? d.start : start,
             end: end > d.end ? d.end : end,
@@ -428,7 +434,7 @@ export function MetricsPage() {
                   <MetricChart syncId="metrics" onZoom={zoom} onPick={pick((k): Record<string, string> => (k === "errors" ? { status: "error" } : k === "ok" ? { status: "ok" } : {}))} rows={rows} config={VOLUME} series={SERIES.volume!} format={count} bucketSeconds={d.bucket_seconds} label={`Traces per bucket, ${rangeLabel}: ${t.traces} total, ${t.errors} failed`} />
                 </ChartPanel>
                 <ChartPanel title="Latency" total="Trace duration, per bucket · click to open the slowest" config={LATENCY}>
-                  <MetricChart syncId="metrics" onZoom={zoom} onPick={pick(() => ({ sort: "slowest" }))} rows={rows} config={LATENCY} series={SERIES.latency!} format={ms} bucketSeconds={d.bucket_seconds} label={`Trace latency, ${rangeLabel}: p50 ${ms(t.p50_ms)}, p95 ${ms(t.p95_ms)}`} />
+                  <MetricChart syncId="metrics" capOutliers onZoom={zoom} onPick={pick(() => ({ sort: "slowest" }))} rows={rows} config={LATENCY} series={SERIES.latency!} format={ms} bucketSeconds={d.bucket_seconds} label={`Trace latency, ${rangeLabel}: p50 ${ms(t.p50_ms)}, p95 ${ms(t.p95_ms)}`} />
                 </ChartPanel>
                 <ChartPanel title="Tokens" total="Input and output tokens reported by model calls" config={TOKENS}>
                   {t.input_tokens == null && t.output_tokens == null ? (
@@ -453,7 +459,7 @@ export function MetricsPage() {
                     { header: "Model", accessorKey: "model", cell: (c) => c.getValue() ? <span className="mono block truncate" title={c.getValue()}>{c.getValue()}</span> : <span className="text-faint" title="These LLM spans name no model: report gen_ai.request.model (or llm.model_name) on them">Not reported</span> },
                     { header: "Calls", accessorKey: "calls", meta: { width: "10rem" }, cell: (c) => <Meter value={c.getValue()} max={maxModel}>{count(c.getValue())}</Meter> },
                     { header: "Failed", accessorKey: "errors", meta: { width: "4.5rem" }, cell: (c) => <span className={cx("tabular-nums", c.getValue() ? "text-fail" : "text-faint")}>{c.getValue()}</span> },
-                    { header: "Tokens", id: "tok", meta: { width: "6rem", hideBelow: "lg" }, cell: ({ row }) => <span className="tabular-nums">{tokens(row.original.input_tokens == null ? null : row.original.input_tokens + (row.original.output_tokens ?? 0))}</span> },
+                    { header: "Tokens", id: "tok", accessorFn: (r) => (r.input_tokens == null ? null : r.input_tokens + (r.output_tokens ?? 0)), sortUndefined: "last", meta: { width: "6rem", hideBelow: "lg" }, cell: ({ row }) => <span className="tabular-nums">{tokens(row.original.input_tokens == null ? null : row.original.input_tokens + (row.original.output_tokens ?? 0))}</span> },
                     { header: "Cost", accessorKey: "cost_usd", meta: { width: "6rem" }, cell: ({ row }) => <span className="tabular-nums" title={row.original.unpriced_calls ? `${row.original.unpriced_calls} calls without a price` : undefined}>{row.original.unpriced_calls && row.original.cost_usd == null ? "unknown" : usd(row.original.cost_usd)}{row.original.unpriced_calls > 0 && row.original.cost_usd != null ? "+" : ""}</span> },
                     { header: "p95", accessorKey: "p95_ms", meta: { width: "5rem" }, cell: (c) => <span className="tabular-nums">{ms(c.getValue())}</span> },
                   ]} />
@@ -462,7 +468,7 @@ export function MetricsPage() {
                   <DataTable<any> data={d.tools} pageSize={false} dense empty="No tool calls in this window" rowHref={(r) => traces({ tool: r.tool })} columns={[
                     { header: "Tool", accessorKey: "tool", cell: (c) => <span className="mono block truncate" title={c.getValue()}>{c.getValue()}</span> },
                     { header: "Calls", accessorKey: "calls", meta: { width: "9rem" }, cell: (c) => <Meter value={c.getValue()} max={maxTool}>{count(c.getValue())}</Meter> },
-                    { header: "Failure rate", id: "fail", meta: { width: "6.5rem" }, cell: ({ row }) => { const r = row.original.failed / row.original.calls; return r > 0
+                    { header: "Failure rate", id: "fail", accessorFn: (r) => (r.calls ? r.failed / r.calls : 0), meta: { width: "6.5rem" }, cell: ({ row }) => { const r = row.original.failed / row.original.calls; return r > 0
                       ? <Link to={traces({ tool: row.original.tool, tool_status: "failed" })} className="tabular-nums text-fail hover:underline" title={`Open traces with one of the ${row.original.failed} failed calls`}>{pct(r)}</Link>
                       : <span className="tabular-nums text-faint">{pct(r)}</span>; } },
                     { header: "Blocked", accessorKey: "blocked", meta: { width: "5rem" }, cell: ({ row }) => row.original.blocked

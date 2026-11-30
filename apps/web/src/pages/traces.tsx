@@ -64,9 +64,9 @@ export function TracesPage() {
       {chips.length > 0 && (
         <div className="mb-3 flex flex-wrap items-center gap-2 text-[12.5px]" aria-label="Active filters">
           {chips.map((c) => (
-            <span key={c.key} className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-line bg-panel pr-1 pl-2.5 text-fg">
+            <span key={c.key} className="inline-flex h-7 items-center gap-1.5 rounded-lg border pointer-coarse:h-10 border-line bg-panel pr-1 pl-2.5 text-fg">
               {c.label}
-              <button type="button" onClick={c.clear} aria-label={`Remove filter: ${c.name}`} className="flex size-5 items-center justify-center rounded-md text-muted hover:bg-subtle hover:text-fg">
+              <button type="button" onClick={c.clear} aria-label={`Remove filter: ${c.name}`} className="flex size-5 items-center justify-center rounded-md text-muted pointer-coarse:size-8 hover:bg-subtle hover:text-fg">
                 <XIcon size={12} weight="bold" aria-hidden />
               </button>
             </span>
@@ -88,15 +88,15 @@ export function TracesPage() {
           ) : (
             <DataTable data={d.items} pageSize={false} empty="No traces yet" dense rowHref={(t: any) => `/traces/${t.trace_id}`} columns={[
               { header: "Root", accessorKey: "root_name", cell: (c) => <span className="mono block truncate" title={c.getValue()}>{c.getValue()}</span> },
-              { header: "Trace id", accessorKey: "trace_id", meta: { width: "10.5rem" }, cell: (c) => <Mono>{short(c.getValue(), 16)}</Mono> },
-              { header: "Source", accessorKey: "source", meta: { width: "7rem" } },
+              { header: "Trace id", accessorKey: "trace_id", meta: { width: "10.5rem", hideBelow: "lg" }, cell: (c) => <Mono>{short(c.getValue(), 16)}</Mono> },
+              { header: "Source", accessorKey: "source", meta: { width: "7rem", hideBelow: "md" } },
               { header: "Status", accessorKey: "status", meta: { width: "9.5rem" }, cell: (c) => <Status value={c.getValue()} slot="lg" /> },
               // the trace's own status can be ok after a failed or blocked tool call, so show those calls
               ...(toolScoped ? [{ header: filters.tool ? `${filters.tool} calls` : "Tool calls", id: "tool_calls", meta: { width: "11rem" }, cell: ({ row }: any) => <ToolCalls c={row.original.tool_calls} /> }] : []),
-              { header: "Spans", accessorKey: "span_count", meta: { width: "5rem" } },
-              { header: "Usage", id: "usage", meta: { width: "7.5rem" }, cell: ({ row }) => <Usage t={row.original} /> },
+              { header: "Spans", accessorKey: "span_count", meta: { width: "5rem", hideBelow: "md" } },
+              { header: "Usage", id: "usage", meta: { width: "7.5rem", hideBelow: "md" }, cell: ({ row }) => <Usage t={row.original} /> },
               { header: "Duration", accessorKey: "duration_ms", meta: { width: "6.5rem" }, cell: (c) => <span className="whitespace-nowrap">{ms(c.getValue())}</span> },
-              { header: "Started", accessorKey: "started_at", meta: { width: "6.5rem" }, cell: (c) => <span className="whitespace-nowrap text-muted">{ago(c.getValue())}</span> },
+              { header: "Started", accessorKey: "started_at", meta: { width: "6.5rem", hideBelow: "md" }, cell: (c) => <span className="whitespace-nowrap text-muted">{ago(c.getValue())}</span> },
             ]} />
           )}
         </Query>

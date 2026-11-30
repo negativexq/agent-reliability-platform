@@ -10,6 +10,7 @@ export function pct(v: number | null | undefined, digits = 1) {
 
 export function ms(v: number | null | undefined) {
   if (v == null) return "—";
+  if (v > 0 && v < 1) return "<1ms"; // rounding would say 0ms, as if it took no time
   return v >= 1000 ? `${(v / 1000).toFixed(2)}s` : `${Math.round(v)}ms`;
 }
 

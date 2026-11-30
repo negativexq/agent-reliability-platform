@@ -2,6 +2,7 @@ import type React from "react";
 import { useEffect, useId, useRef, useState } from "react";
 import { Area, Bar, CartesianGrid, ComposedChart, Line, ReferenceArea, useActiveTooltipLabel, XAxis, YAxis } from "recharts";
 import { LOCALE } from "../lib/format";
+import { cx } from "./ui";
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "./vendor/chart";
 
 /**
@@ -30,7 +31,34 @@ function ActiveBucket({ onChange }: { onChange: (label: string | undefined) => v
   return null;
 }
 
-export function MetricChart({ rows, config, series, format, bucketSeconds, label, syncId, onZoom, onPick, height = 190 }: {
+/**
+ * Where to put x-axis ticks, from the rows alone so charts over the same rows line up. Hourly
+ * buckets over several days tick once a day, labelled with the date (`days`).
+ */
+function axisTicks(rows: Row[], bucketSeconds: number, most = 5) {
+  const spanDays = rows.length * bucketSeconds / 86400;
+  const days = bucketSeconds < 86400 && spanDays > 1.5;
+  const day = (t: string) => new Date(t).toDateString();
+  // the first bucket of each local day, whatever hour the buckets start at
+  const at = days ? rows.filter((r, i) => i > 0 && day(r.t) !== day(rows[i - 1]!.t)) : rows;
+  const step = Math.max(1, Math.ceil(at.length / most));
+  return { ticks: at.filter((_, i) => i % step === 0).map((r) => r.t), days };
+}
+
+/**
+ * A y-axis top that keeps the typical values readable when one bucket towers over the rest:
+ * when the highest value is over 4× the 90th percentile, the axis stops at 1.5× that
+ * percentile. Returns undefined when the values are not that lopsided.
+ */
+function outlierCap(rows: Row[], keys: string[]) {
+  const vals = rows.flatMap((r) => keys.map((k) => r[k])).filter((v): v is number => typeof v === "number").sort((a, b) => a - b);
+  if (vals.length < 8) return undefined;
+  const p90 = vals[Math.floor(0.9 * (vals.length - 1))]!;
+  const max = vals.at(-1)!;
+  return p90 > 0 && max > 4 * p90 ? p90 * 1.5 : undefined;
+}
+
+export function MetricChart({ rows, config, series, format, bucketSeconds, label, syncId, onZoom, onPick, capOutliers, height = 190 }: {
   rows: Row[];
   config: ChartConfig;
   series: MetricSeries[];
@@ -40,8 +68,18 @@ export function MetricChart({ rows, config, series, format, bucketSeconds, label
   syncId?: string;
   onZoom?: (start: string, end: string) => void;
   onPick?: (start: string, end: string, key?: string) => void;
+  /** Lines only: cut the y-axis above rare spikes, naming the peak under the chart. */
+  capOutliers?: boolean;
   height?: number;
 }) {
+  const [fullScale, setFullScale] = useState(false);
+  const axis = axisTicks(rows, bucketSeconds);
+  const cap = capOutliers ? outlierCap(rows, series.map((s) => s.key)) : undefined;
+  const capped = cap != null && !fullScale;
+  const peak = cap == null ? undefined : rows.reduce<{ t: string; v: number; key: string } | undefined>((best, r) => {
+    for (const s of series) if (typeof r[s.key] === "number" && (!best || r[s.key] > best.v)) best = { t: r.t, v: r[s.key], key: s.key };
+    return best;
+  }, undefined);
   const [drag, setDrag] = useState<{ a: string; b: string } | null>(null);
   const end = (t: string) => new Date(new Date(t).getTime() + bucketSeconds * 1000).toISOString();
 
@@ -88,7 +126,7 @@ export function MetricChart({ rows, config, series, format, bucketSeconds, label
       onKeyDown={onKeyDown}
       onFocus={() => setFocused(true)}
       onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setFocused(false)}
-      className={onPick ? "cursor-pointer select-none" : onZoom ? "cursor-crosshair select-none" : undefined}
+      className={cx("relative", onPick ? "cursor-pointer select-none" : onZoom && "cursor-crosshair select-none")}
     >
       {onPick && <span id={hintId} className="sr-only">Arrow keys move between time buckets; Enter opens the traces of the bucket.</span>}
       {/* what the tooltip shows, read out as the active bucket changes */}
@@ -120,8 +158,8 @@ export function MetricChart({ rows, config, series, format, bucketSeconds, label
             ))}
           </defs>
           <CartesianGrid vertical={false} strokeDasharray="3 4" />
-          <XAxis dataKey="t" tickLine={false} axisLine={false} tickMargin={6} minTickGap={28} tickFormatter={(t) => bucketLabel(t, bucketSeconds)} />
-          <YAxis tickLine={false} axisLine={false} width={46} tickCount={4} tickFormatter={(v) => format(v)} allowDecimals={false} />
+          <XAxis dataKey="t" tickLine={false} axisLine={false} tickMargin={6} ticks={axis.ticks} interval={0} tickFormatter={(t) => bucketLabel(t, axis.days ? 86400 : bucketSeconds)} />
+          <YAxis tickLine={false} axisLine={false} width={46} tickCount={4} tickFormatter={(v) => format(v)} allowDecimals={false} domain={capped ? [0, cap] : undefined} allowDataOverflow={capped} />
           <ChartTooltip
             cursor={series.some((s) => s.type === "bar") ? true : { strokeWidth: 1 }}
             isAnimationActive={false}
@@ -147,6 +185,17 @@ export function MetricChart({ rows, config, series, format, bucketSeconds, label
           {drag && drag.a !== drag.b && <ReferenceArea x1={drag.a} x2={drag.b} strokeOpacity={0} fillOpacity={1} />}
         </ComposedChart>
       </ChartContainer>
+      {cap != null && peak && (
+        // over the chart's top edge, so a cut scale never changes the panel's height
+        <p className="absolute top-0 right-2 flex items-baseline gap-2 rounded bg-panel/90 px-1 text-[11px] whitespace-nowrap text-muted">
+          <span title={`${config[peak.key]?.label ?? peak.key} peaked at ${(config[peak.key]?.format ?? format)(peak.v)} (${bucketLabel(peak.t, bucketSeconds, true)}); the scale stops at ${format(cap)} so typical values stay readable.`}>
+            {capped && `Peak ${(config[peak.key]?.format ?? format)(peak.v)} off scale`}
+          </span>
+          <button type="button" className="text-info hover:underline" onClick={() => setFullScale(!fullScale)}>
+            {capped ? "Show all" : "Fit typical"}
+          </button>
+        </p>
+      )}
     </div>
   );
 }

@@ -747,7 +747,7 @@ export function FilterChips<T extends string>({ options, value, onChange, label,
           data-active={value === o}
           onClick={() => onChange(o)}
           className={cx(
-            "relative z-[1] inline-flex h-6 items-center gap-1 rounded-md px-2 text-[12px] font-normal whitespace-nowrap transition-colors duration-200",
+            "relative z-[1] inline-flex h-6 items-center gap-1 rounded-md px-2 text-[12px] pointer-coarse:h-9 pointer-coarse:px-3 font-normal whitespace-nowrap transition-colors duration-200",
             value === o ? "font-medium text-brand-fg" : "text-muted hover:bg-subtle hover:text-fg",
           )}
         >
@@ -762,8 +762,9 @@ export function FilterChips<T extends string>({ options, value, onChange, label,
 
 /** Optional per-column settings: `width` (any CSS length) pins the column width; columns without one share the rest. */
 /** `hideBelow` drops a secondary column on narrower screens instead of making the table scroll. */
-export type ColMeta = { width?: string; hideBelow?: "lg" | "xl" };
-const HIDE_BELOW = { lg: "max-lg:hidden", xl: "max-xl:hidden" } as const;
+export type ColMeta = { width?: string; hideBelow?: "md" | "lg" | "xl" };
+const HIDE_BELOW = { md: "max-md:hidden", lg: "max-lg:hidden", xl: "max-xl:hidden" } as const;
+const BREAKPOINTS = ["md", "lg", "xl"] as const;
 const hideClass = (meta: unknown) => {
   const h = (meta as ColMeta | undefined)?.hideBelow;
   return h ? HIDE_BELOW[h] : undefined;
@@ -800,24 +801,33 @@ export function DataTable<T>({ data, columns, onRowClick, rowHref, selected, emp
   // keep that width; the others share what is left, and cells clip content that does not fit.
   const fixedLayout = true;
   // Below this width the table scrolls instead of squeezing its flexible columns further.
-  const minWidth = `${columns.reduce((sum, c) => {
-    const w = (c.meta as ColMeta | undefined)?.width;
-    return sum + (w?.endsWith("rem") ? parseFloat(w) : 5);
+  // Columns hidden at a screen size do not count there, or the table would scroll for nothing.
+  const minWidth = (shownFrom: number) => `${columns.reduce((sum, c) => {
+    const m = c.meta as ColMeta | undefined;
+    if (m?.hideBelow && BREAKPOINTS.indexOf(m.hideBelow) >= shownFrom) return sum;
+    return sum + (m?.width?.endsWith("rem") ? parseFloat(m.width) : 5);
   }, 0)}rem`;
   return (
     <div>
     <div className="overflow-x-auto">
-      <table className={cx("w-full border-collapse text-left", fixedLayout && "table-fixed")} style={{ minWidth }}>
+      <table
+        className={cx("w-full min-w-(--min-sm) border-collapse text-left md:min-w-(--min-md) lg:min-w-(--min-lg) xl:min-w-(--min-xl)", fixedLayout && "table-fixed")}
+        style={{ "--min-sm": minWidth(0), "--min-md": minWidth(1), "--min-lg": minWidth(2), "--min-xl": minWidth(3) } as React.CSSProperties}
+      >
         {fixedLayout && (
           <colgroup>
-            {table.getVisibleLeafColumns().map((c) => <col key={c.id} style={{ width: (c.columnDef.meta as ColMeta | undefined)?.width }} />)}
+            {table.getVisibleLeafColumns().map((c) => <col key={c.id} className={hideClass(c.columnDef.meta)} style={{ width: (c.columnDef.meta as ColMeta | undefined)?.width }} />)}
           </colgroup>
         )}
         <thead>
           {table.getHeaderGroups().map((hg) => (
             <tr key={hg.id} className="border-b border-line bg-subtle/40">
               {hg.headers.map((h) => (
-                <th key={h.id} className={cx("h-9 overflow-hidden px-4 text-[12px] font-medium text-ellipsis whitespace-nowrap text-muted", hideClass(h.column.columnDef.meta))}>
+                <th
+                  key={h.id}
+                  aria-sort={!h.column.getCanSort() ? undefined : h.column.getIsSorted() === "asc" ? "ascending" : h.column.getIsSorted() === "desc" ? "descending" : "none"}
+                  className={cx("h-9 overflow-hidden px-4 text-[12px] font-medium text-ellipsis whitespace-nowrap text-muted", hideClass(h.column.columnDef.meta))}
+                >
                   {h.column.getCanSort() ? (
                     <button className="inline-flex items-center gap-1 hover:text-fg" onClick={h.column.getToggleSortingHandler()}>
                       {flexRender(h.column.columnDef.header, h.getContext())}
