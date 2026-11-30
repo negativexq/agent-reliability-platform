@@ -760,7 +760,7 @@ export function FilterChips<T extends string>({ options, value, onChange, label,
 
 // ------------------------------------------------------------------ table
 
-/** Optional per-column settings: `width` (any CSS length) pins the column width. */
+/** Optional per-column settings: `width` (any CSS length) pins the column width; columns without one share the rest. */
 /** `hideBelow` drops a secondary column on narrower screens instead of making the table scroll. */
 export type ColMeta = { width?: string; hideBelow?: "lg" | "xl" };
 const HIDE_BELOW = { lg: "max-lg:hidden", xl: "max-xl:hidden" } as const;
@@ -794,16 +794,15 @@ export function DataTable<T>({ data, columns, onRowClick, rowHref, selected, emp
     ...(paged ? { getPaginationRowModel: getPaginationRowModel(), initialState: { pagination: { pageIndex: 0, pageSize: pageSize as number } } } : {}),
   });
   const { pageIndex, pageSize: size } = table.getState().pagination;
-  // Columns that declare meta.width switch the table to a fixed layout: widths no longer depend on
-  // which rows are shown, so filters and pagination do not make the columns jump.
-  const fixedLayout = columns.some((c) => (c.meta as ColMeta | undefined)?.width);
-  // With table-fixed, unsized columns share what is left; keep them readable by letting the table scroll instead.
-  const minWidth = fixedLayout
-    ? `${columns.reduce((sum, c) => {
-        const w = (c.meta as ColMeta | undefined)?.width;
-        return sum + (w?.endsWith("rem") ? parseFloat(w) : 12);
-      }, 0)}rem`
-    : undefined;
+  // Tables always use a fixed layout: column widths never depend on which rows are shown, so
+  // filters, paging and loading more rows do not make the columns jump. Columns with meta.width
+  // keep that width; the others share what is left, and cells clip content that does not fit.
+  const fixedLayout = true;
+  // Below this width the table scrolls instead of squeezing its flexible columns further.
+  const minWidth = `${columns.reduce((sum, c) => {
+    const w = (c.meta as ColMeta | undefined)?.width;
+    return sum + (w?.endsWith("rem") ? parseFloat(w) : 5);
+  }, 0)}rem`;
   return (
     <div>
     <div className="overflow-x-auto">
@@ -817,7 +816,7 @@ export function DataTable<T>({ data, columns, onRowClick, rowHref, selected, emp
           {table.getHeaderGroups().map((hg) => (
             <tr key={hg.id} className="border-b border-line bg-subtle/40">
               {hg.headers.map((h) => (
-                <th key={h.id} className={cx("h-9 px-4 text-[12px] font-medium whitespace-nowrap text-muted", hideClass(h.column.columnDef.meta))}>
+                <th key={h.id} className={cx("h-9 overflow-hidden px-4 text-[12px] font-medium text-ellipsis whitespace-nowrap text-muted", hideClass(h.column.columnDef.meta))}>
                   {h.column.getCanSort() ? (
                     <button className="inline-flex items-center gap-1 hover:text-fg" onClick={h.column.getToggleSortingHandler()}>
                       {flexRender(h.column.columnDef.header, h.getContext())}
