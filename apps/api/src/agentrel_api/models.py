@@ -33,7 +33,7 @@ from agentrel_api.modules.scenarios.models import (
     TestSuite,
 )
 from agentrel_api.modules.security.models import SecurityFinding
-from agentrel_api.modules.tracing.models import Span, Trace
+from agentrel_api.modules.tracing.models import Span, Trace, TraceSession
 from agentrel_api.workers.models import Job
 
 __all__ = [
@@ -62,6 +62,7 @@ __all__ = [
     "TestSuite",
     "Span",
     "Trace",
+    "TraceSession",
     "Job",
     "Annotation",
     "AnnotationTask",

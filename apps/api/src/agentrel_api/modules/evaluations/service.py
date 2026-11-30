@@ -34,6 +34,7 @@ from agentrel_api.modules.scenarios.models import (
     SuiteScenario,
     TestSuite,
 )
+from agentrel_api.modules.tracing import sessions as trace_sessions
 from agentrel_api.modules.tracing import usage as trace_usage
 from agentrel_api.modules.tracing.models import Span, Trace
 from agentrel_api.modules.tracing.normalize import mask_pii
@@ -417,6 +418,7 @@ def persist_outcome(
                 span_count=len(o.spans),
                 attributes={"run_id": str(run_id)},
                 **trace_usage.summarize(o.spans),
+                **trace_sessions.identity(o.spans),
                 created_at=utcnow(),
             )
             .on_conflict_do_nothing(index_elements=["workspace_id", "trace_id"])
@@ -426,6 +428,7 @@ def persist_outcome(
             .values([{**s, "workspace_id": ws_id} for s in o.spans])
             .on_conflict_do_nothing(index_elements=["workspace_id", "trace_id", "span_id"])
         )
+        trace_sessions.refresh(db, ws_id, trace_sessions.identity(o.spans)["session_id"])
     if o.results:
         db.execute(
             insert(EvaluationResult)

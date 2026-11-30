@@ -16,6 +16,7 @@ class Trace(IdMixin, CreatedMixin, Base):
     __table_args__ = (
         UniqueConstraint("workspace_id", "trace_id"),
         Index("ix_traces_ws_started", "workspace_id", "started_at"),
+        Index("ix_traces_ws_session_started", "workspace_id", "session_id", "started_at"),
     )
     workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
     trace_id: Mapped[str] = mapped_column(String(32))
@@ -31,6 +32,35 @@ class Trace(IdMixin, CreatedMixin, Base):
     span_count: Mapped[int] = mapped_column(Integer, default=0)
     attributes: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     # Rolled up from the spans (see tracing.usage). NULL means not reported, never zero.
+    models: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    input_tokens: Mapped[int | None] = mapped_column(Integer)
+    output_tokens: Mapped[int | None] = mapped_column(Integer)
+    cost_usd: Mapped[float | None] = mapped_column(Float)
+    # The conversation and end user the trace belongs to, as the agent reported them
+    # (`session.id` / `gen_ai.conversation.id`, `user.id` / `enduser.id`).
+    session_id: Mapped[str | None] = mapped_column(String(200))
+    user_id: Mapped[str | None] = mapped_column(String(200))
+
+
+class TraceSession(IdMixin, CreatedMixin, Base):
+    """One conversation: the traces that share a session id, summarized.
+
+    Derived data, rebuilt from its traces whenever one of them changes (tracing.sessions), so
+    the sessions list is a plain indexed read instead of a GROUP BY over every trace.
+    """
+
+    __tablename__ = "trace_sessions"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "session_id"),
+        Index("ix_trace_sessions_ws_last", "workspace_id", "last_at", "id"),
+    )
+    workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
+    session_id: Mapped[str] = mapped_column(String(200))
+    user_id: Mapped[str | None] = mapped_column(String(200))
+    trace_count: Mapped[int] = mapped_column(Integer, default=0)
+    error_count: Mapped[int] = mapped_column(Integer, default=0)
+    first_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     models: Mapped[list[str]] = mapped_column(JSONB, default=list)
     input_tokens: Mapped[int | None] = mapped_column(Integer)
     output_tokens: Mapped[int | None] = mapped_column(Integer)

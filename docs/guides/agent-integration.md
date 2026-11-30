@@ -68,6 +68,25 @@ providers** (input and output USD per 1M tokens, matched on the provider's model
 snapshot such as `gpt-4o-mini-2024-07-18` takes the price of `gpt-4o-mini`). A trace's cost
 is the sum over its LLM spans, and stays `unknown` if any of them has no cost: never zero.
 
+### Sessions (conversations)
+
+Set the conversation id on any span of each trace, and the traces of one conversation are
+grouped into a session under **Sessions**:
+
+| What | Keys, first match wins |
+|---|---|
+| Session | `session.id` (OpenTelemetry, OpenInference), `gen_ai.conversation.id` (GenAI) |
+| End user | `user.id`, `enduser.id` |
+| Turn input | `input.value`, `gen_ai.input.messages` (last user message), `gen_ai.prompt`, `input.message` |
+| Turn output | `output.value`, `gen_ai.output.messages` (first assistant message), `gen_ai.completion`, `output.message` |
+
+The first span (by start time) that names a session or user decides; a later batch of the same
+trace may be the one that names it. Each session lists its turns in order with the user's input,
+the agent's output, status, duration, tokens and cost, and links to each trace. A session's cost
+is unknown when any turn's cost is. `GET /api/v1/sessions` lists sessions (search with `q`,
+filter with `user_id`), `GET /api/v1/sessions/{id}` returns one with its turns, and
+`GET /api/v1/traces?session_id=` lists a session's traces.
+
 Native span:
 
 ```json

@@ -5,7 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects.postgresql import array, insert
 from sqlalchemy.orm import Session
 
 from agentrel_api.core.auth import Principal, reader, writer
@@ -13,8 +13,8 @@ from agentrel_api.core.db import get_db, utcnow
 from agentrel_api.core.errors import NotFound, ValidationFailed
 from agentrel_api.core.pagination import page
 from agentrel_api.modules.evaluations.models import EvaluationResult, ScenarioExecution
-from agentrel_api.modules.tracing import usage
-from agentrel_api.modules.tracing.models import Span, Trace
+from agentrel_api.modules.tracing import sessions, usage
+from agentrel_api.modules.tracing.models import Span, Trace, TraceSession
 from agentrel_api.modules.tracing.normalize import SpanFormatError, from_otlp_json, normalize_span
 
 router = APIRouter(tags=["traces"])
@@ -44,7 +44,7 @@ def _span_out(s: Span) -> dict[str, Any]:
     }
 
 
-def _usage_out(t: Trace) -> dict[str, Any]:
+def _usage_out(t: Trace | TraceSession) -> dict[str, Any]:
     return {
         "models": t.models or [],
         "input_tokens": t.input_tokens,
@@ -99,6 +99,18 @@ def _store(
                 existing.status = "error"
         db.flush()
         usage.rollup(db, p.workspace_id, trace_id)
+        # The conversation this trace belongs to (a later batch may be the first to name it).
+        trace = db.scalar(
+            select(Trace).where(Trace.workspace_id == p.workspace_id, Trace.trace_id == trace_id)
+        )
+        if trace is not None:
+            before = trace.session_id
+            ident = sessions.stored_identity(db, p.workspace_id, trace_id)
+            trace.session_id, trace.user_id = ident["session_id"], ident["user_id"]
+            db.flush()
+            if before and before != trace.session_id:
+                sessions.refresh(db, p.workspace_id, before)
+            sessions.refresh(db, p.workspace_id, trace.session_id)
     db.commit()
     return {"accepted_spans": len(spans), "traces": sorted(by_trace)}
 
@@ -128,6 +140,7 @@ def ingest_otlp(body: dict[str, Any], db: Session = Depends(get_db), p: Principa
 def list_traces(
     source: str | None = None,
     status: str | None = None,
+    session_id: str | None = None,
     q: str | None = None,
     limit: int = 50,
     cursor: str | None = None,
@@ -140,6 +153,8 @@ def list_traces(
         query = query.where(Trace.source == source)
     if status:
         query = query.where(Trace.status == status)
+    if session_id:
+        query = query.where(Trace.session_id == session_id)
     if q:
         query = query.where(Trace.root_name.ilike(f"%{q}%") | (Trace.trace_id == q.lower()))
     total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
@@ -166,6 +181,8 @@ def list_traces(
                 if t.started_at and t.ended_at
                 else None,
                 **_usage_out(t),
+                "session_id": t.session_id,
+                "user_id": t.user_id,
             }
             for t in rows
         ],
@@ -227,9 +244,99 @@ def get_trace(
         "ended_at": t.ended_at,
         "span_count": t.span_count,
         **_usage_out(t),
+        "session_id": t.session_id,
+        "user_id": t.user_id,
         "execution": execution,
         "evaluator_evidence": evidence,
         "spans": [_span_out(s) for s in spans],
         "limit": limit,
         "offset": offset,
+    }
+
+
+def _session_out(s: TraceSession) -> dict[str, Any]:
+    return {
+        "session_id": s.session_id,
+        "user_id": s.user_id,
+        "trace_count": s.trace_count,
+        "error_count": s.error_count,
+        "first_at": s.first_at,
+        "last_at": s.last_at,
+        "duration_ms": (s.last_at - s.first_at).total_seconds() * 1000 if s.first_at and s.last_at else None,
+        **_usage_out(s),
+    }
+
+
+@router.get("/sessions")
+def list_sessions(
+    q: str | None = None,
+    user_id: str | None = None,
+    limit: int = 50,
+    cursor: str | None = None,
+    db: Session = Depends(get_db),
+    p: Principal = Depends(reader),
+):
+    """Conversations, most recently active first."""
+    query = select(TraceSession).where(TraceSession.workspace_id == p.workspace_id)
+    if user_id:
+        query = query.where(TraceSession.user_id == user_id)
+    if q:
+        query = query.where(TraceSession.session_id.ilike(f"%{q}%") | TraceSession.user_id.ilike(f"%{q}%"))
+    total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
+    rows, next_cursor = page(
+        db, query, TraceSession.last_at, TraceSession.id, cursor, limit, key=lambda r: (r.last_at, r.id)
+    )
+    return {"items": [_session_out(s) for s in rows], "total": total, "next_cursor": next_cursor}
+
+
+MAX_SESSION_TURNS = 500
+
+
+@router.get("/sessions/{session_id}")
+def get_session(session_id: str, db: Session = Depends(get_db), p: Principal = Depends(reader)):
+    """One conversation: its traces in order, each with the turn's input and output text."""
+    s = db.scalar(
+        select(TraceSession).where(
+            TraceSession.workspace_id == p.workspace_id, TraceSession.session_id == session_id
+        )
+    )
+    if s is None:
+        raise NotFound("session not found")
+    traces = db.scalars(
+        select(Trace)
+        .where(Trace.workspace_id == p.workspace_id, Trace.session_id == session_id)
+        .order_by(Trace.started_at, Trace.id)
+        .limit(MAX_SESSION_TURNS)
+    ).all()
+    keys = array(list(sessions.INPUT_KEYS + sessions.OUTPUT_KEYS))
+    spans_by_trace: dict[str, list[Span]] = defaultdict(list)
+    if traces:
+        for sp in db.scalars(
+            select(Span).where(
+                Span.workspace_id == p.workspace_id,
+                Span.trace_id.in_([t.trace_id for t in traces]),
+                Span.attributes.has_any(keys),  # type: ignore[attr-defined]
+            )
+        ):
+            spans_by_trace[sp.trace_id].append(sp)
+    return {
+        **_session_out(s),
+        "turns": [
+            {
+                "trace_id": t.trace_id,
+                "root_name": t.root_name,
+                "status": t.status,
+                "source": t.source,
+                "started_at": t.started_at,
+                "duration_ms": (t.ended_at - t.started_at).total_seconds() * 1000
+                if t.started_at and t.ended_at
+                else None,
+                "span_count": t.span_count,
+                "user_id": t.user_id,
+                **_usage_out(t),
+                **sessions.turn_texts(spans_by_trace.get(t.trace_id, [])),
+            }
+            for t in traces
+        ],
+        "truncated": s.trace_count > len(traces),
     }
