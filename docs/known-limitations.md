@@ -125,9 +125,19 @@ Stated plainly so nobody mistakes them for features.
   SDK). State verification through the sandbox is the independent check.
 - **Sandbox semantics are the agent owner's responsibility.**
 
+## Production monitoring (Phase 6)
+
+- Monitors check only what a trace shows: no system state, so state checks are not allowed and
+  output checks need the agent to report its reply.
+- Failure-rate findings compare count windows per monitor, not per agent version; during a
+  rollout both versions can be in one window (the evidence lists them).
+- Findings are not delivered anywhere (no webhooks, e-mail or Slack) and are not grouped into
+  incidents; the console and the bell are the only surfaces.
+- A regression draft needs a fixture added by hand: production data is never copied.
+
 ## Platform
 
-- No runtime monitoring, production guardrail service, red-team generation, SSO or
+- No production guardrail service, red-team generation, SSO or
   multi-region. Cost metrics in policies evaluate to `MISSING_EVIDENCE`.
 - **API keys only** (hashed SHA-256, shown once, workspace-scoped). Managed in Settings; no
   OIDC/SAML, no key expiry or scopes beyond role.

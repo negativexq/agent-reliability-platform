@@ -67,9 +67,15 @@ Future = documented, not exposed in UI until built.
 - [ ] Kubernetes / Compose adapters, multi-replica and traffic shifting (canary)
 - [ ] Periodic health monitoring (Phase 6), migration compatibility metadata
 
-## Phase 6 — Production operations
-Sampled online evaluation, monitoring dashboards (ECharts), alerts, incidents,
-trace → regression workflow.
+## Phase 6 — Production operations (in progress)
+- [x] Sampled online evaluation (monitors, deterministic sampling, immutable results)
+- [x] Regression detection: critical failures and failure-rate rises (Wilson intervals) as findings
+- [x] Trace → regression workflow (draft from a failed production check, link to the finding)
+- [x] Synthetic production traffic tool for the demo
+- [ ] Alert delivery (webhooks, e-mail, Slack) and notification rules
+- [ ] Incidents grouping findings, with timeline and owner
+- [ ] Periodic deployment health monitoring with auto-rollback
+- [ ] Monitoring dashboards per monitor (failure rate over time)
 
 ## Phase 7 — Hardening
 Sessions/SSO, rate limits, retention, load tests, backup/restore, on-prem guide.

@@ -1,10 +1,11 @@
 # PROGRESS
 
-_Last updated: 2026-11-29_
+_Last updated: 2026-11-30_
 
 ## Current phase
 
-**Phase 5: release engineering, complete.** Next: Phase 6 (see bottom).
+**Phase 6: production operations, in progress.** Online evaluation, findings and
+trace → regression are done; alerts, incidents and dashboards are not (see bottom).
 
 ## Phase 0 — foundations (done)
 
@@ -200,9 +201,25 @@ state change; a 0.6 ms latency change was labelled "regressed"; a calibration on
 counted for others; unmeasurable false pass rate was silently accepted; migration `0002`
 downgrade failed with judge-qualified evaluator versions.
 
+## Phase 6 — production operations (in progress)
+
+| Area | What exists |
+|---|---|
+| Monitors | per-agent checks on production traces, restricted to evaluators a trace can answer (`online: true`); deterministic hash sampling; settle delay before checking; versioned (checks/severity changes start a new version); pause/resume; audited |
+| Online evaluation | one immutable result per (monitor, trace) with per-check evidence; output checks INCONCLUSIVE without a reported reply; agent version from `agent_version_id` or OTLP `service.name` / `service.version` |
+| Findings | critical check failure → finding at once; failure-rate regression = newest window vs baseline by count, min rise + non-overlapping 95% Wilson intervals, per monitor version; one live finding per key; acknowledge / resolve (note or linked test) with audit; recurrence after resolve opens a new one |
+| Trace → regression | draft scenario from a failed online check (session turns up to the failed one, monitor checks as assertions, tagged regression/production), reviewed and saved by a person; resolving a finding can link it |
+| Traffic | `python -m agentrel_api.traffic` sends scripted, fault-free scenario conversations to a version or environment and reports the spans (demo step 16) |
+| UI | Monitors (list, form, detail with results), Findings (list, detail with window comparison), Production checks on the trace page, findings in the bell |
+
+Tests: `tests/integration/test_online_evaluation.py` (validation, sampling, regression and
+critical findings, inconclusive replies, OTLP attribution, demo v1 clean / v2 approval bypass).
+
 ## Decisions
 
-ADR-0016 (image id as artifact digest; evidence must come from a deployment of that digest;
+ADR-0017 (monitors run only trace-answerable checks; deterministic sampling; immutable results;
+critical failures open findings at once; rate findings need a minimum rise and non-overlapping
+Wilson intervals within one monitor version; trace → regression is a reviewed draft). ADR-0016 (image id as artifact digest; evidence must come from a deployment of that digest;
 gated promotion with deterministic checks; operator-only targets; hardened Docker adapter;
 rollback to a previously approved artifact; CI cannot approve REVIEW). ADR-0015 (deterministic guardrail engine; capability tokens verified by the system of record
 as the enforcement boundary; bound single-use approvals; immutable security findings with
@@ -232,5 +249,6 @@ See [docs/known-limitations.md](docs/known-limitations.md).
 
 ## Next recommended step
 
-Phase 6, production operations: sampled online evaluation of deployed versions, periodic
-health monitoring with auto-rollback, dashboards, alerts, incidents and trace → regression.
+Finish Phase 6: alert delivery (webhook / e-mail) for findings, incidents that group findings,
+periodic health monitoring with auto-rollback, and monitoring dashboards. Then Phase 7
+(retention first).
