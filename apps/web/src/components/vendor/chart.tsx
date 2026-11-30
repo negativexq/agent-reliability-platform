@@ -8,6 +8,7 @@
 import * as React from "react";
 import * as RechartsPrimitive from "recharts";
 import { cx } from "../ui";
+import { LOCALE } from "../../lib/format";
 
 export type ChartConfig = Record<
   string,
@@ -45,7 +46,9 @@ export function ChartContainer({ id, className, children, config, style, ...prop
           "flex justify-center text-[11px]",
           "[&_.recharts-cartesian-axis-tick_text]:fill-faint [&_.recharts-cartesian-grid_line]:stroke-line",
           "[&_.recharts-curve.recharts-tooltip-cursor]:stroke-line-strong [&_.recharts-rectangle.recharts-tooltip-cursor]:fill-subtle",
-          "[&_.recharts-reference-area-rect]:fill-info/10 [&_.recharts-layer]:outline-hidden [&_.recharts-surface]:outline-hidden",
+          "[&_.recharts-reference-area-rect]:fill-info/10 [&_.recharts-layer]:outline-hidden [&_.recharts-surface]:rounded-md [&_.recharts-surface]:outline-hidden",
+          // keyboard focus on an interactive chart is visible
+          "[&_.recharts-surface:focus-visible]:outline-solid [&_.recharts-surface:focus-visible]:outline-2 [&_.recharts-surface:focus-visible]:outline-offset-2 [&_.recharts-surface:focus-visible]:outline-info",
           className,
         )}
         style={{ ...Object.fromEntries(Object.entries(config).map(([k, c]) => [`--color-${k}`, c.color])), ...style } as React.CSSProperties}
@@ -93,7 +96,7 @@ export function ChartTooltipContent({ active, payload, label, labelFormatter, re
             <div key={key} className="flex items-center gap-2">
               <Swatch kind={c?.indicator} color={c?.color ?? item.color ?? "currentColor"} />
               <span className="text-muted">{c?.label ?? key}</span>
-              <span className="ml-auto pl-3 font-medium text-fg tabular-nums">{c?.format ? c.format(v) : v?.toLocaleString() ?? "—"}</span>
+              <span className="ml-auto pl-3 font-medium text-fg tabular-nums">{c?.format ? c.format(v) : v?.toLocaleString(LOCALE) ?? "—"}</span>
             </div>
           );
         })}

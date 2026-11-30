@@ -1,6 +1,7 @@
 import type React from "react";
-import { useRef, useState } from "react";
-import { Area, Bar, CartesianGrid, ComposedChart, Line, ReferenceArea, XAxis, YAxis } from "recharts";
+import { useEffect, useId, useRef, useState } from "react";
+import { Area, Bar, CartesianGrid, ComposedChart, Line, ReferenceArea, useActiveTooltipLabel, XAxis, YAxis } from "recharts";
+import { LOCALE } from "../lib/format";
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "./vendor/chart";
 
 /**
@@ -16,10 +17,17 @@ type Row = Record<string, any> & { t: string };
 
 export function bucketLabel(iso: string, bucketSeconds: number, long = false) {
   const d = new Date(iso);
-  const day = d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const day = d.toLocaleDateString(LOCALE, { month: "short", day: "numeric" });
   if (bucketSeconds >= 86400) return day;
-  const time = d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  const time = d.toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   return long || bucketSeconds >= 6 * 3600 ? `${day} ${time}` : time;
+}
+
+/** Reports the bucket the tooltip is on, whether the pointer or the arrow keys put it there. */
+function ActiveBucket({ onChange }: { onChange: (label: string | undefined) => void }) {
+  const label = useActiveTooltipLabel();
+  useEffect(() => onChange(label == null ? undefined : String(label)), [label, onChange]);
+  return null;
 }
 
 export function MetricChart({ rows, config, series, format, bucketSeconds, label, syncId, onZoom, onPick, height = 190 }: {
@@ -43,6 +51,18 @@ export function MetricChart({ rows, config, series, format, bucketSeconds, label
   // crossed a bucket does nothing rather than open the bucket it started in
   const downAt = useRef<{ x: number; y: number } | null>(null);
 
+  // keyboard: the chart's arrow keys move the active bucket, Enter or Space opens it
+  const [active, setActive] = useState<string | undefined>();
+  // charts share a crosshair, so only the focused one reads its bucket out
+  const [focused, setFocused] = useState(false);
+  const hintId = useId();
+  const activeRow = active ? rows.find((r) => r.t === active) : undefined;
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (!onPick || !active || (e.key !== "Enter" && e.key !== " ")) return;
+    e.preventDefault();
+    onPick(active, end(active));
+  };
+
   const finish = (e?: React.MouseEvent) => {
     const moved = !!(e && downAt.current && Math.hypot(e.clientX - downAt.current.x, e.clientY - downAt.current.y) > 5);
     downAt.current = null;
@@ -61,9 +81,23 @@ export function MetricChart({ rows, config, series, format, bucketSeconds, label
   };
 
   return (
-    <div role="img" aria-label={label} className={onPick ? "cursor-pointer select-none" : onZoom ? "cursor-crosshair select-none" : undefined}>
+    <div
+      role="group"
+      aria-label={label}
+      aria-describedby={onPick ? hintId : undefined}
+      onKeyDown={onKeyDown}
+      onFocus={() => setFocused(true)}
+      onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setFocused(false)}
+      className={onPick ? "cursor-pointer select-none" : onZoom ? "cursor-crosshair select-none" : undefined}
+    >
+      {onPick && <span id={hintId} className="sr-only">Arrow keys move between time buckets; Enter opens the traces of the bucket.</span>}
+      {/* what the tooltip shows, read out as the active bucket changes */}
+      <span className="sr-only" aria-live="polite">
+        {focused && activeRow && `${bucketLabel(activeRow.t, bucketSeconds, true)}: ${series.map((x) => `${config[x.key]?.label ?? x.key} ${(config[x.key]?.format ?? format)(activeRow[x.key])}`).join(", ")}`}
+      </span>
       <ChartContainer config={config} style={{ height }}>
         <ComposedChart
+          accessibilityLayer={!!onPick}
           data={rows}
           syncId={syncId}
           margin={{ top: 8, right: 8, bottom: 0, left: 0 }}
@@ -105,6 +139,7 @@ export function MetricChart({ rows, config, series, format, bucketSeconds, label
             }
             return <Line key={s.key} dataKey={s.key} type="monotone" stroke={color} strokeWidth={2} strokeDasharray={c?.indicator === "dashed" ? "5 4" : undefined} connectNulls={false} dot={false} activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--panel)" }} isAnimationActive={false} />;
           })}
+          <ActiveBucket onChange={setActive} />
           {drag && drag.a !== drag.b && <ReferenceArea x1={drag.a} x2={drag.b} strokeOpacity={0} fillOpacity={1} />}
         </ComposedChart>
       </ChartContainer>

@@ -12,7 +12,7 @@ import { ContributionGraph, ContributionGraphBlock, ContributionGraphCalendar, C
 import { Popover, PopoverClose, PopoverPopup, PopoverTrigger } from "../components/vendor/popover";
 import { cx, DataTable, Empty, FilterChips, PageHeader, Panel, Query, Select } from "../components/ui";
 import { api } from "../lib/api";
-import { ms, pct, tokens, usd } from "../lib/format";
+import { LOCALE, ms, pct, tokens, usd } from "../lib/format";
 
 const WINDOWS = ["24h", "7d", "30d"] as const;
 type Window = (typeof WINDOWS)[number];
@@ -36,11 +36,11 @@ function useRange() {
 function rangeText(start: string, end: string) {
   const a = new Date(start), b = new Date(end);
   const sameDay = a.toDateString() === new Date(b.getTime() - 1).toDateString();
-  const day = (d: Date) => d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-  const time = (d: Date) => d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  const day = (d: Date) => d.toLocaleDateString(LOCALE, { month: "short", day: "numeric" });
+  const time = (d: Date) => d.toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   const utcMidnight = (d: Date) => d.getUTCHours() === 0 && d.getUTCMinutes() === 0;
   if (utcMidnight(a) && utcMidnight(b) && a.getHours() !== 0) {
-    const utcDay = (d: Date) => d.toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
+    const utcDay = (d: Date) => d.toLocaleDateString(LOCALE, { month: "short", day: "numeric", timeZone: "UTC" });
     const last = new Date(b.getTime() - 1);
     return utcDay(a) === utcDay(last) ? `${utcDay(a)} UTC` : `${utcDay(a)} – ${utcDay(last)} UTC`;
   }
@@ -123,7 +123,7 @@ function ActivityPanel({ source, onPick }: { source: string; onPick: (start: str
           <h2 className="text-[13px] font-medium">Activity</h2>
           <div className="mt-0.5 text-xs text-muted" aria-live="polite">
             {hover
-              ? `${new Date(`${hover.date}T00:00:00Z`).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" })}: ${count(hover.traces)} traces${hover.errors ? `, ${count(hover.errors)} failed` : ""}`
+              ? `${new Date(`${hover.date}T00:00:00Z`).toLocaleDateString(LOCALE, { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" })}: ${count(hover.traces)} traces${hover.errors ? `, ${count(hover.errors)} failed` : ""}`
               : q.isLoading || q.error || !days.length
                 ? "Traces per day over the last 52 weeks (UTC)."
                 : total === 0
@@ -171,7 +171,7 @@ function ActivityPanel({ source, onPick }: { source: string; onPick: (start: str
   );
 }
 
-const count = (v: number | null | undefined) => (v == null ? "—" : v >= 10_000 ? tokens(v) : v.toLocaleString());
+const count = (v: number | null | undefined) => (v == null ? "—" : v >= 10_000 ? tokens(v) : v.toLocaleString(LOCALE));
 
 /** The value, re-keyed so a change cross-fades in place instead of snapping. */
 function Num({ children }: { children: string }) {
@@ -199,15 +199,16 @@ function Delta({ now, before, better, kind = "rel" }: { now: number | null; befo
 }
 
 /** A stat card. With `to` the whole card opens that page (a stretched link), and links in `foot` stay their own. */
-function Kpi({ label, value, delta, spark, color, foot, to, toLabel }: { label: string; value: string; delta: React.ReactNode; spark?: (number | null)[]; color?: string; foot?: React.ReactNode; to?: string; toLabel?: string }) {
+function Kpi({ label, value, delta, spark, color, foot, to, toLabel, hint }: { label: string; value: string; delta: React.ReactNode; spark?: (number | null)[]; color?: string; foot?: React.ReactNode; to?: string; toLabel?: string; hint?: string }) {
   return (
     <div className={cx("relative flex min-w-0 flex-col rounded-xl border border-line bg-panel px-4 pt-3.5 pb-3 shadow-[var(--shadow-card)]", to && "transition-colors hover:border-line-strong has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-info/50")}>
       {to ? (
-        <Link to={to} aria-label={toLabel} className="group text-[12.5px] text-muted outline-none after:absolute after:inset-0 after:rounded-xl">
-          {label}
-          <CaretRightIcon size={11} weight="bold" className="ml-0.5 inline opacity-0 transition-opacity group-hover:opacity-100" aria-hidden />
+        <Link to={to} aria-label={toLabel} title={hint} className="group flex items-center justify-between gap-2 text-[12.5px] text-muted outline-none after:absolute after:inset-0 after:rounded-xl">
+          <span className="truncate">{label}</span>
+          {/* always visible, so the card reads as a link without hovering (and on touch) */}
+          <CaretRightIcon size={12} weight="bold" className="shrink-0 text-faint transition-colors group-hover:text-info" aria-hidden />
         </Link>
-      ) : <div className="text-[12.5px] text-muted">{label}</div>}
+      ) : <div className="text-[12.5px] text-muted" title={hint}>{label}</div>}
       <div className="mt-2 flex h-8 items-end justify-between gap-2">
         <div className="text-[26px] leading-none font-semibold tracking-tight tabular-nums"><Num>{value}</Num></div>
         {spark && spark.some((v) => v) && <Sparkline values={spark} color={color} className="hidden h-8 w-20 min-w-0 shrink xl:block" />}
@@ -264,13 +265,13 @@ const SERIES: Record<string, MetricSeries[]> = {
   cost: [{ key: "cost_usd", type: "bar" }],
 };
 
-/** Loading placeholder in the dashboard's own shape: five stat cards, four charts, two tables. */
+/** Loading placeholder in the dashboard's own shape: six stat cards, four charts, two tables. */
 function MetricsSkeleton() {
   const bars = [38, 52, 30, 64, 46, 72, 58, 40, 66, 84, 70, 50, 62, 44, 76, 56, 34, 60];
   return (
     <div className="space-y-4" role="status" aria-label="Loading metrics">
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5 [&>:last-child]:col-span-2 lg:[&>:last-child]:col-span-1">
-        {[0, 1, 2, 3, 4].map((i) => (
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+        {[0, 1, 2, 3, 4, 5].map((i) => (
           <div key={i} className="rounded-xl border border-line bg-panel px-4 pt-3.5 pb-3 shadow-[var(--shadow-card)]">
             <span className="skeleton block h-3 w-20 rounded opacity-70" />
             <div className="mt-2.5 flex items-end justify-between gap-2">
@@ -368,11 +369,19 @@ export function MetricsPage() {
           const pick = (extra: (key?: string) => Record<string, string>) => (start: string, end: string, key?: string) => navigate(traces(extra(key), bucket(start, end)));
           return (
             <div className="animate-fade space-y-4">
-              <div className="grid grid-cols-2 gap-3 lg:grid-cols-5 [&>:last-child]:col-span-2 lg:[&>:last-child]:col-span-1">
+              <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
                 <Kpi label="Traces" value={count(t.traces)} spark={d.series.map((r: any) => r.traces)} color="var(--info)" to={traces()} toLabel={`Traces: ${count(t.traces)}. Open these traces`}
                   delta={<Delta now={t.traces} before={p.traces} />} foot={t.sessions ? <Link to="/sessions" className="hover:text-fg hover:underline">{count(t.sessions)} sessions</Link> : undefined} />
-                <Kpi label="Failure rate" to={traces({ status: "error" })} toLabel={`Failure rate: ${pct(t.error_rate)}. Open the ${count(t.errors)} failed traces`} value={pct(t.error_rate)} spark={d.series.map((r: any) => (r.traces ? r.errors / r.traces : null))} color="var(--fail)"
+                <Kpi label="Trace failure rate" hint="Runs that ended in an error. A run can still end ok after a failed or blocked tool call: those are under Tool-call failures."
+                  to={t.errors ? traces({ status: "error" }) : undefined} toLabel={`Trace failure rate: ${pct(t.error_rate)}. Open the ${count(t.errors)} failed traces`} value={pct(t.error_rate)} spark={d.series.map((r: any) => (r.traces ? r.errors / r.traces : null))} color="var(--fail)"
                   delta={<Delta now={t.error_rate} before={p.error_rate} better="down" kind="pts" />} foot={`${count(t.errors)} failed`} />
+                <Kpi label="Tool-call failures"
+                  hint={t.tool_calls ? `Tool calls that failed (${count(t.tool_failed)}) or were blocked by a policy (${count(t.tool_blocked)}), out of ${count(t.tool_calls)} calls in the range.` : "Tool calls that failed or were blocked by a policy."}
+                  value={t.tool_calls ? pct((t.tool_failed + t.tool_blocked) / t.tool_calls) : "—"}
+                  to={t.tool_failed ? traces({ tool_status: "failed" }) : t.tool_blocked ? traces({ tool_status: "blocked" }) : undefined}
+                  toLabel={`Tool-call failures: ${count(t.tool_failed)} failed and ${count(t.tool_blocked)} blocked of ${count(t.tool_calls)} calls. Open the traces with a ${t.tool_failed ? "failed" : "blocked"} call`}
+                  delta={<Delta now={t.tool_calls ? (t.tool_failed + t.tool_blocked) / t.tool_calls : null} before={p.tool_calls ? (p.tool_failed + p.tool_blocked) / p.tool_calls : null} better="down" kind="pts" />}
+                  foot={t.tool_calls ? `${count(t.tool_failed + t.tool_blocked)} of ${count(t.tool_calls)} calls` : "no tool calls"} />
                 <Kpi label="Latency p95" to={traces({ sort: "slowest" })} toLabel={`Latency p95: ${ms(t.p95_ms)}. Open the slowest traces`} value={ms(t.p95_ms)} spark={d.series.map((r: any) => r.p95_ms)} color="var(--info)"
                   delta={<Delta now={t.p95_ms} before={p.p95_ms} better="down" />} foot={`p50 ${ms(t.p50_ms)}`} />
                 <Kpi label="Tokens" value={tokens((t.input_tokens ?? 0) + (t.output_tokens ?? 0) || null)} spark={d.series.map((r: any) => r.tokens)} color="var(--cat-violet)"
@@ -392,10 +401,10 @@ export function MetricsPage() {
                 </Panel>
               ) : (<>
               <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-                <ChartPanel title="Traces" total={`${count(t.traces)} ${custom ? `between ${rangeLabel}` : `in the ${rangeLabel.toLowerCase()}`}`} config={VOLUME}>
+                <ChartPanel title="Traces" total={`${count(t.traces)} ${custom ? `between ${rangeLabel}` : `in the ${rangeLabel.toLowerCase()}`} · click a bar to open its traces`} config={VOLUME}>
                   <MetricChart syncId="metrics" onZoom={zoom} onPick={pick((k): Record<string, string> => (k === "errors" ? { status: "error" } : k === "ok" ? { status: "ok" } : {}))} rows={rows} config={VOLUME} series={SERIES.volume!} format={count} bucketSeconds={d.bucket_seconds} label={`Traces per bucket, ${rangeLabel}: ${t.traces} total, ${t.errors} failed`} />
                 </ChartPanel>
-                <ChartPanel title="Latency" total="Trace duration, per bucket" config={LATENCY}>
+                <ChartPanel title="Latency" total="Trace duration, per bucket · click to open the slowest" config={LATENCY}>
                   <MetricChart syncId="metrics" onZoom={zoom} onPick={pick(() => ({ sort: "slowest" }))} rows={rows} config={LATENCY} series={SERIES.latency!} format={ms} bucketSeconds={d.bucket_seconds} label={`Trace latency, ${rangeLabel}: p50 ${ms(t.p50_ms)}, p95 ${ms(t.p95_ms)}`} />
                 </ChartPanel>
                 <ChartPanel title="Tokens" total="Input and output tokens reported by model calls" config={TOKENS}>
@@ -432,8 +441,8 @@ export function MetricsPage() {
                 </Panel>
               </div>
               </>)}
-              <p className="text-xs text-faint">
-                Compared with the {custom ? "same length of time just before" : WINDOW_LABEL[win].toLowerCase().replace("last", "previous")}. Drag across a chart to zoom in; click a bar or a point to open its traces. Updates every minute. <Link className="text-info hover:underline" to="/traces">Browse traces</Link>
+              <p className="max-w-[72ch] text-xs text-faint">
+                Compared with the {custom ? "same length of time just before" : WINDOW_LABEL[win].toLowerCase().replace("last", "previous")}.{t.traces > 0 && " Drag across a chart to zoom in."} Updates every minute. <Link className="text-info hover:underline" to="/traces">Browse traces</Link>
               </p>
             </div>
           );

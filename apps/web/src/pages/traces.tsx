@@ -7,13 +7,13 @@ import { cx, DataTable, FilterChips, Input, Json, KV, Mono, PageHeader, Panel, Q
 import { usePaged } from "../lib/paging";
 import { stepsOf, TraceGraph } from "../components/TraceGraph";
 import { api } from "../lib/api";
-import { ago, ms, short, tokens, usd } from "../lib/format";
+import { ago, LOCALE, ms, short, tokens, usd } from "../lib/format";
 
 /** Filters the trace list reads from the URL, so other pages can link straight to a slice. */
 const URL_FILTERS = ["source", "status", "session_id", "start", "end", "model", "tool", "tool_status", "sort"] as const;
 
 function rangeLabel(start: string | null, end: string | null) {
-  const f = (iso: string) => new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  const f = (iso: string) => new Date(iso).toLocaleString(LOCALE, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   if (start && end) return `${f(start)} – ${f(end)}`;
   return start ? `from ${f(start)}` : `until ${f(end!)}`;
 }
@@ -40,6 +40,8 @@ export function TracesPage() {
   if (filters.start || filters.end) chips.push({ key: "range", label: <>Started {rangeLabel(filters.start ?? null, filters.end ?? null)}</>, clear: () => { const n = new URLSearchParams(search); n.delete("start"); n.delete("end"); setSearch(n, { replace: true }); } });
   if (filters.model) chips.push({ key: "model", label: <>Calls model <span className="mono">{filters.model}</span></>, clear: () => set("model", "") });
   if (filters.tool) chips.push({ key: "tool", label: <>{filters.tool_status === "failed" ? "A failed call to" : filters.tool_status === "blocked" ? "A blocked call to" : "Calls tool"} <span className="mono">{filters.tool}</span></>, clear: () => set("tool", "") });
+  else if (filters.tool_status) chips.push({ key: "tool_status", label: <>{filters.tool_status === "failed" ? "A failed tool call" : "A blocked tool call"}</>, clear: () => set("tool_status", "") });
+  const toolScoped = !!(filters.tool || filters.tool_status);
 
   return (
     <>
@@ -80,6 +82,8 @@ export function TracesPage() {
               { header: "Trace id", accessorKey: "trace_id", meta: { width: "10.5rem" }, cell: (c) => <Mono>{short(c.getValue(), 16)}</Mono> },
               { header: "Source", accessorKey: "source", meta: { width: "7rem" } },
               { header: "Status", accessorKey: "status", meta: { width: "9.5rem" }, cell: (c) => <Status value={c.getValue()} slot="lg" /> },
+              // the trace's own status can be ok after a failed or blocked tool call, so show those calls
+              ...(toolScoped ? [{ header: filters.tool ? `${filters.tool} calls` : "Tool calls", id: "tool_calls", meta: { width: "11rem" }, cell: ({ row }: any) => <ToolCalls c={row.original.tool_calls} /> }] : []),
               { header: "Spans", accessorKey: "span_count", meta: { width: "5rem" } },
               { header: "Usage", id: "usage", meta: { width: "7.5rem" }, cell: ({ row }) => <Usage t={row.original} /> },
               { header: "Duration", accessorKey: "duration_ms", meta: { width: "6.5rem" }, cell: (c) => <span className="whitespace-nowrap">{ms(c.getValue())}</span> },
@@ -91,6 +95,18 @@ export function TracesPage() {
         <LoadMore more={query.more} />
       </Panel>
     </>
+  );
+}
+
+/** How a trace's tool calls in the filter's scope went: "3 calls · 1 failed · 1 blocked". */
+function ToolCalls({ c }: { c?: { calls: number; failed: number; blocked: number } | null }) {
+  if (!c) return <span className="text-faint">—</span>;
+  return (
+    <span className="whitespace-nowrap tabular-nums">
+      <span className="text-muted">{c.calls} {c.calls === 1 ? "call" : "calls"}</span>
+      {c.failed > 0 && <> · <span className="text-fail">{c.failed} failed</span></>}
+      {c.blocked > 0 && <> · <span className="text-warn">{c.blocked} blocked</span></>}
+    </span>
   );
 }
 

@@ -7,7 +7,7 @@
 import type { Day as WeekDay } from "date-fns";
 import { differenceInCalendarDays, eachDayOfInterval, formatISO, getDay, getMonth, nextDay, parseISO, subWeeks } from "date-fns";
 import type React from "react";
-import { createContext, Fragment, type HTMLAttributes, type ReactNode, useContext, useMemo } from "react";
+import { createContext, Fragment, type HTMLAttributes, type ReactNode, useContext, useLayoutEffect, useMemo, useRef } from "react";
 import { cx } from "../ui";
 
 export type Activity = { date: string; count: number; level: number };
@@ -110,8 +110,14 @@ export function ContributionGraphCalendar({ className, children, title, ...props
 }) {
   const { weeks, width, height, blockSize, blockMargin } = useGraph();
   const labels = useMemo(() => monthLabels(weeks), [weeks]);
+  // when the year does not fit (phones), open at the recent weeks, where the data is
+  const scroller = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (el) el.scrollLeft = el.scrollWidth;
+  }, [weeks.length]);
   return (
-    <div className={cx("max-w-full overflow-x-auto overflow-y-hidden", className)} {...props}>
+    <div ref={scroller} className={cx("max-w-full overflow-x-auto overflow-y-hidden", className)} {...props}>
       <svg className="block overflow-visible" height={height} width={width} viewBox={`0 0 ${width} ${height}`} role="group" aria-label={title}>
         <g className="fill-faint">
           {labels.map(({ label, weekIndex }) => (
