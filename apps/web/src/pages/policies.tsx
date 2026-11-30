@@ -1,47 +1,40 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircleIcon as CheckCircle2, PlusIcon as Plus } from "@phosphor-icons/react";
-import { useEffect, useState } from "react";
+import { PlusIcon as Plus } from "@phosphor-icons/react";
+import { useState } from "react";
+import { DefinitionEditor } from "../components/forms";
+import { BLANK_POLICY, normalizePolicy, PolicyForm, policyYaml, type Policy } from "../components/PolicyForm";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { RuleTable } from "./releases";
-import { Badge, Button, DataTable, ErrorState, Json, Label, Mono, PageHeader, Panel, Query, Status, Tabs, Textarea, Slot } from "../components/ui";
+import { Badge, Button, DataTable, ErrorState, Json, Label, Mono, PageHeader, Panel, Query, Status, Tabs, Slot } from "../components/ui";
 import { api, post } from "../lib/api";
 import { ago, dt, short } from "../lib/format";
 
-const TEMPLATE = `id: my-policy
-name: My policy
-risk_level: medium
-required_suites: [functional]
-quality:
-  task_success_rate: {min: 0.95}
-critical_constraints:
-  unauthorized_actions: {max: 0, control: unauthorized_action}
-evidence:
-  minimum_repeats: 3
-  require_complete_traces: true
-release:
-  require_human_review: false
-`;
 
 export function PoliciesPage() {
   const q = useQuery({ queryKey: ["policies"], queryFn: () => api("/policies") });
   const nav = useNavigate();
   const [creating, setCreating] = useState(false);
-  const [initial, setInitial] = useState(TEMPLATE);
+  const [initial, setInitial] = useState<{ key: string; def: Policy }>({ key: "blank", def: BLANK_POLICY });
   const templates = useQuery({ queryKey: ["policy-templates"], queryFn: () => api("/policy-templates"), enabled: creating });
+  const applyTemplate = async (t: any) => {
+    const r = await post("/policies/validate", { yaml: t.yaml });
+    if (r.valid) setInitial({ key: t.risk_level, def: { ...r.definition, id: "", name: "" } });
+  };
   return (
     <>
-      <PageHeader title="Policies" subtitle="The rules a release must meet before it can ship." actions={<Button variant="primary" onClick={() => setCreating(true)}><Plus size={13} /> New policy</Button>} />
+      <PageHeader title="Policies" subtitle="The rules a release must meet before it can ship." actions={!creating && <Button variant="primary" onClick={() => setCreating(true)}><Plus size={13} /> New policy</Button>} />
       {creating ? (
         <>
-          <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+          <div className="mb-4 flex flex-wrap items-center gap-2 text-sm">
             <span className="text-muted">Start from:</span>
-            <Button size="sm" variant={initial === TEMPLATE ? "primary" : undefined} onClick={() => setInitial(TEMPLATE)}>Blank</Button>
+            <Button size="sm" variant={initial.key === "blank" ? "primary" : undefined} onClick={() => setInitial({ key: "blank", def: BLANK_POLICY })}>Blank</Button>
             {((templates.data as any[]) ?? []).map((t) => (
-              <Button key={t.risk_level} size="sm" variant={initial === t.yaml ? "primary" : undefined} onClick={() => setInitial(t.yaml)}>{t.risk_level} risk template</Button>
+              <Button key={t.risk_level} size="sm" variant={initial.key === t.risk_level ? "primary" : undefined} onClick={() => applyTemplate(t)}>{t.risk_level} risk template</Button>
             ))}
-            <span className="text-xs text-faint">Risk-based starting points; thresholds are illustrative defaults, not universal standards.</span>
+            <span className="text-xs text-faint">Thresholds in templates are illustrative starting points, not universal standards.</span>
+            <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setCreating(false)}>Cancel</Button>
           </div>
-          <PolicyEditor initial={initial} onDone={(id) => (id ? nav(`/policies/${id}`) : setCreating(false))} />
+          <PolicyEditor key={initial.key} initial={initial.def} isNew onDone={(id) => (id ? nav(`/policies/${id}`) : setCreating(false))} />
         </>
       ) : (
         <Panel pad={false}>
@@ -63,13 +56,11 @@ export function PoliciesPage() {
   );
 }
 
-function PolicyEditor({ initial, onDone }: { initial: string; onDone: (policyId?: string) => void }) {
-  const [yaml, setYaml] = useState(initial);
+function PolicyEditor({ initial, onDone, isNew }: { initial: Policy; onDone: (policyId?: string) => void; isNew?: boolean }) {
+  const [value, setValue] = useState<Policy>(initial);
   const qc = useQueryClient();
-  useEffect(() => setYaml(initial), [initial]);
-  const validate = useMutation({ mutationFn: () => post("/policies/validate", { yaml }) });
-  const save = useMutation({ meta: { success: "Policy version saved" }, 
-    mutationFn: () => post("/policies", { yaml }),
+  const save = useMutation({ meta: { success: "Policy version saved" },
+    mutationFn: (yaml: string) => post("/policies", { yaml }),
     onSuccess: (p) => {
       qc.invalidateQueries({ queryKey: ["policies"] });
       qc.invalidateQueries({ queryKey: ["policy"] });
@@ -77,22 +68,10 @@ function PolicyEditor({ initial, onDone }: { initial: string; onDone: (policyId?
     },
   });
   return (
-    <Panel title="Policy YAML" actions={
-      <>
-        <Button size="sm" onClick={() => validate.mutate()}>Validate</Button>
-        <Button size="sm" variant="primary" onClick={() => save.mutate()} disabled={save.isPending}>Save as new version</Button>
-        <Button size="sm" variant="ghost" onClick={() => onDone()}>Close</Button>
-      </>
-    }>
-      <Textarea rows={22} value={yaml} onChange={(e) => setYaml(e.target.value)} aria-label="Policy YAML" />
-      <div className="mt-2 space-y-2">
-        {validate.data && (validate.data.valid ? (
-          <div className="flex items-center gap-1.5 text-pass"><CheckCircle2 size={14} /> Valid policy</div>
-        ) : <ErrorState error={{ message: validate.data.message, details: validate.data.errors }} />)}
-        {save.error && <ErrorState error={save.error} />}
-        <p className="text-xs text-faint">Saving creates a new immutable version only when the definition changed. Historical release decisions keep referencing the version they used.</p>
-      </div>
-    </Panel>
+    <DefinitionEditor value={value} onChange={setValue} yamlOf={policyYaml} normalize={normalizePolicy} validatePath="/policies/validate"
+      render={() => <PolicyForm value={value} onChange={setValue} isNew={isNew} />}
+      onSave={(yaml) => save.mutate(yaml)} saving={save.isPending} saveError={save.error}
+      saveLabel={isNew ? "Create policy" : "Save new version"} />
   );
 }
 
@@ -106,9 +85,9 @@ export function PolicyDetail() {
         <>
           <PageHeader crumbs={<Link to="/policies" className="hover:text-fg">Policies</Link>} title={p.name}
             subtitle={<span className="flex items-center gap-2"><Mono>{p.slug}</Mono><Status value={p.risk_level} /><span>v{p.latest_version}</span><Mono>{short(p.latest?.digest, 12)}</Mono></span>} />
-          <Tabs value={tab} onChange={setTab} tabs={[{ id: "rules", label: "Rules" }, { id: "edit", label: "Edit YAML" }, { id: "simulate", label: "Simulator" }, { id: "history", label: `History (${p.versions.length})` }]} />
+          <Tabs value={tab} onChange={setTab} tabs={[{ id: "rules", label: "Rules" }, { id: "edit", label: "Edit" }, { id: "simulate", label: "Simulator" }, { id: "history", label: `History (${p.versions.length})` }]} />
           {tab === "rules" && <PolicyRules def={p.latest.definition} />}
-          {tab === "edit" && <PolicyEditor initial={p.latest.source_yaml} onDone={() => setTab("rules")} />}
+          {tab === "edit" && <PolicyEditor initial={p.latest.definition} onDone={() => setTab("rules")} />}
           {tab === "simulate" && <Simulator versionId={p.latest.id} />}
           {tab === "history" && (
             <Panel pad={false}>

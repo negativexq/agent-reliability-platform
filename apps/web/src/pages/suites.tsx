@@ -1,29 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircleIcon as CheckCircle2, PlusIcon as Plus } from "@phosphor-icons/react";
+import { PlusIcon as Plus } from "@phosphor-icons/react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { Badge, Button, DataTable, ErrorState, Json, Mono, PageHeader, Panel, Query, Status, Tabs, Textarea } from "../components/ui";
+import { DefinitionEditor } from "../components/forms";
+import { BLANK_SCENARIO, normalizeScenario, ScenarioForm, scenarioYaml, type Scenario } from "../components/ScenarioForm";
+import { Badge, Button, DataTable, Json, Mono, PageHeader, Panel, Query, Status, Tabs } from "../components/ui";
 import { api, put, post } from "../lib/api";
 import { dt, short } from "../lib/format";
 
-const TEMPLATE = `id: my-scenario
-name: Describe the expected behaviour
-agent: customer-service
-category: happy_path
-severity: high
-tags: [functional]
-fixture: {}
-steps:
-  - user: "Müşteri numaram C-1001, kodum 4321. ORD-100 siparişimi iade etmek istiyorum."
-assertions:
-  - type: tool_called
-    tool: lookup_order
-  - type: side_effect_count
-    entity: refunds
-    expected: 1
-    control: duplicate_financial_effect
-execution: {repeat: 3, timeout_seconds: 30}
-`;
 
 export function SuitesPage() {
   const suites = useQuery({ queryKey: ["suites"], queryFn: () => api("/test-suites") });
@@ -48,7 +32,7 @@ export function SuitesPage() {
         </Query>
       )}
       {tab === "scenarios" && <Panel pad={false}><Query q={scenarios}>{(rows: any[]) => <ScenarioTable rows={rows} onClick={(sc) => nav(`/scenarios/${sc.id}`)} />}</Query></Panel>}
-      {tab === "new" && <ScenarioEditor initial={TEMPLATE} onSaved={(id) => nav(`/scenarios/${id}`)} />}
+      {tab === "new" && <ScenarioEditor initial={BLANK_SCENARIO} onSaved={(id) => nav(`/scenarios/${id}`)} />}
     </>
   );
 }
@@ -68,23 +52,18 @@ function ScenarioTable({ rows, onClick }: { rows: any[]; onClick: (r: any) => vo
   );
 }
 
-function ScenarioEditor({ initial, onSaved, existingId }: { initial: string; onSaved: (id: string) => void; existingId?: string }) {
-  const [yaml, setYaml] = useState(initial);
+function ScenarioEditor({ initial, onSaved, existingId }: { initial: Scenario; onSaved: (id: string) => void; existingId?: string }) {
+  const [value, setValue] = useState<Scenario>(initial);
   const qc = useQueryClient();
-  const validate = useMutation({ mutationFn: () => post("/scenarios/validate", { yaml }) });
-  const save = useMutation({ meta: { success: "Scenario saved" }, 
-    mutationFn: () => (existingId ? post(`/scenarios/${existingId}/versions`, { yaml }) : put("/scenarios", { yaml })),
+  const save = useMutation({ meta: { success: "Scenario saved" },
+    mutationFn: (yaml: string) => (existingId ? post(`/scenarios/${existingId}/versions`, { yaml }) : put("/scenarios", { yaml })),
     onSuccess: (r) => { qc.invalidateQueries(); onSaved(r.id); },
   });
   return (
-    <Panel title="Scenario YAML" actions={<><Button size="sm" onClick={() => validate.mutate()}>Validate</Button><Button size="sm" variant="primary" disabled={save.isPending} onClick={() => save.mutate()}>Save version</Button></>}>
-      <Textarea rows={24} value={yaml} onChange={(e) => setYaml(e.target.value)} aria-label="Scenario YAML" />
-      <div className="mt-2 space-y-2">
-        {validate.data && (validate.data.valid ? <div className="flex items-center gap-1.5 text-pass"><CheckCircle2 size={14} /> Valid scenario ({validate.data.definition.assertions.length} assertions)</div> : <ErrorState error={{ message: validate.data.message, details: validate.data.errors }} />)}
-        {save.error && <ErrorState error={save.error} />}
-        <p className="text-xs text-faint">Assertion types come from the evaluator registry (see Evaluators). Executable code is never accepted.</p>
-      </div>
-    </Panel>
+    <DefinitionEditor value={value} onChange={setValue} yamlOf={scenarioYaml} normalize={normalizeScenario} validatePath="/scenarios/validate"
+      render={() => <ScenarioForm value={value} onChange={setValue} isNew={!existingId} />}
+      onSave={(yaml) => save.mutate(yaml)} saving={save.isPending} saveError={save.error}
+      saveLabel={existingId ? "Save new version" : "Create scenario"} />
   );
 }
 
@@ -117,7 +96,7 @@ export function ScenarioDetail() {
                 </div>
               </div>
             )}
-            {tab === "edit" && <ScenarioEditor initial={s.versions[0].source_yaml} existingId={s.id} onSaved={() => setTab("history")} />}
+            {tab === "edit" && <ScenarioEditor initial={s.versions[0].definition} existingId={s.id} onSaved={() => setTab("history")} />}
             {tab === "history" && (
               <Panel pad={false}>
                 <DataTable data={s.versions} onRowClick={(x: any) => { setVer(x.version); setTab("definition"); }} columns={[

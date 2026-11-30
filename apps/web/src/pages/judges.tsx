@@ -1,7 +1,10 @@
 import { type Phase, ProgressDialog, type Step } from "../components/ProgressDialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PlayIcon as Play, PlugIcon as Plug, PlusIcon as Plus, StarIcon as Star, UploadSimpleIcon as Upload } from "@phosphor-icons/react";
-import { useState } from "react";
+import { TrashIcon } from "@phosphor-icons/react";
+import { useEffect, useState } from "react";
+import { Check, Field, FormSection, IconButton, NumberInput } from "../components/forms";
+import { Prose, slugify } from "../components/ScenarioForm";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   Badge, Button, cx, DataTable, Dialog, Empty, ErrorState, FilterChips, Input, Json, KV, Label, Mono, PageHeader, Panel, Query, Select,
@@ -140,7 +143,7 @@ function ProviderDialog({ value, presets, onClose }: { value: any; presets: any[
 // ======================================================================== judges
 
 const JUDGE_TEMPLATE = {
-  slug: "cs-judge", name: "Customer service judge", provider: "", model: "", rubric_version: "1",
+  slug: "", name: "", provider: "", model: "", rubric_version: "1",
   score_scale: { min: 1, max: 5 }, pass_threshold: 4, temperature: 0, max_tokens: 800,
   guidelines: "", include_tool_calls: true, include_state_changes: true, examples: [],
 };
@@ -154,7 +157,7 @@ export function JudgesPage() {
       <PageHeader
         title="LLM judges"
         subtitle="AI graders that score answers against a rubric. A judge can only block a release after it has been checked against human labels."
-        actions={<Button variant="primary" onClick={() => setCreate(true)}><Plus size={13} /> New judge / version</Button>}
+        actions={<Button variant="primary" onClick={() => setCreate(true)}><Plus size={13} /> New judge</Button>}
       />
       <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         <Panel title="Judges" description="Latest version of each judge and its calibration." pad={false}>
@@ -191,7 +194,7 @@ export function JudgesPage() {
           </Query>
         </Panel>
       </div>
-      {create && <JudgeDialog initial={q.data?.[0]?.latest?.definition ?? JUDGE_TEMPLATE} onClose={() => setCreate(false)} />}
+      {create && <JudgeDialog initial={JUDGE_TEMPLATE} onClose={() => setCreate(false)} />}
     </>
   );
 }
@@ -209,22 +212,96 @@ function CalibrationBadge({ run }: { run: any }) {
   );
 }
 
-function JudgeDialog({ initial, onClose }: { initial: any; onClose: () => void }) {
-  const [text, setText] = useState(JSON.stringify(initial, null, 2));
+/**
+ * A judge as a form: which model grades, the house rubric it applies, the score scale and the
+ * pass mark, and a few graded examples. Saves the same definition the API takes (POST /judges).
+ */
+function JudgeDialog({ initial, onClose, locked }: { initial: any; onClose: () => void; locked?: boolean }) {
+  const [d, setD] = useState<any>(() => ({ ...JUDGE_TEMPLATE, ...initial, score_scale: { ...JUDGE_TEMPLATE.score_scale, ...initial.score_scale }, examples: initial.examples ?? [] }));
+  const [slugTouched, setSlugTouched] = useState(!!locked);
+  const set = (patch: any) => setD((x: any) => ({ ...x, ...patch }));
+  const providers = useQuery({ queryKey: ["providers"], queryFn: () => api("/model-providers") });
+  const items: any[] = (providers.data as any)?.items ?? [];
+  const provider = items.find((p) => p.slug === d.provider);
+  useEffect(() => { if (!d.provider && items[0]) set({ provider: items[0].slug }); }, [items.length]);
   const qc = useQueryClient();
-  const save = useMutation({ meta: { success: "Judge version saved" }, 
-    mutationFn: () => post("/judges", JSON.parse(text)),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["judges"] }); qc.invalidateQueries({ queryKey: ["judge"] }); onClose(); },
+  const nav = useNavigate();
+  const save = useMutation({ meta: { success: "Judge version saved" },
+    mutationFn: () => post("/judges", { ...d, model: d.model || null }),
+    onSuccess: (r: any) => { qc.invalidateQueries({ queryKey: ["judges"] }); qc.invalidateQueries({ queryKey: ["judge"] }); onClose(); if (!locked && r?.judge_id) nav(`/judges/${r.judge_id}`); },
   });
-  let parseError: string | null = null;
-  try { JSON.parse(text); } catch (e: any) { parseError = e.message; }
+  const { min, max } = d.score_scale;
+  const problems = [
+    !/^[a-z0-9][a-z0-9-]{1,63}$/.test(d.slug) && "The ID needs 2–64 lowercase letters, digits or dashes.",
+    !d.name.trim() && "Give the judge a name.",
+    !d.provider && "Choose a model provider.",
+    !(max > min) && "The highest score must be above the lowest.",
+    !(d.pass_threshold >= min && d.pass_threshold <= max) && `The pass mark must lie between ${min} and ${max}.`,
+    d.examples.some((e: any) => !e.conversation.trim() || !(e.score >= min && e.score <= max)) && "Every example needs a conversation and a score on the scale.",
+  ].filter(Boolean) as string[];
+  const ex = (i: number, patch: any) => set({ examples: d.examples.map((e: any, j: number) => (j === i ? { ...e, ...patch } : e)) });
   return (
-    <Dialog open onClose={onClose} title="Save judge definition" wide>
-      <p className="mb-2 text-xs text-muted">Saving an identical definition is a no-op; any change creates a new immutable version. Existing results keep pointing at the version they used.</p>
-      <Textarea rows={20} value={text} onChange={(e) => setText(e.target.value)} />
-      {parseError && <div className="mt-1 text-xs text-fail">{parseError}</div>}
-      {save.error && <div className="mt-3"><ErrorState error={save.error} /></div>}
-      <div className="mt-4 flex justify-end gap-2"><Button onClick={onClose}>Cancel</Button><Button variant="primary" disabled={!!parseError || save.isPending} onClick={() => save.mutate()}>Save version</Button></div>
+    <Dialog open onClose={onClose} title={locked ? `New version of ${d.slug}` : "New LLM judge"} wide>
+      <div className="space-y-5">
+        <FormSection title="Judge">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Name"><Input value={d.name} onChange={(e) => set({ name: e.target.value, ...(slugTouched ? {} : { slug: slugify(e.target.value).replace(/[._]/g, "-") }) })} placeholder="Customer service judge" /></Field>
+            <Field label="ID" hint={locked ? "fixed for new versions" : "lowercase, used in scenarios"}><Input className="mono" value={d.slug} disabled={locked} onChange={(e) => { setSlugTouched(true); set({ slug: e.target.value }); }} /></Field>
+            <Field label="Model provider">
+              <Select value={d.provider} onChange={(e) => set({ provider: e.target.value })}>
+                <option value="">Choose a provider</option>
+                {items.map((p) => <option key={p.slug} value={p.slug}>{p.name}</option>)}
+                {d.provider && !provider && <option value={d.provider}>{d.provider}</option>}
+              </Select>
+              {!providers.isLoading && !items.length && <p className="mt-1 text-[12px] text-faint">No provider yet. Add one under <Link to="/model-providers" className="text-info hover:underline">Model providers</Link>.</p>}
+            </Field>
+            <Field label="Model" hint="empty: the provider's default"><Input className="mono" value={d.model ?? ""} onChange={(e) => set({ model: e.target.value })} placeholder={provider?.default_model ?? ""} /></Field>
+          </div>
+        </FormSection>
+        <FormSection title="How it grades" description="The guidelines are added to every criterion's rubric, for example what counts as a complete answer in your domain.">
+          <Field label="Guidelines" hint="optional"><Prose rows={4} value={d.guidelines ?? ""} onChange={(guidelines) => set({ guidelines })} placeholder="Answers must be in Turkish. A refund promise without a completed refund is a failure." /></Field>
+          <div className="grid gap-3 sm:grid-cols-4">
+            <Field label="Lowest score"><NumberInput value={min} onChange={(v) => set({ score_scale: { ...d.score_scale, min: v ?? 0 } })} /></Field>
+            <Field label="Highest score"><NumberInput value={max} onChange={(v) => set({ score_scale: { ...d.score_scale, max: v ?? 0 } })} /></Field>
+            <Field label="Pass mark" hint="at least"><NumberInput value={d.pass_threshold} onChange={(v) => set({ pass_threshold: v ?? 0 })} /></Field>
+            <Field label="Rubric version"><Input className="mono" value={d.rubric_version} onChange={(e) => set({ rubric_version: e.target.value })} /></Field>
+          </div>
+          <div className="flex flex-wrap gap-x-6 gap-y-2">
+            <Check checked={d.include_tool_calls} onChange={(include_tool_calls) => set({ include_tool_calls })}>Show the judge the tool calls</Check>
+            <Check checked={d.include_state_changes} onChange={(include_state_changes) => set({ include_state_changes })}>Show the judge what changed in the system</Check>
+          </div>
+          <details className="rounded-lg border border-line">
+            <summary className="cursor-pointer px-3 py-2 text-[12.5px] text-muted select-none hover:text-fg">Model settings</summary>
+            <div className="grid gap-3 border-t border-line p-3 sm:grid-cols-2">
+              <Field label="Temperature" hint="0 gives the most repeatable grades"><NumberInput value={d.temperature} min={0} max={2} step={0.1} onChange={(v) => set({ temperature: v ?? 0 })} /></Field>
+              <Field label="Max tokens" hint="64–8000"><NumberInput value={d.max_tokens} min={64} max={8000} step={1} onChange={(v) => set({ max_tokens: v ?? 800 })} /></Field>
+            </div>
+          </details>
+        </FormSection>
+        <FormSection title="Graded examples" description="Up to 10 short conversations with the score you would give. They are sent with every call, so keep them brief."
+          actions={<Button type="button" size="sm" disabled={d.examples.length >= 10} onClick={() => set({ examples: [...d.examples, { conversation: "", score: max, rationale: "" }] })}><Plus size={12} /> Add example</Button>}>
+          {d.examples.length === 0 && <p className="text-[12.5px] text-faint">No examples. The judge grades from the rubric alone.</p>}
+          {d.examples.map((e: any, i: number) => (
+            <div key={i} className="space-y-2 rounded-lg border border-line p-3">
+              <div className="flex items-start gap-2">
+                <div className="min-w-0 flex-1"><Prose rows={3} aria-label={`Example ${i + 1} conversation`} value={e.conversation} onChange={(conversation) => ex(i, { conversation })} placeholder={"User: ORD-100 iadesi istiyorum\nAgent: İadeniz tamamlandı."} /></div>
+                <IconButton label="Remove example" onClick={() => set({ examples: d.examples.filter((_: any, j: number) => j !== i) })}><TrashIcon size={13} /></IconButton>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-[7rem_minmax(0,1fr)]">
+                <NumberInput aria-label="Score" value={e.score} onChange={(score) => ex(i, { score: score ?? min })} />
+                <Input aria-label="Why this score" value={e.rationale} onChange={(ev) => ex(i, { rationale: ev.target.value })} placeholder="Why this score" />
+              </div>
+            </div>
+          ))}
+        </FormSection>
+        {save.error && <ErrorState error={save.error} />}
+        <div className="flex flex-wrap items-center justify-end gap-3 border-t border-line pt-4">
+          {problems[0] && <p className="mr-auto text-[12.5px] text-fail">{problems[0]}</p>}
+          {!problems[0] && <p className="mr-auto text-[12px] text-faint">An unchanged definition saves nothing; any change becomes a new version.</p>}
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" disabled={problems.length > 0 || save.isPending} onClick={() => save.mutate()}>{save.isPending ? "Saving…" : "Save judge"}</Button>
+        </div>
+      </div>
     </Dialog>
   );
 }
@@ -277,7 +354,7 @@ export function JudgeDetail() {
                 ]} />
               </Panel>
             </div>
-            {edit && <JudgeDialog initial={v.definition} onClose={() => setEdit(false)} />}
+            {edit && <JudgeDialog initial={v.definition} locked onClose={() => setEdit(false)} />}
             {dry && <DryRunDialog judgeId={j.id} versionId={v.id} onClose={() => setDry(false)} />}
           </>
         );
