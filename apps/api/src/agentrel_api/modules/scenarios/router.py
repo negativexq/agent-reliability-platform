@@ -2,6 +2,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
+import yaml
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -16,6 +17,14 @@ from agentrel_api.modules.scenarios.models import TestSuite
 from agentrel_api.modules.scenarios.schema import parse_scenario_yaml
 
 router = APIRouter(tags=["scenarios"])
+
+
+def _mapping(source: str) -> dict | None:
+    try:
+        data = yaml.safe_load(source) if len(source) <= 200_000 else None
+    except yaml.YAMLError:
+        return None
+    return data if isinstance(data, dict) else None
 
 
 class YamlBody(BaseModel):
@@ -56,7 +65,9 @@ def validate(body: YamlBody, p: Principal = Depends(reader)):
     try:
         d = parse_scenario_yaml(body.yaml)
     except ValidationFailed as exc:
-        return {"valid": False, "message": exc.message, "errors": exc.details}
+        # The raw mapping, when the text is YAML at all, lets the console's form read an
+        # unfinished definition (no name yet, a missing field) and point at what is missing.
+        return {"valid": False, "message": exc.message, "errors": exc.details, "data": _mapping(body.yaml)}
     return {"valid": True, "definition": d.model_dump(mode="json")}
 
 
