@@ -4,10 +4,10 @@ from uuid import UUID
 
 from agentrel_guardrails import load_policy, policy_digest
 from pydantic import ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import func, select, true
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from agentrel_api.core.auth import Principal
 from agentrel_api.core.canonical import sha256_digest
@@ -187,12 +187,24 @@ def summaries(db: Session, p: Principal, agents: list[Agent]) -> list[dict[str, 
     runs: dict[Any, EvaluationRun] = {}
     decisions: dict[Any, str] = {}
     if ids:
+        # Newest run of each version (one index probe each), then the newest per agent: sorting
+        # every run of the agent to keep one reads the whole run history.
+        version_latest = (
+            select(EvaluationRun)
+            .where(EvaluationRun.agent_version_id == AgentVersion.id)
+            .order_by(EvaluationRun.created_at.desc())
+            .limit(1)
+            .correlate(AgentVersion)
+            .lateral()
+        )
+        run_of = aliased(EvaluationRun, version_latest)
         latest_run = (
-            select(AgentVersion.agent_id, EvaluationRun)
-            .join(EvaluationRun, EvaluationRun.agent_version_id == AgentVersion.id)
+            select(AgentVersion.agent_id, run_of)
+            .select_from(AgentVersion)
+            .join(version_latest, true())
             .where(AgentVersion.agent_id.in_(ids))
             .ext(distinct_on(AgentVersion.agent_id))
-            .order_by(AgentVersion.agent_id, EvaluationRun.created_at.desc())
+            .order_by(AgentVersion.agent_id, run_of.created_at.desc())
         )
         runs = {agent_id: run for agent_id, run in db.execute(latest_run)}
         latest_decision = (

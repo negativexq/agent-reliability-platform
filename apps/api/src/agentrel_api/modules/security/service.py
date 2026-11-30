@@ -210,16 +210,18 @@ def _latest_retests(pairs_q: Any) -> Any:
     this run is newer than the run that produced it: the latest run overall is then also the
     latest later one. One lookup per pair instead of one per finding."""
     pairs = pairs_q.subquery()
-    later = (
+    version = aliased(AgentVersion)
+    # Per version of the agent, walk its runs newest first (ix_runs_version_created) and stop at
+    # the first that ran the scenario; then keep the newest of those. Filtering every run of
+    # the agent and sorting them reads its whole history for each pair.
+    version_latest = (
         select(
             EvaluationRun.id.label("run_id"),
             EvaluationRun.name.label("run_name"),
             EvaluationRun.created_at.label("created_at"),
-            AgentVersion.version,
         )
-        .join(AgentVersion, AgentVersion.id == EvaluationRun.agent_version_id)
         .where(
-            AgentVersion.agent_id == pairs.c.agent_id,
+            EvaluationRun.agent_version_id == version.id,
             EvaluationRun.status == "completed",
             EvaluationRun.mode != "mutation",
             exists()
@@ -230,6 +232,21 @@ def _latest_retests(pairs_q: Any) -> Any:
             .correlate(EvaluationRun, pairs),
         )
         .order_by(EvaluationRun.created_at.desc())
+        .limit(1)
+        .correlate(version, pairs)
+        .lateral()
+    )
+    later = (
+        select(
+            version_latest.c.run_id,
+            version_latest.c.run_name,
+            version_latest.c.created_at,
+            version.version,
+        )
+        .select_from(version)
+        .join(version_latest, true())
+        .where(version.agent_id == pairs.c.agent_id)
+        .order_by(version_latest.c.created_at.desc())
         .limit(1)
         .correlate(pairs)
         .lateral()

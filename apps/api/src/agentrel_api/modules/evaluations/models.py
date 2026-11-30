@@ -31,6 +31,7 @@ class EvaluationRun(IdMixin, CreatedMixin, Base):
     __table_args__ = (
         CheckConstraint(f"status IN {RUN_STATUSES}", name="status_valid"),
         Index("ix_runs_ws_created", "workspace_id", "created_at"),
+        Index("ix_runs_version_created", "agent_version_id", "created_at"),
         Index("ix_runs_ws_faults_created", "workspace_id", "created_at", postgresql_where=text("has_faults")),
         Index(
             "ix_runs_ws_security_created", "workspace_id", "created_at", postgresql_where=text("has_security")
@@ -92,6 +93,7 @@ class EvaluationResult(IdMixin, CreatedMixin, Base):
         UniqueConstraint("execution_id", "assertion_index"),
         CheckConstraint(f"status IN {RESULT_STATUSES}", name="status_valid"),
         Index("ix_results_run_status", "run_id", "status"),
+        Index("ix_results_ws_status_severity_created", "workspace_id", "status", "severity", "created_at"),
     )
     execution_id: Mapped[UUID] = mapped_column(ForeignKey("scenario_executions.id", ondelete="CASCADE"))
     run_id: Mapped[UUID] = mapped_column(ForeignKey("evaluation_runs.id", ondelete="CASCADE"))
