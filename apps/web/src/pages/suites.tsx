@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { DefinitionEditor } from "../components/forms";
 import { BLANK_SCENARIO, normalizeScenario, ScenarioForm, scenarioYaml, type Scenario } from "../components/ScenarioForm";
-import { Badge, Button, DataTable, Json, Mono, PageHeader, Panel, Query, Status, Tabs } from "../components/ui";
+import { Badge, Button, cx, DataTable, Json, Mono, PageHeader, Panel, Query, Status, Tabs } from "../components/ui";
 import { api, put, post } from "../lib/api";
 import { dt, short } from "../lib/format";
 
@@ -85,11 +85,14 @@ export function ScenarioDetail() {
                 <div className="space-y-4">
                   <Panel title="Assertions" pad={false}>
                     <DataTable<any> data={v.definition.assertions} dense columns={[
-                      { header: "Type", accessorKey: "type", meta: { width: "11rem" }, cell: ({ row }) => <div className="min-w-0"><div className="mono truncate" title={row.original.type}>{row.original.type}</div>{row.original.control && <div className="mono truncate text-[11.5px] text-warn" title={row.original.control}>{row.original.control}</div>}</div> },
+                      { header: "Type", accessorKey: "type", meta: { width: "11rem" }, cell: ({ row }) => <div className="min-w-0"><div className="mono truncate" title={row.original.type}>{row.original.type}</div>{row.original.control && <div className="font-mono text-[11.5px] [overflow-wrap:anywhere] text-warn">{row.original.control}</div>}</div> },
                       { header: "Parameters", id: "p", cell: ({ row }) => { const { type, severity, control, required, description, ...rest } = row.original; return (
-                        <dl className="space-y-0.5 font-mono text-[12px]">
+                        <dl className="space-y-2 py-1 whitespace-normal">
                           {Object.entries(rest).map(([k, val]) => (
-                            <div key={k} className="break-all"><dt className="inline text-faint">{k}: </dt><dd className="inline text-muted">{typeof val === "string" ? val : JSON.stringify(val)}</dd></div>
+                            <div key={k} className="min-w-0">
+                              <dt className="mb-0.5 text-[11px] text-faint">{k.replace(/_/g, " ")}</dt>
+                              <dd><ParamValue value={val} /></dd>
+                            </div>
                           ))}
                         </dl>
                       ); } },
@@ -116,4 +119,23 @@ export function ScenarioDetail() {
       }}
     </Query>
   );
+}
+
+/** One assertion parameter: lists and maps as chips, scalars as plain mono text. */
+function ParamValue({ value }: { value: unknown }) {
+  const chip = "inline-flex max-w-full items-baseline gap-1 rounded-md border border-line bg-subtle px-1.5 py-px font-mono text-[11.5px] [overflow-wrap:anywhere]";
+  const scalar = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v));
+  if (Array.isArray(value) && value.every((v) => v === null || typeof v !== "object")) {
+    if (!value.length) return <span className="text-[12px] text-faint">none</span>;
+    return <div className="flex flex-wrap gap-1">{value.map((v, i) => <span key={i} className={chip}>{scalar(v)}</span>)}</div>;
+  }
+  if (value && typeof value === "object" && !Array.isArray(value) && Object.values(value).every((v) => v === null || typeof v !== "object")) {
+    return (
+      <div className="flex flex-wrap gap-1">
+        {Object.entries(value).map(([k, v]) => <span key={k} className={chip}><span className="text-faint">{k}</span><span className="text-fg">{scalar(v)}</span></span>)}
+      </div>
+    );
+  }
+  if (value && typeof value === "object") return <pre className="font-mono text-[11.5px] [overflow-wrap:anywhere] whitespace-pre-wrap text-muted">{JSON.stringify(value, null, 2)}</pre>;
+  return <span className={cx("font-mono text-[12px] [overflow-wrap:anywhere]", typeof value === "string" ? "text-fg" : "text-info")}>{scalar(value)}</span>;
 }
