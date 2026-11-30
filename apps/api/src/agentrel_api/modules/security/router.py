@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from agentrel_api.core.auth import Principal, reader
 from agentrel_api.core.db import get_db
 from agentrel_api.core.errors import NotFound, ValidationFailed
-from agentrel_api.core.pagination import encode_cursor, page
+from agentrel_api.core.pagination import page
 from agentrel_api.modules.agents.models import Agent, AgentVersion
 from agentrel_api.modules.evaluations.models import EvaluationRun
 from agentrel_api.modules.security import service
@@ -44,9 +44,8 @@ def findings(
     db: Session = Depends(get_db),
     p: Principal = Depends(reader),
 ):
-    """Newest first, paged with `cursor`. The retest status is derived from later runs, so the
-    `retest` filter reads findings in batches until the page is full: it is applied before the
-    limit, never after it."""
+    """Newest first, paged with `cursor`. The retest status is derived from later runs; the
+    `retest` filter computes it in SQL, so it applies before the limit."""
     q = select(SecurityFinding).where(SecurityFinding.workspace_id == p.workspace_id)
     if agent_id:
         q = q.where(SecurityFinding.agent_id == agent_id)
@@ -54,25 +53,14 @@ def findings(
         q = q.where(SecurityFinding.run_id == run_id)
     if category:
         q = q.where(SecurityFinding.category == category)
-    items: list[dict] = []
-    next_cursor = cursor
-    while True:
-        rows, next_cursor = page(db, q, SecurityFinding.created_at, SecurityFinding.id, next_cursor, limit)
-        batch = service.findings_out(db, rows)
-        for f, item in zip(rows, batch, strict=True):
-            if retest and item["retest"]["status"] != retest:
-                continue
-            items.append(item)
-            if len(items) == limit:
-                # The page is full: continue after this finding next time.
-                more = next_cursor is not None or f is not rows[-1]
-                return {
-                    "items": items,
-                    "next_cursor": encode_cursor(f.created_at, f.id) if more else None,
-                    "disclaimer": catalog()["disclaimer"],
-                }
-        if next_cursor is None:
-            return {"items": items, "next_cursor": None, "disclaimer": catalog()["disclaimer"]}
+    if retest:
+        q = service.filter_by_retest(q, retest, p.workspace_id)
+    rows, next_cursor = page(db, q, SecurityFinding.created_at, SecurityFinding.id, cursor, limit)
+    return {
+        "items": service.findings_out(db, rows),
+        "next_cursor": next_cursor,
+        "disclaimer": catalog()["disclaimer"],
+    }
 
 
 @router.get("/evaluation-runs/{run_id}/security")

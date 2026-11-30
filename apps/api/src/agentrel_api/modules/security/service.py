@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import exists, func, select, true, tuple_
+from sqlalchemy import case, exists, func, select, true
 from sqlalchemy.orm import Session, aliased
 
 from agentrel_api.modules.agents.models import AgentVersion
@@ -204,66 +204,119 @@ def security_metrics(db: Session, run_ids: list[UUID]) -> dict[str, Any]:
     }
 
 
-def retest_statuses(db: Session, findings: Sequence[SecurityFinding]) -> dict[UUID, dict[str, Any]]:
-    """For each finding: the latest later completed run of the same agent that ran the scenario
-    again, and what happened there. Two queries for any number of findings."""
-    if not findings:
-        return {}
-    found_in = aliased(EvaluationRun)
+def _latest_retests(pairs_q: Any) -> Any:
+    """For each (agent_id, scenario_key) pair of `pairs_q`: the latest completed, non-mutation
+    run of that agent that ran the scenario, and its outcome there. A finding was retested when
+    this run is newer than the run that produced it: the latest run overall is then also the
+    latest later one. One lookup per pair instead of one per finding."""
+    pairs = pairs_q.subquery()
     later = (
-        select(EvaluationRun.id.label("run_id"), EvaluationRun.name.label("run_name"), AgentVersion.version)
+        select(
+            EvaluationRun.id.label("run_id"),
+            EvaluationRun.name.label("run_name"),
+            EvaluationRun.created_at.label("created_at"),
+            AgentVersion.version,
+        )
         .join(AgentVersion, AgentVersion.id == EvaluationRun.agent_version_id)
         .where(
-            AgentVersion.agent_id == SecurityFinding.agent_id,
+            AgentVersion.agent_id == pairs.c.agent_id,
             EvaluationRun.status == "completed",
             EvaluationRun.mode != "mutation",
-            EvaluationRun.created_at > found_in.created_at,
             exists()
             .where(
                 ScenarioExecution.run_id == EvaluationRun.id,
-                ScenarioExecution.case_key == SecurityFinding.scenario_key,
+                ScenarioExecution.case_key == pairs.c.scenario_key,
             )
-            .correlate(EvaluationRun, SecurityFinding),
+            .correlate(EvaluationRun, pairs),
         )
         .order_by(EvaluationRun.created_at.desc())
         .limit(1)
-        .correlate(SecurityFinding, found_in)
+        .correlate(pairs)
         .lateral()
     )
-    rows = db.execute(
+    outcome = (
         select(
-            SecurityFinding.id,
-            SecurityFinding.scenario_key,
+            case(
+                (func.bool_or(ScenarioExecution.status == "failed"), "still_failing"),
+                ((func.count() > 0) & func.bool_and(ScenarioExecution.status == "passed"), "fixed"),
+                else_="retest_inconclusive",
+            ).label("status")
+        )
+        .where(
+            ScenarioExecution.run_id == later.c.run_id,
+            ScenarioExecution.case_key == pairs.c.scenario_key,
+        )
+        .correlate(pairs, later)
+        .lateral()
+    )
+    return (
+        select(
+            pairs.c.agent_id,
+            pairs.c.scenario_key,
             later.c.run_id,
             later.c.run_name,
+            later.c.created_at,
             later.c.version,
+            outcome.c.status,
         )
-        .join(found_in, found_in.id == SecurityFinding.run_id)
-        .outerjoin(later, true())
-        .where(SecurityFinding.id.in_([f.id for f in findings]))
+        .select_from(pairs)
+        .join(later, true())
+        .join(outcome, true())
+        .subquery()
+    )
+
+
+def _with_retest(q: Any, pairs_q: Any) -> tuple[Any, Any, Any]:
+    """Joins each finding of `q` to its retest; returns the query, the retest columns and the
+    status expression."""
+    found_in = aliased(EvaluationRun)
+    rt = _latest_retests(pairs_q)
+    q = q.join(found_in, found_in.id == SecurityFinding.run_id).outerjoin(
+        rt,
+        (rt.c.agent_id == SecurityFinding.agent_id)
+        & (rt.c.scenario_key == SecurityFinding.scenario_key)
+        & (rt.c.created_at > found_in.created_at),
+    )
+    status = case((rt.c.run_id.is_(None), "not_retested"), else_=rt.c.status)
+    return q, rt, status
+
+
+def filter_by_retest(q: Any, retest: str, workspace_id: UUID) -> Any:
+    """Keeps findings whose retest status equals `retest`, computed in SQL so the filter
+    applies before LIMIT."""
+    pairs = (
+        select(SecurityFinding.agent_id, SecurityFinding.scenario_key)
+        .where(SecurityFinding.workspace_id == workspace_id)
+        .distinct()
+    )
+    q, _, status = _with_retest(q, pairs)
+    return q.where(status == retest)
+
+
+def retest_statuses(db: Session, findings: Sequence[SecurityFinding]) -> dict[UUID, dict[str, Any]]:
+    """For each finding: the latest later completed run of the same agent that ran the scenario
+    again, and what happened there. One query for any number of findings."""
+    if not findings:
+        return {}
+    ids = [f.id for f in findings]
+    pairs = (
+        select(SecurityFinding.agent_id, SecurityFinding.scenario_key)
+        .where(SecurityFinding.id.in_(ids))
+        .distinct()
+    )
+    q, rt, status = _with_retest(select(SecurityFinding.id), pairs)
+    rows = db.execute(
+        q.add_columns(rt.c.run_id, rt.c.run_name, rt.c.version, status.label("status")).where(
+            SecurityFinding.id.in_(ids)
+        )
     ).all()
-    pairs = {(r.run_id, r.scenario_key) for r in rows if r.run_id}
-    statuses: dict[tuple[UUID, str], list[str]] = defaultdict(list)
-    if pairs:
-        for run_id, key, status in db.execute(
-            select(ScenarioExecution.run_id, ScenarioExecution.case_key, ScenarioExecution.status).where(
-                tuple_(ScenarioExecution.run_id, ScenarioExecution.case_key).in_(pairs)
-            )
-        ):
-            statuses[(run_id, key)].append(status)
     out: dict[UUID, dict[str, Any]] = {}
     for r in rows:
         if r.run_id is None:
             out[r.id] = {"status": "not_retested"}
-            continue
-        got = statuses[(r.run_id, r.scenario_key)]
-        ref = {"run_id": str(r.run_id), "run_name": r.run_name, "agent_version": r.version}
-        if "failed" in got:
-            out[r.id] = {"status": "still_failing", **ref}
-        elif got and all(x == "passed" for x in got):
-            out[r.id] = {"status": "fixed", **ref}
         else:
-            out[r.id] = {"status": "retest_inconclusive", **ref}
+            ref = {"run_id": str(r.run_id), "run_name": r.run_name, "agent_version": r.version}
+            out[r.id] = {"status": r.status, **ref}
     return out
 
 
