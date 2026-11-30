@@ -5,8 +5,9 @@ import { Link, useParams } from "react-router-dom";
 import {
   Badge, Button, cx, DataTable, Empty, ErrorState, Input, KV, Label, Mono, PageHeader, Panel, Query, Select, Stat, Status,
   Tabs, Textarea,
-Slot,
+Slot, LoadMore,
 } from "../components/ui";
+import { usePaged } from "../lib/paging";
 import { api, post } from "../lib/api";
 import { ago, dt, pct, short } from "../lib/format";
 import { JudgeEvidence } from "./judges";
@@ -15,10 +16,7 @@ const TASK_TONE: Record<string, "pass" | "warn" | "info"> = { resolved: "pass", 
 
 export function ReviewQueuePage() {
   const [tab, setTab] = useState("mine");
-  const q = useQuery({
-    queryKey: ["tasks", tab],
-    queryFn: () => api(`/annotation-tasks?limit=200${tab === "mine" ? "&mine=true" : tab === "all" ? "" : `&status=${tab}`}`),
-  });
+  const q = usePaged(["tasks", tab], `/annotation-tasks${tab === "mine" ? "?mine=true" : tab === "all" ? "" : `?status=${tab}`}`);
   const stats = useQuery({ queryKey: ["annotation-stats"], queryFn: () => api("/annotations/stats") });
   const s = stats.data;
   return (
@@ -39,7 +37,7 @@ export function ReviewQueuePage() {
       <Panel pad={false}>
         <Query q={q}>
           {(d: any) => (
-            <DataTable<any> data={d.items} empty={tab === "mine" ? "Nothing waiting for you" : "No tasks"} rowHref={(t: any) => `/review/${t.id}`} columns={[
+            <DataTable<any> data={d.items} pageSize={false} empty={tab === "mine" ? "Nothing waiting for you" : "No tasks"} rowHref={(t: any) => `/review/${t.id}`} columns={[
               { header: "Scenario", accessorKey: "case_name", cell: ({ row }) => <div className="max-w-[360px]"><div className="truncate">{row.original.case_name}</div><div className="mono truncate text-faint">{row.original.case_key}</div></div> },
               { header: "Agent", accessorKey: "agent", cell: (c) => <span className="mono">{c.getValue()}</span> },
               { header: "Criterion", accessorKey: "criterion", cell: (c) => <span className="mono">{c.getValue()}</span> },
@@ -51,6 +49,7 @@ export function ReviewQueuePage() {
             ]} />
           )}
         </Query>
+        <LoadMore more={q.more} />
       </Panel>
     </>
   );

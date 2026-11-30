@@ -1,12 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArchiveIcon, ArrowCounterClockwiseIcon, PlayIcon as Play, PlusIcon as Plus, RobotIcon, TrashIcon } from "@phosphor-icons/react";
-import { NewVersionDialog, RegisterAgentDialog } from "../components/AgentDialogs";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { RunDialog } from "../components/RunDialog";
 import { Button, confirmAction, DataTable, Empty, FilterChips, Json, KV, Mono, PageHeader, Panel, Progress, Query, Select, Status, Tabs } from "../components/ui";
 import { api, post } from "../lib/api";
 import { ago, dt, pct, short } from "../lib/format";
+
+// Dialogs carry the form and validation libraries; load them when one is opened.
+const RegisterAgentDialog = lazy(() => import("../components/AgentDialogs").then((m) => ({ default: m.RegisterAgentDialog })));
+const NewVersionDialog = lazy(() => import("../components/AgentDialogs").then((m) => ({ default: m.NewVersionDialog })));
+const RunDialog = lazy(() => import("../components/RunDialog").then((m) => ({ default: m.RunDialog })));
 
 export function AgentsPage() {
   const [risk, setRisk] = useState("");
@@ -30,7 +33,7 @@ export function AgentsPage() {
           </>
         }
       />
-      {register && <RegisterAgentDialog onClose={() => setRegister(false)} />}
+      {register && <Suspense fallback={null}><RegisterAgentDialog onClose={() => setRegister(false)} /></Suspense>}
       <Panel pad={false}>
         <Query q={q}>
           {(rows: any[]) => rows.length === 0 && !risk && show === "active" ? (
@@ -118,7 +121,7 @@ export function AgentDetail() {
                 {isAdmin && <Button size="sm" className="ml-auto" onClick={() => restore.mutate()} disabled={restore.isPending}><ArrowCounterClockwiseIcon size={12} /> Restore</Button>}
               </div>
             )}
-            {newVersion && <NewVersionDialog agent={a} onClose={() => setNewVersion(false)} onCreated={(vid) => setVersionId(vid)} />}
+            {newVersion && <Suspense fallback={null}><NewVersionDialog agent={a} onClose={() => setNewVersion(false)} onCreated={(vid) => setVersionId(vid)} /></Suspense>}
             <Tabs value={tab} onChange={setTab} tabs={[
               { id: "overview", label: "Overview" },
               { id: "versions", label: `Versions (${a.versions.length})` },
@@ -204,7 +207,7 @@ export function AgentDetail() {
                 </Query>
               </Panel>
             )}
-            {runOpen && <RunDialog open onClose={() => setRunOpen(false)} versions={a.versions} defaultVersion={version?.id} />}
+            {runOpen && <Suspense fallback={null}><RunDialog open onClose={() => setRunOpen(false)} versions={a.versions} defaultVersion={version?.id} /></Suspense>}
           </>
         );
       }}
