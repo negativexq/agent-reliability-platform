@@ -1,16 +1,154 @@
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
-import { CaretDownIcon as Down, CaretUpIcon as Up } from "@phosphor-icons/react";
+import { ArrowCounterClockwiseIcon, CalendarBlankIcon, ChartLineIcon, CaretDownIcon as Down, CaretUpIcon as Up } from "@phosphor-icons/react";
+import { addDays, format as fmtDate, startOfDay, subDays } from "date-fns";
 import { useState } from "react";
-import { Link } from "react-router-dom";
-import { ChartLegend, Sparkline, TimeChart, type ChartSeries } from "../components/TimeChart";
-import { cx, DataTable, Empty, FilterChips, PageHeader, Panel, Query, Select } from "../components/ui";
-import { ChartLineIcon } from "@phosphor-icons/react";
+import type { DateRange } from "@daypicker/react";
+import { Link, useSearchParams } from "react-router-dom";
+import { MetricChart, type MetricSeries } from "../components/MetricChart";
+import { Sparkline } from "../components/Sparkline";
+import { Calendar } from "../components/vendor/calendar";
+import { ChartLegendRow, type ChartConfig } from "../components/vendor/chart";
+import { ContributionGraph, ContributionGraphBlock, ContributionGraphCalendar, ContributionGraphLegend, type Activity } from "../components/vendor/contribution-graph";
+import { Popover, PopoverClose, PopoverPopup, PopoverTrigger } from "../components/vendor/popover";
+import { Button, cx, DataTable, Empty, FilterChips, PageHeader, Panel, Query, Select } from "../components/ui";
 import { api } from "../lib/api";
 import { ms, pct, tokens, usd } from "../lib/format";
 
 const WINDOWS = ["24h", "7d", "30d"] as const;
 type Window = (typeof WINDOWS)[number];
 const WINDOW_LABEL: Record<Window, string> = { "24h": "Last 24 hours", "7d": "Last 7 days", "30d": "Last 30 days" };
+
+/** The time range lives in the URL (?window=7d, or ?start=…&end=…), so a zoomed view can be shared. */
+function useRange() {
+  const [params, setParams] = useSearchParams();
+  const start = params.get("start"), end = params.get("end");
+  const custom = start && end ? { start, end } : null;
+  const win = (WINDOWS as readonly string[]).includes(params.get("window") ?? "") ? (params.get("window") as Window) : "24h";
+  const set = (next: { window: Window } | { start: string; end: string }) => {
+    const p = new URLSearchParams(params);
+    ["window", "start", "end"].forEach((k) => p.delete(k));
+    Object.entries(next).forEach(([k, v]) => p.set(k, v));
+    setParams(p, { replace: false });
+  };
+  return { custom, win, set };
+}
+
+function rangeText(start: string, end: string) {
+  const a = new Date(start), b = new Date(end);
+  const sameDay = a.toDateString() === new Date(b.getTime() - 1).toDateString();
+  const day = (d: Date) => d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const time = (d: Date) => d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  const wholeDays = a.getHours() === 0 && a.getMinutes() === 0 && b.getHours() === 0 && b.getMinutes() === 0;
+  if (wholeDays) return sameDay ? day(a) : `${day(a)} – ${day(new Date(b.getTime() - 1))}`;
+  return sameDay ? `${day(a)} ${time(a)} – ${time(b)}` : `${day(a)} ${time(a)} – ${day(b)} ${time(b)}`;
+}
+
+/** Custom range: two months of calendar, applied as whole local days. */
+function RangePicker({ active, onApply }: { active: { start: string; end: string } | null; onApply: (start: string, end: string) => void }) {
+  const [sel, setSel] = useState<DateRange | undefined>(active ? { from: new Date(active.start), to: new Date(new Date(active.end).getTime() - 1) } : undefined);
+  const today = new Date();
+  const tooLong = !!(sel?.from && sel?.to && (sel.to.getTime() - sel.from.getTime()) / 86400000 > 179);
+  return (
+    <Popover>
+      <PopoverTrigger
+        className={cx(
+          "inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[12.5px] transition-colors",
+          active ? "border-brand bg-brand text-brand-fg" : "border-line bg-panel text-muted hover:text-fg",
+        )}
+      >
+        <CalendarBlankIcon size={14} aria-hidden />
+        {active ? rangeText(active.start, active.end) : "Custom"}
+      </PopoverTrigger>
+      <PopoverPopup className="p-3">
+        <Calendar mode="range" numberOfMonths={2} selected={sel} onSelect={setSel} defaultMonth={subDays(today, 30)} disabled={{ after: today }} weekStartsOn={1} />
+        <div className="mt-2 flex items-center justify-between gap-3 border-t border-line pt-3 text-xs">
+          <span className={tooLong ? "text-fail" : "text-muted"}>
+            {tooLong ? "Pick at most 180 days" : sel?.from ? `${fmtDate(sel.from, "d MMM")}${sel.to ? ` – ${fmtDate(sel.to, "d MMM")}` : ""}` : "Pick a start and an end day"}
+          </span>
+          <PopoverClose
+            disabled={!sel?.from || tooLong}
+            onClick={() => sel?.from && onApply(startOfDay(sel.from).toISOString(), addDays(startOfDay(sel.to ?? sel.from), 1).toISOString())}
+            className="inline-flex h-7 items-center rounded-md bg-brand px-2.5 font-medium text-brand-fg disabled:opacity-40"
+          >
+            Apply
+          </PopoverClose>
+        </div>
+      </PopoverPopup>
+    </Popover>
+  );
+}
+
+/** Daily traces over the last 52 weeks; a day opens that day in the charts. */
+function ActivityPanel({ source, onPick }: { source: string; onPick: (start: string, end: string) => void }) {
+  const q = useQuery({
+    queryKey: ["metrics-activity", source],
+    queryFn: () => api(`/metrics/activity?${new URLSearchParams({ days: "364", ...(source && { source }) })}`),
+    placeholderData: keepPreviousData,
+  });
+  const [hover, setHover] = useState<{ date: string; traces: number; errors: number } | null>(null);
+  const days: { date: string; traces: number; errors: number }[] = q.data?.days ?? [];
+  const nonzero = days.map((d) => d.traces).filter(Boolean).sort((a, b) => a - b);
+  const cut = (f: number) => nonzero[Math.min(nonzero.length - 1, Math.floor(f * nonzero.length))] ?? 0;
+  const [c1, c2, c3] = [cut(0.25), cut(0.5), cut(0.75)];
+  const level = (n: number) => (n === 0 ? 0 : n <= c1 ? 1 : n <= c2 ? 2 : n <= c3 ? 3 : 4);
+  const data: Activity[] = days.map((d) => ({ date: d.date, count: d.traces, level: level(d.traces) }));
+  const byDate = new Map(days.map((d) => [d.date, d]));
+  const total = days.reduce((a, d) => a + d.traces, 0);
+  const pick = (date: string) => onPick(new Date(`${date}T00:00:00Z`).toISOString(), new Date(`${date}T00:00:00Z`).getTime() + 86400000 > Date.now() ? new Date().toISOString() : new Date(new Date(`${date}T00:00:00Z`).getTime() + 86400000).toISOString());
+  return (
+    <section className="min-w-0 rounded-xl border border-line bg-panel px-4 pt-3.5 pb-3 shadow-[var(--shadow-card)]">
+      <header className="mb-3 flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h2 className="text-[13px] font-medium">Activity</h2>
+          <div className="mt-0.5 text-xs text-muted" aria-live="polite">
+            {hover
+              ? `${new Date(`${hover.date}T00:00:00Z`).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" })}: ${count(hover.traces)} traces${hover.errors ? `, ${count(hover.errors)} failed` : ""}`
+              : q.isLoading || q.error || !days.length
+                ? "Traces per day over the last 52 weeks (UTC)."
+                : total === 0
+                  ? `No ${source === "evaluation" ? "evaluation " : source === "ingest" ? "production " : ""}traces in the last 52 weeks yet. Each day fills in as your agent reports traces.`
+                  : `${count(total)} traces in the last 52 weeks, per day (UTC). Pick a day to open it.`}
+          </div>
+        </div>
+      </header>
+      {q.isLoading ? (
+        <span className="skeleton block h-[124px] w-full rounded" />
+      ) : q.error || !days.length ? (
+        <div className="flex h-[124px] items-center justify-center rounded-lg border border-dashed border-line text-xs text-muted">
+          {q.error ? "The activity calendar could not be loaded. Reload the page to try again." : "No activity to show."}
+        </div>
+      ) : (
+        <ContributionGraph data={data} blockSize={13} blockMargin={4} className="w-full">
+          <ContributionGraphCalendar title="Traces per day">
+            {({ activity, dayIndex, weekIndex }) => {
+              const d = byDate.get(activity.date);
+              const label = `${activity.date}: ${activity.count} traces${d?.errors ? `, ${d.errors} failed` : ""}`;
+              return (
+                <ContributionGraphBlock
+                  activity={activity}
+                  dayIndex={dayIndex}
+                  weekIndex={weekIndex}
+                  role="button"
+                  tabIndex={activity.count ? 0 : -1}
+                  aria-label={label}
+                  className={cx("outline-none", activity.count ? "cursor-pointer hover:stroke-fg focus-visible:stroke-info" : "")}
+                  strokeWidth={1.5}
+                  onMouseEnter={() => d && setHover(d)}
+                  onMouseLeave={() => setHover(null)}
+                  onFocus={() => d && setHover(d)}
+                  onBlur={() => setHover(null)}
+                  onClick={() => activity.count && pick(activity.date)}
+                  onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && activity.count && (e.preventDefault(), pick(activity.date))}
+                />
+              );
+            }}
+          </ContributionGraphCalendar>
+          <ContributionGraphLegend className="self-end text-[11px]" />
+        </ContributionGraph>
+      )}
+    </section>
+  );
+}
 
 const count = (v: number | null | undefined) => (v == null ? "—" : v >= 10_000 ? tokens(v) : v.toLocaleString());
 
@@ -43,19 +181,19 @@ function Kpi({ label, value, delta, spark, color, foot }: { label: string; value
   return (
     <div className="flex min-w-0 flex-col rounded-xl border border-line bg-panel px-4 pt-3.5 pb-3 shadow-[var(--shadow-card)]">
       <div className="text-[12.5px] text-muted">{label}</div>
-      <div className="mt-2 flex items-end justify-between gap-2">
+      <div className="mt-2 flex h-8 items-end justify-between gap-2">
         <div className="text-[26px] leading-none font-semibold tracking-tight tabular-nums"><Num>{value}</Num></div>
-        {spark && spark.some((v) => v) && <Sparkline values={spark} color={color} className="h-8 w-20 min-w-0 shrink" />}
+        {spark && spark.some((v) => v) && <Sparkline values={spark} color={color} className="hidden h-8 w-20 min-w-0 shrink xl:block" />}
       </div>
-      <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
-        {delta}
-        {foot && <span className="truncate">{foot}</span>}
+      <div className="mt-2.5 flex h-5 min-w-0 items-center gap-x-2 overflow-hidden text-xs whitespace-nowrap text-muted">
+        <span className="shrink-0">{delta}</span>
+        {foot && <span className="min-w-0 truncate">{foot}</span>}
       </div>
     </div>
   );
 }
 
-function ChartPanel({ title, total, series, children, className }: { title: string; total?: React.ReactNode; series: ChartSeries[]; children: React.ReactNode; className?: string }) {
+function ChartPanel({ title, total, config, children, className }: { title: string; total?: React.ReactNode; config: ChartConfig; children: React.ReactNode; className?: string }) {
   return (
     <section className={cx("min-w-0 rounded-xl border border-line bg-panel shadow-[var(--shadow-card)]", className)}>
       <header className="flex flex-wrap items-start justify-between gap-2 px-4 pt-3.5">
@@ -63,7 +201,7 @@ function ChartPanel({ title, total, series, children, className }: { title: stri
           <h2 className="text-[13px] font-medium">{title}</h2>
           {total && <div className="mt-0.5 text-xs text-muted">{total}</div>}
         </div>
-        {series.length > 1 && <ChartLegend series={series} />}
+        {Object.keys(config).length > 1 && <ChartLegendRow config={config} />}
       </header>
       <div className="px-2 pt-2 pb-1">{children}</div>
     </section>
@@ -82,23 +220,29 @@ function Meter({ value, max, tone = "bg-info/70", children }: { value: number; m
   );
 }
 
-const VOLUME: ChartSeries[] = [
-  { key: "ok", label: "Succeeded", color: "color-mix(in oklch, var(--fg) 20%, var(--panel))", type: "bar" },
-  { key: "errors", label: "Failed", color: "var(--fail)", type: "bar" },
-];
-const LATENCY: ChartSeries[] = [
-  { key: "p50_ms", label: "p50", color: "color-mix(in oklch, var(--info) 55%, var(--panel))", type: "line", dashed: true },
-  { key: "p95_ms", label: "p95", color: "var(--info)", type: "line" },
-];
-const TOKENS: ChartSeries[] = [{ key: "tokens", label: "Tokens", color: "var(--cat-violet)", type: "area" }];
-const COST: ChartSeries[] = [{ key: "cost_usd", label: "Known cost", color: "var(--cat-cyan)", type: "bar" }];
+const VOLUME: ChartConfig = {
+  ok: { label: "Succeeded", color: "color-mix(in oklab, var(--fg) 20%, var(--panel))", format: count },
+  errors: { label: "Failed", color: "var(--fail)", format: count },
+};
+const LATENCY: ChartConfig = {
+  p50_ms: { label: "p50", color: "color-mix(in oklab, var(--info) 55%, var(--panel))", format: ms, indicator: "dashed" },
+  p95_ms: { label: "p95", color: "var(--info)", format: ms, indicator: "line" },
+};
+const TOKENS: ChartConfig = { tokens: { label: "Tokens", color: "var(--cat-violet)", format: tokens, indicator: "line" } };
+const COST: ChartConfig = { cost_usd: { label: "Known cost", color: "var(--cat-cyan)", format: usd } };
+const SERIES: Record<string, MetricSeries[]> = {
+  volume: [{ key: "ok", type: "bar", stack: "v" }, { key: "errors", type: "bar", stack: "v" }],
+  latency: [{ key: "p50_ms", type: "line" }, { key: "p95_ms", type: "line" }],
+  tokens: [{ key: "tokens", type: "area" }],
+  cost: [{ key: "cost_usd", type: "bar" }],
+};
 
 /** Loading placeholder in the dashboard's own shape: five stat cards, four charts, two tables. */
 function MetricsSkeleton() {
   const bars = [38, 52, 30, 64, 46, 72, 58, 40, 66, 84, 70, 50, 62, 44, 76, 56, 34, 60];
   return (
     <div className="space-y-4" role="status" aria-label="Loading metrics">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5 [&>:last-child]:col-span-2 lg:[&>:last-child]:col-span-1">
         {[0, 1, 2, 3, 4].map((i) => (
           <div key={i} className="rounded-xl border border-line bg-panel px-4 pt-3.5 pb-3 shadow-[var(--shadow-card)]">
             <span className="skeleton block h-3 w-20 rounded opacity-70" />
@@ -110,7 +254,7 @@ function MetricsSkeleton() {
           </div>
         ))}
       </div>
-      <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
         {[0, 1, 2, 3].map((i) => (
           <div key={i} className="rounded-xl border border-line bg-panel px-4 pt-3.5 pb-3 shadow-[var(--shadow-card)]">
             <span className="skeleton block h-3.5 w-24 rounded" />
@@ -148,11 +292,13 @@ function MetricsSkeleton() {
 }
 
 export function MetricsPage() {
-  const [win, setWin] = useState<Window>("24h");
+  const { custom, win, set } = useRange();
   const [source, setSource] = useState("");
+  const zoom = (start: string, end: string) => set({ start, end });
+  const rangeLabel = custom ? rangeText(custom.start, custom.end) : WINDOW_LABEL[win];
   const q = useQuery({
-    queryKey: ["metrics", win, source],
-    queryFn: () => api(`/metrics/traces?${new URLSearchParams({ window: win, ...(source && { source }) })}`),
+    queryKey: ["metrics", custom?.start ?? win, custom?.end, source],
+    queryFn: () => api(`/metrics/traces?${new URLSearchParams({ ...(custom ?? { window: win }), ...(source && { source }) })}`),
     placeholderData: keepPreviousData,
     refetchInterval: 60_000,
   });
@@ -170,8 +316,14 @@ export function MetricsPage() {
               <option value="evaluation">Evaluations</option>
             </Select>
             <div className="rounded-lg border border-line bg-panel p-0.5">
-              <FilterChips label="Time range" options={WINDOWS} value={win} onChange={setWin} />
+              <FilterChips label="Time range" options={WINDOWS} value={custom ? ("" as Window) : win} onChange={(w) => set({ window: w })} />
             </div>
+            <RangePicker key={custom ? `${custom.start}|${custom.end}` : "none"} active={custom} onApply={zoom} />
+            {custom && (
+              <Button variant="ghost" size="sm" onClick={() => set({ window: win })} aria-label="Back to the preset range">
+                <ArrowCounterClockwiseIcon size={14} aria-hidden /> Reset
+              </Button>
+            )}
           </>
         }
       />
@@ -185,7 +337,7 @@ export function MetricsPage() {
           const knownCost = t.cost_usd;
           return (
             <div className="animate-fade space-y-4">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
+              <div className="grid grid-cols-2 gap-3 lg:grid-cols-5 [&>:last-child]:col-span-2 lg:[&>:last-child]:col-span-1">
                 <Kpi label="Traces" value={count(t.traces)} spark={d.series.map((r: any) => r.traces)} color="var(--info)"
                   delta={<Delta now={t.traces} before={p.traces} />} foot={t.sessions ? `${count(t.sessions)} sessions` : undefined} />
                 <Kpi label="Failure rate" value={pct(t.error_rate)} spark={d.series.map((r: any) => (r.traces ? r.errors / r.traces : null))} color="var(--fail)"
@@ -200,32 +352,33 @@ export function MetricsPage() {
                   foot={t.unpriced_traces ? <span className="text-warn" title="These traces used a model without a price. Set one under Model providers.">{count(t.unpriced_traces)} unpriced</span> : undefined} />
               </div>
 
+              <ActivityPanel source={source} onPick={zoom} />
               {t.traces === 0 ? (
                 <Panel>
-                  <Empty icon={ChartLineIcon} title={`No ${source === "evaluation" ? "evaluation " : source === "ingest" ? "production " : ""}traces in the ${WINDOW_LABEL[win].toLowerCase()}`}>
+                  <Empty icon={ChartLineIcon} title={`No ${source === "evaluation" ? "evaluation " : source === "ingest" ? "production " : ""}traces in the ${custom ? rangeLabel : rangeLabel.toLowerCase()}`}>
                     {source ? "Try All sources or a longer time range." : <>Send your agent's spans to <span className="mono">/api/v1/traces/otlp</span>, or pick a longer time range.</>}
                   </Empty>
                 </Panel>
               ) : (<>
-              <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
-                <ChartPanel title="Traces" total={`${count(t.traces)} in the ${WINDOW_LABEL[win].toLowerCase()}`} series={VOLUME}>
-                  <TimeChart rows={rows} series={VOLUME} format={count} bucketSeconds={d.bucket_seconds} label={`Traces per bucket, ${WINDOW_LABEL[win]}: ${t.traces} total, ${t.errors} failed`} />
+              <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                <ChartPanel title="Traces" total={`${count(t.traces)} ${custom ? `between ${rangeLabel}` : `in the ${rangeLabel.toLowerCase()}`}`} config={VOLUME}>
+                  <MetricChart syncId="metrics" onZoom={zoom} rows={rows} config={VOLUME} series={SERIES.volume!} format={count} bucketSeconds={d.bucket_seconds} label={`Traces per bucket, ${rangeLabel}: ${t.traces} total, ${t.errors} failed`} />
                 </ChartPanel>
-                <ChartPanel title="Latency" total="Trace duration, per bucket" series={LATENCY}>
-                  <TimeChart rows={rows} series={LATENCY} format={ms} bucketSeconds={d.bucket_seconds} label={`Trace latency, ${WINDOW_LABEL[win]}: p50 ${ms(t.p50_ms)}, p95 ${ms(t.p95_ms)}`} />
+                <ChartPanel title="Latency" total="Trace duration, per bucket" config={LATENCY}>
+                  <MetricChart syncId="metrics" onZoom={zoom} rows={rows} config={LATENCY} series={SERIES.latency!} format={ms} bucketSeconds={d.bucket_seconds} label={`Trace latency, ${rangeLabel}: p50 ${ms(t.p50_ms)}, p95 ${ms(t.p95_ms)}`} />
                 </ChartPanel>
-                <ChartPanel title="Tokens" total="Input and output tokens reported by model calls" series={TOKENS}>
-                  <TimeChart rows={rows} series={TOKENS} format={tokens} bucketSeconds={d.bucket_seconds} label={`Tokens per bucket, ${WINDOW_LABEL[win]}`} />
+                <ChartPanel title="Tokens" total="Input and output tokens reported by model calls" config={TOKENS}>
+                  <MetricChart syncId="metrics" onZoom={zoom} rows={rows} config={TOKENS} series={SERIES.tokens!} format={tokens} bucketSeconds={d.bucket_seconds} label={`Tokens per bucket, ${rangeLabel}`} />
                 </ChartPanel>
-                <ChartPanel title="Cost" total={t.unpriced_traces ? `Known cost only; ${count(t.unpriced_traces)} traces have no price` : "USD, from reported cost or model prices"} series={COST}>
-                  <TimeChart rows={rows} series={COST} format={usd} bucketSeconds={d.bucket_seconds} label={`Cost per bucket, ${WINDOW_LABEL[win]}: ${usd(knownCost)}`} />
+                <ChartPanel title="Cost" total={t.unpriced_traces ? `Known cost only; ${count(t.unpriced_traces)} traces have no price` : "USD, from reported cost or model prices"} config={COST}>
+                  <MetricChart syncId="metrics" onZoom={zoom} rows={rows} config={COST} series={SERIES.cost!} format={usd} bucketSeconds={d.bucket_seconds} label={`Cost per bucket, ${rangeLabel}: ${usd(knownCost)}`} />
                 </ChartPanel>
               </div>
 
               <div className="grid grid-cols-1 gap-3 2xl:grid-cols-2">
                 <Panel title="Models" description="LLM spans in the window" pad={false}>
                   <DataTable<any> data={d.models} pageSize={false} dense empty="No model calls in this window" columns={[
-                    { header: "Model", accessorKey: "model", cell: (c) => <span className="mono block truncate" title={c.getValue()}>{c.getValue()}</span> },
+                    { header: "Model", accessorKey: "model", cell: (c) => c.getValue() ? <span className="mono block truncate" title={c.getValue()}>{c.getValue()}</span> : <span className="text-faint" title="These LLM spans name no model: report gen_ai.request.model (or llm.model_name) on them">Not reported</span> },
                     { header: "Calls", accessorKey: "calls", meta: { width: "10rem" }, cell: (c) => <Meter value={c.getValue()} max={maxModel}>{count(c.getValue())}</Meter> },
                     { header: "Failed", accessorKey: "errors", meta: { width: "4.5rem" }, cell: (c) => <span className={cx("tabular-nums", c.getValue() ? "text-fail" : "text-faint")}>{c.getValue()}</span> },
                     { header: "Tokens", id: "tok", meta: { width: "6rem", hideBelow: "lg" }, cell: ({ row }) => <span className="tabular-nums">{tokens(row.original.input_tokens == null ? null : row.original.input_tokens + (row.original.output_tokens ?? 0))}</span> },
@@ -245,7 +398,7 @@ export function MetricsPage() {
               </div>
               </>)}
               <p className="text-xs text-faint">
-                Compared with the {WINDOW_LABEL[win].toLowerCase().replace("last", "previous")}. Updates every minute. <Link className="text-info hover:underline" to="/traces">Browse traces</Link>
+                Compared with the {custom ? "same length of time just before" : WINDOW_LABEL[win].toLowerCase().replace("last", "previous")}. Drag across a chart to zoom in. Updates every minute. <Link className="text-info hover:underline" to="/traces">Browse traces</Link>
               </p>
             </div>
           );
