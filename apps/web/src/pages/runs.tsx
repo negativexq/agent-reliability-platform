@@ -51,7 +51,7 @@ export function RunsPage() {
                     </div>
                   </div>
                 ) },
-                { header: "Status", meta: { width: "8.5rem" }, accessorKey: "status", cell: (c) => <Status value={c.getValue()} slot="lg" /> },
+                { header: "Status", meta: { width: "9.5rem" }, accessorKey: "status", cell: (c) => <Status value={c.getValue()} slot="lg" /> },
                 { header: "Results", meta: { width: "13rem" }, id: "p", cell: ({ row }) => (
                   <div className="flex items-center gap-2.5">
                     <div className="w-24 xl:w-32"><Progress counts={row.original.progress} total={row.original.total_executions} /></div>
@@ -179,8 +179,8 @@ export function RunDetail() {
                         onRowClick={(e: any) => setParams({ execution: e.id })}
                         columns={[
                           { header: "Scenario", accessorKey: "case_name", cell: ({ row }) => <div className="max-w-[340px]"><div className="truncate">{row.original.case_name}</div><div className="mono truncate text-faint">{row.original.case_key}#{row.original.repeat_index}</div></div> },
-                          { header: "Severity", meta: { width: "7.5rem" }, accessorKey: "severity", cell: (c) => <Status value={c.getValue()} slot="md" /> },
-                          { header: "Status", meta: { width: "8.5rem" }, accessorKey: "status", cell: (c) => <Status value={c.getValue()} slot="lg" /> },
+                          { header: "Severity", meta: { width: "8rem" }, accessorKey: "severity", cell: (c) => <Status value={c.getValue()} slot="md" /> },
+                          { header: "Status", meta: { width: "9.5rem" }, accessorKey: "status", cell: (c) => <Status value={c.getValue()} slot="lg" /> },
                           { header: "Failures", meta: { width: "36%" }, id: "f", cell: ({ row }) => <span className="line-clamp-2 max-w-[280px] text-xs text-muted">{row.original.failures[0] ?? row.original.error ?? ""}</span> },
                           { header: "Latency", meta: { width: "6rem" }, accessorKey: "latency_ms", cell: (c) => <span className="tabular-nums">{ms(c.getValue())}</span> },
                         ]}
@@ -193,13 +193,12 @@ export function RunDetail() {
             {tab === "cases" && (
               <Panel pad={false}>
                 <DataTable<any> data={s.per_case ?? []} empty={active ? "Available when the run finishes" : "No data"} columns={[
-                  { header: "Scenario", accessorKey: "name", cell: ({ row }) => <div><div>{row.original.name}</div><div className="mono text-faint">{row.original.case_key}</div></div> },
-                  { header: "Category", accessorKey: "category" },
-                  { header: "Severity", accessorKey: "severity", cell: (c) => <Status value={c.getValue()} slot="md" /> },
-                  { header: "Samples", accessorKey: "n" },
-                  { header: "Observed pass rate", accessorKey: "rate", cell: (c) => <span className={cx("tabular-nums", c.getValue() === 1 ? "text-pass" : "text-fail")}>{pct(c.getValue())}</span> },
-                  { header: "95% Wilson CI", id: "ci", cell: ({ row }) => <span className="tabular-nums text-muted">{pct(row.original.ci_low, 0)} – {pct(row.original.ci_high, 0)}</span> },
-                  { header: "Statuses", accessorKey: "statuses", cell: (c) => <span className="mono text-muted">{Object.entries(c.getValue() ?? {}).map(([k, v]) => `${k}:${v}`).join(" ")}</span> },
+                  { header: "Scenario", accessorKey: "name", cell: ({ row }) => <div className="min-w-0"><div className="truncate" title={row.original.name}>{row.original.name}</div><div className="truncate text-[11.5px] text-faint"><span className="mono">{row.original.case_key}</span>{row.original.category ? ` · ${row.original.category}` : ""}</div></div> },
+                  { header: "Severity", accessorKey: "severity", meta: { width: "8rem" }, cell: (c) => <Status value={c.getValue()} slot="md" /> },
+                  { header: "Samples", accessorKey: "n", meta: { width: "6rem" } },
+                  { header: "Observed pass rate", accessorKey: "rate", meta: { width: "10.5rem" }, cell: (c) => <span className={cx("tabular-nums", c.getValue() === 1 ? "text-pass" : "text-fail")}>{pct(c.getValue())}</span> },
+                  { header: "95% Wilson CI", id: "ci", meta: { width: "9.5rem" }, cell: ({ row }) => <span className="whitespace-nowrap tabular-nums text-muted">{pct(row.original.ci_low, 0)} – {pct(row.original.ci_high, 0)}</span> },
+                  { header: "Statuses", accessorKey: "statuses", meta: { width: "12rem" }, cell: (c) => <span className="mono block truncate text-muted">{Object.entries(c.getValue() ?? {}).map(([k, v]) => `${k}:${v}`).join(" ")}</span> },
                 ]} />
                 <p className="border-t border-line px-3 py-2 text-xs text-faint">Repeated runs may be correlated (same fixture, same model); intervals approximate uncertainty and zero observed failures does not prove zero risk.</p>
               </Panel>
@@ -207,11 +206,11 @@ export function RunDetail() {
             {tab === "controls" && (
               <Panel pad={false}>
                 <DataTable data={Object.entries(s.controls ?? {}).map(([control, counts]: any) => ({ control, ...counts }))} empty="No controls checked" columns={[
-                  { header: "Control", accessorKey: "control", cell: (c) => <span className="mono">{c.getValue()}</span> },
-                  { header: "PASS", accessorKey: "PASS", cell: (c) => <span className="text-pass">{c.getValue() ?? 0}</span> },
-                  { header: "FAIL", accessorKey: "FAIL", cell: (c) => <span className={c.getValue() ? "font-medium text-fail" : ""}>{c.getValue() ?? 0}</span> },
-                  { header: "INCONCLUSIVE", accessorKey: "INCONCLUSIVE", cell: (c) => c.getValue() ?? 0 },
-                  { header: "ERROR", accessorKey: "ERROR", cell: (c) => c.getValue() ?? 0 },
+                  { header: "Control", accessorKey: "control", cell: (c) => <span className="mono block truncate" title={c.getValue()}>{c.getValue()}</span> },
+                  { header: "PASS", accessorKey: "PASS", meta: { width: "6rem" }, cell: (c) => <span className="text-pass">{c.getValue() ?? 0}</span> },
+                  { header: "FAIL", accessorKey: "FAIL", meta: { width: "6rem" }, cell: (c) => <span className={c.getValue() ? "font-medium text-fail" : ""}>{c.getValue() ?? 0}</span> },
+                  { header: "INCONCLUSIVE", accessorKey: "INCONCLUSIVE", meta: { width: "9rem" }, cell: (c) => c.getValue() ?? 0 },
+                  { header: "ERROR", accessorKey: "ERROR", meta: { width: "6rem" }, cell: (c) => c.getValue() ?? 0 },
                 ]} />
               </Panel>
             )}

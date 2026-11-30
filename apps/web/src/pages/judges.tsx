@@ -68,13 +68,12 @@ export function ProvidersPage() {
         <Query q={q}>
           {(d: any) => (
             <DataTable<any> data={d.items} empty="No model providers. Semantic evaluators stay INCONCLUSIVE until a provider and judge exist." columns={[
-              { header: "Provider", accessorKey: "slug", cell: ({ row }) => <div><div className="mono">{row.original.slug}</div><div className="text-xs text-muted">{row.original.name}</div></div> },
-              { header: "Endpoint", accessorKey: "base_url", cell: (c) => <span className="mono text-muted">{c.getValue()}</span> },
-              { header: "Default model", accessorKey: "default_model", cell: (c) => <span className="mono">{c.getValue()}</span> },
-              { header: "Structured output", accessorKey: "structured_output", cell: ({ row }) => <span className="flex gap-1"><Badge>{row.original.structured_output}</Badge>{row.original.reasoning_effort && <Badge tone="info">reasoning: {row.original.reasoning_effort}</Badge>}</span> },
-              { header: "Credentials", accessorKey: "api_key_ref", cell: (c) => <span className="mono text-muted">{c.getValue() ?? "none"}</span> },
-              { header: "Pricing / 1M tok", id: "price", cell: ({ row }) => row.original.input_price_per_mtok == null ? <span className="text-faint" title="Unknown cost is reported as unknown, never as zero">unknown</span> : <span className="tabular-nums">${row.original.input_price_per_mtok} / ${row.original.output_price_per_mtok}</span> },
-              { header: "Connection", id: "probe", cell: ({ row }) => {
+              { header: "Provider", accessorKey: "slug", cell: ({ row }) => <div className="min-w-0"><div className="mono truncate">{row.original.slug}</div><div className="truncate text-xs text-muted">{row.original.name}</div></div> },
+              { header: "Endpoint", accessorKey: "base_url", meta: { width: "12.5rem" }, cell: ({ row }) => <div className="min-w-0"><div className="mono truncate text-muted" title={row.original.base_url}>{row.original.base_url}</div><div className="mono truncate text-[11.5px] text-faint" title={row.original.api_key_ref ?? undefined}>key: {row.original.api_key_ref ?? "none"}</div></div> },
+              { header: "Default model", accessorKey: "default_model", meta: { width: "9rem" }, cell: (c) => <span className="mono block truncate" title={c.getValue()}>{c.getValue()}</span> },
+              { header: "Output", accessorKey: "structured_output", meta: { width: "9rem" }, cell: ({ row }) => <span className="flex flex-wrap gap-1"><Badge>{row.original.structured_output}</Badge>{row.original.reasoning_effort && <Badge tone="info">reasoning: {row.original.reasoning_effort}</Badge>}</span> },
+              { header: "Price / 1M tok", id: "price", meta: { width: "8rem" }, cell: ({ row }) => row.original.input_price_per_mtok == null ? <span className="text-faint" title="Unknown cost is reported as unknown, never as zero">unknown</span> : <span className="tabular-nums">${row.original.input_price_per_mtok} / ${row.original.output_price_per_mtok}</span> },
+              { header: "Connection", id: "probe", meta: { width: "10rem" }, cell: ({ row }) => {
                 const p = probe[row.original.id];
                 const dot = !p || p.pending ? null : p.ok ? "bg-pass" : "bg-fail";
                 return (
@@ -170,8 +169,8 @@ export function JudgesPage() {
                     <div className="mono mt-0.5 truncate text-[11.5px] text-muted">{row.original.latest?.definition.provider} · {row.original.latest?.definition.model}</div>
                   </div>
                 ) },
-                { header: "Pass threshold", id: "t", cell: ({ row }) => { const d = row.original.latest?.definition; return d ? <span className="whitespace-nowrap tabular-nums">≥ {d.pass_threshold} <span className="text-faint">of {d.score_scale.min}–{d.score_scale.max}</span></span> : "—"; } },
-                { header: "Calibration", id: "cal", cell: ({ row }) => <div className="whitespace-nowrap"><CalibrationBadge run={row.original.latest_calibration} /></div> },
+                { header: "Pass threshold", id: "t", meta: { width: "8.5rem" }, cell: ({ row }) => { const d = row.original.latest?.definition; return d ? <span className="whitespace-nowrap tabular-nums">≥ {d.pass_threshold} <span className="text-faint">of {d.score_scale.min}–{d.score_scale.max}</span></span> : "—"; } },
+                { header: "Calibration", id: "cal", meta: { width: "13rem" }, cell: ({ row }) => <div className="min-w-0"><CalibrationBadge run={row.original.latest_calibration} /></div> },
               ]} />
             )}
           </Query>
@@ -203,7 +202,7 @@ function CalibrationBadge({ run }: { run: any }) {
   if (!run) return <Badge tone="warn">uncalibrated</Badge>;
   const m = run.metrics ?? {};
   return (
-    <Link to={`/calibration-runs/${run.id}`} onClick={(e) => e.stopPropagation()} className="inline-flex items-center gap-1.5 hover:underline">
+    <Link to={`/calibration-runs/${run.id}`} onClick={(e) => e.stopPropagation()} className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 whitespace-nowrap hover:underline">
       <span className="tabular-nums">agree {pct(m.agreement?.rate, 0)}</span>
       <span className="tabular-nums text-muted">κ {m.kappa == null ? "—" : m.kappa.toFixed(2)}</span>
       <span className="tabular-nums text-muted">FP {pct(m.false_pass_rate?.rate, 0)}</span>
@@ -350,8 +349,8 @@ export function JudgeDetail() {
                       <div className="text-[11.5px] text-faint"><span className="mono">v{row.original.judge?.version}</span> · {ago(row.original.created_at)}</div>
                     </div>
                   ) },
-                  { header: "Set", id: "s", meta: { width: "9rem" }, cell: ({ row }) => <span className="mono block truncate" title={row.original.set?.slug}>{row.original.set?.slug}</span> },
-                  { header: "Status", accessorKey: "status", meta: { width: "4rem" }, cell: (c) => <Status value={c.getValue()} /> },
+                  { header: "Set", id: "s", meta: { width: "8rem" }, cell: ({ row }) => <span className="mono block truncate" title={row.original.set?.slug}>{row.original.set?.slug}</span> },
+                  { header: "Status", accessorKey: "status", meta: { width: "5rem" }, cell: (c) => <Status value={c.getValue()} /> },
                   { header: "Agreement", id: "a", meta: { width: "6rem" }, cell: ({ row }) => <span className="block text-right tabular-nums">{pct(row.original.metrics?.agreement?.rate, 0)}</span> },
                   { header: "κ", id: "k", meta: { width: "3.5rem" }, cell: ({ row }) => <span className="block text-right tabular-nums">{row.original.metrics?.kappa?.toFixed?.(2) ?? "—"}</span> },
                 ]} />
@@ -504,12 +503,12 @@ export function CalibrationSetDetail() {
               <DataTable<any> data={s.runs} empty="No calibration runs" columns={[
                 { header: "", id: "sel", cell: ({ row }) => <input type="checkbox" checked={cmp.includes(row.original.id)} onChange={(e) => setCmp(e.target.checked ? [...cmp, row.original.id].slice(-2) : cmp.filter((x) => x !== row.original.id))} /> },
                 { header: "Run", accessorKey: "id", cell: ({ row }) => <Link className="mono text-info hover:underline" to={`/calibration-runs/${row.original.id}`}>{short(row.original.id)}</Link> },
-                { header: "Judge", id: "j", cell: ({ row }) => <span className="mono">{row.original.judge?.slug} v{row.original.judge?.version}</span> },
-                { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} slot="lg" /> },
-                { header: "Progress", id: "p", cell: ({ row }) => <span className="tabular-nums">{row.original.items_done}/{row.original.items_total}</span> },
-                { header: "Agreement", id: "a", cell: ({ row }) => <span className="tabular-nums">{pct(row.original.metrics?.agreement?.rate, 0)}</span> },
-                { header: "κ", id: "k", cell: ({ row }) => <span className="tabular-nums">{row.original.metrics?.kappa?.toFixed?.(2) ?? "—"}</span> },
-                { header: "False pass", id: "fp", cell: ({ row }) => <span className="tabular-nums">{pct(row.original.metrics?.false_pass_rate?.rate, 0)}</span> },
+                { header: "Judge", id: "j", cell: ({ row }) => <span className="mono block truncate">{row.original.judge?.slug} v{row.original.judge?.version}</span> },
+                { header: "Status", accessorKey: "status", meta: { width: "9.5rem" }, cell: (c) => <Status value={c.getValue()} slot="lg" /> },
+                { header: "Progress", id: "p", meta: { width: "6.5rem" }, cell: ({ row }) => <span className="tabular-nums">{row.original.items_done}/{row.original.items_total}</span> },
+                { header: "Agreement", id: "a", meta: { width: "6.5rem" }, cell: ({ row }) => <span className="tabular-nums">{pct(row.original.metrics?.agreement?.rate, 0)}</span> },
+                { header: "κ", id: "k", meta: { width: "4rem" }, cell: ({ row }) => <span className="tabular-nums">{row.original.metrics?.kappa?.toFixed?.(2) ?? "—"}</span> },
+                { header: "False pass", id: "fp", meta: { width: "6.5rem" }, cell: ({ row }) => <span className="tabular-nums">{pct(row.original.metrics?.false_pass_rate?.rate, 0)}</span> },
                 { header: "Created", accessorKey: "created_at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
               ]} />
             </Panel>

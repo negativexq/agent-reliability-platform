@@ -385,7 +385,7 @@ export function MutationRunDetail() {
                 render={(f) => <>{f.toLowerCase()}{f !== "all" && <span className="tabular-nums opacity-70">{bs[f] ?? 0}</span>}</>} />
             }>
               <DataTable<any> data={rows} dense empty="No mutants with this status" columns={[
-                { header: "Status", meta: { width: "8.5rem" }, accessorKey: "status", cell: (c) => <Slot size="lg"><Badge tone={MUTANT_TONE[c.getValue()]}>{c.getValue()}</Badge></Slot> },
+                { header: "Status", meta: { width: "9.5rem" }, accessorKey: "status", cell: (c) => <Slot size="lg"><Badge tone={MUTANT_TONE[c.getValue()]}>{c.getValue()}</Badge></Slot> },
                 { header: "Operator", meta: { width: "10rem" }, accessorKey: "operator", cell: (c) => <span className="mono text-xs">{c.getValue()}</span> },
                 { header: "Target", accessorKey: "target", cell: (c) => <span className="mono text-xs">{c.getValue()}</span> },
                 { header: "Case", meta: { width: "12rem" }, accessorKey: "case_key", cell: ({ row }) => row.original.execution_id

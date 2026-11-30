@@ -37,14 +37,13 @@ export function OverviewPage() {
                     data={d.fleet}
                     rowHref={(a: any) => `/agents/${a.id}`}
                     columns={[
-                      { header: "Agent", accessorKey: "name", cell: ({ row }) => <div><div className="font-medium">{row.original.name}</div><div className="mono text-faint">{row.original.slug}</div></div> },
-                      { header: "Version", accessorKey: "latest_version", cell: (c) => <span className="mono">{c.getValue() ?? "—"}</span> },
-                      { header: "Risk", accessorKey: "risk_level", cell: (c) => <Status value={c.getValue()} slot="md" /> },
-                      { header: "Team", accessorKey: "team" },
-                      { header: "Last evaluation", id: "run", cell: ({ row }) => { const r = row.original.last_run; return r ? <span className="flex items-center gap-2"><Status value={r.status} /><span className="text-muted">{ago(r.created_at)}</span></span> : <span className="text-faint">never</span>; } },
-                      { header: "Pass rate", id: "pass", cell: ({ row }) => <span className="tabular-nums">{pct(row.original.last_run?.pass_rate)}</span> },
-                      { header: "Critical", id: "crit", cell: ({ row }) => { const n = row.original.last_run?.critical_failures; return n == null ? "—" : <span className={n ? "font-medium text-fail" : "text-pass"}>{n}</span>; } },
-                      { header: "Release", accessorKey: "release_status", cell: (c) => <Status value={c.getValue()} slot="lg" /> },
+                      { header: "Agent", accessorKey: "name", cell: ({ row }) => <div className="min-w-0"><div className="truncate font-medium" title={row.original.name}>{row.original.name}</div><div className="truncate text-[11.5px] text-faint"><span className="mono">{row.original.slug}</span>{row.original.team ? ` · ${row.original.team}` : ""}</div></div> },
+                      { header: "Version", accessorKey: "latest_version", meta: { width: "6rem" }, cell: (c) => <span className="mono">{c.getValue() ?? "—"}</span> },
+                      { header: "Risk", accessorKey: "risk_level", meta: { width: "8rem" }, cell: (c) => <Status value={c.getValue()} slot="md" /> },
+                      { header: "Last evaluation", id: "run", meta: { width: "10rem" }, cell: ({ row }) => { const r = row.original.last_run; return r ? <span className="flex items-center gap-2"><Status value={r.status} /><span className="text-muted">{ago(r.created_at)}</span></span> : <span className="text-faint">never</span>; } },
+                      { header: "Pass rate", id: "pass", meta: { width: "6.5rem" }, cell: ({ row }) => <span className="tabular-nums">{pct(row.original.last_run?.pass_rate)}</span> },
+                      { header: "Critical", id: "crit", meta: { width: "5.5rem" }, cell: ({ row }) => { const n = row.original.last_run?.critical_failures; return n == null ? "—" : <span className={n ? "font-medium text-fail" : "text-pass"}>{n}</span>; } },
+                      { header: "Release", accessorKey: "release_status", meta: { width: "9.5rem" }, cell: (c) => <Status value={c.getValue()} slot="lg" /> },
                     ]}
                   />
                 )}
@@ -64,13 +63,13 @@ export function OverviewPage() {
                           <span className="truncate whitespace-nowrap">{row.original.agent?.slug}<span className="mono ml-1 text-faint">@{row.original.agent_version?.version}</span></span>
                         </div>
                       ) },
-                      { header: "Results", id: "p", cell: ({ row }) => (
+                      { header: "Results", id: "p", meta: { width: "11rem" }, cell: ({ row }) => (
                         <div className="flex items-center gap-2.5">
                           <div className="w-20 lg:w-24"><Progress counts={row.original.progress} total={row.original.total_executions} /></div>
                           <span className="w-11 text-right text-[12px] tabular-nums text-muted">{pct(row.original.pass_rate)}</span>
                         </div>
                       ) },
-                      { header: "", accessorKey: "created_at", cell: (c) => <span className="block text-right whitespace-nowrap text-faint">{ago(c.getValue())}</span> },
+                      { header: "", accessorKey: "created_at", meta: { width: "6rem" }, cell: (c) => <span className="block text-right whitespace-nowrap text-faint">{ago(c.getValue())}</span> },
                     ]}
                   />
                 </Panel>

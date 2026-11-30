@@ -30,9 +30,9 @@ export function AuditPage() {
           {(d: any) => (
             <DataTable data={d.items} pageSize={false} dense empty="No audit events" selected={(e: any) => e.id === sel?.id} onRowClick={setSel} columns={[
               { header: "Time", meta: { width: "11rem" }, accessorKey: "created_at", cell: (c) => <span className="whitespace-nowrap text-muted">{dt(c.getValue())}</span> },
-              { header: "Actor", meta: { width: "13rem" }, accessorKey: "actor", cell: (c) => <span className="whitespace-nowrap">{c.getValue()}</span> },
-              { header: "Action", meta: { width: "14rem" }, accessorKey: "action", cell: (c) => <span className="mono font-medium whitespace-nowrap">{c.getValue()}</span> },
-              { header: "Resource", id: "r", cell: ({ row }) => <span className="inline-flex items-center gap-1.5 whitespace-nowrap"><Badge>{row.original.resource_type}</Badge><Mono>{short(row.original.resource_id)}</Mono>{row.original.resource_version && <span className="mono text-faint">v{row.original.resource_version}</span>}</span> },
+              { header: "Actor", meta: { width: "12rem" }, accessorKey: "actor", cell: (c) => <span className="block truncate" title={c.getValue()}>{c.getValue()}</span> },
+              { header: "Action", accessorKey: "action", cell: (c) => <span className="mono block truncate font-medium" title={c.getValue()}>{c.getValue()}</span> },
+              { header: "Resource", id: "r", meta: { width: "17rem" }, cell: ({ row }) => <span className="inline-flex items-center gap-1.5 whitespace-nowrap"><Badge>{row.original.resource_type}</Badge><Mono>{short(row.original.resource_id)}</Mono>{row.original.resource_version && <span className="mono text-faint">v{row.original.resource_version}</span>}</span> },
             ]} />
           )}
         </Query>
@@ -71,14 +71,14 @@ export function EvaluatorsPage() {
           {(rows: any[]) => (
             <DataTable data={rows} selected={(e: any) => e.name === sel?.name} onRowClick={setSel} columns={[
               { header: "Evaluator", accessorKey: "name", cell: ({ row }) => (
-                <div className="max-w-[640px] py-0.5">
+                <div className="min-w-0 py-0.5">
                   <div className="mono text-[12.5px] font-medium text-fg">{row.original.name}</div>
                   <div className="mt-0.5 line-clamp-2 text-[12.5px] text-muted">{row.original.doc}</div>
                 </div>
               ) },
-              { header: "Kind", accessorKey: "kind", cell: (c) => <Slot size="md"><Badge tone={c.getValue() === "semantic" ? "warn" : "neutral"}>{c.getValue()}</Badge></Slot> },
-              { header: "Requires", accessorKey: "needs", cell: (c) => <div className="flex flex-wrap gap-1">{((c.getValue() as string[]).length ? (c.getValue() as string[]) : ["output"]).map((n) => <span key={n} className="mono rounded bg-subtle px-1.5 py-0.5 text-[11px] text-muted">{n}</span>)}</div> },
-              { header: "Version", accessorKey: "version", cell: (c) => <span className="mono text-muted">{c.getValue()}</span> },
+              { header: "Kind", accessorKey: "kind", meta: { width: "8rem" }, cell: (c) => <Slot size="md"><Badge tone={c.getValue() === "semantic" ? "warn" : "neutral"}>{c.getValue()}</Badge></Slot> },
+              { header: "Requires", accessorKey: "needs", meta: { width: "16rem" }, cell: (c) => <div className="flex flex-wrap gap-1">{((c.getValue() as string[]).length ? (c.getValue() as string[]) : ["output"]).map((n) => <span key={n} className="mono rounded bg-subtle px-1.5 py-0.5 text-[11px] text-muted">{n}</span>)}</div> },
+              { header: "Version", accessorKey: "version", meta: { width: "6rem" }, cell: (c) => <span className="mono text-muted">{c.getValue()}</span> },
             ]} />
           )}
         </Query>

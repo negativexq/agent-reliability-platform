@@ -31,13 +31,13 @@ export function TracesPage() {
         <Query q={query}>
           {(d: any) => (
             <DataTable data={d.items} pageSize={false} empty="No traces" dense rowHref={(t: any) => `/traces/${t.trace_id}`} columns={[
-              { header: "Root", accessorKey: "root_name", cell: (c) => <span className="mono">{c.getValue()}</span> },
-              { header: "Trace id", accessorKey: "trace_id", cell: (c) => <Mono>{short(c.getValue(), 16)}</Mono> },
-              { header: "Source", accessorKey: "source" },
-              { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} slot="lg" /> },
-              { header: "Spans", accessorKey: "span_count" },
-              { header: "Duration", accessorKey: "duration_ms", cell: (c) => ms(c.getValue()) },
-              { header: "Started", accessorKey: "started_at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
+              { header: "Root", accessorKey: "root_name", cell: (c) => <span className="mono block truncate" title={c.getValue()}>{c.getValue()}</span> },
+              { header: "Trace id", accessorKey: "trace_id", meta: { width: "10.5rem" }, cell: (c) => <Mono>{short(c.getValue(), 16)}</Mono> },
+              { header: "Source", accessorKey: "source", meta: { width: "7rem" } },
+              { header: "Status", accessorKey: "status", meta: { width: "9.5rem" }, cell: (c) => <Status value={c.getValue()} slot="lg" /> },
+              { header: "Spans", accessorKey: "span_count", meta: { width: "5rem" } },
+              { header: "Duration", accessorKey: "duration_ms", meta: { width: "6.5rem" }, cell: (c) => <span className="whitespace-nowrap">{ms(c.getValue())}</span> },
+              { header: "Started", accessorKey: "started_at", meta: { width: "6.5rem" }, cell: (c) => <span className="whitespace-nowrap text-muted">{ago(c.getValue())}</span> },
             ]} />
           )}
         </Query>

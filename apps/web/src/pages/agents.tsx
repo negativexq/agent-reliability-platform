@@ -47,15 +47,13 @@ export function AgentsPage() {
               empty={show === "archived" ? "No archived agents." : "No agents match this risk level."}
               rowHref={(a: any) => `/agents/${a.id}`}
               columns={[
-                { header: "Agent", accessorKey: "name", cell: ({ row }) => <div><div className="font-medium">{row.original.name}</div><div className="mono text-faint">{row.original.slug}</div></div> },
-                { header: "Type", accessorKey: "agent_type" },
-                { header: "Framework", accessorKey: "framework" },
-                { header: "Risk", accessorKey: "risk_level", cell: (c) => <Status value={c.getValue()} slot="md" /> },
-                { header: "Owner", accessorKey: "team" },
-                { header: "Versions", accessorKey: "version_count" },
-                { header: "Latest", accessorKey: "latest_version", cell: (c) => <span className="mono">{c.getValue() ?? "—"}</span> },
-                { header: "Last run", id: "run", cell: ({ row }) => <Status value={row.original.last_run?.status} /> },
-                { header: "Release", accessorKey: "release_status", cell: (c) => <Status value={c.getValue()} slot="lg" /> },
+                { header: "Agent", accessorKey: "name", cell: ({ row }) => <div className="min-w-0"><div className="truncate font-medium" title={row.original.name}>{row.original.name}</div><div className="truncate text-[11.5px] text-faint"><span className="mono">{row.original.slug}</span> · {row.original.agent_type} · {row.original.framework}</div></div> },
+                { header: "Risk", accessorKey: "risk_level", meta: { width: "8rem" }, cell: (c) => <Status value={c.getValue()} slot="md" /> },
+                { header: "Owner", accessorKey: "team", meta: { width: "8rem" }, cell: (c) => <span className="block truncate">{c.getValue()}</span> },
+                { header: "Versions", accessorKey: "version_count", meta: { width: "5.5rem" } },
+                { header: "Latest", accessorKey: "latest_version", meta: { width: "6rem" }, cell: (c) => <span className="mono">{c.getValue() ?? "—"}</span> },
+                { header: "Last run", id: "run", meta: { width: "6rem" }, cell: ({ row }) => <Status value={row.original.last_run?.status} /> },
+                { header: "Release", accessorKey: "release_status", meta: { width: "9.5rem" }, cell: (c) => <Status value={c.getValue()} slot="lg" /> },
               ]}
             />
           )}
@@ -159,11 +157,11 @@ export function AgentDetail() {
                   data={a.versions}
                   onRowClick={(v: any) => { setVersionId(v.id); setTab("overview"); }}
                   columns={[
-                    { header: "Version", accessorKey: "version", cell: (c) => <span className="mono font-medium">{c.getValue()}</span> },
-                    { header: "Agent config", accessorKey: "agent_config", cell: (c) => <span className="mono text-muted">{JSON.stringify(c.getValue())}</span> },
-                    { header: "Digest", accessorKey: "artifact_digest", cell: (c) => <Mono>{short(c.getValue(), 12)}</Mono> },
-                    { header: "Notes", accessorKey: "notes" },
-                    { header: "Created", accessorKey: "created_at", cell: (c) => ago(c.getValue()) },
+                    { header: "Version", accessorKey: "version", meta: { width: "7rem" }, cell: (c) => <span className="mono font-medium">{c.getValue()}</span> },
+                    { header: "Agent config", accessorKey: "agent_config", cell: (c) => <span className="mono block truncate text-muted" title={JSON.stringify(c.getValue())}>{JSON.stringify(c.getValue())}</span> },
+                    { header: "Digest", accessorKey: "artifact_digest", meta: { width: "9rem" }, cell: (c) => <Mono>{short(c.getValue(), 12)}</Mono> },
+                    { header: "Notes", accessorKey: "notes", cell: (c) => <span className="block truncate" title={c.getValue()}>{c.getValue()}</span> },
+                    { header: "Created", accessorKey: "created_at", meta: { width: "6.5rem" }, cell: (c) => <span className="whitespace-nowrap">{ago(c.getValue())}</span> },
                   ]}
                 />
               </Panel>
@@ -180,13 +178,13 @@ export function AgentDetail() {
                 <Query q={runs}>
                   {(d: any) => (
                     <DataTable data={d.items} empty="No evaluation runs" rowHref={(r: any) => `/runs/${r.id}`} columns={[
-                      { header: "Version", id: "v", cell: ({ row }) => <span className="mono">{row.original.agent_version?.version}</span> },
-                      { header: "Suite / dataset", id: "s", cell: ({ row }) => row.original.suite?.slug ?? `${row.original.dataset_version?.dataset} v${row.original.dataset_version?.version}` },
-                      { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} slot="lg" /> },
-                      { header: "Progress", id: "p", cell: ({ row }) => <div className="w-32"><Progress counts={row.original.progress} total={row.original.total_executions} /></div> },
-                      { header: "Pass rate", accessorKey: "pass_rate", cell: (c) => pct(c.getValue()) },
-                      { header: "Critical", accessorKey: "critical_failures" },
-                      { header: "Created", accessorKey: "created_at", cell: (c) => ago(c.getValue()) },
+                      { header: "Version", id: "v", meta: { width: "6.5rem" }, cell: ({ row }) => <span className="mono">{row.original.agent_version?.version}</span> },
+                      { header: "Suite / dataset", id: "s", cell: ({ row }) => <span className="block truncate">{row.original.suite?.slug ?? `${row.original.dataset_version?.dataset} v${row.original.dataset_version?.version}`}</span> },
+                      { header: "Status", accessorKey: "status", meta: { width: "9.5rem" }, cell: (c) => <Status value={c.getValue()} slot="lg" /> },
+                      { header: "Progress", id: "p", meta: { width: "10rem" }, cell: ({ row }) => <div className="w-32"><Progress counts={row.original.progress} total={row.original.total_executions} /></div> },
+                      { header: "Pass rate", accessorKey: "pass_rate", meta: { width: "6.5rem" }, cell: (c) => pct(c.getValue()) },
+                      { header: "Critical", accessorKey: "critical_failures", meta: { width: "5.5rem" } },
+                      { header: "Created", accessorKey: "created_at", meta: { width: "6.5rem" }, cell: (c) => <span className="whitespace-nowrap">{ago(c.getValue())}</span> },
                     ]} />
                   )}
                 </Query>
@@ -197,9 +195,9 @@ export function AgentDetail() {
                 <Query q={releases}>
                   {(rows: any[]) => (
                     <DataTable data={rows} empty="No releases" rowHref={(r: any) => `/releases/${r.id}`} columns={[
-                      { header: "Release", accessorKey: "name" },
-                      { header: "Version", id: "v", cell: ({ row }) => <span className="mono">{row.original.agent_version?.version}</span> },
-                      { header: "Policy", id: "p", cell: ({ row }) => <span className="mono">{row.original.policy?.slug} v{row.original.policy?.version}</span> },
+                      { header: "Release", accessorKey: "name", cell: (c) => <span className="block truncate" title={c.getValue()}>{c.getValue()}</span> },
+                      { header: "Version", id: "v", meta: { width: "6.5rem" }, cell: ({ row }) => <span className="mono">{row.original.agent_version?.version}</span> },
+                      { header: "Policy", id: "p", meta: { width: "11rem" }, cell: ({ row }) => <span className="mono block truncate">{row.original.policy?.slug} v{row.original.policy?.version}</span> },
                       { header: "Decision", id: "d", cell: ({ row }) => <Status value={row.original.decision?.decision} /> },
                       { header: "Created", accessorKey: "created_at", cell: (c) => ago(c.getValue()) },
                     ]} />

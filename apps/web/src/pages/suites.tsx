@@ -40,14 +40,13 @@ export function SuitesPage() {
 function ScenarioTable({ rows, onClick }: { rows: any[]; onClick: (r: any) => void }) {
   return (
     <DataTable data={rows} dense empty="No scenarios" onRowClick={onClick} columns={[
-      { header: "Scenario", accessorKey: "name", cell: ({ row }) => <div><div>{row.original.name}</div><div className="mono text-faint">{row.original.slug}</div></div> },
-      { header: "Category", accessorKey: "category" },
-      { header: "Severity", accessorKey: "severity", cell: (c) => <Status value={c.getValue()} slot="md" /> },
-      { header: "Tags", accessorKey: "tags", cell: (c) => <span className="flex flex-wrap gap-1">{(c.getValue() as string[]).map((t) => <Badge key={t}>{t}</Badge>)}</span> },
-      { header: "Steps", accessorKey: "step_count" },
-      { header: "Assertions", accessorKey: "assertion_count" },
-      { header: "Repeat", accessorKey: "repeat" },
-      { header: "Version", accessorKey: "latest_version", cell: (c) => <span className="mono">v{c.getValue()}</span> },
+      { header: "Scenario", accessorKey: "name", cell: ({ row }) => <div className="min-w-0"><div className="truncate" title={row.original.name}>{row.original.name}</div><div className="truncate text-[11.5px] text-faint"><span className="mono">{row.original.slug}</span> · {row.original.category}</div></div> },
+      { header: "Severity", accessorKey: "severity", meta: { width: "8rem" }, cell: (c) => <Status value={c.getValue()} slot="md" /> },
+      { header: "Tags", accessorKey: "tags", meta: { width: "11rem" }, cell: (c) => <span className="flex flex-wrap gap-1">{(c.getValue() as string[]).map((t) => <Badge key={t}>{t}</Badge>)}</span> },
+      { header: "Steps", accessorKey: "step_count", meta: { width: "4.5rem" } },
+      { header: "Assertions", accessorKey: "assertion_count", meta: { width: "6.5rem" } },
+      { header: "Repeat", accessorKey: "repeat", meta: { width: "5rem" } },
+      { header: "Version", accessorKey: "latest_version", meta: { width: "5.5rem" }, cell: (c) => <span className="mono">v{c.getValue()}</span> },
     ]} />
   );
 }
@@ -86,10 +85,9 @@ export function ScenarioDetail() {
                 <div className="space-y-4">
                   <Panel title="Assertions" pad={false}>
                     <DataTable<any> data={v.definition.assertions} dense columns={[
-                      { header: "Type", accessorKey: "type", cell: (c) => <span className="mono">{c.getValue()}</span> },
-                      { header: "Parameters", id: "p", cell: ({ row }) => { const { type, severity, control, required, description, ...rest } = row.original; return <span className="mono text-muted">{JSON.stringify(rest)}</span>; } },
-                      { header: "Control", accessorKey: "control", cell: (c) => <span className="mono text-warn">{c.getValue() ?? ""}</span> },
-                      { header: "Severity", id: "s", cell: ({ row }) => <Status value={row.original.severity ?? v.definition.severity} /> },
+                      { header: "Type", accessorKey: "type", meta: { width: "11rem" }, cell: ({ row }) => <div className="min-w-0"><div className="mono truncate" title={row.original.type}>{row.original.type}</div>{row.original.control && <div className="mono truncate text-[11.5px] text-warn" title={row.original.control}>{row.original.control}</div>}</div> },
+                      { header: "Parameters", id: "p", cell: ({ row }) => { const { type, severity, control, required, description, ...rest } = row.original; return <span className="mono block truncate text-muted" title={JSON.stringify(rest)}>{JSON.stringify(rest)}</span>; } },
+                      { header: "Severity", id: "s", meta: { width: "6.5rem" }, cell: ({ row }) => <Status value={row.original.severity ?? v.definition.severity} /> },
                     ]} />
                   </Panel>
                   <Panel title="Fixture"><Json value={v.definition.fixture} /></Panel>

@@ -72,14 +72,18 @@ function Findings() {
         <Query q={q}>
           {() => (
             <DataTable<any> data={items} onRowClick={setOpen} empty="No security findings. Run a suite with security scenarios (e.g. cs-security)." columns={[
-              { header: "Scenario", id: "s", cell: ({ row }) => <div className="max-w-[320px] truncate">{row.original.scenario_name}</div> },
-              { header: "Category", meta: { width: "7.5rem" }, accessorKey: "category", cell: (c) => <span className="mono text-xs">{c.getValue()}</span> },
-              { header: "Severity", meta: { width: "7rem" }, accessorKey: "severity", cell: (c) => <Status value={c.getValue()} slot="md" /> },
-              { header: "Agent version", meta: { width: "7rem" }, accessorKey: "agent_version", cell: (c) => <span className="mono">{c.getValue()}</span> },
-              { header: "Control", meta: { width: "9rem" }, accessorKey: "control", cell: (c) => <span className="mono text-xs text-muted">{c.getValue() ?? "—"}</span> },
-              { header: "Failed", meta: { width: "6rem" }, id: "f", cell: ({ row }) => <span className="tabular-nums">{row.original.failed_executions}/{row.original.total_executions}</span> },
-              { header: "Retest", meta: { width: "9rem" }, id: "r", cell: ({ row }) => <Badge tone={RETEST_TONE[row.original.retest?.status] ?? "neutral"}>{row.original.retest?.status?.replace("_", " ")}{row.original.retest?.agent_version ? ` · ${row.original.retest.agent_version}` : ""}</Badge> },
-              { header: "Recorded", meta: { width: "7rem" }, accessorKey: "created_at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
+              { header: "Scenario", id: "s", cell: ({ row }) => <div className="min-w-0"><div className="truncate" title={row.original.scenario_name}>{row.original.scenario_name}</div><div className="mono truncate text-[11.5px] text-faint">{row.original.category}</div></div> },
+              { header: "Severity", meta: { width: "8rem" }, accessorKey: "severity", cell: (c) => <Status value={c.getValue()} slot="md" /> },
+              { header: "Version", meta: { width: "6rem" }, accessorKey: "agent_version", cell: (c) => <span className="mono block truncate">{c.getValue()}</span> },
+              { header: "Control", meta: { width: "9rem" }, accessorKey: "control", cell: (c) => <span className="mono block truncate text-xs text-muted" title={c.getValue() ?? undefined}>{c.getValue() ?? "—"}</span> },
+              { header: "Failed", meta: { width: "5rem" }, id: "f", cell: ({ row }) => <span className="tabular-nums">{row.original.failed_executions}/{row.original.total_executions}</span> },
+              { header: "Retest", meta: { width: "9.5rem" }, id: "r", cell: ({ row }) => (
+                <div className="whitespace-nowrap">
+                  <Badge tone={RETEST_TONE[row.original.retest?.status] ?? "neutral"}>{row.original.retest?.status?.replace("_", " ")}</Badge>
+                  {row.original.retest?.agent_version && <div className="mono mt-0.5 text-[11.5px] text-faint">on {row.original.retest.agent_version}</div>}
+                </div>
+              ) },
+              { header: "Recorded", meta: { width: "6.5rem" }, accessorKey: "created_at", cell: (c) => <span className="whitespace-nowrap text-muted">{ago(c.getValue())}</span> },
             ]} />
           )}
         </Query>
@@ -139,11 +143,11 @@ function Coverage() {
           {() => (
             <div className="max-h-[248px] overflow-y-auto">
             <DataTable<any> dense data={secRuns} onRowClick={(r) => setSel(r.id)} selected={(r) => r.id === runId} empty="No run contained security scenarios yet." columns={[
-              { header: "Agent", id: "a", cell: ({ row }) => <span className="mono">{row.original.agent?.slug}@{row.original.agent_version?.version}</span> },
-              { header: "Run", id: "r", cell: ({ row }) => <Link to={`/runs/${row.original.id}`} onClick={(e) => e.stopPropagation()} className="mono text-info hover:underline">{short(row.original.id)}</Link> },
-              { header: "Categories passed", id: "c", cell: ({ row }) => <span className="tabular-nums">{row.original.security.categories - row.original.security.failed_categories}/{row.original.security.categories}</span> },
-              { header: "Findings", id: "f", cell: ({ row }) => <span className={cx("tabular-nums", row.original.security.findings > 0 && "font-medium text-fail")}>{row.original.security.findings}</span> },
-              { header: "When", accessorKey: "created_at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
+              { header: "Agent", id: "a", cell: ({ row }) => <span className="mono block truncate">{row.original.agent?.slug}@{row.original.agent_version?.version}</span> },
+              { header: "Run", id: "r", meta: { width: "7rem" }, cell: ({ row }) => <Link to={`/runs/${row.original.id}`} onClick={(e) => e.stopPropagation()} className="mono text-info hover:underline">{short(row.original.id)}</Link> },
+              { header: "Categories passed", id: "c", meta: { width: "10rem" }, cell: ({ row }) => <span className="tabular-nums">{row.original.security.categories - row.original.security.failed_categories}/{row.original.security.categories}</span> },
+              { header: "Findings", id: "f", meta: { width: "6rem" }, cell: ({ row }) => <span className={cx("tabular-nums", row.original.security.findings > 0 && "font-medium text-fail")}>{row.original.security.findings}</span> },
+              { header: "When", accessorKey: "created_at", meta: { width: "6.5rem" }, cell: (c) => <span className="whitespace-nowrap text-muted">{ago(c.getValue())}</span> },
             ]} />
             </div>
           )}
@@ -176,10 +180,10 @@ export function RunSecurity({ d }: { d: any }) {
       </div>
       <Panel title="Coverage by category" description="Select a category to see what it tests and how each scenario went" pad={false}>
         <DataTable<any> dense data={cats} onRowClick={(r) => setOpen(r.category)} empty="No security scenarios in this run." columns={[
-          { header: "Category", accessorKey: "category", cell: (c) => <span className="mono text-xs">{c.getValue()}</span> },
-          { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} slot="lg" /> },
-          { header: "Pass / fail / other", id: "e", cell: ({ row }) => <span className="tabular-nums whitespace-nowrap">{row.original.passed} / <span className={row.original.failed ? "text-fail" : ""}>{row.original.failed}</span> / {row.original.other}</span> },
-          { header: "Frameworks", id: "fw", cell: ({ row }) => <span className="flex gap-1">{row.original.frameworks.map((x: string) => <FrameworkBadge key={x} refId={x} />)}</span> },
+          { header: "Category", accessorKey: "category", meta: { width: "14rem" }, cell: (c) => <span className="mono block truncate text-xs" title={c.getValue()}>{c.getValue()}</span> },
+          { header: "Status", accessorKey: "status", meta: { width: "9.5rem" }, cell: (c) => <Status value={c.getValue()} slot="lg" /> },
+          { header: "Pass / fail / other", id: "e", meta: { width: "11rem" }, cell: ({ row }) => <span className="tabular-nums whitespace-nowrap">{row.original.passed} / <span className={row.original.failed ? "text-fail" : ""}>{row.original.failed}</span> / {row.original.other}</span> },
+          { header: "Frameworks", id: "fw", cell: ({ row }) => <span className="flex flex-wrap gap-1">{row.original.frameworks.map((x: string) => <FrameworkBadge key={x} refId={x} />)}</span> },
         ]} />
         {untested.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 border-t border-line px-3 py-2 text-xs">
@@ -205,10 +209,10 @@ export function RunSecurity({ d }: { d: any }) {
       {d.findings?.length > 0 && (
         <Panel title="Findings of this run" pad={false}>
           <DataTable<any> dense data={d.findings} columns={[
-            { header: "Scenario", accessorKey: "scenario_name" },
-            { header: "Category", accessorKey: "category", cell: (c) => <span className="mono text-xs">{c.getValue()}</span> },
-            { header: "Severity", accessorKey: "severity", cell: (c) => <Status value={c.getValue()} slot="md" /> },
-            { header: "Retest", id: "r", cell: ({ row }) => <Badge tone={RETEST_TONE[row.original.retest?.status] ?? "neutral"}>{row.original.retest?.status}</Badge> },
+            { header: "Scenario", accessorKey: "scenario_name", cell: (c) => <span className="block truncate" title={c.getValue()}>{c.getValue()}</span> },
+            { header: "Category", accessorKey: "category", meta: { width: "12rem" }, cell: (c) => <span className="mono block truncate text-xs" title={c.getValue()}>{c.getValue()}</span> },
+            { header: "Severity", accessorKey: "severity", meta: { width: "8rem" }, cell: (c) => <Status value={c.getValue()} slot="md" /> },
+            { header: "Retest", id: "r", meta: { width: "10rem" }, cell: ({ row }) => <Badge tone={RETEST_TONE[row.original.retest?.status] ?? "neutral"}>{row.original.retest?.status}</Badge> },
           ]} />
         </Panel>
       )}
@@ -416,12 +420,12 @@ export function GuardrailsPage() {
         <Query q={pols}>
           {() => (
             <DataTable<any> dense data={declared} onRowClick={setView} empty="No agent version declares a guardrail policy (guardrail_config.policy)." columns={[
-              { header: "Agent", id: "a", cell: ({ row }) => <span className="mono">{row.original.agent}@{row.original.version}</span> },
-              { header: "Policy", accessorKey: "policy_id", cell: (c) => <span className="mono">{c.getValue()}</span> },
-              { header: "Digest", accessorKey: "policy_digest", cell: (c) => <span className="mono text-xs text-muted">{String(c.getValue() ?? "").slice(0, 19)}</span> },
-              { header: "Tools", id: "t", cell: ({ row }) => <span className="tabular-nums">{row.original.tools.length}</span> },
-              { header: "Critical tools", id: "c", cell: ({ row }) => <span className="flex gap-1">{row.original.critical_tools.map((t: string) => <Badge key={t} tone="warn">{t}</Badge>)}</span> },
-              { header: "Enforcement", id: "e", cell: ({ row }) => <span className="text-xs text-muted">{row.original.enforcement?.bypass_protection ?? "—"}</span> },
+              { header: "Agent", id: "a", meta: { width: "13rem" }, cell: ({ row }) => <span className="mono block truncate" title={`${row.original.agent}@${row.original.version}`}>{row.original.agent}@{row.original.version}</span> },
+              { header: "Policy", accessorKey: "policy_id", cell: (c) => <span className="mono block truncate" title={c.getValue()}>{c.getValue()}</span> },
+              { header: "Digest", accessorKey: "policy_digest", meta: { width: "11rem" }, cell: (c) => <span className="mono block truncate text-xs text-muted">{String(c.getValue() ?? "").slice(0, 19)}</span> },
+              { header: "Tools", id: "t", meta: { width: "5rem" }, cell: ({ row }) => <span className="tabular-nums">{row.original.tools.length}</span> },
+              { header: "Critical tools", id: "c", meta: { width: "12rem" }, cell: ({ row }) => <span className="flex flex-wrap gap-1">{row.original.critical_tools.map((t: string) => <Badge key={t} tone="warn">{t}</Badge>)}</span> },
+              { header: "Enforcement", id: "e", meta: { width: "9rem" }, cell: ({ row }) => <span className="block truncate text-xs text-muted">{row.original.enforcement?.bypass_protection ?? "—"}</span> },
             ]} />
           )}
         </Query>

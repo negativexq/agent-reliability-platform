@@ -38,14 +38,13 @@ export function ReviewQueuePage() {
         <Query q={q}>
           {(d: any) => (
             <DataTable<any> data={d.items} pageSize={false} empty={tab === "mine" ? "Nothing waiting for you" : "No tasks"} rowHref={(t: any) => `/review/${t.id}`} columns={[
-              { header: "Scenario", accessorKey: "case_name", cell: ({ row }) => <div className="max-w-[360px]"><div className="truncate">{row.original.case_name}</div><div className="mono truncate text-faint">{row.original.case_key}</div></div> },
-              { header: "Agent", accessorKey: "agent", cell: (c) => <span className="mono">{c.getValue()}</span> },
-              { header: "Criterion", accessorKey: "criterion", cell: (c) => <span className="mono">{c.getValue()}</span> },
-              { header: "Status", accessorKey: "status", cell: (c) => <Slot size="lg"><Badge tone={TASK_TONE[c.getValue()] ?? "neutral"}>{c.getValue()}</Badge></Slot> },
-              { header: "Labels", id: "n", cell: ({ row }) => <span className="tabular-nums">{row.original.annotations}/{row.original.required_annotations}</span> },
-              { header: "Final", accessorKey: "final_verdict", cell: ({ row }) => row.original.final_verdict ? <span><Status value={row.original.final_verdict === "pass" ? "PASS" : "FAIL"} /> <span className="text-xs text-faint">{row.original.resolution}</span></span> : "—" },
-              { header: "Me", id: "me", cell: ({ row }) => row.original.annotated_by_me ? <Badge tone="pass">labelled</Badge> : row.original.assigned_to_me ? <Badge>to do</Badge> : <span className="text-faint">—</span> },
-              { header: "Created", accessorKey: "created_at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
+              { header: "Scenario", accessorKey: "case_name", cell: ({ row }) => <div className="min-w-0"><div className="truncate" title={row.original.case_name}>{row.original.case_name}</div><div className="mono truncate text-faint" title={row.original.case_key}>{row.original.case_key}</div></div> },
+              { header: "Agent / criterion", accessorKey: "agent", meta: { width: "12rem" }, cell: ({ row }) => <div className="min-w-0"><div className="mono truncate" title={row.original.agent}>{row.original.agent}</div><div className="mono truncate text-[11.5px] text-faint" title={row.original.criterion}>{row.original.criterion}</div></div> },
+              { header: "Status", accessorKey: "status", meta: { width: "9.5rem" }, cell: (c) => <Slot size="lg"><Badge tone={TASK_TONE[c.getValue()] ?? "neutral"}>{c.getValue()}</Badge></Slot> },
+              { header: "Labels", id: "n", meta: { width: "5rem" }, cell: ({ row }) => <span className="tabular-nums">{row.original.annotations}/{row.original.required_annotations}</span> },
+              { header: "Final", accessorKey: "final_verdict", meta: { width: "8.5rem" }, cell: ({ row }) => row.original.final_verdict ? <span className="inline-flex items-center gap-1.5 whitespace-nowrap"><Status value={row.original.final_verdict === "pass" ? "PASS" : "FAIL"} /> <span className="text-xs text-faint">{row.original.resolution}</span></span> : <span className="text-faint">—</span> },
+              { header: "Me", id: "me", meta: { width: "6.5rem" }, cell: ({ row }) => row.original.annotated_by_me ? <Badge tone="pass">labelled</Badge> : row.original.assigned_to_me ? <Badge>to do</Badge> : <span className="text-faint">—</span> },
+              { header: "Created", accessorKey: "created_at", meta: { width: "6rem" }, cell: (c) => <span className="whitespace-nowrap text-muted">{ago(c.getValue())}</span> },
             ]} />
           )}
         </Query>

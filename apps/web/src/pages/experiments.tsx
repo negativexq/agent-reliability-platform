@@ -31,14 +31,22 @@ export function ExperimentsPage() {
         <Query q={q}>
           {(rows: any[]) => (
             <DataTable<any> data={rows} empty="No experiments" rowHref={(e: any) => `/experiments/${e.id}`} columns={[
-              { header: "Experiment", accessorKey: "name", cell: ({ row }) => <div className="max-w-[360px]"><div>{row.original.name}</div>{row.original.hypothesis && <div className="truncate text-xs text-muted">{row.original.hypothesis}</div>}</div> },
-              { header: "Agent", id: "a", cell: ({ row }) => <span className="mono">{row.original.agent?.slug}</span> },
-              { header: "Baseline → candidate", id: "bc", cell: ({ row }) => <span className="mono">{row.original.baseline.version} → {row.original.candidate.version}</span> },
-              { header: "Pass rate", id: "pr", cell: ({ row }) => <span className="tabular-nums">{pct(row.original.baseline.run?.pass_rate, 0)} → {pct(row.original.candidate.run?.pass_rate, 0)}</span> },
-              { header: "Scope", id: "s", cell: ({ row }) => <span className="mono text-muted">{row.original.suite?.slug ?? "dataset"}</span> },
-              { header: "Mode", accessorKey: "mode", cell: (c) => <Badge>{c.getValue()}</Badge> },
-              { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} slot="lg" /> },
-              { header: "Created", accessorKey: "created_at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
+              { header: "Experiment", accessorKey: "name", cell: ({ row }) => <div className="min-w-0"><div className="truncate" title={row.original.name}>{row.original.name}</div>{row.original.hypothesis && <div className="truncate text-xs text-muted" title={row.original.hypothesis}>{row.original.hypothesis}</div>}</div> },
+              { header: "Agent", id: "a", meta: { width: "10rem" }, cell: ({ row }) => <span className="mono block truncate" title={row.original.agent?.slug}>{row.original.agent?.slug}</span> },
+              { header: "Baseline → candidate", id: "bc", meta: { width: "11rem" }, cell: ({ row }) => (
+                <div className="whitespace-nowrap">
+                  <div className="mono">{row.original.baseline.version} → {row.original.candidate.version}</div>
+                  <div className="text-xs tabular-nums text-muted">pass {pct(row.original.baseline.run?.pass_rate, 0)} → {pct(row.original.candidate.run?.pass_rate, 0)}</div>
+                </div>
+              ) },
+              { header: "Scope", id: "s", meta: { width: "10rem" }, cell: ({ row }) => <span className="mono block truncate text-muted" title={row.original.suite?.slug ?? "dataset"}>{row.original.suite?.slug ?? "dataset"}</span> },
+              { header: "Status", accessorKey: "status", meta: { width: "9.5rem" }, cell: ({ row }) => (
+                <div>
+                  <Status value={row.original.status} slot="lg" />
+                  <div className="mt-0.5 text-[11.5px] text-faint">{row.original.mode}</div>
+                </div>
+              ) },
+              { header: "Created", accessorKey: "created_at", meta: { width: "6.5rem" }, cell: (c) => <span className="whitespace-nowrap text-muted">{ago(c.getValue())}</span> },
             ]} />
           )}
         </Query>
@@ -111,7 +119,7 @@ function Verdict({ v }: { v: string }) {
 function metricValue(row: any, side: "baseline" | "candidate") {
   const x = row[side];
   if (x == null) return <span className="text-faint">unknown</span>;
-  if (row.kind === "rate") return <span className="tabular-nums">{pct(x.rate)} <span className="text-xs text-faint">{x.successes}/{x.n} · {pct(x.ci_low, 0)}–{pct(x.ci_high, 0)}</span></span>;
+  if (row.kind === "rate") return <div className="tabular-nums whitespace-nowrap"><div>{pct(x.rate)}</div><div className="text-xs text-faint">{x.successes}/{x.n} · {pct(x.ci_low, 0)}–{pct(x.ci_high, 0)}</div></div>;
   return <span className="tabular-nums">{row.metric.includes("_ms") ? ms(x) : x}</span>;
 }
 
@@ -156,10 +164,10 @@ export function ExperimentDetail() {
             {tab === "overall" && (
               <Panel pad={false}>
                 <DataTable<any> data={c.overall} columns={[
-                  { header: "Metric", accessorKey: "metric", cell: ({ row }) => <span title={row.original.metric}>{metricLabel(row.original.metric)}</span> },
-                  { header: "Baseline", id: "b", cell: ({ row }) => metricValue(row.original, "baseline") },
-                  { header: "Candidate", id: "c", cell: ({ row }) => metricValue(row.original, "candidate") },
-                  { header: "Δ", accessorKey: "delta", cell: ({ row }) => row.original.delta == null ? "—" : <span className="tabular-nums">{row.original.kind === "rate" ? `${(row.original.delta * 100).toFixed(1)} pp` : row.original.delta}</span> },
+                  { header: "Metric", accessorKey: "metric", cell: ({ row }) => <span className="block truncate" title={row.original.metric}>{metricLabel(row.original.metric)}</span> },
+                  { header: "Baseline", id: "b", meta: { width: "11rem" }, cell: ({ row }) => metricValue(row.original, "baseline") },
+                  { header: "Candidate", id: "c", meta: { width: "11rem" }, cell: ({ row }) => metricValue(row.original, "candidate") },
+                  { header: "Δ", accessorKey: "delta", meta: { width: "7rem" }, cell: ({ row }) => row.original.delta == null ? "—" : <span className="tabular-nums">{row.original.kind === "rate" ? `${(row.original.delta * 100).toFixed(1)} pp` : row.original.delta}</span> },
                   { header: "Better", accessorKey: "better", cell: (cc) => <span className="text-xs text-faint">{cc.getValue()}</span> },
                   { header: "Verdict", accessorKey: "verdict", cell: ({ row }) => <span title={row.original.note}><Verdict v={row.original.verdict} /></span> },
                 ]} />
@@ -170,8 +178,8 @@ export function ExperimentDetail() {
               <Panel pad={false}>
                 <DataTable<any> data={c.categories} columns={[
                   { header: "Category", accessorKey: "category", cell: (cc) => <span className="mono">{cc.getValue()}</span> },
-                  { header: "Baseline", id: "b", cell: ({ row }) => row.original.baseline ? <span className="tabular-nums">{pct(row.original.baseline.rate)} <span className="text-xs text-faint">{row.original.baseline.passed}/{row.original.baseline.total}</span></span> : "—" },
-                  { header: "Candidate", id: "c", cell: ({ row }) => row.original.candidate ? <span className={cx("tabular-nums", row.original.baseline && row.original.candidate.rate < row.original.baseline.rate && "text-fail")}>{pct(row.original.candidate.rate)} <span className="text-xs text-faint">{row.original.candidate.passed}/{row.original.candidate.total}</span></span> : "—" },
+                  { header: "Baseline", id: "b", meta: { width: "11rem" }, cell: ({ row }) => row.original.baseline ? <span className="tabular-nums">{pct(row.original.baseline.rate)} <span className="text-xs text-faint">{row.original.baseline.passed}/{row.original.baseline.total}</span></span> : "—" },
+                  { header: "Candidate", id: "c", meta: { width: "11rem" }, cell: ({ row }) => row.original.candidate ? <span className={cx("tabular-nums", row.original.baseline && row.original.candidate.rate < row.original.baseline.rate && "text-fail")}>{pct(row.original.candidate.rate)} <span className="text-xs text-faint">{row.original.candidate.passed}/{row.original.candidate.total}</span></span> : "—" },
                 ]} />
               </Panel>
             )}
@@ -181,8 +189,8 @@ export function ExperimentDetail() {
                   <DataTable<any> data={cases} dense empty="No scenarios in this filter" selected={(x: any) => x.case_key === caseKey} onRowClick={(x: any) => setCaseKey(x.case_key)} columns={[
                     { header: "Scenario", accessorKey: "name", cell: ({ row }) => <div className="max-w-[320px]"><div className="truncate">{row.original.name}</div><div className="mono truncate text-faint">{row.original.case_key}</div></div> },
                     { header: "Severity", accessorKey: "severity", cell: (cc) => <Status value={cc.getValue()} slot="md" /> },
-                    { header: "Baseline", id: "b", cell: ({ row }) => row.original.baseline ? <span className="tabular-nums">{row.original.baseline.passed}/{row.original.baseline.n}</span> : "—" },
-                    { header: "Candidate", id: "c", cell: ({ row }) => row.original.candidate ? <span className="tabular-nums">{row.original.candidate.passed}/{row.original.candidate.n}</span> : "—" },
+                    { header: "Baseline", id: "b", meta: { width: "8rem" }, cell: ({ row }) => row.original.baseline ? <span className="tabular-nums">{row.original.baseline.passed}/{row.original.baseline.n}</span> : "—" },
+                    { header: "Candidate", id: "c", meta: { width: "8rem" }, cell: ({ row }) => row.original.candidate ? <span className="tabular-nums">{row.original.candidate.passed}/{row.original.candidate.n}</span> : "—" },
                     { header: "Critical", id: "cf", cell: ({ row }) => <span className="tabular-nums">{row.original.critical_failures.baseline} → <span className={row.original.critical_failures.candidate > row.original.critical_failures.baseline ? "font-medium text-fail" : ""}>{row.original.critical_failures.candidate}</span></span> },
                     { header: "Change", accessorKey: "classification", cell: (cc) => <Slot size="lg"><Badge tone={CLASS_TONE[cc.getValue()] ?? "neutral"}>{String(cc.getValue()).replace("_", " ")}</Badge></Slot> },
                   ]} />
@@ -203,8 +211,8 @@ export function ExperimentDetail() {
               <Panel pad={false}>
                 <DataTable<any> data={c.config_diff} empty="Agent versions have identical configuration" columns={[
                   { header: "Path", accessorKey: "path", cell: (cc) => <span className="mono">{cc.getValue()}</span> },
-                  { header: "Baseline", accessorKey: "before", cell: (cc) => <span className="mono text-muted">{JSON.stringify(cc.getValue())}</span> },
-                  { header: "Candidate", accessorKey: "after", cell: (cc) => <span className="mono">{JSON.stringify(cc.getValue())}</span> },
+                  { header: "Baseline", accessorKey: "before", cell: (cc) => <span className="mono block truncate text-muted" title={JSON.stringify(cc.getValue())}>{JSON.stringify(cc.getValue())}</span> },
+                  { header: "Candidate", accessorKey: "after", cell: (cc) => <span className="mono block truncate" title={JSON.stringify(cc.getValue())}>{JSON.stringify(cc.getValue())}</span> },
                 ]} />
               </Panel>
             )}

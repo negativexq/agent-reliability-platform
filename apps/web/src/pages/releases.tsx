@@ -23,13 +23,12 @@ export function ReleasesPage() {
         <Query q={q}>
           {(rows: any[]) => (
             <DataTable data={rows} empty="No releases yet" rowHref={(r: any) => `/releases/${r.id}`} columns={[
-              { header: "Release", accessorKey: "name", cell: ({ row }) => <div><div className="font-medium">{row.original.name}</div><Mono>{short(row.original.id)}</Mono></div> },
-              { header: "Agent", id: "a", cell: ({ row }) => <span>{row.original.agent?.slug}<span className="mono text-faint">@{row.original.agent_version?.version}</span></span> },
-              { header: "Artifact", accessorKey: "artifact_digest", cell: (c) => <Mono>{short(c.getValue(), 12)}</Mono> },
-              { header: "Policy", id: "p", cell: ({ row }) => <span className="mono">{row.original.policy?.slug} v{row.original.policy?.version}</span> },
-              { header: "Decision", id: "d", cell: ({ row }) => <Status value={row.original.decision?.decision ?? "not evaluated"} /> },
-              { header: "Reason", id: "r", cell: ({ row }) => <span className="line-clamp-1 max-w-[360px] text-muted">{row.original.decision?.reason}</span> },
-              { header: "Created", accessorKey: "created_at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
+              { header: "Release", accessorKey: "name", meta: { width: "12rem" }, cell: ({ row }) => <div className="min-w-0"><div className="truncate font-medium" title={row.original.name}>{row.original.name}</div><Mono>{short(row.original.id)}</Mono></div> },
+              { header: "Agent", id: "a", meta: { width: "12rem" }, cell: ({ row }) => <div className="min-w-0"><div className="truncate">{row.original.agent?.slug}<span className="mono text-faint">@{row.original.agent_version?.version}</span></div><div className="mono truncate text-[11.5px] text-faint" title={row.original.artifact_digest}>{short(row.original.artifact_digest, 12)}</div></div> },
+              { header: "Policy", id: "p", meta: { width: "9rem" }, cell: ({ row }) => <span className="mono block truncate" title={`${row.original.policy?.slug} v${row.original.policy?.version}`}>{row.original.policy?.slug} v{row.original.policy?.version}</span> },
+              { header: "Decision", id: "d", meta: { width: "8.5rem" }, cell: ({ row }) => <Status value={row.original.decision?.decision ?? "not evaluated"} /> },
+              { header: "Reason", id: "r", cell: ({ row }) => <span className="block truncate text-muted" title={row.original.decision?.reason}>{row.original.decision?.reason}</span> },
+              { header: "Created", accessorKey: "created_at", meta: { width: "6rem" }, cell: (c) => <span className="whitespace-nowrap text-muted">{ago(c.getValue())}</span> },
             ]} />
           )}
         </Query>

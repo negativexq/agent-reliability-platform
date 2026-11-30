@@ -78,20 +78,20 @@ export function EnvironmentsPage() {
         <Query q={deps}>
           {(r: any[]) => (
             <DataTable data={r} empty="No deployments yet" rowHref={(d: any) => `/deployments/${d.id}`} columns={[
-              { header: "Environment", accessorKey: "environment", cell: ({ row }) => {
+              { header: "Environment", accessorKey: "environment", meta: { width: "10rem" }, cell: ({ row }) => {
                 const k = kindStyle(rows.find((e) => e.slug === row.original.environment)?.kind);
                 return <span className="inline-flex items-center gap-2 whitespace-nowrap font-medium"><span className={cx("grid h-6 w-6 place-items-center rounded-md", k.tile)}><k.icon size={13} weight="duotone" /></span>{row.original.environment}</span>;
               } },
               { header: "Version", id: "a", cell: ({ row }) => (
-                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">{row.original.agent?.slug}<span className="mono text-faint">@{row.original.agent_version?.version}</span>{row.original.kind === "rollback" && <Badge tone="warn"><Undo2 size={10} /> rollback</Badge>}</span>
+                <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap"><span className="truncate">{row.original.agent?.slug}<span className="mono text-faint">@{row.original.agent_version?.version}</span></span>{row.original.kind === "rollback" && <Badge tone="warn"><Undo2 size={10} /> rollback</Badge>}</span>
               ) },
-              { header: "Status", accessorKey: "status", cell: ({ row }) => (
+              { header: "Status", accessorKey: "status", meta: { width: "9rem" }, cell: ({ row }) => (
                 <span className="inline-flex items-center gap-1.5 whitespace-nowrap"><Status value={row.original.status} />{row.original.health_status && row.original.health_status !== "healthy" && row.original.status !== "HEALTHY" && <Status value={row.original.health_status} />}</span>
               ) },
-              { header: "Release", id: "r", cell: ({ row }) => row.original.release ? <span className="inline-flex items-center gap-1.5 whitespace-nowrap"><Status value={row.original.decision} /><span className="mono text-faint">{short(row.original.release.id)}</span></span> : <span className="text-faint">no release</span> },
-              { header: "Artifact", accessorKey: "artifact_digest", cell: (c) => <Mono>{short(c.getValue(), 12)}</Mono> },
-              { header: "Requested", id: "q", cell: ({ row }) => (
-                <div className="text-[12px] whitespace-nowrap"><div className="text-muted">{ago(row.original.created_at)}</div><div className="text-faint">{row.original.requested_by}</div></div>
+              { header: "Release", id: "r", meta: { width: "9.5rem" }, cell: ({ row }) => row.original.release ? <span className="inline-flex items-center gap-1.5 whitespace-nowrap"><Status value={row.original.decision} /><span className="mono text-faint">{short(row.original.release.id)}</span></span> : <span className="text-faint">no release</span> },
+              { header: "Artifact", accessorKey: "artifact_digest", meta: { width: "9rem" }, cell: (c) => <Mono>{short(c.getValue(), 12)}</Mono> },
+              { header: "Requested", id: "q", meta: { width: "10rem" }, cell: ({ row }) => (
+                <div className="min-w-0 text-[12px] whitespace-nowrap"><div className="text-muted">{ago(row.original.created_at)}</div><div className="truncate text-faint" title={row.original.requested_by}>{row.original.requested_by}</div></div>
               ) },
             ]} />
           )}

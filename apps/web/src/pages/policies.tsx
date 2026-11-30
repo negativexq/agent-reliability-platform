@@ -45,12 +45,12 @@ export function PoliciesPage() {
           <Query q={q}>
             {(rows: any[]) => (
               <DataTable data={rows} empty="No policies" rowHref={(p: any) => `/policies/${p.id}`} columns={[
-                { header: "Policy", accessorKey: "name", cell: ({ row }) => <div><div className="font-medium">{row.original.name}</div><div className="mono text-faint">{row.original.slug}</div></div> },
-                { header: "Risk level", accessorKey: "risk_level", cell: (c) => <Status value={c.getValue()} slot="md" /> },
-                { header: "Version", accessorKey: "latest_version", cell: (c) => <span className="mono">v{c.getValue()}</span> },
-                { header: "Required suites", id: "s", cell: ({ row }) => <span className="flex flex-wrap gap-1">{(row.original.latest?.definition.required_suites ?? []).map((s: string) => <Badge key={s}>{s}</Badge>)}</span> },
-                { header: "Human review", id: "h", cell: ({ row }) => (row.original.latest?.definition.release.require_human_review ? "required" : "—") },
-                { header: "Updated", id: "u", cell: ({ row }) => ago(row.original.latest?.created_at) },
+                { header: "Policy", accessorKey: "name", cell: ({ row }) => <div className="min-w-0"><div className="truncate font-medium" title={row.original.name}>{row.original.name}</div><div className="mono truncate text-faint">{row.original.slug}</div></div> },
+                { header: "Risk level", accessorKey: "risk_level", meta: { width: "8rem" }, cell: (c) => <Status value={c.getValue()} slot="md" /> },
+                { header: "Version", accessorKey: "latest_version", meta: { width: "5.5rem" }, cell: (c) => <span className="mono">v{c.getValue()}</span> },
+                { header: "Required suites", id: "s", meta: { width: "14rem" }, cell: ({ row }) => <span className="flex flex-wrap gap-1">{(row.original.latest?.definition.required_suites ?? []).map((s: string) => <Badge key={s}>{s}</Badge>)}</span> },
+                { header: "Human review", id: "h", meta: { width: "8rem" }, cell: ({ row }) => (row.original.latest?.definition.release.require_human_review ? "required" : "—") },
+                { header: "Updated", id: "u", meta: { width: "6.5rem" }, cell: ({ row }) => <span className="whitespace-nowrap">{ago(row.original.latest?.created_at)}</span> },
               ]} />
             )}
           </Query>
@@ -126,9 +126,9 @@ function PolicyRules({ def }: { def: any }) {
     <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[1.4fr_1fr]">
       <Panel title="Structured rules" pad={false}>
         <DataTable data={rows.map(([category, rule, expected]) => ({ category, rule, expected }))} dense columns={[
-          { header: "Category", accessorKey: "category", cell: (c) => <Slot size="md"><Badge tone={c.getValue() === "critical" ? "fail" : "neutral"}>{c.getValue()}</Badge></Slot> },
-          { header: "Rule", accessorKey: "rule", cell: (c) => <span className="mono">{c.getValue()}</span> },
-          { header: "Requirement", accessorKey: "expected" },
+          { header: "Category", accessorKey: "category", meta: { width: "8.5rem" }, cell: (c) => <Slot size="md"><Badge tone={c.getValue() === "critical" ? "fail" : "neutral"}>{c.getValue()}</Badge></Slot> },
+          { header: "Rule", accessorKey: "rule", meta: { width: "15rem" }, cell: (c) => <span className="mono block truncate" title={c.getValue()}>{c.getValue()}</span> },
+          { header: "Requirement", accessorKey: "expected", cell: (c) => <span className="break-words">{c.getValue()}</span> },
         ]} />
       </Panel>
       <Panel title="Always enforced (integrity)">
@@ -157,10 +157,10 @@ function Simulator({ versionId }: { versionId: string }) {
         <Query q={runs}>
           {(d: any) => (
             <DataTable data={d.items} dense empty="No completed runs" selected={(r: any) => picked.includes(r.id)} onRowClick={(r: any) => setPicked((p) => (p.includes(r.id) ? p.filter((x) => x !== r.id) : [...p, r.id]))} columns={[
-              { header: "", id: "c", cell: ({ row }) => <input type="checkbox" readOnly checked={picked.includes(row.original.id)} /> },
-              { header: "Agent", id: "a", cell: ({ row }) => <span>{row.original.agent?.slug}<span className="mono text-faint">@{row.original.agent_version?.version}</span></span> },
-              { header: "Suite", id: "s", cell: ({ row }) => row.original.suite?.slug ?? row.original.dataset_version?.dataset },
-              { header: "Created", accessorKey: "created_at", cell: (c) => ago(c.getValue()) },
+              { header: "", id: "c", meta: { width: "3rem" }, cell: ({ row }) => <input type="checkbox" readOnly checked={picked.includes(row.original.id)} /> },
+              { header: "Agent", id: "a", cell: ({ row }) => <span className="block truncate">{row.original.agent?.slug}<span className="mono text-faint">@{row.original.agent_version?.version}</span></span> },
+              { header: "Suite", id: "s", meta: { width: "10rem" }, cell: ({ row }) => <span className="block truncate">{row.original.suite?.slug ?? row.original.dataset_version?.dataset}</span> },
+              { header: "Created", accessorKey: "created_at", meta: { width: "6.5rem" }, cell: (c) => <span className="whitespace-nowrap">{ago(c.getValue())}</span> },
             ]} />
           )}
         </Query>
