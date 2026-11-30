@@ -187,3 +187,72 @@ def test_custom_range_and_daily_activity(api):
     assert sum(x["traces"] for x in days) == 1
     with pytest.raises(ApiError):
         api.get("/metrics/activity", params={"days": 3})
+
+
+def test_trace_list_drill_down_filters(api):
+    """The metrics page links into the trace list by range, model, tool and tool outcome."""
+    now = time.time_ns() - 60 * 1_000_000_000
+    root = {"gen_ai.operation.name": "invoke_agent"}
+    chat = {"gen_ai.operation.name": "chat", "gen_ai.request.model": "m-drill"}
+    api.post(
+        "/traces/otlp",
+        _otlp(
+            _span("c" * 32, "1" * 16, root, now, 500),
+            _span("c" * 32, "2" * 16, chat, now, 100, "1" * 16),
+            _span(
+                "c" * 32,
+                "3" * 16,
+                {
+                    "gen_ai.operation.name": "execute_tool",
+                    "gen_ai.tool.name": "lookup",
+                    "tool.status": "blocked",
+                },
+                now,
+                20,
+                "1" * 16,
+            ),
+        ),
+    )
+    api.post(
+        "/traces/otlp",
+        _otlp(
+            _span("d" * 32, "4" * 16, root, now, 4000, status=2),
+            _span(
+                "d" * 32,
+                "5" * 16,
+                {"gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "lookup"},
+                now,
+                30,
+                "4" * 16,
+                status=2,
+            ),
+        ),
+    )
+
+    def ids(**params):
+        return [t["trace_id"] for t in api.get("/traces", params=params)["items"]]
+
+    c, d = "c" * 32, "d" * 32
+    assert ids(model="m-drill") == [c]
+    assert sorted(ids(tool="lookup")) == [c, d]
+    assert ids(tool="lookup", tool_status="failed") == [d]
+    assert ids(tool="lookup", tool_status="blocked") == [c]
+    assert ids(tool="nope") == []
+
+    start = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now / 1e9 - 600))
+    end = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now / 1e9 + 600))
+    long_ago = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now / 1e9 - 7200))
+    assert sorted(ids(start=start, end=end)) == [c, d]
+    assert ids(start=long_ago, end=start) == []
+
+    assert ids(sort="slowest") == [d, c]
+    first = api.get("/traces", params={"sort": "slowest", "limit": 1})
+    assert [t["trace_id"] for t in first["items"]] == [d]
+    second = api.get("/traces", params={"sort": "slowest", "limit": 1, "cursor": first["next_cursor"]})
+    assert [t["trace_id"] for t in second["items"]] == [c]
+    assert second["next_cursor"] is None
+
+    for bad in ({"tool_status": "failed"}, {"tool": "lookup", "tool_status": "odd"}, {"sort": "random"}):
+        with pytest.raises(ApiError) as e:
+            api.get("/traces", params=bad)
+        assert e.value.status in (400, 422)

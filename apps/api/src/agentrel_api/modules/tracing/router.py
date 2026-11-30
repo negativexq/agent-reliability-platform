@@ -5,7 +5,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import array, insert
 from sqlalchemy.orm import Session
 
@@ -143,12 +143,30 @@ def list_traces(
     status: str | None = None,
     session_id: str | None = None,
     q: str | None = None,
+    start: datetime | None = None,
+    end: datetime | None = None,
+    model: str | None = None,
+    tool: str | None = None,
+    tool_status: str | None = None,
+    sort: str = "newest",
     limit: int = 50,
     cursor: str | None = None,
     offset: int = 0,
     db: Session = Depends(get_db),
     p: Principal = Depends(reader),
 ):
+    """Traces, newest first. `start`/`end` bound the trace start time (as the metrics do);
+    `model` keeps traces with a model call to it, `tool` those with a call to that tool, and
+    `tool_status` (failed, blocked) only those where that call failed or was blocked.
+    `sort=slowest` orders by duration, longest first."""
+    if tool_status and not tool:
+        raise ValidationFailed("tool_status needs tool")
+    if tool_status not in (None, "failed", "blocked"):
+        raise ValidationFailed("tool_status must be failed or blocked")
+    if sort not in ("newest", "slowest"):
+        raise ValidationFailed("sort must be newest or slowest")
+    if start and end and _aware(end) <= _aware(start):
+        raise ValidationFailed("end must be after start")
     query = select(Trace).where(Trace.workspace_id == p.workspace_id)
     if source:
         query = query.where(Trace.source == source)
@@ -158,9 +176,47 @@ def list_traces(
         query = query.where(Trace.session_id == session_id)
     if q:
         query = query.where(Trace.root_name.ilike(f"%{q}%") | (Trace.trace_id == q.lower()))
+    if start:
+        query = query.where(Trace.started_at >= _aware(start))
+    if end:
+        query = query.where(Trace.started_at < _aware(end))
+    if model:
+        query = query.where(
+            select(Span.id)
+            .where(
+                Span.workspace_id == p.workspace_id,
+                Span.trace_id == Trace.trace_id,
+                Span.kind == "llm",
+                Span.model == model,
+            )
+            .exists()
+        )
+    if tool:
+        tool_name = func.coalesce(Span.attributes["tool.name"].astext, Span.name)
+        conds = [
+            Span.workspace_id == p.workspace_id,
+            Span.trace_id == Trace.trace_id,
+            Span.kind == "tool",
+            tool_name == tool,
+        ]
+        if tool_status == "failed":
+            conds.append((Span.status == "error") | (Span.attributes["tool.status"].astext == "failed"))
+        elif tool_status == "blocked":
+            conds.append(Span.attributes["tool.status"].astext == "blocked")
+        query = query.where(select(Span.id).where(*conds).exists())
     total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
     limit = max(1, min(limit, 200))
-    if offset and not cursor:  # older clients
+    if sort == "slowest":
+        # duration has no keyset here; the cursor is the next offset
+        try:
+            at = int(cursor) if cursor else offset
+        except ValueError as exc:
+            raise ValidationFailed("invalid cursor") from exc
+        duration = func.coalesce(Trace.ended_at - Trace.started_at, text("interval '0'"))
+        rows = db.scalars(query.order_by(duration.desc(), Trace.id.desc()).limit(limit + 1).offset(at)).all()
+        next_cursor = str(at + limit) if len(rows) > limit else None
+        rows = rows[:limit]
+    elif offset and not cursor:  # older clients
         rows = db.scalars(
             query.order_by(Trace.created_at.desc(), Trace.id.desc()).limit(limit).offset(offset)
         ).all()
