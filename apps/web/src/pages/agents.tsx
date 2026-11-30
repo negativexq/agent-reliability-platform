@@ -1,16 +1,18 @@
-import { useQuery } from "@tanstack/react-query";
-import { PlayIcon as Play, PlusIcon as Plus, RobotIcon } from "@phosphor-icons/react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArchiveIcon, ArrowCounterClockwiseIcon, PlayIcon as Play, PlusIcon as Plus, RobotIcon, TrashIcon } from "@phosphor-icons/react";
 import { NewVersionDialog, RegisterAgentDialog } from "../components/AgentDialogs";
 import { useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { RunDialog } from "../components/RunDialog";
-import { Button, DataTable, Empty, Json, KV, Mono, PageHeader, Panel, Progress, Query, Select, Status, Tabs } from "../components/ui";
-import { api } from "../lib/api";
+import { Button, confirmAction, DataTable, Empty, FilterChips, Json, KV, Mono, PageHeader, Panel, Progress, Query, Select, Status, Tabs } from "../components/ui";
+import { api, post } from "../lib/api";
 import { ago, dt, pct, short } from "../lib/format";
 
 export function AgentsPage() {
   const [risk, setRisk] = useState("");
-  const q = useQuery({ queryKey: ["agents", risk], queryFn: () => api(`/agents${risk ? `?risk=${risk}` : ""}`) });
+  const [show, setShow] = useState<"active" | "archived">("active");
+  const params = new URLSearchParams({ ...(risk ? { risk } : {}), ...(show === "archived" ? { archived: "true" } : {}) }).toString();
+  const q = useQuery({ queryKey: ["agents", risk, show], queryFn: () => api(`/agents${params ? `?${params}` : ""}`) });
   const [register, setRegister] = useState(false);
   return (
     <>
@@ -19,6 +21,7 @@ export function AgentsPage() {
         subtitle="The agents you test, and every version you have registered."
         actions={
           <>
+            <FilterChips label="Show" options={["active", "archived"] as const} value={show} onChange={setShow} render={(v) => (v === "active" ? "Active" : "Archived")} />
             <Select value={risk} onChange={(e) => setRisk(e.target.value)} className="w-36" aria-label="Risk level">
               <option value="">All risk levels</option>
               {["low", "medium", "high", "critical"].map((r) => <option key={r}>{r}</option>)}
@@ -30,7 +33,7 @@ export function AgentsPage() {
       {register && <RegisterAgentDialog onClose={() => setRegister(false)} />}
       <Panel pad={false}>
         <Query q={q}>
-          {(rows: any[]) => rows.length === 0 && !risk ? (
+          {(rows: any[]) => rows.length === 0 && !risk && show === "active" ? (
             <Empty title="No agents yet" icon={RobotIcon}>
               Register the agent you want to test: give it a name, then point the platform at its HTTP endpoint or SDK server.
               <div className="mt-3"><Button variant="primary" onClick={() => setRegister(true)}><Plus size={13} weight="bold" /> Register agent</Button></div>
@@ -38,7 +41,7 @@ export function AgentsPage() {
           ) : (
             <DataTable
               data={rows}
-              empty="No agents match this risk level."
+              empty={show === "archived" ? "No archived agents." : "No agents match this risk level."}
               rowHref={(a: any) => `/agents/${a.id}`}
               columns={[
                 { header: "Agent", accessorKey: "name", cell: ({ row }) => <div><div className="font-medium">{row.original.name}</div><div className="mono text-faint">{row.original.slug}</div></div> },
@@ -66,6 +69,19 @@ export function AgentDetail() {
   const [versionId, setVersionId] = useState<string>("");
   const [newVersion, setNewVersion] = useState(false);
   const q = useQuery({ queryKey: ["agent", id], queryFn: () => api(`/agents/${id}`) });
+  const me = useQuery({ queryKey: ["me"], queryFn: () => api("/me"), staleTime: 60_000 });
+  const isAdmin = (me.data as any)?.role === "admin";
+  const qc = useQueryClient();
+  const nav = useNavigate();
+  const done = () => { qc.invalidateQueries({ queryKey: ["agents"] }); qc.invalidateQueries({ queryKey: ["agent", id] }); qc.invalidateQueries({ queryKey: ["agents-lite"] }); };
+  const archive = useMutation({ meta: { success: "Agent archived", errorToast: true }, mutationFn: () => post(`/agents/${id}/archive`), onSuccess: done });
+  const restore = useMutation({ meta: { success: "Agent restored", errorToast: true }, mutationFn: () => post(`/agents/${id}/restore`), onSuccess: done });
+  const remove = useMutation({ meta: { success: "Agent deleted", errorToast: true }, mutationFn: () => api(`/agents/${id}`, { method: "DELETE" }), onSuccess: () => { done(); nav("/agents"); } });
+  async function removeAgent(a: any) {
+    if (a.versions.length === 0) {
+      if (await confirmAction({ title: `Delete ${a.name}?`, body: "It has no versions yet, so nothing else refers to it. This cannot be undone.", confirmLabel: "Delete agent" })) remove.mutate();
+    } else if (await confirmAction({ title: `Archive ${a.name}?`, body: `It disappears from agent lists and pickers. Its ${a.versions.length} version${a.versions.length > 1 ? "s" : ""}, runs and release decisions stay on record, and you can restore it any time.`, confirmLabel: "Archive agent", tone: "primary" })) archive.mutate();
+  }
   const runs = useQuery({ queryKey: ["runs", "agent", id], queryFn: () => api(`/evaluation-runs?agent_id=${id}`), enabled: tab === "evaluations" || tab === "overview" });
   const releases = useQuery({ queryKey: ["releases", "agent", id], queryFn: () => api(`/releases?agent_id=${id}`), enabled: tab === "releases" });
   return (
@@ -85,11 +101,23 @@ export function AgentDetail() {
                       {a.versions.map((v: any) => <option key={v.id} value={v.id}>v{v.version}</option>)}
                     </Select>
                   )}
+                  {isAdmin && !a.archived_at && (
+                    <Button variant="ghost" onClick={() => removeAgent(a)} disabled={archive.isPending || remove.isPending}>
+                      {a.versions.length ? <><ArchiveIcon size={13} /> Archive</> : <><TrashIcon size={13} /> Delete</>}
+                    </Button>
+                  )}
                   <Button onClick={() => setNewVersion(true)}><Plus size={13} weight="bold" /> New version</Button>
                   <Button variant="primary" disabled={!a.versions.length} onClick={() => setRunOpen(true)}><Play size={13} /> Run evaluation</Button>
                 </>
               }
             />
+            {a.archived_at && (
+              <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-warn/30 bg-warn/8 px-4 py-2.5 text-[13px]" role="status">
+                <ArchiveIcon size={15} className="text-warn" />
+                <span>Archived {ago(a.archived_at)}. It is hidden from agent lists and pickers; its history stays on record.</span>
+                {isAdmin && <Button size="sm" className="ml-auto" onClick={() => restore.mutate()} disabled={restore.isPending}><ArrowCounterClockwiseIcon size={12} /> Restore</Button>}
+              </div>
+            )}
             {newVersion && <NewVersionDialog agent={a} onClose={() => setNewVersion(false)} onCreated={(vid) => setVersionId(vid)} />}
             <Tabs value={tab} onChange={setTab} tabs={[
               { id: "overview", label: "Overview" },
