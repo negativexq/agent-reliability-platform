@@ -93,6 +93,60 @@ const LATENCY: ChartSeries[] = [
 const TOKENS: ChartSeries[] = [{ key: "tokens", label: "Tokens", color: "var(--cat-violet)", type: "area" }];
 const COST: ChartSeries[] = [{ key: "cost_usd", label: "Known cost", color: "var(--cat-cyan)", type: "bar" }];
 
+/** Loading placeholder in the dashboard's own shape: five stat cards, four charts, two tables. */
+function MetricsSkeleton() {
+  const bars = [38, 52, 30, 64, 46, 72, 58, 40, 66, 84, 70, 50, 62, 44, 76, 56, 34, 60];
+  return (
+    <div className="space-y-4" role="status" aria-label="Loading metrics">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        {[0, 1, 2, 3, 4].map((i) => (
+          <div key={i} className="rounded-xl border border-line bg-panel px-4 pt-3.5 pb-3 shadow-[var(--shadow-card)]">
+            <span className="skeleton block h-3 w-20 rounded opacity-70" />
+            <div className="mt-2.5 flex items-end justify-between gap-2">
+              <span className="skeleton block h-[26px] w-20 rounded" />
+              <span className="skeleton block h-6 w-16 rounded opacity-50" />
+            </div>
+            <span className="skeleton mt-3 block h-3 w-28 rounded opacity-60" />
+          </div>
+        ))}
+      </div>
+      <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className="rounded-xl border border-line bg-panel px-4 pt-3.5 pb-3 shadow-[var(--shadow-card)]">
+            <span className="skeleton block h-3.5 w-24 rounded" />
+            <span className="skeleton mt-1.5 block h-3 w-44 rounded opacity-60" />
+            <div className="mt-4 flex h-[150px] items-end gap-[5px] border-b border-line pl-10">
+              {bars.map((h, k) => (
+                <span key={k} className="skeleton block flex-1 rounded-t-[3px]" style={{ height: `${(i % 2 ? bars[(k + 5) % bars.length]! : h) * 0.9}%` }} />
+              ))}
+            </div>
+            <div className="mt-2 flex justify-between pl-10">
+              {[0, 1, 2, 3, 4].map((k) => <span key={k} className="skeleton block h-2.5 w-8 rounded opacity-50" />)}
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="grid grid-cols-1 gap-3 2xl:grid-cols-2">
+        {[0, 1].map((i) => (
+          <div key={i} className="overflow-hidden rounded-xl border border-line bg-panel shadow-[var(--shadow-card)]">
+            <div className="space-y-1.5 border-b border-line px-4 py-3.5">
+              <span className="skeleton block h-3.5 w-20 rounded" />
+              <span className="skeleton block h-3 w-36 rounded opacity-60" />
+            </div>
+            {[0, 1, 2, 3].map((k) => (
+              <div key={k} className="flex items-center gap-4 border-b border-line px-4 py-2.5 last:border-0">
+                <span className="skeleton block h-3 w-36 rounded" />
+                <span className="skeleton ml-auto block h-1.5 w-24 rounded-full opacity-60" />
+                <span className="skeleton block h-3 w-12 rounded opacity-60" />
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function MetricsPage() {
   const [win, setWin] = useState<Window>("24h");
   const [source, setSource] = useState("");
@@ -121,6 +175,7 @@ export function MetricsPage() {
           </>
         }
       />
+      {q.isLoading ? <MetricsSkeleton /> : (
       <Query q={q} skeleton="content">
         {(d: any) => {
           const t = d.totals, p = d.previous;
@@ -129,7 +184,7 @@ export function MetricsPage() {
           const maxTool = Math.max(0, ...d.tools.map((m: any) => m.calls));
           const knownCost = t.cost_usd;
           return (
-            <div className={cx("space-y-4 transition-opacity", q.isPlaceholderData && "opacity-60")}>
+            <div className="animate-fade space-y-4">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
                 <Kpi label="Traces" value={count(t.traces)} spark={d.series.map((r: any) => r.traces)} color="var(--info)"
                   delta={<Delta now={t.traces} before={p.traces} />} foot={t.sessions ? `${count(t.sessions)} sessions` : undefined} />
@@ -196,6 +251,7 @@ export function MetricsPage() {
           );
         }}
       </Query>
+      )}
     </>
   );
 }
