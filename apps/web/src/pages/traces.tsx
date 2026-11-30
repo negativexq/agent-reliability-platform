@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { CaretDownIcon as ChevronDown, CaretRightIcon as ChevronRight } from "@phosphor-icons/react";
 import { useMemo, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { cx, DataTable, FilterChips, Input, Json, KV, Mono, PageHeader, Panel, Query, Select, Status, LoadMore } from "../components/ui";
 import { usePaged } from "../lib/paging";
 import { stepsOf, TraceGraph } from "../components/TraceGraph";
@@ -12,13 +12,20 @@ export function TracesPage() {
   const [source, setSource] = useState("");
   const [status, setStatus] = useState("");
   const [q, setQ] = useState("");
-  const params = new URLSearchParams({ ...(source && { source }), ...(status && { status }), ...(q && { q }) }).toString();
-  const query = usePaged(["traces", source, status, q], `/traces${params ? `?${params}` : ""}`, { pageSize: 100 });
+  const [search, setSearch] = useSearchParams();
+  const sessionId = search.get("session_id") ?? "";
+  const params = new URLSearchParams({ ...(source && { source }), ...(status && { status }), ...(q && { q }), ...(sessionId && { session_id: sessionId }) }).toString();
+  const query = usePaged(["traces", source, status, q, sessionId], `/traces${params ? `?${params}` : ""}`, { pageSize: 100 });
   return (
     <>
       <PageHeader
         title="Traces"
-        subtitle="Step-by-step records of what happened during each agent run, including every tool call."
+        subtitle={sessionId ? (
+          <span className="flex flex-wrap items-center gap-2">
+            Traces of session <Link className="mono text-info hover:underline" to={`/sessions/${encodeURIComponent(sessionId)}`}>{sessionId}</Link>
+            <button className="text-muted underline hover:text-fg" onClick={() => { search.delete("session_id"); setSearch(search); }}>clear</button>
+          </span>
+        ) : "Step-by-step records of what happened during each agent run, including every tool call."}
         actions={
           <>
             <Input placeholder="Search name or trace id" value={q} onChange={(e) => setQ(e.target.value)} className="w-60" />
@@ -56,7 +63,7 @@ const KIND_COLOR: Record<string, string> = {
 };
 
 /** Tokens over cost; a dash when the trace reported no usage at all. */
-function Usage({ t }: { t: any }) {
+export function Usage({ t }: { t: any }) {
   if (t.input_tokens == null && t.cost_usd == null) return <span className="text-faint">—</span>;
   const total = (t.input_tokens ?? 0) + (t.output_tokens ?? 0);
   return (
@@ -120,6 +127,7 @@ export function TraceExplorer() {
                   {t.input_tokens != null && <span title={`${t.input_tokens} input · ${t.output_tokens ?? "?"} output tokens`}>{tokens(t.input_tokens)} in · {tokens(t.output_tokens)} out</span>}
                   {(t.input_tokens != null || t.cost_usd != null) && <span title={t.cost_usd == null ? "Set a price for the model under Model providers, or report gen_ai.usage.cost" : undefined}>{usd(t.cost_usd)}</span>}
                   {t.models?.length > 0 && <span className="mono">{t.models.join(", ")}</span>}
+                  {t.session_id && <Link className="text-info hover:underline" to={`/sessions/${encodeURIComponent(t.session_id)}`}>session <span className="mono">{t.session_id}</span></Link>}
                   {t.execution && <Link className="text-info hover:underline" to={`/runs/${t.execution.run_id}?execution=${t.execution.id}`}>execution {t.execution.case_key} ({t.execution.status})</Link>}
                 </span>
               }
