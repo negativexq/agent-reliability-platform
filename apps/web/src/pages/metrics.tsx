@@ -229,7 +229,8 @@ function Kpi({ label, value, delta, spark, color, foot, to, toLabel, hint }: { l
         <div className="text-[26px] leading-none font-semibold tracking-tight tabular-nums"><Num>{value}</Num></div>
         {spark && spark.some((v) => v) && <Sparkline values={spark} color={color} className="hidden h-8 w-20 min-w-0 shrink xl:block" />}
       </div>
-      <div className="mt-2.5 flex h-5 min-w-0 items-center gap-x-2 overflow-hidden text-xs whitespace-nowrap text-muted">
+      {/* one line where the card is wide, two fixed lines on phones, so neither part is cut off */}
+      <div className="mt-2.5 flex h-5 min-w-0 items-center gap-x-2 overflow-hidden text-xs whitespace-nowrap text-muted max-md:h-9 max-md:flex-col max-md:items-start max-md:justify-between">
         <span className="shrink-0">{delta}</span>
         {foot && <span className="relative z-[1] min-w-0 truncate">{foot}</span>}
       </div>
@@ -267,7 +268,7 @@ function Meter({ value, max, tone = "bg-info/70", children }: { value: number; m
   return (
     <div className="flex min-w-0 items-center gap-2">
       <span className="w-12 shrink-0 text-right tabular-nums">{children}</span>
-      <span className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-subtle" aria-hidden>
+      <span className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-subtle max-md:hidden" aria-hidden>
         <span className={cx("block h-full rounded-full", tone)} style={{ width: `${max ? Math.max(2, (value / max) * 100) : 0}%` }} />
       </span>
     </div>
@@ -457,30 +458,30 @@ export function MetricsPage() {
                 <Panel title="Models" description="LLM spans in the window" pad={false}>
                   <DataTable<any> data={d.models} pageSize={false} dense empty="No model calls in this window" rowHref={(m) => (m.model ? traces({ model: m.model }) : null)} columns={[
                     { header: "Model", accessorKey: "model", cell: (c) => c.getValue() ? <span className="mono block truncate" title={c.getValue()}>{c.getValue()}</span> : <span className="text-faint" title="These LLM spans name no model: report gen_ai.request.model (or llm.model_name) on them">Not reported</span> },
-                    { header: "Calls", accessorKey: "calls", meta: { width: "10rem" }, cell: (c) => <Meter value={c.getValue()} max={maxModel}>{count(c.getValue())}</Meter> },
+                    { header: "Calls", accessorKey: "calls", meta: { width: "10rem", narrow: "4.5rem" }, cell: (c) => <Meter value={c.getValue()} max={maxModel}>{count(c.getValue())}</Meter> },
                     { header: "Failed", accessorKey: "errors", meta: { width: "4.5rem" }, cell: (c) => <span className={cx("tabular-nums", c.getValue() ? "text-fail" : "text-faint")}>{c.getValue()}</span> },
                     { header: "Tokens", id: "tok", accessorFn: (r) => (r.input_tokens == null ? null : r.input_tokens + (r.output_tokens ?? 0)), sortUndefined: "last", meta: { width: "6rem", hideBelow: "lg" }, cell: ({ row }) => <span className="tabular-nums">{tokens(row.original.input_tokens == null ? null : row.original.input_tokens + (row.original.output_tokens ?? 0))}</span> },
-                    { header: "Cost", accessorKey: "cost_usd", meta: { width: "6rem" }, cell: ({ row }) => <span className="tabular-nums" title={row.original.unpriced_calls ? `${row.original.unpriced_calls} calls without a price` : undefined}>{row.original.unpriced_calls && row.original.cost_usd == null ? "unknown" : usd(row.original.cost_usd)}{row.original.unpriced_calls > 0 && row.original.cost_usd != null ? "+" : ""}</span> },
-                    { header: "p95", accessorKey: "p95_ms", meta: { width: "5rem" }, cell: (c) => <span className="tabular-nums">{ms(c.getValue())}</span> },
+                    { header: "Cost", accessorKey: "cost_usd", meta: { width: "6rem", hideBelow: "md" }, cell: ({ row }) => <span className="tabular-nums" title={row.original.unpriced_calls ? `${row.original.unpriced_calls} calls without a price` : undefined}>{row.original.unpriced_calls && row.original.cost_usd == null ? "unknown" : usd(row.original.cost_usd)}{row.original.unpriced_calls > 0 && row.original.cost_usd != null ? "+" : ""}</span> },
+                    { header: "p95", accessorKey: "p95_ms", meta: { width: "5rem", hideBelow: "md" }, cell: (c) => <span className="tabular-nums">{ms(c.getValue())}</span> },
                   ]} />
                 </Panel>
                 <Panel title="Tools" description="Tool spans in the window" pad={false}>
                   <DataTable<any> data={d.tools} pageSize={false} dense empty="No tool calls in this window" rowHref={(r) => traces({ tool: r.tool })} columns={[
                     { header: "Tool", accessorKey: "tool", cell: (c) => <span className="mono block truncate" title={c.getValue()}>{c.getValue()}</span> },
-                    { header: "Calls", accessorKey: "calls", meta: { width: "9rem" }, cell: (c) => <Meter value={c.getValue()} max={maxTool}>{count(c.getValue())}</Meter> },
-                    { header: "Failure rate", id: "fail", accessorFn: (r) => (r.calls ? r.failed / r.calls : 0), meta: { width: "6.5rem" }, cell: ({ row }) => { const r = row.original.failed / row.original.calls; return r > 0
+                    { header: "Calls", accessorKey: "calls", meta: { width: "9rem", narrow: "4.5rem" }, cell: (c) => <Meter value={c.getValue()} max={maxTool}>{count(c.getValue())}</Meter> },
+                    { header: "Failure rate", id: "fail", accessorFn: (r) => (r.calls ? r.failed / r.calls : 0), meta: { width: "6.5rem", narrow: "5.5rem" }, cell: ({ row }) => { const r = row.original.failed / row.original.calls; return r > 0
                       ? <Link to={traces({ tool: row.original.tool, tool_status: "failed" })} className="tabular-nums text-fail hover:underline" title={`Open traces with one of the ${row.original.failed} failed calls`}>{pct(r)}</Link>
                       : <span className="tabular-nums text-faint">{pct(r)}</span>; } },
-                    { header: "Blocked", accessorKey: "blocked", meta: { width: "5rem" }, cell: ({ row }) => row.original.blocked
+                    { header: "Blocked", accessorKey: "blocked", meta: { width: "5rem", narrow: "4.5rem" }, cell: ({ row }) => row.original.blocked
                       ? <Link to={traces({ tool: row.original.tool, tool_status: "blocked" })} className="tabular-nums text-warn hover:underline" title={`Open traces with one of the ${row.original.blocked} blocked calls`}>{row.original.blocked}</Link>
                       : <span className="tabular-nums text-faint">0</span> },
-                    { header: "p95", accessorKey: "p95_ms", meta: { width: "5rem" }, cell: (c) => <span className="tabular-nums">{ms(c.getValue())}</span> },
+                    { header: "p95", accessorKey: "p95_ms", meta: { width: "5rem", hideBelow: "md" }, cell: (c) => <span className="tabular-nums">{ms(c.getValue())}</span> },
                   ]} />
                 </Panel>
               </div>
               </>)}
               <p className="max-w-[72ch] text-xs text-faint">
-                Compared with the {custom ? "same length of time just before" : WINDOW_LABEL[win].toLowerCase().replace("last", "previous")}.{t.traces > 0 && " Drag across a chart to zoom in."} Updates every minute. <Link className="text-info hover:underline" to="/traces">Browse traces</Link>
+                {t.traces > 0 && <>Compared with the {custom ? "same length of time just before" : WINDOW_LABEL[win].toLowerCase().replace("last", "previous")}. Drag across a chart to zoom in. </>}Updates every minute. <Link className="text-info hover:underline" to="/traces">Browse traces</Link>
               </p>
             </div>
           );

@@ -762,13 +762,19 @@ export function FilterChips<T extends string>({ options, value, onChange, label,
 
 /** Optional per-column settings: `width` (any CSS length) pins the column width; columns without one share the rest. */
 /** `hideBelow` drops a secondary column on narrower screens instead of making the table scroll. */
-export type ColMeta = { width?: string; hideBelow?: "md" | "lg" | "xl" };
+/** `narrow` is the column's width on phones (below md), where `width` would crowd the table. */
+export type ColMeta = { width?: string; narrow?: string; hideBelow?: "md" | "lg" | "xl" };
 const HIDE_BELOW = { md: "max-md:hidden", lg: "max-lg:hidden", xl: "max-xl:hidden" } as const;
 const BREAKPOINTS = ["md", "lg", "xl"] as const;
 const hideClass = (meta: unknown) => {
   const h = (meta as ColMeta | undefined)?.hideBelow;
   return h ? HIDE_BELOW[h] : undefined;
 };
+
+function Col({ meta }: { meta?: ColMeta }) {
+  if (!meta?.narrow) return <col className={hideClass(meta)} style={{ width: meta?.width }} />;
+  return <col className={cx("w-(--w-sm) md:w-(--w)", hideClass(meta))} style={{ "--w": meta.width, "--w-sm": meta.narrow } as React.CSSProperties} />;
+}
 
 export function DataTable<T>({ data, columns, onRowClick, rowHref, selected, empty = "No rows", dense, pageSize = 25 }: { data: T[]; columns: ColumnDef<T, any>[]; onRowClick?: (row: T) => void; rowHref?: (row: T) => string | null; selected?: (row: T) => boolean; empty?: string; dense?: boolean; pageSize?: number | false }) {
   const [sorting, setSorting] = useState<SortingState>([]);
@@ -805,7 +811,8 @@ export function DataTable<T>({ data, columns, onRowClick, rowHref, selected, emp
   const minWidth = (shownFrom: number) => `${columns.reduce((sum, c) => {
     const m = c.meta as ColMeta | undefined;
     if (m?.hideBelow && BREAKPOINTS.indexOf(m.hideBelow) >= shownFrom) return sum;
-    return sum + (m?.width?.endsWith("rem") ? parseFloat(m.width) : 5);
+    const w = shownFrom === 0 ? m?.narrow ?? m?.width : m?.width;
+    return sum + (w?.endsWith("rem") ? parseFloat(w) : 5);
   }, 0)}rem`;
   return (
     <div>
@@ -816,7 +823,7 @@ export function DataTable<T>({ data, columns, onRowClick, rowHref, selected, emp
       >
         {fixedLayout && (
           <colgroup>
-            {table.getVisibleLeafColumns().map((c) => <col key={c.id} className={hideClass(c.columnDef.meta)} style={{ width: (c.columnDef.meta as ColMeta | undefined)?.width }} />)}
+            {table.getVisibleLeafColumns().map((c) => <Col key={c.id} meta={c.columnDef.meta as ColMeta | undefined} />)}
           </colgroup>
         )}
         <thead>
@@ -826,7 +833,7 @@ export function DataTable<T>({ data, columns, onRowClick, rowHref, selected, emp
                 <th
                   key={h.id}
                   aria-sort={!h.column.getCanSort() ? undefined : h.column.getIsSorted() === "asc" ? "ascending" : h.column.getIsSorted() === "desc" ? "descending" : "none"}
-                  className={cx("h-9 overflow-hidden px-4 text-[12px] font-medium text-ellipsis whitespace-nowrap text-muted", hideClass(h.column.columnDef.meta))}
+                  className={cx("h-9 overflow-hidden px-4 text-[12px] max-md:px-2.5 font-medium text-ellipsis whitespace-nowrap text-muted", hideClass(h.column.columnDef.meta))}
                 >
                   {h.column.getCanSort() ? (
                     <button className="inline-flex items-center gap-1 hover:text-fg" onClick={h.column.getToggleSortingHandler()}>
@@ -862,7 +869,7 @@ export function DataTable<T>({ data, columns, onRowClick, rowHref, selected, emp
               className={cx("border-b border-line transition-colors last:border-0", live && "cursor-pointer hover:bg-subtle/60 focus-visible:bg-subtle/60 focus-visible:outline-offset-[-2px]", selected?.(r.original) && "bg-info/5 shadow-[inset_2px_0_0_var(--info)]")}
             >
               {r.getVisibleCells().map((c) => (
-                <td key={c.id} className={cx("px-4 align-middle", dense ? "py-1.5" : "py-2.5", fixedLayout && "overflow-hidden", hideClass(c.column.columnDef.meta))}>
+                <td key={c.id} className={cx("px-4 align-middle max-md:px-2.5", dense ? "py-1.5" : "py-2.5", fixedLayout && "overflow-hidden", hideClass(c.column.columnDef.meta))}>
                   {flexRender(c.column.columnDef.cell, c.getContext())}
                 </td>
               ))}
