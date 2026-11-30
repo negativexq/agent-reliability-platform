@@ -12,9 +12,12 @@ Stated plainly so nobody mistakes them for features.
   and labelled by one person. They measure nothing about any judge in a real domain.
 - **Judge prompt is English, demo traffic is Turkish.** `turkish_language_quality` is graded by
   whatever model you configure; small local models are weak at it.
-- **The provider row is mutable.** URL, model default and `reasoning_effort` are not part of
-  the judge digest. Each result records the provider host, model and `reasoning_effort` it
-  used, but a calibration done before a provider change still counts for the same judge version.
+- **The provider row is mutable, but calibration follows it** (ADR-0018). A calibration counts
+  only for results produced with the same provider settings, so changing the model means
+  recalibrating. Calibrations made before this was recorded no longer count.
+- **Evidence trust has no `authenticated` level.** Tool calls are known only from the agent's
+  own spans (`self_reported`). Neither signed records from the system of record nor a
+  platform-side tool proxy exist yet, so only state checks reach `verified`.
 - **No multi-judge aggregation** (optional in the spec).
 - **Judge grades the final outcome generously.** In a real LLM simulation the demo agent repeated
   an unhelpful reply three times before refunding; `task_completion` still scored 5/5. Use

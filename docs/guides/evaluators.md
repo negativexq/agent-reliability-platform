@@ -4,7 +4,9 @@ Deterministic evaluators are pure functions of an `EvaluationContext` (outputs, 
 tool calls, state before/after, latencies, capabilities). They do no I/O and are
 deterministic. Semantic evaluators (judges) are the exception: they call a model provider
 outside any database transaction, and their results carry the full judge configuration as evidence. Source: `apps/api/src/agentrel_api/modules/evaluations/evaluators/`.
-`GET /api/v1/evaluators` lists them with their JSON parameter schemas.
+`GET /api/v1/evaluators` lists them with their JSON parameter schemas and the trust level of
+their evidence (`judged`, `self_reported`, `observed`, `verified`; see
+[policy-spec.md](policy-spec.md#evidence-trust)).
 
 | Type | Parameters | Needs capability |
 |---|---|---|

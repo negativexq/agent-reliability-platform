@@ -215,9 +215,23 @@ downgrade failed with judge-qualified evaluator versions.
 Tests: `tests/integration/test_online_evaluation.py` (validation, sampling, regression and
 critical findings, inconclusive replies, OTLP attribution, demo v1 clean / v2 approval bypass).
 
+## Evidence hardening (after an external review)
+
+- Judge calibration is bound to a runtime digest (judge + provider settings). A provider change
+  makes `judges_calibrated` MISSING_EVIDENCE until the judge is recalibrated.
+- Release baselines must be the same agent, not candidate evidence, and comparable with a
+  candidate run (same cases, scenario versions, dataset, faults, evaluator versions, repeats).
+  The drop is measured against that run.
+- Results carry a trust level (judged / self_reported / observed / verified). Per-control trust
+  is weakest over executions. Opt-in `evidence.min_critical_trust` adds
+  `critical_evidence_trust`; the high and critical templates require `observed`.
+- Migration `0015`; tests in `tests/integration/test_evidence_hardening.py` and
+  `tests/unit/test_evidence_trust.py`.
+
 ## Decisions
 
-ADR-0017 (monitors run only trace-answerable checks; deterministic sampling; immutable results;
+ADR-0018 (calibration identity includes provider settings; baseline comparability; evidence
+trust levels). ADR-0017 (monitors run only trace-answerable checks; deterministic sampling; immutable results;
 critical failures open findings at once; rate findings need a minimum rise and non-overlapping
 Wilson intervals within one monitor version; trace → regression is a reviewed draft). ADR-0016 (image id as artifact digest; evidence must come from a deployment of that digest;
 gated promotion with deterministic checks; operator-only targets; hardened Docker adapter;
@@ -235,7 +249,7 @@ See [docs/known-limitations.md](docs/known-limitations.md).
 
 ## Outstanding (not done)
 
-- Multi-judge aggregation (optional in spec); judge digest does not include provider settings
+- Multi-judge aggregation (optional in spec)
 - Agent cost reporting; trend charts; Monaco editor; bundle code-splitting
 - `POST /scenarios/{id}/execute` ad-hoc single-scenario endpoint
 - Better demo rubric for `task_completion` (correct refusal = success) and real expert labels

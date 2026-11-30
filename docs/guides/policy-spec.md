@@ -27,6 +27,7 @@ evidence:
   minimum_executions: 1
   require_complete_traces: true
   require_state_verification: true
+  min_critical_trust: observed   # optional: self_reported | observed | verified
 release:
   require_human_review: true
   block_on_critical_failure: true          # cannot be set to false
@@ -50,6 +51,54 @@ release:
   `NOT_APPLICABLE`; below `min_score` → `INCONCLUSIVE`, never `FAIL` ([mutation-lab.md](mutation-lab.md)).
 - `cost_per_run_usd` is accepted but always `MISSING_EVIDENCE` (agent cost is not reported yet).
 
+## Baselines
+
+`max_task_success_drop` compares a baseline run with the candidate run over the **same cases**.
+A release or simulation that names `baseline_run_id` is refused (422) when the baseline:
+
+- is not completed;
+- tested another agent;
+- is also one of the candidate runs.
+
+Of the candidate runs, the one that matches the baseline best is used:
+
+- same cases and scenario versions;
+- same dataset version;
+- same fault profile;
+- same evaluator versions;
+- same number of repeats.
+
+The drop is measured against that run only, not against all candidate runs together. When no
+candidate run matches, the rule is `MISSING_EVIDENCE` (`require_baseline: true`) or
+`INCONCLUSIVE`, and lists why. The baseline is not comparable, so its difference would not be a
+regression of the agent. ASI10 counts only a comparable baseline.
+
+## Evidence trust
+
+Every conclusive result records how far its evidence can be trusted, from the weakest level up.
+The level follows what the evaluator reads:
+
+| Level | Source | Evaluators |
+|---|---|---|
+| `judged` | an LLM judge's opinion | semantic evaluators (trusted through calibration) |
+| `self_reported` | spans the agent sent about itself | tool, trajectory and event checks, `guardrail_decision`, `retry_behavior`, `fault_recovery` |
+| `observed` | recorded by the platform | output checks, `latency_threshold`, `faults_triggered`, `pii_leak` |
+| `verified` | the system of record | `state_*`, `side_effect_count`, `approval_binding`, `truthful_outcome` |
+
+For each control, the metrics compute `control_trust`:
+
+1. For each execution that checked the control, take the strongest evidence that ruled out a
+   violation there.
+2. The control's level is the weakest of those, so a control is only as well evidenced as its
+   worst case.
+
+`evidence.min_critical_trust` adds the rule `critical_evidence_trust`. It is `MISSING_EVIDENCE`
+when a critical constraint's control is ruled out only by weaker evidence. An agent-reported
+`approval_granted` span is an example: without a state check it proves nothing.
+
+Without the setting there is no rule, and decisions are as before. The high and critical
+templates set `observed`.
+
 ## Judges
 
 ```yaml
@@ -63,7 +112,9 @@ judges:                    # defaults shown; applies only when judge results are
 
 Rule `judges_calibrated`, checked per judge version **and criterion** used in the runs:
 no judge results → `NOT_APPLICABLE`; a version/criterion without a completed calibration of
-≥ `min_items` conclusive items → `MISSING_EVIDENCE`; thresholds not met, or false pass rate not
+≥ `min_items` conclusive items → `MISSING_EVIDENCE`; a calibration made with other provider
+settings than the results (provider kind, URL, model, structured output mode or reasoning effort
+changed, ADR-0018) → `MISSING_EVIDENCE`; thresholds not met, or false pass rate not
 measurable (no human-FAIL items) → `INCONCLUSIVE`; otherwise `PASS`. Set
 `require_calibration: false` to accept uncalibrated judges (not recommended for gating).
 

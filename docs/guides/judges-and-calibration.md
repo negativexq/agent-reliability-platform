@@ -89,6 +89,18 @@ unknown), latency and attempts. The stored `score` is normalised to 0–1.
    the confusion matrix and every disagreement with the judge's rationale.
 4. Select two runs to **compare** (e.g. rubric v1 vs v2): changed verdicts are listed per item.
 
+A calibration measures one judge version **with the provider settings it ran with**: provider
+kind, base URL, model, structured output mode and reasoning effort. These live on the provider
+row, not in the judge version. Each calibration run and each judge result records a
+`runtime_digest` of the judge digest and these settings. A calibration counts only for results
+with the same digest.
+
+- Changing a provider's model or reasoning effort means recalibrating before those results can
+  gate a release. Results produced before the change are still vouched for by the old
+  calibration.
+- Calibration runs made before digests were recorded, and runs whose provider changed while
+  they ran, do not count.
+
 `datasets/calibration/cs-task-completion.jsonl` contains 24 **synthetic** labels written for
 the demo. They show the mechanics; they are not a measurement of any judge.
 
