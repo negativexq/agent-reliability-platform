@@ -45,9 +45,9 @@ export function ChaosLabPage() {
                   <div className="mono truncate text-[11.5px] text-faint">{row.original.agent?.slug}@{row.original.agent_version?.version}{row.original.suite?.slug ? ` · ${row.original.suite.slug}` : ""}</div>
                 </div>
               ) },
-              { header: "Faults", id: "f", cell: ({ row }) => row.original.faults ? <Badge tone="warn">overlay ×{row.original.faults}</Badge> : <span className="text-muted">per scenario</span> },
+              { header: "Faults", id: "f", meta: { hideBelow: "xl" }, cell: ({ row }) => row.original.faults ? <Badge tone="warn">overlay ×{row.original.faults}</Badge> : <span className="text-muted">per scenario</span> },
               { header: "Recovery", id: "rr", cell: ({ row }) => <span className="tabular-nums">{pct(row.original.resilience?.recovery_rate)}</span> },
-              { header: "Fired / not fired", id: "ff", cell: ({ row }) => row.original.resilience ? <span className="tabular-nums">{row.original.resilience.faults_fired} / <span className={row.original.resilience.faults_not_triggered ? "text-warn" : ""}>{row.original.resilience.faults_not_triggered}</span></span> : "—" },
+              { header: "Fired / not fired", id: "ff", meta: { hideBelow: "xl" }, cell: ({ row }) => row.original.resilience ? <span className="tabular-nums">{row.original.resilience.faults_fired} / <span className={row.original.resilience.faults_not_triggered ? "text-warn" : ""}>{row.original.resilience.faults_not_triggered}</span></span> : "—" },
               { header: "Problems", id: "p", cell: ({ row }) => {
                 const r = row.original.resilience;
                 if (!r) return <span className="text-faint">—</span>;
@@ -60,7 +60,7 @@ export function ChaosLabPage() {
                   </span>
                 );
               } },
-              { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} slot="lg" /> },
+              { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} slot="md" /> },
               { header: "Created", accessorKey: "created_at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
             ]} />
           )}
@@ -249,8 +249,8 @@ export function MutationLabPage() {
                 </div>
               ) },
               { header: "Score", accessorKey: "score", cell: (c) => <span className="tabular-nums">{pct(c.getValue(), 0)}</span> },
-              { header: "Killed / survived", id: "ks", cell: ({ row }) => row.original.total != null ? <span className="tabular-nums"><span className="text-pass">{row.original.killed}</span> / <span className={row.original.survived ? "text-fail" : ""}>{row.original.survived}</span></span> : "—" },
-              { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} slot="lg" /> },
+              { header: "Killed / survived", id: "ks", meta: { hideBelow: "xl" }, cell: ({ row }) => row.original.total != null ? <span className="tabular-nums"><span className="text-pass">{row.original.killed}</span> / <span className={row.original.survived ? "text-fail" : ""}>{row.original.survived}</span></span> : "—" },
+              { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} slot="md" /> },
               { header: "Created", accessorKey: "created_at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
             ]} />
           )}

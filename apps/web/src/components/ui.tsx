@@ -751,7 +751,13 @@ export function FilterChips<T extends string>({ options, value, onChange, label,
 // ------------------------------------------------------------------ table
 
 /** Optional per-column settings: `width` (any CSS length) pins the column width. */
-export type ColMeta = { width?: string };
+/** `hideBelow` drops a secondary column on narrower screens instead of making the table scroll. */
+export type ColMeta = { width?: string; hideBelow?: "lg" | "xl" };
+const HIDE_BELOW = { lg: "max-lg:hidden", xl: "max-xl:hidden" } as const;
+const hideClass = (meta: unknown) => {
+  const h = (meta as ColMeta | undefined)?.hideBelow;
+  return h ? HIDE_BELOW[h] : undefined;
+};
 
 export function DataTable<T>({ data, columns, onRowClick, rowHref, selected, empty = "No rows", dense, pageSize = 25 }: { data: T[]; columns: ColumnDef<T, any>[]; onRowClick?: (row: T) => void; rowHref?: (row: T) => string; selected?: (row: T) => boolean; empty?: string; dense?: boolean; pageSize?: number | false }) {
   const [sorting, setSorting] = useState<SortingState>([]);
@@ -801,7 +807,7 @@ export function DataTable<T>({ data, columns, onRowClick, rowHref, selected, emp
           {table.getHeaderGroups().map((hg) => (
             <tr key={hg.id} className="border-b border-line bg-subtle/40">
               {hg.headers.map((h) => (
-                <th key={h.id} className="h-9 px-4 text-[12px] font-medium whitespace-nowrap text-muted">
+                <th key={h.id} className={cx("h-9 px-4 text-[12px] font-medium whitespace-nowrap text-muted", hideClass(h.column.columnDef.meta))}>
                   {h.column.getCanSort() ? (
                     <button className="inline-flex items-center gap-1 hover:text-fg" onClick={h.column.getToggleSortingHandler()}>
                       {flexRender(h.column.columnDef.header, h.getContext())}
@@ -833,7 +839,7 @@ export function DataTable<T>({ data, columns, onRowClick, rowHref, selected, emp
               className={cx("border-b border-line transition-colors last:border-0", clickable && "cursor-pointer hover:bg-subtle/60 focus-visible:bg-subtle/60 focus-visible:outline-offset-[-2px]", selected?.(r.original) && "bg-info/5 shadow-[inset_2px_0_0_var(--info)]")}
             >
               {r.getVisibleCells().map((c) => (
-                <td key={c.id} className={cx("px-4 align-middle", dense ? "py-1.5" : "py-2.5", fixedLayout && "overflow-hidden")}>
+                <td key={c.id} className={cx("px-4 align-middle", dense ? "py-1.5" : "py-2.5", fixedLayout && "overflow-hidden", hideClass(c.column.columnDef.meta))}>
                   {flexRender(c.column.columnDef.cell, c.getContext())}
                 </td>
               ))}
