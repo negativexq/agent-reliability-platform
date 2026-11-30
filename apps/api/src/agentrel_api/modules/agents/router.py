@@ -3,7 +3,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
-from agentrel_api.core.auth import Principal, reader, writer
+from agentrel_api.core.auth import Principal, reader, require, writer
 from agentrel_api.core.db import get_db
 from agentrel_api.modules.agents import service
 from agentrel_api.modules.agents.schemas import (
@@ -22,10 +22,11 @@ router = APIRouter(tags=["agents"])
 def list_agents(
     risk: str | None = None,
     team: str | None = None,
+    archived: bool = False,
     db: Session = Depends(get_db),
     p: Principal = Depends(reader),
 ):
-    return service.summaries(db, p, service.list_agents(db, p, risk, team))
+    return service.summaries(db, p, service.list_agents(db, p, risk, team, archived))
 
 
 @router.post("/agents", response_model=AgentOut, status_code=201)
@@ -36,6 +37,21 @@ def create_agent(body: AgentCreate, db: Session = Depends(get_db), p: Principal 
 @router.get("/agents/{agent_id}", response_model=AgentDetail)
 def get_agent(agent_id: UUID, db: Session = Depends(get_db), p: Principal = Depends(reader)):
     return service.summaries(db, p, [service.get_agent(db, p, agent_id)])[0]
+
+
+@router.delete("/agents/{agent_id}", status_code=204)
+def delete_agent(agent_id: UUID, db: Session = Depends(get_db), p: Principal = Depends(require("admin"))):
+    service.delete_agent(db, p, service.get_agent(db, p, agent_id))
+
+
+@router.post("/agents/{agent_id}/archive", response_model=AgentOut)
+def archive_agent(agent_id: UUID, db: Session = Depends(get_db), p: Principal = Depends(require("admin"))):
+    return service.set_archived(db, p, service.get_agent(db, p, agent_id), True)
+
+
+@router.post("/agents/{agent_id}/restore", response_model=AgentOut)
+def restore_agent(agent_id: UUID, db: Session = Depends(get_db), p: Principal = Depends(require("admin"))):
+    return service.set_archived(db, p, service.get_agent(db, p, agent_id), False)
 
 
 @router.post("/agents/{agent_id}/versions", response_model=AgentVersionOut, status_code=201)

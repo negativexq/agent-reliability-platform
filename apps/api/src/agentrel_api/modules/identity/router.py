@@ -190,7 +190,7 @@ def workspace(p: Principal = Depends(reader), db: Session = Depends(get_db)) -> 
         "usage": {
             "members": count(Membership),
             "active_api_keys": count(ApiKey, ApiKey.revoked_at.is_(None)),
-            "agents": count(Agent),
+            "agents": count(Agent, Agent.archived_at.is_(None)),
             "datasets": count(Dataset),
             "test_suites": count(TestSuite),
             "evaluation_runs": count(EvaluationRun),

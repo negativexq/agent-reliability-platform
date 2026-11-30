@@ -41,6 +41,8 @@ class Agent(IdMixin, CreatedMixin, Base):
     framework: Mapped[str] = mapped_column(String(64), default="custom")
     integration_method: Mapped[str] = mapped_column(String(32), default="http")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Set when archived: hidden from lists and pickers, history kept (versions are insert-only).
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class AgentVersion(IdMixin, CreatedMixin, Base):

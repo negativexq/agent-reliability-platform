@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from agentrel_api.core.auth import Principal
 from agentrel_api.core.canonical import sha256_digest
+from agentrel_api.core.db import utcnow
 from agentrel_api.core.errors import Conflict, NotFound, ValidationFailed
 from agentrel_api.modules.agents.models import Agent, AgentVersion
 from agentrel_api.modules.agents.schemas import AgentCreate, AgentVersionCreate
@@ -52,6 +53,33 @@ def create_agent(db: Session, p: Principal, body: AgentCreate) -> Agent:
         db.rollback()
         raise Conflict(f"agent '{body.slug}' already exists") from exc
     record(db, p, "agent.create", "agent", agent.id, data=body.model_dump())
+    db.commit()
+    return agent
+
+
+def _version_count(db: Session, agent: Agent) -> int:
+    return db.scalar(select(func.count()).where(AgentVersion.agent_id == agent.id)) or 0
+
+
+def delete_agent(db: Session, p: Principal, agent: Agent) -> None:
+    """Deletes an agent that never got a version. Versions are insert-only (ADR-0005): an agent
+    with versions is archived instead, so the evidence that points at them stays intact."""
+    n = _version_count(db, agent)
+    if n:
+        raise Conflict(
+            f"'{agent.slug}' has {n} registered version{'s' if n > 1 else ''}, which are kept for the "
+            "record, so it cannot be deleted. Archive it instead."
+        )
+    record(db, p, "agent.delete", "agent", agent.id, data={"slug": agent.slug})
+    db.delete(agent)
+    db.commit()
+
+
+def set_archived(db: Session, p: Principal, agent: Agent, archived: bool) -> Agent:
+    agent.archived_at = utcnow() if archived else None
+    agent.updated_at = utcnow()
+    action = "agent.archive" if archived else "agent.restore"
+    record(db, p, action, "agent", agent.id, data={"slug": agent.slug})
     db.commit()
     return agent
 
@@ -193,6 +221,7 @@ def summaries(db: Session, p: Principal, agents: list[Agent]) -> list[dict[str, 
                         "framework",
                         "integration_method",
                         "created_at",
+                        "archived_at",
                     )
                 },
                 "latest_version": versions[0].version if versions else None,
@@ -206,8 +235,11 @@ def summaries(db: Session, p: Principal, agents: list[Agent]) -> list[dict[str, 
     return out
 
 
-def list_agents(db: Session, p: Principal, risk: str | None, team: str | None) -> list[Agent]:
+def list_agents(
+    db: Session, p: Principal, risk: str | None, team: str | None, archived: bool = False
+) -> list[Agent]:
     q = select(Agent).where(Agent.workspace_id == p.workspace_id)
+    q = q.where(Agent.archived_at.is_not(None) if archived else Agent.archived_at.is_(None))
     if risk:
         q = q.where(Agent.risk_level == risk)
     if team:
@@ -216,7 +248,14 @@ def list_agents(db: Session, p: Principal, risk: str | None, team: str | None) -
 
 
 def count_agents(db: Session, p: Principal) -> int:
-    return db.scalar(select(func.count()).select_from(Agent).where(Agent.workspace_id == p.workspace_id)) or 0
+    return (
+        db.scalar(
+            select(func.count())
+            .select_from(Agent)
+            .where(Agent.workspace_id == p.workspace_id, Agent.archived_at.is_(None))
+        )
+        or 0
+    )
 
 
 def health(av: AgentVersion) -> dict[str, Any]:

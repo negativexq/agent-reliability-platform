@@ -96,6 +96,7 @@ class AgentOut(ORMModel):
     framework: str
     integration_method: str
     created_at: datetime
+    archived_at: datetime | None = None
 
 
 class AgentSummary(AgentOut):
