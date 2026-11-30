@@ -112,7 +112,7 @@ def list_suites(db: Session = Depends(get_db), p: Principal = Depends(reader)):
     suites = db.scalars(
         select(TestSuite).where(TestSuite.workspace_id == p.workspace_id).order_by(TestSuite.name)
     ).all()
-    return [service.suite_out(db, s) for s in suites]
+    return service.suites_out(db, suites)
 
 
 @router.post("/test-suites", status_code=201)

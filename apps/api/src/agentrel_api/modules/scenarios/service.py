@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
 
@@ -237,26 +238,38 @@ def set_suite_scenarios(
 
 
 def suite_out(db: Session, suite: TestSuite) -> dict[str, Any]:
-    rows = db.execute(
-        select(Scenario, ScenarioVersion)
-        .join(SuiteScenario, SuiteScenario.scenario_id == Scenario.id)
-        .join(
-            ScenarioVersion,
-            (ScenarioVersion.scenario_id == Scenario.id)
-            & (ScenarioVersion.version == Scenario.latest_version),
-        )
-        .where(SuiteScenario.suite_id == suite.id)
-        .order_by(Scenario.slug)
-    ).all()
-    return {
-        "id": suite.id,
-        "slug": suite.slug,
-        "name": suite.name,
-        "description": suite.description,
-        "agent_id": suite.agent_id,
-        "created_at": suite.created_at,
-        "scenarios": [scenario_out(a, b) for a, b in rows],
-    }
+    return suites_out(db, [suite])[0]
+
+
+def suites_out(db: Session, suites: Sequence[TestSuite]) -> list[dict[str, Any]]:
+    """Suites with their scenarios at the latest version, in one query for the whole list."""
+    by_suite: dict[UUID, list[dict[str, Any]]] = {s.id: [] for s in suites}
+    if suites:
+        rows = db.execute(
+            select(SuiteScenario.suite_id, Scenario, ScenarioVersion)
+            .join(Scenario, SuiteScenario.scenario_id == Scenario.id)
+            .join(
+                ScenarioVersion,
+                (ScenarioVersion.scenario_id == Scenario.id)
+                & (ScenarioVersion.version == Scenario.latest_version),
+            )
+            .where(SuiteScenario.suite_id.in_(list(by_suite)))
+            .order_by(Scenario.slug)
+        ).all()
+        for suite_id, sc, sv in rows:
+            by_suite[suite_id].append(scenario_out(sc, sv))
+    return [
+        {
+            "id": s.id,
+            "slug": s.slug,
+            "name": s.name,
+            "description": s.description,
+            "agent_id": s.agent_id,
+            "created_at": s.created_at,
+            "scenarios": by_suite[s.id],
+        }
+        for s in suites
+    ]
 
 
 def count_suite_scenarios(db: Session, suite_id: UUID) -> int:

@@ -40,7 +40,7 @@ class SimulateBody(BaseModel):
 @router.get("/policies")
 def list_policies(db: Session = Depends(get_db), p: Principal = Depends(reader)):
     rows = db.scalars(select(Policy).where(Policy.workspace_id == p.workspace_id).order_by(Policy.slug)).all()
-    return [service.policy_out(db, pol) for pol in rows]
+    return service.policies_out(db, rows)
 
 
 @router.post("/policies", status_code=201)

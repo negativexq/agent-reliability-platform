@@ -1,7 +1,9 @@
+from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -106,6 +108,36 @@ def version_out(pv: PolicyVersion) -> dict[str, Any]:
         "source_yaml": pv.source_yaml,
         "created_by": pv.created_by,
         "created_at": pv.created_at,
+    }
+
+
+def policies_out(db: Session, pols: Sequence[Policy]) -> list[dict[str, Any]]:
+    """Policies with their latest version, in one query for the whole list."""
+    latest = (
+        {
+            pv.policy_id: pv
+            for pv in db.scalars(
+                select(PolicyVersion)
+                .where(PolicyVersion.policy_id.in_([p.id for p in pols]))
+                .ext(distinct_on(PolicyVersion.policy_id))
+                .order_by(PolicyVersion.policy_id, PolicyVersion.version.desc())
+            )
+        }
+        if pols
+        else {}
+    )
+    return [_policy_dict(pol, latest.get(pol.id)) for pol in pols]
+
+
+def _policy_dict(pol: Policy, latest: PolicyVersion | None) -> dict[str, Any]:
+    return {
+        "id": pol.id,
+        "slug": pol.slug,
+        "name": pol.name,
+        "risk_level": pol.risk_level,
+        "latest_version": pol.latest_version,
+        "latest": version_out(latest) if latest else None,
+        "created_at": pol.created_at,
     }
 
 
