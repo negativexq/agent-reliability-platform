@@ -19,6 +19,8 @@ type Window = (typeof WINDOWS)[number];
 const WINDOW_LABEL: Record<Window, string> = { "24h": "Last 24 hours", "7d": "Last 7 days", "30d": "Last 30 days" };
 
 /** The time range lives in the URL (?window=7d, or ?start=…&end=…), so a zoomed view can be shared. */
+const SOURCES = ["", "ingest", "evaluation"];
+
 function useRange() {
   const [params, setParams] = useSearchParams();
   const start = params.get("start"), end = params.get("end");
@@ -30,7 +32,15 @@ function useRange() {
     Object.entries(next).forEach(([k, v]) => p.set(k, v));
     setParams(p, { replace: false });
   };
-  return { custom, win, set };
+  // the source lives in the address too, so Back and a shared link keep it
+  const source = SOURCES.includes(params.get("source") ?? "") ? params.get("source")! : "";
+  const setSource = (v: string) => {
+    const p = new URLSearchParams(params);
+    if (v) p.set("source", v);
+    else p.delete("source");
+    setParams(p, { replace: false });
+  };
+  return { custom, win, set, source, setSource };
 }
 
 function rangeText(start: string, end: string) {
@@ -236,6 +246,16 @@ function ChartPanel({ title, total, config, children, className }: { title: stri
   );
 }
 
+/** In place of a chart with nothing to draw: what is missing and how to report it, at the chart's height. */
+function ChartEmpty({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="flex h-[190px] flex-col items-center justify-center gap-1 px-6 text-center">
+      <div className="text-[13px] font-medium text-fg">{title}</div>
+      <p className="max-w-sm text-xs text-muted">{children}</p>
+    </div>
+  );
+}
+
 /** Share of the largest row, as a thin meter behind the number. */
 function Meter({ value, max, tone = "bg-info/70", children }: { value: number; max: number; tone?: string; children: React.ReactNode }) {
   return (
@@ -320,9 +340,8 @@ function MetricsSkeleton() {
 }
 
 export function MetricsPage() {
-  const { custom, win, set } = useRange();
+  const { custom, win, set, source, setSource } = useRange();
   const navigate = useNavigate();
-  const [source, setSource] = useState("");
   const zoom = (start: string, end: string) => set({ start, end });
   const rangeLabel = custom ? rangeText(custom.start, custom.end) : WINDOW_LABEL[win];
   const q = useQuery({
@@ -339,7 +358,7 @@ export function MetricsPage() {
         subtitle="Volume, failures, latency, tokens and cost of your agents' traces, from the spans they report."
         actions={
           <>
-            <Select value={source} onChange={(e) => setSource(e.target.value)} className="w-36" aria-label="Trace source">
+            <Select value={source} onChange={(e) => setSource(e.target.value)} className="w-44" aria-label="Trace source">
               <option value="">All sources</option>
               <option value="ingest">Production (ingest)</option>
               <option value="evaluation">Evaluations</option>
@@ -370,7 +389,7 @@ export function MetricsPage() {
           return (
             <div className="animate-fade space-y-4">
               <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-                <Kpi label="Traces" value={count(t.traces)} spark={d.series.map((r: any) => r.traces)} color="var(--info)" to={traces()} toLabel={`Traces: ${count(t.traces)}. Open these traces`}
+                <Kpi label="Traces" value={count(t.traces)} spark={d.series.map((r: any) => r.traces)} color="var(--info)" to={t.traces ? traces() : undefined} toLabel={`Traces: ${count(t.traces)}. Open these traces`}
                   delta={<Delta now={t.traces} before={p.traces} />} foot={t.sessions ? <Link to="/sessions" className="hover:text-fg hover:underline">{count(t.sessions)} sessions</Link> : undefined} />
                 <Kpi label="Trace failure rate" hint="Runs that ended in an error. A run can still end ok after a failed or blocked tool call: those are under Tool-call failures."
                   to={t.errors ? traces({ status: "error" }) : undefined} toLabel={`Trace failure rate: ${pct(t.error_rate)}. Open the ${count(t.errors)} failed traces`} value={pct(t.error_rate)} spark={d.series.map((r: any) => (r.traces ? r.errors / r.traces : null))} color="var(--fail)"
@@ -382,7 +401,7 @@ export function MetricsPage() {
                   toLabel={`Tool-call failures: ${count(t.tool_failed)} failed and ${count(t.tool_blocked)} blocked of ${count(t.tool_calls)} calls. Open the traces with a ${t.tool_failed ? "failed" : "blocked"} call`}
                   delta={<Delta now={t.tool_calls ? (t.tool_failed + t.tool_blocked) / t.tool_calls : null} before={p.tool_calls ? (p.tool_failed + p.tool_blocked) / p.tool_calls : null} better="down" kind="pts" />}
                   foot={t.tool_calls ? `${count(t.tool_failed + t.tool_blocked)} of ${count(t.tool_calls)} calls` : "no tool calls"} />
-                <Kpi label="Latency p95" to={traces({ sort: "slowest" })} toLabel={`Latency p95: ${ms(t.p95_ms)}. Open the slowest traces`} value={ms(t.p95_ms)} spark={d.series.map((r: any) => r.p95_ms)} color="var(--info)"
+                <Kpi label="Latency p95" to={t.traces ? traces({ sort: "slowest" }) : undefined} toLabel={`Latency p95: ${ms(t.p95_ms)}. Open the slowest traces`} value={ms(t.p95_ms)} spark={d.series.map((r: any) => r.p95_ms)} color="var(--info)"
                   delta={<Delta now={t.p95_ms} before={p.p95_ms} better="down" />} foot={`p50 ${ms(t.p50_ms)}`} />
                 <Kpi label="Tokens" value={tokens((t.input_tokens ?? 0) + (t.output_tokens ?? 0) || null)} spark={d.series.map((r: any) => r.tokens)} color="var(--cat-violet)"
                   delta={<Delta now={t.input_tokens == null ? null : t.input_tokens + (t.output_tokens ?? 0)} before={p.input_tokens == null ? null : p.input_tokens + (p.output_tokens ?? 0)} />}
@@ -396,7 +415,11 @@ export function MetricsPage() {
               {t.traces === 0 ? (
                 <Panel>
                   <Empty icon={ChartLineIcon} title={`No ${source === "evaluation" ? "evaluation " : source === "ingest" ? "production " : ""}traces in the ${custom ? rangeLabel : rangeLabel.toLowerCase()}`}>
-                    {source ? "Try All sources or a longer time range." : <>Send your agent's spans to <span className="mono">/api/v1/traces/otlp</span>, or pick a longer time range.</>}
+                    {source === "evaluation" ? (
+                      <>Evaluation runs record a trace for each case. <Link to="/runs" className="text-info hover:underline">Start a run</Link>, or switch to All sources.</>
+                    ) : (
+                      <>Production traces come from your running agent: send its spans to <span className="mono">/api/v1/traces/otlp</span>{source ? ", or switch to All sources" : ", or pick a longer time range"}.</>
+                    )}
                   </Empty>
                 </Panel>
               ) : (<>
@@ -408,10 +431,19 @@ export function MetricsPage() {
                   <MetricChart syncId="metrics" onZoom={zoom} onPick={pick(() => ({ sort: "slowest" }))} rows={rows} config={LATENCY} series={SERIES.latency!} format={ms} bucketSeconds={d.bucket_seconds} label={`Trace latency, ${rangeLabel}: p50 ${ms(t.p50_ms)}, p95 ${ms(t.p95_ms)}`} />
                 </ChartPanel>
                 <ChartPanel title="Tokens" total="Input and output tokens reported by model calls" config={TOKENS}>
-                  <MetricChart syncId="metrics" onZoom={zoom} rows={rows} config={TOKENS} series={SERIES.tokens!} format={tokens} bucketSeconds={d.bucket_seconds} label={`Tokens per bucket, ${rangeLabel}`} />
+                  {t.input_tokens == null && t.output_tokens == null ? (
+                    <ChartEmpty title="No token usage reported in this range">
+                      Report <span className="mono">gen_ai.usage.input_tokens</span> and <span className="mono">gen_ai.usage.output_tokens</span> on your model-call spans.
+                    </ChartEmpty>
+                  ) : <MetricChart syncId="metrics" onZoom={zoom} rows={rows} config={TOKENS} series={SERIES.tokens!} format={tokens} bucketSeconds={d.bucket_seconds} label={`Tokens per bucket, ${rangeLabel}`} />}
                 </ChartPanel>
                 <ChartPanel title="Cost" total={t.unpriced_traces ? `Known cost only; ${count(t.unpriced_traces)} traces have no price` : "USD, from reported cost or model prices"} config={COST}>
-                  <MetricChart syncId="metrics" onZoom={zoom} rows={rows} config={COST} series={SERIES.cost!} format={usd} bucketSeconds={d.bucket_seconds} label={`Cost per bucket, ${rangeLabel}: ${usd(knownCost)}`} />
+                  {knownCost == null ? (
+                    <ChartEmpty title={t.unpriced_traces ? "No known cost in this range" : "No cost reported in this range"}>
+                      {t.unpriced_traces ? <>{count(t.unpriced_traces)} traces used a model without a price. </> : "Report a cost on your spans, or "}
+                      {t.unpriced_traces ? "Set its price under " : "set model prices under "}<Link to="/model-providers" className="text-info hover:underline">Model providers</Link>.
+                    </ChartEmpty>
+                  ) : <MetricChart syncId="metrics" onZoom={zoom} rows={rows} config={COST} series={SERIES.cost!} format={usd} bucketSeconds={d.bucket_seconds} label={`Cost per bucket, ${rangeLabel}: ${usd(knownCost)}`} />}
                 </ChartPanel>
               </div>
 

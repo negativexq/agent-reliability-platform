@@ -96,7 +96,7 @@ trace volume and failure rate, trace latency p50 / p95, tokens, and cost, with p
 latency) breakdowns. Cost is the known cost; traces whose model has no price are counted as
 unpriced instead of adding zero. Pick any range of up to 180 days on the calendar, or drag across a
 chart to zoom in: the bucket size follows the range (5 minutes up to a week, at most about 60
-bars), and the range stays in the page address so a zoomed view can be shared. An activity
+bars), and the range and source stay in the page address so a zoomed view can be shared. An activity
 calendar shows traces per day over the last year; a day opens it in the charts. LLM spans that
 name no model are listed as **Not reported**: set `gen_ai.request.model` (or `llm.model_name`).
 

@@ -3,7 +3,7 @@ import { CaretDownIcon as ChevronDown, CaretRightIcon as ChevronRight, XIcon } f
 import type React from "react";
 import { useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { cx, DataTable, FilterChips, Input, Json, KV, Mono, PageHeader, Panel, Query, Select, Status, LoadMore } from "../components/ui";
+import { Button, cx, DataTable, Empty, FilterChips, Input, Json, KV, Mono, PageHeader, Panel, Query, Select, Status, LoadMore } from "../components/ui";
 import { usePaged } from "../lib/paging";
 import { stepsOf, TraceGraph } from "../components/TraceGraph";
 import { api } from "../lib/api";
@@ -35,13 +35,17 @@ export function TracesPage() {
   const query = usePaged(["traces", params], `/traces${params ? `?${params}` : ""}`, { pageSize: 100 });
 
   // the slices a link can open, shown as removable chips so the list never hides why it is short
-  const chips: { key: string; label: React.ReactNode; clear: () => void }[] = [];
-  if (filters.session_id) chips.push({ key: "session", label: <>Session <Link className="mono text-info hover:underline" to={`/sessions/${encodeURIComponent(filters.session_id)}`}>{short(filters.session_id, 20)}</Link></>, clear: () => set("session_id", "") });
-  if (filters.start || filters.end) chips.push({ key: "range", label: <>Started {rangeLabel(filters.start ?? null, filters.end ?? null)}</>, clear: () => { const n = new URLSearchParams(search); n.delete("start"); n.delete("end"); setSearch(n, { replace: true }); } });
-  if (filters.model) chips.push({ key: "model", label: <>Calls model <span className="mono">{filters.model}</span></>, clear: () => set("model", "") });
-  if (filters.tool) chips.push({ key: "tool", label: <>{filters.tool_status === "failed" ? "A failed call to" : filters.tool_status === "blocked" ? "A blocked call to" : "Calls tool"} <span className="mono">{filters.tool}</span></>, clear: () => set("tool", "") });
-  else if (filters.tool_status) chips.push({ key: "tool_status", label: <>{filters.tool_status === "failed" ? "A failed tool call" : "A blocked tool call"}</>, clear: () => set("tool_status", "") });
+  const chips: { key: string; name: string; label: React.ReactNode; clear: () => void }[] = [];
+  if (filters.session_id) chips.push({ key: "session", name: "session", label: <>Session <Link className="mono text-info hover:underline" to={`/sessions/${encodeURIComponent(filters.session_id)}`}>{short(filters.session_id, 20)}</Link></>, clear: () => set("session_id", "") });
+  if (filters.start || filters.end) chips.push({ key: "range", name: "start time", label: <>Started {rangeLabel(filters.start ?? null, filters.end ?? null)}</>, clear: () => { const n = new URLSearchParams(search); n.delete("start"); n.delete("end"); setSearch(n, { replace: true }); } });
+  if (filters.model) chips.push({ key: "model", name: `model ${filters.model}`, label: <>Calls model <span className="mono">{filters.model}</span></>, clear: () => set("model", "") });
+  if (filters.tool) chips.push({ key: "tool", name: `tool ${filters.tool}`, label: <>{filters.tool_status === "failed" ? "A failed call to" : filters.tool_status === "blocked" ? "A blocked call to" : "Calls tool"} <span className="mono">{filters.tool}</span></>, clear: () => set("tool", "") });
+  else if (filters.tool_status) chips.push({ key: "tool_status", name: `${filters.tool_status} tool call`, label: <>{filters.tool_status === "failed" ? "A failed tool call" : "A blocked tool call"}</>, clear: () => set("tool_status", "") });
+  if (filters.status) chips.push({ key: "status", name: `status ${filters.status}`, label: <>Status <span className="font-medium">{filters.status}</span></>, clear: () => set("status", "") });
+  if (filters.source) chips.push({ key: "source", name: `source ${filters.source}`, label: <>Source <span className="font-medium">{filters.source}</span></>, clear: () => set("source", "") });
+  if (filters.sort === "slowest") chips.push({ key: "sort", name: "slowest first", label: <>Slowest first</>, clear: () => set("sort", "") });
   const toolScoped = !!(filters.tool || filters.tool_status);
+  const clearAll = () => { setQ(""); setSearch(new URLSearchParams(), { replace: true }); };
 
   return (
     <>
@@ -50,7 +54,7 @@ export function TracesPage() {
         subtitle="Step-by-step records of what happened during each agent run, including every tool call."
         actions={
           <>
-            <Input placeholder="Search name or trace id" value={q} onChange={(e) => setQ(e.target.value)} className="w-60" />
+            <Input placeholder="Search name or trace id" aria-label="Search traces by name or trace id" value={q} onChange={(e) => setQ(e.target.value)} className="w-60" />
             <Select value={source} onChange={(e) => set("source", e.target.value)} className="w-32" aria-label="Source"><option value="">All sources</option><option>evaluation</option><option>ingest</option></Select>
             <Select value={status} onChange={(e) => set("status", e.target.value)} className="w-28" aria-label="Status"><option value="">Any status</option><option>ok</option><option>error</option></Select>
             <Select value={sort} onChange={(e) => set("sort", e.target.value)} className="w-32" aria-label="Order"><option value="">Newest first</option><option value="slowest">Slowest first</option></Select>
@@ -62,13 +66,13 @@ export function TracesPage() {
           {chips.map((c) => (
             <span key={c.key} className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-line bg-panel pr-1 pl-2.5 text-fg">
               {c.label}
-              <button type="button" onClick={c.clear} aria-label="Remove this filter" className="flex size-5 items-center justify-center rounded-md text-muted hover:bg-subtle hover:text-fg">
+              <button type="button" onClick={c.clear} aria-label={`Remove filter: ${c.name}`} className="flex size-5 items-center justify-center rounded-md text-muted hover:bg-subtle hover:text-fg">
                 <XIcon size={12} weight="bold" aria-hidden />
               </button>
             </span>
           ))}
           {chips.length > 1 && (
-            <button type="button" className="text-muted underline-offset-2 hover:text-fg hover:underline" onClick={() => setSearch(new URLSearchParams(), { replace: true })}>
+            <button type="button" className="text-muted underline-offset-2 hover:text-fg hover:underline" onClick={clearAll}>
               Clear all
             </button>
           )}
@@ -76,8 +80,13 @@ export function TracesPage() {
       )}
       <Panel pad={false}>
         <Query q={query}>
-          {(d: any) => (
-            <DataTable data={d.items} pageSize={false} empty={chips.length || status || source || q ? "No traces match these filters" : "No traces"} dense rowHref={(t: any) => `/traces/${t.trace_id}`} columns={[
+          {(d: any) => d.items.length === 0 && (chips.length || q) ? (
+            <Empty title="No traces match these filters">
+              <span className="block">Remove a filter above, or start over.</span>
+              <Button size="sm" variant="default" className="mt-3" onClick={clearAll}>Clear filters</Button>
+            </Empty>
+          ) : (
+            <DataTable data={d.items} pageSize={false} empty="No traces yet" dense rowHref={(t: any) => `/traces/${t.trace_id}`} columns={[
               { header: "Root", accessorKey: "root_name", cell: (c) => <span className="mono block truncate" title={c.getValue()}>{c.getValue()}</span> },
               { header: "Trace id", accessorKey: "trace_id", meta: { width: "10.5rem" }, cell: (c) => <Mono>{short(c.getValue(), 16)}</Mono> },
               { header: "Source", accessorKey: "source", meta: { width: "7rem" } },
