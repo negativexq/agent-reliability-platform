@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from agentrel_api.core.config import get_settings
 from agentrel_api.core.db import session_scope
 from agentrel_api.core.logging import configure_logging
+from agentrel_api.modules.alerts import service as alerts
 from agentrel_api.modules.deployments import service as deployments
 from agentrel_api.modules.evaluations import service as evaluations
 from agentrel_api.modules.judges import service as judges
@@ -44,6 +45,7 @@ HANDLERS: dict[str, Handler] = {
     "deployment.execute": Handler(deployments.handle_execute, deployments.on_execute_exhausted),
     "deployment.health": Handler(deployments.handle_health),
     "online_evaluation.trace": Handler(monitoring.handle_trace),
+    "alert.deliver": Handler(alerts.handle_deliver, alerts.on_deliver_exhausted),
 }
 
 

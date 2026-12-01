@@ -1,11 +1,12 @@
 # PROGRESS
 
-_Last updated: 2026-11-30_
+_Last updated: 2026-12-02_
 
 ## Current phase
 
 **Phase 6: production operations, in progress.** Online evaluation, findings and
-trace → regression are done; alerts, incidents and dashboards are not (see bottom).
+trace → regression and alert delivery are done; incidents and dashboards are not, and periodic
+deployment health monitoring is deferred (see bottom).
 
 ## Phase 0 — foundations (done)
 
@@ -210,10 +211,13 @@ downgrade failed with judge-qualified evaluator versions.
 | Findings | critical check failure → finding at once; failure-rate regression = newest window vs baseline by count, min rise + non-overlapping 95% Wilson intervals, per monitor version; one live finding per key; acknowledge / resolve (note or linked test) with audit; recurrence after resolve opens a new one |
 | Trace → regression | draft scenario from a failed online check (session turns up to the failed one, monitor checks as assertions, tagged regression/production), reviewed and saved by a person; resolving a finding can link it |
 | Traffic | `python -m agentrel_api.traffic` sends scripted, fault-free scenario conversations to a version or environment and reports the spans (demo step 16) |
-| UI | Monitors (list, form, detail with results), Findings (list, detail with window comparison), Production checks on the trace page, findings in the bell |
+| Alerts (ADR-0019) | channels (webhook with HMAC signature, Slack incoming webhook, SMTP e-mail), rules (events, minimum severity, agents), delivery outbox written with the finding change, retries on 429/5xx/timeouts up to `AGENTREL_ALERT_MAX_ATTEMPTS`, admin resend, test button; secrets as `secret:NAME`; outbound host allowlist; migration `0016` |
+| UI | Monitors (list, form, detail with results), Findings (list, detail with window comparison), Alerts (channels, rules, delivery history with payload), Production checks on the trace page, findings in the bell |
 
 Tests: `tests/integration/test_online_evaluation.py` (validation, sampling, regression and
-critical findings, inconclusive replies, OTLP attribution, demo v1 clean / v2 approval bypass).
+critical findings, inconclusive replies, OTLP attribution, demo v1 clean / v2 approval bypass);
+`tests/integration/test_alerts.py` (validation and roles, signed webhook, Slack, SMTP, finding
+events with dedupe, retry, exhaustion and resend, rollback writes nothing).
 
 ## Evidence hardening (after an external review)
 
@@ -454,6 +458,6 @@ See [docs/known-limitations.md](docs/known-limitations.md).
 
 ## Next recommended step
 
-Finish Phase 6: alert delivery (webhook / e-mail) for findings, incidents that group findings,
-periodic health monitoring with auto-rollback, and monitoring dashboards. Then Phase 7
-(retention first).
+Finish Phase 6: incidents that group findings and monitoring dashboards. Periodic deployment
+health monitoring with auto-rollback stays in the backlog for now. Then Phase 7 (retention
+first).

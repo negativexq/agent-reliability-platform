@@ -14,6 +14,7 @@ from agentrel_api.core.errors import AppError
 from agentrel_api.core.logging import configure_logging, correlation_id
 from agentrel_api.modules import overview
 from agentrel_api.modules.agents.router import router as agents_router
+from agentrel_api.modules.alerts.router import router as alerts_router
 from agentrel_api.modules.annotations.router import router as annotations_router
 from agentrel_api.modules.approvals.router import router as approvals_router
 from agentrel_api.modules.audit.router import router as audit_router
@@ -136,6 +137,7 @@ def create_app() -> FastAPI:
         approvals_router,
         deployments_router,
         monitoring_router,
+        alerts_router,
     ):
         app.include_router(r, prefix="/api/v1")
     return app

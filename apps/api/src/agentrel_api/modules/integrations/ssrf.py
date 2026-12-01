@@ -47,7 +47,8 @@ def check_url(url: str, *, resolve: bool = True, allowlist: list[str] | None = N
         raise UnsafeEndpoint("credentials in URL are not allowed; use secret references")
     allow = allowlist if allowlist is not None else get_settings().allowed_hosts
     if not _host_allowed(parts.hostname, allow):
-        raise UnsafeEndpoint(f"host '{parts.hostname}' is not in AGENTREL_ALLOWED_AGENT_HOSTS allowlist")
+        where = "AGENTREL_ALLOWED_AGENT_HOSTS allowlist" if allowlist is None else "allowlist"
+        raise UnsafeEndpoint(f"host '{parts.hostname}' is not in the {where}")
     try:
         literal = ipaddress.ip_address(parts.hostname)
         if _ip_forbidden(literal):

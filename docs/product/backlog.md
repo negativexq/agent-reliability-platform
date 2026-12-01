@@ -72,9 +72,9 @@ Future = documented, not exposed in UI until built.
 - [x] Regression detection: critical failures and failure-rate rises (Wilson intervals) as findings
 - [x] Trace → regression workflow (draft from a failed production check, link to the finding)
 - [x] Synthetic production traffic tool for the demo
-- [ ] Alert delivery (webhooks, e-mail, Slack) and notification rules
+- [x] Alert delivery (webhooks, e-mail, Slack) and notification rules (ADR-0019)
 - [ ] Incidents grouping findings, with timeline and owner
-- [ ] Periodic deployment health monitoring with auto-rollback
+- [ ] Periodic deployment health monitoring with auto-rollback (deferred)
 - [ ] Monitoring dashboards per monitor (failure rate over time)
 
 ## Phase 7 — Hardening

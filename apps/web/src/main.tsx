@@ -76,6 +76,7 @@ const router = createBrowserRouter([
       { path: "/monitors/:id/edit", lazy: page(() => import("./pages/monitoring"), "MonitorEditor") },
       { path: "/findings", lazy: page(() => import("./pages/monitoring"), "FindingsPage") },
       { path: "/findings/:id", lazy: page(() => import("./pages/monitoring"), "FindingDetail") },
+      { path: "/alerts", lazy: page(() => import("./pages/alerts"), "AlertsPage") },
       { path: "/sessions", lazy: page(() => import("./pages/sessions"), "SessionsPage") },
       { path: "/sessions/:sessionId", lazy: page(() => import("./pages/sessions"), "SessionView") },
       { path: "/releases", lazy: page(() => import("./pages/releases"), "ReleasesPage") },

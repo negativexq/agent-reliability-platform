@@ -17,7 +17,7 @@ traces (may contain PII) · API keys · the ability to promote a release.
 
 | # | Threat | Control | Status |
 |---|--------|---------|--------|
-| T1 | SSRF via agent endpoint (cloud metadata, internal admin APIs) | Host allowlist (`AGENTREL_ALLOWED_AGENT_HOSTS`); resolved IPs checked against link-local/metadata/unspecified ranges at registration and at call time; no redirects followed | implemented (DNS-rebinding window between check and connect remains — see limitations) |
+| T1 | SSRF via agent endpoint (cloud metadata, internal admin APIs) | Host allowlists (`AGENTREL_ALLOWED_AGENT_HOSTS`; model providers and alert webhooks have their own, `AGENTREL_ALLOWED_MODEL_HOSTS` and `AGENTREL_ALLOWED_ALERT_HOSTS`); resolved IPs checked against link-local/metadata/unspecified ranges at registration and at call time; no redirects followed | implemented (DNS-rebinding window between check and connect remains — see limitations) |
 | T2 | RCE via evaluator/policy definitions | Policies & scenarios are safe-YAML → Pydantic; evaluators are an allowlisted registry; no `eval`/`exec`; templates are `{{path}}` lookups, not Jinja | implemented |
 | T3 | Cross-workspace access | Every query filters by the caller's workspace; IDs from another workspace return 404 | implemented + tested |
 | T4 | Privilege escalation | Roles viewer < engineer < reviewer/admin; release review requires reviewer/admin and a different principal than the release creator | implemented |

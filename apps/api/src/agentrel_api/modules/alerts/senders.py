@@ -1,0 +1,180 @@
+"""Sends one alert payload to one channel (ADR-0019).
+
+A `DeliveryError` says whether trying again can help: 429, 5xx, timeouts and connection
+errors can; any other answer or a configuration problem cannot.
+"""
+
+import hashlib
+import hmac
+import json
+import os
+import re
+import smtplib
+import time
+from email.message import EmailMessage
+from typing import Any
+
+import httpx
+
+from agentrel_api.core.config import get_settings
+from agentrel_api.modules.integrations.ssrf import UnsafeEndpoint, check_url
+
+SECRET_REF = re.compile(r"^secret:([A-Z0-9_]{1,64})$")
+USER_AGENT = "AgentReliability-Alerts/1"
+
+
+class DeliveryError(Exception):
+    def __init__(self, message: str, *, retryable: bool, status: int | None = None):
+        super().__init__(message)
+        self.retryable = retryable
+        self.status = status
+
+
+def secret(ref: str) -> str:
+    m = SECRET_REF.match(ref or "")
+    if not m:
+        raise DeliveryError("expected a secret reference 'secret:NAME'", retryable=False)
+    value = os.environ.get(f"AGENTREL_SECRET_{m.group(1)}")
+    if not value:
+        raise DeliveryError(
+            f"secret '{m.group(1)}' is not configured (set AGENTREL_SECRET_{m.group(1)})", retryable=False
+        )
+    return value
+
+
+def check_alert_url(url: str, *, resolve: bool = True) -> None:
+    try:
+        check_url(url, resolve=resolve, allowlist=get_settings().alert_hosts)
+    except UnsafeEndpoint as exc:
+        raise DeliveryError(f"{exc} (see AGENTREL_ALLOWED_ALERT_HOSTS)", retryable=False) from exc
+
+
+def sign(key: str, timestamp: str, body: bytes) -> str:
+    mac = hmac.new(key.encode(), timestamp.encode() + b"." + body, hashlib.sha256)
+    return "sha256=" + mac.hexdigest()
+
+
+# ----------------------------------------------------------------------------- message text
+
+
+def subject(payload: dict[str, Any]) -> str:
+    if payload.get("event") == "alert.test":
+        return "[AgentReliability] Test alert"
+    f = payload.get("finding") or {}
+    verb = {"finding.opened": "", "finding.acknowledged": "acknowledged: ", "finding.resolved": "resolved: "}
+    sev = str(f.get("severity", "")).upper()
+    return f"[AgentReliability] {sev} {verb.get(payload.get('event', ''), '')}{f.get('title', '')}"[:250]
+
+
+def lines(payload: dict[str, Any]) -> list[str]:
+    if payload.get("event") == "alert.test":
+        return ["This is a test alert from AgentReliability. The channel works."]
+    f = payload.get("finding") or {}
+    agent, monitor = f.get("agent") or {}, f.get("monitor") or {}
+    out = [
+        f"{f.get('title', '')}",
+        f"Severity: {f.get('severity')} · status: {f.get('status')} · occurrences: {f.get('occurrences')}",
+        f"Agent: {agent.get('slug')} · monitor: {monitor.get('slug')}",
+        f"First seen: {f.get('first_seen_at')} · last seen: {f.get('last_seen_at')}",
+    ]
+    res = f.get("resolution") or {}
+    if payload.get("event") == "finding.acknowledged" and res.get("acknowledged_by"):
+        out.append(
+            f"Acknowledged by {res['acknowledged_by']}" + (f": {res['note']}" if res.get("note") else "")
+        )
+    if payload.get("event") == "finding.resolved" and res.get("resolved_by"):
+        out.append(f"Resolved by {res['resolved_by']}" + (f": {res['note']}" if res.get("note") else ""))
+    if payload.get("url"):
+        out.append(payload["url"])
+    return out
+
+
+# ----------------------------------------------------------------------------- channels
+
+
+def _post(url: str, body: bytes, headers: dict[str, str]) -> int:
+    check_alert_url(url, resolve=True)  # DNS is checked again at send time
+    try:
+        r = httpx.post(
+            url,
+            content=body,
+            headers={"Content-Type": "application/json", "User-Agent": USER_AGENT, **headers},
+            timeout=get_settings().alert_timeout_s,
+            follow_redirects=False,
+        )
+    except httpx.TimeoutException as exc:
+        raise DeliveryError(f"timed out: {exc}", retryable=True) from exc
+    except httpx.HTTPError as exc:
+        raise DeliveryError(f"{type(exc).__name__}: {exc}", retryable=True) from exc
+    if 200 <= r.status_code < 300:
+        return r.status_code
+    retry = r.status_code == 429 or r.status_code >= 500
+    raise DeliveryError(
+        f"receiver answered {r.status_code}: {r.text[:200]}", retryable=retry, status=r.status_code
+    )
+
+
+def send_webhook(cfg: dict[str, Any], payload: dict[str, Any], delivery_id: str) -> dict[str, Any]:
+    body = json.dumps({**payload, "delivery_id": delivery_id}, separators=(",", ":"), default=str).encode()
+    ts = str(int(time.time()))
+    headers = {
+        "X-AgentRel-Event": str(payload.get("event")),
+        "X-AgentRel-Delivery": delivery_id,
+        "X-AgentRel-Timestamp": ts,
+    }
+    if cfg.get("signing_secret_ref"):
+        headers["X-AgentRel-Signature"] = sign(secret(cfg["signing_secret_ref"]), ts, body)
+    return {"status": _post(cfg["url"], body, headers)}
+
+
+def slack_message(payload: dict[str, Any]) -> dict[str, Any]:
+    text = lines(payload)
+    head, rest = text[0], text[1:]
+    return {
+        "text": subject(payload),  # notification fallback
+        "blocks": [
+            {"type": "section", "text": {"type": "mrkdwn", "text": f"*{subject(payload)}*"}},
+            {"type": "section", "text": {"type": "mrkdwn", "text": "\n".join([head, *rest])[:2900]}},
+        ],
+    }
+
+
+def send_slack(cfg: dict[str, Any], payload: dict[str, Any], delivery_id: str) -> dict[str, Any]:
+    url = secret(cfg["url_ref"])  # an incoming-webhook URL is a credential
+    body = json.dumps(slack_message(payload), default=str).encode()
+    return {"status": _post(url, body, {})}
+
+
+def send_email(cfg: dict[str, Any], payload: dict[str, Any], delivery_id: str) -> dict[str, Any]:
+    s = get_settings()
+    if not s.smtp_host:
+        raise DeliveryError("SMTP is not configured (set AGENTREL_SMTP_HOST)", retryable=False)
+    msg = EmailMessage()
+    msg["Subject"] = subject(payload)
+    msg["From"] = s.smtp_from
+    msg["To"] = ", ".join(cfg["to"])
+    msg["X-AgentRel-Delivery"] = delivery_id
+    msg.set_content("\n".join(lines(payload)) + "\n")
+    try:
+        with smtplib.SMTP(s.smtp_host, s.smtp_port, timeout=s.alert_timeout_s) as smtp:
+            if s.smtp_starttls:
+                smtp.starttls()
+            if s.smtp_username:
+                smtp.login(s.smtp_username, s.smtp_password or "")
+            refused = smtp.send_message(msg)
+    except smtplib.SMTPRecipientsRefused as exc:
+        raise DeliveryError(f"recipients refused: {list(exc.recipients)}", retryable=False) from exc
+    except smtplib.SMTPAuthenticationError as exc:
+        raise DeliveryError(f"SMTP authentication failed: {exc.smtp_code}", retryable=False) from exc
+    except (TimeoutError, smtplib.SMTPException, OSError) as exc:
+        raise DeliveryError(f"SMTP: {type(exc).__name__}: {exc}", retryable=True) from exc
+    if refused:
+        raise DeliveryError(f"recipients refused: {sorted(refused)}", retryable=False)
+    return {"status": 250}
+
+
+SENDERS = {"webhook": send_webhook, "slack": send_slack, "email": send_email}
+
+
+def send(kind: str, cfg: dict[str, Any], payload: dict[str, Any], delivery_id: str) -> dict[str, Any]:
+    return SENDERS[kind](cfg, payload, delivery_id)

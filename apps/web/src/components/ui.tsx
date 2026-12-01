@@ -409,7 +409,7 @@ const TONES: Record<string, string> = {
 const DOT: Record<string, string> = { pass: "bg-pass", fail: "bg-fail", warn: "bg-warn", info: "bg-info", neutral: "bg-faint" };
 
 const STATUS_TONE: Record<string, keyof typeof TONES> = {
-  PASS: "pass", passed: "pass", completed: "pass", ok: "pass", succeeded: "pass", approve: "pass",
+  PASS: "pass", passed: "pass", completed: "pass", ok: "pass", succeeded: "pass", approve: "pass", sent: "pass",
   FAIL: "fail", failed: "fail", BLOCK: "fail", error: "fail", ERROR: "fail", reject: "fail", critical: "fail",
   INCONCLUSIVE: "warn", inconclusive: "warn", REVIEW: "warn", MISSING_EVIDENCE: "warn", cancelling: "warn", high: "warn", SKIPPED: "neutral",
   running: "info", queued: "neutral", cancelled: "neutral", NOT_APPLICABLE: "neutral", medium: "info", low: "neutral",

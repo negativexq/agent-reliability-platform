@@ -37,6 +37,7 @@ from agentrel_api.core.config import get_settings
 from agentrel_api.core.db import session_scope, utcnow
 from agentrel_api.core.errors import Conflict, NotFound, ValidationFailed
 from agentrel_api.modules.agents.models import Agent, AgentVersion
+from agentrel_api.modules.alerts import service as alerts
 from agentrel_api.modules.audit.service import record
 from agentrel_api.modules.evaluations.engine import derive_status
 from agentrel_api.modules.evaluations.evaluators.base import EvaluationResult
@@ -422,6 +423,7 @@ def _open(
             data={"monitor": m.slug, "kind": kind, "key": key, "severity": severity},
         )
         log.warning("finding opened", extra={"monitor": m.slug, "kind": kind, "key": key})
+        alerts.emit_finding(db, f, "finding.opened")  # outbox: sent only if this commits
         return f
     raise RuntimeError("could not open or update the finding")
 
@@ -550,6 +552,7 @@ def acknowledge(db: Session, p: Principal, f: Finding, note: str) -> Finding:
     f.status, f.updated_at = "acknowledged", utcnow()
     f.resolution = {"acknowledged_by": p.email, "acknowledged_at": utcnow().isoformat(), "note": note}
     record(db, p, "finding.acknowledged", "finding", f.id, data={"note": note})
+    alerts.emit_finding(db, f, "finding.acknowledged")
     return f
 
 
@@ -583,6 +586,7 @@ def resolve(db: Session, p: Principal, f: Finding, note: str, scenario_id: UUID 
         f.id,
         data={"note": note, "scenario": scenario.slug if scenario else None},
     )
+    alerts.emit_finding(db, f, "finding.resolved")
     return f
 
 

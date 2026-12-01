@@ -71,7 +71,7 @@ A naive "fail rate went up" alarm fires on noise.
   Critical checks have no such delay.
 - Count windows mix agent versions during a rollout. The evidence lists the versions in each
   window, but a finding is per monitor, not per version.
-- There is no alert delivery (e-mail, Slack, webhooks) and no incident object yet. Findings are
-  the unit of follow-up, visible in the console and the bell.
+- There is no incident object yet. Findings are the unit of follow-up, visible in the console
+  and the bell, and sent to webhooks, Slack or e-mail by alert rules (ADR-0019).
 - Health checks of deployments (ADR-0016) remain separate: they watch whether an endpoint
   answers, while monitors watch what the agent does.

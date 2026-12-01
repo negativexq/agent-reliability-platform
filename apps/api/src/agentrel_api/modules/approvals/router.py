@@ -163,7 +163,7 @@ def list_(
     if state:
         q = q.where(effective == state)
     rows, next_cursor = page(db, q, ApprovalRequest.created_at, ApprovalRequest.id, cursor, limit)
-    counts = dict(
+    counts: dict[str, int] = dict(
         db.execute(
             select(effective, func.count())
             .where(ApprovalRequest.workspace_id == p.workspace_id)

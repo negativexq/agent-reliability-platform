@@ -54,6 +54,24 @@ class Settings(BaseSettings):
     docker_binary: str = "docker"
     deploy_manifest_dir: str = "artifacts/deployments"
 
+    # Alert delivery (ADR-0019). Webhook and Slack hosts must be on this allowlist.
+    allowed_alert_hosts: str = "localhost,127.0.0.1,hooks.slack.com"
+    alert_max_attempts: int = Field(default=6, ge=3, le=10)
+    alert_timeout_s: float = 10
+    # Base address of the console, for links in alerts.
+    console_url: str = "http://localhost:5173"
+    # SMTP relay for e-mail channels: operator configuration, never API input.
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    smtp_starttls: bool = True
+    smtp_from: str = "agentrel@localhost"
+
+    @property
+    def alert_hosts(self) -> list[str]:
+        return [h.strip().lower() for h in self.allowed_alert_hosts.split(",") if h.strip()]
+
     @property
     def model_hosts(self) -> list[str]:
         return [h.strip().lower() for h in self.allowed_model_hosts.split(",") if h.strip()]

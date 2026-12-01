@@ -91,7 +91,72 @@ resolved, the next occurrence opens a new finding.
 
 The bell in the top bar counts live findings next to blocked releases.
 
-## 4. Trace → regression test
+## 4. Alerts
+
+Findings can be sent outside the console as they open, are acknowledged and get resolved.
+Set it up on the **Alerts** page (admin role); everyone can read the setup and the history.
+
+- A **channel** is a destination:
+  - `webhook`: a JSON POST to any receiver whose host is on `AGENTREL_ALLOWED_ALERT_HOSTS`;
+  - `slack`: an incoming webhook;
+  - `email`: up to 20 addresses, through the operator's SMTP relay.
+- A **rule** sends chosen events to one channel. It filters on a minimum severity and,
+  optionally, on agents. With no agent chosen, it covers every agent, including later ones.
+- **Test** on a channel sends a test message right away and shows the receiver's answer.
+
+Events: `finding.opened`, `finding.acknowledged`, `finding.resolved`. More failures on a live
+finding do not alert again; a recurrence after resolution is a new finding and alerts. One
+event reaches a channel once, even when several rules match it.
+
+Credentials never go into the database. They are secret references resolved from the server
+environment (`secret:NAME` reads `AGENTREL_SECRET_NAME`):
+
+- a webhook's signing secret: `signing_secret_ref`;
+- a Slack webhook URL, which is itself a credential: `url_ref`.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `AGENTREL_ALLOWED_ALERT_HOSTS` | `localhost,127.0.0.1,hooks.slack.com` | hosts alerts may reach; `*.example.com` allowed |
+| `AGENTREL_ALERT_MAX_ATTEMPTS` | `6` | tries per delivery (3–10) before it is marked failed |
+| `AGENTREL_ALERT_TIMEOUT_S` | `10` | per request or SMTP session |
+| `AGENTREL_CONSOLE_URL` | `http://localhost:5173` | base of the finding link in messages |
+| `AGENTREL_SMTP_HOST`, `_PORT`, `_USERNAME`, `_PASSWORD`, `_STARTTLS`, `_FROM` | port 587, STARTTLS on | SMTP relay for e-mail channels |
+
+**Delivery.** The alert is written in the same transaction as the finding change and sent by
+the worker, so it exists exactly when the change commits. 429, 5xx, timeouts and connection
+errors are retried with backoff. Any other answer, a missing secret, missing SMTP settings or
+a refused recipient fails at once with the reason. Admins can send a failed delivery again
+from its detail panel. Delivery is at-least-once: a receiver should deduplicate on
+`X-AgentRel-Delivery`.
+
+**Webhook request.** Headers:
+
+- `X-AgentRel-Event`: the event type;
+- `X-AgentRel-Delivery`: the delivery id, the same on every retry;
+- `X-AgentRel-Timestamp`: Unix seconds;
+- `X-AgentRel-Signature`: `sha256=` + hex HMAC-SHA256 of `timestamp + "." + body`, keyed with
+  the signing secret (only when the channel has one).
+
+Body (`schema: agentrel.alert.v1`): `event`, `event_id`, `occurred_at`, `delivery_id`, `url`
+(the finding in the console) and `finding` with `id`, `kind`, `key`, `title`, `severity`,
+`status`, `occurrences`, first/last seen, up to 5 `trace_ids`, `agent`, `monitor` and
+`resolution`.
+
+Verifying a signature in Python:
+
+```python
+import hashlib, hmac, time
+
+
+def verify(secret: str, headers, body: bytes, max_age_s: int = 300) -> bool:
+    ts = headers["X-AgentRel-Timestamp"]
+    if abs(time.time() - int(ts)) > max_age_s:
+        return False
+    want = hmac.new(secret.encode(), ts.encode() + b"." + body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(headers.get("X-AgentRel-Signature", ""), f"sha256={want}")
+```
+
+## 5. Trace → regression test
 
 **Make regression test** appears on:
 
@@ -116,4 +181,7 @@ API:
 - `GET /api/v1/monitors/{ref}/evaluations?status=`;
 - `GET /api/v1/online-evaluations?trace_id=`, `GET /api/v1/online-evaluations/{id}/regression-draft`;
 - `GET /api/v1/findings?status=open|acknowledged|resolved|live&agent=`, `GET /api/v1/findings/{id}`;
-- `POST /api/v1/findings/{id}/acknowledge {note}`, `POST /api/v1/findings/{id}/resolve {note, scenario_id}`.
+- `POST /api/v1/findings/{id}/acknowledge {note}`, `POST /api/v1/findings/{id}/resolve {note, scenario_id}`;
+- `GET|POST /api/v1/alert-channels`, `PATCH|DELETE /api/v1/alert-channels/{id}`, `POST /api/v1/alert-channels/{id}/test`;
+- `GET|POST /api/v1/alert-rules`, `PATCH|DELETE /api/v1/alert-rules/{id}`;
+- `GET /api/v1/alert-deliveries?channel_id=&status=&resource_id=`, `POST /api/v1/alert-deliveries/{id}/retry`.

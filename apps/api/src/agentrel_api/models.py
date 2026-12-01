@@ -2,6 +2,7 @@
 
 from agentrel_api.core.db import Base
 from agentrel_api.modules.agents.models import Agent, AgentVersion
+from agentrel_api.modules.alerts.models import AlertChannel, AlertDelivery, AlertRule
 from agentrel_api.modules.annotations.models import Annotation, AnnotationTask
 from agentrel_api.modules.approvals.models import ApprovalRequest
 from agentrel_api.modules.audit.models import AuditEvent
@@ -85,4 +86,7 @@ __all__ = [
     "Environment",
     "Deployment",
     "DeploymentEvent",
+    "AlertChannel",
+    "AlertRule",
+    "AlertDelivery",
 ]

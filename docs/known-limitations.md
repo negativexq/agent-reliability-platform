@@ -142,8 +142,10 @@ Stated plainly so nobody mistakes them for features.
   output checks need the agent to report its reply.
 - Failure-rate findings compare count windows per monitor, not per agent version; during a
   rollout both versions can be in one window (the evidence lists them).
-- Findings are not delivered anywhere (no webhooks, e-mail or Slack) and are not grouped into
-  incidents; the console and the bell are the only surfaces.
+- Alerts are at-least-once: a worker that dies after sending but before recording sends the
+  same delivery again (receivers deduplicate on `X-AgentRel-Delivery`). There is no digest or
+  rate limit per channel, and e-mail needs an SMTP relay set by the operator.
+- Findings are not grouped into incidents, and there is no on-call routing or escalation.
 - A regression draft needs a fixture added by hand: production data is never copied.
 
 ## Platform
