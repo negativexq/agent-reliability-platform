@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { DefinitionEditor } from "../components/forms";
 import { BLANK_SCENARIO, normalizeScenario, ScenarioForm, scenarioYaml, type Scenario } from "../components/ScenarioForm";
-import { Badge, Button, cx, DataTable, Json, Mono, PageHeader, Panel, Query, Status, Tabs } from "../components/ui";
+import { Badge, Button, cx, DataTable, Dialog, ErrorState, Input, Json, Label, Mono, PageHeader, Panel, Query, Select, Status, Tabs, Textarea } from "../components/ui";
 import { api, put, post } from "../lib/api";
 import { dt, short } from "../lib/format";
 
@@ -13,17 +13,25 @@ export function SuitesPage() {
   const suites = useQuery({ queryKey: ["suites"], queryFn: () => api("/test-suites") });
   const scenarios = useQuery({ queryKey: ["scenarios"], queryFn: () => api("/scenarios") });
   const [tab, setTab] = useState("suites");
+  const [suiteDialog, setSuiteDialog] = useState<null | { suite?: any }>(null);
   const nav = useNavigate();
   return (
     <>
-      <PageHeader title="Test suites & scenarios" subtitle="Test scenarios, each describing a situation and what the agent should do, grouped into suites." actions={<Button variant="primary" onClick={() => setTab("new")}><Plus size={13} /> New scenario</Button>} />
+      <PageHeader title="Test suites & scenarios" subtitle="Test scenarios, each describing a situation and what the agent should do, grouped into suites." actions={<><Button onClick={() => setSuiteDialog({})}><Plus size={13} /> New suite</Button><Button variant="primary" onClick={() => setTab("new")}><Plus size={13} /> New scenario</Button></>} />
       <Tabs value={tab} onChange={setTab} tabs={[{ id: "suites", label: "Suites" }, { id: "scenarios", label: `Scenarios (${scenarios.data?.length ?? "…"})` }, { id: "new", label: "New scenario" }]} />
       {tab === "suites" && (
-        <Query q={suites} empty={(d: any[]) => (d.length ? null : <Panel><div className="text-muted">No suites. Create one via the API or <code className="mono">agentrel demo-setup</code>.</div></Panel>)}>
+        <Query q={suites} empty={(d: any[]) => (d.length ? null : (
+          <Panel>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="text-muted">No suites yet. A suite is the set of scenarios an evaluation run tests an agent version against.</div>
+              <Button variant="primary" onClick={() => setSuiteDialog({})}><Plus size={13} /> New suite</Button>
+            </div>
+          </Panel>
+        ))}>
           {(rows: any[]) => (
             <div className="space-y-4">
               {rows.map((s) => (
-                <Panel key={s.id} title={<span>{s.name} <span className="mono ml-1 font-normal text-faint">{s.slug}</span></span>} actions={<span className="text-xs text-muted">{s.scenarios.length} scenarios</span>} pad={false}>
+                <Panel key={s.id} title={<span>{s.name} <span className="mono ml-1 font-normal text-faint">{s.slug}</span></span>} actions={<span className="flex items-center gap-3"><span className="text-xs text-muted">{s.scenarios.length} scenarios</span><Button size="sm" onClick={() => setSuiteDialog({ suite: s })}>Choose scenarios</Button></span>} pad={false}>
                   <ScenarioTable rows={s.scenarios} onClick={(sc) => nav(`/scenarios/${sc.id}`)} />
                 </Panel>
               ))}
@@ -33,7 +41,91 @@ export function SuitesPage() {
       )}
       {tab === "scenarios" && <Panel pad={false}><Query q={scenarios}>{(rows: any[]) => <ScenarioTable rows={rows} onClick={(sc) => nav(`/scenarios/${sc.id}`)} />}</Query></Panel>}
       {tab === "new" && <ScenarioEditor initial={BLANK_SCENARIO} onSaved={(id) => nav(`/scenarios/${id}`)} />}
+      {suiteDialog && <SuiteDialog suite={suiteDialog.suite} scenarios={scenarios.data ?? []} onClose={() => setSuiteDialog(null)} />}
     </>
+  );
+}
+
+const suiteSlug = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^\w\s-]/g, "").trim().replace(/[\s_]+/g, "-").replace(/-+/g, "-").slice(0, 64);
+
+/** Creates a suite, or changes which scenarios an existing one runs (name and slug are fixed once created). */
+function SuiteDialog({ suite, scenarios, onClose }: { suite?: any; scenarios: any[]; onClose: () => void }) {
+  const qc = useQueryClient();
+  const agents = useQuery({ queryKey: ["agents"], queryFn: () => api("/agents") });
+  const [name, setName] = useState("");
+  const [slug, setSlug] = useState<string | null>(null);
+  const [description, setDescription] = useState("");
+  const [agentId, setAgentId] = useState("");
+  const [filter, setFilter] = useState("");
+  const [picked, setPicked] = useState<Set<string>>(() => new Set((suite?.scenarios ?? []).map((x: any) => x.id)));
+  const slugOf = (id?: string) => ((agents.data as any[]) ?? []).find((a) => a.id === id)?.slug;
+  const agentSlug = slugOf(agentId);
+  const effSlug = slug ?? suiteSlug(name);
+  const slugOk = /^[a-z0-9][a-z0-9-]{1,63}$/.test(effSlug);
+  const f = filter.trim().toLowerCase();
+  const shown = scenarios.filter((x) => !f || `${x.name} ${x.slug} ${(x.tags ?? []).join(" ")} ${x.category} ${slugOf(x.agent_id) ?? ""}`.toLowerCase().includes(f));
+  const toggle = (id: string) => setPicked((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const save = useMutation({ meta: { success: suite ? "Suite updated" : "Suite created" },
+    mutationFn: () => suite
+      ? put(`/test-suites/${suite.id}/scenarios`, { scenario_ids: [...picked] })
+      : post("/test-suites", { slug: effSlug, name: name.trim(), description, agent_id: agentId || null, scenario_ids: [...picked] }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["suites"] }); onClose(); },
+  });
+  return (
+    <Dialog open onClose={onClose} title={suite ? `Scenarios in ${suite.name}` : "New suite"} wide>
+      <div className="space-y-3">
+        {!suite && (
+          <>
+            <div className="grid grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-2">
+              <div><Label>Name</Label><Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Booking policy" autoFocus /></div>
+              <div><Label hint="lowercase, used by the CLI">Slug</Label><Input className={cx("mono", effSlug && !slugOk && "border-fail")} value={effSlug} onChange={(e) => setSlug(e.target.value)} placeholder="booking-policy" /></div>
+            </div>
+            <div className="grid grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-2">
+              <div><Label hint="optional">Description</Label><Textarea rows={2} className="font-sans text-[13px]" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What this suite proves before a release" /></div>
+              <div>
+                <Label hint="optional">Agent</Label>
+                <Select value={agentId} onChange={(e) => setAgentId(e.target.value)}>
+                  <option value="">Any agent</option>
+                  {((agents.data as any[]) ?? []).map((a) => <option key={a.id} value={a.id}>{a.name} ({a.slug})</option>)}
+                </Select>
+              </div>
+            </div>
+          </>
+        )}
+        <div>
+          <div className="mb-1 flex items-end justify-between gap-3">
+            <Label hint={`${picked.size} selected`}>Scenarios</Label>
+            <span className="flex gap-2 text-[12px]">
+              {agentSlug && <button type="button" className="font-medium text-brand hover:underline" onClick={() => setPicked(new Set(scenarios.filter((x) => x.agent_id === agentId).map((x) => x.id)))}>Select all for {agentSlug}</button>}
+              <button type="button" className="font-medium text-brand hover:underline" onClick={() => setPicked((p) => new Set([...p, ...shown.map((x) => x.id)]))}>Select shown</button>
+              <button type="button" className="font-medium text-muted hover:underline" onClick={() => setPicked(new Set())}>Clear</button>
+            </span>
+          </div>
+          <Input aria-label="Filter scenarios" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter by name, slug, tag or category" />
+          <ul className="mt-2 max-h-72 overflow-y-auto rounded-lg border border-line" aria-label="Scenarios">
+            {shown.map((x) => (
+              <li key={x.id} className="border-b border-line last:border-b-0">
+                <label className="flex cursor-pointer items-start gap-2.5 px-3 py-2 hover:bg-subtle/60">
+                  <input type="checkbox" className="mt-0.5 accent-[var(--brand)]" checked={picked.has(x.id)} onChange={() => toggle(x.id)} />
+                  <span className="min-w-0">
+                    <span className="block truncate text-[13px]">{x.name}</span>
+                    <span className="block truncate text-[11.5px] text-faint"><span className="mono">{x.slug}</span> · {x.category}{slugOf(x.agent_id) ? <> · <span className="mono">{slugOf(x.agent_id)}</span></> : null}</span>
+                  </span>
+                </label>
+              </li>
+            ))}
+            {!shown.length && <li className="px-3 py-4 text-[13px] text-muted">{scenarios.length ? "No scenario matches the filter." : "No scenarios yet. Create one first in New scenario."}</li>}
+          </ul>
+        </div>
+        {save.error && <ErrorState error={save.error} />}
+        <div className="flex justify-end gap-2 border-t border-line pt-3">
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" disabled={save.isPending || (!suite && (!name.trim() || !slugOk))} onClick={() => save.mutate()}>
+            {save.isPending ? "Saving…" : suite ? "Save scenarios" : "Create suite"}
+          </Button>
+        </div>
+      </div>
+    </Dialog>
   );
 }
 
