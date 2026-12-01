@@ -50,6 +50,20 @@ Scenarios with a `security` block produce security findings when they fail
 ([security-testing.md](security-testing.md)). Scenario definitions are stored as written, so
 fixtures must never contain real personal data.
 
+## Saving scenarios and grouping them into suites
+
+- In the console: **Test suites → New scenario** has a form and a YAML tab that edit the same
+  definition; the form shows the YAML it saves.
+- From files: `uv run agentrel apply scenarios/trip-desk` applies every `.yaml` / `.yml` file in a
+  folder (recursively, in path order); files can also be listed one by one. Unchanged files are
+  reported as `(unchanged)`.
+
+A run tests one agent version against a **suite**. Create one in the console with
+**Test suites → New suite** (name, slug, optional agent and its scenarios), change its scenarios
+later with **Choose scenarios**, or use `POST /api/v1/test-suites` and
+`PUT /api/v1/test-suites/{id}/scenarios`. Start a run from the agent's page (**Run evaluation**)
+or with `agentrel test run`.
+
 ## Simulation instead of steps
 
 Exactly one of `steps` and `simulation` is allowed. A simulation block describes a

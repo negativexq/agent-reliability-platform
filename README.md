@@ -190,7 +190,9 @@ deliberate.
 Behavioural mutants live in `mutations/`: `customer-service.yaml` for the regression and chaos
 suites, and `customer-service-security.yaml`, which proves that each security scenario catches
 the defect it targets. A second demo, `examples/sdk-agent`, is an order assistant integrated
-through the SDK.
+through the SDK. A third, `examples/trip-desk`, is an airline booking desk on a real local model
+(Ollama), with a scenario set drawn from τ-bench, AgentDojo, the OWASP agentic top 10 and the
+MAST failure taxonomy ([its README](examples/trip-desk/README.md)).
 
 ## Architecture
 
