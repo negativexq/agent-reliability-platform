@@ -192,6 +192,7 @@ def test_run(
     env: Annotated[
         str | None, typer.Option(help="run against the version's serving deployment in this environment")
     ] = None,
+    name: Annotated[str | None, typer.Option(help="run name (default: suite, agent@version)")] = None,
 ) -> None:
     api = state.api
     try:
@@ -199,7 +200,8 @@ def test_run(
         body: dict[str, Any] = {
             "agent_version_id": av["id"],
             "repeat": repeat,
-            "name": f"cli {agent}@{version}" + (f" on {env}" if env else ""),
+            "name": name
+            or f"{suite or dataset or 'run'} · {agent}@{version}" + (f" on {env}" if env else ""),
         }
         if env:
             body["environment"] = env

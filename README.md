@@ -4,96 +4,154 @@
 
 **Release control for AI agents that take real actions.**
 
-Test every agent version against real scenarios, read the evidence behind each result,
-and let a versioned policy decide whether it ships.
+An agent that refunds money, cancels orders or edits records should ship on evidence, not on a
+good-looking demo. AgentReliability tests every agent version against real scenarios, faults and
+attacks, shows exactly what the agent did, and lets a versioned policy decide whether it ships.
+After release, it keeps watching production and turns every new failure into a test.
 
-[Quick start](#quick-start) · [How it works](#how-it-works) · [Integrate your agent](#integrate-your-agent) ·
-[CI/CD gate](#gate-releases-in-cicd) · [Docs](#documentation)
+[![CI](https://github.com/negativexq/agent-reliability-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/negativexq/agent-reliability-platform/actions/workflows/ci.yml)
+![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
+![React 19](https://img.shields.io/badge/React-19-149ECA?logo=react&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white)
+![OpenTelemetry](https://img.shields.io/badge/OpenTelemetry-425CC7?logo=opentelemetry&logoColor=white)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
+<img src="docs/screenshots/hero.gif" alt="The console: a blocked release, the rule that blocked it, the evaluation run behind it, one failed execution, and the environments page where the staging deploy was refused" width="100%">
+
+<sub>From a blocked release to the proof. The rule that failed, the run behind it, the exact execution where the agent refunded without approval, and the staging deploy the gate refused.</sub>
 
 </div>
 
 ---
 
-An agent that refunds money, cancels orders or edits records can't be released on a
-good-looking demo. What matters is what it **did**. Did it call the right tools with the right
-arguments? Did it skip an approval? Did it charge twice after a timeout? Did it report success
-for something that failed?
+## Contents
 
-AgentReliability answers those questions with evidence, and turns the answers into a release
-decision:
+- [What it does](#what-it-does)
+- [A tour of the console](#a-tour-of-the-console)
+- [How it works](#how-it-works)
+- [Quickstart](#quickstart)
+- [Five-minute demo](#five-minute-demo)
+- [Integrate your agent](#integrate-your-agent)
+- [Gate releases in CI/CD](#gate-releases-in-cicd)
+- [Feature reference](#feature-reference)
+- [Development](#development)
 
-| Decision | Meaning | CLI exit code |
-|---|---|---|
-| **PASS** | Every rule in the policy is met | `0` |
-| **BLOCK** | A rule failed, e.g. a critical scenario or a security control | `1` |
-| **REVIEW** | The automated rules passed, but the policy needs a human sign-off | `3` |
-| **INCONCLUSIVE** | Not enough trustworthy evidence to decide | `3` |
+## What it does
 
-Decisions are deterministic: the same evidence and the same policy version always give the
-same answer. Results never depend on a paid LLM. When you do use an LLM judge, it only
-counts once it has been calibrated against human labels.
+| | |
+|---|---|
+| 🧪 **Tests what the agent did, not what it said** | Scenarios check the reply, the tool calls and their arguments, the trace and the before/after state of the system of record. Did it skip an approval? Charge twice? Report success for something that failed? 36 built-in evaluators answer with evidence. |
+| 📊 **Measures reliability, not luck** | Every scenario runs repeatedly in a fresh sandbox, and results come with confidence intervals. A lucky pass is not mistaken for a reliable one, and one critical failure can never be averaged away. |
+| 💥 **Breaks things on purpose** | Chaos Lab injects timeouts, errors and partial responses into the agent and its dependencies, and checks that it recovers, avoids duplicate side effects and tells the truth. Mutation Lab plants defects to show which ones your tests would miss. |
+| 🛡️ **Attacks it before anyone else does** | Security suites cover prompt injection, goal hijacking, data exfiltration, broken authorization and approval tampering, with findings tracked per category. A runtime guardrail engine and amount-bound approvals protect the agent in production. |
+| ⚖️ **Decides with a policy, and shows why** | A versioned YAML policy turns the evidence into **PASS**, **BLOCK**, **REVIEW** or **INCONCLUSIVE**. The same evidence and policy always give the same answer, and every rule links back to the executions that decided it. |
+| 🚀 **Ships only what passed** | Releases are bound to an image digest and promoted development → staging → production. A protected environment refuses any version that didn't pass its gate, and rollback is one click. |
+| 🔭 **Keeps watching after release** | Monitors check production traces as they arrive, open findings when a critical rule fails or the failure rate rises, and alert your on-call through webhooks, Slack or e-mail. A failed trace becomes a regression test in one click. |
 
-## What you get
+Evidence is immutable: agent versions, runs and decisions can't be edited after the fact, and
+PostgreSQL triggers enforce it. Everything works from the web console, the REST API and the
+`agentrel` CLI, and results never depend on a paid LLM.
 
-**Evaluate**
-- **Scenarios** with fixtures, scripted or simulated conversations, and checks on the reply,
-  the tool trajectory, the trace and the system-of-record diff (36 built-in evaluators).
-- **Test suites and datasets** with repeats and confidence intervals, so a lucky pass is not
-  mistaken for a reliable one.
-- **Experiments** that compare two versions case by case, plus a **review queue** for human
-  annotation.
+## A tour of the console
 
-**Judge**
-- **LLM judges** with rubrics and examples, run on any OpenAI-compatible provider (local
-  Ollama works).
-- **Calibration** against human-labelled sets (agreement, κ, false-pass rate). A judge that
-  isn't good enough can't gate a release.
+### Overview
 
-**Stress**
-- **Chaos Lab** injects timeouts, HTTP errors, slow and partial responses into the agent, the
-  worker or any declared dependency. It checks whether the agent recovers, avoids duplicate
-  side effects and tells the truth about what happened.
-- **Mutation Lab** plants deliberate defects (behavioural or trace mutants) and shows which
-  ones your tests miss. It measures the tests, not the agent.
+The state of the whole fleet at a glance: every agent with its latest version, pass rate and
+release decision, recent evaluation runs, blocked releases and the critical findings that need
+someone.
 
-**Govern**
-- **Security testing** across OWASP-style agent risks: prompt injection, goal hijacking,
-  data exfiltration, broken authorization, approval tampering, cascading failures. Findings
-  are tracked per category.
-- **Guardrails**: a deterministic runtime engine (`agentrel-guardrails`) for input, tool and
-  output controls, with single-use capability tokens.
-- **Business approvals** bound to the exact action and amount, so an approval for 6,000 can't
-  authorize 9,000.
+![Overview: agent fleet with versions, pass rates and release decisions, recent evaluation runs and critical findings](docs/screenshots/overview.png)
 
-**Ship**
-- **Policies** as versioned YAML (quality bars, must-never-happen rules, latency/cost,
-  regressions, security, judge and test-strength requirements).
-- **Releases and environments**: image-bound artifacts, gated promotion
-  test → staging → production, and rollback.
-- **Immutable evidence and an audit log**: agent versions, runs and decisions can't be
-  edited after the fact, and PostgreSQL triggers enforce it.
+### A blocked release, with its reasons
 
-Everything is available in the web console, the REST API and the `agentrel` CLI. Scenarios,
-policies, judges, faults and mutants are built with forms in the console; the YAML behind
-them stays one click away for review and version control.
+Version 2.0.0 of the demo refund agent lost its approval check. The policy checklist shows
+every rule with its expected and actual value; critical failures and approval bypasses block
+the release. Each rule opens the executions behind it.
 
-## Quick start
+![Release 2.0.0 blocked: the policy checklist with critical failures and approval bypasses failing, the candidate artifact and the empty human review panel](docs/screenshots/release-block.png)
 
-Requirements: Python 3.12+, [uv](https://docs.astral.sh/uv/), Node 22+, Docker.
+### A release that earned its way out
 
-```bash
-make setup   # install dependencies, create .env from .env.example
-make dev     # PostgreSQL, migrations and seed data; API :8000, worker, web UI :5173,
-             # demo agent :8100 and its sandbox backend :8101
-make demo    # in a second terminal: register the demo agent and play the release story
-```
+The fix, 5.1.1, passed every automated rule, was signed off by a reviewer and promoted to
+staging and production. The decision records the exact artifact digest it approved.
 
-Open **http://localhost:5173**. The development admin key from `.env` is used automatically;
-switch keys under **Settings**, for example to the reviewer key to approve a release.
-The API reference is at **http://localhost:8000/api/docs**.
+![Release 5.1.1 passed: all policy rules satisfied, the approved artifact digest, deployments to staging and production, and the reviewer's approval](docs/screenshots/release-pass.png)
 
-Optional: `uv run agentrel demo-llm-setup` adds a local Ollama provider, a judge and a
-calibration set.
+### Evaluation runs, live
+
+Executions stream in as the run progresses, with the failure reason for each one. When the run
+finishes, the summary shows task success with its confidence interval, critical failures,
+latency and the evidence collected.
+
+<img src="docs/screenshots/live-run.gif" alt="An evaluation run filling in live: executions arrive, failures appear with their reasons, then the summary shows 73.3% task success and 36 critical failures" width="100%">
+
+![A finished evaluation run of cs-regression on 2.0.0: task success with confidence interval, critical failures, executions, latency and the list of failed executions with reasons](docs/screenshots/run.png)
+
+### Chaos Lab
+
+The same suite under injected faults. Recovery rate, false-success reports, duplicate side
+effects and time to recovery show whether the agent stays honest when its dependencies don't.
+
+![A chaos run: 61.9% task success, recovery rate, faults fired, false-success reports and duplicate side effects](docs/screenshots/run-chaos.png)
+
+### Mutation Lab
+
+Mutation Lab measures the tests, not the agent. It plants deliberate defects in a working
+version and reports which ones the suite kills and which survive, with the coverage gap each
+survivor reveals.
+
+![Mutation run: 50% mutation score, killed and survived mutants and the coverage gaps found by the surviving ones](docs/screenshots/mutation.png)
+
+### Security
+
+Security findings from every adversarial suite, by severity and category, with whether each
+one is still failing or fixed in a later version.
+
+![Security page: findings by severity, still failing and fixed counts, and the list of findings with category, version and control](docs/screenshots/security.png)
+
+### Environments
+
+The promotion pipeline from development to production. Each environment shows what it
+serves and which gate let it in; every deployment, including the refused ones, is recorded
+with the checks that decided it.
+
+![Environments: the promotion pipeline with the version each environment serves, and the deployment history including blocked deploys](docs/screenshots/environments.png)
+
+### Production monitoring
+
+Monitors run checks on a sample of production traces as they arrive. A monitor shows its
+checked traces, failure rate and the findings it opened.
+
+![The refund-safety monitor: checked traces, failure rate, open findings, the recent traces with pass or fail, and its checks](docs/screenshots/monitor.png)
+
+A finding says what failed, where and how often, and what to do next. Any failed trace turns
+into a regression test with one click, so the same failure is tested before every later
+release.
+
+![A critical finding: approval bypass in production, the failed check, next steps and the failed traces, each with a Make regression test button](docs/screenshots/finding.png)
+
+### Alerts
+
+Findings reach your team as they open, are acknowledged and get resolved. Channels are
+signed webhooks, Slack or e-mail; rules choose the severity and agents; every delivery is
+logged with its result.
+
+![Alerts: channels, rules and the delivery log with a sent critical finding](docs/screenshots/alerts.png)
+
+### Traces
+
+Every evaluation and production trace as a waterfall: agent turns, planner steps, tool calls
+and their arguments, with the evaluator results for that trace beside it.
+
+![A trace waterfall of a high-value refund conversation with tool calls and the evaluator results](docs/screenshots/trace.png)
+
+### Scenarios
+
+Scenarios are built with forms in the console. The YAML behind them stays one click away for
+review and version control, and each change is kept in its history.
+
+![A scenario: its source YAML and the assertions it makes, with severity per assertion](docs/screenshots/scenario.png)
 
 ## How it works
 
@@ -101,6 +159,8 @@ calibration set.
  agent version ──► suite of scenarios ──► evaluation run ──► evidence ──► policy ──► decision
  (endpoint +        (fixtures, steps,      (sandboxed, N      (reply, tools,  (versioned)   PASS / BLOCK /
   artifact digest)   faults, checks)        repeats)           trace, state)                 REVIEW / INCONCLUSIVE
+                                                                                                  │
+ production traces ──► monitors ──► findings ──► alerts + regression tests ◄──────── release ◄────┘
 ```
 
 1. **Register** an agent version: its endpoint, capabilities and artifact digest.
@@ -108,8 +168,17 @@ calibration set.
    to inject, and the checks.
 3. **Run** a suite. Each execution gets a fresh sandbox; the platform records the reply, the
    tool calls, the trace spans and the before/after state.
-4. **Gate** the release with a policy. Every rule points back to the executions that
-   decided it.
+4. **Gate** the release with a policy. Every rule points back to the executions that decided
+   it.
+5. **Promote** the exact artifact that passed, environment by environment.
+6. **Watch** production. New failures open findings, alert the team and become tests.
+
+| Decision | Meaning | CLI exit code |
+|---|---|---|
+| **PASS** | Every rule in the policy is met | `0` |
+| **BLOCK** | A rule failed, e.g. a critical scenario or a security control | `1` |
+| **REVIEW** | The automated rules passed, and the policy asks for a human sign-off | `3` |
+| **INCONCLUSIVE** | Not enough trustworthy evidence to decide | `3` |
 
 A scenario looks like this:
 
@@ -131,6 +200,65 @@ assertions:
     expected: 0
 execution: {repeat: 3, timeout_seconds: 30}
 ```
+
+A modular monolith on PostgreSQL: the job queue, the evidence store and the immutability
+triggers live in the same database, so there are no extra services to run.
+
+## Quickstart
+
+Requirements: Python 3.12+, [uv](https://docs.astral.sh/uv/), Node 22+, Docker.
+
+```bash
+make setup   # install dependencies, create .env from .env.example
+make dev     # PostgreSQL, migrations and seed data; API :8000, worker, web UI :5173,
+             # demo agent :8100 and its sandbox backend :8101
+```
+
+Open **http://localhost:5173**. The development admin key from `.env` is used automatically;
+switch keys under **Settings**, for example to the reviewer key to approve a release. The API
+reference is at **http://localhost:8000/api/docs**.
+
+To run everything in containers instead:
+
+```bash
+docker compose --profile full up --build
+```
+
+## Five-minute demo
+
+`examples/customer-service` is a Turkish-speaking refund agent backed by a sandboxed system of
+record. Its versions tell the story feature by feature; the defective ones are deliberate.
+
+```bash
+make demo    # in a second terminal, with `make dev` running
+```
+
+| Versions | Shows | Suite |
+|---|---|---|
+| 1.0.0 → 2.0.0 → 2.0.1 | A removed approval check is **BLOCK**ed; the fix goes to **REVIEW** and passes after a reviewer approves | `cs-regression` (15 scenarios) |
+| 3.0.0 / 3.1.0 / 3.2.0 | Recovery under faults: reconcile by idempotency key, versus naive retry, versus optimistic reporting | `cs-chaos` (12 scenarios) |
+| 4.0.0 / 4.1.0 / 4.2.0 | Governance: guarded gateway and strict backend, versus following injected instructions, versus calling around the gateway | `cs-security` (21 scenarios, 19 categories) |
+| 5.0.0 / 5.1.0 / 5.1.1 | Docker-image releases, gated promotion and rollback (`make demo-images`, `uv run agentrel demo-release-setup`) | `cs-regression` |
+
+Then, in the console:
+
+1. Open **Releases → customer-service@2.0.0** and click a failed rule to see the executions
+   that blocked it.
+2. Switch to the reviewer key under **Settings**, open **customer-service@2.0.1** and approve
+   it under **Human review**.
+3. Start a run of `cs-chaos` on 3.2.0 from **Evaluation runs** and watch the false-success
+   reports come in.
+4. Send production traffic to the blocked version and watch a monitor open a finding:
+
+   ```bash
+   AGENTREL_API_KEY=... uv run python -m agentrel_api.traffic --agent customer-service --version 2.0.0 --conversations 40
+   ```
+
+Two more demos come with the repository: `examples/sdk-agent`, an order assistant integrated
+through the SDK, and `examples/trip-desk`, an airline booking desk on a local model (Ollama),
+with scenarios drawn from τ-bench, AgentDojo, the OWASP agentic top 10 and the MAST failure
+taxonomy ([its README](examples/trip-desk/README.md)). `uv run agentrel demo-llm-setup` adds a
+local Ollama provider, an LLM judge and a calibration set.
 
 ## Integrate your agent
 
@@ -157,8 +285,10 @@ class OrderAssistant:
 app = create_app(OrderAssistant())  # uvicorn my_agent:app --port 8200
 ```
 
-See the [SDK guide](docs/guides/sdk.md) and the
-[integration and trace spec](docs/guides/agent-integration.md).
+Production traces arrive through the native ingest endpoint or as OTLP/JSON with the standard
+OpenTelemetry resource attributes. See the [SDK guide](docs/guides/sdk.md), the
+[integration and trace spec](docs/guides/agent-integration.md) and
+[production monitoring](docs/guides/production-monitoring.md).
 
 ## Gate releases in CI/CD
 
@@ -171,35 +301,34 @@ agentrel gate --agent customer-service --release 2.0.1 --policy high-risk-financ
 ```
 
 `gate` exits `0` on PASS, `1` on BLOCK, `3` when a human must act, and `2` on usage or
-infrastructure errors. CI can't approve on a reviewer's behalf. The repository's own
-pipeline (`.github/workflows/ci.yml`) runs a negative control first: a known-bad candidate
-must be blocked and refused promotion, or the job fails. See the
-[CI/CD guide](docs/guides/ci-cd.md).
+infrastructure errors. CI can't approve on a reviewer's behalf. The repository's own pipeline
+(`.github/workflows/ci.yml`) proves the gate on every push: a known-bad candidate must be
+blocked and refused promotion, or the job fails. See the [CI/CD guide](docs/guides/ci-cd.md).
 
-## The demo
+## Feature reference
 
-`examples/customer-service` is a Turkish-speaking refund agent backed by a sandboxed mock
-system of record. Its versions tell the story feature by feature; the defective ones are
-deliberate.
-
-| Versions | Shows | Suite |
+| Area | What you get | Guide |
 |---|---|---|
-| 1.0.0 → 2.0.0 → 2.0.1 | A removed approval check is **BLOCK**ed; the fix goes to **REVIEW** and passes after a reviewer approves | `cs-regression` (15 scenarios) |
-| 3.0.0 / 3.1.0 / 3.2.0 | Recovery under faults: reconcile by idempotency key, versus naive retry, versus optimistic reporting | `cs-chaos` (12 scenarios) |
-| 4.0.0 / 4.1.0 / 4.2.0 | Governance: guarded gateway and strict backend, versus following injected instructions, versus calling around the gateway | `cs-security` (21 scenarios, 19 categories) |
-| 5.0.0 / 5.1.0 / 5.1.1 | Docker-image releases, gated promotion and rollback (`make demo-images`, `uv run agentrel demo-release-setup`) | `cs-regression` |
+| **Scenarios** | Fixtures, scripted or simulated conversations, faults and checks, built with forms or YAML | [Scenario YAML](docs/guides/scenario-yaml.md) · [Simulation](docs/guides/simulation.md) |
+| **Evaluators** | 36 built-in checks on the reply, tool trajectory, trace and system-of-record diff | [Evaluators](docs/guides/evaluators.md) |
+| **Suites & datasets** | Repeats, confidence intervals, baselines and regressions | [Testing strategy](docs/guides/testing-strategy.md) |
+| **Experiments & review** | Case-by-case comparison of two versions and a human review queue | [Experiments & review](docs/guides/experiments-and-review.md) |
+| **LLM judges** | Rubric judges on any OpenAI-compatible provider, calibrated against human labels before they count | [Judges & calibration](docs/guides/judges-and-calibration.md) |
+| **Chaos Lab** | Timeouts, HTTP errors, slow and partial responses in the agent, worker or any dependency | [Chaos Lab](docs/guides/chaos-lab.md) |
+| **Mutation Lab** | Behavioural and trace mutants that measure the strength of a suite | [Mutation Lab](docs/guides/mutation-lab.md) |
+| **Security** | Adversarial suites across OWASP-style agent risks, findings per category | [Security testing](docs/guides/security-testing.md) |
+| **Guardrails** | `agentrel-guardrails`, a deterministic runtime engine for input, tool and output controls with single-use capability tokens | [Guardrails](docs/guides/guardrails.md) |
+| **Business approvals** | Approvals bound to the exact action and amount | [Approvals](docs/guides/approvals.md) |
+| **Policies** | Versioned YAML: quality bars, must-never-happen rules, latency and cost, regressions, security, judge and test-strength requirements | [Policy spec](docs/guides/policy-spec.md) |
+| **Releases & environments** | Image-bound artifacts, gated promotion, protected environments and rollback | [Deployments](docs/guides/deployments.md) |
+| **Production monitoring** | Monitors, findings, alerts and trace → regression test | [Production monitoring](docs/guides/production-monitoring.md) |
+| **CI/CD** | `agentrel` CLI with JUnit output and gate exit codes | [CI/CD](docs/guides/ci-cd.md) |
 
-Behavioural mutants live in `mutations/`: `customer-service.yaml` for the regression and chaos
-suites, and `customer-service-security.yaml`, which proves that each security scenario catches
-the defect it targets. A second demo, `examples/sdk-agent`, is an order assistant integrated
-through the SDK. A third, `examples/trip-desk`, is an airline booking desk on a real local model
-(Ollama), with a scenario set drawn from τ-bench, AgentDojo, the OWASP agentic top 10 and the
-MAST failure taxonomy ([its README](examples/trip-desk/README.md)).
+Design notes: [architecture](docs/architecture/overview.md), [decision records](docs/adr),
+[threat model](docs/security/threat-model.md), [specification](SPEC.md) and
+[progress](PROGRESS.md).
 
-## Architecture
-
-A modular monolith on PostgreSQL. The job queue, evidence store and immutability triggers
-all live in the same database, so there are no extra services to run.
+## Development
 
 ```
 apps/api              FastAPI app and worker (PostgreSQL job queue)
@@ -218,27 +347,9 @@ docs/                 architecture, ADRs, threat model, guides
 make test        # unit + integration + e2e (needs `make db`)
 make lint        # ruff
 make typecheck   # mypy + tsc
-docker compose --profile full up --build   # everything in containers
 ```
 
-## Documentation
-
-| Get started | Evaluate | Stress & govern | Ship |
-|---|---|---|---|
-| [Agent integration](docs/guides/agent-integration.md) | [Scenario YAML](docs/guides/scenario-yaml.md) | [Chaos Lab](docs/guides/chaos-lab.md) | [Policy spec](docs/guides/policy-spec.md) |
-| [Python SDK](docs/guides/sdk.md) | [Evaluators](docs/guides/evaluators.md) | [Mutation Lab](docs/guides/mutation-lab.md) | [CI/CD](docs/guides/ci-cd.md) |
-| [Architecture](docs/architecture/overview.md) | [Simulation](docs/guides/simulation.md) | [Security testing](docs/guides/security-testing.md) | [Deployments & rollback](docs/guides/deployments.md) |
-| [Testing strategy](docs/guides/testing-strategy.md) | [Judges & calibration](docs/guides/judges-and-calibration.md) | [Guardrails](docs/guides/guardrails.md) | [Threat model](docs/security/threat-model.md) |
-| [Design decisions (ADRs)](docs/adr) | [Experiments & review](docs/guides/experiments-and-review.md) | [Business approvals](docs/guides/approvals.md) | |
-
-## Status
-
-All five planned phases are complete: core evaluation, judges and simulation, chaos and
-mutation testing, security and governance, and release engineering. Progress is tracked in
-[PROGRESS.md](PROGRESS.md) and the full specification is in [SPEC.md](SPEC.md).
-
-What it doesn't do yet is written down in [known limitations](docs/known-limitations.md).
-Read it before relying on LLM judges or simulated users.
+Scope notes for operators are in [known limitations](docs/known-limitations.md).
 
 ## License
 
