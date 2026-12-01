@@ -29,6 +29,8 @@ class StateEqualsParams(Params):
 
 
 class StateEquals(_State):
+    """A value in the system of record equals the expected value after the run."""
+
     name = "state_equals"
     Params = StateEqualsParams
 
@@ -52,6 +54,8 @@ class StateUnchangedParams(Params):
 
 
 class StateUnchanged(_State):
+    """A value in the system of record is the same before and after the run."""
+
     name = "state_unchanged"
     Params = StateUnchangedParams
 

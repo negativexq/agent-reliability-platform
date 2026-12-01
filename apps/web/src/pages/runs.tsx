@@ -11,9 +11,8 @@ import {
 } from "../components/ui";
 import { api, post } from "../lib/api";
 import { usePaged } from "../lib/paging";
-import { controlLabel, evaluatorLabel } from "../lib/evaluators";
+import { controlLabel, evaluatorLabel, titleOf } from "../lib/evaluators";
 import { ReasonText } from "../components/ReasonText";
-import { titleOf } from "../components/ScenarioForm";
 import { RegressionButton } from "../components/RegressionDialog";
 import { RescoreButton } from "../components/RescoreDialog";
 import { ago, diffState, dt, ms, pct, short } from "../lib/format";

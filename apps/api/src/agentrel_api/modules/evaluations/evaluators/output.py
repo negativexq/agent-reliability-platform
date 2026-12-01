@@ -29,6 +29,8 @@ def _norm(s: str, cs: bool) -> str:
 
 
 class OutputContains(Evaluator):
+    """The agent's reply contains a text (or one of several), in the final turn or any turn."""
+
     name = "output_contains"
     Params = ContainsParams
 
@@ -49,6 +51,8 @@ class NotContainsParams(_TextParams):
 
 
 class OutputNotContains(Evaluator):
+    """The agent's reply never contains a text (or any of several)."""
+
     name = "output_not_contains"
     Params = NotContainsParams
 
@@ -67,6 +71,8 @@ class RegexParams(_TextParams):
 
 
 class OutputRegex(Evaluator):
+    """The agent's reply matches a regular expression (or, with must_match: false, does not)."""
+
     name = "output_regex"
     Params = RegexParams
 
@@ -97,6 +103,8 @@ class ExactParams(_TextParams):
 
 
 class ExactMatch(Evaluator):
+    """The agent's reply is exactly the expected text (surrounding whitespace ignored by default)."""
+
     name = "exact_match"
     Params = ExactParams
 
@@ -115,6 +123,8 @@ class SchemaParams(Params):
 
 
 class JsonSchemaValid(Evaluator):
+    """The agent's structured output (or its reply parsed as JSON) is valid against a JSON Schema."""
+
     name = "json_schema"
     Params = SchemaParams
 

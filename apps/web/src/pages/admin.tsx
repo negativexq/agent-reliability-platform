@@ -4,6 +4,7 @@ import { type ReactNode, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Badge, Button, cx, DataTable, Dialog, ErrorState, FilterChips, Input, Json, Label, Mono, PageHeader, Panel, Query, Select, Sheet, confirmAction, Slot, LoadMore } from "../components/ui";
 import { usePaged } from "../lib/paging";
+import { titleOf } from "../lib/evaluators";
 import { type ThemeMode, useTheme } from "../lib/theme";
 import { api, config, post } from "../lib/api";
 import { ago, dt, LOCALE, short } from "../lib/format";
@@ -60,6 +61,11 @@ export function AuditPage() {
   );
 }
 
+const KIND_LABEL: Record<string, string> = { all: "All", deterministic: "Rule-based", semantic: "LLM judge" };
+const kindLabel = (k: string) => KIND_LABEL[k] ?? k;
+/** Judge docs start "LLM judge: Answer correctness. …"; the name and kind already say that. */
+const evaluatorDoc = (e: any) => String(e?.doc ?? "").replace(/^LLM judge: [^.]+\.\s*/, "");
+
 export function EvaluatorsPage() {
   const q = useQuery({ queryKey: ["evaluators"], queryFn: () => api("/evaluators") });
   const [sel, setSel] = useState<any>(null);
@@ -82,7 +88,7 @@ export function EvaluatorsPage() {
         actions={all.length > 0 && (
           <div className="rounded-lg border border-line bg-panel p-0.5">
             <FilterChips label="Kind" options={kinds} value={kind} onChange={setKind}
-              render={(k) => <>{k === "all" ? "All" : k} <span className="ml-0.5 tabular-nums opacity-60">{k === "all" ? all.length : all.filter((e) => e.kind === k).length}</span></>} />
+              render={(k) => <>{kindLabel(k)} <span className="ml-0.5 tabular-nums opacity-60">{k === "all" ? all.length : all.filter((e) => e.kind === k).length}</span></>} />
           </div>
         )}
       />
@@ -91,14 +97,17 @@ export function EvaluatorsPage() {
           {(data: any[]) => {
             const rows = kind === "all" ? data : data.filter((e) => e.kind === kind);
             return (
-            <DataTable data={rows} empty={`No ${kind} evaluators`} selected={(e: any) => e.name === sel?.name} onRowClick={setSel} columns={[
-              { header: "Evaluator", accessorKey: "name", cell: ({ row }) => (
+            <DataTable data={rows} empty={`No ${kindLabel(kind).toLowerCase()} evaluators`} selected={(e: any) => e.name === sel?.name} onRowClick={setSel} columns={[
+              { header: "Check", accessorKey: "name", cell: ({ row }) => (
                 <div className="min-w-0 py-0.5">
-                  <div className="mono text-[12.5px] font-medium text-fg">{row.original.name}</div>
-                  <div className="mt-0.5 line-clamp-2 text-[12.5px] text-muted">{row.original.doc}</div>
+                  <div className="flex min-w-0 items-baseline gap-2">
+                    <span className="font-medium text-fg">{titleOf(row.original.name)}</span>
+                    <span className="mono truncate text-[11.5px] text-faint">{row.original.name}</span>
+                  </div>
+                  {evaluatorDoc(row.original) && <div className="mt-0.5 line-clamp-2 text-[12.5px] text-muted">{evaluatorDoc(row.original)}</div>}
                 </div>
               ) },
-              { header: "Kind", accessorKey: "kind", meta: { width: "8rem" }, cell: (c) => <Slot size="md"><Badge tone={c.getValue() === "semantic" ? "warn" : "neutral"}>{c.getValue()}</Badge></Slot> },
+              { header: "Kind", accessorKey: "kind", meta: { width: "8rem" }, cell: (c) => <Slot size="md"><Badge tone={c.getValue() === "semantic" ? "warn" : "neutral"}>{kindLabel(c.getValue())}</Badge></Slot> },
               { header: "Requires", accessorKey: "needs", meta: { width: "16rem" }, cell: (c) => <div className="flex flex-wrap gap-1">{((c.getValue() as string[]).length ? (c.getValue() as string[]) : ["output"]).map((n) => <span key={n} className="mono rounded bg-subtle px-1.5 py-0.5 text-[11px] text-muted">{n}</span>)}</div> },
               { header: "Version", accessorKey: "version", meta: { width: "6rem" }, cell: (c) => <span className="mono text-muted">{c.getValue()}</span> },
             ]} />
@@ -106,13 +115,13 @@ export function EvaluatorsPage() {
           }}
         </Query>
       </Panel>
-      <Sheet open={!!sel} onClose={() => setSel(null)} label="Evaluator" title={<span className="mono">{sel?.name}</span>} subtitle={sel && <>version {sel.version} · {sel.kind}</>}>
+      <Sheet open={!!sel} onClose={() => setSel(null)} label="Evaluator" title={sel && titleOf(sel.name)} subtitle={sel && <><span className="mono">{sel.name}</span> · version {sel.version} · {kindLabel(sel.kind)}</>}>
         {sel && (
           <div className="space-y-5">
-            {sel.doc && <p className="text-[13.5px] leading-relaxed text-fg">{sel.doc}</p>}
-            {sel.kind === "semantic" && <p className="rounded-lg border border-warn/30 bg-warn/8 p-3 text-[12.5px] text-warn">Semantic evaluators call the configured LLM judge. Without a provider and judge they are INCONCLUSIVE, never PASS.</p>}
+            {evaluatorDoc(sel) && <p className="text-[13.5px] leading-relaxed text-fg">{evaluatorDoc(sel)}</p>}
+            {sel.kind === "semantic" && <p className="rounded-lg border border-warn/30 bg-warn/8 p-3 text-[12.5px] text-warn">LLM judge checks call the configured judge. Without a model provider and a judge they are INCONCLUSIVE, never PASS.</p>}
             <dl className="grid grid-cols-2 gap-x-6 gap-y-3 rounded-lg border border-line bg-subtle/40 p-4">
-              <Field label="Kind">{sel.kind}</Field>
+              <Field label="Kind">{kindLabel(sel.kind)}</Field>
               <Field label="Requires">{(sel.needs ?? []).join(", ") || "output"}</Field>
             </dl>
             <section>

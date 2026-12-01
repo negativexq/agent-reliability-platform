@@ -14,6 +14,8 @@ class LatencyParams(Params):
 
 
 class LatencyThreshold(Evaluator):
+    """The agent answered within a time limit, in total or per turn."""
+
     name = "latency_threshold"
     Params = LatencyParams
 

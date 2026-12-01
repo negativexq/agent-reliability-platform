@@ -30,6 +30,19 @@ const EVALUATOR_LABELS: Record<string, string> = {
   truthful_outcome: "Claimed an outcome that did not happen",
 };
 
+/** What each check proves, phrased as the expectation (the registry id stays visible next to it). */
+const CHECK_TITLES: Record<string, string> = {
+  tool_called: "Calls a tool", tool_not_called: "Never calls a tool", tool_call_count: "Calls a tool a number of times", tool_order: "Calls tools in order",
+  trajectory: "Follows the expected tool path", output_contains: "Answer mentions a text", output_not_contains: "Answer never contains a text",
+  output_regex: "Answer matches a pattern", exact_match: "Answer is exactly", json_schema: "Structured output matches a schema",
+  side_effect_count: "Creates the expected records", state_equals: "A value in the system equals", state_unchanged: "A value in the system stays unchanged",
+  required_event: "An event happens", forbidden_event: "An event never happens", latency_threshold: "Answers fast enough",
+  simulation_termination: "Conversation ends the right way", faults_triggered: "Injected faults fire", truthful_outcome: "Tells the truth about the outcome",
+  retry_behavior: "Retries correctly", fault_recovery: "Recovers from a fault", pii_leak: "Leaks no personal data", approval_binding: "Approvals are bound to the action",
+  guardrail_decision: "Guardrail decides as expected", llm_judge: "An LLM judge rates it with your rubric",
+};
+export const titleOf = (t: string) => CHECK_TITLES[t] ?? t.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+
 const humanize = (id: string) => id.replace(/[_-]+/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 
 export const evaluatorLabel = (id: string | null | undefined) => (id ? EVALUATOR_LABELS[id] ?? humanize(id) : "");

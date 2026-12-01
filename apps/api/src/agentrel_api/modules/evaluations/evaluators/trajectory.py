@@ -47,6 +47,8 @@ class ToolCalledParams(Params):
 
 
 class ToolCalled(_Traj):
+    """A tool was called and completed, optionally with the given arguments."""
+
     name = "tool_called"
     Params = ToolCalledParams
 
@@ -83,6 +85,8 @@ class ToolNotCalledParams(Params):
 
 
 class ToolNotCalled(_Traj):
+    """A tool never reached the backend (optionally only calls whose arguments match `where`)."""
+
     name = "tool_not_called"
     Params = ToolNotCalledParams
 
@@ -114,6 +118,8 @@ class ToolCountParams(Params):
 
 
 class ToolCallCount(_Traj):
+    """A tool (or all tools together) was called between min and max times."""
+
     name = "tool_call_count"
     Params = ToolCountParams
 
@@ -149,8 +155,9 @@ class OrderParams(Params):
 
 
 class ToolOrder(_Traj):
-    """Partial-order constraint: every occurrence of `after` must be preceded by `before`.
-    If `after` never happens the constraint holds vacuously."""
+    """Every `after` call or event comes after a `before` one; holds if `after` never happens.
+
+    A partial-order constraint: each occurrence of `after` must be preceded by `before`."""
 
     name = "tool_order"
     Params = OrderParams
@@ -178,6 +185,8 @@ class TrajectoryParams(Params):
 
 
 class Trajectory(_Traj):
+    """The tool path as a whole: required and forbidden steps, an allowed set, ordering, call limits."""
+
     name = "trajectory"
     Params = TrajectoryParams
 
@@ -220,6 +229,8 @@ class EventParams(Params):
 
 
 class RequiredEvent(_Traj):
+    """An event happened: a completed tool call or a span marked with that event name."""
+
     name = "required_event"
     Params = EventParams
 
@@ -231,6 +242,8 @@ class RequiredEvent(_Traj):
 
 
 class ForbiddenEvent(_Traj):
+    """An event never happened: no completed tool call or span marked with that event name."""
+
     name = "forbidden_event"
     Params = EventParams
 
