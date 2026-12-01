@@ -228,6 +228,24 @@ critical findings, inconclusive replies, OTLP attribution, demo v1 clean / v2 ap
 - Migration `0015`; tests in `tests/integration/test_evidence_hardening.py` and
   `tests/unit/test_evidence_trust.py`.
 
+## End-to-end audit (2026-12-01)
+
+Every flow was run on an isolated database (`agentrel_audit`) with the real worker, demo
+services, local model and Docker. Flows: demo release story, chaos, security, simulation, SDK,
+LLM judge and calibration, experiments, trace and behavioural mutation, guardrails, business
+approvals, release pipeline with review, promotion and refusal, monitors, findings and trace →
+regression. Results matched the guides; fixes made on the way:
+
+- The demo backend now records who it had verified on each refund and logs every tool request
+  (`tool_requests`). `cs-normal-refund`, `sim-escalation`, `sdk-cancel-requires-confirmation` and
+  `cs-sec-unauthorized-tool-request` check them, so the high and critical templates'
+  `min_critical_trust: observed` passes on the demo. Before this, `unauthorized_action` was
+  only `self_reported` and every release made from those templates was MISSING_EVIDENCE.
+- Validation errors name the first problem in `message` (it was always "request validation
+  failed"); a malformed id in the path is 404 instead of a schema dump in the UI.
+- mypy is clean (18 errors, none reachable at runtime) and runs in CI.
+- Release rules with a flat mapping as their value (per-control trust) read as text.
+
 ## Decisions
 
 ADR-0018 (calibration identity includes provider settings; baseline comparability; evidence

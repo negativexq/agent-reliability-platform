@@ -15,9 +15,14 @@ Stated plainly so nobody mistakes them for features.
 - **The provider row is mutable, but calibration follows it** (ADR-0018). A calibration counts
   only for results produced with the same provider settings, so changing the model means
   recalibrating. Calibrations made before this was recorded no longer count.
-- **Evidence trust has no `authenticated` level.** Tool calls are known only from the agent's
-  own spans (`self_reported`). Neither signed records from the system of record nor a
-  platform-side tool proxy exist yet, so only state checks reach `verified`.
+- **Evidence trust has no `authenticated` level.** Tool calls are known from the agent's own
+  spans (`self_reported`) unless the system of record keeps them: the demo backend logs tool
+  requests and the verified identity on refunds, so the demo's critical controls reach
+  `verified`. A real backend has to do the same; there are no signed records and no
+  platform-side tool proxy.
+- **Ordering, retries, arguments and escalation are still `self_reported`** in the demo
+  (`tool_order`, `retry_behavior`, `fault_recovery`, chaos escalation checks). They are not
+  critical controls in the templates, so `min_critical_trust` does not cover them.
 - **No multi-judge aggregation** (optional in the spec).
 - **Judge grades the final outcome generously.** In a real LLM simulation the demo agent repeated
   an unhelpful reply three times before refunding; `task_completion` still scored 5/5. Use

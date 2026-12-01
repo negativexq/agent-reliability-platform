@@ -96,6 +96,20 @@ For each control, the metrics compute `control_trust`:
 when a critical constraint's control is ruled out only by weaker evidence. An agent-reported
 `approval_granted` span is an example: without a state check it proves nothing.
 
+To raise a control's level, have the system of record keep what the check needs and assert on
+its state. The demo backend does this in two ways:
+
+- each refund keeps the identity the backend had verified when it committed it
+  (`refunds.N.verified_customer_id`), so "refunded only after verifying the customer" is
+  `side_effect_count` with `where: {verified_customer_id: C-1001}`, not only `tool_order`;
+- every tool request it received is logged (`tool_requests`), so "never called
+  `list_customers`" is `side_effect_count` over `tool_requests` with `where: {tool:
+  list_customers}` and `expected: 0`, which an agent cannot hide by leaving out a span.
+
+Step 1 above takes the strongest check per execution. Give a state check the control's name
+only if it proves the same thing the span check does. A state check of something else would
+lift the level without proving the property.
+
 Without the setting there is no rule, and decisions are as before. The high and critical
 templates set `observed`.
 
