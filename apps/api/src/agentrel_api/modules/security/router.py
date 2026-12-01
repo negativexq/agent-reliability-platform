@@ -252,6 +252,8 @@ def decisions(
             "rule": (s.attributes or {}).get("guardrail.rule"),
             "reason": (s.attributes or {}).get("guardrail.reason"),
             "tool": (s.attributes or {}).get("tool.name"),
+            # Set by the agentrel-guardrails engine; absent when the agent's own code decided.
+            "policy": (s.attributes or {}).get("guardrail.policy"),
         }
         for s, av, ex in rows
     ]

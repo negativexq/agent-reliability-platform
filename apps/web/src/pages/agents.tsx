@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArchiveIcon, ArrowCounterClockwiseIcon, PlayIcon as Play, PlusIcon as Plus, RobotIcon, TrashIcon } from "@phosphor-icons/react";
+import { ArchiveIcon, ArrowCounterClockwiseIcon, PencilSimpleIcon, PlayIcon as Play, PlusIcon as Plus, RobotIcon, TrashIcon } from "@phosphor-icons/react";
 import { lazy, Suspense, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { Button, confirmAction, cx, DataTable, Empty, FilterChips, Json, KV, Mono, PageHeader, Panel, Progress, Query, Select, Status, Tabs } from "../components/ui";
@@ -8,6 +8,7 @@ import { ago, dt, pct, short, versionLabel } from "../lib/format";
 
 // Dialogs carry the form and validation libraries; load them when one is opened.
 const RegisterAgentDialog = lazy(() => import("../components/AgentDialogs").then((m) => ({ default: m.RegisterAgentDialog })));
+const EditAgentDialog = lazy(() => import("../components/AgentDialogs").then((m) => ({ default: m.EditAgentDialog })));
 const NewVersionDialog = lazy(() => import("../components/AgentDialogs").then((m) => ({ default: m.NewVersionDialog })));
 const RunDialog = lazy(() => import("../components/RunDialog").then((m) => ({ default: m.RunDialog })));
 
@@ -120,9 +121,11 @@ export function AgentDetail() {
   const [runOpen, setRunOpen] = useState(false);
   const [versionId, setVersionId] = useState<string>("");
   const [newVersion, setNewVersion] = useState(false);
+  const [editing, setEditing] = useState(false);
   const q = useQuery({ queryKey: ["agent", id], queryFn: () => api(`/agents/${id}`) });
   const me = useQuery({ queryKey: ["me"], queryFn: () => api("/me"), staleTime: 60_000 });
   const isAdmin = (me.data as any)?.role === "admin";
+  const lowRole = (me.data as any)?.role === "viewer";
   const qc = useQueryClient();
   const nav = useNavigate();
   const done = () => { qc.invalidateQueries({ queryKey: ["agents"] }); qc.invalidateQueries({ queryKey: ["agent", id] }); qc.invalidateQueries({ queryKey: ["agents-lite"] }); };
@@ -158,6 +161,7 @@ export function AgentDetail() {
                       {a.versions.length ? <><ArchiveIcon size={13} /> Archive</> : <><TrashIcon size={13} /> Delete</>}
                     </Button>
                   )}
+                  {!lowRole && !a.archived_at && <Button variant="ghost" onClick={() => setEditing(true)}><PencilSimpleIcon size={13} /> Edit</Button>}
                   <Button onClick={() => setNewVersion(true)}><Plus size={13} weight="bold" /> New version</Button>
                   <Button variant="primary" disabled={!a.versions.length} onClick={() => setRunOpen(true)}><Play size={13} /> Run evaluation</Button>
                 </>
@@ -170,6 +174,7 @@ export function AgentDetail() {
                 {isAdmin && <Button size="sm" className="ml-auto" onClick={() => restore.mutate()} disabled={restore.isPending}><ArrowCounterClockwiseIcon size={12} /> Restore</Button>}
               </div>
             )}
+            {editing && <Suspense fallback={null}><EditAgentDialog agent={a} isAdmin={isAdmin} onClose={() => setEditing(false)} /></Suspense>}
             {newVersion && <Suspense fallback={null}><NewVersionDialog agent={a} onClose={() => setNewVersion(false)} onCreated={(vid) => setVersionId(vid)} /></Suspense>}
             <Tabs value={tab} onChange={setTab} tabs={[
               { id: "overview", label: "Overview" },

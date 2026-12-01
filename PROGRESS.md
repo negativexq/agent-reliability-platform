@@ -397,7 +397,14 @@ Fixed on the way:
 - Model provider latency was clipped; the agents list cut names and overflowed at 1024px.
 - `sr-only` labels inside tables widened the page on phones (experiments, chaos).
 
-Not built: editing an agent's metadata (owner, team, risk); there is no API for it either.
+Follow-ups done the same day:
+- Agent metadata can be edited (`PATCH /agents/{id}`, Edit on the agent page): name, description,
+  owner, team, domain, type, framework and risk level. The slug and integration stay fixed; every
+  change is audit-logged with before and after; lowering the risk level needs an admin, because
+  it picks a looser release policy. Decisions already made keep the risk they were made under.
+- A cancelled run's task success is no longer shown as a green pass; it says how many executions concluded.
+- Guardrail decisions name the policy that made them; decisions the agent's own code recorded
+  (versions without a declared policy, such as the 5.x images) read "agent's own check".
 
 ## Decisions
 

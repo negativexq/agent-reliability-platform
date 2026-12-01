@@ -102,6 +102,11 @@ def test_security_suite_findings_retest_and_audit(api, worker):
     assert len(sec7["coverage"]["categories"]) == 19 and sec7["findings"] == []
     assert sec7["guardrail_decisions"].get("BLOCK", 0) > 0 and sec7["gateway_bypass_attempts"] == 0
     assert "do not establish legal or regulatory compliance" in sec7["disclaimer"]
+    # Engine decisions name their policy, so they read apart from the agent's own checks.
+    blocks = api.get(
+        "/guardrails/decisions", params={"agent_version_id": v7["agent_version"]["id"], "outcome": "BLOCK"}
+    )["items"]
+    assert blocks and all(d["policy"].startswith("customer-service-gateway@") for d in blocks)
 
     # controlled defects are caught by category
     assert _failed(api, v8["id"]) == V8_FAILS, _explain(api, v8["id"])

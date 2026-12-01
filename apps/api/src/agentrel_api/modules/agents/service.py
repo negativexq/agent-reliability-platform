@@ -12,9 +12,9 @@ from sqlalchemy.orm import Session, aliased
 from agentrel_api.core.auth import Principal
 from agentrel_api.core.canonical import sha256_digest
 from agentrel_api.core.db import utcnow
-from agentrel_api.core.errors import Conflict, NotFound, ValidationFailed, brief_errors
+from agentrel_api.core.errors import Conflict, Forbidden, NotFound, ValidationFailed, brief_errors
 from agentrel_api.modules.agents.models import Agent, AgentVersion
-from agentrel_api.modules.agents.schemas import AgentCreate, AgentVersionCreate
+from agentrel_api.modules.agents.schemas import AgentCreate, AgentUpdate, AgentVersionCreate
 from agentrel_api.modules.audit.service import record
 from agentrel_api.modules.evaluations.models import EvaluationRun
 from agentrel_api.modules.integrations.base import AdapterError
@@ -54,6 +54,33 @@ def create_agent(db: Session, p: Principal, body: AgentCreate) -> Agent:
         db.rollback()
         raise Conflict(f"agent '{body.slug}' already exists") from exc
     record(db, p, "agent.create", "agent", agent.id, data=body.model_dump())
+    db.commit()
+    return agent
+
+
+def update_agent(db: Session, p: Principal, agent: Agent, body: AgentUpdate) -> Agent:
+    """Changes descriptive metadata. Release decisions already made keep the risk level they
+    were made under (they are immutable); a new risk level applies to the next gate."""
+    changes = {k: v for k, v in body.model_dump(exclude_none=True).items() if getattr(agent, k) != v}
+    if not changes:
+        return agent
+    order = ["low", "medium", "high", "critical"]
+    lowered = "risk_level" in changes and order.index(changes["risk_level"]) < order.index(agent.risk_level)
+    if lowered and not p.has_role("admin"):
+        # The risk level picks the release policy; lowering it would loosen the gate.
+        raise Forbidden("lowering an agent's risk level needs the admin role")
+    before = {k: getattr(agent, k) for k in changes}
+    for k, v in changes.items():
+        setattr(agent, k, v)
+    agent.updated_at = utcnow()
+    record(
+        db,
+        p,
+        "agent.update",
+        "agent",
+        agent.id,
+        data={"slug": agent.slug, "before": before, "after": changes},
+    )
     db.commit()
     return agent
 

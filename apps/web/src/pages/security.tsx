@@ -451,7 +451,7 @@ export function GuardrailsPage() {
         <Playground versions={declared} />
         <Panel
           title="Recent decisions"
-          description="Guardrail decisions recorded in agent traces."
+          description="Guardrail decisions recorded in agent traces, by a declared policy or by the agent's own checks."
           pad={false}
           actions={
             <Select value={outcome} onChange={(e) => setOutcome(e.target.value)} className="h-7 w-40">
@@ -472,7 +472,9 @@ export function GuardrailsPage() {
                 { header: "Tool / rule", id: "tr", cell: ({ row }) => (
                   <div className="max-w-[260px] min-w-0">
                     <div className="mono truncate text-[12px] font-medium">{row.original.tool ?? "—"}</div>
-                    <div className="mono mt-0.5 truncate text-[11.5px] text-muted" title={row.original.rule ?? undefined}>{row.original.rule ?? "no rule"}</div>
+                    {row.original.policy
+                      ? <div className="mono mt-0.5 truncate text-[11.5px] text-muted" title={`${row.original.policy}${row.original.rule ? ` · ${row.original.rule}` : ""}`}>{row.original.rule ?? "no rule"}</div>
+                      : <div className="mt-0.5 truncate text-[11.5px] text-faint" title="Recorded by the agent's own code, not by a declared guardrail policy">agent's own check</div>}
                   </div>
                 ) },
                 { header: "Version", meta: { width: "6rem", hideBelow: "lg" }, accessorKey: "agent_version", cell: (c) => <span className="mono text-muted">{c.getValue() ?? "—"}</span> },

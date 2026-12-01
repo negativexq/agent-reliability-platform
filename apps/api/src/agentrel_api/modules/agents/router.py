@@ -11,6 +11,7 @@ from agentrel_api.modules.agents.schemas import (
     AgentDetail,
     AgentOut,
     AgentSummary,
+    AgentUpdate,
     AgentVersionCreate,
     AgentVersionOut,
 )
@@ -37,6 +38,13 @@ def create_agent(body: AgentCreate, db: Session = Depends(get_db), p: Principal 
 @router.get("/agents/{agent_id}", response_model=AgentDetail)
 def get_agent(agent_id: UUID, db: Session = Depends(get_db), p: Principal = Depends(reader)):
     return service.summaries(db, p, [service.get_agent(db, p, agent_id)])[0]
+
+
+@router.patch("/agents/{agent_id}", response_model=AgentOut)
+def update_agent(
+    agent_id: UUID, body: AgentUpdate, db: Session = Depends(get_db), p: Principal = Depends(writer)
+):
+    return service.update_agent(db, p, service.get_agent(db, p, agent_id), body)
 
 
 @router.delete("/agents/{agent_id}", status_code=204)

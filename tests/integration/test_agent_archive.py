@@ -50,3 +50,26 @@ def test_agent_with_versions_is_archived_not_deleted(api, reviewer_api):
         if e["resource_id"] == a["id"]
     }
     assert {"agent.archive", "agent.restore"} <= actions
+
+
+def test_agent_metadata_edit_is_audited_and_lowering_risk_needs_admin(api, reviewer_api):
+    a = _agent(api, "edit-meta-agent")
+    path = f"/agents/{a['id']}"
+    out = reviewer_api.request("PATCH", path, json={"owner": "ops", "team": "Payments", "risk_level": "high"})
+    assert (out["owner"], out["team"], out["risk_level"]) == ("ops", "Payments", "high")
+
+    # The risk level picks the release policy: only an admin may lower it.
+    with pytest.raises(ApiError) as exc:
+        reviewer_api.request("PATCH", path, json={"risk_level": "low"})
+    assert exc.value.status == 403
+    assert api.request("PATCH", path, json={"risk_level": "medium"})["risk_level"] == "medium"
+
+    # The slug is fixed (versions, releases and deployments refer to it); unknown fields are refused.
+    for body in ({"slug": "renamed"}, {"integration_method": "sdk"}):
+        with pytest.raises(ApiError) as exc:
+            api.request("PATCH", path, json=body)
+        assert exc.value.status == 422
+
+    events = api.get("/audit-events?resource_type=agent&limit=50")["items"]
+    updates = [e for e in events if e["action"] == "agent.update" and e["resource_id"] == a["id"]]
+    assert len(updates) == 2

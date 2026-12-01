@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CheckIcon as Check, CodeIcon, GlobeSimpleIcon } from "@phosphor-icons/react";
 import { type ReactNode, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { post } from "../lib/api";
+import { api, post } from "../lib/api";
 import { Button, cx, Dialog, ErrorState, Input, Label, Select, Textarea } from "./ui";
 
 const RISKS = ["low", "medium", "high", "critical"] as const;
@@ -226,6 +226,56 @@ export function RegisterAgentDialog({ onClose }: { onClose: () => void }) {
           </div>
         </div>
       )}
+    </Dialog>
+  );
+}
+
+const RISK_ORDER = ["low", "medium", "high", "critical"];
+
+/** Descriptive metadata of an agent. Slug and integration stay fixed: versions, releases and deployments refer to them. */
+export function EditAgentDialog({ agent, isAdmin, onClose }: { agent: any; isAdmin: boolean; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [a, setA] = useState({ name: agent.name ?? "", description: agent.description ?? "", team: agent.team ?? "", owner: agent.owner ?? "", domain: agent.domain ?? "", risk_level: agent.risk_level, agent_type: agent.agent_type, framework: agent.framework ?? "" });
+  const changed = Object.fromEntries(Object.entries(a).filter(([k, v]) => v !== (agent[k] ?? "")));
+  const lowersRisk = RISK_ORDER.indexOf(a.risk_level) < RISK_ORDER.indexOf(agent.risk_level);
+  const save = useMutation({
+    meta: { success: "Agent updated" },
+    mutationFn: () => api(`/agents/${agent.id}`, { method: "PATCH", json: changed }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["agent", agent.id] });
+      qc.invalidateQueries({ queryKey: ["agents"] });
+      qc.invalidateQueries({ queryKey: ["agents-lite"] });
+      onClose();
+    },
+  });
+  const blocked = !a.name.trim() || !a.framework.trim() || (lowersRisk && !isAdmin);
+  return (
+    <Dialog open onClose={onClose} title={`Edit ${agent.name}`} wide>
+      <div className="space-y-4">
+        <Field label="Name"><Input value={a.name} onChange={(e) => setA({ ...a, name: e.target.value })} autoFocus /></Field>
+        <Field label="Description" hint="optional"><Textarea rows={2} value={a.description} onChange={(e) => setA({ ...a, description: e.target.value })} className="font-sans text-[13px]" /></Field>
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-3">
+          <Field label="Risk level"><Select value={a.risk_level} onChange={(e) => setA({ ...a, risk_level: e.target.value })}>{RISKS.map((r) => <option key={r}>{r}</option>)}</Select></Field>
+          <Field label="Type"><Select value={a.agent_type} onChange={(e) => setA({ ...a, agent_type: e.target.value })}>{TYPES.map((t) => <option key={t} value={t}>{t.replace(/_/g, " ")}</option>)}</Select></Field>
+          <Field label="Framework"><Input value={a.framework} onChange={(e) => setA({ ...a, framework: e.target.value })} /></Field>
+          <Field label="Team" hint="optional"><Input value={a.team} onChange={(e) => setA({ ...a, team: e.target.value })} /></Field>
+          <Field label="Owner" hint="optional"><Input value={a.owner} onChange={(e) => setA({ ...a, owner: e.target.value })} /></Field>
+          <Field label="Domain" hint="optional"><Input value={a.domain} onChange={(e) => setA({ ...a, domain: e.target.value })} /></Field>
+        </div>
+        {"risk_level" in changed && (
+          <p className={cx("rounded-lg border px-3 py-2 text-[12.5px]", lowersRisk && !isAdmin ? "border-fail/30 bg-fail/8 text-fail" : "border-line bg-subtle text-muted")}>
+            {lowersRisk && !isAdmin
+              ? "Only an admin can lower the risk level: it picks the release policy, so lowering it loosens the gate."
+              : `The next release gate uses the ${a.risk_level}-risk policy. Decisions already made keep the risk level they were made under.`}
+          </p>
+        )}
+        <p className="text-[12px] text-faint">The slug <span className="mono">{agent.slug}</span> and the integration ({agent.integration_method}) cannot change; versions, releases and deployments refer to them. Changes are audit-logged.</p>
+        {save.error && <ErrorState error={save.error} />}
+        <div className="flex items-center justify-end gap-2 border-t border-line pt-4">
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" disabled={blocked || !Object.keys(changed).length || save.isPending} onClick={() => save.mutate()}>{save.isPending ? "Saving…" : "Save changes"}</Button>
+        </div>
+      </div>
     </Dialog>
   );
 }

@@ -118,6 +118,7 @@ export function RunDetail() {
     refetchInterval: (q) => (ACTIVE.has((q.state.data as any)?.status) ? 1500 : false),
   });
   const active = ACTIVE.has(run.data?.status);
+  const cancelled = run.data?.status === "cancelled";
   const execs = useQuery({ queryKey: ["run-execs", id], queryFn: () => api(`/evaluation-runs/${id}/executions`), refetchInterval: active ? 1500 : false });
   const cancel = useMutation({ meta: { success: "Cancellation requested", errorToast: true },  mutationFn: () => post(`/evaluation-runs/${id}/cancel`), onSuccess: () => qc.invalidateQueries({ queryKey: ["run", id] }) });
   const selected = params.get("execution");
@@ -163,7 +164,12 @@ export function RunDetail() {
               <div className="mb-3 text-xs text-muted">Chaos run: in every scenario, {(r.config?.faults ?? []).map(faultText).join("; ")}</div>
             )}
             <div className="mb-3 grid grid-cols-2 gap-3 md:grid-cols-5">
-              <Stat label="Task success (conclusive)" value={pct(ts.rate ?? r.pass_rate)} hint={ts.n ? `${ts.successes}/${ts.n} · 95% CI ${pct(ts.ci_low, 0)}–${pct(ts.ci_high, 0)}` : active ? "running…" : undefined} tone={ts.rate === 1 ? "pass" : ts.rate != null && ts.rate < 0.95 ? "fail" : undefined} />
+              <Stat label="Task success (conclusive)" value={pct(ts.rate ?? r.pass_rate)}
+                hint={cancelled && r.total_executions
+                  ? `${ts.successes ?? 0}/${ts.n ?? 0} · cancelled, ${ts.n ?? 0} of ${r.total_executions} concluded`
+                  : ts.n ? `${ts.successes}/${ts.n} · 95% CI ${pct(ts.ci_low, 0)}–${pct(ts.ci_high, 0)}` : active ? "running…" : undefined}
+                // A cancelled run's rate covers only the executions that finished: never shown as a green pass.
+                tone={cancelled ? undefined : ts.rate === 1 ? "pass" : ts.rate != null && ts.rate < 0.95 ? "fail" : undefined} />
               <Stat label="Critical failures" value={s.critical_failures ?? "—"} tone={s.critical_failures ? "fail" : s.critical_failures === 0 ? "pass" : undefined} hint="cannot be averaged away" />
               <Stat label="Executions" value={`${r.total_executions}`} hint={Object.entries(r.progress).map(([k, v]) => `${v} ${k}`).join(" · ")} />
               <Stat label="Latency p50" value={ms(s.latency?.p50)} hint={`max ${ms(s.latency?.max)} · ${s.latency?.p95 == null ? "p95 needs ≥20 samples" : `p95 ${ms(s.latency.p95)}`}`} />

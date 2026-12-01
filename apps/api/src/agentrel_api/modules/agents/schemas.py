@@ -32,6 +32,21 @@ class AgentCreate(BaseModel):
     integration_method: Literal["http", "sdk"] = "http"
 
 
+class AgentUpdate(BaseModel):
+    """Descriptive metadata only. The slug and integration method stay fixed: versions, runs,
+    releases and deployments refer to them. Omitted fields keep their value."""
+
+    model_config = ConfigDict(extra="forbid")
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = None
+    owner: str | None = None
+    team: str | None = None
+    domain: str | None = None
+    risk_level: Risk | None = None
+    agent_type: AgentType | None = None
+    framework: str | None = Field(default=None, min_length=1, max_length=100)
+
+
 class ArtifactBinding(BaseModel):
     """Deployable artifact of a version (§26, §28): an OCI image pinned by its content-addressed
     id. The version's artifact_digest becomes the image id, so a release decision, its
