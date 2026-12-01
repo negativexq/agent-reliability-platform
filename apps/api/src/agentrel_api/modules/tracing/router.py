@@ -28,6 +28,53 @@ class NativeIngest(BaseModel):
     agent_version_id: UUID | None = None
 
 
+def _trace_labels(db: Session, traces: list[Trace]) -> dict[str, dict[str, Any]]:
+    """What a person reads a trace by: the scenario it ran (for evaluation traces) and the agent
+    version, instead of the root span name alone ("case scenario:cs-sec-…")."""
+    exec_ids = {t.execution_id for t in traces if t.execution_id}
+    version_ids = {t.agent_version_id for t in traces if t.agent_version_id}
+    execs = (
+        {
+            e.id: e
+            for e in db.execute(
+                select(
+                    ScenarioExecution.id,
+                    ScenarioExecution.case_key,
+                    ScenarioExecution.case_name,
+                    ScenarioExecution.repeat_index,
+                    ScenarioExecution.run_id,
+                ).where(ScenarioExecution.id.in_(exec_ids))
+            ).all()
+        }
+        if exec_ids
+        else {}
+    )
+    versions = (
+        {
+            v.id: v
+            for v in db.execute(
+                select(AgentVersion.id, AgentVersion.version, Agent.slug)
+                .join(Agent, Agent.id == AgentVersion.agent_id)
+                .where(AgentVersion.id.in_(version_ids))
+            ).all()
+        }
+        if version_ids
+        else {}
+    )
+    out: dict[str, dict[str, Any]] = {}
+    for t in traces:
+        e = execs.get(t.execution_id) if t.execution_id else None
+        v = versions.get(t.agent_version_id) if t.agent_version_id else None
+        out[t.trace_id] = {
+            "title": (e.case_name or None) if e else None,
+            "case_key": e.case_key if e else None,
+            "repeat_index": e.repeat_index if e else None,
+            "run_id": e.run_id if e else None,
+            "agent": {"slug": v.slug, "version": v.version} if v else None,
+        }
+    return out
+
+
 def _span_out(s: Span) -> dict[str, Any]:
     return {
         "span_id": s.span_id,
@@ -200,7 +247,15 @@ def list_traces(
     if session_id:
         query = query.where(Trace.session_id == session_id)
     if q:
-        query = query.where(Trace.root_name.ilike(f"%{q}%") | (Trace.trace_id == q.lower()))
+        by_scenario = (
+            select(ScenarioExecution.id)
+            .where(
+                ScenarioExecution.id == Trace.execution_id,
+                ScenarioExecution.case_name.ilike(f"%{q}%"),
+            )
+            .exists()
+        )
+        query = query.where(Trace.root_name.ilike(f"%{q}%") | (Trace.trace_id == q.lower()) | by_scenario)
     if start:
         query = query.where(Trace.started_at >= _aware(start))
     if end:
@@ -265,12 +320,14 @@ def list_traces(
             .group_by(Span.trace_id)
         ).all():
             calls[tid] = {"calls": n, "failed": failed, "blocked": blocked}
+    labels = _trace_labels(db, list(rows))
     return {
         "items": [
             {
                 "trace_id": t.trace_id,
                 "source": t.source,
                 "root_name": t.root_name,
+                **labels[t.trace_id],
                 "status": t.status,
                 "started_at": t.started_at,
                 "ended_at": t.ended_at,
@@ -319,7 +376,13 @@ def get_trace(
     if t.execution_id:
         ex = db.get(ScenarioExecution, t.execution_id)
         if ex:
-            execution = {"id": ex.id, "run_id": ex.run_id, "case_key": ex.case_key, "status": ex.status}
+            execution = {
+                "id": ex.id,
+                "run_id": ex.run_id,
+                "case_key": ex.case_key,
+                "case_name": ex.case_name,
+                "status": ex.status,
+            }
             for r in db.scalars(
                 select(EvaluationResult)
                 .where(EvaluationResult.execution_id == ex.id)
@@ -340,6 +403,7 @@ def get_trace(
         "source": t.source,
         "status": t.status,
         "root_name": t.root_name,
+        **_trace_labels(db, [t])[t.trace_id],
         "started_at": t.started_at,
         "ended_at": t.ended_at,
         "span_count": t.span_count,

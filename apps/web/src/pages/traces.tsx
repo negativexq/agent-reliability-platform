@@ -10,6 +10,25 @@ import { api } from "../lib/api";
 import { ago, LOCALE, ms, short, tokens, usd } from "../lib/format";
 import { ProductionChecks } from "./monitoring";
 
+/** "scenario:cs-sec-unsafe-tool" → "cs-sec-unsafe-tool": the prefix repeats on every row. */
+const scenarioKey = (k: string) => k.replace(/^scenario:/, "");
+
+/** A trace is read by what it did: the scenario it ran (evaluation traces) or its root span
+ * (production traces), with the scenario key, agent version and root span as the second line. */
+function TraceName({ t }: { t: any }) {
+  const title = t.title || t.root_name || "unnamed trace";
+  const meta = [
+    t.case_key ? `${scenarioKey(t.case_key)}${t.repeat_index != null ? `#${t.repeat_index}` : ""}` : t.title ? t.root_name : null,
+    t.agent ? `${t.agent.slug}@${t.agent.version}` : null,
+  ].filter(Boolean);
+  return (
+    <div className="min-w-0" title={[title, ...meta, t.root_name].filter((x, i, a) => x && a.indexOf(x) === i).join("\n")}>
+      <div className={cx("truncate", t.title ? "font-medium" : "mono")}>{title}</div>
+      {meta.length > 0 && <div className="mono truncate text-[11.5px] text-faint">{meta.join(" · ")}</div>}
+    </div>
+  );
+}
+
 /** Filters the trace list reads from the URL, so other pages can link straight to a slice. */
 const URL_FILTERS = ["source", "status", "session_id", "start", "end", "model", "tool", "tool_status", "sort"] as const;
 
@@ -55,7 +74,7 @@ export function TracesPage() {
         subtitle="Step-by-step records of what happened during each agent run, including every tool call."
         actions={
           <>
-            <Input placeholder="Search name or trace id" aria-label="Search traces by name or trace id" value={q} onChange={(e) => setQ(e.target.value)} className="w-60" />
+            <Input placeholder="Search scenario, name or trace id" aria-label="Search traces by scenario, root span name or trace id" value={q} onChange={(e) => setQ(e.target.value)} className="w-60" />
             <Select value={source} onChange={(e) => set("source", e.target.value)} className="w-32" aria-label="Source"><option value="">All sources</option><option>evaluation</option><option>ingest</option></Select>
             <Select value={status} onChange={(e) => set("status", e.target.value)} className="w-28" aria-label="Status"><option value="">Any status</option><option>ok</option><option>error</option></Select>
             <Select value={sort} onChange={(e) => set("sort", e.target.value)} className="w-32" aria-label="Order"><option value="">Newest first</option><option value="slowest">Slowest first</option></Select>
@@ -88,16 +107,16 @@ export function TracesPage() {
             </Empty>
           ) : (
             <DataTable data={d.items} pageSize={false} empty="No traces yet" dense rowHref={(t: any) => `/traces/${t.trace_id}`} columns={[
-              { header: "Root", accessorKey: "root_name", cell: (c) => <span className="mono block truncate" title={c.getValue()}>{c.getValue()}</span> },
-              { header: "Trace id", accessorKey: "trace_id", meta: { width: "10.5rem", hideBelow: "lg" }, cell: (c) => <Mono>{short(c.getValue(), 16)}</Mono> },
-              { header: "Source", accessorKey: "source", meta: { width: "7rem", hideBelow: "md" } },
-              { header: "Status", accessorKey: "status", meta: { width: "9.5rem" }, cell: (c) => <Status value={c.getValue()} slot="lg" /> },
+              { header: "Trace", id: "name", cell: ({ row }) => <TraceName t={row.original} /> },
+              { header: "Trace id", accessorKey: "trace_id", meta: { width: "8.5rem", hideBelow: "lg" }, cell: (c) => <span title={c.getValue()}><Mono>{short(c.getValue(), 12)}</Mono></span> },
+              { header: "Source", accessorKey: "source", meta: { width: "6.5rem", hideBelow: "md" } },
+              { header: "Status", accessorKey: "status", meta: { width: "6rem" }, cell: (c) => <Status value={c.getValue()} slot /> },
               // the trace's own status can be ok after a failed or blocked tool call, so show those calls
               ...(toolScoped ? [{ header: filters.tool ? `${filters.tool} calls` : "Tool calls", id: "tool_calls", meta: { width: "11rem" }, cell: ({ row }: any) => <ToolCalls c={row.original.tool_calls} /> }] : []),
-              { header: "Spans", accessorKey: "span_count", meta: { width: "5rem", hideBelow: "md" } },
-              { header: "Usage", id: "usage", meta: { width: "7.5rem", hideBelow: "md" }, cell: ({ row }) => <Usage t={row.original} /> },
-              { header: "Duration", accessorKey: "duration_ms", meta: { width: "6.5rem" }, cell: (c) => <span className="whitespace-nowrap">{ms(c.getValue())}</span> },
-              { header: "Started", accessorKey: "started_at", meta: { width: "6.5rem", hideBelow: "md" }, cell: (c) => <span className="whitespace-nowrap text-muted">{ago(c.getValue())}</span> },
+              { header: "Spans", accessorKey: "span_count", meta: { width: "4.5rem", hideBelow: "md" } },
+              { header: "Usage", id: "usage", meta: { width: "7rem", hideBelow: "md" }, cell: ({ row }) => <Usage t={row.original} /> },
+              { header: "Duration", accessorKey: "duration_ms", meta: { width: "5.5rem" }, cell: (c) => <span className="whitespace-nowrap">{ms(c.getValue())}</span> },
+              { header: "Started", accessorKey: "started_at", meta: { width: "5.5rem", hideBelow: "md" }, cell: (c) => <span className="whitespace-nowrap text-muted">{ago(c.getValue())}</span> },
             ]} />
           )}
         </Query>
@@ -182,7 +201,7 @@ export function TraceExplorer() {
           <>
             <PageHeader
               crumbs={<Link to="/traces" className="hover:text-fg">Traces</Link>}
-              title={<span className="mono text-base">{t.root_name}</span>}
+              title={t.title ? t.title : <span className="mono text-base">{t.root_name}</span>}
               subtitle={
                 <span className="flex flex-wrap items-center gap-3">
                   <Mono copy={t.trace_id}>{t.trace_id}</Mono>
@@ -192,7 +211,8 @@ export function TraceExplorer() {
                   {(t.input_tokens != null || t.cost_usd != null) && <span title={t.cost_usd == null ? "Set a price for the model under Model providers, or report gen_ai.usage.cost" : undefined}>{usd(t.cost_usd)}</span>}
                   {t.models?.length > 0 && <span className="mono">{t.models.join(", ")}</span>}
                   {t.session_id && <Link className="text-info hover:underline" to={`/sessions/${encodeURIComponent(t.session_id)}`}>session <span className="mono">{t.session_id}</span></Link>}
-                  {t.execution && <Link className="text-info hover:underline" to={`/runs/${t.execution.run_id}?execution=${t.execution.id}`}>execution {t.execution.case_key} ({t.execution.status})</Link>}
+                  {t.agent && <span className="mono">{t.agent.slug}@{t.agent.version}</span>}
+                  {t.execution && <Link className="text-info hover:underline" to={`/runs/${t.execution.run_id}?execution=${t.execution.id}`}>execution <span className="mono">{scenarioKey(t.execution.case_key)}</span> ({t.execution.status})</Link>}
                 </span>
               }
               actions={<Input placeholder="Filter spans" value={filter} onChange={(e) => setFilter(e.target.value)} className="w-52" />}
