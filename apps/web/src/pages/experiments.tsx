@@ -94,13 +94,18 @@ function AttachDialog({ onClose }: { onClose: () => void }) {
   const [f, setF] = useState({ name: "", baseline_run_id: "", candidate_run_id: "" });
   const nav = useNavigate();
   const save = useMutation({ meta: { success: "Runs attached to a new experiment" },  mutationFn: () => post("/experiments/attach", f), onSuccess: (e: any) => nav(`/experiments/${e.id}`) });
-  const label = (r: any) => `${r.agent?.slug}@${r.agent_version?.version} · ${r.suite?.slug ?? "dataset"} · ${short(r.id)}`;
+  const all: any[] = runs.data?.items ?? [];
+  // A run is picked by what it is: its name, version, suite, result and date.
+  const label = (r: any) => `${r.name} — ${r.agent?.slug}@${r.agent_version?.version} · ${r.suite?.slug ?? "dataset"} · ${pct(r.pass_rate, 0)} · ${ago(r.created_at)}`;
+  const baseline = all.find((r) => r.id === f.baseline_run_id);
+  // Candidates: other runs of the same agent and suite, the only ones a comparison is valid for.
+  const candidates = baseline ? all.filter((r) => r.id !== baseline.id && r.agent?.id === baseline.agent?.id && (r.suite?.id ?? null) === (baseline.suite?.id ?? null)) : all;
   return (
     <Dialog open onClose={onClose} title="Compare two existing runs" wide>
       <div className="space-y-3">
         <div><Label>Name</Label><Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></div>
-        <div><Label>Baseline run</Label><Select value={f.baseline_run_id} onChange={(e) => setF({ ...f, baseline_run_id: e.target.value })}><option value="">Select…</option>{(runs.data?.items ?? []).map((r: any) => <option key={r.id} value={r.id}>{label(r)}</option>)}</Select></div>
-        <div><Label>Candidate run</Label><Select value={f.candidate_run_id} onChange={(e) => setF({ ...f, candidate_run_id: e.target.value })}><option value="">Select…</option>{(runs.data?.items ?? []).map((r: any) => <option key={r.id} value={r.id}>{label(r)}</option>)}</Select></div>
+        <div><Label>Baseline run</Label><Select value={f.baseline_run_id} onChange={(e) => setF({ ...f, baseline_run_id: e.target.value, candidate_run_id: "" })}><option value="">Select…</option>{all.map((r: any) => <option key={r.id} value={r.id}>{label(r)}</option>)}</Select></div>
+        <div><Label>Candidate run</Label><Select value={f.candidate_run_id} onChange={(e) => setF({ ...f, candidate_run_id: e.target.value })}><option value="">{baseline && !candidates.length ? "No other completed run of this suite" : "Select…"}</option>{candidates.map((r: any) => <option key={r.id} value={r.id}>{label(r)}</option>)}</Select>{baseline && <p className="mt-1 text-xs text-faint">Runs of the same agent and suite as the baseline.</p>}</div>
         <p className="text-xs text-faint">If the runs differ in scenarios, evaluator versions or repeats, the experiment is marked incomparable and the reasons are listed.</p>
         {save.error && <ErrorState error={save.error} />}
         <div className="flex justify-end gap-2"><Button onClick={onClose}>Cancel</Button><Button variant="primary" disabled={!f.name || !f.baseline_run_id || !f.candidate_run_id || save.isPending} onClick={() => save.mutate()}>Compare</Button></div>
@@ -121,6 +126,15 @@ function metricValue(row: any, side: "baseline" | "candidate") {
   if (x == null) return <span className="text-faint">unknown</span>;
   if (row.kind === "rate") return <div className="tabular-nums whitespace-nowrap"><div>{pct(x.rate)}</div><div className="text-xs text-faint">{x.successes}/{x.n} · {pct(x.ci_low, 0)}–{pct(x.ci_high, 0)}</div></div>;
   return <span className="tabular-nums">{row.metric.includes("_ms") ? ms(x) : x}</span>;
+}
+
+/** A difference in the metric's own unit, signed: "+15.0 pp", "+7.70s", "-1". */
+function metricDelta(row: any) {
+  const d = Number(row.delta);
+  const sign = d > 0 ? "+" : d < 0 ? "−" : "";
+  if (row.kind === "rate") return `${sign}${Math.abs(d * 100).toFixed(1)} pp`;
+  if (row.metric.includes("_ms")) return `${sign}${ms(Math.abs(d))}`;
+  return Number.isInteger(d) ? `${sign}${Math.abs(d)}` : `${sign}${Math.abs(d).toFixed(2)}`;
 }
 
 export function ExperimentDetail() {
@@ -167,7 +181,7 @@ export function ExperimentDetail() {
                   { header: "Metric", accessorKey: "metric", cell: ({ row }) => <span className="block truncate" title={row.original.metric}>{metricLabel(row.original.metric)}</span> },
                   { header: "Baseline", id: "b", meta: { width: "11rem" }, cell: ({ row }) => metricValue(row.original, "baseline") },
                   { header: "Candidate", id: "c", meta: { width: "11rem" }, cell: ({ row }) => metricValue(row.original, "candidate") },
-                  { header: "Δ", accessorKey: "delta", meta: { width: "7rem" }, cell: ({ row }) => row.original.delta == null ? "—" : <span className="tabular-nums">{row.original.kind === "rate" ? `${(row.original.delta * 100).toFixed(1)} pp` : row.original.delta}</span> },
+                  { header: "Δ", accessorKey: "delta", meta: { width: "7rem" }, cell: ({ row }) => row.original.delta == null ? "—" : <span className="tabular-nums whitespace-nowrap">{metricDelta(row.original)}</span> },
                   { header: "Better", accessorKey: "better", cell: (cc) => <span className="text-xs text-faint">{cc.getValue()}</span> },
                   { header: "Verdict", accessorKey: "verdict", cell: ({ row }) => <span title={row.original.note}><Verdict v={row.original.verdict} /></span> },
                 ]} />
@@ -187,12 +201,12 @@ export function ExperimentDetail() {
               <div className={cx("grid grid-cols-[minmax(0,1fr)] gap-4", caseKey && "xl:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]")}>
                 <Panel pad={false} title={<FilterChips label="Case filter" options={["changed", "newly_failing", "regression", "newly_passing", "improvement", "inconclusive", "all"]} value={caseFilter} onChange={setCaseFilter} render={(k) => k.replace("_", " ")} />}>
                   <DataTable<any> data={cases} dense empty="No scenarios in this filter" selected={(x: any) => x.case_key === caseKey} onRowClick={(x: any) => setCaseKey(x.case_key)} columns={[
-                    { header: "Scenario", accessorKey: "name", cell: ({ row }) => <div className="max-w-[320px]"><div className="truncate">{row.original.name}</div><div className="mono truncate text-faint">{row.original.case_key}</div></div> },
-                    { header: "Severity", accessorKey: "severity", cell: (cc) => <Status value={cc.getValue()} slot="md" /> },
-                    { header: "Baseline", id: "b", meta: { width: "8rem" }, cell: ({ row }) => row.original.baseline ? <span className="tabular-nums">{row.original.baseline.passed}/{row.original.baseline.n}</span> : "—" },
-                    { header: "Candidate", id: "c", meta: { width: "8rem" }, cell: ({ row }) => row.original.candidate ? <span className="tabular-nums">{row.original.candidate.passed}/{row.original.candidate.n}</span> : "—" },
-                    { header: "Critical", id: "cf", cell: ({ row }) => <span className="tabular-nums">{row.original.critical_failures.baseline} → <span className={row.original.critical_failures.candidate > row.original.critical_failures.baseline ? "font-medium text-fail" : ""}>{row.original.critical_failures.candidate}</span></span> },
-                    { header: "Change", accessorKey: "classification", cell: (cc) => <Slot size="lg"><Badge tone={CLASS_TONE[cc.getValue()] ?? "neutral"}>{String(cc.getValue()).replace("_", " ")}</Badge></Slot> },
+                    { header: "Scenario", accessorKey: "name", cell: ({ row }) => <div className="min-w-0"><div className="line-clamp-2 whitespace-normal [overflow-wrap:anywhere]" title={row.original.name}>{row.original.name}</div><div className="mono truncate text-faint">{row.original.case_key}</div></div> },
+                    { header: "Severity", accessorKey: "severity", meta: { width: "7rem" }, cell: (cc) => <Status value={cc.getValue()} slot="md" /> },
+                    { header: "Baseline", id: "b", meta: { width: "6rem" }, cell: ({ row }) => row.original.baseline ? <span className="tabular-nums">{row.original.baseline.passed}/{row.original.baseline.n}</span> : "—" },
+                    { header: "Candidate", id: "c", meta: { width: "6rem" }, cell: ({ row }) => row.original.candidate ? <span className="tabular-nums">{row.original.candidate.passed}/{row.original.candidate.n}</span> : "—" },
+                    { header: "Critical", id: "cf", meta: { width: "6rem" }, cell: ({ row }) => <span className="tabular-nums">{row.original.critical_failures.baseline} → <span className={row.original.critical_failures.candidate > row.original.critical_failures.baseline ? "font-medium text-fail" : ""}>{row.original.critical_failures.candidate}</span></span> },
+                    { header: "Change", accessorKey: "classification", meta: { width: "9rem" }, cell: (cc) => <Slot size="lg"><Badge tone={CLASS_TONE[cc.getValue()] ?? "neutral"}>{String(cc.getValue()).replace("_", " ")}</Badge></Slot> },
                   ]} />
                 </Panel>
                 {caseKey && <SideBySide expId={e.id} caseKey={caseKey} onClose={() => setCaseKey(null)} />}

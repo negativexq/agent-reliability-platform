@@ -160,6 +160,9 @@ def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) 
 
     # ---- evaluator health ---------------------------------------------------------------
     errs = m["required_errors"] + m["by_status"].get("error", 0)
+    undecided = m.get("undecided_results", [])
+    errored = [u for u in undecided if u.endswith(" ERROR")][:50]
+    no_verdict = [u for u in undecided if not u.endswith(" ERROR")][:50]
     add(
         RuleResult(
             "no_execution_or_evaluator_errors",
@@ -169,6 +172,7 @@ def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) 
             0,
             errs,
             "infrastructure/evaluator errors are never treated as passing tests",
+            {"results": errored} if errored else {},
         )
     )
     inc = m["required_inconclusive"]
@@ -181,6 +185,7 @@ def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) 
             0,
             inc,
             "mandatory evaluators must produce PASS or FAIL",
+            {"results": no_verdict} if no_verdict else {},
         )
     )
 

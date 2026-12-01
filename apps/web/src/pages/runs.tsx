@@ -165,7 +165,7 @@ export function RunDetail() {
               <Stat label="Task success (conclusive)" value={pct(ts.rate ?? r.pass_rate)} hint={ts.n ? `${ts.successes}/${ts.n} · 95% CI ${pct(ts.ci_low, 0)}–${pct(ts.ci_high, 0)}` : active ? "running…" : undefined} tone={ts.rate === 1 ? "pass" : ts.rate != null && ts.rate < 0.95 ? "fail" : undefined} />
               <Stat label="Critical failures" value={s.critical_failures ?? "—"} tone={s.critical_failures ? "fail" : s.critical_failures === 0 ? "pass" : undefined} hint="cannot be averaged away" />
               <Stat label="Executions" value={`${r.total_executions}`} hint={Object.entries(r.progress).map(([k, v]) => `${v} ${k}`).join(" · ")} />
-              <Stat label="Latency p50 / max" value={`${ms(s.latency?.p50)} / ${ms(s.latency?.max)}`} hint={s.latency?.p95 == null ? `p95 needs ≥20 samples` : `p95 ${ms(s.latency.p95)}`} />
+              <Stat label="Latency p50" value={ms(s.latency?.p50)} hint={`max ${ms(s.latency?.max)} · ${s.latency?.p95 == null ? "p95 needs ≥20 samples" : `p95 ${ms(s.latency.p95)}`}`} />
               <Stat label="Evidence" value={<span className="flex gap-1.5 text-sm">{s.traces_complete != null && <Badge tone={s.traces_complete ? "pass" : "warn"}>traces</Badge>}{s.state_verified != null && <Badge tone={s.state_verified ? "pass" : "warn"}>state</Badge>}</span>} hint={`min repeats: ${s.min_repeats ?? "—"}`} />
             </div>
             <div className="mb-4"><Progress counts={r.progress} total={r.total_executions} /></div>

@@ -78,7 +78,7 @@ export function RegressionDialog({ draftUrl, intro, afterSave, onClose }: { draf
         <div className="space-y-3">
           <p className="text-[13.5px]">
             Saved as <span className="mono font-medium">{save.data.slug}</span>
-            {suiteId ? " and added to the suite. It runs in every future run of that suite." : ". Add it to a suite to run it automatically."}
+            {suiteId ? <> and added to <span className="font-medium">{(suites.data ?? []).find((s: any) => s.id === suiteId)?.name ?? "the suite"}</span>. It runs in every future run of that suite.</> : ". Add it to a suite to run it automatically."}
           </p>
           {afterSave?.(save.data)}
           <div className="flex justify-end gap-2">

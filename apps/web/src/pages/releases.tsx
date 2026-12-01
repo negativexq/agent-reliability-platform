@@ -11,7 +11,7 @@ import { metricLabel } from "../lib/evaluators";
 import { ReleaseDeployments } from "./deployments";
 import { ToolDrift } from "../components/ToolDrift";
 import { ComponentsPanel } from "../components/ComponentsPanel";
-import { ago, download, dt, pct, short } from "../lib/format";
+import { ago, download, dt, pct, short, versionLabel } from "../lib/format";
 
 export function ReleasesPage() {
   const q = useQuery({ queryKey: ["releases"], queryFn: () => api("/releases") });
@@ -68,10 +68,10 @@ function NewRelease({ onClose }: { onClose: () => void }) {
               <option value="">Select…</option>
               {(agents.data ?? []).map((a: any) => <option key={a.id} value={a.id}>{a.slug}</option>)}
             </Select></div>
-          <div><Label>Version (artifact)</Label>
+          <div><Label>Version</Label>
             <Select value={versionId} onChange={(e) => { setVersionId(e.target.value); setPicked([]); }} disabled={!agent.data}>
               <option value="">Select…</option>
-              {(agent.data?.versions ?? []).map((v: any) => <option key={v.id} value={v.id}>{v.version} · {short(v.artifact_digest, 8)}</option>)}
+              {(agent.data?.versions ?? []).map((v: any) => <option key={v.id} value={v.id}>{versionLabel(v)}</option>)}
             </Select></div>
           <div><Label>Policy version</Label>
             <Select value={policyVersion} onChange={(e) => setPolicyVersion(e.target.value)}>
@@ -83,20 +83,26 @@ function NewRelease({ onClose }: { onClose: () => void }) {
           <Label hint="runs of the selected version">Evidence: evaluation runs</Label>
           <div className="max-h-56 overflow-y-auto rounded-md border border-line">
             {!versionId ? <div className="p-3 text-muted">Select a version first.</div> : (runs.data?.items ?? []).length === 0 ? <div className="p-3 text-muted">No runs for this version.</div> : (
-              runs.data.items.map((r: any) => (
-                <label key={r.id} className="flex cursor-pointer items-center gap-2 border-b border-line px-3 py-1.5 last:border-0 hover:bg-subtle">
-                  <input type="checkbox" checked={picked.includes(r.id)} onChange={() => setPicked((p) => (p.includes(r.id) ? p.filter((x) => x !== r.id) : [...p, r.id]))} />
-                  <Status value={r.status} slot /><span>{r.suite?.slug ?? r.dataset_version?.dataset}</span>
-                  <span className="text-muted">pass {pct(r.pass_rate)}</span><span className="ml-auto text-faint">{ago(r.created_at)}</span>
-                </label>
-              ))
+              runs.data.items.map((r: any) => {
+                // Only a finished run is evidence: a cancelled or still running one would be refused.
+                const usable = r.status === "completed";
+                return (
+                  <label key={r.id} title={usable ? undefined : `This run is ${r.status}, so it cannot be used as evidence.`} className={cx("flex items-center gap-2 border-b border-line px-3 py-1.5 last:border-0", usable ? "cursor-pointer hover:bg-subtle" : "cursor-not-allowed opacity-55")}>
+                    <input type="checkbox" disabled={!usable} checked={picked.includes(r.id)} onChange={() => setPicked((p) => (p.includes(r.id) ? p.filter((x) => x !== r.id) : [...p, r.id]))} />
+                    <Status value={r.status} slot />
+                    <span className="min-w-0 truncate" title={r.name}>{r.name}</span>
+                    <span className="shrink-0 text-faint">{r.suite?.slug ?? r.dataset_version?.dataset}</span>
+                    <span className="shrink-0 text-muted">pass {pct(r.pass_rate)}</span><span className="ml-auto shrink-0 text-faint">{ago(r.created_at)}</span>
+                  </label>
+                );
+              })
             )}
           </div>
         </div>
         <div><Label hint="optional, for regression rules">Baseline run</Label>
           <Select value={baseline} onChange={(e) => setBaseline(e.target.value)}>
             <option value="">None</option>
-            {(baselineRuns.data?.items ?? []).filter((r: any) => r.agent_version?.id !== versionId).map((r: any) => <option key={r.id} value={r.id}>{r.agent_version?.version} · {r.suite?.slug ?? r.dataset_version?.dataset} · {ago(r.created_at)}</option>)}
+            {(baselineRuns.data?.items ?? []).filter((r: any) => r.agent_version?.id !== versionId).map((r: any) => <option key={r.id} value={r.id}>{r.name} — {r.agent_version?.version} · {r.suite?.slug ?? r.dataset_version?.dataset} · {ago(r.created_at)}</option>)}
           </Select></div>
         {create.error && <ErrorState error={create.error} />}
         <div className="flex justify-end gap-2">
@@ -137,7 +143,7 @@ function RuleValue({ label, v, tone }: { label: string; v: unknown; tone?: strin
 const STATUS_MEANING: Record<string, string> = {
   FAIL: "The evidence violates this rule. A failing critical rule blocks the release; other failures send it to review or block it, depending on the policy.",
   MISSING_EVIDENCE: "The platform could not find the evidence this rule needs, so it cannot pass. Missing evidence is never treated as a pass.",
-  INCONCLUSIVE: "The rule could not be decided yet, for example because a human review is still pending.",
+  INCONCLUSIVE: "The rule could not be decided from this evidence: a check gave no verdict, the baseline is not comparable, or a human review is still pending.",
   PASS: "The evidence satisfies this rule.",
   NOT_APPLICABLE: "This rule does not apply to this release.",
 };
@@ -302,7 +308,7 @@ export function RuleTable({ rules }: { rules: any[] }) {
 /** Checklist panel with a result summary bar and filters (issues first). */
 function PolicyChecklist({ rules }: { rules: any[] }) {
   const count = (s: string) => rules.filter((r) => r.status === s).length;
-  const fail = count("FAIL"), missing = count("MISSING_EVIDENCE"), inc = count("INCONCLUSIVE"), pass = count("PASS");
+  const fail = count("FAIL"), missing = count("MISSING_EVIDENCE"), inc = count("INCONCLUSIVE"), pass = count("PASS"), na = count("NOT_APPLICABLE");
   const issues = fail + missing + inc;
   const [filter, setFilter] = useState<"issues" | "passed" | "all">(issues ? "issues" : "all");
   const shown = rules.filter((r) => filter === "all" || (filter === "passed" ? r.status === "PASS" || r.status === "NOT_APPLICABLE" : r.status !== "PASS" && r.status !== "NOT_APPLICABLE"));
@@ -310,7 +316,7 @@ function PolicyChecklist({ rules }: { rules: any[] }) {
   return (
     <Panel
       title="Policy checklist"
-      description={`${rules.length} rules · ${pass} passed${fail ? ` · ${fail} failed` : ""}${missing ? ` · ${missing} missing evidence` : ""}${inc ? ` · ${inc} inconclusive` : ""}`}
+      description={`${rules.length} rules · ${pass} passed${na ? ` · ${na} not applicable` : ""}${fail ? ` · ${fail} failed` : ""}${missing ? ` · ${missing} missing evidence` : ""}${inc ? ` · ${inc} inconclusive` : ""}`}
       actions={<FilterChips label="Rule filter" options={["issues", "passed", "all"] as const} value={filter} onChange={setFilter} render={(f) => <>{f}<span className="tabular-nums opacity-70">{f === "issues" ? issues : f === "passed" ? rules.length - issues : rules.length}</span></>} />}
       pad={false}
     >
@@ -344,7 +350,7 @@ function EvaluateDialog({ ev, release, onClose, onRetry }: { ev: { prev: any; re
   const ruleCount = rules.length || release.decision?.rule_results?.length;
   const steps: Step[] = [
     { label: `Collect evidence from ${runs} evaluation run${runs === 1 ? "" : "s"}`, state: ev.error ? "fail" : d ? "done" : "active", detail: ev.error ? (ev.error instanceof Error ? ev.error.message : String(ev.error)) : undefined },
-    { label: <>Apply policy <span className="mono">{release.policy?.slug} v{release.policy?.version}</span>{ruleCount ? ` (${ruleCount} rules)` : ""}</>, state: ev.error ? "skip" : d ? "done" : "active", detail: d ? `${n("PASS")} passed · ${n("FAIL")} failed · ${n("MISSING_EVIDENCE")} missing evidence · ${n("INCONCLUSIVE")} inconclusive` : undefined },
+    { label: <>Apply policy <span className="mono">{release.policy?.slug} v{release.policy?.version}</span>{ruleCount ? ` (${ruleCount} rules)` : ""}</>, state: ev.error ? "skip" : d ? "done" : "active", detail: d ? [["PASS", "passed"], ["NOT_APPLICABLE", "not applicable"], ["FAIL", "failed"], ["MISSING_EVIDENCE", "missing evidence"], ["INCONCLUSIVE", "inconclusive"]].filter(([s]) => n(s!) > 0).map(([s, l]) => `${n(s!)} ${l}`).join(" · ") : undefined },
     { label: "Record an immutable decision bound to the artifact", state: ev.error ? "skip" : d ? "done" : "active", detail: d?.evidence_digest ? <>evidence <span className="mono">{short(d.evidence_digest, 16)}</span></> : undefined },
   ];
   const headline = ev.error ? "Evaluation failed" : !d ? "Evaluating release…" : d.decision === "PASS" ? "PASS · approved" : d.decision === "REVIEW" ? "REVIEW · needs a human" : "BLOCK · release blocked";

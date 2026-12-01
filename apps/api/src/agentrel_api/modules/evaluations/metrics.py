@@ -81,6 +81,10 @@ def aggregate(
     control_best: dict[tuple[str, Any], str] = {}
     critical_failures = 0
     errors = inconclusive = 0
+    # which required checks gave no verdict ("case#repeat evaluator STATUS"), so a gate rule
+    # that counts them can say where to look
+    undecided: list[str] = []
+    exec_by_id = {e.id: e for e in executions}
     evaluator_versions: dict[str, str] = {}
     schema_total = schema_pass = 0
     tool_total = tool_pass = 0
@@ -124,6 +128,13 @@ def aggregate(
             errors += 1
         if r.status in ("INCONCLUSIVE", "SKIPPED", "PENDING_REVIEW"):
             inconclusive += 1
+        if r.status in ("ERROR", "INCONCLUSIVE", "SKIPPED", "PENDING_REVIEW"):
+            ex = exec_by_id.get(r.execution_id)
+            if ex is not None:
+                where = f"{ex.case_key.removeprefix('scenario:')}#{getattr(ex, 'repeat_index', 0)}"
+            else:
+                where = str(r.execution_id)
+            undecided.append(f"{where} {r.evaluator} {r.status}")
         if r.evaluator in TOOL_EVALUATORS and r.status in ("PASS", "FAIL"):
             tool_total += 1
             tool_pass += r.status == "PASS"
@@ -147,6 +158,7 @@ def aggregate(
         "critical_failures": critical_failures,
         "required_errors": errors,
         "required_inconclusive": inconclusive,
+        "undecided_results": sorted(undecided),
         "controls": {k: dict(v) for k, v in controls.items()},
         "control_trust": control_trust(control_best),
         "categories": dict(categories),

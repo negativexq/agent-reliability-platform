@@ -339,7 +339,7 @@ export function MutationRunDetail() {
             <PageHeader
               crumbs={<Link to="/mutations" className="hover:text-fg">Mutation Lab</Link>}
               title={<span className="flex items-center gap-2">{m.name}<Status value={m.status} /></span>}
-              subtitle={<span className="flex flex-wrap gap-x-3"><Badge>{m.kind}</Badge><span className="mono">{m.agent?.slug}@{m.agent_version}</span>{m.source_run && <Link className="hover:text-fg" to={`/runs/${m.source_run.id}`}>source run {m.source_run.name}</Link>}<span className="text-faint">{m.created_by}</span></span>}
+              subtitle={<span className="flex flex-wrap gap-x-3"><Badge>{m.kind}</Badge><span className="mono">{m.agent?.slug}@{m.agent_version}</span>{m.source_run && <Link className="hover:text-fg" to={`/runs/${m.source_run.id}`}>source: {m.source_run.name}</Link>}<span className="text-faint">{m.created_by}</span></span>}
             />
             {m.error && <div className="mb-3"><ErrorState error={{ message: m.error }} /></div>}
             {ACTIVE.has(m.status) && <div className="mb-3 text-sm text-muted">{m.kind === "behavioral" ? "Mutant evaluation runs are executing; results are collected when the last one finishes." : "Mutating traces…"}</div>}
@@ -355,9 +355,10 @@ export function MutationRunDetail() {
               Evidence of test effectiveness on {m.kind === "trace" ? `${s.cases_mutated ?? "—"} recorded traces` : `${s.base_passing_cases ?? "—"} cases that passed on the unmodified agent`}, not proof of correctness. Invalid and equivalent mutants are excluded from the score.
               {s.cases_skipped?.length ? ` ${s.cases_skipped.length} case(s) skipped (no passing execution or no deterministic assertions).` : ""}
             </div>
-            <div className="mb-4 grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2">
+            <div className="mb-4 grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-2">
               <Panel title="By operator" pad={false}>
-                <table className="w-full text-left text-sm">
+                <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm whitespace-nowrap">
                   <thead><tr className="border-b border-line text-xs text-muted"><th className="px-3 py-1.5">Operator</th><th className="px-3 py-1.5">Killed</th><th className="px-3 py-1.5">Survived</th><th className="px-3 py-1.5">Invalid / equiv.</th><th className="px-3 py-1.5">Score</th></tr></thead>
                   <tbody>
                     {Object.entries(s.by_operator ?? {}).map(([op, c]: any) => (
@@ -371,6 +372,7 @@ export function MutationRunDetail() {
                     ))}
                   </tbody>
                 </table>
+                </div>
               </Panel>
               <Panel title="Coverage gaps (from surviving mutants)">
                 {(s.coverage_gaps ?? []).length === 0 ? <Empty title="No surviving mutants" /> : (

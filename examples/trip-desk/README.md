@@ -59,4 +59,7 @@ Register the agent in the console (Agents, Register agent, HTTP endpoint
 backend, then create a suite on Test suites and start a run from the agent's page. `localhost`
 is in the default `AGENTREL_ALLOWED_AGENT_HOSTS`; an agent on another host must be added there.
 
+To gate a version, apply the release policy (`uv run agentrel policy apply
+examples/trip-desk/policy.yaml`) and create a release on Releases with its runs as evidence.
+
 A local 4B model answers in about 4 seconds per call, so one execution takes 30 to 90 seconds.
