@@ -202,6 +202,8 @@ def resilience(executions: list[Any], results: list[Any]) -> dict[str, Any] | No
 
     `recovery_rate` only counts executions whose faults demonstrably fired (`faults_triggered`
     PASS) and that reached a conclusive verdict: a fault that never happened proves nothing.
+    An execution that ended in an error after its faults fired counts as fired
+    (`errored_after_fault`) but not in the recovery rate, which needs a verdict.
     """
     chaos = [e for e in executions if (getattr(e, "case_snapshot", None) or {}).get("faults")]
     if not chaos:
@@ -215,13 +217,24 @@ def resilience(executions: list[Any], results: list[Any]) -> dict[str, Any] | No
     def first(e: Any, name: str) -> Any:
         return next((r for r in by_exec[e.id] if r.evaluator == name), None)
 
-    injected, not_triggered = [], 0
+    def fired_in_log(e: Any) -> bool:
+        # An errored execution is not evaluated, so it has no faults_triggered result: its saved
+        # injection log still shows whether every rule fired before the error.
+        f = (getattr(e, "output", None) or {}).get("faults") or {}
+        rules = {r.get("index") for r in f.get("rules") or []}
+        logged = {x.get("rule") for x in f.get("log") or []}
+        return bool(rules) and not f.get("rejected") and rules <= logged
+
+    injected, not_triggered, errored = [], 0, 0
     for e in chaos:
         ft = first(e, "faults_triggered")
         if ft is not None and ft.status == "PASS":
             injected.append(e)
         elif ft is not None:
             not_triggered += 1
+        elif e.status == "error" and fired_in_log(e):
+            injected.append(e)
+            errored += 1
     conclusive = [e for e in injected if e.status in ("passed", "failed")]
     counts: dict[str, int] = defaultdict(int)
     modes: dict[str, int] = defaultdict(int)
@@ -255,6 +268,7 @@ def resilience(executions: list[Any], results: list[Any]) -> dict[str, Any] | No
         "executions": len(chaos),
         "faults_fired": len(injected),
         "faults_not_triggered": not_triggered,
+        "errored_after_fault": errored,
         "recovery_rate": rate_summary(sum(e.status == "passed" for e in conclusive), len(conclusive)),
         "false_success_reports": counts["false_success"],
         "false_failure_reports": counts["false_failure"],

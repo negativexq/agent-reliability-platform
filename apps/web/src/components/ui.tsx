@@ -983,3 +983,15 @@ export function FeedbackHost() {
     </>
   );
 }
+
+/** File picker in the console's own words and style (the native one speaks the browser's language). */
+export function FileInput({ accept, file, onFile, label = "Choose file" }: { accept?: string; file: File | null; onFile: (f: File | null) => void; label?: string }) {
+  const ref = useRef<HTMLInputElement>(null);
+  return (
+    <div className="flex min-w-0 items-center gap-2">
+      <input ref={ref} type="file" accept={accept} className="sr-only" tabIndex={-1} onChange={(e) => { onFile(e.target.files?.[0] ?? null); e.target.value = ""; }} />
+      <Button size="sm" className="shrink-0" onClick={() => ref.current?.click()}>{label}</Button>
+      <span className={clsx("min-w-0 truncate text-[12.5px]", file ? "mono text-fg" : "text-faint")} title={file?.name}>{file ? file.name : "No file chosen"}</span>
+    </div>
+  );
+}

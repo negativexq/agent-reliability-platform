@@ -2,7 +2,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { DownloadSimpleIcon as Download, PlusIcon as Plus, UploadSimpleIcon as Upload } from "@phosphor-icons/react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { Badge, Button, DataTable, Dialog, ErrorState, Input, Json, KV, Label, Mono, PageHeader, Panel, Query, Select, Sheet, Status,
+import {
+  FileInput, Badge, Button, DataTable, Dialog, ErrorState, Input, Json, KV, Label, Mono, PageHeader, Panel, Query, Select, Sheet, Status,
 Slot,
 } from "../components/ui";
 import { api, config, post } from "../lib/api";
@@ -75,11 +76,11 @@ export function DatasetDetail() {
                 <Items versionId={v.id} onSelect={setSelected} selected={selected} />
                 <Panel title="Version history" description="Runs pin the version they used. Synthetic items are not golden until verified by a domain expert or deterministic checks." pad={false}>
                   <DataTable data={ds.versions} dense columns={[
-                    { header: "Version", accessorKey: "version", cell: (c) => <span className="mono font-medium">v{c.getValue()}</span> },
-                    { header: "Items", accessorKey: "item_count", cell: (c) => <span className="tabular-nums">{c.getValue()}</span> },
+                    { header: "Version", accessorKey: "version", meta: { width: "5rem" }, cell: (c) => <span className="mono font-medium">v{c.getValue()}</span> },
+                    { header: "Items", accessorKey: "item_count", meta: { width: "5rem" }, cell: (c) => <span className="tabular-nums">{c.getValue()}</span> },
                     { header: "Notes", accessorKey: "notes", cell: (c) => <span className="text-muted">{c.getValue() || "—"}</span> },
-                    { header: "By", accessorKey: "created_by", cell: (c) => <span className="whitespace-nowrap">{c.getValue()}</span> },
-                    { header: "Created", accessorKey: "created_at", cell: (c) => <span className="whitespace-nowrap text-muted">{dt(c.getValue())}</span> },
+                    { header: "By", accessorKey: "created_by", meta: { width: "12rem", hideBelow: "lg" }, cell: (c) => <span className="block truncate" title={c.getValue() as string}>{c.getValue()}</span> },
+                    { header: "Created", accessorKey: "created_at", meta: { width: "10rem" }, cell: (c) => <span className="whitespace-nowrap text-muted">{dt(c.getValue())}</span> },
                   ]} />
                 </Panel>
               </div>
@@ -87,7 +88,12 @@ export function DatasetDetail() {
             <Sheet open={!!selected} onClose={() => setSelected(null)} label="Dataset item" title={<span className="mono">{selected?.external_id}</span>} subtitle={selected && <>{selected.category} · {selected.split}</>}>
               {selected && (
                 <div className="space-y-5">
-                  <KV items={[["Expected behavior", selected.expected_behavior], ["Severity", <Status value={selected.severity} />], ["Source", <Badge tone={selected.source === "golden" ? "pass" : "warn"}>{selected.source}</Badge>], ["Split", selected.split], ["Category", selected.category], ["Tags", selected.tags.join(", ") || "—"]]} />
+                  <KV items={[
+                    ...(selected.input?.message ? [["Message", <span className="whitespace-pre-wrap">{selected.input.message}</span>] as [string, React.ReactNode]] : []),
+                    ["Expected behavior", selected.expected_behavior || "—"],
+                    ["Reference answer", selected.reference_answer || "—"],
+                    ...(selected.rubric ? [["Rubric", <span className="whitespace-pre-wrap">{selected.rubric}</span>] as [string, React.ReactNode]] : []),
+                    ["Severity", <Status value={selected.severity} />], ["Source", <Badge tone={selected.source === "golden" ? "pass" : "warn"}>{selected.source}</Badge>], ["Split", selected.split], ["Category", selected.category], ["Tags", selected.tags.join(", ") || "—"]]} />
                   <div><Label>Input / conversation</Label><Json value={{ input: selected.input, conversation: selected.conversation }} maxHeight={320} /></div>
                   <div><Label>Expectations</Label><Json value={{ expected_tool_calls: selected.expected_tool_calls, forbidden_tool_calls: selected.forbidden_tool_calls, expected_state: selected.expected_state, expected_output: selected.expected_output }} maxHeight={360} /></div>
                   <div><Label>Fixture</Label><Json value={selected.fixture} maxHeight={320} /></div>
@@ -109,12 +115,12 @@ function Items({ versionId, onSelect, selected }: { versionId: string; onSelect:
       <Query q={q}>
         {(d: any) => (
           <DataTable data={d.items} dense selected={(i: any) => i.id === selected?.id} onRowClick={onSelect} columns={[
-            { header: "ID", accessorKey: "external_id", cell: (c) => <span className="mono font-medium whitespace-nowrap">{c.getValue()}</span> },
-            { header: "Input", id: "in", cell: ({ row }) => <span className="line-clamp-1 max-w-[560px] text-muted">{row.original.input?.message ?? row.original.conversation?.map((t: any) => t.content ?? t).join(" ⏎ ")}</span> },
-            { header: "Category", accessorKey: "category", cell: (c) => <span className="mono text-[12px] whitespace-nowrap">{c.getValue()}</span> },
-            { header: "Severity", accessorKey: "severity", cell: (c) => <Status value={c.getValue()} slot="md" /> },
-            { header: "Source", accessorKey: "source", cell: (c) => <Slot size="md"><Badge tone={c.getValue() === "golden" ? "pass" : "warn"}>{c.getValue()}</Badge></Slot> },
-            { header: "Split", accessorKey: "split" },
+            { header: "ID", accessorKey: "external_id", meta: { width: "12rem" }, cell: (c) => <span className="mono block truncate font-medium" title={c.getValue() as string}>{c.getValue()}</span> },
+            { header: "Input", id: "in", cell: ({ row }) => <span className="line-clamp-2 text-muted">{row.original.input?.message ?? row.original.conversation?.map((t: any) => t.content ?? t).join(" ⏎ ")}</span> },
+            { header: "Category", accessorKey: "category", meta: { width: "8rem", hideBelow: "lg" }, cell: (c) => <span className="mono text-[12px] whitespace-nowrap">{c.getValue()}</span> },
+            { header: "Severity", accessorKey: "severity", meta: { width: "7rem" }, cell: (c) => <Status value={c.getValue()} slot="md" /> },
+            { header: "Source", accessorKey: "source", meta: { width: "6.5rem", hideBelow: "md" }, cell: (c) => <Slot size="md"><Badge tone={c.getValue() === "golden" ? "pass" : "warn"}>{c.getValue()}</Badge></Slot> },
+            { header: "Split", accessorKey: "split", meta: { width: "4.5rem", hideBelow: "xl" } },
           ]} />
         )}
       </Query>
@@ -147,7 +153,8 @@ function ImportDialog({ datasetId, onClose }: { datasetId: string; onClose: () =
   return (
     <Dialog open onClose={onClose} title="Import items">
       <div className="space-y-3">
-        <div><Label hint="CSV, JSON or JSONL">File</Label><input type="file" accept=".csv,.json,.jsonl" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></div>
+        <div><Label hint="CSV, JSON or JSONL">File</Label><FileInput accept=".csv,.json,.jsonl" file={file} onFile={setFile} />
+          <p className="mt-1.5 text-xs text-muted">One item per row: <span className="mono">external_id</span> and <span className="mono">message</span> (or <span className="mono">input.message</span>, or a <span className="mono">conversation</span>); optional <span className="mono">expected_behavior</span>, <span className="mono">reference_answer</span>, <span className="mono">expected_output</span>, <span className="mono">expected_state</span>, <span className="mono">severity</span>, <span className="mono">category</span>, <span className="mono">tags</span> (separated by <span className="mono">;</span> in CSV).</p></div>
         <div><Label>Mode</Label><Select value={mode} onChange={(e) => setMode(e.target.value)}><option value="append">Append / overwrite by external_id</option><option value="replace">Replace all items</option></Select></div>
         <p className="text-xs text-faint">Importing always creates a new immutable dataset version; existing versions and runs are unaffected.</p>
         {m.error && <ErrorState error={m.error} />}

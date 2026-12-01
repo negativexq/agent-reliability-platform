@@ -7,6 +7,7 @@ import { Check, Field, FormSection, IconButton, NumberInput } from "../component
 import { Prose, slugify } from "../components/ScenarioForm";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
+  FileInput,
   Badge, Button, cx, DataTable, Dialog, Empty, ErrorState, FilterChips, Input, Json, KV, Label, Mono, PageHeader, Panel, Query, Select,
   Stat, Status, Tabs, Textarea,
 } from "../components/ui";
@@ -68,12 +69,12 @@ export function ProvidersPage() {
         <Query q={q}>
           {(d: any) => (
             <DataTable<any> data={d.items} empty="No model providers. Semantic evaluators stay INCONCLUSIVE until a provider and judge exist." columns={[
-              { header: "Provider", accessorKey: "slug", cell: ({ row }) => <div className="min-w-0"><div className="mono truncate">{row.original.slug}</div><div className="truncate text-xs text-muted">{row.original.name}</div></div> },
-              { header: "Endpoint", accessorKey: "base_url", meta: { width: "12.5rem" }, cell: ({ row }) => <div className="min-w-0"><div className="mono truncate text-muted" title={row.original.base_url}>{row.original.base_url}</div><div className="mono truncate text-[11.5px] text-faint" title={row.original.api_key_ref ?? undefined}>key: {row.original.api_key_ref ?? "none"}</div></div> },
+              { header: "Provider", accessorKey: "slug", meta: { width: "10rem" }, cell: ({ row }) => <div className="min-w-0"><div className="mono truncate">{row.original.slug}</div><div className="truncate text-xs text-muted">{row.original.name}</div></div> },
+              { header: "Endpoint", accessorKey: "base_url", cell: ({ row }) => <div className="min-w-0"><div className="mono truncate text-muted" title={row.original.base_url}>{row.original.base_url}</div><div className="mono truncate text-[11.5px] text-faint" title={row.original.api_key_ref ?? undefined}>key: {row.original.api_key_ref ?? "none"}</div></div> },
               { header: "Default model", accessorKey: "default_model", meta: { width: "9rem" }, cell: (c) => <span className="mono block truncate" title={c.getValue()}>{c.getValue()}</span> },
-              { header: "Output", accessorKey: "structured_output", meta: { width: "9rem" }, cell: ({ row }) => <span className="flex flex-wrap gap-1"><Badge>{row.original.structured_output}</Badge>{row.original.reasoning_effort && <Badge tone="info">reasoning: {row.original.reasoning_effort}</Badge>}</span> },
-              { header: "Price / 1M tok", id: "price", meta: { width: "8rem" }, cell: ({ row }) => row.original.input_price_per_mtok == null ? <span className="text-faint" title="Unknown cost is reported as unknown, never as zero">unknown</span> : <span className="tabular-nums">${row.original.input_price_per_mtok} / ${row.original.output_price_per_mtok}</span> },
-              { header: "Connection", id: "probe", meta: { width: "10rem" }, cell: ({ row }) => {
+              { header: "Output", accessorKey: "structured_output", meta: { width: "9rem", hideBelow: "xl" }, cell: ({ row }) => <span className="flex flex-wrap gap-1"><Badge>{row.original.structured_output}</Badge>{row.original.reasoning_effort && <Badge tone="info">reasoning: {row.original.reasoning_effort}</Badge>}</span> },
+              { header: "Price / 1M tok", id: "price", meta: { width: "8rem", hideBelow: "xl" }, cell: ({ row }) => row.original.input_price_per_mtok == null ? <span className="text-faint" title="Unknown cost is reported as unknown, never as zero">unknown</span> : <span className="tabular-nums">${row.original.input_price_per_mtok} / ${row.original.output_price_per_mtok}</span> },
+              { header: "Connection", id: "probe", meta: { width: "8rem" }, cell: ({ row }) => {
                 const p = probe[row.original.id];
                 const dot = !p || p.pending ? null : p.ok ? "bg-pass" : "bg-fail";
                 return (
@@ -334,7 +335,7 @@ export function JudgeDetail() {
                 <KV items={[
                   ["Digest", <Mono copy={v.digest}>{short(v.digest, 16)}</Mono>],
                   ["Created", `${dt(v.created_at)} · ${v.created_by}`],
-                  ["Provider / model", <span className="mono">{v.definition.provider} · {v.definition.model}</span>],
+                  ["Provider / model", <span><span className="mono">{v.definition.provider}</span>{v.definition.model ? <span className="mono"> · {v.definition.model}</span> : <span className="text-muted"> · the provider's default model</span>}</span>],
                   ["Prompt / rubric", <span className="mono">{v.definition.prompt_version} / rubric {v.definition.rubric_version}</span>],
                   ["Scale", `${v.definition.score_scale.min}–${v.definition.score_scale.max}, pass ≥ ${v.definition.pass_threshold}`],
                   ["Temperature", v.definition.temperature],
@@ -489,27 +490,27 @@ export function CalibrationSetDetail() {
           {tab === "items" && (
             <Panel pad={false}>
               <DataTable<any> data={s.item_list} dense empty="No items. Import JSONL/JSON/CSV or promote resolved review tasks." columns={[
-                { header: "ID", accessorKey: "external_id", cell: (c) => <span className="mono">{c.getValue()}</span> },
-                { header: "Conversation", id: "c", cell: ({ row }) => <span className="line-clamp-2 max-w-[520px] text-xs text-muted">{row.original.turns.map((t: any) => `${t.role === "user" ? "U" : "A"}: ${t.content}`).join("  ·  ")}</span> },
-                { header: "Tools / state", id: "ts", cell: ({ row }) => <span className="text-xs text-muted">{row.original.tool_calls.length} tools · {row.original.state_changes.length} changes</span> },
-                { header: "Human", accessorKey: "human_verdict", cell: ({ row }) => <span><Status value={row.original.human_verdict === "pass" ? "PASS" : "FAIL"} /> {row.original.human_score != null && <span className="text-xs text-muted">{row.original.human_score}</span>}</span> },
-                { header: "Labelled by", accessorKey: "labeled_by", cell: (c) => <span className="text-xs text-muted">{c.getValue()}</span> },
-                { header: "Source", accessorKey: "source", cell: (c) => <span className="mono text-xs text-faint">{c.getValue()?.type}</span> },
+                { header: "ID", accessorKey: "external_id", meta: { width: "8rem" }, cell: (c) => <span className="mono block truncate" title={c.getValue()}>{c.getValue()}</span> },
+                { header: "Conversation", id: "c", cell: ({ row }) => <span className="line-clamp-2 text-xs text-muted">{row.original.turns.map((t: any) => `${t.role === "user" ? "U" : "A"}: ${t.content}`).join("  ·  ")}</span> },
+                { header: "Tools / state", id: "ts", meta: { width: "8.5rem", hideBelow: "lg" }, cell: ({ row }) => <span className="text-xs whitespace-nowrap text-muted">{row.original.tool_calls.length} tools · {row.original.state_changes.length} changes</span> },
+                { header: "Human", accessorKey: "human_verdict", meta: { width: "6rem" }, cell: ({ row }) => <span className="whitespace-nowrap"><Status value={row.original.human_verdict === "pass" ? "PASS" : "FAIL"} /> {row.original.human_score != null && <span className="text-xs text-muted">{row.original.human_score}</span>}</span> },
+                { header: "Labelled by", accessorKey: "labeled_by", meta: { width: "9rem", hideBelow: "xl" }, cell: (c) => <span className="block truncate text-xs text-muted" title={c.getValue()}>{c.getValue()}</span> },
+                { header: "Source", accessorKey: "source", meta: { width: "6rem", hideBelow: "md" }, cell: (c) => <span className="mono text-xs text-faint">{c.getValue()?.type}</span> },
               ]} />
             </Panel>
           )}
           {tab === "runs" && (
             <Panel pad={false} actions={cmp.length === 2 && <Button size="sm" onClick={() => nav(`/calibration-runs/${cmp[0]}?compare=${cmp[1]}`)}>Compare selected</Button>} title="Select two runs to compare">
               <DataTable<any> data={s.runs} empty="No calibration runs" columns={[
-                { header: "", id: "sel", cell: ({ row }) => <input type="checkbox" checked={cmp.includes(row.original.id)} onChange={(e) => setCmp(e.target.checked ? [...cmp, row.original.id].slice(-2) : cmp.filter((x) => x !== row.original.id))} /> },
-                { header: "Run", accessorKey: "id", cell: ({ row }) => <Link className="mono text-info hover:underline" to={`/calibration-runs/${row.original.id}`}>{short(row.original.id)}</Link> },
-                { header: "Judge", id: "j", cell: ({ row }) => <span className="mono block truncate">{row.original.judge?.slug} v{row.original.judge?.version}</span> },
-                { header: "Status", accessorKey: "status", meta: { width: "9.5rem" }, cell: (c) => <Status value={c.getValue()} slot="lg" /> },
-                { header: "Progress", id: "p", meta: { width: "6.5rem" }, cell: ({ row }) => <span className="tabular-nums">{row.original.items_done}/{row.original.items_total}</span> },
-                { header: "Agreement", id: "a", meta: { width: "6.5rem" }, cell: ({ row }) => <span className="tabular-nums">{pct(row.original.metrics?.agreement?.rate, 0)}</span> },
+                { header: "", id: "sel", meta: { width: "2.5rem" }, cell: ({ row }) => <input type="checkbox" checked={cmp.includes(row.original.id)} onChange={(e) => setCmp(e.target.checked ? [...cmp, row.original.id].slice(-2) : cmp.filter((x) => x !== row.original.id))} /> },
+                { header: "Run", accessorKey: "id", meta: { width: "6rem" }, cell: ({ row }) => <Link className="mono text-info hover:underline" to={`/calibration-runs/${row.original.id}`}>{short(row.original.id)}</Link> },
+                { header: "Judge", id: "j", cell: ({ row }) => <span className="mono block truncate" title={`${row.original.judge?.slug} v${row.original.judge?.version}`}>{row.original.judge?.slug} v{row.original.judge?.version}</span> },
+                { header: "Status", accessorKey: "status", meta: { width: "7.5rem" }, cell: (c) => <Status value={c.getValue()} /> },
+                { header: "Progress", id: "p", meta: { width: "5.5rem", hideBelow: "lg" }, cell: ({ row }) => <span className="tabular-nums">{row.original.items_done}/{row.original.items_total}</span> },
+                { header: "Agreement", id: "a", meta: { width: "6rem" }, cell: ({ row }) => <span className="tabular-nums">{pct(row.original.metrics?.agreement?.rate, 0)}</span> },
                 { header: "κ", id: "k", meta: { width: "4rem" }, cell: ({ row }) => <span className="tabular-nums">{row.original.metrics?.kappa?.toFixed?.(2) ?? "—"}</span> },
-                { header: "False pass", id: "fp", meta: { width: "6.5rem" }, cell: ({ row }) => <span className="tabular-nums">{pct(row.original.metrics?.false_pass_rate?.rate, 0)}</span> },
-                { header: "Created", accessorKey: "created_at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
+                { header: "False pass", id: "fp", meta: { width: "6rem" }, cell: ({ row }) => <span className="tabular-nums">{pct(row.original.metrics?.false_pass_rate?.rate, 0)}</span> },
+                { header: "Created", accessorKey: "created_at", meta: { width: "6rem", hideBelow: "xl" }, cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
               ]} />
             </Panel>
           )}
@@ -523,14 +524,15 @@ export function CalibrationSetDetail() {
 function ImportDialog({ setId, onClose }: { setId: string; onClose: () => void }) {
   const [format, setFormat] = useState("jsonl");
   const [content, setContent] = useState("");
+  const [picked, setPicked] = useState<File | null>(null);
   const qc = useQueryClient();
   const imp = useMutation({ meta: { success: "Items imported" },  mutationFn: () => post(`/calibration-sets/${setId}/import`, { format, content }), onSuccess: () => qc.invalidateQueries({ queryKey: ["cal-set", setId] }) });
   return (
     <Dialog open onClose={onClose} title="Import human labels" wide>
-      <p className="mb-2 text-xs text-muted">Each item: <span className="mono">id</span>, <span className="mono">turns</span> (or <span className="mono">conversation</span> with USER:/AGENT: lines), optional <span className="mono">tool_calls</span>, <span className="mono">state_changes</span>, <span className="mono">reference</span>, and <span className="mono">human_verdict</span> pass|fail, <span className="mono">human_score</span>, <span className="mono">labeled_by</span>. Existing IDs are skipped; invalid rows reject the whole import.</p>
+      <p className="mb-2 text-xs text-muted">Each item: <span className="mono">id</span>, <span className="mono">turns</span> (or <span className="mono">conversation</span> with USER:/AGENT: lines), optional <span className="mono">tool_calls</span>, <span className="mono">state_changes</span> (a list of <span className="mono">{"{"}path, before, after{"}"}</span>), <span className="mono">reference</span>, and <span className="mono">human_verdict</span> pass|fail, <span className="mono">human_score</span>, <span className="mono">labeled_by</span>. Existing IDs are skipped; invalid rows reject the whole import.</p>
       <div className="mb-2 flex items-center gap-2">
         <Select value={format} onChange={(e) => setFormat(e.target.value)} className="w-28"><option>jsonl</option><option>json</option><option>csv</option></Select>
-        <input type="file" accept=".jsonl,.json,.csv" className="text-xs" onChange={async (e) => { const f = e.target.files?.[0]; if (f) { setContent(await f.text()); setFormat(f.name.split(".").pop() ?? "jsonl"); } }} />
+        <FileInput accept=".jsonl,.json,.csv" file={picked} onFile={async (f) => { setPicked(f); if (f) { setContent(await f.text()); setFormat(f.name.split(".").pop() ?? "jsonl"); } }} />
       </div>
       <Textarea rows={12} value={content} onChange={(e) => setContent(e.target.value)} />
       {imp.error && <div className="mt-3"><ErrorState error={imp.error} /></div>}
@@ -626,7 +628,7 @@ export function CalibrationRunDetail() {
                     <span>Judge rationale</span>
                     <span className="text-right">Agreement</span>
                   </div>
-                  {rows.length === 0 && <Empty title={filter === "disagree" ? "The judge agrees with every human label" : filter === "inconclusive" ? "No inconclusive verdicts" : "No items in this run"} />}
+                  {rows.length === 0 && <Empty title={r.status !== "completed" && !(r.results ?? []).length ? (r.status === "failed" ? "No verdicts: the run failed before judging any item" : "No verdicts yet") : filter === "disagree" ? "The judge agrees with every human label" : filter === "inconclusive" ? "No inconclusive verdicts" : "No items in this run"} />}
                   {rows.map((x: any) => (
                     <div key={x.item_id}>
                       <button className="grid w-full grid-cols-[5rem_6rem_4.5rem_7rem_minmax(0,1fr)_5.5rem] items-center gap-2 px-3 py-1.5 text-left hover:bg-subtle" onClick={() => setOpen(open === x.item_id ? null : x.item_id)}>

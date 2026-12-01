@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from agentrel_api.core.auth import Principal, reader
 from agentrel_api.core.db import get_db
-from agentrel_api.core.errors import NotFound, ValidationFailed
+from agentrel_api.core.errors import NotFound, ValidationFailed, brief_errors
 from agentrel_api.core.pagination import page
 from agentrel_api.modules.agents.models import Agent, AgentVersion
 from agentrel_api.modules.evaluations.models import EvaluationRun
@@ -113,7 +113,8 @@ def _policy(db: Session, p: Principal, body: PolicyIn):
             return load_policy(body.yaml)
     except ValidationError as exc:
         raise ValidationFailed(
-            "invalid guardrail policy", exc.errors(include_url=False, include_context=False)
+            f"invalid guardrail policy: {brief_errors(exc)}",
+            exc.errors(include_url=False, include_context=False),
         ) from exc
     except ValueError as exc:
         raise ValidationFailed(f"invalid guardrail policy: {exc}") from exc
@@ -189,6 +190,7 @@ def policies(db: Session = Depends(get_db), p: Principal = Depends(reader)):
                 "policy_id": (pol or {}).get("id"),
                 "policy_digest": cfg.get("policy_digest"),
                 "tools": sorted((pol or {}).get("tools", {})),
+                "default_tool_action": (pol or {}).get("default_tool_action", "BLOCK") if pol else None,
                 "critical_tools": sorted(
                     k for k, t in ((pol or {}).get("tools") or {}).items() if t.get("critical")
                 ),

@@ -8,7 +8,7 @@ import logging
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
@@ -18,7 +18,7 @@ from agentrel_api.core.auth import Principal
 from agentrel_api.core.canonical import sha256_digest
 from agentrel_api.core.config import get_settings
 from agentrel_api.core.db import session_scope, utcnow
-from agentrel_api.core.errors import Conflict, NotFound, ValidationFailed
+from agentrel_api.core.errors import Conflict, NotFound, ValidationFailed, brief_errors
 from agentrel_api.modules.audit.service import record
 from agentrel_api.modules.evaluations.evaluators.semantic import LlmServices
 from agentrel_api.modules.judges.agreement import judge_agreement
@@ -193,6 +193,17 @@ class CalibrationItemIn(BaseModel):
     human_score: float | None = None
     labeled_by: str | None = None
 
+    @field_validator("state_changes")
+    @classmethod
+    def _state_change_shape(cls, v: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        # the judge is shown "path: before -> after"; anything else is refused at import, not at run time
+        for c in v:
+            if not isinstance(c.get("path"), str) or not c["path"]:
+                raise ValueError('each state change needs a "path", with optional "before" and "after"')
+            if set(c) - {"path", "before", "after"}:
+                raise ValueError(f"unknown state change keys {sorted(set(c) - {'path', 'before', 'after'})}")
+        return v
+
     def normalized_turns(self) -> list[dict[str, str]]:
         if self.turns:
             out = []
@@ -292,8 +303,12 @@ def add_items(
                 raw["human_score"] = float(raw["human_score"]) if raw["human_score"] else None
             item = CalibrationItemIn.model_validate(raw)
             turns = item.normalized_turns()
-        except (ValidationError, ValueError) as exc:
-            errors.append({"index": i, "msg": str(exc)[:500]})
+        except ValidationError as exc:
+            # "state_changes: Input should be a valid list", not pydantic's multi-line dump with a docs link
+            errors.append({"index": i, "id": raw.get("id"), "msg": brief_errors(exc)})
+            continue
+        except ValueError as exc:
+            errors.append({"index": i, "id": raw.get("id"), "msg": str(exc)[:500]})
             continue
         values.append(
             {

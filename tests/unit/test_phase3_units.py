@@ -206,6 +206,17 @@ def test_resilience_summary_counts_only_executions_whose_faults_fired():
     assert s["recovery_modes"] == {"retry": 1} and s["time_to_recovery_ms"]["p50"] == 12.0
     assert resilience([ex(9, "passed", faults=False)], []) is None
 
+    # An errored execution is not evaluated: its saved injection log decides whether it fired.
+    log = {"rules": [{"index": 0}], "log": [{"rule": 0}], "rejected": []}
+    errored = SimpleNamespace(
+        id=5, status="error", case_snapshot={"faults": [{"type": "http_error"}]}, output={"faults": log}
+    )
+    silent = SimpleNamespace(
+        id=6, status="error", case_snapshot=errored.case_snapshot, output={"faults": {**log, "log": []}}
+    )
+    s = resilience([errored, silent], [])
+    assert s["faults_fired"] == 1 and s["errored_after_fault"] == 1 and s["recovery_rate"]["n"] == 0
+
 
 # ----------------------------------------------------------------------------- mutation
 

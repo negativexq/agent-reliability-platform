@@ -84,6 +84,15 @@ def create_run(
         dv = db.get(DatasetVersion, dataset_version_id)
         if dv is None or dv.workspace_id != p.workspace_id:
             raise NotFound("dataset version not found")
+        if suite_id is None:
+            items = db.scalars(select(DatasetItem).where(DatasetItem.dataset_version_id == dv.id)).all()
+            if not any(case_from_item(i, "dataset", dv.version) for i in items):
+                # a run with nothing to check would "complete" with no evidence at all
+                raise ValidationFailed(
+                    f"none of the {len(items)} item(s) of this dataset version has a check to run: "
+                    "give items expected_tool_calls, forbidden_tool_calls, expected_state or expected_output "
+                    "(expected_behavior and reference_answer alone are not checked)"
+                )
     if repeat is not None and not 1 <= repeat <= s.max_repeats:
         raise ValidationFailed(f"repeat must be between 1 and {s.max_repeats}")
     if faults and any(f.get("target") == "worker" for f in faults):
@@ -185,6 +194,10 @@ def handle_start(job: ClaimedJob) -> None:
         if run is None or run.status not in ("queued", "running"):
             return
         cases = resolve_cases(db, run)
+        if not cases:
+            run.status, run.finished_at = "failed", utcnow()
+            run.error = "nothing to run: no scenarios in the suite and no dataset item with a check"
+            return
         run.has_faults = run.mode == "chaos" or any(c.get("faults") for c in cases)
         run.has_security = any(c.get("security") for c in cases)
         override = (run.config or {}).get("repeat_override")

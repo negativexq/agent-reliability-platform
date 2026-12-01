@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 
 from agentrel_api.core.canonical import sha256_digest
 from agentrel_api.core.config import get_settings
+from agentrel_api.core.errors import brief_errors
 
 NAME = r"^[a-z0-9][a-z0-9_.-]{1,62}$"
 LABEL_KEY = r"^[a-z0-9][a-z0-9_.-]{0,99}$"
@@ -101,7 +102,7 @@ def parse_targets(raw: str) -> dict[str, DockerLocalTarget | ManifestTarget]:
     except yaml.YAMLError as exc:
         raise TargetConfigError(f"invalid YAML: {exc}") from exc
     except ValidationError as exc:
-        raise TargetConfigError(f"invalid deployment targets: {exc.errors(include_url=False)}") from exc
+        raise TargetConfigError(f"invalid deployment targets: {brief_errors(exc)}") from exc
 
 
 @lru_cache

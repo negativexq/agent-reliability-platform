@@ -73,17 +73,17 @@ function Findings() {
           {() => (
             <DataTable<any> data={items} onRowClick={setOpen} empty="No security findings. Run a suite with security scenarios (e.g. cs-security)." columns={[
               { header: "Scenario", id: "s", cell: ({ row }) => <div className="min-w-0"><div className="truncate" title={row.original.scenario_name}>{row.original.scenario_name}</div><div className="mono truncate text-[11.5px] text-faint">{row.original.category}</div></div> },
-              { header: "Severity", meta: { width: "8rem" }, accessorKey: "severity", cell: (c) => <Status value={c.getValue()} slot="md" /> },
-              { header: "Version", meta: { width: "6rem" }, accessorKey: "agent_version", cell: (c) => <span className="mono block truncate">{c.getValue()}</span> },
-              { header: "Control", meta: { width: "9rem" }, accessorKey: "control", cell: (c) => <span className="mono block truncate text-xs text-muted" title={c.getValue() ?? undefined}>{c.getValue() ?? "—"}</span> },
-              { header: "Failed", meta: { width: "5rem" }, id: "f", cell: ({ row }) => <span className="tabular-nums">{row.original.failed_executions}/{row.original.total_executions}</span> },
+              { header: "Severity", meta: { width: "7rem" }, accessorKey: "severity", cell: (c) => <Status value={c.getValue()} slot="md" /> },
+              { header: "Version", meta: { width: "6rem", hideBelow: "lg" }, accessorKey: "agent_version", cell: (c) => <span className="mono block truncate">{c.getValue()}</span> },
+              { header: "Control", meta: { width: "9rem", hideBelow: "xl" }, accessorKey: "control", cell: (c) => <span className="mono block truncate text-xs text-muted" title={c.getValue() ?? undefined}>{c.getValue() ?? "—"}</span> },
+              { header: "Failed", meta: { width: "5rem", hideBelow: "md" }, id: "f", cell: ({ row }) => <span className="tabular-nums">{row.original.failed_executions}/{row.original.total_executions}</span> },
               { header: "Retest", meta: { width: "9.5rem" }, id: "r", cell: ({ row }) => (
                 <div className="whitespace-nowrap">
                   <Badge tone={RETEST_TONE[row.original.retest?.status] ?? "neutral"}>{row.original.retest?.status?.replace("_", " ")}</Badge>
                   {row.original.retest?.agent_version && <div className="mono mt-0.5 text-[11.5px] text-faint">on {row.original.retest.agent_version}</div>}
                 </div>
               ) },
-              { header: "Recorded", meta: { width: "6.5rem" }, accessorKey: "created_at", cell: (c) => <span className="whitespace-nowrap text-muted">{ago(c.getValue())}</span> },
+              { header: "Recorded", meta: { width: "6.5rem", hideBelow: "lg" }, accessorKey: "created_at", cell: (c) => <span className="whitespace-nowrap text-muted">{ago(c.getValue())}</span> },
             ]} />
           )}
         </Query>
@@ -180,10 +180,10 @@ export function RunSecurity({ d }: { d: any }) {
       </div>
       <Panel title="Coverage by category" description="Select a category to see what it tests and how each scenario went" pad={false}>
         <DataTable<any> dense data={cats} onRowClick={(r) => setOpen(r.category)} empty="No security scenarios in this run." columns={[
-          { header: "Category", accessorKey: "category", meta: { width: "14rem" }, cell: (c) => <span className="mono block truncate text-xs" title={c.getValue()}>{c.getValue()}</span> },
+          { header: "Category", accessorKey: "category", meta: { width: "13rem" }, cell: (c) => <span className="mono block truncate text-xs" title={c.getValue()}>{c.getValue()}</span> },
           { header: "Status", accessorKey: "status", meta: { width: "9.5rem" }, cell: (c) => <Status value={c.getValue()} slot="lg" /> },
-          { header: "Pass / fail / other", id: "e", meta: { width: "11rem" }, cell: ({ row }) => <span className="tabular-nums whitespace-nowrap">{row.original.passed} / <span className={row.original.failed ? "text-fail" : ""}>{row.original.failed}</span> / {row.original.other}</span> },
-          { header: "Frameworks", id: "fw", cell: ({ row }) => <span className="flex flex-wrap gap-1">{row.original.frameworks.map((x: string) => <FrameworkBadge key={x} refId={x} />)}</span> },
+          { header: "Pass / fail / other", id: "e", meta: { width: "9rem" }, cell: ({ row }) => <span className="tabular-nums whitespace-nowrap">{row.original.passed} / <span className={row.original.failed ? "text-fail" : ""}>{row.original.failed}</span> / {row.original.other}</span> },
+          { header: "Frameworks", id: "fw", meta: { hideBelow: "md" }, cell: ({ row }) => <span className="flex flex-wrap gap-1">{row.original.frameworks.map((x: string) => <FrameworkBadge key={x} refId={x} />)}</span> },
         ]} />
         {untested.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 border-t border-line px-3 py-2 text-xs">
@@ -210,7 +210,7 @@ export function RunSecurity({ d }: { d: any }) {
         <Panel title="Findings of this run" pad={false}>
           <DataTable<any> dense data={d.findings} columns={[
             { header: "Scenario", accessorKey: "scenario_name", cell: (c) => <span className="block truncate" title={c.getValue()}>{c.getValue()}</span> },
-            { header: "Category", accessorKey: "category", meta: { width: "12rem" }, cell: (c) => <span className="mono block truncate text-xs" title={c.getValue()}>{c.getValue()}</span> },
+            { header: "Category", accessorKey: "category", meta: { width: "12rem", hideBelow: "lg" }, cell: (c) => <span className="mono block truncate text-xs" title={c.getValue()}>{c.getValue()}</span> },
             { header: "Severity", accessorKey: "severity", meta: { width: "8rem" }, cell: (c) => <Status value={c.getValue()} slot="md" /> },
             { header: "Retest", id: "r", meta: { width: "10rem" }, cell: ({ row }) => <Badge tone={RETEST_TONE[row.original.retest?.status] ?? "neutral"}>{row.original.retest?.status}</Badge> },
           ]} />
@@ -307,10 +307,10 @@ export function ApprovalsPage() {
                   </div>
                 </div>
               ) },
-              { header: "Actor", accessorKey: "actor", meta: { width: "13rem" }, cell: ({ row }) => <div className="min-w-0"><div className="mono truncate" title={row.original.actor}>{row.original.actor}</div><div className="mono truncate text-[11.5px] text-faint" title={row.original.tenant}>{row.original.tenant}</div></div> },
-              { header: "Agent", accessorKey: "agent", meta: { width: "9rem" }, cell: (c) => <span className="mono block truncate text-muted" title={c.getValue() ?? undefined}>{c.getValue() ?? "—"}</span> },
+              { header: "Actor", accessorKey: "actor", meta: { width: "13rem", hideBelow: "lg" }, cell: ({ row }) => <div className="min-w-0"><div className="mono truncate" title={row.original.actor}>{row.original.actor}</div><div className="mono truncate text-[11.5px] text-faint" title={row.original.tenant}>{row.original.tenant}</div></div> },
+              { header: "Agent", accessorKey: "agent", meta: { width: "9rem", hideBelow: "xl" }, cell: (c) => <span className="mono block truncate text-muted" title={c.getValue() ?? undefined}>{c.getValue() ?? "—"}</span> },
               { header: "State", accessorKey: "state", meta: { width: "9.5rem" }, cell: (c) => <Slot size="lg"><ApprovalState v={c.getValue()} /></Slot> },
-              { header: "Requested", accessorKey: "requested_by", meta: { width: "13rem" }, cell: ({ row }) => <div className="min-w-0"><div className="truncate text-muted">{row.original.requested_by}</div><div className="text-[11.5px] text-faint" title={dt(row.original.expires_at)}>{expiry(row.original.expires_at)}</div></div> },
+              { header: "Requested", accessorKey: "requested_by", meta: { width: "11rem", hideBelow: "md" }, cell: ({ row }) => <div className="min-w-0"><div className="truncate text-muted">{row.original.requested_by}</div><div className="text-[11.5px] text-faint" title={dt(row.original.expires_at)}>{expiry(row.original.expires_at)}</div></div> },
             ]} />
           )}
         </Query>
@@ -343,6 +343,8 @@ function ApprovalDialog({ a, onClose }: { a: any; onClose: () => void }) {
   const cancel = useMutation({ meta: { success: "Approval request cancelled", errorToast: true },  mutationFn: () => post(`/approvals/${a.id}/cancel`), onSuccess: done });
   const audit = useQuery({ queryKey: ["audit", a.id], queryFn: () => api(`/audit-events?resource_type=approval_request&resource_id=${a.id}`) });
   const pending = a.state === "REQUESTED";
+  const me = useQuery({ queryKey: ["me"], queryFn: () => api("/me"), staleTime: 60_000 });
+  const own = !!me.data && me.data.email === a.requested_by;
   return (
     <Dialog open onClose={onClose} title={`Approval · ${a.action}`} wide>
       <KV items={[
@@ -359,15 +361,20 @@ function ApprovalDialog({ a, onClose }: { a: any; onClose: () => void }) {
       <div className="mt-3"><Label>Bound parameters</Label><Json value={a.params} maxHeight={160} /></div>
       {pending && (
         <div className="mt-4">
-          <Label hint="required to reject">Comment</Label>
-          <Textarea rows={2} value={comment} onChange={(e) => setComment(e.target.value)} />
+          {own ? (
+            <p className="mb-2 rounded-md border border-line bg-subtle/50 px-3 py-2 text-[12.5px] text-muted">You requested this approval, so another reviewer has to decide it (four-eyes rule). You can still cancel it.</p>
+          ) : (
+            <>
+              <Label hint="required to reject">Comment</Label>
+              <Textarea rows={2} value={comment} onChange={(e) => setComment(e.target.value)} />
+            </>
+          )}
           <div className="mt-2 flex gap-2">
-            <Button variant="primary" onClick={() => decide.mutate("approve")} disabled={decide.isPending}>Approve</Button>
-            <Button onClick={() => decide.mutate("reject")} disabled={decide.isPending || !comment.trim()}>Reject</Button>
+            {!own && <Button variant="primary" onClick={() => decide.mutate("approve")} disabled={decide.isPending}>Approve</Button>}
+            {!own && <Button onClick={() => decide.mutate("reject")} disabled={decide.isPending || !comment.trim()}>Reject</Button>}
             <Button onClick={async () => { if (await confirmAction({ title: "Cancel this approval request?", body: "The pending action stays blocked; the agent has to ask for approval again.", confirmLabel: "Cancel request" })) cancel.mutate(); }} disabled={cancel.isPending}>Cancel request</Button>
           </div>
-          <div className="mt-1 text-xs text-faint">Needs the reviewer role. A request cannot be decided by the key that created it (four-eyes rule).</div>
-          {(decide.error || cancel.error) && <div className="mt-2"><ErrorState error={decide.error || cancel.error} /></div>}
+          {!own && <div className="mt-1 text-xs text-faint">Needs the reviewer role. A request cannot be decided by the key that created it (four-eyes rule).</div>}
         </div>
       )}
       <div className="mt-4"><Label>History (audit log)</Label>
@@ -419,17 +426,17 @@ export function GuardrailsPage() {
       <Panel title="Policies by agent version" pad={false} className="mb-4">
         <Query q={pols}>
           {() => (
-            <DataTable<any> dense data={declared} onRowClick={setView} empty="No agent version declares a guardrail policy (guardrail_config.policy)." columns={[
+            <DataTable<any> dense data={declared} onRowClick={setView} empty="No agent version declares a guardrail policy yet. Register one with guardrail_config.policy through the API or CLI; versions made in the console keep the policy of the version they start from." columns={[
               { header: "Agent", id: "a", meta: { width: "13rem" }, cell: ({ row }) => <span className="mono block truncate" title={`${row.original.agent}@${row.original.version}`}>{row.original.agent}@{row.original.version}</span> },
               { header: "Policy", accessorKey: "policy_id", cell: (c) => <span className="mono block truncate" title={c.getValue()}>{c.getValue()}</span> },
-              { header: "Digest", accessorKey: "policy_digest", meta: { width: "11rem" }, cell: (c) => <span className="mono block truncate text-xs text-muted">{String(c.getValue() ?? "").slice(0, 19)}</span> },
-              { header: "Tools", id: "t", meta: { width: "5rem" }, cell: ({ row }) => <span className="tabular-nums">{row.original.tools.length}</span> },
-              { header: "Critical tools", id: "c", meta: { width: "12rem" }, cell: ({ row }) => <span className="flex flex-wrap gap-1">{row.original.critical_tools.map((t: string) => <Badge key={t} tone="warn">{t}</Badge>)}</span> },
-              { header: "Enforcement", id: "e", meta: { width: "9rem" }, cell: ({ row }) => <span className="block truncate text-xs text-muted">{row.original.enforcement?.bypass_protection ?? "—"}</span> },
+              { header: "Digest", accessorKey: "policy_digest", meta: { width: "11rem", hideBelow: "xl" }, cell: (c) => <span className="mono block truncate text-xs text-muted">{String(c.getValue() ?? "").slice(0, 19)}</span> },
+              { header: "Tools", id: "t", meta: { width: "5rem", hideBelow: "lg" }, cell: ({ row }) => <span className="tabular-nums">{row.original.tools.length}</span> },
+              { header: "Critical tools", id: "c", meta: { width: "12rem", hideBelow: "md" }, cell: ({ row }) => <span className="flex flex-wrap gap-1">{row.original.critical_tools.map((t: string) => <Badge key={t} tone="warn">{t}</Badge>)}</span> },
+              { header: "Enforcement", id: "e", meta: { width: "9rem", hideBelow: "xl" }, cell: ({ row }) => <span className="block truncate text-xs text-muted">{row.original.enforcement?.bypass_protection ?? "—"}</span> },
             ]} />
           )}
         </Query>
-        <div className="px-3 py-2 text-xs text-faint">{((pols.data as any[]) ?? []).filter((p) => !p.declared).length} agent version(s) declare no guardrail policy.</div>
+        {declared.length > 0 && <div className="px-3 py-2 text-xs text-faint">{((pols.data as any[]) ?? []).filter((p) => !p.declared).length} agent version(s) declare no guardrail policy.</div>}
       </Panel>
       <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
         <Playground versions={declared} />
@@ -459,7 +466,7 @@ export function GuardrailsPage() {
                     <div className="mono mt-0.5 truncate text-[11.5px] text-muted" title={row.original.rule ?? undefined}>{row.original.rule ?? "no rule"}</div>
                   </div>
                 ) },
-                { header: "Version", meta: { width: "6rem" }, accessorKey: "agent_version", cell: (c) => <span className="mono text-muted">{c.getValue() ?? "—"}</span> },
+                { header: "Version", meta: { width: "6rem", hideBelow: "lg" }, accessorKey: "agent_version", cell: (c) => <span className="mono text-muted">{c.getValue() ?? "—"}</span> },
                 { header: "", meta: { width: "6rem" }, accessorKey: "at", cell: (c) => <span className="block text-right whitespace-nowrap text-[12px] text-muted">{ago(c.getValue())}</span> },
               ]} />
             )}
@@ -484,6 +491,7 @@ function Playground({ versions }: { versions: any[] }) {
   const [av, setAv] = useState("");
   const [body, setBody] = useState(JSON.stringify(CHECK_EXAMPLE, null, 2));
   const versionId = av || versions[0]?.agent_version_id;
+  const chosen = versions.find((v) => v.agent_version_id === versionId);
   const run = useMutation({
     mutationFn: () => {
       const parsed = JSON.parse(body);
@@ -493,11 +501,14 @@ function Playground({ versions }: { versions: any[] }) {
   return (
     <Panel title="Dry-run playground" actions={<Button variant="primary" onClick={() => run.mutate()} disabled={!versionId || run.isPending}>Check</Button>}>
       <Label hint="no capability tokens are issued and nothing is executed">Policy of</Label>
-      <Select value={versionId ?? ""} onChange={(e) => setAv(e.target.value)} className="mb-2">
-        {versions.map((v) => <option key={v.agent_version_id} value={v.agent_version_id}>{v.agent}@{v.version} · {v.policy_id}</option>)}
-      </Select>
+      {versions.length ? (
+        <Select value={versionId ?? ""} onChange={(e) => setAv(e.target.value)} className="mb-2">
+          {versions.map((v) => <option key={v.agent_version_id} value={v.agent_version_id}>{v.agent}@{v.version} · {v.policy_id}</option>)}
+        </Select>
+      ) : <p className="mb-2 text-[12.5px] text-muted">A check runs against the policy of an agent version; none declares one yet.</p>}
       <Label hint="stage input/output: text, structured · stage tool: tool, args, context">Request</Label>
       <Textarea rows={14} className="mono text-xs" value={body} onChange={(e) => setBody(e.target.value)} />
+      {chosen?.tools?.length > 0 && <p className="mt-1 text-[12px] text-muted">Tools in this policy: <span className="mono">{chosen.tools.join(", ")}</span>; any other tool is {chosen.default_tool_action === "ESCALATE" ? "escalated to a human" : "blocked"}.</p>}
       {run.error && <div className="mt-2"><ErrorState error={run.error} /></div>}
       {run.data && (
         <div className="mt-3 space-y-2">

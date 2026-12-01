@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session, aliased
 from agentrel_api.core.auth import Principal
 from agentrel_api.core.canonical import sha256_digest
 from agentrel_api.core.db import utcnow
-from agentrel_api.core.errors import Conflict, NotFound, ValidationFailed
+from agentrel_api.core.errors import Conflict, NotFound, ValidationFailed, brief_errors
 from agentrel_api.modules.agents.models import Agent, AgentVersion
 from agentrel_api.modules.agents.schemas import AgentCreate, AgentVersionCreate
 from agentrel_api.modules.audit.service import record
@@ -96,7 +96,8 @@ def _guardrail_config(cfg: dict[str, Any]) -> dict[str, Any]:
         details = (
             exc.errors(include_url=False, include_context=False) if isinstance(exc, ValidationError) else None
         )
-        raise ValidationFailed(f"invalid guardrail policy: {str(exc)[:300]}", details) from exc
+        msg = brief_errors(exc) if isinstance(exc, ValidationError) else str(exc)[:500]
+        raise ValidationFailed(f"invalid guardrail policy: {msg}", details) from exc
     return {
         **cfg,
         "engine": "agentrel-guardrails",

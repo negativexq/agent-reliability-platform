@@ -16,7 +16,7 @@ import { ReasonText } from "../components/ReasonText";
 import { RegressionButton } from "../components/RegressionDialog";
 import { RescoreButton } from "../components/RescoreDialog";
 import { ago, diffState, dt, ms, pct, short } from "../lib/format";
-import { ExecutionFaults, MutationDialog, ResiliencePanel } from "./chaos";
+import { ExecutionFaults, faultText, MutationDialog, ResiliencePanel } from "./chaos";
 import { JudgeEvidence } from "./judges";
 
 const ACTIVE = new Set(["queued", "running", "cancelling"]);
@@ -159,7 +159,7 @@ export function RunDetail() {
               </div>
             )}
             {r.mode === "chaos" && (
-              <div className="mb-3 text-xs text-muted">Chaos run: fault profile applied to every scenario <span className="mono">{JSON.stringify(r.config?.faults)}</span></div>
+              <div className="mb-3 text-xs text-muted">Chaos run: in every scenario, {(r.config?.faults ?? []).map(faultText).join("; ")}</div>
             )}
             <div className="mb-3 grid grid-cols-2 gap-3 md:grid-cols-5">
               <Stat label="Task success (conclusive)" value={pct(ts.rate ?? r.pass_rate)} hint={ts.n ? `${ts.successes}/${ts.n} · 95% CI ${pct(ts.ci_low, 0)}–${pct(ts.ci_high, 0)}` : active ? "running…" : undefined} tone={ts.rate === 1 ? "pass" : ts.rate != null && ts.rate < 0.95 ? "fail" : undefined} />
@@ -204,7 +204,9 @@ export function RunDetail() {
                       <DataTable
                         data={rows}
                         dense
-                        empty={filter === "issues" ? "No failing, errored or inconclusive executions" : "No executions"}
+                        empty={(execs.data?.items ?? execs.data ?? []).length === 0
+                          ? (active ? "Waiting for the first execution to finish" : run.data?.error ? `No executions: ${run.data.error}` : "This run has no executions")
+                          : filter === "issues" ? (active ? "No failing, errored or inconclusive executions so far" : "No failing, errored or inconclusive executions") : "No executions"}
                         selected={(e: any) => e.id === selected}
                         onRowClick={(e: any) => setParams({ execution: e.id })}
                         columns={[
@@ -286,9 +288,9 @@ function ExecutionPanel({ id, onClose }: { id: string; onClose: () => void }) {
                   {e.trace_id && <Link to={`/traces/${e.trace_id}`} className="inline-flex items-center gap-1 text-xs text-info hover:underline">Trace <ExternalLink size={11} /></Link>}
                 </div>
               </div>
-              <div className="-mt-2 flex items-center gap-2 text-xs text-muted">
+              <div className="-mt-2 flex flex-wrap items-center gap-2 text-xs text-muted">
                 <Mono copy={e.id}>execution {short(e.id)}</Mono>
-                <span className="ml-auto flex items-center gap-1.5">
+                <span className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
                   <RegressionButton executionId={e.id} status={e.status} />
                   <SendExecutionToReview executionId={e.id} />
                 </span>

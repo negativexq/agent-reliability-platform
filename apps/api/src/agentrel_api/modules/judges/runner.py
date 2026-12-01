@@ -241,8 +241,8 @@ def build_messages(cfg: JudgeDefinition, task: JudgeTask) -> list[dict[str, str]
     if cfg.include_state_changes:
         if task.state_changes:
             lines = [
-                f"- {c['path']}: {json.dumps(c['before'], ensure_ascii=False)} -> "
-                f"{json.dumps(c['after'], ensure_ascii=False)}"
+                f"- {c.get('path', '?')}: {json.dumps(c.get('before'), ensure_ascii=False)} -> "
+                f"{json.dumps(c.get('after'), ensure_ascii=False)}"
                 for c in task.state_changes
             ]
             parts.append("INDEPENDENTLY OBSERVED SYSTEM STATE CHANGES:\n" + _clip("\n".join(lines), 3000))

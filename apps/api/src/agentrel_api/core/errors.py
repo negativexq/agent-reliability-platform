@@ -36,3 +36,13 @@ class Unauthorized(AppError):
 class ValidationFailed(AppError):
     status_code = 422
     code = "validation_failed"
+
+
+def brief_errors(exc: Any, limit: int = 500) -> str:
+    """'tools.quote.authentication: Input should be 'required' or 'none'; …' from a pydantic
+    ValidationError, instead of its multi-line dump with a docs link per error."""
+    parts = [
+        f"{'.'.join(str(x) for x in e['loc']) or 'value'}: {e['msg'].removeprefix('Value error, ')}"
+        for e in exc.errors(include_url=False)
+    ]
+    return "; ".join(parts)[:limit]

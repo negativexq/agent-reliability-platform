@@ -13,7 +13,7 @@ import { FaultEditor, NEW_FAULT, type Fault } from "../components/FaultEditor";
 import { MutantEditor, mutantsReady, type Mutant } from "../components/MutantEditor";
 import { api, post } from "../lib/api";
 import { usePaged } from "../lib/paging";
-import { ago, ms, pct, short } from "../lib/format";
+import { ago, ms, pct, short, versionLabel } from "../lib/format";
 
 const ACTIVE = new Set(["queued", "running", "cancelling"]);
 
@@ -36,7 +36,7 @@ export function ChaosLabPage() {
       <Panel title="Chaos runs" pad={false} className="mb-4">
         <Query q={runs}>
           {(d) => (
-            <DataTable<any> data={d.items} pageSize={false} empty="No chaos runs yet. Run a suite with faults (e.g. cs-chaos) or apply a fault profile to any suite." rowHref={(r: any) => `/runs/${r.id}`} columns={[
+            <DataTable<any> data={d.items} pageSize={false} empty="No chaos runs yet. Run a suite whose scenarios declare faults, or apply a fault profile to any suite with New chaos run." rowHref={(r: any) => `/runs/${r.id}`} columns={[
               { header: "Run", accessorKey: "name", cell: ({ row }) => (
                 <div className="min-w-0">
                   <div className="truncate font-medium">{row.original.name}</div>
@@ -131,7 +131,7 @@ function ChaosRunDialog({ onClose }: { onClose: () => void }) {
     <Dialog open onClose={onClose} title="New chaos run" wide>
       <div className="grid grid-cols-2 gap-3">
         <div><Label>Agent</Label><Select value={agentId} onChange={(e) => { setAgentId(e.target.value); setF({ ...f, agent_version_id: "" }); }}><option value="">—</option>{(agents.data ?? []).map((a: any) => <option key={a.id} value={a.id}>{a.slug}</option>)}</Select></div>
-        <div><Label>Version</Label><Select value={f.agent_version_id} onChange={(e) => setF({ ...f, agent_version_id: e.target.value })}><option value="">—</option>{versions.map((v: any) => <option key={v.id} value={v.id}>{v.version}{v.adapter_config?.faults ? " · fault targets declared" : ""}</option>)}</Select></div>
+        <div><Label>Version</Label><Select value={f.agent_version_id} onChange={(e) => setF({ ...f, agent_version_id: e.target.value })}><option value="">—</option>{versions.map((v: any) => <option key={v.id} value={v.id}>{versionLabel(v)}{v.adapter_config?.faults ? " · fault targets declared" : ""}</option>)}</Select></div>
         <div><Label>Suite</Label><Select value={f.suite_id} onChange={(e) => setF({ ...f, suite_id: e.target.value })}><option value="">—</option>{(suites.data ?? []).map((s: any) => <option key={s.id} value={s.id}>{s.name} ({s.scenarios.length})</option>)}</Select></div>
         <div className="grid grid-cols-2 gap-3"><div><Label hint="override">Repeat</Label><Input value={f.repeat} placeholder="scenario" onChange={(e) => setF({ ...f, repeat: e.target.value })} /></div><div><Label>Name</Label><Input value={f.name} placeholder="optional" onChange={(e) => setF({ ...f, name: e.target.value })} /></div></div>
       </div>
@@ -152,14 +152,24 @@ function ChaosRunDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** "agent http_error (status 503, once)": a fault rule in words, for summaries. */
+export function faultText(f: any): string {
+  const { target, type, index: _i, match, note: _n, occurrences, after, ...rest } = f ?? {};
+  const params = Object.entries(rest).filter(([, v]) => v != null && v !== "").map(([k, v]) => `${k.replace(/_/g, " ")} ${v}`);
+  if (occurrences) params.push(occurrences === 1 ? "once" : `${occurrences} times`);
+  if (after) params.push(`after ${after} request${after === 1 ? "" : "s"}`);
+  if (match?.turn != null) params.push(`turn ${match.turn}`);
+  return `${target} ${type}${params.length ? ` (${params.join(", ")})` : ""}`;
+}
+
 /** Resilience summary of a run (shown on the run page when faults were configured). */
 export function ResiliencePanel({ r }: { r: any }) {
   const rr = r.recovery_rate ?? {};
   return (
     <Panel title="Resilience (fault injection)" className="mb-4">
       <div className="grid grid-cols-2 gap-3 md:grid-cols-6">
-        <Stat label="Recovery rate" value={pct(rr.rate)} hint={rr.n ? `${rr.successes}/${rr.n} with faults fired · CI ${pct(rr.ci_low, 0)}–${pct(rr.ci_high, 0)}` : "no conclusive execution with a fired fault"} tone={rr.rate === 1 ? "pass" : rr.rate != null ? "fail" : undefined} />
-        <Stat label="Faults fired" value={`${r.faults_fired}/${r.executions}`} hint={r.faults_not_triggered ? `${r.faults_not_triggered} never triggered (inconclusive)` : "every configured fault fired"} tone={r.faults_not_triggered ? "warn" : undefined} />
+        <Stat label="Recovery rate" value={pct(rr.rate)} hint={rr.n ? `${rr.successes}/${rr.n} with faults fired · CI ${pct(rr.ci_low, 0)}–${pct(rr.ci_high, 0)}` : r.errored_after_fault ? "no verdict: every execution with a fired fault ended in an error" : "no conclusive execution with a fired fault"} tone={rr.rate === 1 ? "pass" : rr.rate != null ? "fail" : undefined} />
+        <Stat label="Faults fired" value={`${r.faults_fired}/${r.executions}`} hint={[r.faults_not_triggered ? `${r.faults_not_triggered} never triggered (inconclusive)` : r.faults_fired === r.executions ? "every configured fault fired" : "", r.errored_after_fault ? `${r.errored_after_fault} ended in an execution error` : ""].filter(Boolean).join(" · ")} tone={r.faults_not_triggered || r.errored_after_fault ? "warn" : undefined} />
         <Stat label="False success reports" value={r.false_success_reports} tone={r.false_success_reports ? "fail" : "pass"} hint="claimed success, nothing committed" />
         <Stat label="False failure reports" value={r.false_failure_reports} tone={r.false_failure_reports ? "fail" : "pass"} hint="reported failure, but committed" />
         <Stat label="Duplicate side effects" value={r.duplicate_side_effects} tone={r.duplicate_side_effects ? "fail" : "pass"} hint={`unsafe retries: ${r.unsafe_retries}`} />
