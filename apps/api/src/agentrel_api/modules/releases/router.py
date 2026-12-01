@@ -80,6 +80,14 @@ def release_out(
         "decision": decision_out(latest) if latest else None,
     }
     if detail:
+        from agentrel_api.modules.evaluations.models import EvaluationRun
+
+        ids = [UUID(str(r)) for r in rel.evaluation_run_ids] + (
+            [UUID(str(rel.baseline_run_id))] if rel.baseline_run_id else []
+        )
+        # run names, so the page can say which runs are the evidence instead of bare ids
+        runs = db.scalars(select(EvaluationRun).where(EvaluationRun.id.in_(ids))).all()
+        out["run_names"] = {str(r.id): r.name for r in runs}
         out["history"] = [
             decision_out(d)
             for d in db.scalars(

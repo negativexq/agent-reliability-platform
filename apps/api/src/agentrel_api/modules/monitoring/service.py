@@ -658,7 +658,7 @@ def regression_draft(db: Session, p: Principal, ev: OnlineEvaluation) -> dict[st
         "id": f"{base[:80]}-regression-{trace.trace_id[:8]}",
         "name": f"Regression: {m.name} (trace {trace.trace_id[:8]})"[:200],
         "description": (
-            f"Production trace {trace.trace_id} failed monitor '{m.slug}' (version {ev.monitor_version}). "
+            f"Production trace {trace.trace_id} failed monitor “{m.slug}” (version {ev.monitor_version}). "
             f"Failed: {'; '.join(_failed_line(c) for c in failed)}"
         )[:2000],
         "category": "regression",

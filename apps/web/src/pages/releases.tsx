@@ -92,7 +92,7 @@ function NewRelease({ onClose }: { onClose: () => void }) {
                     <Status value={r.status} slot />
                     <span className="min-w-0 truncate" title={r.name}>{r.name}</span>
                     <span className="shrink-0 text-faint">{r.suite?.slug ?? r.dataset_version?.dataset}</span>
-                    <span className="shrink-0 text-muted">pass {pct(r.pass_rate)}</span><span className="ml-auto shrink-0 text-faint">{ago(r.created_at)}</span>
+                    {r.pass_rate != null && <span className="shrink-0 text-muted">pass {pct(r.pass_rate)}</span>}<span className="ml-auto shrink-0 text-faint">{ago(r.created_at)}</span>
                   </label>
                 );
               })
@@ -112,6 +112,13 @@ function NewRelease({ onClose }: { onClose: () => void }) {
       </div>
     </Dialog>
   );
+}
+
+/** A run by its name (its id when the name is not known), linking to the run. */
+function RunLink({ id, name }: { id: string; name?: string }) {
+  return name
+    ? <Link className="block truncate text-info hover:underline" to={`/runs/${id}`} title={`${name} · ${id}`}>{name}</Link>
+    : <Link className="mono text-info hover:underline" to={`/runs/${id}`}>{short(id)}</Link>;
 }
 
 const ORDER: Record<string, number> = { FAIL: 0, MISSING_EVIDENCE: 1, INCONCLUSIVE: 2, PASS: 3, NOT_APPLICABLE: 4 };
@@ -430,8 +437,8 @@ export function ReleaseDetail() {
                     ["Artifact digest", <Mono copy={r.artifact_digest}>{short(r.artifact_digest, 16)}</Mono>],
                     ["Version digest", <span className={cx("mono", r.artifact_digest === r.agent_version?.artifact_digest ? "text-pass" : "text-fail")}>{short(r.agent_version?.artifact_digest, 16)}</span>],
                     ["Policy", <Link className="mono hover:text-fg" to={`/policies/${r.policy?.id}`}>{r.policy?.slug} v{r.policy?.version}</Link>],
-                    ["Evaluation runs", <span className="flex flex-col">{r.evaluation_run_ids.map((x: string) => <Link key={x} className="mono text-info hover:underline" to={`/runs/${x}`}>{short(x)}</Link>)}</span>],
-                    ["Baseline run", r.baseline_run_id ? <Link className="mono text-info hover:underline" to={`/runs/${r.baseline_run_id}`}>{short(r.baseline_run_id)}</Link> : "—"],
+                    ["Evaluation runs", <span className="flex min-w-0 flex-col gap-0.5">{r.evaluation_run_ids.map((x: string) => <RunLink key={x} id={x} name={r.run_names?.[x]} />)}</span>],
+                    ["Baseline run", r.baseline_run_id ? <RunLink id={r.baseline_run_id} name={r.run_names?.[r.baseline_run_id]} /> : "—"],
                   ]} />
                 </Panel>
                 <ReleaseDeployments release={r} />

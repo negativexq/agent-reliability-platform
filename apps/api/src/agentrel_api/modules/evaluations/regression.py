@@ -35,7 +35,8 @@ class _Dumper(yaml.SafeDumper):
 
 
 def _str_presenter(dumper: yaml.SafeDumper, data: str) -> yaml.Node:
-    style = "|" if "\n" in data else None
+    # double quotes for text with apostrophes, so 'x' is not written as ''x''
+    style = "|" if "\n" in data else '"' if "'" in data else None
     return dumper.represent_scalar("tag:yaml.org,2002:str", data, style=style)
 
 
@@ -94,7 +95,7 @@ def build_draft(ex: ScenarioExecution, results: list[EvaluationResult], run_name
         "id": _slug(ex.case_key, str(ex.id)),
         "name": f"Regression: {ex.case_name or ex.case_key}"[:200],
         "description": (
-            f"Replays execution {str(ex.id)[:8]} of run '{run_name}', which {ex.status}. "
+            f"Replays execution {str(ex.id)[:8]} of run “{run_name}”, which {ex.status}. "
             f"Original failure: {why}"
         ),
         "category": case.get("category", "general"),

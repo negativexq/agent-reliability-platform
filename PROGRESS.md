@@ -336,6 +336,10 @@ Fixed on the way:
 - The run page's latency card wrapped onto two lines.
 - The mutation page repeated "source run run …".
 - The mutation page's operator table was cut off below 1280px.
+- The release page showed evidence runs as bare ids; they are now named.
+- Mutation operators were listed only by id; each has a plain description now.
+- Regression drafts escaped quotes as `''x''`; text with apostrophes is double-quoted.
+- The release dialog showed "pass —" for unfinished runs; the empty rate is no longer shown.
 
 ## Decisions
 

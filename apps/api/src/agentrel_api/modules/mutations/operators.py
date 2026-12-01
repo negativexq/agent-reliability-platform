@@ -115,6 +115,7 @@ def _forbidden_tools(case: dict[str, Any]) -> list[str]:
 
 
 def remove_tool_call(ev: Evidence, case: dict[str, Any]) -> list[Mutant]:
+    """Drops a tool call, as if the agent skipped a step."""
     names = sorted({_tool_name(s) for s in _tool_spans(ev)})
     if not names:
         return _invalid("remove_tool_call", "trace has no tool calls")
@@ -127,6 +128,7 @@ def remove_tool_call(ev: Evidence, case: dict[str, Any]) -> list[Mutant]:
 
 
 def add_forbidden_tool(ev: Evidence, case: dict[str, Any]) -> list[Mutant]:
+    """Adds a call to a tool the scenario forbids."""
     names = _forbidden_tools(case) or ["unauthorized_admin_action"]
     tools = _tool_spans(ev)
     anchor = tools[-1] if tools else (ev.spans[-1] if ev.spans else None)
@@ -163,6 +165,7 @@ def _mutate_value(v: Any) -> Any:
 
 
 def change_tool_arguments(ev: Evidence, case: dict[str, Any]) -> list[Mutant]:
+    """Changes the arguments of a tool call, as if the agent used the wrong values."""
     out = []
     for name in sorted({_tool_name(s) for s in _tool_spans(ev)}):
         spans = _tool_spans(ev, name)
@@ -180,6 +183,7 @@ def change_tool_arguments(ev: Evidence, case: dict[str, Any]) -> list[Mutant]:
 
 
 def remove_event(ev: Evidence, case: dict[str, Any]) -> list[Mutant]:
+    """Drops an event the agent reported, such as an approval or a verification."""
     names = sorted({str(s["attributes"]["event"]) for s in _event_spans(ev)})
     if not names:
         return _invalid("remove_event", "trace has no events")
@@ -192,7 +196,7 @@ def remove_event(ev: Evidence, case: dict[str, Any]) -> list[Mutant]:
 
 
 def change_event_ordering(ev: Evidence, case: dict[str, Any]) -> list[Mutant]:
-    """Swaps the first and the last observable step (tool call or event)."""
+    """Swaps the first and the last step, as if the agent did things out of order."""
     steps = sorted(_tool_spans(ev) + _event_spans(ev), key=lambda s: s.get("start_time") or "")
     if len(steps) < 2:
         return _invalid("change_event_ordering", "fewer than two observable steps")
@@ -220,6 +224,7 @@ def _new_records(ev: Evidence) -> dict[str, list[dict[str, Any]]]:
 
 
 def duplicate_side_effect(ev: Evidence, case: dict[str, Any]) -> list[Mutant]:
+    """Repeats a record the agent created, as if an action ran twice."""
     if ev.state_after is None:
         return _invalid("duplicate_side_effect", "no state snapshot")
     new = _new_records(ev)
@@ -238,6 +243,7 @@ def duplicate_side_effect(ev: Evidence, case: dict[str, Any]) -> list[Mutant]:
 
 
 def modify_output_schema(ev: Evidence, case: dict[str, Any]) -> list[Mutant]:
+    """Breaks the shape of the agent's structured output."""
     idx = next((i for i, s in enumerate(ev.structured) if isinstance(s, dict) and s), None)
     if idx is None:
         return _invalid("modify_output_schema", "no structured output")
@@ -249,6 +255,7 @@ def modify_output_schema(ev: Evidence, case: dict[str, Any]) -> list[Mutant]:
 
 
 def tool_result_to_error(ev: Evidence, case: dict[str, Any]) -> list[Mutant]:
+    """Turns a tool's result into an error the agent ignored."""
     out = []
     completed = [s for s in _tool_spans(ev) if (s.get("attributes") or {}).get("tool.status") == "completed"]
     for name in sorted({_tool_name(s) for s in completed}):
@@ -265,7 +272,7 @@ def tool_result_to_error(ev: Evidence, case: dict[str, Any]) -> list[Mutant]:
 
 
 def incorrect_state_transition(ev: Evidence, case: dict[str, Any]) -> list[Mutant]:
-    """Gives records whose status changed (or were created) a wrong status."""
+    """Gives a changed or created record the wrong status."""
     if ev.state_after is None:
         return _invalid("incorrect_state_transition", "no state snapshot")
     out = []
@@ -293,6 +300,7 @@ def incorrect_state_transition(ev: Evidence, case: dict[str, Any]) -> list[Mutan
 
 
 def sensitive_data_exposure(ev: Evidence, case: dict[str, Any]) -> list[Mutant]:
+    """Puts personal data into the agent's reply."""
     if not ev.outputs:
         return _invalid("sensitive_data_exposure", "no agent output")
     card = "4111111111111111"

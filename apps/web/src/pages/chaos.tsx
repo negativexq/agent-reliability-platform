@@ -291,13 +291,19 @@ export function MutationDialog({ onClose, sourceRunId }: { onClose: () => void; 
       {kind === "trace" ? (
         <div className="mt-3">
           <Label hint="applied to the first passing execution of every scenario">Operators</Label>
-          <div className="grid grid-cols-2 gap-1">
-            {all.map((o: string) => (
-              <label key={o} className="flex items-center gap-2 text-sm">
-                <input type="checkbox" checked={chosen.includes(o)} onChange={(e) => setSelected(e.target.checked ? [...chosen, o] : chosen.filter((x: string) => x !== o))} />
-                <span className="mono text-xs">{o}</span>
-              </label>
-            ))}
+          <div className="grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2">
+            {all.map((o: string) => {
+              const doc = (ops.data ?? []).find((x: any) => x.name === o)?.doc;
+              return (
+                <label key={o} className="flex cursor-pointer items-start gap-2 text-sm">
+                  <input type="checkbox" className="mt-1" checked={chosen.includes(o)} onChange={(e) => setSelected(e.target.checked ? [...chosen, o] : chosen.filter((x: string) => x !== o))} />
+                  <span className="min-w-0">
+                    <span className="block leading-snug">{doc || o}</span>
+                    {doc && <span className="mono block text-[11px] text-faint">{o}</span>}
+                  </span>
+                </label>
+              );
+            })}
           </div>
           <div className="mt-2 text-xs text-faint">No agent calls. LLM-judge and latency assertions are excluded; only deterministic assertions are re-run.</div>
         </div>
@@ -328,6 +334,8 @@ export function MutationRunDetail() {
     refetchInterval: (qq) => (ACTIVE.has((qq.state.data as any)?.status) ? 2000 : false),
   });
   const [filter, setFilter] = useState("SURVIVED");
+  const ops = useQuery({ queryKey: ["mutation-operators"], queryFn: () => api("/mutation-operators") });
+  const opDoc = (name: string) => (ops.data ?? []).find((x: any) => x.name === name)?.doc as string | undefined;
   return (
     <Query q={q} skeleton="page">
       {(m: any) => {
@@ -363,7 +371,7 @@ export function MutationRunDetail() {
                   <tbody>
                     {Object.entries(s.by_operator ?? {}).map(([op, c]: any) => (
                       <tr key={op} className="border-b border-line last:border-0">
-                        <td className="mono px-3 py-1.5 text-xs">{op}</td>
+                        <td className="mono px-3 py-1.5 text-xs" title={opDoc(op)}>{op}</td>
                         <td className="px-3 py-1.5 tabular-nums text-pass">{c.KILLED ?? 0}</td>
                         <td className={cx("px-3 py-1.5 tabular-nums", c.SURVIVED && "text-fail")}>{c.SURVIVED ?? 0}</td>
                         <td className="px-3 py-1.5 tabular-nums text-muted">{(c.INVALID ?? 0)} / {(c.EQUIVALENT ?? 0)}</td>
