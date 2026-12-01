@@ -167,6 +167,31 @@ async def execute_case(
     faults = FaultSetup(fault_specs, adapter, fault_history or []) if fault_specs else None
     if faults:
         out.faults = faults.report
+    if faults and faults.report["rejected"]:
+        # A failure path that cannot be injected cannot be tested. Running the agent anyway would
+        # exercise the normal path, and its "failures" (a refund that went through because the
+        # refund service was never down) would count as real, even critical, findings.
+        reasons = "; ".join(f"{r['target']}/{r['type']}: {r['reason']}" for r in faults.report["rejected"])
+        out.spans.append(
+            _platform_span(
+                trace_id,
+                root_id,
+                None,
+                f"case {case.get('key')}",
+                "internal",
+                root_start,
+                _now(),
+                "ok",
+                {"scenario.key": case.get("key"), "session.id": session_id, "chaos.not_run": reasons},
+            )
+        )
+        ctx = EvaluationContext(trace_id=trace_id, outputs=[], spans=[], capabilities=caps, faults=out.faults)
+        for raw in case["assertions"]:
+            a = Assertion.model_validate(raw)
+            if a.type == "faults_triggered":
+                out.results.append(run_assertion(a, ctx, case.get("severity", "medium")))
+        out.status = "inconclusive"
+        return out
 
     async def invoke_turn(i: int, message: str, history: list[dict[str, str]]) -> tuple[str, list[dict]]:
         turn_span = secrets.token_hex(8)

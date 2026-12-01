@@ -405,6 +405,19 @@ Follow-ups done the same day:
 - A cancelled run's task success is no longer shown as a green pass; it says how many executions concluded.
 - Guardrail decisions name the policy that made them; decisions the agent's own code recorded
   (versions without a declared policy, such as the 5.x images) read "agent's own check".
+- Archived agents took new runs, versions, releases and deployments (only lists hid them);
+  they are refused with 409 until restored, and the agent page hides those buttons. Rollbacks stay possible.
+- Chaos on 5.0.0 reported 8 failed executions (several critical) for faults that were never
+  installed: the 5.x versions declare no fault endpoints, so "refund service down" ran with the
+  refund service up and the refund that followed counted as a failure. When a fault cannot be
+  applied the agent is no longer run; the execution is INCONCLUSIVE and the summary counts it as
+  `faults_not_applied` ("not applied" on the run page). Rerun on 5.0.0: 17 inconclusive, 4 passed,
+  0 critical (before: 8 failed, 9 inconclusive). `demo-release-setup` registers 5.x with fault endpoints.
+- Metrics: clearing a custom range went back to 24h instead of the window chosen before it.
+- Overview: the evaluation runs card said "pass rate of the latest runs" under the run count; it
+  says what the number and the bars are.
+- Model providers: rows open the editor; each has a visible edit button now.
+- README: the SDK example is ruff-formatted.
 
 ## Decisions
 

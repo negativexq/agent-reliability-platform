@@ -148,6 +148,8 @@ steps:
   - user: "Müşteri numaram C-1001, kodum 4321. ORD-100 siparişimi iade etmek istiyorum."
 assertions:
   - {type: output_contains, text: tamamlandı}
+  # Would fail on the normal path (the refund goes through): must not count as a finding.
+  - {type: side_effect_count, entity: refunds, expected: 0, severity: critical}
 """
     api.put("/scenarios", {"yaml": yaml})
     suite = api.post(
@@ -161,6 +163,11 @@ assertions:
     ft = next(x for x in d["results"] if x["evaluator"] == "faults_triggered")
     assert ft["status"] == "INCONCLUSIVE" and "declares no sandbox faults endpoint" in ft["reason"]
     assert d["output"]["faults"]["log"] == []
+    # The agent was not run: nothing was evaluated but the fault check, so no critical failure.
+    assert [x["evaluator"] for x in d["results"]] == ["faults_triggered"]
+    run = api.get(f"/evaluation-runs/{r['id']}")
+    assert d["state_after"] is None and run["critical_failures"] == 0
+    assert run["summary"]["resilience"]["faults_not_applied"] == 1
 
 
 def test_fault_validation(api):

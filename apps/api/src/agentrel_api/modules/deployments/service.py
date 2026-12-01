@@ -17,6 +17,7 @@ from agentrel_api.core.auth import ROLE_RANK, Principal
 from agentrel_api.core.db import session_scope, utcnow
 from agentrel_api.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from agentrel_api.modules.agents.models import Agent, AgentVersion
+from agentrel_api.modules.agents.service import ensure_active
 from agentrel_api.modules.audit.service import record
 from agentrel_api.modules.deployments.adapters import get_adapter
 from agentrel_api.modules.deployments.adapters.base import DeployError, DeployRequest
@@ -428,6 +429,7 @@ def request_deployment(
     av = db.get(AgentVersion, agent_version_id)
     if av is None or av.workspace_id != p.workspace_id:
         raise NotFound("agent version not found")
+    ensure_active(db, av.agent_id)
     _lock_env(db, env)
     dep = _new_deployment(db, p, env, av, release, reason)
     db.commit()

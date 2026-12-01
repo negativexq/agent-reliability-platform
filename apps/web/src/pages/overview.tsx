@@ -27,7 +27,7 @@ export function OverviewPage() {
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
                 <Stat icon={Bot} label="Registered agents" value={d.counts.agents} foot={[["With a release", d.fleet.filter((a: any) => a.release_status).length]]} />
                 <Stat icon={TriangleAlert} label="Needs attention" value={d.counts.agents_attention} tone={d.counts.agents_attention ? "warn" : undefined} hint="critical failures or a blocked release" />
-                <Stat icon={FlaskConical} label="Evaluation runs" value={d.counts.runs} bars={[...d.recent_runs].reverse().map((r: any) => r.pass_rate ?? null)} hint="pass rate of the latest runs" />
+                <Stat icon={FlaskConical} label="Evaluation runs" value={d.counts.runs} bars={[...d.recent_runs].reverse().map((r: any) => r.pass_rate ?? null)} hint={`in total · bars: pass rate of the last ${d.recent_runs.length}`} />
                 <Stat icon={ShieldX} label="Blocked releases" value={dec.BLOCK ?? 0} tone={dec.BLOCK ? "fail" : undefined} foot={[["Passed", dec.PASS ?? 0], ["In review", dec.REVIEW ?? 0]]} />
                 <Stat icon={AlertOctagon} label="Critical failures" value={openCritical} tone={openCritical ? "fail" : "pass"} hint="in each agent's latest run" />
               </div>

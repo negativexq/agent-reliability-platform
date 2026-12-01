@@ -50,9 +50,14 @@ adapter_config:
     targets: [order-service, refund-service, approval-service]
 ```
 
-A rule whose target is not in `targets` is rejected; nothing is sent and the execution is
-INCONCLUSIVE. The log endpoint returns the faults that actually fired; the platform uses it
-for the required `faults_triggered` assertion.
+A rule whose target is not in `targets`, or any service rule on a version without a `faults`
+section, is rejected: nothing is sent, the agent is not run, and the execution is
+INCONCLUSIVE with the reason. Running it anyway would exercise the normal path, and its
+failures (a refund that went through because the refund service was never down) would count
+as real, even critical, findings. The run summary counts these as `faults_not_applied` (a
+subset of `faults_not_triggered`); the run page says "not applied" instead of "never
+triggered". The log endpoint returns the faults that actually fired; the platform uses it for
+the required `faults_triggered` assertion.
 
 ## Resilience evaluators
 

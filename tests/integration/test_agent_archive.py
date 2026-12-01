@@ -22,7 +22,7 @@ def test_agent_without_versions_can_be_deleted(api):
 
 def test_agent_with_versions_is_archived_not_deleted(api, reviewer_api):
     a = _agent(api, "rm-versioned-agent")
-    api.post(
+    av = api.post(
         f"/agents/{a['id']}/versions",
         {"version": "1.0.0", "adapter_config": {"endpoint": "http://localhost:8100/invoke"}},
     )
@@ -41,6 +41,20 @@ def test_agent_with_versions_is_archived_not_deleted(api, reviewer_api):
     assert [x["slug"] for x in api.get("/agents?archived=true")] == ["rm-versioned-agent"]
     assert api.get(f"/agents/{a['id']}")["version_count"] == 1  # history stays readable
     assert api.get("/workspace")["usage"]["agents"] == before - 1
+
+    # An archived agent takes no new work until it is restored.
+    suite = api.post("/test-suites", {"slug": "archived-agent-suite", "name": "s"})
+    attempts = [
+        (
+            f"/agents/{a['id']}/versions",
+            {"version": "1.0.1", "adapter_config": {"endpoint": "http://localhost:8100/invoke"}},
+        ),
+        ("/evaluation-runs", {"agent_version_id": av["id"], "suite_id": suite["id"]}),
+    ]
+    for path, body in attempts:
+        with pytest.raises(ApiError) as refused:
+            api.post(path, body)
+        assert refused.value.status == 409 and "restore it" in str(refused.value.body)
 
     assert api.post(f"/agents/{a['id']}/restore")["archived_at"] is None
     assert any(x["slug"] == "rm-versioned-agent" for x in api.get("/agents"))

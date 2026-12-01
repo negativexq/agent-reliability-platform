@@ -58,6 +58,14 @@ def create_agent(db: Session, p: Principal, body: AgentCreate) -> Agent:
     return agent
 
 
+def ensure_active(db: Session, agent_id: UUID) -> None:
+    """An archived agent keeps its history but takes no new work (runs, versions, releases,
+    deployments) until it is restored. Rollbacks stay possible."""
+    agent = db.get(Agent, agent_id)
+    if agent is not None and agent.archived_at is not None:
+        raise Conflict(f"agent '{agent.slug}' is archived; restore it before starting new work")
+
+
 def update_agent(db: Session, p: Principal, agent: Agent, body: AgentUpdate) -> Agent:
     """Changes descriptive metadata. Release decisions already made keep the risk level they
     were made under (they are immutable); a new risk level applies to the next gate."""
@@ -134,6 +142,7 @@ def _guardrail_config(cfg: dict[str, Any]) -> dict[str, Any]:
 
 
 def create_version(db: Session, p: Principal, agent: Agent, body: AgentVersionCreate) -> AgentVersion:
+    ensure_active(db, agent.id)
     try:
         parsed = parse_adapter_config(body.adapter_config)
         cfg = parsed.to_http() if isinstance(parsed, SdkAdapterConfig) else parsed

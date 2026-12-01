@@ -560,7 +560,8 @@ def setup_release(
             f"/agents/{agent['id']}/versions",
             {
                 "version": version,
-                "adapter_config": adapter_config(agent_url, backend_url),
+                # Declares the sandbox fault endpoints, so the chaos suite can test the 5.x images too.
+                "adapter_config": chaos_adapter_config(agent_url, backend_url),
                 "agent_config": {"variant": variant},
                 "model_identifier": "deterministic-planner",
                 "model_parameters": {"temperature": 0},

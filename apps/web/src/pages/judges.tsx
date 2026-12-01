@@ -1,7 +1,7 @@
 import { type Phase, ProgressDialog, type Step } from "../components/ProgressDialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PlayIcon as Play, PlugIcon as Plug, PlusIcon as Plus, StarIcon as Star, UploadSimpleIcon as Upload } from "@phosphor-icons/react";
-import { TrashIcon } from "@phosphor-icons/react";
+import { PencilSimpleIcon, TrashIcon } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import { Check, Field, FormSection, IconButton, NumberInput } from "../components/forms";
 import { Prose, slugify } from "../components/ScenarioForm";
@@ -58,6 +58,7 @@ export function ProvidersPage() {
     onError: (e: any, id) => setProbe((p) => ({ ...p, [id]: { ok: false, error: e.message } })),
   });
   const runTest = (row: any) => { setTesting(row); test.mutate(row.id); };
+  const openEdit = (r: any) => setEdit({ ...r, api_key_ref: r.api_key_ref ?? "", input_price_per_mtok: r.input_price_per_mtok ?? "", output_price_per_mtok: r.output_price_per_mtok ?? "" });
   return (
     <>
       <PageHeader
@@ -90,7 +91,12 @@ export function ProvidersPage() {
                   </div>
                 );
               } },
-            ]} onRowClick={(r: any) => setEdit({ ...r, api_key_ref: r.api_key_ref ?? "", input_price_per_mtok: r.input_price_per_mtok ?? "", output_price_per_mtok: r.output_price_per_mtok ?? "" })} />
+              { header: "", id: "edit", meta: { width: "3rem" }, cell: ({ row }) => (
+                <button type="button" onClick={(e) => { e.stopPropagation(); openEdit(row.original); }} aria-label={`Edit ${row.original.slug}`} title="Edit provider" className="grid h-7 w-7 place-items-center rounded-md text-faint hover:bg-subtle hover:text-fg">
+                  <PencilSimpleIcon size={13} />
+                </button>
+              ) },
+            ]} onRowClick={openEdit} />
           )}
         </Query>
       </Panel>

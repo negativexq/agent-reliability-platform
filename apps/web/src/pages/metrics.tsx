@@ -34,7 +34,8 @@ function useRange() {
   const win = (WINDOWS as readonly string[]).includes(params.get("window") ?? "") ? (params.get("window") as Window) : "24h";
   const set = (next: { window: Window } | { start: string; end: string }) => {
     const p = new URLSearchParams(params);
-    ["window", "start", "end"].forEach((k) => p.delete(k));
+    // A custom range keeps the preset window in the address, so clearing it goes back to that window.
+    ["start", "end", ...("window" in next ? ["window"] : [])].forEach((k) => p.delete(k));
     Object.entries(next).forEach(([k, v]) => p.set(k, v));
     setParams(p, { replace: false });
   };

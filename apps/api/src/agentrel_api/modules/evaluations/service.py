@@ -14,6 +14,7 @@ from agentrel_api.core.config import get_settings
 from agentrel_api.core.db import session_scope, utcnow
 from agentrel_api.core.errors import NotFound, ValidationFailed
 from agentrel_api.modules.agents.models import Agent, AgentVersion
+from agentrel_api.modules.agents.service import ensure_active
 from agentrel_api.modules.audit.service import record
 from agentrel_api.modules.datasets.models import Dataset, DatasetItem, DatasetVersion
 from agentrel_api.modules.deployments.service import retarget_adapter_config, target_still_serving
@@ -74,6 +75,7 @@ def create_run(
     av = db.get(AgentVersion, agent_version_id)
     if av is None or av.workspace_id != p.workspace_id:
         raise NotFound("agent version not found")
+    ensure_active(db, av.agent_id)
     if suite_id is None and dataset_version_id is None:
         raise ValidationFailed("provide suite_id and/or dataset_version_id")
     if suite_id:

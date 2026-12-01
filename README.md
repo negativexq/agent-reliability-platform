@@ -141,6 +141,7 @@ imports your code.
 ```python
 from agentrel_sdk import AgentRequest, AgentResponse, ExecutionContext, create_app, trace
 
+
 class OrderAssistant:
     def invoke(self, request: AgentRequest, context: ExecutionContext) -> AgentResponse:
         with trace.tool("lookup_order", {"order_id": "SIP-1"}) as t:
@@ -152,7 +153,8 @@ class OrderAssistant:
     def reset(self, session_id: str, fixture: dict) -> None: ...
     def snapshot_state(self, session_id: str) -> dict: ...
 
-app = create_app(OrderAssistant())   # uvicorn my_agent:app --port 8200
+
+app = create_app(OrderAssistant())  # uvicorn my_agent:app --port 8200
 ```
 
 See the [SDK guide](docs/guides/sdk.md) and the

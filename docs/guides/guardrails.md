@@ -86,6 +86,9 @@ Keep the token key out of source code. The demo reads `CS_GATEWAY_TOKEN_KEY`, wh
 - `POST /guardrails/validate` and `POST /guardrails/check` run a dry check with the same
   engine. The dry run never issues tokens and executes nothing.
 - `GET /guardrails/policies` and `GET /guardrails/decisions` list the declared policies and
-  the decisions recorded in agent traces.
+  the decisions recorded in agent traces. A decision made by the engine carries
+  `guardrail.policy` (id and digest), returned as `policy`; a `guardrail.decision` the agent's
+  own code recorded has none, and the UI shows it as "agent's own check". So a version can
+  record decisions without declaring a policy (the 5.x demo images do this).
 - UI: **Guardrails**. Evaluator `guardrail_decision` asserts on recorded decisions.
 - Policy rule `guardrail_policy_declared` (`security.require_guardrail_policy: true`).

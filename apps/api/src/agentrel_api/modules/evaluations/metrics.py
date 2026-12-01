@@ -225,13 +225,17 @@ def resilience(executions: list[Any], results: list[Any]) -> dict[str, Any] | No
         logged = {x.get("rule") for x in f.get("log") or []}
         return bool(rules) and not f.get("rejected") and rules <= logged
 
-    injected, not_triggered, errored = [], 0, 0
+    injected, not_triggered, not_applied, errored = [], 0, 0, 0
     for e in chaos:
         ft = first(e, "faults_triggered")
         if ft is not None and ft.status == "PASS":
             injected.append(e)
         elif ft is not None:
             not_triggered += 1
+            # Not applied: the version cannot take this fault (no endpoint, undeclared target),
+            # so the agent was not run. A subset of `faults_not_triggered`.
+            if ((getattr(e, "output", None) or {}).get("faults") or {}).get("rejected"):
+                not_applied += 1
         elif e.status == "error" and fired_in_log(e):
             injected.append(e)
             errored += 1
@@ -268,6 +272,7 @@ def resilience(executions: list[Any], results: list[Any]) -> dict[str, Any] | No
         "executions": len(chaos),
         "faults_fired": len(injected),
         "faults_not_triggered": not_triggered,
+        "faults_not_applied": not_applied,
         "errored_after_fault": errored,
         "recovery_rate": rate_summary(sum(e.status == "passed" for e in conclusive), len(conclusive)),
         "false_success_reports": counts["false_success"],

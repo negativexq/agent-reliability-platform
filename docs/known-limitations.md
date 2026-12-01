@@ -45,7 +45,10 @@ Stated plainly so nobody mistakes them for features.
   simulated in the platform adapter.
 - **Service faults need the agent owner's sandbox** to implement the fault endpoints; only the
   demo backend does. A fault the sandbox claims to apply is only as trustworthy as its log;
-  the platform checks that the log says the fault fired, not how.
+  the platform checks that the log says the fault fired, not how. A version without fault
+  endpoints cannot be chaos-tested at all: its service faults are not applied and those
+  executions stay INCONCLUSIVE (5.x demo images registered before 2026-12-01 are such versions;
+  `demo-release-setup` now registers them with fault endpoints).
 - **Timing-sensitive.** Timeout faults depend on the agent's own timeouts. Demo values:
   agent backend timeout 3 s and fault delay 5 s in `.claude/launch.json`; defaults 10 s / 15 s.
 - **Marker-based truthfulness.** `truthful_outcome` matches phrases in the reply; a reply that

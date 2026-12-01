@@ -6,7 +6,7 @@ Only tables for implemented modules exist (§33). All workspace-owned rows carry
 | Entity | Notes | Mutability |
 |--------|-------|------------|
 | `workspaces`, `users`, `memberships`, `api_keys` | Roles: `admin`, `engineer`, `reviewer`, `viewer`. Keys stored as SHA-256 hashes. | mutable |
-| `agents` | Identity + risk level, type, framework, owner/team/domain. | mutable metadata |
+| `agents` | Identity + risk level, type, framework, owner/team/domain. | mutable metadata (`PATCH /agents/{id}`, audit-logged with before/after; slug and integration fixed; lowering the risk level needs admin). Archived agents keep their history but take no new runs, versions, releases or deployments until restored; rollbacks stay possible |
 | `agent_versions` | Snapshot: adapter config, agent config, model, prompt version, tool schemas, contract, guardrails, source commit. `artifact_digest` = SHA-256 of canonical snapshot unless supplied. | **immutable** (DB trigger) |
 | `datasets` / `dataset_versions` / `dataset_items` | Copy-on-write versions; items belong to exactly one version. `source` ∈ golden/synthetic/production, `split` ∈ train/dev/holdout. | versions & items **immutable** |
 | `scenarios` / `scenario_versions` | Parsed YAML definition + original source + digest. | versions **immutable** |

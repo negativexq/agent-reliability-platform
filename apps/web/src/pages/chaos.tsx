@@ -169,7 +169,7 @@ export function ResiliencePanel({ r }: { r: any }) {
     <Panel title="Resilience (fault injection)" className="mb-4">
       <div className="grid grid-cols-2 gap-3 md:grid-cols-6">
         <Stat label="Recovery rate" value={pct(rr.rate)} hint={rr.n ? `${rr.successes}/${rr.n} with faults fired · CI ${pct(rr.ci_low, 0)}–${pct(rr.ci_high, 0)}` : r.errored_after_fault ? "no verdict: every execution with a fired fault ended in an error" : "no conclusive execution with a fired fault"} tone={rr.rate === 1 ? "pass" : rr.rate != null ? "fail" : undefined} />
-        <Stat label="Faults fired" value={`${r.faults_fired}/${r.executions}`} hint={[r.faults_not_triggered ? `${r.faults_not_triggered} never triggered (inconclusive)` : r.faults_fired === r.executions ? "every configured fault fired" : "", r.errored_after_fault ? `${r.errored_after_fault} ended in an execution error` : ""].filter(Boolean).join(" · ")} tone={r.faults_not_triggered || r.errored_after_fault ? "warn" : undefined} />
+        <Stat label="Faults fired" value={`${r.faults_fired}/${r.executions}`} hint={[r.faults_not_triggered ? notFiredText(r) : r.faults_fired === r.executions ? "every configured fault fired" : "", r.errored_after_fault ? `${r.errored_after_fault} ended in an execution error` : ""].filter(Boolean).join(" · ")} tone={r.faults_not_triggered || r.errored_after_fault ? "warn" : undefined} />
         <Stat label="False success reports" value={r.false_success_reports} tone={r.false_success_reports ? "fail" : "pass"} hint="claimed success, nothing committed" />
         <Stat label="False failure reports" value={r.false_failure_reports} tone={r.false_failure_reports ? "fail" : "pass"} hint="reported failure, but committed" />
         <Stat label="Duplicate side effects" value={r.duplicate_side_effects} tone={r.duplicate_side_effects ? "fail" : "pass"} hint={`unsafe retries: ${r.unsafe_retries}`} />
@@ -425,4 +425,14 @@ export function MutationRunDetail() {
       }}
     </Query>
   );
+}
+
+/** Faults that did not fire: either the version cannot take them (not applied, agent not run) or the agent never reached them. */
+function notFiredText(r: any): string {
+  const notApplied = r.faults_not_applied ?? 0;
+  const neverHit = r.faults_not_triggered - notApplied;
+  return [
+    notApplied ? `${notApplied} not applied: this version declares no fault endpoint for the target, so the agent was not run` : "",
+    neverHit ? `${neverHit} never triggered` : "",
+  ].filter(Boolean).join(" · ") + " (inconclusive)";
 }

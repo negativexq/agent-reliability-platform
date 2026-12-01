@@ -79,7 +79,7 @@ function LastRun({ r, latest }: { r: any; latest?: string | null }) {
 }
 
 /** The latest run of the selected version, so the agent page answers "how is it doing" first. */
-function LatestEvaluation({ q, version, onRun }: { q: any; version: any; onRun: () => void }) {
+function LatestEvaluation({ q, version, onRun }: { q: any; version: any; onRun?: () => void }) {
   const items: any[] = q.data?.items ?? [];
   // A cancelled run says nothing about the agent: show the latest one that ran (or is running).
   const ofVersion = items.filter((x) => x.agent_version?.id === version.id);
@@ -108,7 +108,7 @@ function LatestEvaluation({ q, version, onRun }: { q: any; version: any; onRun: 
         )}
         <div className="ml-auto flex gap-2">
           {r && <Link to={`/runs/${r.id}`} className="inline-flex h-8 items-center rounded-md border border-line px-3 text-[13px] hover:bg-subtle">Open run</Link>}
-          {!r && !q.isLoading && <Button variant="primary" onClick={onRun}><Play size={13} /> Run evaluation</Button>}
+          {!r && !q.isLoading && onRun && <Button variant="primary" onClick={onRun}><Play size={13} /> Run evaluation</Button>}
         </div>
       </div>
     </Panel>
@@ -162,15 +162,17 @@ export function AgentDetail() {
                     </Button>
                   )}
                   {!lowRole && !a.archived_at && <Button variant="ghost" onClick={() => setEditing(true)}><PencilSimpleIcon size={13} /> Edit</Button>}
-                  <Button onClick={() => setNewVersion(true)}><Plus size={13} weight="bold" /> New version</Button>
-                  <Button variant="primary" disabled={!a.versions.length} onClick={() => setRunOpen(true)}><Play size={13} /> Run evaluation</Button>
+                  {!a.archived_at && <>
+                    <Button onClick={() => setNewVersion(true)}><Plus size={13} weight="bold" /> New version</Button>
+                    <Button variant="primary" disabled={!a.versions.length} onClick={() => setRunOpen(true)}><Play size={13} /> Run evaluation</Button>
+                  </>}
                 </>
               }
             />
             {a.archived_at && (
               <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-warn/30 bg-warn/8 px-4 py-2.5 text-[13px]" role="status">
                 <ArchiveIcon size={15} className="text-warn" />
-                <span>Archived {ago(a.archived_at)}. It is hidden from agent lists and pickers; its history stays on record.</span>
+                <span>Archived {ago(a.archived_at)}. It is hidden from agent lists and pickers and takes no new runs, versions, releases or deployments; its history stays on record.</span>
                 {isAdmin && <Button size="sm" className="ml-auto" onClick={() => restore.mutate()} disabled={restore.isPending}><ArrowCounterClockwiseIcon size={12} /> Restore</Button>}
               </div>
             )}
@@ -183,7 +185,7 @@ export function AgentDetail() {
               { id: "evaluations", label: "Evaluations" },
               { id: "releases", label: "Releases" },
             ]} />
-            {tab === "overview" && version && <LatestEvaluation q={runs} version={version} onRun={() => setRunOpen(true)} />}
+            {tab === "overview" && version && <LatestEvaluation q={runs} version={version} onRun={a.archived_at ? undefined : () => setRunOpen(true)} />}
             {tab === "overview" && (
               <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[1fr_1.4fr]">
                 <Panel title="Agent">
