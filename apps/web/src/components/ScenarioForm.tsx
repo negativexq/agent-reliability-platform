@@ -16,7 +16,7 @@ import { Button, cx, Input, Select } from "./ui";
 export type Scenario = Record<string, any>;
 
 export const BLANK_SCENARIO: Scenario = {
-  id: "", name: "", agent: "customer-service", description: "", category: "functional", severity: "medium", tags: [],
+  id: "", name: "", agent: null, description: "", category: "functional", severity: "medium", tags: [],
   fixture: {}, steps: [{ user: "" }], assertions: [{ type: "tool_called" }], execution: { repeat: 1, timeout_seconds: 30 },
 };
 

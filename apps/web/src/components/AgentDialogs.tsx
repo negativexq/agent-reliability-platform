@@ -22,11 +22,13 @@ type VersionDraft = {
   trajectory: boolean;
   state: boolean;
   notes: string;
+  model: string;
+  promptVersion: string;
   advanced: boolean;
   raw: string;
 };
 
-const emptyVersion: VersionDraft = { version: "1.0.0", endpoint: "", health: "", secret: "", outputPath: "output", baseUrl: "", trajectory: true, state: false, notes: "", advanced: false, raw: "" };
+const emptyVersion: VersionDraft = { version: "1.0.0", endpoint: "", health: "", secret: "", outputPath: "output", baseUrl: "", trajectory: true, state: false, notes: "", model: "", promptVersion: "", advanced: false, raw: "" };
 
 /** Adapter config built from the simple fields (see docs/guides/agent-integration.md and sdk.md). */
 function buildAdapter(kind: Integration, v: VersionDraft): Record<string, unknown> {
@@ -48,7 +50,14 @@ function versionPayload(kind: Integration, v: VersionDraft) {
   if (v.advanced) {
     try { adapter = JSON.parse(v.raw); } catch { throw new Error("Adapter config is not valid JSON."); }
   } else adapter = buildAdapter(kind, v);
-  return { version: v.version.trim(), adapter_config: adapter, notes: v.notes };
+  return {
+    version: v.version.trim(),
+    adapter_config: adapter,
+    notes: v.notes,
+    // Shown on the version and compared between runs; empty means "not recorded".
+    model_identifier: v.model.trim() || null,
+    prompt_version: v.promptVersion.trim() || null,
+  };
 }
 
 function versionReady(kind: Integration, v: VersionDraft) {
@@ -92,6 +101,10 @@ function VersionFields({ kind, v, set }: { kind: Integration; v: VersionDraft; s
           <Textarea rows={12} value={v.raw} onChange={(e) => set({ raw: e.target.value })} />
         </Field>
       )}
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-2">
+        <Field label="Model" hint="optional, e.g. gpt-4.1-mini"><Input value={v.model} onChange={(e) => set({ model: e.target.value })} placeholder="provider/model the agent calls" className="mono" /></Field>
+        <Field label="Prompt version" hint="optional"><Input value={v.promptVersion} onChange={(e) => set({ promptVersion: e.target.value })} placeholder="e.g. refund-policy-v3" className="mono" /></Field>
+      </div>
       <Field label="Notes" hint="optional"><Input value={v.notes} onChange={(e) => set({ notes: e.target.value })} placeholder="What changed in this version" /></Field>
       <button type="button" onClick={toggleAdvanced} className="text-[12.5px] font-medium text-brand hover:underline">
         {v.advanced ? "Back to simple fields" : "Edit the full adapter config as JSON"}
@@ -154,7 +167,7 @@ export function RegisterAgentDialog({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
   const nav = useNavigate();
   const [step, setStep] = useState<1 | 2>(1);
-  const [a, setA] = useState({ name: "", slug: "", slugEdited: false, description: "", team: "", owner: "", domain: "", risk_level: "medium", agent_type: "tool_calling", framework: "custom", integration_method: "http" as Integration });
+  const [a, setA] = useState({ name: "", slug: "", slugEdited: false, description: "", team: "", owner: "", domain: "", risk_level: "medium", agent_type: "tool_calling", framework: "", integration_method: "http" as Integration });
   const [v, setV] = useState<VersionDraft>(emptyVersion);
   const [created, setCreated] = useState<any>(null);
   const slug = a.slugEdited ? a.slug : slugify(a.name);
@@ -227,7 +240,7 @@ export function NewVersionDialog({ agent, onClose, onCreated }: { agent: any; on
   const initial = useMemo<VersionDraft>(() => {
     if (!latest) return emptyVersion;
     const bump = latest.version.replace(/(\d+)(?!.*\d)/, (d: string) => String(Number(d) + 1));
-    return { ...emptyVersion, version: bump, advanced: true, raw: JSON.stringify(latest.adapter_config, null, 2) };
+    return { ...emptyVersion, version: bump, model: latest.model_identifier ?? "", promptVersion: latest.prompt_version ?? "", advanced: true, raw: JSON.stringify(latest.adapter_config, null, 2) };
   }, [latest]);
   const [v, setV] = useState<VersionDraft>(initial);
   const save = useMutation({ meta: { success: "Version created" }, 
@@ -241,7 +254,7 @@ export function NewVersionDialog({ agent, onClose, onCreated }: { agent: any; on
   return (
     <Dialog open onClose={onClose} title={`New version of ${agent.name}`} wide>
       <div className="space-y-4">
-        {latest && <p className="text-[12.5px] text-muted">Starts from <span className="mono">v{latest.version}</span>: its agent config, model, prompt version, tool schemas, contract and guardrails carry over. The image binding does not; bind one through the API or CLI.</p>}
+        {latest && <p className="text-[12.5px] text-muted">Starts from <span className="mono">v{latest.version}</span>: its agent config, tool schemas, contract and guardrails carry over. The image binding does not; bind one through the API or CLI.</p>}
         <VersionFields kind={kind} v={v} set={(p) => setV({ ...v, ...p })} />
         {save.error && <ErrorState error={save.error} />}
         <div className="flex justify-end gap-2 border-t border-line pt-4">

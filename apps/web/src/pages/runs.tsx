@@ -13,6 +13,7 @@ import { api, post } from "../lib/api";
 import { usePaged } from "../lib/paging";
 import { controlLabel, evaluatorLabel } from "../lib/evaluators";
 import { ReasonText } from "../components/ReasonText";
+import { titleOf } from "../components/ScenarioForm";
 import { RegressionButton } from "../components/RegressionDialog";
 import { RescoreButton } from "../components/RescoreDialog";
 import { ago, diffState, dt, ms, pct, short } from "../lib/format";
@@ -20,6 +21,11 @@ import { ExecutionFaults, MutationDialog, ResiliencePanel } from "./chaos";
 import { JudgeEvidence } from "./judges";
 
 const ACTIVE = new Set(["queued", "running", "cancelling"]);
+
+/** A result's name: the assertion's own description, else what it checks, or once it failed,
+ * what went wrong. A passing check must not read like a failure ("Required tool was not called"). */
+const resultName = (r: any) =>
+  r.assertion?.description || (r.status === "FAIL" || r.status === "ERROR" ? evaluatorLabel(r.evaluator) : titleOf(r.evaluator));
 
 /** How far a result's evidence can be trusted (ADR-0018), weakest first. */
 const TRUST_HELP: Record<string, string> = {
@@ -39,7 +45,14 @@ export function RunsPage() {
       <PageHeader title="Evaluation runs" subtitle="Each run tests one agent version against a suite of scenarios." />
       <div className="mb-4"><FilterChips label="Run status" options={["", "running", "completed", "cancelled", "failed"]} value={status} onChange={setStatus} render={(s) => s || "all"} /></div>
       <Panel pad={false}>
-        <Query q={q}>
+        <Query q={q} empty={(d: any) => (d.items.length || status ? null : (
+          <div className="px-5 py-8 text-[13px] text-muted">
+            <div className="font-medium text-fg">No evaluation runs yet</div>
+            <p className="mt-1 max-w-prose">
+              Open an agent on <Link to="/agents" className="text-info hover:underline">Agents</Link> and choose <span className="font-medium text-fg">Run evaluation</span> to test one of its versions against a suite, or run <code className="mono">agentrel test run</code> in CI.
+            </p>
+          </div>
+        ))}>
           {(d: any) => (
             <DataTable
               data={d.items}
@@ -186,10 +199,10 @@ export function RunDetail() {
                         selected={(e: any) => e.id === selected}
                         onRowClick={(e: any) => setParams({ execution: e.id })}
                         columns={[
-                          { header: "Scenario", accessorKey: "case_name", cell: ({ row }) => <div className="max-w-[340px]"><div className="truncate">{row.original.case_name}</div><div className="mono truncate text-faint">{row.original.case_key}#{row.original.repeat_index}</div></div> },
-                          { header: "Severity", meta: { width: "8rem" }, accessorKey: "severity", cell: (c) => <Status value={c.getValue()} slot="md" /> },
-                          { header: "Status", meta: { width: "9.5rem" }, accessorKey: "status", cell: (c) => <Status value={c.getValue()} slot="lg" /> },
-                          { header: "Failures", meta: { width: "36%" }, id: "f", cell: ({ row }) => <span className="line-clamp-2 max-w-[280px] text-xs text-muted">{row.original.failures[0] ?? row.original.error ?? ""}</span> },
+                          { header: "Scenario", accessorKey: "case_name", cell: ({ row }) => <div className="min-w-0"><div className="line-clamp-2 whitespace-normal [overflow-wrap:anywhere]" title={row.original.case_name}>{row.original.case_name}</div><div className="mono truncate text-faint">{row.original.case_key}#{row.original.repeat_index}</div></div> },
+                          { header: "Severity", meta: { width: "7rem" }, accessorKey: "severity", cell: (c) => <Status value={c.getValue()} slot="md" /> },
+                          { header: "Status", meta: { width: "8rem" }, accessorKey: "status", cell: (c) => <Status value={c.getValue()} slot="lg" /> },
+                          { header: "Failures", id: "f", cell: ({ row }) => <span className="line-clamp-2 whitespace-normal text-xs text-muted [overflow-wrap:anywhere]">{row.original.failures[0] ?? row.original.error ?? ""}</span> },
                           { header: "Latency", meta: { width: "6rem" }, accessorKey: "latency_ms", cell: (c) => <span className="tabular-nums">{ms(c.getValue())}</span> },
                         ]}
                       />
@@ -289,7 +302,7 @@ function ExecutionPanel({ id, onClose }: { id: string; onClose: () => void }) {
                     <div key={r.index}>
                       <button className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left hover:bg-subtle" onClick={() => setOpen(open === r.index ? null : r.index)}>
                         <Status value={r.status} slot />
-                        <span className="shrink-0 font-medium" title={r.evaluator}>{evaluatorLabel(r.evaluator)}</span>
+                        <span className="shrink-0 font-medium" title={r.evaluator}>{resultName(r)}</span>
                         {r.control && <Badge tone="warn" className="shrink-0">{controlLabel(r.control)}</Badge>}
                         {!r.required && <Badge>optional</Badge>}
                         <span className="min-w-0 flex-1 truncate text-muted">{r.reason}</span>
