@@ -78,6 +78,17 @@ def test_structured_errors_carry_correlation_id(client, api):
     }
 
 
+def test_validation_errors_say_what_is_wrong(client, api):
+    # A malformed id names no resource: 404, like an unknown one (not a schema dump).
+    r = client.get("/api/v1/agents/not-a-uuid", headers=api.headers)
+    assert r.status_code == 404 and r.json()["error"]["code"] == "not_found"
+    # The message carries the first problem; all of them stay in details.
+    r = client.post("/api/v1/agents", headers=api.headers, json={"name": "x"})
+    err = r.json()["error"]
+    assert r.status_code == 422 and err["code"] == "validation_failed"
+    assert err["message"].startswith("slug: ") and err["details"]
+
+
 def test_audit_trail_records_changes(api):
     a = _agent(api)
     _version(api, a["id"])

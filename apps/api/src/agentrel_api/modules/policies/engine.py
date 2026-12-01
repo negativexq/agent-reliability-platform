@@ -491,12 +491,13 @@ def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) 
                 matched = [
                     next((r for r in runs if r.get("runtime_digest") == d), None) for d in used_runtimes
                 ]
-                if any(r is None for r in matched):
+                calibrated = [r for r in matched if r is not None]
+                if len(calibrated) < len(matched):
                     uncalibrated.append(f"{label} (calibrated with other provider settings)")
                     stale.append(label)
                     continue
-                for i, best in enumerate(matched):  # latest calibration of each configuration used
-                    lab = label if len(matched) == 1 else f"{label} #{i + 1}"
+                for i, best in enumerate(calibrated):  # latest calibration of each configuration used
+                    lab = label if len(calibrated) == 1 else f"{label} #{i + 1}"
                     agreement = (best.get("agreement") or {}).get("rate")
                     fpr = (best.get("false_pass_rate") or {}).get("rate")
                     kappa = best.get("kappa")

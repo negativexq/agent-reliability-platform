@@ -190,11 +190,17 @@ def components(release_id: UUID, db: Session = Depends(get_db), p: Principal = D
 
     rel = service.get_release(db, p, release_id)
     av = db.get(AgentVersion, rel.agent_version_id)
+    if av is None:
+        raise NotFound("agent version not found")
     run_ids = [UUID(str(r)) for r in rel.evaluation_run_ids]
     out: dict[str, Any] = {"inventory": tool_inventory(db, p.workspace_id, run_ids, av), "baseline": None}
     base_run = db.get(EvaluationRun, rel.baseline_run_id) if rel.baseline_run_id else None
-    if base_run is not None and base_run.workspace_id == p.workspace_id:
-        base_av = db.get(AgentVersion, base_run.agent_version_id)
+    base_av = (
+        db.get(AgentVersion, base_run.agent_version_id)
+        if base_run is not None and base_run.workspace_id == p.workspace_id
+        else None
+    )
+    if base_av is not None:
         out["baseline"] = {
             "version": base_av.version,
             "changes": component_changes(av, base_av) if base_av.id != av.id else [],

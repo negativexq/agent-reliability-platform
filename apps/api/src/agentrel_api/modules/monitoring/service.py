@@ -20,6 +20,7 @@ import hashlib
 import logging
 import re
 from collections import Counter
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -457,7 +458,7 @@ def _iso(t: datetime | None) -> str | None:
     return t.isoformat() if t else None
 
 
-def _window(rows: list[Any], labels: dict[UUID, str]) -> dict[str, Any]:
+def _window(rows: Sequence[Any], labels: dict[UUID, str]) -> dict[str, Any]:
     n, failed = len(rows), sum(r.status == "failed" for r in rows)
     lo_hi = wilson_interval(failed, n)
     versions = Counter(labels.get(r.agent_version_id, "unknown") for r in rows)

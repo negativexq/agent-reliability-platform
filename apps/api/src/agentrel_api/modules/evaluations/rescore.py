@@ -11,7 +11,8 @@ carried over, so the re-scored status stays comparable with the stored one.
 """
 
 from collections import Counter, defaultdict
-from typing import Any, Literal
+from collections.abc import Sequence
+from typing import Any, Literal, cast
 from uuid import UUID
 
 from sqlalchemy import select
@@ -20,6 +21,7 @@ from sqlalchemy.orm import Session
 from agentrel_api.modules.evaluations.cases import apply_faults, case_from_scenario
 from agentrel_api.modules.evaluations.engine import derive_status
 from agentrel_api.modules.evaluations.evaluators.base import EvaluationResult as Result
+from agentrel_api.modules.evaluations.evaluators.base import Status
 from agentrel_api.modules.evaluations.evaluators.registry import is_semantic
 from agentrel_api.modules.evaluations.models import EvaluationResult, ScenarioExecution
 from agentrel_api.modules.scenarios.models import Scenario, ScenarioVersion
@@ -35,7 +37,7 @@ def _offline(a: Assertion) -> bool:
     return is_semantic(a.type) or a.type == "latency_threshold"
 
 
-def _latest_cases(db: Session, workspace_id: UUID, execs: list[ScenarioExecution]) -> dict[UUID, Any]:
+def _latest_cases(db: Session, workspace_id: UUID, execs: Sequence[ScenarioExecution]) -> dict[UUID, Any]:
     """Recorded scenario version id -> (latest case, latest version number)."""
     ids = {e.scenario_version_id for e in execs if e.scenario_version_id}
     if not ids:
@@ -126,7 +128,7 @@ def rescore(db: Session, workspace_id: UUID, run_id: UUID, source: Source) -> di
             Result(
                 r.evaluator,
                 r.evaluator_version,
-                r.status,
+                cast(Status, r.status),  # stored rows hold a valid status (check constraint)
                 r.reason,
                 r.score,
                 {},
@@ -166,15 +168,15 @@ def rescore(db: Session, workspace_id: UUID, run_id: UUID, source: Source) -> di
             }
         )
 
-    before = Counter(i["before"] for i in items)
-    after = Counter(i["after"] for i in items)
+    before_counts = Counter(i["before"] for i in items)
+    after_counts = Counter(i["after"] for i in items)
     return {
         "run_id": run_id,
         "source": source,
         "rescored": len(items),
         "changed": sum(i["changed"] for i in items),
-        "before": dict(before),
-        "after": dict(after),
+        "before": dict(before_counts),
+        "after": dict(after_counts),
         "carried_over": dict(carried),
         "items": items,
         "skipped": skipped,

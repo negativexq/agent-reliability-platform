@@ -1,5 +1,6 @@
 import logging
 import uuid
+from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -32,6 +33,18 @@ from agentrel_api.modules.security.router import router as security_router
 from agentrel_api.modules.tracing.router import router as tracing_router
 
 log = logging.getLogger("agentrel.api")
+
+
+def _validation_message(errors: list[Any]) -> str:
+    """The first problem in words ("assertions: check 1 (...): ..."), so clients that show only
+    the message still say what to fix; every error stays in `details`."""
+    if not errors:
+        return "request validation failed"
+    e = errors[0]
+    where = ".".join(str(p) for p in e.get("loc", ())[1:])
+    msg = str(e.get("msg", "invalid value")).removeprefix("Value error, ")
+    more = f" (and {len(errors) - 1} more)" if len(errors) > 1 else ""
+    return f"{where}: {msg}{more}" if where else f"{msg}{more}"
 
 
 def _error(status: int, code: str, message: str, details: object = None) -> JSONResponse:
@@ -86,7 +99,11 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
-        return _error(422, "validation_failed", "request validation failed", jsonable(exc.errors()))
+        errors = list(exc.errors())
+        if errors and all(e.get("loc", ("",))[0] == "path" for e in errors):
+            # a malformed id names no resource: same answer as an unknown one
+            return _error(404, "not_found", "not found")
+        return _error(422, "validation_failed", _validation_message(errors), jsonable(errors))
 
     @app.exception_handler(Exception)
     async def unhandled(_: Request, exc: Exception) -> JSONResponse:

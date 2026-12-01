@@ -72,6 +72,7 @@ def sign_in(body: SignIn, db: Session = Depends(get_db)) -> dict[str, Any]:
         recent.append(now)
         raise Unauthorized("Wrong email or password.")
     recent.clear()
+    assert user is not None  # verify_password fails without a stored hash
     raw = generate_key()
     k = ApiKey(
         workspace_id=membership.workspace_id,
@@ -94,7 +95,7 @@ def sign_out(p: Principal = Depends(reader), db: Session = Depends(get_db)) -> d
     """Revokes the calling key when it came from a sign-in; other API keys are left alone."""
     k = db.get(ApiKey, p.api_key_id, with_for_update=True)
     revoked = k is not None and k.name == SIGN_IN_KEY_NAME and k.revoked_at is None
-    if revoked:
+    if revoked and k is not None:
         k.revoked_at = utcnow()
         record(db, p, "auth.sign_out", "user", p.user_id, data={"api_key": k.prefix})
     db.commit()
