@@ -57,11 +57,21 @@ function useSiblingLabel(ref: RefObject<HTMLElement | null>, id: string, explici
   }, [ref, id, explicit]);
 }
 
-export function Input(props: React.InputHTMLAttributes<HTMLInputElement>) {
+/** Calls every ref with the node: the component's own and one passed in (React 19 `ref` prop,
+ * e.g. react-hook-form's register()), so neither silently replaces the other. */
+function useMergedRef<T>(own: RefObject<T | null>, outer?: React.Ref<T>) {
+  return (node: T | null) => {
+    own.current = node;
+    if (typeof outer === "function") outer(node);
+    else if (outer) (outer as React.RefObject<T | null>).current = node;
+  };
+}
+
+export function Input({ ref: outer, ...props }: React.InputHTMLAttributes<HTMLInputElement> & { ref?: React.Ref<HTMLInputElement> }) {
   const ref = useRef<HTMLInputElement>(null);
   const auto = useId();
   useSiblingLabel(ref, props.id ?? auto, props.id);
-  return <input id={auto} {...props} ref={ref} className={fieldCls(cx("h-8", props.className))} />;
+  return <input id={auto} {...props} ref={useMergedRef(ref, outer)} className={fieldCls(cx("h-8", props.className))} />;
 }
 
 type SelectOption = { value: string; label: ReactNode; text: string; disabled: boolean };
@@ -253,11 +263,11 @@ export function Select({ value, onChange, children, className, disabled, id, "ar
   );
 }
 
-export function Textarea(props: React.TextareaHTMLAttributes<HTMLTextAreaElement>) {
+export function Textarea({ ref: outer, ...props }: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { ref?: React.Ref<HTMLTextAreaElement> }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const auto = useId();
   useSiblingLabel(ref, props.id ?? auto, props.id);
-  return <textarea id={auto} spellCheck={false} {...props} ref={ref} className={fieldCls(cx("mono leading-relaxed", props.className))} />;
+  return <textarea id={auto} spellCheck={false} {...props} ref={useMergedRef(ref, outer)} className={fieldCls(cx("mono leading-relaxed", props.className))} />;
 }
 
 export function Label({ children, hint }: { children: ReactNode; hint?: string }) {

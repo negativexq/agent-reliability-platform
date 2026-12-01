@@ -23,7 +23,7 @@ export function RunDialog({ open, onClose, versions, defaultVersion }: { open: b
   const datasets = useQuery({ queryKey: ["datasets"], queryFn: () => api("/datasets"), enabled: open });
   const qc = useQueryClient();
   const nav = useNavigate();
-  const { register, handleSubmit, formState } = useForm<Form>({
+  const { register, handleSubmit, formState, watch, setValue } = useForm<Form>({
     resolver: zodResolver(schema),
     defaultValues: { agent_version_id: defaultVersion ?? versions[0]?.id, suite_id: "", dataset_version_id: "", repeat: "" },
   });
@@ -43,12 +43,19 @@ export function RunDialog({ open, onClose, versions, defaultVersion }: { open: b
     },
   });
   const err = formState.errors;
+  // Select is a controlled component (value + onChange(e.target.value)) without a name, so it
+  // is bound through watch/setValue rather than register().
+  const bind = (k: "agent_version_id" | "suite_id" | "dataset_version_id") => ({
+    value: watch(k) ?? "",
+    onChange: (e: { target: { value: string } }) =>
+      setValue(k, e.target.value, { shouldValidate: formState.isSubmitted, shouldDirty: true }),
+  });
   return (
     <Dialog open={open} onClose={onClose} title="Run evaluation">
       <form className="space-y-3" onSubmit={handleSubmit((f) => m.mutate(f))}>
         <div>
           <Label>Agent version</Label>
-          <Select {...register("agent_version_id")}>
+          <Select aria-label="Agent version" {...bind("agent_version_id")}>
             {versions.map((v) => (
               <option key={v.id} value={v.id}>{v.version}</option>
             ))}
@@ -57,7 +64,7 @@ export function RunDialog({ open, onClose, versions, defaultVersion }: { open: b
         <div className="grid grid-cols-2 gap-3">
           <div>
             <Label>Test suite</Label>
-            <Select {...register("suite_id")}>
+            <Select aria-label="Test suite" {...bind("suite_id")}>
               <option value="">—</option>
               {(suites.data ?? []).map((s: any) => (
                 <option key={s.id} value={s.id}>{s.name} ({s.scenarios.length})</option>
@@ -66,7 +73,7 @@ export function RunDialog({ open, onClose, versions, defaultVersion }: { open: b
           </div>
           <div>
             <Label hint="latest version">Dataset</Label>
-            <Select {...register("dataset_version_id")}>
+            <Select aria-label="Dataset" {...bind("dataset_version_id")}>
               <option value="">—</option>
               {(datasets.data ?? []).filter((d: any) => d.latest_version).map((d: any) => (
                 <option key={d.id} value={d.latest_version.id}>{d.slug} v{d.latest_version.version}</option>
