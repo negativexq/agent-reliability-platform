@@ -18,6 +18,9 @@ export function OverviewPage() {
       <Query q={q} skeleton="content">
         {(d: any) => {
           const dec = d.counts.release_decisions;
+          // Open critical failures: those in each agent's latest run. The findings list below is
+          // capped at the 10 newest, so its length is not a count.
+          const openCritical = d.fleet.reduce((n: number, a: any) => n + (a.last_run?.critical_failures ?? 0), 0);
           return (
             <div className="space-y-4">
               <GettingStarted />
@@ -26,7 +29,7 @@ export function OverviewPage() {
                 <Stat icon={TriangleAlert} label="Needs attention" value={d.counts.agents_attention} tone={d.counts.agents_attention ? "warn" : undefined} hint="critical failures or a blocked release" />
                 <Stat icon={FlaskConical} label="Evaluation runs" value={d.counts.runs} bars={[...d.recent_runs].reverse().map((r: any) => r.pass_rate ?? null)} hint="pass rate of the latest runs" />
                 <Stat icon={ShieldX} label="Blocked releases" value={dec.BLOCK ?? 0} tone={dec.BLOCK ? "fail" : undefined} foot={[["Passed", dec.PASS ?? 0], ["In review", dec.REVIEW ?? 0]]} />
-                <Stat icon={AlertOctagon} label="Critical findings" value={d.critical_findings.length} tone={d.critical_findings.length ? "fail" : "pass"} hint="most recent 10" />
+                <Stat icon={AlertOctagon} label="Critical failures" value={openCritical} tone={openCritical ? "fail" : "pass"} hint="in each agent's latest run" />
               </div>
 
               <Panel title="Agent fleet" description="Latest version, last evaluation and release state of every agent." pad={false}>

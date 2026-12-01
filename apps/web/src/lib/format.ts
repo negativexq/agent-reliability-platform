@@ -37,7 +37,10 @@ export function ago(iso: string | null | undefined) {
   if (s < 60) return `${Math.max(0, Math.round(s))}s ago`;
   if (s < 3600) return `${Math.round(s / 60)}m ago`;
   if (s < 86400) return `${Math.round(s / 3600)}h ago`;
-  return new Date(iso).toLocaleDateString(LOCALE, { month: "short", day: "numeric", year: "numeric" });
+  const d = new Date(iso);
+  // The year only when it is not this one: "Nov 30" fits a narrow date column, "Nov 30, 2026" does not.
+  const year = d.getFullYear() === new Date().getFullYear() ? undefined : "numeric";
+  return d.toLocaleDateString(LOCALE, { month: "short", day: "numeric", year });
 }
 
 export function dt(iso: string | null | undefined) {

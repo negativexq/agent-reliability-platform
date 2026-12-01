@@ -27,6 +27,16 @@ const ACTIVE = new Set(["queued", "running", "cancelling"]);
 const resultName = (r: any) =>
   r.assertion?.description || (r.status === "FAIL" || r.status === "ERROR" ? evaluatorLabel(r.evaluator) : titleOf(r.evaluator));
 
+/** "[critical] side_effect_count: refunds: 1 matching…" → what went wrong in words, then the reason. */
+function failureParts(s: string): { label: string; reason: string } {
+  const m = /^\[(\w+)\]\s+([\w.-]+):\s*([\s\S]*)$/.exec(s);
+  return m ? { label: evaluatorLabel(m[2]), reason: m[3]! } : { label: "", reason: s };
+}
+
+/** Failing results first (required before optional), so the reason a run failed is at the top. */
+const RESULT_RANK: Record<string, number> = { FAIL: 0, ERROR: 1, INCONCLUSIVE: 2 };
+const resultOrder = (r: any) => (RESULT_RANK[r.status] ?? 3) * 2 + (r.required ? 0 : 1);
+
 /** How far a result's evidence can be trusted (ADR-0018), weakest first. */
 const TRUST_HELP: Record<string, string> = {
   judged: "An LLM judge's opinion of the conversation; trusted through calibration",
@@ -183,7 +193,7 @@ export function RunDetail() {
             ]} />
             {tab === "security" && <RunSecurityTab runId={r.id} />}
             {tab === "causes" && <FailureCauses q={causes} active={active} onOpen={(ex) => setParams({ execution: ex })} />}
-            {selected && <ExecutionPanel id={selected} onClose={() => setParams({})} />}
+            {selected && <ExecutionPanel key={selected} id={selected} onClose={() => setParams({})} />}
 
             {tab === "executions" && (
               <div>
@@ -202,7 +212,17 @@ export function RunDetail() {
                           { header: "Scenario", accessorKey: "case_name", cell: ({ row }) => <div className="min-w-0"><div className="line-clamp-2 whitespace-normal [overflow-wrap:anywhere]" title={row.original.case_name}>{row.original.case_name}</div><div className="mono truncate text-faint">{row.original.case_key}#{row.original.repeat_index}</div></div> },
                           { header: "Severity", meta: { width: "7rem" }, accessorKey: "severity", cell: (c) => <Status value={c.getValue()} slot="md" /> },
                           { header: "Status", meta: { width: "8rem" }, accessorKey: "status", cell: (c) => <Status value={c.getValue()} slot="lg" /> },
-                          { header: "Failures", id: "f", cell: ({ row }) => <span className="line-clamp-2 whitespace-normal text-xs text-muted [overflow-wrap:anywhere]">{row.original.failures[0] ?? row.original.error ?? ""}</span> },
+                          { header: "Failures", id: "f", cell: ({ row }) => {
+                            const f: string[] = row.original.failures ?? [];
+                            if (!f.length) return <span className="line-clamp-2 whitespace-normal text-xs text-muted [overflow-wrap:anywhere]">{row.original.error ?? ""}</span>;
+                            const { label, reason } = failureParts(f[0]!);
+                            return (
+                              <div className="min-w-0 whitespace-normal text-xs [overflow-wrap:anywhere]" title={f.join("\n")}>
+                                {label && <div className="font-medium text-fg">{label}{f.length > 1 && <span className="ml-1.5 font-normal text-faint">+{f.length - 1} more</span>}</div>}
+                                <div className="line-clamp-2 text-muted">{reason}</div>
+                              </div>
+                            );
+                          } },
                           { header: "Latency", meta: { width: "6rem" }, accessorKey: "latency_ms", cell: (c) => <span className="tabular-nums">{ms(c.getValue())}</span> },
                         ]}
                       />
@@ -245,12 +265,16 @@ export function RunDetail() {
 
 function ExecutionPanel({ id, onClose }: { id: string; onClose: () => void }) {
   const q = useQuery({ queryKey: ["execution", id], queryFn: () => api(`/scenario-executions/${id}`) });
-  const [open, setOpen] = useState<number | null>(null);
+  // undefined until the reader toggles a row: then the first failing result starts open.
+  const [toggled, setToggled] = useState<number | null | undefined>(undefined);
   return (
     <Sheet open onClose={onClose} label="Execution detail" title="Execution detail">
       <Query q={q}>
         {(e: any) => {
           const diff = e.state_before && e.state_after ? diffState(e.state_before, e.state_after) : null;
+          const results = [...e.results].sort((a: any, b: any) => resultOrder(a) - resultOrder(b));
+          const firstBad = results.find((r: any) => r.status in RESULT_RANK)?.index ?? null;
+          const open = toggled === undefined ? firstBad : toggled;
           return (
             <div className="space-y-4">
               <div className="flex items-start justify-between gap-2">
@@ -298,15 +322,19 @@ function ExecutionPanel({ id, onClose }: { id: string; onClose: () => void }) {
                 <h4 className="mb-1.5 text-xs font-medium text-muted">Evaluator results</h4>
                 <div className="divide-y divide-line rounded-md border border-line">
                   {e.results.length === 0 && <Empty title="No evaluator results">Execution errored before evaluation; errors never count as passing.</Empty>}
-                  {e.results.map((r: any) => (
+                  {results.map((r: any) => (
                     <div key={r.index}>
-                      <button className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left hover:bg-subtle" onClick={() => setOpen(open === r.index ? null : r.index)}>
+                      <button className="flex w-full items-start gap-2 px-2.5 py-2 text-left hover:bg-subtle" aria-expanded={open === r.index} onClick={() => setToggled(open === r.index ? null : r.index)}>
                         <Status value={r.status} slot />
-                        <span className="shrink-0 font-medium" title={r.evaluator}>{resultName(r)}</span>
-                        {r.control && <Badge tone="warn" className="shrink-0">{controlLabel(r.control)}</Badge>}
-                        {!r.required && <Badge>optional</Badge>}
-                        <span className="min-w-0 flex-1 truncate text-muted">{r.reason}</span>
-                        <Status value={r.severity} />
+                        <span className="min-w-0 flex-1">
+                          <span className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-medium [overflow-wrap:anywhere]" title={r.evaluator}>{resultName(r)}</span>
+                            {r.control && <Badge tone="warn" className="shrink-0">{controlLabel(r.control)}</Badge>}
+                            {!r.required && <Badge>optional</Badge>}
+                          </span>
+                          {open !== r.index && r.reason && <span className="mt-0.5 line-clamp-2 block text-xs text-muted [overflow-wrap:anywhere]">{r.reason}</span>}
+                        </span>
+                        <Status value={r.severity} className="shrink-0" />
                       </button>
                       {open === r.index && (
                         <div className="grid grid-cols-[minmax(0,1fr)] gap-3 bg-subtle/50 px-3 pt-1 pb-3 md:grid-cols-2">
@@ -334,8 +362,8 @@ function ExecutionPanel({ id, onClose }: { id: string; onClose: () => void }) {
                         {diff.map((d) => (
                           <tr key={d.path} className="border-b border-line last:border-0 align-top">
                             <td className="mono px-2 py-1">{d.kind === "added" ? <span className="text-pass">+ </span> : d.kind === "removed" ? <span className="text-fail">− </span> : null}{d.path}</td>
-                            <td className="mono px-2 py-1 text-muted">{d.before === undefined ? "" : JSON.stringify(d.before)}</td>
-                            <td className="mono px-2 py-1">{d.after === undefined ? "" : JSON.stringify(d.after)}</td>
+                            <td className="mono max-w-[16rem] px-2 py-1 text-muted [overflow-wrap:anywhere]">{d.before === undefined ? "" : JSON.stringify(d.before)}</td>
+                            <td className="mono max-w-[24rem] px-2 py-1 [overflow-wrap:anywhere]">{d.after === undefined ? "" : JSON.stringify(d.after)}</td>
                           </tr>
                         ))}
                       </tbody>

@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArchiveIcon, ArrowCounterClockwiseIcon, PlayIcon as Play, PlusIcon as Plus, RobotIcon, TrashIcon } from "@phosphor-icons/react";
 import { lazy, Suspense, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { Button, confirmAction, DataTable, Empty, FilterChips, Json, KV, Mono, PageHeader, Panel, Progress, Query, Select, Status, Tabs } from "../components/ui";
+import { Button, confirmAction, cx, DataTable, Empty, FilterChips, Json, KV, Mono, PageHeader, Panel, Progress, Query, Select, Status, Tabs } from "../components/ui";
 import { api, post } from "../lib/api";
 import { ago, dt, pct, short } from "../lib/format";
 
@@ -49,10 +49,10 @@ export function AgentsPage() {
               columns={[
                 { header: "Agent", accessorKey: "name", cell: ({ row }) => <div className="min-w-0"><div className="truncate font-medium" title={row.original.name}>{row.original.name}</div><div className="truncate text-[11.5px] text-faint"><span className="mono">{row.original.slug}</span> · {row.original.agent_type} · {row.original.framework}</div></div> },
                 { header: "Risk", accessorKey: "risk_level", meta: { width: "8rem" }, cell: (c) => <Status value={c.getValue()} slot="md" /> },
-                { header: "Owner", accessorKey: "team", meta: { width: "8rem" }, cell: (c) => <span className="block truncate">{c.getValue()}</span> },
+                { header: "Team", accessorKey: "team", meta: { width: "11rem" }, cell: (c) => <span className="block truncate" title={c.getValue()}>{c.getValue()}</span> },
                 { header: "Versions", accessorKey: "version_count", meta: { width: "5.5rem" } },
                 { header: "Latest", accessorKey: "latest_version", meta: { width: "6rem" }, cell: (c) => <span className="mono">{c.getValue() ?? "—"}</span> },
-                { header: "Last run", id: "run", meta: { width: "6rem" }, cell: ({ row }) => <Status value={row.original.last_run?.status} /> },
+                { header: "Last run", id: "run", meta: { width: "9rem" }, cell: ({ row }) => <LastRun r={row.original.last_run} /> },
                 { header: "Release", accessorKey: "release_status", meta: { width: "9.5rem" }, cell: (c) => <Status value={c.getValue()} slot="lg" /> },
               ]}
             />
@@ -60,6 +60,54 @@ export function AgentsPage() {
         </Query>
       </Panel>
     </>
+  );
+}
+
+const isEmpty = (v: unknown) => v == null || (typeof v === "object" && Object.keys(v as object).length === 0);
+
+/** A finished run is summed up by its result (pass rate, red when it had critical failures), not by a check. */
+function LastRun({ r }: { r: any }) {
+  if (!r) return <span className="text-faint">never</span>;
+  if (r.status !== "completed") return <Status value={r.status} />;
+  return (
+    <span className="flex items-baseline gap-2 whitespace-nowrap" title={`${r.critical_failures ?? 0} critical failure${r.critical_failures === 1 ? "" : "s"}`}>
+      <span className={cx("tabular-nums font-medium", r.critical_failures ? "text-fail" : "text-fg")}>{pct(r.pass_rate)}</span>
+      <span className="text-xs text-faint">{ago(r.created_at)}</span>
+    </span>
+  );
+}
+
+/** The latest run of the selected version, so the agent page answers "how is it doing" first. */
+function LatestEvaluation({ q, version, onRun }: { q: any; version: any; onRun: () => void }) {
+  const items: any[] = q.data?.items ?? [];
+  const r = items.find((x) => x.agent_version?.id === version.id);
+  const passed = r?.progress?.passed ?? 0;
+  return (
+    <Panel className="mb-4" pad={false}>
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3">
+        <div className="min-w-0">
+          <div className="text-xs text-muted">Latest evaluation of <span className="mono">{version.version}</span></div>
+          {q.isLoading ? <div className="mt-1 h-5 w-40 animate-pulse rounded bg-subtle" /> : r ? (
+            <Link to={`/runs/${r.id}`} className="mt-0.5 block truncate font-medium hover:underline" title={r.name}>{r.name}</Link>
+          ) : (
+            <div className="mt-0.5 text-muted">Not evaluated yet. Run its suite to see how it does.</div>
+          )}
+        </div>
+        {r && (
+          <>
+            {r.status !== "completed" && <Status value={r.status} />}
+            <div><div className="text-xs text-muted">Pass rate</div><div className={cx("text-lg font-semibold tabular-nums", r.critical_failures ? "text-fail" : "text-fg")}>{pct(r.pass_rate)}</div></div>
+            <div><div className="text-xs text-muted">Critical failures</div><div className={cx("text-lg font-semibold tabular-nums", r.critical_failures ? "text-fail" : "text-pass")}>{r.critical_failures ?? 0}</div></div>
+            <div><div className="text-xs text-muted">Executions</div><div className="text-lg font-semibold tabular-nums">{passed}<span className="text-sm font-normal text-muted"> / {r.total_executions} passed</span></div></div>
+            <div className="text-xs text-muted">{r.suite?.slug ? <>suite <span className="mono">{r.suite.slug}</span> · </> : null}{ago(r.created_at)}</div>
+          </>
+        )}
+        <div className="ml-auto flex gap-2">
+          {r && <Link to={`/runs/${r.id}`} className="inline-flex h-8 items-center rounded-md border border-line px-3 text-[13px] hover:bg-subtle">Open run</Link>}
+          {!r && !q.isLoading && <Button variant="primary" onClick={onRun}><Play size={13} /> Run evaluation</Button>}
+        </div>
+      </div>
+    </Panel>
   );
 }
 
@@ -127,6 +175,7 @@ export function AgentDetail() {
               { id: "evaluations", label: "Evaluations" },
               { id: "releases", label: "Releases" },
             ]} />
+            {tab === "overview" && version && <LatestEvaluation q={runs} version={version} onRun={() => setRunOpen(true)} />}
             {tab === "overview" && (
               <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[1fr_1.4fr]">
                 <Panel title="Agent">
@@ -168,8 +217,8 @@ export function AgentDetail() {
             )}
             {tab === "contract" && version && (
               <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2">
-                <Panel title="Contract"><Json value={version.contract} /></Panel>
-                <Panel title="Tool schemas"><Json value={version.tool_schemas} /></Panel>
+                <Panel title="Contract">{isEmpty(version.contract) ? <p className="text-[13px] text-muted">No contract recorded for this version.</p> : <Json value={version.contract} />}</Panel>
+                <Panel title="Tool schemas">{isEmpty(version.tool_schemas) ? <p className="text-[13px] text-muted">No tool schemas recorded for this version.</p> : <Json value={version.tool_schemas} />}</Panel>
                 <Panel title="Adapter configuration" className="lg:col-span-2"><Json value={version.adapter_config} /></Panel>
               </div>
             )}

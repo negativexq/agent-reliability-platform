@@ -38,15 +38,15 @@ export function ChaosLabPage() {
           {(d) => (
             <DataTable<any> data={d.items} pageSize={false} empty="No chaos runs yet. Run a suite with faults (e.g. cs-chaos) or apply a fault profile to any suite." rowHref={(r: any) => `/runs/${r.id}`} columns={[
               { header: "Run", accessorKey: "name", cell: ({ row }) => (
-                <div className="max-w-[340px] min-w-0">
+                <div className="min-w-0">
                   <div className="truncate font-medium">{row.original.name}</div>
                   <div className="mono truncate text-[11.5px] text-faint">{row.original.agent?.slug}@{row.original.agent_version?.version}{row.original.suite?.slug ? ` · ${row.original.suite.slug}` : ""}</div>
                 </div>
               ) },
-              { header: "Faults", id: "f", meta: { hideBelow: "xl" }, cell: ({ row }) => row.original.faults ? <Badge tone="warn">overlay ×{row.original.faults}</Badge> : <span className="text-muted">per scenario</span> },
-              { header: "Recovery", id: "rr", cell: ({ row }) => <span className="tabular-nums">{pct(row.original.resilience?.recovery_rate)}</span> },
-              { header: "Fired / not fired", id: "ff", meta: { hideBelow: "xl" }, cell: ({ row }) => row.original.resilience ? <span className="tabular-nums">{row.original.resilience.faults_fired} / <span className={row.original.resilience.faults_not_triggered ? "text-warn" : ""}>{row.original.resilience.faults_not_triggered}</span></span> : "—" },
-              { header: "Problems", id: "p", cell: ({ row }) => {
+              { header: "Faults", id: "f", meta: { hideBelow: "xl", width: "8rem" }, cell: ({ row }) => row.original.faults ? <Badge tone="warn">overlay ×{row.original.faults}</Badge> : <span className="text-muted">per scenario</span> },
+              { header: "Recovery", id: "rr", meta: { width: "6.5rem" }, cell: ({ row }) => <span className="tabular-nums">{pct(row.original.resilience?.recovery_rate)}</span> },
+              { header: "Fired / not fired", id: "ff", meta: { hideBelow: "xl", width: "8.5rem" }, cell: ({ row }) => row.original.resilience ? <span className="tabular-nums">{row.original.resilience.faults_fired} / <span className={row.original.resilience.faults_not_triggered ? "text-warn" : ""}>{row.original.resilience.faults_not_triggered}</span></span> : "—" },
+              { header: "Problems", id: "p", meta: { width: "11rem" }, cell: ({ row }) => {
                 const r = row.original.resilience;
                 if (!r) return <span className="text-faint">—</span>;
                 const fs = r.false_success_reports ?? 0, dup = r.duplicate_side_effects ?? 0;
@@ -58,8 +58,8 @@ export function ChaosLabPage() {
                   </span>
                 );
               } },
-              { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} slot="md" /> },
-              { header: "Created", accessorKey: "created_at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
+              { header: "Status", accessorKey: "status", meta: { width: "7.5rem" }, cell: (c) => <Status value={c.getValue()} slot="md" /> },
+              { header: "Created", accessorKey: "created_at", meta: { width: "6.5rem" }, cell: (c) => <span className="whitespace-nowrap text-muted">{ago(c.getValue())}</span> },
             ]} />
           )}
         </Query>
@@ -240,15 +240,15 @@ export function MutationLabPage() {
           {(d) => (
             <DataTable<any> data={d.items} pageSize={false} empty="No mutation runs yet. Start one from a completed run to see whether its tests catch planted defects." rowHref={(m: any) => `/mutations/${m.id}`} columns={[
               { header: "Run", accessorKey: "name", cell: ({ row }) => (
-                <div className="max-w-[340px] min-w-0">
+                <div className="min-w-0">
                   <div className="truncate font-medium">{row.original.name}</div>
                   <div className="mono truncate text-[11.5px] text-faint">{row.original.agent?.slug}@{row.original.agent_version} · {row.original.kind}</div>
                 </div>
               ) },
-              { header: "Score", accessorKey: "score", cell: (c) => <span className="tabular-nums">{pct(c.getValue(), 0)}</span> },
-              { header: "Killed / survived", id: "ks", meta: { hideBelow: "xl" }, cell: ({ row }) => row.original.total != null ? <span className="tabular-nums"><span className="text-pass">{row.original.killed}</span> / <span className={row.original.survived ? "text-fail" : ""}>{row.original.survived}</span></span> : "—" },
-              { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} slot="md" /> },
-              { header: "Created", accessorKey: "created_at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
+              { header: "Score", accessorKey: "score", meta: { width: "6rem" }, cell: (c) => <span className="tabular-nums">{pct(c.getValue(), 0)}</span> },
+              { header: "Killed / survived", id: "ks", meta: { hideBelow: "xl", width: "9rem" }, cell: ({ row }) => row.original.total != null ? <span className="tabular-nums"><span className="text-pass">{row.original.killed}</span> / <span className={row.original.survived ? "text-fail" : ""}>{row.original.survived}</span></span> : "—" },
+              { header: "Status", accessorKey: "status", meta: { width: "7.5rem" }, cell: (c) => <Status value={c.getValue()} slot="md" /> },
+              { header: "Created", accessorKey: "created_at", meta: { width: "6.5rem" }, cell: (c) => <span className="whitespace-nowrap text-muted">{ago(c.getValue())}</span> },
             ]} />
           )}
         </Query>

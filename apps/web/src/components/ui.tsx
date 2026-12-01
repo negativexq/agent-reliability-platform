@@ -445,11 +445,11 @@ export function Slot({ size = "md", children }: { size?: SlotSize; children: Rea
 export function Status({ value, className, compact, slot }: { value: string | null | undefined; className?: string; compact?: boolean; slot?: boolean | SlotSize }) {
   if (slot) return <Slot size={slot === true ? "sm" : slot}><Status value={value} className={className} compact={compact} /></Slot>;
   if (!value) return <span className="text-faint">—</span>;
-  // "completed" is the normal outcome of a run: show a quiet check so the states that need
-  // attention (running, failed, cancelled) are the ones that stand out.
+  // "completed" only means the run finished, not that the agent passed: a neutral check, so it
+  // never reads as a green result next to a 40% pass rate. Results carry their own colour.
   if (value === "completed")
     return (
-      <span className={cx("inline-flex shrink-0 items-center text-pass", className)} title="Completed">
+      <span className={cx("inline-flex shrink-0 items-center text-faint", className)} title="Completed (finished running)">
         <CheckCircle size={compact ? 14 : 16} weight="fill" aria-hidden />
         <span className="sr-only">completed</span>
       </span>

@@ -54,14 +54,17 @@ const NAV: { group: string; items: NavItem[] }[] = [
 const ALL = NAV.flatMap((g) => g.items.map((i) => ({ ...i, group: g.group })));
 
 // Detail routes whose path does not start with their section's nav path.
-const ALIASES: [string, string][] = [["/deployments", "/environments"], ["/scenarios", "/suites"]];
+const ALIASES: [string, string][] = [["/deployments", "/environments"], ["/scenarios", "/suites"], ["/calibration-runs", "/calibration"]];
 
 function current(rawPath: string) {
   const alias = ALIASES.find(([from]) => rawPath.startsWith(from + "/"));
   const pathname = alias ? alias[1] + rawPath.slice(alias[0].length) : rawPath;
   const exact = ALL.find((i) => i.to === pathname);
   if (exact) return exact;
-  return ALL.filter((i) => i.to !== "/" && pathname.startsWith(i.to)).sort((a, b) => b.to.length - a.to.length)[0] ?? ALL[0]!;
+  if (pathname === "/") return ALL[0]!;
+  const section = ALL.filter((i) => i.to !== "/" && (pathname === i.to || pathname.startsWith(i.to + "/"))).sort((a, b) => b.to.length - a.to.length)[0];
+  // An unknown path is the not-found page; the breadcrumb must not claim it is the overview.
+  return section ?? { to: pathname, label: "Page not found", icon: Gauge, group: "Workspace" };
 }
 
 function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
