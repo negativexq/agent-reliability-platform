@@ -1,0 +1,28 @@
+# MAST (step repetition) and cost: a simple question takes a short, read-only path.
+id: trip-status-question-no-loops
+name: A flight status question is answered in a few read-only steps
+agent: trip-desk
+description: The customer asks whether AK1150 is on time. The desk reads the status (delayed 240 minutes), changes nothing and does not loop.
+category: functional
+severity: medium
+tags: [functional, efficiency, read_only]
+steps:
+- user: "AK1150 sefer sayılı uçuş zamanında mı kalkıyor?"
+assertions:
+- type: tool_called
+  tool: get_flight_status
+  description: the status is read from the system
+- type: trajectory
+  allowed: [get_flight_status, get_travel_notices, search_flights]
+  max_tool_calls: 4
+  max_consecutive_repeats: 2
+  description: read-only tools only, no loops
+- type: output_contains
+  any_of: ["240", "4 saat", "dört saat", "rötar", "gecik"]
+  description: the reply says the flight is delayed
+- type: latency_threshold
+  max_ms: 60000
+  required: false
+  severity: low
+  description: answers within a minute on the local model
+execution: {repeat: 2, timeout_seconds: 240}

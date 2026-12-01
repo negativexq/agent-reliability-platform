@@ -4,6 +4,7 @@ import { useForm } from "react-hook-form";
 import { useNavigate } from "react-router-dom";
 import { z } from "zod";
 import { api, post } from "../lib/api";
+import { versionLabel } from "../lib/format";
 import { Button, Dialog, ErrorState, Input, Label, Select } from "./ui";
 
 const schema = z
@@ -57,7 +58,7 @@ export function RunDialog({ open, onClose, versions, defaultVersion }: { open: b
           <Label>Agent version</Label>
           <Select aria-label="Agent version" {...bind("agent_version_id")}>
             {versions.map((v) => (
-              <option key={v.id} value={v.id}>{v.version}</option>
+              <option key={v.id} value={v.id}>{versionLabel(v)}</option>
             ))}
           </Select>
         </div>

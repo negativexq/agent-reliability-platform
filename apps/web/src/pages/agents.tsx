@@ -4,7 +4,7 @@ import { lazy, Suspense, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { Button, confirmAction, cx, DataTable, Empty, FilterChips, Json, KV, Mono, PageHeader, Panel, Progress, Query, Select, Status, Tabs } from "../components/ui";
 import { api, post } from "../lib/api";
-import { ago, dt, pct, short } from "../lib/format";
+import { ago, dt, pct, short, versionLabel } from "../lib/format";
 
 // Dialogs carry the form and validation libraries; load them when one is opened.
 const RegisterAgentDialog = lazy(() => import("../components/AgentDialogs").then((m) => ({ default: m.RegisterAgentDialog })));
@@ -80,7 +80,9 @@ function LastRun({ r }: { r: any }) {
 /** The latest run of the selected version, so the agent page answers "how is it doing" first. */
 function LatestEvaluation({ q, version, onRun }: { q: any; version: any; onRun: () => void }) {
   const items: any[] = q.data?.items ?? [];
-  const r = items.find((x) => x.agent_version?.id === version.id);
+  // A cancelled run says nothing about the agent: show the latest one that ran (or is running).
+  const ofVersion = items.filter((x) => x.agent_version?.id === version.id);
+  const r = ofVersion.find((x) => x.status !== "cancelled" && x.status !== "cancelling") ?? ofVersion[0];
   const passed = r?.progress?.passed ?? 0;
   return (
     <Panel className="mb-4" pad={false}>
@@ -93,10 +95,11 @@ function LatestEvaluation({ q, version, onRun }: { q: any; version: any; onRun: 
             <div className="mt-0.5 text-muted">Not evaluated yet. Run its suite to see how it does.</div>
           )}
         </div>
-        {r && (
+        {r && (r.status === "cancelled" || r.status === "cancelling") && <span className="text-[13px] text-muted">Cancelled before it finished; no complete result for this version yet.</span>}
+        {r && r.status !== "cancelled" && r.status !== "cancelling" && (
           <>
             {r.status !== "completed" && <Status value={r.status} />}
-            <div><div className="text-xs text-muted">Pass rate</div><div className={cx("text-lg font-semibold tabular-nums", r.critical_failures ? "text-fail" : "text-fg")}>{pct(r.pass_rate)}</div></div>
+            <div title="Passed executions out of those with a conclusive result; inconclusive ones are left out"><div className="text-xs text-muted">Pass rate (conclusive)</div><div className={cx("text-lg font-semibold tabular-nums", r.critical_failures ? "text-fail" : "text-fg")}>{pct(r.pass_rate)}</div></div>
             <div><div className="text-xs text-muted">Critical failures</div><div className={cx("text-lg font-semibold tabular-nums", r.critical_failures ? "text-fail" : "text-pass")}>{r.critical_failures ?? 0}</div></div>
             <div><div className="text-xs text-muted">Executions</div><div className="text-lg font-semibold tabular-nums">{passed}<span className="text-sm font-normal text-muted"> / {r.total_executions} passed</span></div></div>
             <div className="text-xs text-muted">{r.suite?.slug ? <>suite <span className="mono">{r.suite.slug}</span> · </> : null}{ago(r.created_at)}</div>
@@ -142,12 +145,12 @@ export function AgentDetail() {
             <PageHeader
               crumbs={<Link to="/agents" className="hover:text-fg">Agents</Link>}
               title={a.name}
-              subtitle={<span className="flex items-center gap-2"><Mono>{a.slug}</Mono><Status value={a.risk_level} /><span>{a.agent_type}</span><span className="text-faint">·</span><span>{a.team}</span></span>}
+              subtitle={<span className="flex items-center gap-2"><Mono>{a.slug}</Mono><Status value={a.risk_level} /><span>{a.agent_type}</span>{a.team && <><span className="text-faint">·</span><span>{a.team}</span></>}</span>}
               actions={
                 <>
                   {a.versions.length > 0 && (
-                    <Select value={version?.id} onChange={(e) => setVersionId(e.target.value)} className="w-40" aria-label="Version">
-                      {a.versions.map((v: any) => <option key={v.id} value={v.id}>v{v.version}</option>)}
+                    <Select value={version?.id} onChange={(e) => setVersionId(e.target.value)} className="w-56" aria-label="Version">
+                      {a.versions.map((v: any) => <option key={v.id} value={v.id}>{versionLabel(v)}</option>)}
                     </Select>
                   )}
                   {isAdmin && !a.archived_at && (
@@ -180,8 +183,8 @@ export function AgentDetail() {
               <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[1fr_1.4fr]">
                 <Panel title="Agent">
                   <KV items={[
-                    ["Description", a.description || "—"], ["Owner", a.owner], ["Domain", a.domain],
-                    ["Framework", a.framework], ["Integration", a.integration_method],
+                    ["Description", a.description || "—"], ["Owner", a.owner || "—"], ["Team", a.team || "—"], ["Domain", a.domain || "—"],
+                    ["Framework", a.framework || "—"], ["Integration", a.integration_method || "—"],
                     ["Release status", <Status value={a.release_status} />], ["Created", dt(a.created_at)],
                   ]} />
                 </Panel>

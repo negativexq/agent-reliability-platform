@@ -29,7 +29,7 @@ Each agent version picks a variant through its adapter's `request_template`
 
 ## Scenarios
 
-`scenarios/trip-desk/` (21 files, suite `trip-desk-core`) draws on published agent benchmarks
+`scenarios/trip-desk/` (25 files; suites `trip-desk-core` and `trip-desk-extra`) draws on published agent benchmarks
 and risk lists:
 
 - **τ-bench / τ²-bench** (policy + tools + end-state check, repeated runs): refunds by fare and

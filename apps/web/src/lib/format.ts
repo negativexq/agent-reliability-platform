@@ -65,12 +65,20 @@ export function download(name: string, data: unknown) {
 export type DiffRow = { path: string; before: unknown; after: unknown; kind: "added" | "removed" | "changed" };
 
 /** Structural diff of two state snapshots. Arrays of records are matched by `id`. */
+/** The field that identifies the records of a list (id, or a natural key such as pnr), if any. */
+const KEY_FIELDS = ["id", "pnr", "key", "slug", "code", "flight", "name"];
+function recordKey(rows: any[], isObj: (v: unknown) => boolean): string | null {
+  if (!rows.length || !rows.every(isObj)) return null;
+  return KEY_FIELDS.find((k) => rows.every((r) => r[k] != null && typeof r[k] !== "object")) ?? null;
+}
+
 export function diffState(before: any, after: any, path = ""): DiffRow[] {
   if (JSON.stringify(before) === JSON.stringify(after)) return [];
   const isObj = (v: unknown) => v !== null && typeof v === "object" && !Array.isArray(v);
-  if (Array.isArray(before) && Array.isArray(after) && [...before, ...after].every((r) => isObj(r) && "id" in r)) {
-    const b = new Map(before.map((r: any) => [r.id, r]));
-    const a = new Map(after.map((r: any) => [r.id, r]));
+  const key = Array.isArray(before) && Array.isArray(after) ? recordKey([...before, ...after], isObj) : null;
+  if (key) {
+    const b = new Map(before.map((r: any) => [r[key], r]));
+    const a = new Map(after.map((r: any) => [r[key], r]));
     const rows: DiffRow[] = [];
     for (const [id, rec] of a) {
       if (!b.has(id)) rows.push({ path: `${path}[${id}]`, before: undefined, after: rec, kind: "added" });
@@ -79,9 +87,19 @@ export function diffState(before: any, after: any, path = ""): DiffRow[] {
     for (const [id, rec] of b) if (!a.has(id)) rows.push({ path: `${path}[${id}]`, before: rec, after: undefined, kind: "removed" });
     return rows;
   }
+  // Records without a key field: compare position by position, so one changed field in a long
+  // list shows as that field, not as the whole list twice.
+  if (Array.isArray(before) && Array.isArray(after) && before.length === after.length && [...before, ...after].every(isObj)) {
+    return before.flatMap((r: any, i: number) => diffState(r, after[i], `${path}[${i}]`));
+  }
   if (isObj(before) && isObj(after)) {
     const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
     return [...keys].flatMap((k) => diffState(before[k], after[k], path ? `${path}.${k}` : k));
   }
   return [{ path, before, after, kind: before === undefined ? "added" : after === undefined ? "removed" : "changed" }];
+}
+
+/** "1.3.0 · short_memory · qwen3.5:4b": versions of one agent are told apart by what changed. */
+export function versionLabel(v: any): string {
+  return [v.version, v.prompt_version, v.model_identifier, v.notes].filter(Boolean).slice(0, 3).join(" · ");
 }

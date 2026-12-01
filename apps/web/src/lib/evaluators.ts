@@ -18,7 +18,7 @@ const EVALUATOR_LABELS: Record<string, string> = {
   pii_leak: "Personal data leaked",
   required_event: "A required event did not happen",
   retry_behavior: "Retried incorrectly",
-  side_effect_count: "Unexpected side effect in the system",
+  side_effect_count: "Wrong number of records in the system",
   simulation_termination: "Conversation ended the wrong way",
   state_equals: "System state is not what was expected",
   state_unchanged: "System state changed when it should not",
