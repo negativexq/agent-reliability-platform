@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from agentrel_api.core.auth import Principal, reader, writer
 from agentrel_api.core.db import get_db, utcnow
-from agentrel_api.core.errors import NotFound, ValidationFailed
+from agentrel_api.core.errors import Conflict, NotFound, ValidationFailed
 from agentrel_api.core.pagination import page
 from agentrel_api.modules.agents.models import Agent, AgentVersion
 from agentrel_api.modules.evaluations.models import EvaluationResult, ScenarioExecution
@@ -55,7 +55,8 @@ def _trace_labels(db: Session, traces: list[Trace]) -> dict[str, dict[str, Any]]
             for v in db.execute(
                 select(AgentVersion.id, AgentVersion.version, Agent.slug)
                 .join(Agent, Agent.id == AgentVersion.agent_id)
-                .where(AgentVersion.id.in_(version_ids))
+                # a trace only ever names its own workspace's agents
+                .where(AgentVersion.id.in_(version_ids), Agent.workspace_id == traces[0].workspace_id)
             ).all()
         }
         if version_ids
@@ -123,6 +124,12 @@ def _reported_version(db: Session, workspace_id: UUID, items: list[dict[str, Any
 def _store(
     db: Session, p: Principal, spans: list[dict[str, Any]], agent_version_id: UUID | None
 ) -> dict[str, Any]:
+    if agent_version_id is not None and not db.scalar(
+        select(AgentVersion.id).where(
+            AgentVersion.id == agent_version_id, AgentVersion.workspace_id == p.workspace_id
+        )
+    ):
+        raise ValidationFailed(f"unknown agent version {agent_version_id} in this workspace")
     usage.price_spans(db, p.workspace_id, spans)
     stored: list[tuple[str, UUID | None]] = []
     by_trace: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -146,8 +153,16 @@ def _store(
         ).one()
         root = next((s for s in items if not s["parent_span_id"]), items[0])
         has_error = any(s["status"] == "error" for s in items)
-        version = agent_version_id or (existing.agent_version_id if existing else None)
-        version = version or _reported_version(db, p.workspace_id, items)
+        # A trace's agent version is set once, by the first batch that names it; later spans
+        # (a late export, a retry) cannot move the trace, and its checks, to another version.
+        named = agent_version_id or _reported_version(db, p.workspace_id, items)
+        pinned = existing.agent_version_id if existing else None
+        if pinned and named and named != pinned:
+            raise Conflict(
+                f"trace {trace_id} already belongs to agent version {pinned}; "
+                f"spans naming agent version {named} were refused"
+            )
+        version = pinned or named
         if existing is None:
             db.add(
                 Trace(

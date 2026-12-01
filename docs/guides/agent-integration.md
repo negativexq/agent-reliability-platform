@@ -125,7 +125,8 @@ totals include `tool_calls`, `tool_failed` and `tool_blocked`.
 ### Production traces and monitors
 
 To have production traffic checked by monitors, say which agent version produced each trace:
-`agent_version_id` with the native ingest, or the OpenTelemetry resource attributes
+`agent_version_id` with the native ingest (a version of your workspace; a trace keeps the
+first version it names), or the OpenTelemetry resource attributes
 `service.name` (agent slug) and `service.version` with OTLP. Report the user's message and the
 agent's reply on the root span (the turn input and output keys above) so output checks can run.
 See [Production monitoring](production-monitoring.md).

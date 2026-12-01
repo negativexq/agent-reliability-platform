@@ -4,7 +4,13 @@ Flow: the trace ingest calls `schedule` for every trace that names an agent vers
 enabled monitor of that agent samples the trace by a hash of its id and queues a check after a
 short settle delay (later span batches belong to the same trace). The worker runs the
 monitor's checks on the stored spans (`handle_trace`), stores the result as immutable evidence
-and runs both detectors:
+and runs both detectors.
+
+A trace is checked once it is complete: every span's parent arrived and the root span ended.
+An incomplete trace is waited for up to `online_eval_max_wait_s`, then checked anyway, with
+passing trajectory checks made INCONCLUSIVE: a partial trace cannot show that something did
+not happen. Spans that arrive after a check add a new revision of it; the older revision stays
+as evidence and only the newest counts (`current_only`). The detectors:
 
 - a required check with severity `critical` that fails opens (or updates) a critical finding:
   one occurrence is enough (§4.3);
@@ -27,10 +33,10 @@ from uuid import UUID
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
-from sqlalchemy import and_, func, select
+from sqlalchemy import ColumnElement, and_, exists, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from agentrel_api.core.auth import Principal
 from agentrel_api.core.config import get_settings
@@ -245,21 +251,56 @@ def schedule(db: Session, workspace_id: UUID, traces: list[tuple[str, UUID | Non
         )
     ).all()
     settle = get_settings().online_eval_settle_s
+    span_counts = dict(
+        db.execute(
+            select(Trace.trace_id, Trace.span_count).where(
+                Trace.workspace_id == workspace_id, Trace.trace_id.in_([t for t, _ in traces])
+            )
+        ).all()
+    )
     queued = 0
     for trace_id, version in traces:
         for m in monitors:
             if version and agent_of.get(version) == m.agent_id and sampled(m.id, trace_id, m.sample_rate):
+                # one job per state of the trace: a batch with new spans queues a fresh check
+                # (a new revision if the trace was already checked); a re-sent batch does not
+                n = span_counts.get(trace_id, 0)
                 queue.enqueue(
                     db,
                     JOB_KIND,
                     {"monitor_id": str(m.id), "trace_id": trace_id},
                     workspace_id=workspace_id,
-                    dedupe_key=f"online:{m.id}:{trace_id}",
+                    dedupe_key=f"online:{m.id}:{trace_id}:n{n}",
                     delay_s=settle,
                     priority=150,  # behind evaluation runs, which a person is waiting for
                 )
                 queued += 1
     return queued
+
+
+def current_only() -> ColumnElement[bool]:
+    """Filter: only the newest revision of each monitor's check of a trace."""
+    later = aliased(OnlineEvaluation)
+    return ~exists().where(
+        later.monitor_id == OnlineEvaluation.monitor_id,
+        later.trace_id == OnlineEvaluation.trace_id,
+        later.revision > OnlineEvaluation.revision,
+    )
+
+
+def trace_complete(trace: Trace, spans: list[Span]) -> tuple[bool, str]:
+    """Whether every span of the trace has arrived, as far as the spans can tell: each parent
+    is present and the root ended. Returns the reason when it is not."""
+    ids = {s.span_id for s in spans}
+    orphans = sorted({s.parent_span_id for s in spans if s.parent_span_id and s.parent_span_id not in ids})
+    if orphans:
+        return False, f"parent span(s) {', '.join(orphans[:3])} not received"
+    roots = [s for s in spans if not s.parent_span_id]
+    if not roots:
+        return False, "no root span received"
+    if any(r.end_time is None for r in roots):
+        return False, "the root span has not ended"
+    return True, ""
 
 
 # ----------------------------------------------------------------------------- checking
@@ -283,8 +324,11 @@ def _check_out(a: Assertion, raw: dict[str, Any], r: EvaluationResult) -> dict[s
 
 
 def check_trace(
-    m: Monitor, trace: Trace, spans: list[Span]
+    m: Monitor, trace: Trace, spans: list[Span], incomplete: str = ""
 ) -> tuple[str, list[dict[str, Any]], list[EvaluationResult]]:
+    """Runs the monitor's checks. On an incomplete trace (`incomplete` says why) a passing check
+    that reads the tool path is INCONCLUSIVE: missing spans may hold the call it rules out.
+    Failures stand: a forbidden call that was seen happened."""
     ctx = evidence.context(trace, spans)
     results: list[EvaluationResult] = []
     checks: list[dict[str, Any]] = []
@@ -300,6 +344,15 @@ def check_trace(
             r.severity, r.control, r.required = a.severity or m.severity, a.control, a.required
         else:
             r = run_assertion(a, ctx, m.severity)
+            if incomplete and r.status == "PASS" and "trajectory" in EVALUATORS[a.type].needs:
+                passed = r.reason
+                r = EvaluationResult(
+                    a.type,
+                    r.evaluator_version,
+                    "INCONCLUSIVE",
+                    f"trace incomplete ({incomplete}); on the spans received: {passed}",
+                )
+                r.severity, r.control, r.required = a.severity or m.severity, a.control, a.required
         results.append(r)
         checks.append(_check_out(a, raw, r))
     return derive_status(results), checks, results
@@ -311,12 +364,6 @@ def handle_trace(job: ClaimedJob) -> None:
         m = db.get(Monitor, monitor_id)
         if m is None or not m.enabled:
             return
-        if db.scalar(
-            select(OnlineEvaluation.id).where(
-                OnlineEvaluation.monitor_id == m.id, OnlineEvaluation.trace_id == trace_id
-            )
-        ):
-            return  # duplicate delivery
         trace = db.scalar(
             select(Trace).where(Trace.workspace_id == m.workspace_id, Trace.trace_id == trace_id)
         )
@@ -329,7 +376,31 @@ def handle_trace(job: ClaimedJob) -> None:
                 .order_by(Span.start_time)
             )
         )
-        status, checks, results = check_trace(m, trace, spans)
+        latest = db.scalar(
+            select(OnlineEvaluation)
+            .where(OnlineEvaluation.monitor_id == m.id, OnlineEvaluation.trace_id == trace_id)
+            .order_by(OnlineEvaluation.revision.desc())
+            .limit(1)
+        )
+        if latest is not None and latest.span_count >= len(spans):
+            return  # nothing new since the last check (or a duplicate delivery)
+        complete, why = trace_complete(trace, spans)
+        if not complete:
+            waited = (utcnow() - trace.created_at).total_seconds()
+            wait = get_settings().online_eval_max_wait_s
+            if waited < wait:
+                # look again later; a batch with the missing spans queues its own check anyway
+                queue.enqueue(
+                    db,
+                    JOB_KIND,
+                    {"monitor_id": str(m.id), "trace_id": trace_id},
+                    workspace_id=m.workspace_id,
+                    dedupe_key=f"online:{m.id}:{trace_id}:n{len(spans)}:w{int(waited)}",
+                    delay_s=max(get_settings().online_eval_settle_s, min(30.0, wait - waited)),
+                    priority=150,
+                )
+                return
+        status, checks, results = check_trace(m, trace, spans, "" if complete else why)
         inserted = db.execute(
             insert(OnlineEvaluation)
             .values(
@@ -341,15 +412,24 @@ def handle_trace(job: ClaimedJob) -> None:
                 trace_started_at=trace.started_at,
                 status=status,
                 checks=checks,
+                revision=(latest.revision + 1) if latest else 1,
+                span_count=len(spans),
+                trace_complete=complete,
                 created_at=utcnow(),
             )
-            .on_conflict_do_nothing(index_elements=["monitor_id", "trace_id"])
+            .on_conflict_do_nothing(index_elements=["monitor_id", "trace_id", "revision"])
             .returning(OnlineEvaluation.id)
         ).scalar()
         if inserted is None:
-            return
-        for r, c in zip(results, checks, strict=True):
-            if r.required and r.status == "FAIL" and r.severity == "critical":
+            return  # another worker stored this revision first
+        # a critical failure counts once per trace: not again when a later revision repeats it
+        already = {
+            i
+            for i, c in enumerate(latest.checks if latest else [])
+            if c.get("status") == "FAIL" and c.get("severity") == "critical" and c.get("required")
+        }
+        for i, (r, c) in enumerate(zip(results, checks, strict=True)):
+            if r.required and r.status == "FAIL" and r.severity == "critical" and i not in already:
                 _critical(db, m, trace, r, (c.get("assertion") or {}).get("description"))
         if status in ("passed", "failed"):
             detect_regression(db, m)
@@ -497,6 +577,7 @@ def detect_regression(db: Session, m: Monitor) -> dict[str, Any] | None:
             OnlineEvaluation.monitor_id == m.id,
             OnlineEvaluation.monitor_version == m.version,
             OnlineEvaluation.status.in_(("passed", "failed")),
+            current_only(),
         )
         .order_by(OnlineEvaluation.trace_started_at.desc().nulls_last(), OnlineEvaluation.created_at.desc())
         .limit(m.window_size + m.baseline_size)
@@ -708,7 +789,7 @@ def monitor_stats(db: Session, ids: list[UUID]) -> dict[UUID, dict[str, Any]]:
             func.count(),
             func.max(OnlineEvaluation.created_at),
         )
-        .where(OnlineEvaluation.monitor_id.in_(ids))
+        .where(OnlineEvaluation.monitor_id.in_(ids), current_only())
         .group_by(OnlineEvaluation.monitor_id, OnlineEvaluation.status)
     ):
         c = counts[mid]
@@ -719,6 +800,7 @@ def monitor_stats(db: Session, ids: list[UUID]) -> dict[UUID, dict[str, Any]]:
         .where(
             OnlineEvaluation.monitor_id.in_(ids),
             OnlineEvaluation.created_at >= since,
+            current_only(),
         )
         .group_by(OnlineEvaluation.monitor_id, OnlineEvaluation.status)
     ):

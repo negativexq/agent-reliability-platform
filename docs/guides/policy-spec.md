@@ -15,7 +15,7 @@ quality:                         # task_success_rate | tool_call_accuracy | sche
   task_success_rate: {min: 0.95, lower_bound_min: 0.90}   # lower_bound_min = Wilson 95% lower bound
 category_success_rate:
   business_invariant: {min: 1.0}
-critical_constraints:            # count of FAILed assertions carrying this control
+critical_constraints:            # FAILed assertions carrying this control; INCONCLUSIVE if no required one decided
   approval_bypasses: {max: 0, control: approval_bypass}
 performance:                     # p50/p95/p99/max_latency_ms, cost_per_run_usd
   max_latency_ms: {max: 15000}
@@ -38,6 +38,11 @@ release:
 
 - `task_success_rate` is computed over conclusive executions (passed + failed). Errors and
   inconclusive executions are reported separately and independently prevent PASS.
+- A `critical_constraints` rule is `FAIL` when the control was violated more than `max` times
+  (any result that carries the control counts). It is `PASS` only when at least one *required*
+  assertion of that control reached a verdict. When only optional or inconclusive results touch
+  the control, nothing showed it holds, and the rule is `INCONCLUSIVE`. No assertion of the
+  control at all is `MISSING_EVIDENCE`.
 - `required_suites` are matched against the union of executed scenario `tags` and `category`.
 - `p95_latency_ms` needs ≥ 20 samples, `p99_latency_ms` ≥ 100; otherwise the rule is
   `MISSING_EVIDENCE`, not a guessed value.

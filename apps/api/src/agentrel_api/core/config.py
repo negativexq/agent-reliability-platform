@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     # Online evaluation waits this long after a trace's spans arrive before checking it, so
     # spans sent in later batches are part of what is checked.
     online_eval_settle_s: float = 10
+    # how long an incomplete production trace (missing parent or unended root) is waited for
+    # before it is checked anyway, with absence checks INCONCLUSIVE
+    online_eval_max_wait_s: float = 120
     job_lease_seconds: int = 60
     # Default attempts per background job. At least 3: worker_interruption faults kill a job up to
     # twice and rely on a third attempt to finish.

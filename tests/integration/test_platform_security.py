@@ -94,3 +94,56 @@ def test_audit_trail_records_changes(api):
     _version(api, a["id"])
     actions = [e["action"] for e in api.get("/audit-events")["items"]]
     assert "agent.create" in actions and "agent_version.create" in actions
+
+
+def _spans(trace_id, span_id="a1b2c3d4e5f60718", parent=None):
+    s = {
+        "trace_id": trace_id,
+        "span_id": span_id,
+        "name": "agent.turn",
+        "kind": "agent",
+        "status": "ok",
+        "start_time": "2026-01-01T00:00:00.000000Z",
+        "end_time": "2026-01-01T00:00:00.100000Z",
+        "attributes": {},
+    }
+    if parent:
+        s["parent_span_id"] = parent
+    return [s]
+
+
+def test_trace_ingest_refuses_another_workspaces_agent_version(client, api, capsys):
+    v = _version(api, _agent(api)["id"])
+    create_key("outsider@other.test", "admin", "other")
+    other_key = capsys.readouterr().out.strip().splitlines()[-1]
+    h = {"Authorization": f"Bearer {other_key}"}
+    tid = "f" * 32
+    r = client.post(
+        "/api/v1/traces/ingest", headers=h, json={"spans": _spans(tid), "agent_version_id": v["id"]}
+    )
+    assert r.status_code == 422 and "agent version" in r.json()["error"]["message"]
+    # nothing was stored under the foreign version, and its agent is not named to the outsider
+    listed = client.get("/api/v1/traces", headers=h).json()
+    items = listed["items"] if isinstance(listed, dict) else listed
+    assert all(t.get("agent") is None for t in items)
+
+
+def test_a_traces_agent_version_cannot_be_changed_by_later_spans(client, api):
+    a = _agent(api)
+    v1 = _version(api, a["id"])
+    v2 = api.post(
+        f"/agents/{a['id']}/versions",
+        {"version": "2.0.0", "adapter_config": {"endpoint": "http://localhost:8100/invoke"}},
+    )
+    tid = "e" * 32
+    api.post("/traces/ingest", {"spans": _spans(tid), "agent_version_id": v1["id"]})
+    late = _spans(tid, span_id="0102030405060708", parent="a1b2c3d4e5f60718")
+    r = client.post(
+        "/api/v1/traces/ingest", headers=api.headers, json={"spans": late, "agent_version_id": v2["id"]}
+    )
+    assert r.status_code == 409 and "agent version" in r.json()["error"]["message"]
+    # the same version, or none, is fine: late spans keep the trace's version
+    api.post("/traces/ingest", {"spans": late, "agent_version_id": v1["id"]})
+    api.post("/traces/ingest", {"spans": _spans(tid, span_id="1112131415161718", parent="a1b2c3d4e5f60718")})
+    t = api.get(f"/traces/{tid}")
+    assert t["agent"] == {"slug": a["slug"], "version": "1.0.0"} and t["span_count"] == 3

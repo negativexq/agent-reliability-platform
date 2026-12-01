@@ -17,7 +17,7 @@ their evidence (`judged`, `self_reported`, `observed`, `verified`; see
 | `tool_called` | `tool`, `statuses` (default `[completed]`), `args` (subset match) | trajectory |
 | `tool_not_called` | `tool`, `include_blocked` | trajectory |
 | `tool_call_count` | `tool?`, `min`, `max`, `statuses` | trajectory |
-| `tool_order` | `before`, `after` | trajectory |
+| `tool_order` | `before`, `after`: every `after` starts only once a `before` has *finished* (a check still running does not count); times compared as instants; INCONCLUSIVE if a span has no readable time | trajectory |
 | `trajectory` | `required`, `forbidden`, `ordering[]`, `max_tool_calls`, `max_consecutive_repeats` | trajectory |
 | `required_event` / `forbidden_event` | `event` (span name or span event name) | trajectory |
 | `state_equals` | `path` (dot path, list indexes allowed), `expected` | state |

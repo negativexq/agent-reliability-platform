@@ -11,12 +11,16 @@ every later release.
 Traces reach a monitor only when the platform knows which agent produced them. Send them with
 either:
 
-- the native ingest, `POST /api/v1/traces/ingest {"spans": [...], "agent_version_id": "<uuid>"}`;
+- the native ingest, `POST /api/v1/traces/ingest {"spans": [...], "agent_version_id": "<uuid>"}`.
+  The version must belong to your workspace (422 otherwise);
 - or OTLP/JSON, `POST /api/v1/traces/otlp`, with the OpenTelemetry resource attributes
   `service.name` (the agent's slug) and `service.version` (a registered version). Resource
   attributes (`service.name`, `service.version`, `deployment.environment`) are kept on every span.
 
-Traces that name no agent are stored and charted, but no monitor checks them.
+Traces that name no agent are stored and charted, but no monitor checks them. A trace's agent
+version is set by the first batch that names one and cannot change afterwards: a later batch
+that names a different version is refused with 409, so late spans cannot move a trace, and
+its checks, to another agent.
 
 For checks on the reply, report the user's message and the agent's reply on the root agent
 span. The keys are listed under [Sessions](agent-integration.md#sessions-conversations).
@@ -60,9 +64,19 @@ AGENTREL_API_KEY=... uv run python -m agentrel_api.traffic --environment staging
 - **Sampling** is deterministic: a trace is checked when the hash of `monitor id:trace id` falls
   under `sample_rate`. The same trace always gets the same answer, so a re-sent trace is never
   counted twice.
-- A trace is checked a few seconds after its first span arrives (`AGENTREL_ONLINE_EVAL_SETTLE_S`,
-  10 by default), so spans sent in several batches are checked together. Each result is stored
-  once per monitor and trace, and cannot be changed afterwards.
+- A trace is checked a few seconds after its spans arrive (`AGENTREL_ONLINE_EVAL_SETTLE_S`,
+  10 by default), so spans sent in several batches are checked together.
+- A trace is checked once it is **complete**: every span's parent has arrived and the root span
+  has ended. An incomplete trace is waited for up to `AGENTREL_ONLINE_EVAL_MAX_WAIT_S` (120 by
+  default) and then checked anyway. In that check, tool-path checks that would pass are
+  **INCONCLUSIVE** instead, because the missing spans may hold the call they rule out. Failures
+  stand: a forbidden call that was seen happened. The trace page marks such a check
+  *incomplete trace*.
+- Spans that arrive **after** a trace was checked are checked again, as a new **revision**.
+  Only the newest revision counts in the monitor's rates and lists; earlier revisions are kept
+  as evidence and never changed (`GET /api/v1/online-evaluations?trace_id=…&history=true`
+  lists them all). A critical failure counts once per trace, even when later revisions repeat
+  it. Re-sending spans the platform already has does not add a revision.
 - Changing the checks or the severity starts a new **monitor version**. Failure rates are
   compared only within one version, so editing a monitor never looks like a regression.
 - **Pause** stops checking new traces. Results that are already stored stay.

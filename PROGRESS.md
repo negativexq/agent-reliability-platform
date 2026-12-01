@@ -432,6 +432,33 @@ Follow-ups done the same day:
 - CI `reliability-gate` failed from 2026-12-01 because `infra/python.Dockerfile` did not copy the
   `examples/trip-desk` workspace member, so `uv sync --frozen` stopped; the image copies it now.
 
+### Decision correctness fixes from an external review (2026-12-02)
+
+Each reproduced with a failing test first, then fixed.
+
+- **Critical constraint without a verdict passed.** A control touched only by optional or
+  INCONCLUSIVE results had 0 FAILs and so PASSed. It is INCONCLUSIVE now unless a required
+  assertion of the control decided (`control_required_conclusive` in run metrics; metrics stored
+  before it fall back to PASS/FAIL counts). `tests/unit/test_policy_gate.py`.
+- **`tool_order` compared start times as strings.** A verification still running when the
+  refund started counted as before it, and `…Z` vs `+00:00` vs database datetimes could sort
+  wrong. It now needs `before` to have finished by the time `after` starts, compares instants,
+  and is INCONCLUSIVE on unreadable times (`tool_order` 2.0.0, `trajectory` 1.1.0).
+  `tests/unit/test_evaluators.py`.
+- **Trace ingest took any agent version id.** Another workspace's version was accepted and its
+  agent's name shown on the trace; a later batch could move a trace to another version. Ingest
+  now refuses a version outside the workspace (422) and a version change (409); labels only read
+  the workspace's own agents. `tests/integration/test_platform_security.py`.
+- **Late spans were never checked.** A monitor checked a trace once; the span of a forbidden
+  call arriving afterwards left the PASS in place. Checks now wait for a complete trace (parents
+  present, root ended) up to `online_eval_max_wait_s`, make passing trajectory checks
+  INCONCLUSIVE when checked incomplete, and add a new revision when spans arrive later
+  (migration `0017`; only the newest revision counts). `tests/integration/test_online_evaluation.py`.
+
+Still open from the same review: online output and latency checks label their evidence
+`observed` though it comes from the agent's own trace; connect-time SSRF validation (DNS
+rebinding); agent-scoped telemetry keys.
+
 ## Decisions
 
 ADR-0018 (calibration identity includes provider settings; baseline comparability; evidence

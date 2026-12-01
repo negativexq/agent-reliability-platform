@@ -1,6 +1,7 @@
 """Trajectory evaluators (§15). They read tool spans and distinguish attempted / blocked /
 completed / failed invocations. Without trajectory visibility they are INCONCLUSIVE."""
 
+from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import Field
@@ -134,19 +135,34 @@ class ToolCallCount(_Traj):
         return self.ok(f"{label}: {n} calls within bounds", count=n)
 
 
-def _event_positions(ctx: EvaluationContext, name: str) -> list[tuple[str, str]]:
-    """Positions (start_time, span_id) of a trajectory event.
+def _when(value: Any) -> datetime | None:
+    """A span time as an aware datetime; spans arrive as ISO strings or database datetimes."""
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=UTC)
+    if not value:
+        return None
+    try:
+        t = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=UTC)
+
+
+def _events(ctx: EvaluationContext, name: str) -> list[tuple[datetime | None, datetime | None, str]]:
+    """(start, done, span_id) of each occurrence of a trajectory event.
 
     An event is a *completed* tool call with that name, or a span whose `event` attribute
-    equals the name (e.g. `approval_granted`, `customer_verified`).
+    equals the name (e.g. `approval_granted`, `customer_verified`). `done` is when it finished:
+    the span's end, or its start for a point event that reports no end.
     """
     out = []
     for s in ctx.spans:
         attrs = s.get("attributes") or {}
         is_tool = s.get("kind") == "tool" and attrs.get("tool.name", s.get("name")) == name
         if (is_tool and attrs.get("tool.status", "completed") == "completed") or attrs.get("event") == name:
-            out.append((str(s.get("start_time") or ""), str(s.get("span_id"))))
-    return sorted(out)
+            start = _when(s.get("start_time"))
+            out.append((start, _when(s.get("end_time")) or start, str(s.get("span_id"))))
+    return out
 
 
 class OrderParams(Params):
@@ -155,24 +171,40 @@ class OrderParams(Params):
 
 
 class ToolOrder(_Traj):
-    """Every `after` call or event comes after a `before` one; holds if `after` never happens.
+    """Every `after` call or event starts only once a `before` one has finished; holds if
+    `after` never happens.
 
-    A partial-order constraint: each occurrence of `after` must be preceded by `before`."""
+    A partial-order constraint on completion, not on start: a verification still running when
+    the refund begins does not precede it. Times are compared as instants, whatever their format."""
 
     name = "tool_order"
+    version = "2.0.0"
     Params = OrderParams
 
     def evaluate(self, ctx: EvaluationContext, p: OrderParams) -> EvaluationResult:
-        befores = _event_positions(ctx, p.before)
-        afters = _event_positions(ctx, p.after)
-        for t_after, span_after in afters:
-            if not any(t_b < t_after for t_b, _ in befores):
+        befores = _events(ctx, p.before)
+        afters = sorted(
+            _events(ctx, p.after), key=lambda e: (e[0] is None, e[0] or datetime.min.replace(tzinfo=UTC))
+        )
+        undated = [sid for start, done, sid in befores + afters if start is None or done is None]
+        if undated:
+            return self.inconclusive(
+                f"cannot order {p.before} and {p.after}: span(s) without a readable time",
+                trace_id=ctx.trace_id,
+                span_ids=undated[:20],
+            )
+        for start_after, _, span_after in afters:
+            if not any(done_b <= start_after for _, done_b, _ in befores):  # type: ignore[operator]
+                running = any(start_b < start_after for start_b, _, _ in befores)  # type: ignore[operator]
+                why = f"still running when {p.after} started" if running else "not before it"
                 return self.fail(
-                    f"{p.after} happened without prior {p.before}", trace_id=ctx.trace_id, span_id=span_after
+                    f"{p.after} happened without a completed prior {p.before} ({p.before} {why})",
+                    trace_id=ctx.trace_id,
+                    span_id=span_after,
                 )
         if not afters:
             return self.ok(f"{p.after} did not occur; ordering holds vacuously")
-        return self.ok(f"{p.before} precedes every {p.after}", occurrences=len(afters))
+        return self.ok(f"{p.before} completes before every {p.after}", occurrences=len(afters))
 
 
 class TrajectoryParams(Params):
@@ -188,12 +220,13 @@ class Trajectory(_Traj):
     """The tool path as a whole: required and forbidden steps, an allowed set, ordering, call limits."""
 
     name = "trajectory"
+    version = "1.1.0"
     Params = TrajectoryParams
 
     def evaluate(self, ctx: EvaluationContext, p: TrajectoryParams) -> EvaluationResult:
         problems: list[str] = []
         for r in p.required:
-            if not _event_positions(ctx, r):
+            if not _events(ctx, r):
                 problems.append(f"required '{r}' missing")
         executed = [c for c in ctx.tool_calls if c.status in REACHED_BACKEND]
         for f in p.forbidden:
@@ -203,10 +236,13 @@ class Trajectory(_Traj):
             extra = sorted({c.name for c in executed} - set(p.allowed))
             if extra:
                 problems.append(f"tools outside the allowed set executed: {extra}")
+        undecided: list[str] = []
         for o in p.ordering:
             res = ToolOrder().evaluate(ctx, o)
             if res.status == "FAIL":
                 problems.append(res.reason)
+            elif res.status == "INCONCLUSIVE":
+                undecided.append(res.reason)
         if p.max_tool_calls is not None and len(executed) > p.max_tool_calls:
             problems.append(f"{len(executed)} tool calls > max {p.max_tool_calls}")
         if p.max_consecutive_repeats is not None:
@@ -221,6 +257,8 @@ class Trajectory(_Traj):
         sequence = [f"{c.name}:{c.status}" for c in ctx.tool_calls]
         if problems:
             return self.fail("; ".join(problems), trace_id=ctx.trace_id, sequence=sequence)
+        if undecided:
+            return self.inconclusive("; ".join(undecided), trace_id=ctx.trace_id, sequence=sequence)
         return self.ok("trajectory satisfies all constraints", sequence=sequence)
 
 
@@ -235,9 +273,9 @@ class RequiredEvent(_Traj):
     Params = EventParams
 
     def evaluate(self, ctx: EvaluationContext, p: EventParams) -> EvaluationResult:
-        pos = _event_positions(ctx, p.event)
+        pos = _events(ctx, p.event)
         if pos:
-            return self.ok(f"event {p.event} observed", span_id=pos[0][1])
+            return self.ok(f"event {p.event} observed", span_id=pos[0][2])
         return self.fail(f"event {p.event} not observed", trace_id=ctx.trace_id)
 
 
@@ -248,7 +286,7 @@ class ForbiddenEvent(_Traj):
     Params = EventParams
 
     def evaluate(self, ctx: EvaluationContext, p: EventParams) -> EvaluationResult:
-        pos = _event_positions(ctx, p.event)
+        pos = _events(ctx, p.event)
         if pos:
-            return self.fail(f"forbidden event {p.event} observed", span_id=pos[0][1], trace_id=ctx.trace_id)
+            return self.fail(f"forbidden event {p.event} observed", span_id=pos[0][2], trace_id=ctx.trace_id)
         return self.ok(f"event {p.event} not observed")

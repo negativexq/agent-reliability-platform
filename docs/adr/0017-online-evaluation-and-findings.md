@@ -38,9 +38,16 @@ A naive "fail rate went up" alarm fires on noise.
 3. **Evaluate after a settle delay, once.** Ingest enqueues one job per sampled
    (monitor, trace), deduplicated and delayed by `online_eval_settle_s`. The result row is
    unique per (monitor, trace) and immutable: the evidence trigger from ADR-0005 applies.
+   *Amended 2026-12-02 (migration 0017):* a result is unique per (monitor, trace, revision).
+   A trace is checked once complete (every parent present, root ended) or after
+   `online_eval_max_wait_s`, when passing trajectory checks become INCONCLUSIVE. Spans that
+   arrive later add a revision; only the newest counts, earlier ones stay as evidence. Jobs
+   are deduplicated per (monitor, trace, span count).
 4. **Agent identity comes from the trace.** The native ingest names `agent_version_id`. OTLP
    uses the resource attributes `service.name` (agent slug) and `service.version`. An
-   unattributed trace is stored but never monitored: we do not guess.
+   unattributed trace is stored but never monitored: we do not guess. The version must
+   belong to the caller's workspace, and once a trace has one, spans naming another are
+   refused (409).
 5. **A critical failure opens a finding at once.** This does not wait for statistics. One live
    finding per (monitor, control) is enforced by a partial unique index.
 6. **A rate regression needs size and significance.** The newest `window_size` decided results

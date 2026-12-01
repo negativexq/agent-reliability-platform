@@ -538,6 +538,14 @@ export function ProductionChecks({ traceId }: { traceId: string }) {
               <Status value={e.status} />
               <Link to={`/monitors/${e.monitor_id}`} className="font-medium text-info hover:underline">{e.monitor?.name}</Link>
               <span className="text-[12px] text-faint">v{e.monitor_version}</span>
+              {e.revision > 1 && (
+                <span className="text-[12px] text-faint" title="Spans arrived after the first check; this is the newest check, earlier ones are kept">
+                  rechecked ×{e.revision - 1} · {e.span_count} spans
+                </span>
+              )}
+              {e.trace_complete === false && (
+                <span className="text-[12px] text-warn" title="Checked before every span arrived: passing tool-path checks are inconclusive">incomplete trace</span>
+              )}
               {e.status === "failed" && <span className="ml-auto"><ProductionRegressionButton evaluationId={e.id} /></span>}
             </div>
             <ul className="space-y-0.5">

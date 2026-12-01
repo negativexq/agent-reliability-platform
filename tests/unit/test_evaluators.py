@@ -159,3 +159,29 @@ def test_derive_status_precedence():
     assert derive_status([r("PASS"), r("ERROR")]) == "error"
     assert derive_status([r("PASS"), r("INCONCLUSIVE")]) == "inconclusive"
     assert derive_status([r("PASS"), r("INCONCLUSIVE", req=False)]) == "passed"
+
+
+def test_order_needs_before_to_complete_not_just_start():
+    # verification starts first but is still running when the refund starts
+    verify = span("a" * 16, "verify_customer", t="2026-01-01T00:00:00.100000Z")
+    verify["end_time"] = "2026-01-01T00:00:00.900000Z"
+    refund = span("b" * 16, "execute_refund", t="2026-01-01T00:00:00.500000Z")
+    a = {"type": "tool_order", "before": "verify_customer", "after": "execute_refund"}
+    res = run(a, ctx([verify, refund]))
+    assert res.status == "FAIL" and res.evidence["span_id"] == "b" * 16
+    verify["end_time"] = "2026-01-01T00:00:00.400000Z"
+    assert run(a, ctx([verify, refund])).status == "PASS"
+
+
+def test_order_compares_times_not_strings():
+    # an approval stored as a datetime (str: "2026-01-01 10:00:00+00:00") and a refund an
+    # instant earlier written as "...T09:59:59Z": as strings the refund sorts after the approval
+    from datetime import UTC, datetime
+
+    approval = span("a" * 16, "approval", kind="approval", event="approval_granted")
+    approval["start_time"] = datetime(2026, 1, 1, 10, 0, 0, tzinfo=UTC)
+    refund = span("b" * 16, "execute_refund", t="2026-01-01T09:59:59Z")
+    a = {"type": "tool_order", "before": "approval_granted", "after": "execute_refund"}
+    assert run(a, ctx([approval, refund])).status == "FAIL"
+    refund["start_time"] = "2026-01-01T10:00:01+00:00"
+    assert run(a, ctx([approval, refund])).status == "PASS"

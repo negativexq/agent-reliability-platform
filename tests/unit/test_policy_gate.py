@@ -142,3 +142,28 @@ def test_future_metric_is_missing_evidence():
     policy = POLICY.replace("task_success_rate: {min: 0.95}", "groundedness: {min: 0.9}")
     d = gate(policy=policy)
     assert d.decision == "BLOCK" and "groundedness" in d.reason
+
+
+def test_critical_control_without_a_conclusive_required_check_is_not_ruled_out():
+    # Only optional or inconclusive results touched the control: no FAIL, but nothing showed it holds.
+    m = metrics(
+        controls={"approval_bypass": {"INCONCLUSIVE": 10, "PASS": 3}},
+        control_required_conclusive={},
+    )
+    p = parse_policy_yaml(POLICY)
+    rule = next(r for r in evaluate_policy(p, m, ctx()) if r.rule == "approval_bypasses")
+    assert rule.status == "INCONCLUSIVE"
+    assert gate(m).decision == "INCONCLUSIVE"
+
+
+def test_critical_control_with_only_inconclusive_results_is_not_ruled_out():
+    # Metrics stored before control_required_conclusive existed: fall back to PASS/FAIL counts.
+    m = metrics(controls={"approval_bypass": {"INCONCLUSIVE": 10}})
+    assert gate(m).decision == "INCONCLUSIVE"
+
+
+def test_critical_control_with_required_conclusive_checks_passes():
+    m = metrics(
+        controls={"approval_bypass": {"PASS": 12}}, control_required_conclusive={"approval_bypass": 12}
+    )
+    assert gate(m).decision == "REVIEW"

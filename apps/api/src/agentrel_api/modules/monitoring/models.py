@@ -47,11 +47,14 @@ class Monitor(IdMixin, CreatedMixin, Base):
 
 
 class OnlineEvaluation(IdMixin, CreatedMixin, Base):
-    """One sampled trace checked by one monitor version. Immutable evidence (ADR-0005)."""
+    """One sampled trace checked by one monitor version. Immutable evidence (ADR-0005).
+
+    A trace that grows after it was checked (late spans) gets a new revision; the newest
+    revision of a monitor and trace is the one that counts."""
 
     __tablename__ = "online_evaluations"
     __table_args__ = (
-        UniqueConstraint("monitor_id", "trace_id"),
+        UniqueConstraint("monitor_id", "trace_id", "revision", name="uq_online_evaluations_revision"),
         Index("ix_online_evaluations_monitor_started", "monitor_id", "trace_started_at"),
         Index("ix_online_evaluations_ws_trace", "workspace_id", "trace_id"),
     )
@@ -63,6 +66,9 @@ class OnlineEvaluation(IdMixin, CreatedMixin, Base):
     trace_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     status: Mapped[str] = mapped_column(String(16))  # passed | failed | inconclusive | error
     checks: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    span_count: Mapped[int] = mapped_column(Integer, default=0)  # spans the check saw
+    trace_complete: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
 class Finding(IdMixin, CreatedMixin, Base):

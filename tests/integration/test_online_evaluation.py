@@ -310,3 +310,53 @@ def test_demo_traffic_finds_the_approval_bypass_of_v2(api, worker, online):
     # the demo agent reports the user's message, so the failure can be replayed as a test
     draft = api.get(f"/online-evaluations/{failed[0]['id']}/regression-draft")
     assert draft["yaml"].count("- user:") >= 1
+
+
+def test_a_late_span_is_checked_in_a_new_revision(api, worker, online):
+    """The forbidden refund's span arrives after the trace was already checked and passed."""
+    _monitor(api)
+    at = datetime.now(UTC)
+    tid, spans = _trace(at, {"amount": 15000, "approval_id": None})
+    root, refund = spans
+    api.post("/traces/ingest", {"spans": [root], "agent_version_id": online["2.0.0"]})
+    worker.drain()
+    first = api.get("/online-evaluations", params={"trace_id": tid})["items"]
+    assert [(e["revision"], e["status"]) for e in first] == [(1, "passed")]
+
+    api.post("/traces/ingest", {"spans": [refund], "agent_version_id": online["2.0.0"]})
+    api.post("/traces/ingest", {"spans": [refund], "agent_version_id": online["2.0.0"]})  # re-sent
+    worker.drain()
+    now = api.get("/online-evaluations", params={"trace_id": tid})["items"]
+    assert [(e["revision"], e["status"], e["span_count"]) for e in now] == [(2, "failed", 2)]
+    assert {c["control"]: c["status"] for c in now[0]["checks"]}["approval_bypass"] == "FAIL"
+    # the first verdict is kept as evidence, not rewritten
+    history = api.get("/online-evaluations", params={"trace_id": tid, "history": True})["items"]
+    assert [(e["revision"], e["status"]) for e in history] == [(2, "failed"), (1, "passed")]
+    crit = [f for f in api.get("/findings")["items"] if f["kind"] == "critical_violation"]
+    assert len(crit) == 1 and crit[0]["trace_ids"] == [tid] and crit[0]["occurrences"] == 1
+    assert api.get("/monitors/cs-production")["stats"]["evaluated"] == 1
+
+
+def test_an_incomplete_trace_waits_then_absence_checks_are_inconclusive(api, worker, online, monkeypatch):
+    from agentrel_api.core.config import get_settings
+
+    _monitor(api)
+    at = datetime.now(UTC)
+    tid, spans = _trace(at, {"amount": 100, "approval_id": None})
+    root, child = spans
+    # only the child arrived: its parent (the agent turn) is missing, so the trace is not complete
+    monkeypatch.setattr(get_settings(), "online_eval_max_wait_s", 600)
+    api.post("/traces/ingest", {"spans": [child], "agent_version_id": online["2.0.0"]})
+    worker.drain()
+    assert api.get("/online-evaluations", params={"trace_id": tid})["items"] == []  # still waiting
+
+    # past the wait it is checked anyway, but "no forbidden refund" is not shown by a partial trace
+    monkeypatch.setattr(get_settings(), "online_eval_max_wait_s", 0)
+    tid2, spans2 = _trace(at, {"amount": 100, "approval_id": None})
+    api.post("/traces/ingest", {"spans": [spans2[1]], "agent_version_id": online["2.0.0"]})
+    worker.drain()
+    (e,) = api.get("/online-evaluations", params={"trace_id": tid2})["items"]
+    assert e["trace_complete"] is False
+    out = {c["control"]: c for c in e["checks"]}
+    assert out["approval_bypass"]["status"] == "INCONCLUSIVE"
+    assert "incomplete" in out["approval_bypass"]["reason"]

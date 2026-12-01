@@ -96,6 +96,9 @@ def _evaluation_out(
         "trace_started_at": e.trace_started_at,
         "status": e.status,
         "checks": e.checks,
+        "revision": e.revision,
+        "span_count": e.span_count,
+        "trace_complete": e.trace_complete,
         "created_at": e.created_at,
     }
 
@@ -110,7 +113,7 @@ def list_evaluations(
     p: Principal = Depends(reader),
 ):
     m = service.get_monitor(db, p, ref)
-    q = select(OnlineEvaluation).where(OnlineEvaluation.monitor_id == m.id)
+    q = select(OnlineEvaluation).where(OnlineEvaluation.monitor_id == m.id, service.current_only())
     if status:
         q = q.where(OnlineEvaluation.status == status)
     rows, nxt = page(db, q, OnlineEvaluation.created_at, OnlineEvaluation.id, cursor, limit)
@@ -119,14 +122,20 @@ def list_evaluations(
 
 
 @router.get("/online-evaluations")
-def evaluations_of_trace(trace_id: str, db: Session = Depends(get_db), p: Principal = Depends(reader)):
-    """The monitors' checks of one trace (shown on the trace page)."""
-    rows = db.execute(
+def evaluations_of_trace(
+    trace_id: str, history: bool = False, db: Session = Depends(get_db), p: Principal = Depends(reader)
+):
+    """The monitors' checks of one trace (shown on the trace page): the newest revision of
+    each, or with `history` every revision, newest first."""
+    q = (
         select(OnlineEvaluation, Monitor)
         .join(Monitor, Monitor.id == OnlineEvaluation.monitor_id)
         .where(OnlineEvaluation.workspace_id == p.workspace_id, OnlineEvaluation.trace_id == trace_id.lower())
-        .order_by(Monitor.slug)
-    ).all()
+        .order_by(Monitor.slug, OnlineEvaluation.revision.desc())
+    )
+    if not history:
+        q = q.where(service.current_only())
+    rows = db.execute(q).all()
     versions = _versions(db, {e.agent_version_id for e, _ in rows if e.agent_version_id})
     return {"items": [_evaluation_out(e, versions, m) for e, m in rows]}
 
@@ -208,11 +217,13 @@ def get_finding(finding_id: UUID, db: Session = Depends(get_db), p: Principal = 
     f = service.get_finding(db, p, finding_id)
     evaluations = dict(
         db.execute(
-            select(OnlineEvaluation.trace_id, OnlineEvaluation.id).where(
+            select(OnlineEvaluation.trace_id, OnlineEvaluation.id)
+            .where(
                 OnlineEvaluation.monitor_id == f.monitor_id,
                 OnlineEvaluation.trace_id.in_(f.trace_ids or []),
                 OnlineEvaluation.status == "failed",
             )
+            .order_by(OnlineEvaluation.revision)  # the newest failed revision of each trace wins
         ).all()
     )
     return _finding_out(f, db.get(Monitor, f.monitor_id), db.get(Agent, f.agent_id), evaluations)

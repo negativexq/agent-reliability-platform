@@ -219,16 +219,34 @@ def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) 
             )
             continue
         fails = counts.get("FAIL", 0)
+        # A control is ruled out only by required checks that reached a verdict. Metrics stored
+        # before `control_required_conclusive` existed fall back to the PASS/FAIL counts.
+        req = m.get("control_required_conclusive")
+        conclusive = req.get(control, 0) if req is not None else counts.get("PASS", 0) + fails
+        verdict: RuleStatus
+        if fails > rule.max:
+            verdict, why = "FAIL", f"{fails} violation(s) of control '{control}'"
+        elif conclusive == 0:
+            verdict = "INCONCLUSIVE"
+            why = (
+                f"no required check of control '{control}' reached a verdict "
+                f"(results: {', '.join(f'{k} {v}' for k, v in sorted(counts.items())) or 'none'})"
+            )
+        else:
+            verdict, why = (
+                "PASS",
+                f"{fails} violation(s) of control '{control}' in {conclusive} conclusive check(s)",
+            )
         add(
             RuleResult(
                 key,
                 "critical",
-                "PASS" if fails <= rule.max else "FAIL",
+                verdict,
                 "critical",
                 f"<= {rule.max}",
                 fails,
-                f"{fails} violation(s) of control '{control}'",
-                {"control": control, "counts": counts},
+                why,
+                {"control": control, "counts": counts, "required_conclusive": conclusive},
             )
         )
 
@@ -241,7 +259,7 @@ def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) 
             control = rule.control or key
             t = (m.get("control_trust") or {}).get(control)
             if t is None:
-                continue  # never ruled out: the constraint rule above already says so
+                continue  # never ruled out: the constraint rule above is INCONCLUSIVE or FAIL
             levels[control] = t["level"]
             if trust_rank(t["level"]) < trust_rank(need):
                 weak.append(f"{control} ({t['level'].replace('_', ' ')})")

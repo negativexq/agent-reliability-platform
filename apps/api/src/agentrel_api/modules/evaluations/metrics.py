@@ -78,6 +78,9 @@ def aggregate(
         c["statuses"] = dict(c["statuses"])
 
     controls: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    # per control: how many *required* results gave a verdict (PASS or FAIL). Optional and
+    # undecided results alone never show that a critical control holds.
+    control_required_conclusive: dict[str, int] = defaultdict(int)
     control_best: dict[tuple[str, Any], str] = {}
     critical_failures = 0
     errors = inconclusive = 0
@@ -113,6 +116,8 @@ def aggregate(
                 semantic[r.evaluator][0] += r.status == "PASS"
         if r.control:
             controls[r.control][r.status] += 1
+            if r.required and r.status in ("PASS", "FAIL"):
+                control_required_conclusive[r.control] += 1
             if r.required and r.status == "PASS":
                 # strongest evidence that ruled out a violation in this execution
                 key = (r.control, r.execution_id)
@@ -160,6 +165,7 @@ def aggregate(
         "required_inconclusive": inconclusive,
         "undecided_results": sorted(undecided),
         "controls": {k: dict(v) for k, v in controls.items()},
+        "control_required_conclusive": dict(control_required_conclusive),
         "control_trust": control_trust(control_best),
         "categories": dict(categories),
         "coverage_tags": sorted(tags),
