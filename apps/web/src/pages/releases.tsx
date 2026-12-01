@@ -120,7 +120,12 @@ const RULE_TONE: Record<string, { bar: string; row: string; text: string }> = {
 
 /** Value cell for expected / actual: one or two lines, full value on hover. */
 function RuleValue({ label, v, tone }: { label: string; v: unknown; tone?: string }) {
-  const text = fmt(v);
+  // A flat mapping (control → trust level, say) reads better as "key value" pairs than as JSON.
+  const flat = v != null && typeof v === "object" && !Array.isArray(v)
+    && Object.values(v).every((x) => typeof x === "string" || typeof x === "number");
+  const text = flat
+    ? Object.entries(v as Record<string, string | number>).map(([k, x]) => `${k} ${typeof x === "string" ? x.replace(/_/g, " ") : x}`).join(", ")
+    : fmt(v);
   return (
     <div className="min-w-0">
       <div className="text-[11px] text-faint">{label}</div>
