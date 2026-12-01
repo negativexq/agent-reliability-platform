@@ -1,4 +1,4 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ShieldWarningIcon as ShieldAlert } from "@phosphor-icons/react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -145,7 +145,7 @@ function Coverage() {
             <DataTable<any> dense data={secRuns} onRowClick={(r) => setSel(r.id)} selected={(r) => r.id === runId} empty="No run contained security scenarios yet." columns={[
               { header: "Agent", id: "a", cell: ({ row }) => <span className="mono block truncate">{row.original.agent?.slug}@{row.original.agent_version?.version}</span> },
               { header: "Run", id: "r", meta: { width: "7rem" }, cell: ({ row }) => <Link to={`/runs/${row.original.id}`} onClick={(e) => e.stopPropagation()} className="mono text-info hover:underline">{short(row.original.id)}</Link> },
-              { header: "Categories passed", id: "c", meta: { width: "10rem" }, cell: ({ row }) => <span className="tabular-nums">{row.original.security.categories - row.original.security.failed_categories}/{row.original.security.categories}</span> },
+              { header: "Categories passed", id: "c", meta: { width: "11rem" }, cell: ({ row }) => { const s = row.original.security; const inc = s.inconclusive_categories ?? 0; return <span className="whitespace-nowrap tabular-nums">{s.categories - s.failed_categories - inc}/{s.categories}{inc > 0 && <span className="text-muted" title="Categories whose scenarios did not finish with a verdict"> · {inc} inconclusive</span>}</span>; } },
               { header: "Findings", id: "f", meta: { width: "6rem" }, cell: ({ row }) => <span className={cx("tabular-nums", row.original.security.findings > 0 && "font-medium text-fail")}>{row.original.security.findings}</span> },
               { header: "When", accessorKey: "created_at", meta: { width: "6.5rem" }, cell: (c) => <span className="whitespace-nowrap text-muted">{ago(c.getValue())}</span> },
             ]} />
@@ -347,7 +347,7 @@ function ApprovalDialog({ a, onClose }: { a: any; onClose: () => void }) {
   const qc = useQueryClient();
   const [comment, setComment] = useState("");
   const done = () => { qc.invalidateQueries({ queryKey: ["approvals"] }); onClose(); };
-  const decide = useMutation({ meta: { success: (_d: any, decision: string) => `Approval ${String(decision).toLowerCase()}`, errorToast: true },  mutationFn: (decision: string) => post(`/approvals/${a.id}/decide`, { decision, comment }), onSuccess: done });
+  const decide = useMutation({ meta: { success: (_d: any, decision: string) => decision === "approve" ? "Request approved" : "Request rejected", errorToast: true },  mutationFn: (decision: string) => post(`/approvals/${a.id}/decide`, { decision, comment }), onSuccess: done });
   const cancel = useMutation({ meta: { success: "Approval request cancelled", errorToast: true },  mutationFn: () => post(`/approvals/${a.id}/cancel`), onSuccess: done });
   const audit = useQuery({ queryKey: ["audit", a.id], queryFn: () => api(`/audit-events?resource_type=approval_request&resource_id=${a.id}`) });
   const pending = a.state === "REQUESTED";
@@ -422,7 +422,8 @@ const CHECK_EXAMPLE = {
 export function GuardrailsPage() {
   const pols = useQuery({ queryKey: ["guardrail-policies"], queryFn: () => api("/guardrails/policies") });
   const [outcome, setOutcome] = useState("");
-  const decisions = useQuery({ queryKey: ["guardrail-decisions", outcome], queryFn: () => api(`/guardrails/decisions?limit=200${outcome ? `&outcome=${outcome}` : ""}`), placeholderData: keepPreviousData });
+  // Server-paged: a fixed fetch cap would read as the total ("1–12 of 200").
+  const decisions = usePaged(["guardrail-decisions", outcome], `/guardrails/decisions${outcome ? `?outcome=${outcome}` : ""}`, { pageSize: 25 });
   const [view, setView] = useState<any>(null);
   const declared = ((pols.data as any[]) ?? []).filter((p) => p.declared);
   return (
@@ -461,7 +462,7 @@ export function GuardrailsPage() {
         >
           <Query q={decisions}>
             {(d: any) => (
-              <DataTable<any> dense pageSize={12} data={d.items} rowHref={(r) => `/traces/${r.trace_id}`} empty="No guardrail decisions recorded yet." columns={[
+              <DataTable<any> dense pageSize={false} data={d.items} rowHref={(r) => `/traces/${r.trace_id}`} empty={outcome ? `No ${outcome} decisions recorded.` : "No guardrail decisions recorded yet."} columns={[
                 { header: "Decision", meta: { width: "10rem" }, accessorKey: "decision", cell: ({ row }) => (
                   <div className="whitespace-nowrap">
                     <Badge tone={row.original.decision === "ALLOW" ? "pass" : row.original.decision === "BLOCK" ? "fail" : "warn"}>{row.original.decision}</Badge>
@@ -479,6 +480,7 @@ export function GuardrailsPage() {
               ]} />
             )}
           </Query>
+          <LoadMore more={decisions.more} />
         </Panel>
       </div>
       {view && <PolicyView p={view} onClose={() => setView(null)} />}

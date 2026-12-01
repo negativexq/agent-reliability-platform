@@ -826,7 +826,8 @@ export function DataTable<T>({ data, columns, onRowClick, rowHref, selected, emp
   }, 0)}rem`;
   return (
     <div>
-    <div className="overflow-x-auto">
+    {/* relative: absolutely positioned descendants (sr-only labels) stay inside the scroll box instead of widening the page */}
+    <div className="relative overflow-x-auto">
       <table
         className={cx("w-full min-w-(--min-sm) border-collapse text-left md:min-w-(--min-md) lg:min-w-(--min-lg) xl:min-w-(--min-xl)", fixedLayout && "table-fixed")}
         style={{ "--min-sm": minWidth(0), "--min-md": minWidth(1), "--min-lg": minWidth(2), "--min-xl": minWidth(3) } as React.CSSProperties}

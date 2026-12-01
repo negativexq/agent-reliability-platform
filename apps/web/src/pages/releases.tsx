@@ -382,6 +382,7 @@ export function ReleaseDetail() {
   const { id } = useParams();
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["release", id], queryFn: () => api(`/releases/${id}`) });
+  const me = useQuery({ queryKey: ["me"], queryFn: () => api("/me"), staleTime: 60_000 });
   const [comment, setComment] = useState("");
   const refresh = () => qc.invalidateQueries({ queryKey: ["release", id] });
   // Re-evaluation is synchronous; the dialog stays up at least briefly so the result reads as an answer.
@@ -448,7 +449,9 @@ export function ReleaseDetail() {
                   <ul className="mb-3 space-y-1.5">
                     {r.reviews.map((v: any) => <li key={v.id} className="flex items-start gap-2"><Status value={v.verdict} slot /><div><div>{v.reviewer} <span className="text-faint">· {ago(v.created_at)}</span></div>{v.comment && <div className="text-muted">{v.comment}</div>}</div></li>)}
                   </ul>
-                  {d?.decision === "REVIEW" ? (
+                  {d?.decision === "REVIEW" && me.data && me.data.email === r.created_by ? (
+                    <p className="rounded-md border border-line bg-subtle/50 px-3 py-2 text-[12.5px] text-muted">You created this release, so another person with the reviewer role has to sign it off (separation of duties).</p>
+                  ) : d?.decision === "REVIEW" ? (
                     <div className="space-y-2">
                       <Textarea rows={2} placeholder="Review comment" value={comment} onChange={(e) => setComment(e.target.value)} className="font-sans" />
                       <div className="flex gap-2">

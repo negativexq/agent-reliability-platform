@@ -172,7 +172,7 @@ export function ScenarioDetail() {
             <PageHeader crumbs={<Link to="/suites" className="hover:text-fg">Test suites</Link>} title={s.name} subtitle={<span className="flex items-center gap-2"><Mono>{s.slug}</Mono><Status value={s.severity} /><span>{s.category}</span><span>v{v.version}</span><Mono>{short(v.digest, 12)}</Mono></span>} />
             <Tabs value={tab} onChange={setTab} tabs={[{ id: "definition", label: "Definition" }, { id: "edit", label: "Edit" }, { id: "history", label: `History (${s.versions.length})` }]} />
             {tab === "definition" && (
-              <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2">
+              <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-2">
                 <Panel title="Source YAML"><pre className="mono overflow-auto whitespace-pre-wrap">{v.source_yaml}</pre></Panel>
                 <div className="space-y-4">
                   <Panel title="Assertions" pad={false}>

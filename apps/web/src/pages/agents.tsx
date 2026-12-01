@@ -47,10 +47,10 @@ export function AgentsPage() {
               empty={show === "archived" ? "No archived agents." : "No agents match this risk level."}
               rowHref={(a: any) => `/agents/${a.id}`}
               columns={[
-                { header: "Agent", accessorKey: "name", cell: ({ row }) => <div className="min-w-0"><div className="truncate font-medium" title={row.original.name}>{row.original.name}</div><div className="truncate text-[11.5px] text-faint"><span className="mono">{row.original.slug}</span> · {row.original.agent_type} · {row.original.framework}</div></div> },
+                { header: "Agent", accessorKey: "name", cell: ({ row }) => <div className="min-w-0"><div className="truncate font-medium" title={row.original.name}>{row.original.name}</div><div className="truncate text-[11.5px] text-faint"><span className="mono">{row.original.slug}</span>{row.original.team && <span className="xl:hidden"> · {row.original.team}</span>} · {row.original.agent_type} · {row.original.framework}</div></div> },
                 { header: "Risk", accessorKey: "risk_level", meta: { width: "8rem" }, cell: (c) => <Status value={c.getValue()} slot="md" /> },
-                { header: "Team", accessorKey: "team", meta: { width: "11rem" }, cell: (c) => <span className="block truncate" title={c.getValue()}>{c.getValue()}</span> },
-                { header: "Versions", accessorKey: "version_count", meta: { width: "5.5rem" } },
+                { header: "Team", accessorKey: "team", meta: { width: "11rem", hideBelow: "xl" }, cell: (c) => <span className="block truncate" title={c.getValue()}>{c.getValue()}</span> },
+                { header: "Versions", accessorKey: "version_count", meta: { width: "5.5rem", hideBelow: "xl" } },
                 { header: "Latest", accessorKey: "latest_version", meta: { width: "6rem" }, cell: (c) => <span className="mono">{c.getValue() ?? "—"}</span> },
                 { header: "Last run", id: "run", meta: { width: "10.5rem" }, cell: ({ row }) => <LastRun r={row.original.last_run} latest={row.original.latest_version} /> },
                 { header: "Release", accessorKey: "release_status", meta: { width: "9.5rem" }, cell: (c) => <Status value={c.getValue()} slot="lg" /> },

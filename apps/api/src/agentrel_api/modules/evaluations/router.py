@@ -5,7 +5,7 @@ from uuid import UUID
 
 import yaml
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -30,6 +30,9 @@ router = APIRouter(tags=["evaluations"])
 
 
 class RunCreate(BaseModel):
+    # A misspelt field (`repeats`) must not silently start a different run than the one asked for.
+    model_config = ConfigDict(extra="forbid")
+
     agent_version_id: UUID
     suite_id: UUID | None = None
     dataset_version_id: UUID | None = None

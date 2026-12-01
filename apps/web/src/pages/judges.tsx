@@ -74,7 +74,7 @@ export function ProvidersPage() {
               { header: "Default model", accessorKey: "default_model", meta: { width: "9rem" }, cell: (c) => <span className="mono block truncate" title={c.getValue()}>{c.getValue()}</span> },
               { header: "Output", accessorKey: "structured_output", meta: { width: "9rem", hideBelow: "xl" }, cell: ({ row }) => <span className="flex flex-wrap gap-1"><Badge>{row.original.structured_output}</Badge>{row.original.reasoning_effort && <Badge tone="info">reasoning: {row.original.reasoning_effort}</Badge>}</span> },
               { header: "Price / 1M tok", id: "price", meta: { width: "8rem", hideBelow: "xl" }, cell: ({ row }) => row.original.input_price_per_mtok == null ? <span className="text-faint" title="Unknown cost is reported as unknown, never as zero">unknown</span> : <span className="tabular-nums">${row.original.input_price_per_mtok} / ${row.original.output_price_per_mtok}</span> },
-              { header: "Connection", id: "probe", meta: { width: "8rem" }, cell: ({ row }) => {
+              { header: "Connection", id: "probe", meta: { width: "9.5rem" }, cell: ({ row }) => {
                 const p = probe[row.original.id];
                 const dot = !p || p.pending ? null : p.ok ? "bg-pass" : "bg-fail";
                 return (

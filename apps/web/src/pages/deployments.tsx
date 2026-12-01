@@ -348,7 +348,7 @@ export function DeployDialog({ env, release, onClose }: { env?: string; release?
         {submit.error && <ErrorState error={submit.error} />}
         <div className="flex justify-end gap-2">
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" disabled={!ready || submit.isPending} onClick={() => submit.mutate()}>Request deployment</Button>
+          <Button variant="primary" disabled={!ready || !!lowRole || submit.isPending} onClick={() => submit.mutate()}>Request deployment</Button>
         </div>
       </div>
     </Dialog>

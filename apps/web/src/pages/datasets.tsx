@@ -19,12 +19,12 @@ export function DatasetsPage() {
         <Query q={q}>
           {(rows: any[]) => (
             <DataTable data={rows} empty="No datasets" rowHref={(d: any) => `/datasets/${d.id}`} columns={[
-              { header: "Dataset", accessorKey: "name", cell: ({ row }) => <div><div className="font-medium">{row.original.name}</div><div className="mono text-faint">{row.original.slug}</div></div> },
-              { header: "Version", id: "v", cell: ({ row }) => <span className="mono">{row.original.latest_version ? `v${row.original.latest_version.version}` : "—"}</span> },
-              { header: "Items", id: "n", cell: ({ row }) => row.original.latest_version?.item_count ?? 0 },
-              { header: "Sources", accessorKey: "source_counts", cell: (c) => <span className="flex gap-1">{Object.entries(c.getValue() as Record<string, number>).map(([k, v]) => <Badge key={k} tone={k === "golden" ? "pass" : "warn"}>{k} {v}</Badge>)}</span> },
-              { header: "Digest", id: "d", cell: ({ row }) => <Mono>{short(row.original.latest_version?.content_digest, 12)}</Mono> },
-              { header: "Updated", id: "u", cell: ({ row }) => ago(row.original.latest_version?.created_at ?? row.original.created_at) },
+              { header: "Dataset", accessorKey: "name", cell: ({ row }) => <div className="min-w-0"><div className="truncate font-medium" title={row.original.name}>{row.original.name}</div><div className="mono truncate text-faint">{row.original.slug}</div></div> },
+              { header: "Version", id: "v", meta: { width: "5rem" }, cell: ({ row }) => <span className="mono">{row.original.latest_version ? `v${row.original.latest_version.version}` : "—"}</span> },
+              { header: "Items", id: "n", meta: { width: "5rem" }, cell: ({ row }) => row.original.latest_version?.item_count ?? 0 },
+              { header: "Sources", accessorKey: "source_counts", meta: { width: "12rem" }, cell: (c) => <span className="flex flex-wrap gap-1">{Object.entries(c.getValue() as Record<string, number>).map(([k, v]) => <Badge key={k} tone={k === "golden" ? "pass" : "warn"}>{k} {v}</Badge>)}</span> },
+              { header: "Digest", id: "d", meta: { width: "9rem", hideBelow: "xl" }, cell: ({ row }) => <Mono>{short(row.original.latest_version?.content_digest, 12)}</Mono> },
+              { header: "Updated", id: "u", meta: { width: "6.5rem" }, cell: ({ row }) => ago(row.original.latest_version?.created_at ?? row.original.created_at) },
             ]} />
           )}
         </Query>

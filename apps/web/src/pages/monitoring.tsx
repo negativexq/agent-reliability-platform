@@ -377,6 +377,11 @@ export function FindingDetail() {
                   {f.agent && <Link className="text-info hover:underline" to={`/agents/${f.agent.id}`}>{f.agent.name}</Link>}
                   {f.monitor && <Link className="text-info hover:underline" to={`/monitors/${f.monitor.id}`}>{f.monitor.name}</Link>}
                   <span>first seen {ago(f.first_seen_at)} · last {ago(f.last_seen_at)}</span>
+                  {f.status === "acknowledged" && f.resolution?.acknowledged_by && (
+                    <span className="basis-full text-muted" title={f.resolution.note || undefined}>
+                      {f.resolution.acknowledged_by} is on it ({ago(f.resolution.acknowledged_at)}){f.resolution.note ? `: ${f.resolution.note}` : ""}
+                    </span>
+                  )}
                 </span>
               }
               actions={f.status !== "resolved" && (

@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTheme } from "../lib/theme";
 import { BellIcon as Bell, BinocularsIcon as Binoculars, SirenIcon as Siren, ChartLineIcon as ChartLine, ChatsCircleIcon as Chats, CheckCircleIcon as CheckCircle, KeyIcon as Key, PlugsConnectedIcon as PlugsConnected, UserCircleIcon as UserCircle, PulseIcon as Activity, RobotIcon as Bot, CubeIcon as Boxes, BugIcon as Bug, CaretRightIcon as ChevronRight, CpuIcon as Cpu, DatabaseIcon as Database, ClockCounterClockwiseIcon as FileClock, FlaskIcon as FlaskConical, GaugeIcon as Gauge, GavelIcon as Gavel, GitDiffIcon as GitCompare, TrayIcon as Inbox, ListChecksIcon as ListChecks, MoonIcon as Moon, SignOutIcon as SignOut, SidebarSimpleIcon as PanelLeft, RocketLaunchIcon as Rocket, ScalesIcon as Scale, MagnifyingGlassIcon as Search, HardDrivesIcon as Server, GearSixIcon as Settings, ShieldWarningIcon as ShieldAlert, ShieldCheckIcon as ShieldCheck, SlidersHorizontalIcon as SlidersHorizontal, StampIcon as Stamp, SunIcon as Sun, PathIcon as Waypoints, LightningIcon as Zap } from "@phosphor-icons/react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import { api, ApiError, config, post } from "../lib/api";
 import { cx } from "./ui";
 
@@ -206,7 +206,7 @@ function AttentionBell() {
                           <span className="mono ml-auto shrink-0 text-[11px] text-faint">{a.latest_version}</span>
                         </span>
                         <span className="block text-[12px] text-muted">
-                          {[blocked && "Latest release blocked", crit > 0 && `${crit} critical failure${crit > 1 ? "s" : ""} in the last run`].filter(Boolean).join(" · ")}
+                          {[blocked && "Latest release blocked", crit > 0 && `${crit} critical failure${crit > 1 ? "s" : ""} in the last run${a.last_run?.agent_version && a.last_run.agent_version !== a.latest_version ? ` (${a.last_run.agent_version})` : ""}`].filter(Boolean).join(" · ")}
                         </span>
                       </span>
                     </Link>
@@ -327,6 +327,12 @@ export function Layout() {
     window.clearTimeout(scrollTimer.current);
     scrollTimer.current = window.setTimeout(() => { delete el.dataset.scrolling; }, 150);
   };
+  // <main> is the scroll container, so the router does not reset it: a new page would open at the
+  // previous page's offset. Start new pages at the top; back/forward keeps where the browser was.
+  const navType = useNavigationType();
+  useEffect(() => {
+    if (navType !== "POP") mainRef.current?.scrollTo({ top: 0 });
+  }, [loc.pathname, navType]);
 
   if (signedOut) return <Navigate to={`/login?next=${encodeURIComponent(loc.pathname + loc.search)}`} replace />;
 

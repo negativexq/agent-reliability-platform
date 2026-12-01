@@ -369,6 +369,36 @@ Fixed on the way:
 - The policy rules list left out security, judge, mutation and provenance rules, which still decided releases.
 - The policy simulator listed runs only by agent and suite; it shows the run name, version and critical count.
 
+### Remaining pages and actions (2026-12-01)
+
+Same isolated stack. Verified in the console: environment health check on a missing container
+(UNHEALTHY with steps) and redeploy (HEALTHY); API key create → use → revoke (401), and a key
+issued for another member; monitor pause (no traffic evaluated) / resume / edit (v2); finding
+acknowledge with a note; release review signed off by the reviewer (PASS) and production deploy
+refused for the reviewer role; approval rejected with a comment; command palette, notifications,
+light mode, sign out, wrong key or password, `next` redirect, 404; scenario edit (v2) and history;
+dataset export and append import (v2, 6 items) and a run that failed only the new item; run
+cancel (59 cancelled, 4 passed); policy edit (v2); metrics by source, 24h/7d/30d, custom range
+and drill-down to traces; model provider test and price edit; security category detail and
+coverage by run; guardrail dry run, decisions filter and paging; sessions search and detail;
+agent archive and restore; every list and detail page at 375px.
+
+Fixed on the way:
+- API keys: Revoke was pushed off screen at 1024px.
+- A detail page opened at the editor's scroll position after saving; scroll resets on navigation (not on back).
+- An acknowledged finding showed who is on it only at the bottom; the header says it now.
+- The creator of a release saw Approve buttons the server refuses (separation of duties); the panel says so instead.
+- Request deployment stayed enabled when the role was known to be refused.
+- Toasts read "Approval reject"; notifications showed the latest version next to an older run's numbers.
+- Scenario assertions and the datasets list were squeezed at 1024px.
+- `POST /evaluation-runs` ignored unknown fields (`repeats` started a single-repeat run); it answers 422.
+- Security coverage counted inconclusive categories as passed (3/3 while the run had 0/3).
+- Guardrail decisions were cut at 200 and shown as "of 200"; the list is server-paged, and an empty filter names the outcome.
+- Model provider latency was clipped; the agents list cut names and overflowed at 1024px.
+- `sr-only` labels inside tables widened the page on phones (experiments, chaos).
+
+Not built: editing an agent's metadata (owner, team, risk); there is no API for it either.
+
 ## Decisions
 
 ADR-0018 (calibration identity includes provider settings; baseline comparability; evidence
