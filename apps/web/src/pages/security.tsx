@@ -294,7 +294,7 @@ export function ApprovalsPage() {
         title="Business Approvals"
         subtitle="Risky agent actions, such as large refunds, that need a person to approve them first. Each approval covers one exact action, can be used once, and expires."
       />
-      <div className="mb-4"><FilterChips label="Approval state" options={["REQUESTED", "APPROVED", "CONSUMED", "REJECTED", "EXPIRED", "CANCELLED", ""]} value={state} onChange={setState} render={(s) => <>{s ? s.toLowerCase() : "all"}{s && counts[s] != null && s !== "REQUESTED" && s !== "EXPIRED" ? <span className="ml-1 tabular-nums opacity-60">{counts[s]}</span> : null}</>} /></div>
+      <div className="mb-4"><FilterChips label="Approval state" options={["REQUESTED", "APPROVED", "CONSUMED", "REJECTED", "EXPIRED", "CANCELLED", ""]} value={state} onChange={setState} render={(s) => <>{s ? s.toLowerCase() : "all"}{s && counts[s] != null ? <span className="ml-1 tabular-nums opacity-60">{counts[s]}</span> : null}</>} /></div>
       <Panel pad={false} className="mt-4">
         <Query q={q}>
           {(d: any) => (
@@ -310,7 +310,7 @@ export function ApprovalsPage() {
               { header: "Actor", accessorKey: "actor", meta: { width: "13rem", hideBelow: "lg" }, cell: ({ row }) => <div className="min-w-0"><div className="mono truncate" title={row.original.actor}>{row.original.actor}</div><div className="mono truncate text-[11.5px] text-faint" title={row.original.tenant}>{row.original.tenant}</div></div> },
               { header: "Agent", accessorKey: "agent", meta: { width: "9rem", hideBelow: "xl" }, cell: (c) => <span className="mono block truncate text-muted" title={c.getValue() ?? undefined}>{c.getValue() ?? "—"}</span> },
               { header: "State", accessorKey: "state", meta: { width: "9.5rem" }, cell: (c) => <Slot size="lg"><ApprovalState v={c.getValue()} /></Slot> },
-              { header: "Requested", accessorKey: "requested_by", meta: { width: "11rem", hideBelow: "md" }, cell: ({ row }) => <div className="min-w-0"><div className="truncate text-muted">{row.original.requested_by}</div><div className="text-[11.5px] text-faint" title={dt(row.original.expires_at)}>{expiry(row.original.expires_at)}</div></div> },
+              { header: "Requested", accessorKey: "requested_by", meta: { width: "11rem", hideBelow: "md" }, cell: ({ row }) => <div className="min-w-0"><div className="truncate text-muted">{row.original.requested_by}</div><div className="text-[11.5px] text-faint" title={dt(row.original.expires_at)}>{approvalWhen(row.original)}</div></div> },
             ]} />
           )}
         </Query>
@@ -328,6 +328,14 @@ function expiry(iso: string | null | undefined) {
   const a = Math.abs(diff);
   const span = a < 3600 ? `${Math.max(1, Math.round(a / 60))}m` : a < 86400 ? `${Math.round(a / 3600)}h` : `${Math.round(a / 86400)}d`;
   return diff >= 0 ? `expires in ${span}` : `expired ${span} ago`;
+}
+
+/** The second line of a request: its countdown while it can still be used, otherwise what happened. */
+function approvalWhen(a: any): string {
+  if (a.state === "CONSUMED") return `used ${ago(a.consumed_at)}`;
+  if (a.state === "REJECTED") return `rejected ${ago(a.decided_at)}`;
+  if (a.state === "CANCELLED") return "cancelled";
+  return expiry(a.expires_at);
 }
 
 function ApprovalState({ v }: { v: string }) {

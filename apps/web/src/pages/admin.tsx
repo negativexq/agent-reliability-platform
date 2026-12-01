@@ -30,10 +30,10 @@ export function AuditPage() {
         <Query q={q}>
           {(d: any) => (
             <DataTable data={d.items} pageSize={false} dense empty="No audit events" selected={(e: any) => e.id === sel?.id} onRowClick={setSel} columns={[
-              { header: "Time", meta: { width: "11rem" }, accessorKey: "created_at", cell: (c) => <span className="whitespace-nowrap text-muted">{dt(c.getValue())}</span> },
-              { header: "Actor", meta: { width: "12rem" }, accessorKey: "actor", cell: (c) => <span className="block truncate" title={c.getValue()}>{c.getValue()}</span> },
+              { header: "Time", meta: { width: "9.5rem" }, accessorKey: "created_at", cell: (c) => <span className="whitespace-nowrap text-muted">{dt(c.getValue())}</span> },
+              { header: "Actor", meta: { width: "10rem" }, accessorKey: "actor", cell: (c) => <span className="block truncate" title={c.getValue()}>{c.getValue()}</span> },
               { header: "Action", accessorKey: "action", cell: (c) => <span className="mono block truncate font-medium" title={c.getValue()}>{c.getValue()}</span> },
-              { header: "Resource", id: "r", meta: { width: "17rem" }, cell: ({ row }) => <span className="inline-flex items-center gap-1.5 whitespace-nowrap"><Badge>{row.original.resource_type}</Badge><Mono>{short(row.original.resource_id)}</Mono>{row.original.resource_version && <span className="mono text-faint">v{row.original.resource_version}</span>}</span> },
+              { header: "Resource", id: "r", meta: { width: "13.5rem" }, cell: ({ row }) => <span className="inline-flex items-center gap-1.5 whitespace-nowrap"><Badge>{row.original.resource_type}</Badge><Mono>{short(row.original.resource_id)}</Mono>{row.original.resource_version && <span className="mono text-faint">v{row.original.resource_version}</span>}</span> },
             ]} />
           )}
         </Query>

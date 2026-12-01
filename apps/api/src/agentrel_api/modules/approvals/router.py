@@ -19,7 +19,7 @@ from agentrel_guardrails.approvals import (
 )
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from agentrel_api.core.auth import Principal, reader, reviewer, writer
@@ -151,21 +151,23 @@ def list_(
 ):
     q = select(ApprovalRequest).where(ApprovalRequest.workspace_id == p.workspace_id)
     now = _now()
-    if state == "REQUESTED":  # pending and not yet expired
-        q = q.where(ApprovalRequest.state == "REQUESTED", ApprovalRequest.expires_at > now)
-    elif state == "EXPIRED":
-        q = q.where(
-            (ApprovalRequest.state == "EXPIRED")
-            | (ApprovalRequest.state.in_(("REQUESTED", "APPROVED")) & (ApprovalRequest.expires_at <= now))
-        )
-    elif state:
-        q = q.where(ApprovalRequest.state == state)
+    # The effective state: a REQUESTED or APPROVED approval past its expiry is EXPIRED, for the
+    # filter and the counts alike (the row is only rewritten when it is next touched).
+    effective = case(
+        (
+            ApprovalRequest.state.in_(("REQUESTED", "APPROVED")) & (ApprovalRequest.expires_at <= now),
+            "EXPIRED",
+        ),
+        else_=ApprovalRequest.state,
+    )
+    if state:
+        q = q.where(effective == state)
     rows, next_cursor = page(db, q, ApprovalRequest.created_at, ApprovalRequest.id, cursor, limit)
     counts = dict(
         db.execute(
-            select(ApprovalRequest.state, func.count())
+            select(effective, func.count())
             .where(ApprovalRequest.workspace_id == p.workspace_id)
-            .group_by(ApprovalRequest.state)
+            .group_by(effective)
         ).all()
     )
     return {"items": [out(db, a) for a in rows], "counts": counts, "next_cursor": next_cursor}

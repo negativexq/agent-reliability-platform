@@ -42,8 +42,8 @@ export function OverviewPage() {
                     columns={[
                       { header: "Agent", accessorKey: "name", cell: ({ row }) => <div className="min-w-0"><div className="truncate font-medium" title={row.original.name}>{row.original.name}</div><div className="truncate text-[11.5px] text-faint"><span className="mono">{row.original.slug}</span>{row.original.team ? ` · ${row.original.team}` : ""}</div></div> },
                       { header: "Version", accessorKey: "latest_version", meta: { width: "6rem" }, cell: (c) => <span className="mono">{c.getValue() ?? "—"}</span> },
-                      { header: "Risk", accessorKey: "risk_level", meta: { width: "8rem" }, cell: (c) => <Status value={c.getValue()} slot="md" /> },
-                      { header: "Last evaluation", id: "run", meta: { width: "10rem" }, cell: ({ row }) => { const r = row.original.last_run; return r ? <span className="flex items-center gap-2"><Status value={r.status} /><span className="text-muted">{ago(r.created_at)}</span></span> : <span className="text-faint">never</span>; } },
+                      { header: "Risk", accessorKey: "risk_level", meta: { width: "8rem", hideBelow: "xl" }, cell: (c) => <Status value={c.getValue()} slot="md" /> },
+                      { header: "Last evaluation", id: "run", meta: { width: "11rem" }, cell: ({ row }) => { const r = row.original.last_run; return r ? <span className="flex items-center gap-2"><Status value={r.status} /><span className="truncate text-muted">{r.agent_version && r.agent_version !== row.original.latest_version ? <><span className="mono text-fg">{r.agent_version}</span> · </> : null}{ago(r.created_at)}</span></span> : <span className="text-faint">never</span>; } },
                       { header: "Pass rate", id: "pass", meta: { width: "6.5rem" }, cell: ({ row }) => <span className="tabular-nums">{pct(row.original.last_run?.pass_rate)}</span> },
                       { header: "Critical", id: "crit", meta: { width: "5.5rem" }, cell: ({ row }) => { const n = row.original.last_run?.critical_failures; return n == null ? "—" : <span className={n ? "font-medium text-fail" : "text-pass"}>{n}</span>; } },
                       { header: "Release", accessorKey: "release_status", meta: { width: "9.5rem" }, cell: (c) => <Status value={c.getValue()} slot="lg" /> },
@@ -52,7 +52,7 @@ export function OverviewPage() {
                 )}
               </Panel>
 
-              <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2">
+              <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-2">
                 <Panel title="Recent evaluation runs" description="Latest runs across agents, newest first." actions={<Link to="/runs" className="text-[12.5px] font-medium text-muted hover:text-fg">All runs</Link>} pad={false}>
                   <DataTable
                     data={d.recent_runs}
@@ -68,7 +68,7 @@ export function OverviewPage() {
                       ) },
                       { header: "Results", id: "p", meta: { width: "11rem" }, cell: ({ row }) => (
                         <div className="flex items-center gap-2.5">
-                          <div className="w-20 lg:w-24"><Progress counts={row.original.progress} total={row.original.total_executions} /></div>
+                          <div className="w-20 xl:w-24"><Progress counts={row.original.progress} total={row.original.total_executions} /></div>
                           <span className="w-11 text-right text-[12px] tabular-nums text-muted">{pct(row.original.pass_rate)}</span>
                         </div>
                       ) },

@@ -139,6 +139,7 @@ export function RunDetail() {
                   <Link className="hover:text-fg" to={`/agents/${r.agent?.id}`}>{r.agent?.slug}<span className="mono">@{r.agent_version?.version}</span></Link>
                   {r.suite && <span>suite <span className="mono">{r.suite.slug}</span></span>}
                   {r.dataset_version && <span>dataset <span className="mono">{r.dataset_version.dataset} v{r.dataset_version.version}</span></span>}
+                  {r.target?.deployment_id && <span>against the <Link className="hover:text-fg underline decoration-dotted underline-offset-2" to={`/deployments/${r.target.deployment_id}`}>{r.target.environment} deployment</Link> <span className="mono text-faint" title={r.target.artifact_digest}>{short(r.target.artifact_digest, 12)}</span></span>}
                   <Mono copy={r.id}>{short(r.id)}</Mono>
                   <span className="text-faint">{dt(r.created_at)} · {r.created_by}</span>
                 </span>

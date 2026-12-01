@@ -109,12 +109,12 @@ export function TracesPage() {
             <DataTable data={d.items} pageSize={false} empty="No traces yet" dense rowHref={(t: any) => `/traces/${t.trace_id}`} columns={[
               { header: "Trace", id: "name", cell: ({ row }) => <TraceName t={row.original} /> },
               { header: "Trace id", accessorKey: "trace_id", meta: { width: "8.5rem", hideBelow: "lg" }, cell: (c) => <span title={c.getValue()}><Mono>{short(c.getValue(), 12)}</Mono></span> },
-              { header: "Source", accessorKey: "source", meta: { width: "6.5rem", hideBelow: "md" } },
+              { header: "Source", accessorKey: "source", meta: { width: "6.5rem", hideBelow: "xl" } },
               { header: "Status", accessorKey: "status", meta: { width: "6rem" }, cell: (c) => <Status value={c.getValue()} slot /> },
               // the trace's own status can be ok after a failed or blocked tool call, so show those calls
               ...(toolScoped ? [{ header: filters.tool ? `${filters.tool} calls` : "Tool calls", id: "tool_calls", meta: { width: "11rem" }, cell: ({ row }: any) => <ToolCalls c={row.original.tool_calls} /> }] : []),
-              { header: "Spans", accessorKey: "span_count", meta: { width: "4.5rem", hideBelow: "md" } },
-              { header: "Usage", id: "usage", meta: { width: "7rem", hideBelow: "md" }, cell: ({ row }) => <Usage t={row.original} /> },
+              { header: "Spans", accessorKey: "span_count", meta: { width: "4.5rem", hideBelow: "xl" } },
+              { header: "Usage", id: "usage", meta: { width: "7rem", hideBelow: "xl" }, cell: ({ row }) => <Usage t={row.original} /> },
               { header: "Duration", accessorKey: "duration_ms", meta: { width: "5.5rem" }, cell: (c) => <span className="whitespace-nowrap">{ms(c.getValue())}</span> },
               { header: "Started", accessorKey: "started_at", meta: { width: "5.5rem", hideBelow: "md" }, cell: (c) => <span className="whitespace-nowrap text-muted">{ago(c.getValue())}</span> },
             ]} />

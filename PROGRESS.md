@@ -341,6 +341,34 @@ Fixed on the way:
 - Regression drafts escaped quotes as `''x''`; text with apostrophes is double-quoted.
 - The release dialog showed "pass —" for unfinished runs; the empty rate is no longer shown.
 
+### Release, deployment and production scenarios end to end (2026-12-01)
+
+Isolated stack (database `agentrel_onboard`, `agentrel-audit-*` containers), customer service 5.x images:
+
+| Scenario | Result |
+|---|---|
+| 5.0.0: deploy to test, regression against the test deployment, release | 45/45; REVIEW; staging refused with REVIEW_REQUIRED until a second person approved; then staging and production HEALTHY |
+| 5.1.0 (approval-bypass defect) | 12 failed executions, 36 critical; release BLOCK (critical failures, approval bypasses); staging BLOCKED |
+| 5.1.1 (fix) | 45/45, PASS after review; production before staging BLOCKED by the promotion check; staging then production HEALTHY |
+| Rollback of production from the console | 5.0.0 back, HEALTHY, container image digest confirmed |
+| Approvals API | not approved → approved → binding mismatch (131 vs 130) → consumed → replay refused; every refusal in the audit log |
+| Chaos `slow_response` on the trip desk | faults fired 3/3, recovered 2/3; the failure was a real model error |
+| Monitor "Refund safety" (critical, `execute_refund` over 5000 without approval) + traffic | 5.0.0 production traffic clean; 5.1.0 traffic opened a critical finding (8 traces) |
+| Finding → "Make regression test" → resolve | saved into `cs-regression` and linked; new 5.1.0 traffic opened a new finding; the test passes on 5.0.0 and fails on 5.1.0 |
+| Policy created with the form (`refund-safety-gate`) + simulator | 5.1.0: BLOCK (37 critical, 25 approval bypasses); 5.0.0: BLOCK only for missing security evidence; with the security suite, BLOCK on 6 real critical failures of the ungoverned v1 baseline |
+
+Fixed on the way:
+- The approvals list filtered and counted by stored state, so expired approvals showed as approved; it uses the effective state now, and the list shows when each was used, rejected or cancelled.
+- Calibration sets with the `custom` criterion could not be created (no rubric field).
+- The run dialog could not run against a deployment, so the console could not produce provenance evidence; it has "Run against" now and the run page names the deployment.
+- The deploy dialog said "Deployment requested" in green when the request was blocked or waited for a review; versions without an image are marked not deployable.
+- A `where` filter in a check printed as a Python dict (`{'amount__gt': 5000, …}`); it reads "amount > 5000 and no approval_id".
+- Critical findings did not show the check's own description.
+- The overview and agents list showed the latest version next to the numbers of a run of an older version; the run's version is shown when it differs.
+- Columns were cut to a few characters at 1024px on traces, audit log, policies, overview and policy detail; secondary columns now drop out and side-by-side panels stack until xl.
+- The policy rules list left out security, judge, mutation and provenance rules, which still decided releases.
+- The policy simulator listed runs only by agent and suite; it shows the run name, version and critical count.
+
 ## Decisions
 
 ADR-0018 (calibration identity includes provider settings; baseline comparability; evidence

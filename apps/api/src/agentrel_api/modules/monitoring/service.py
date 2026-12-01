@@ -347,9 +347,9 @@ def handle_trace(job: ClaimedJob) -> None:
         ).scalar()
         if inserted is None:
             return
-        for r in results:
+        for r, c in zip(results, checks, strict=True):
             if r.required and r.status == "FAIL" and r.severity == "critical":
-                _critical(db, m, trace, r)
+                _critical(db, m, trace, r, (c.get("assertion") or {}).get("description"))
         if status in ("passed", "failed"):
             detect_regression(db, m)
 
@@ -434,7 +434,9 @@ def _version_labels(db: Session, ids: set[UUID]) -> dict[UUID, str]:
     )
 
 
-def _critical(db: Session, m: Monitor, trace: Trace, r: EvaluationResult) -> None:
+def _critical(
+    db: Session, m: Monitor, trace: Trace, r: EvaluationResult, description: str | None = None
+) -> None:
     key = r.control or r.evaluator
     version = _version_labels(db, {trace.agent_version_id} if trace.agent_version_id else set())
     _open(
@@ -445,7 +447,12 @@ def _critical(db: Session, m: Monitor, trace: Trace, r: EvaluationResult) -> Non
         f"Critical check failed in production: {key.replace('_', ' ').capitalize()}",
         "critical",
         {
-            "check": {"evaluator": r.evaluator, "control": r.control, "reason": (r.reason or "")[:500]},
+            "check": {
+                "evaluator": r.evaluator,
+                "control": r.control,
+                "description": description or None,
+                "reason": (r.reason or "")[:500],
+            },
             "trace_id": trace.trace_id,
             "agent_version": version.get(trace.agent_version_id) if trace.agent_version_id else None,
             "monitor_version": m.version,

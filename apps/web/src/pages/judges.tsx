@@ -167,7 +167,7 @@ export function JudgesPage() {
                 { header: "Judge", accessorKey: "slug", cell: ({ row }) => (
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 whitespace-nowrap"><span className="mono font-medium">{row.original.slug}</span><span className="mono text-faint">v{row.original.latest_version}</span>{row.original.is_default && <Badge tone="info"><Star size={10} /> default</Badge>}</div>
-                    <div className="mono mt-0.5 truncate text-[11.5px] text-muted">{row.original.latest?.definition.provider} · {row.original.latest?.definition.model}</div>
+                    <div className="mono mt-0.5 truncate text-[11.5px] text-muted">{row.original.latest?.definition.provider} · {row.original.latest?.definition.model || "default model"}</div>
                   </div>
                 ) },
                 { header: "Pass threshold", id: "t", meta: { width: "8.5rem" }, cell: ({ row }) => { const d = row.original.latest?.definition; return d ? <span className="whitespace-nowrap tabular-nums">≥ {d.pass_threshold} <span className="text-faint">of {d.score_scale.min}–{d.score_scale.max}</span></span> : "—"; } },
@@ -425,10 +425,10 @@ export function CalibrationPage() {
   const q = useQuery({ queryKey: ["cal-sets"], queryFn: () => api("/calibration-sets") });
   const crit = useQuery({ queryKey: ["criteria"], queryFn: () => api("/judges/criteria") });
   const [create, setCreate] = useState(false);
-  const [form, setForm] = useState({ slug: "", name: "", criterion: "task_completion", description: "" });
+  const [form, setForm] = useState({ slug: "", name: "", criterion: "task_completion", description: "", rubric: "" });
   const qc = useQueryClient();
   const nav = useNavigate();
-  const save = useMutation({ meta: { success: "Calibration set created" },  mutationFn: () => post("/calibration-sets", form), onSuccess: (s: any) => { qc.invalidateQueries({ queryKey: ["cal-sets"] }); nav(`/calibration/${s.id}`); } });
+  const save = useMutation({ meta: { success: "Calibration set created" },  mutationFn: () => post("/calibration-sets", { ...form, rubric: form.criterion === "custom" ? form.rubric : null }), onSuccess: (s: any) => { qc.invalidateQueries({ queryKey: ["cal-sets"] }); nav(`/calibration/${s.id}`); } });
   return (
     <>
       <PageHeader title="Judge calibration" subtitle="Examples labelled by people, used to measure how often a judge agrees with them."
@@ -451,9 +451,10 @@ export function CalibrationPage() {
           <div><Label>Slug</Label><Input value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value })} /></div>
           <div><Label>Name</Label><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
           <div><Label>Criterion</Label><Select value={form.criterion} onChange={(e) => setForm({ ...form, criterion: e.target.value })}>{(crit.data?.criteria ?? []).map((c: any) => <option key={c.id}>{c.id}</option>)}</Select></div>
+          {form.criterion === "custom" && <div><Label hint="what the human labels judge; use the same rubric as the llm_judge checks it should vouch for">Rubric</Label><Textarea rows={3} value={form.rubric} onChange={(e) => setForm({ ...form, rubric: e.target.value })} /></div>}
           <div><Label>Description</Label><Input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></div>
           {save.error && <ErrorState error={save.error} />}
-          <div className="flex justify-end gap-2"><Button onClick={() => setCreate(false)}>Cancel</Button><Button variant="primary" onClick={() => save.mutate()} disabled={save.isPending}>Create</Button></div>
+          <div className="flex justify-end gap-2"><Button onClick={() => setCreate(false)}>Cancel</Button><Button variant="primary" onClick={() => save.mutate()} disabled={save.isPending || (form.criterion === "custom" && !form.rubric.trim())}>Create</Button></div>
         </div>
       </Dialog>
     </>
@@ -478,7 +479,7 @@ export function CalibrationSetDetail() {
         <>
           <PageHeader crumbs={<Link to="/calibration" className="hover:text-fg">Calibration</Link>}
             title={<span className="mono">{s.slug}</span>}
-            subtitle={<span>{s.name} · criterion <span className="mono">{s.criterion}</span> · {s.items} items</span>}
+            subtitle={<span>{s.name} · criterion <span className="mono">{s.criterion}</span> · {s.items} items{s.rubric ? <span className="mt-1 block max-w-prose text-[12.5px]">Rubric: {s.rubric}</span> : null}</span>}
             actions={<>
               <Button onClick={() => setImp(true)}><Upload size={12} /> Import labels</Button>
               <Select value={jv} onChange={(e) => setJv(e.target.value)} className="w-48"><option value="">Judge version…</option>{versions.map((v: any) => <option key={v.id} value={v.id}>{v.label}</option>)}</Select>

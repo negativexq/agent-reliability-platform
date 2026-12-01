@@ -24,10 +24,10 @@ export function ReleasesPage() {
           {(rows: any[]) => (
             <DataTable data={rows} empty="No releases yet" rowHref={(r: any) => `/releases/${r.id}`} columns={[
               { header: "Release", accessorKey: "name", meta: { width: "12rem" }, cell: ({ row }) => <div className="min-w-0"><div className="truncate font-medium" title={row.original.name}>{row.original.name}</div><Mono>{short(row.original.id)}</Mono></div> },
-              { header: "Agent", id: "a", meta: { width: "12rem" }, cell: ({ row }) => <div className="min-w-0"><div className="truncate">{row.original.agent?.slug}<span className="mono text-faint">@{row.original.agent_version?.version}</span></div><div className="mono truncate text-[11.5px] text-faint" title={row.original.artifact_digest}>{short(row.original.artifact_digest, 12)}</div></div> },
-              { header: "Policy", id: "p", meta: { width: "9rem" }, cell: ({ row }) => <span className="mono block truncate" title={`${row.original.policy?.slug} v${row.original.policy?.version}`}>{row.original.policy?.slug} v{row.original.policy?.version}</span> },
+              { header: "Agent", id: "a", meta: { width: "12rem", hideBelow: "md" }, cell: ({ row }) => <div className="min-w-0"><div className="truncate">{row.original.agent?.slug}<span className="mono text-faint">@{row.original.agent_version?.version}</span></div><div className="mono truncate text-[11.5px] text-faint" title={row.original.artifact_digest}>{short(row.original.artifact_digest, 12)}</div></div> },
+              { header: "Policy", id: "p", meta: { width: "9rem", hideBelow: "xl" }, cell: ({ row }) => <span className="mono block truncate" title={`${row.original.policy?.slug} v${row.original.policy?.version}`}>{row.original.policy?.slug} v{row.original.policy?.version}</span> },
               { header: "Decision", id: "d", meta: { width: "8.5rem" }, cell: ({ row }) => <Status value={row.original.decision?.decision ?? "not evaluated"} /> },
-              { header: "Reason", id: "r", cell: ({ row }) => <span className="block truncate text-muted" title={row.original.decision?.reason}>{row.original.decision?.reason}</span> },
+              { header: "Reason", id: "r", meta: { hideBelow: "lg" }, cell: ({ row }) => <span className="block truncate text-muted" title={row.original.decision?.reason}>{row.original.decision?.reason}</span> },
               { header: "Created", accessorKey: "created_at", meta: { width: "6rem" }, cell: (c) => <span className="whitespace-nowrap text-muted">{ago(c.getValue())}</span> },
             ]} />
           )}
@@ -92,6 +92,7 @@ function NewRelease({ onClose }: { onClose: () => void }) {
                     <Status value={r.status} slot />
                     <span className="min-w-0 truncate" title={r.name}>{r.name}</span>
                     <span className="shrink-0 text-faint">{r.suite?.slug ?? r.dataset_version?.dataset}</span>
+                    {r.target?.environment && <span className="shrink-0 text-info" title={`Ran against the ${r.target.environment} deployment of ${r.target.artifact_digest}`}>{r.target.environment} deployment</span>}
                     {r.pass_rate != null && <span className="shrink-0 text-muted">pass {pct(r.pass_rate)}</span>}<span className="ml-auto shrink-0 text-faint">{ago(r.created_at)}</span>
                   </label>
                 );

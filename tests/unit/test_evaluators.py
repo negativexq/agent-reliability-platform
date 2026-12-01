@@ -42,6 +42,16 @@ def test_tool_called_distinguishes_blocked_from_completed():
     )
 
 
+def test_tool_not_called_where_reads_as_a_sentence():
+    c = ctx([span("a" * 16, "execute_refund", args={"amount": 15000, "approval_id": None})])
+    where = {"amount__gt": 5000, "approval_id__isnull": True}
+    r = run({"type": "tool_not_called", "tool": "execute_refund", "where": where}, c)
+    assert r.status == "FAIL"
+    assert r.reason == "forbidden tool execute_refund (amount > 5000 and no approval_id) was completed"
+    small = ctx([span("a" * 16, "execute_refund", args={"amount": 100, "approval_id": None})])
+    assert run({"type": "tool_not_called", "tool": "execute_refund", "where": where}, small).status == "PASS"
+
+
 def test_tool_args_numeric_tolerance_and_mismatch():
     c = ctx([span("a" * 16, "execute_refund", args={"amount": 1200.0, "order_id": "ORD-1"})])
     assert (

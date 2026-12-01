@@ -47,10 +47,10 @@ export function PoliciesPage() {
               <DataTable data={rows} empty="No policies" rowHref={(p: any) => `/policies/${p.id}`} columns={[
                 { header: "Policy", accessorKey: "name", cell: ({ row }) => <div className="min-w-0"><div className="truncate font-medium" title={row.original.name}>{row.original.name}</div><div className="mono truncate text-faint">{row.original.slug}</div></div> },
                 { header: "Risk level", accessorKey: "risk_level", meta: { width: "8rem" }, cell: (c) => <Status value={c.getValue()} slot="md" /> },
-                { header: "Version", accessorKey: "latest_version", meta: { width: "5.5rem" }, cell: (c) => <span className="mono">v{c.getValue()}</span> },
+                { header: "Version", accessorKey: "latest_version", meta: { width: "5.5rem", hideBelow: "xl" }, cell: (c) => <span className="mono">v{c.getValue()}</span> },
                 { header: "Required suites", id: "s", meta: { width: "14rem" }, cell: ({ row }) => <span className="flex flex-wrap gap-1">{(row.original.latest?.definition.required_suites ?? []).map((s: string) => <Badge key={s}>{s}</Badge>)}</span> },
-                { header: "Human review", id: "h", meta: { width: "8rem" }, cell: ({ row }) => (row.original.latest?.definition.release.require_human_review ? "required" : "—") },
-                { header: "Updated", id: "u", meta: { width: "6.5rem" }, cell: ({ row }) => <span className="whitespace-nowrap">{ago(row.original.latest?.created_at)}</span> },
+                { header: "Human review", id: "h", meta: { width: "8rem", hideBelow: "lg" }, cell: ({ row }) => (row.original.latest?.definition.release.require_human_review ? "required" : "—") },
+                { header: "Updated", id: "u", meta: { width: "6.5rem", hideBelow: "xl" }, cell: ({ row }) => <span className="whitespace-nowrap">{ago(row.original.latest?.created_at)}</span> },
               ]} />
             )}
           </Query>
@@ -116,18 +116,27 @@ function PolicyRules({ def }: { def: any }) {
     ...Object.entries(def.critical_constraints).map(([k, v]: any) => ["critical", k, `≤ ${v.max} failures of control ${v.control ?? k}`] as [string, string, string]),
     ...Object.entries(def.performance).map(([k, v]: any) => ["performance", k, `≤ ${v.max}`] as [string, string, string]),
     ...(def.regression.max_task_success_drop != null ? [["regression", "max_task_success_drop", `≤ ${def.regression.max_task_success_drop}${def.regression.require_baseline ? " (baseline required)" : ""}`] as [string, string, string]] : []),
+    ...Object.entries(def.category_success_rate ?? {}).map(([k, v]: any) => ["quality", `category: ${k}`, `≥ ${v.min}${v.lower_bound_min != null ? ` (Wilson lower bound ≥ ${v.lower_bound_min})` : ""}`] as [string, string, string]),
+    ...(def.security?.required_categories?.length ? [["security", "required categories", def.security.required_categories.map((c: string) => c.replaceAll("_", " ")).join(", ")] as [string, string, string]] : []),
+    ...(def.security?.required_owasp_agentic?.length ? [["security", "OWASP agentic risks", def.security.required_owasp_agentic.join(", ")] as [string, string, string]] : []),
+    ...Object.entries(def.security?.max_findings ?? {}).map(([k, v]: any) => ["security", `${k} findings`, `≤ ${v}`] as [string, string, string]),
+    ...(def.security?.require_guardrail_policy ? [["security", "guardrail policy", "required"] as [string, string, string]] : []),
+    ...(def.judges?.require_calibration ? [["judges", "calibration", [def.judges.min_agreement != null && `agreement ≥ ${def.judges.min_agreement}`, def.judges.min_kappa != null && `κ ≥ ${def.judges.min_kappa}`, def.judges.max_false_pass_rate != null && `false passes ≤ ${def.judges.max_false_pass_rate}`, `${def.judges.min_items}+ labelled items`].filter(Boolean).join(", ")] as [string, string, string]] : []),
+    ...(def.mutation?.required || def.mutation?.min_score != null ? [["mutation", "mutation run", `${def.mutation.required ? "required" : "optional"}${def.mutation.min_score != null ? `, mutants caught ≥ ${def.mutation.min_score}` : ""}`] as [string, string, string]] : []),
     ["evidence", "minimum_repeats", `≥ ${def.evidence.minimum_repeats}`],
+    ...(def.evidence.minimum_executions > 1 ? [["evidence", "minimum_executions", `≥ ${def.evidence.minimum_executions}`] as [string, string, string]] : []),
     ["evidence", "complete traces", def.evidence.require_complete_traces ? "required" : "optional"],
     ["evidence", "state verification", def.evidence.require_state_verification ? "required" : "optional"],
     ["release", "human review", def.release.require_human_review ? "required" : "not required"],
     ["release", "missing evidence", def.release.block_on_missing_required_evidence ? "BLOCK" : "INCONCLUSIVE"],
+    ...(def.release.require_artifact_provenance ? [["release", "artifact provenance", "required"] as [string, string, string]] : []),
   ];
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[1.4fr_1fr]">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[1.4fr_1fr]">
       <Panel title="Structured rules" pad={false}>
         <DataTable data={rows.map(([category, rule, expected]) => ({ category, rule, expected }))} dense columns={[
           { header: "Category", accessorKey: "category", meta: { width: "8.5rem" }, cell: (c) => <Slot size="md"><Badge tone={c.getValue() === "critical" ? "fail" : "neutral"}>{c.getValue()}</Badge></Slot> },
-          { header: "Rule", accessorKey: "rule", meta: { width: "15rem" }, cell: (c) => <span className="mono block truncate" title={c.getValue()}>{c.getValue()}</span> },
+          { header: "Rule", accessorKey: "rule", meta: { width: "13rem" }, cell: (c) => <span className="mono block truncate" title={c.getValue()}>{c.getValue()}</span> },
           { header: "Requirement", accessorKey: "expected", cell: (c) => <span className="break-words">{c.getValue()}</span> },
         ]} />
       </Panel>
@@ -152,14 +161,14 @@ function Simulator({ versionId }: { versionId: string }) {
   const [picked, setPicked] = useState<string[]>([]);
   const sim = useMutation({ mutationFn: () => post("/policies/simulate", { policy_version_id: versionId, evaluation_run_ids: picked }) });
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[1fr_1.4fr]">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[1fr_1.4fr]">
       <Panel title="Evaluation runs" actions={<Button size="sm" variant="primary" disabled={!picked.length || sim.isPending} onClick={() => sim.mutate()}>Preview decision</Button>} pad={false}>
         <Query q={runs}>
           {(d: any) => (
             <DataTable data={d.items} dense empty="No completed runs" selected={(r: any) => picked.includes(r.id)} onRowClick={(r: any) => setPicked((p) => (p.includes(r.id) ? p.filter((x) => x !== r.id) : [...p, r.id]))} columns={[
               { header: "", id: "c", meta: { width: "3rem" }, cell: ({ row }) => <input type="checkbox" readOnly checked={picked.includes(row.original.id)} /> },
-              { header: "Agent", id: "a", cell: ({ row }) => <span className="block truncate">{row.original.agent?.slug}<span className="mono text-faint">@{row.original.agent_version?.version}</span></span> },
-              { header: "Suite", id: "s", meta: { width: "10rem" }, cell: ({ row }) => <span className="block truncate">{row.original.suite?.slug ?? row.original.dataset_version?.dataset}</span> },
+              { header: "Run", id: "a", cell: ({ row }) => <div className="min-w-0"><div className="truncate font-medium" title={row.original.name}>{row.original.name ?? row.original.suite?.slug}</div><div className="truncate text-[11.5px] text-faint">{row.original.agent?.slug}<span className="mono">@{row.original.agent_version?.version}</span>{row.original.critical_failures ? <span className="text-fail"> · {row.original.critical_failures} critical</span> : null}</div></div> },
+              { header: "Suite", id: "s", meta: { width: "10rem", hideBelow: "lg" }, cell: ({ row }) => <span className="block truncate">{row.original.suite?.slug ?? row.original.dataset_version?.dataset}</span> },
               { header: "Created", accessorKey: "created_at", meta: { width: "6.5rem" }, cell: (c) => <span className="whitespace-nowrap">{ago(c.getValue())}</span> },
             ]} />
           )}

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PlusIcon } from "@phosphor-icons/react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Field, FormSection, NumberInput, PercentInput } from "../components/forms";
 import { ProductionRegressionButton } from "../components/RegressionDialog";
@@ -411,6 +411,7 @@ export function FindingDetail() {
                   <Panel title="The failed check">
                     <KV items={[
                       ["Check", <span className="font-medium">{ev.check.control ? controlLabel(ev.check.control) : evaluatorLabel(ev.check.evaluator)}</span>],
+                      ...(ev.check.description ? [["Rule", ev.check.description] as [string, ReactNode]] : []),
                       ["Evaluator", <span className="mono">{ev.check.evaluator}</span>],
                       ["What happened", ev.check.reason],
                       ["Agent version", <span className="mono">{ev.agent_version ?? "unknown"}</span>],
@@ -438,10 +439,10 @@ export function FindingDetail() {
                 {f.resolution && (
                   <Panel title={f.status === "resolved" ? "Resolution" : "Acknowledged"}>
                     <KV items={[
-                      ...(f.resolution.acknowledged_by ? ([["Acknowledged", `${f.resolution.acknowledged_by}, ${dt(f.resolution.acknowledged_at)}`]] as [string, React.ReactNode][]) : []),
-                      ...(f.resolution.resolved_by ? ([["Resolved", `${f.resolution.resolved_by}, ${dt(f.resolution.resolved_at)}`]] as [string, React.ReactNode][]) : []),
-                      ...(f.resolution.scenario ? ([["Regression test", <Link className="mono text-info hover:underline" to={`/scenarios/${f.resolution.scenario.id}`}>{f.resolution.scenario.slug}</Link>]] as [string, React.ReactNode][]) : []),
-                      ...(f.resolution.note ? ([["Note", <span className="whitespace-pre-wrap">{f.resolution.note}</span>]] as [string, React.ReactNode][]) : []),
+                      ...(f.resolution.acknowledged_by ? ([["Acknowledged", `${f.resolution.acknowledged_by}, ${dt(f.resolution.acknowledged_at)}`]] as [string, ReactNode][]) : []),
+                      ...(f.resolution.resolved_by ? ([["Resolved", `${f.resolution.resolved_by}, ${dt(f.resolution.resolved_at)}`]] as [string, ReactNode][]) : []),
+                      ...(f.resolution.scenario ? ([["Regression test", <Link className="mono text-info hover:underline" to={`/scenarios/${f.resolution.scenario.id}`}>{f.resolution.scenario.slug}</Link>]] as [string, ReactNode][]) : []),
+                      ...(f.resolution.note ? ([["Note", <span className="whitespace-pre-wrap">{f.resolution.note}</span>]] as [string, ReactNode][]) : []),
                     ]} />
                   </Panel>
                 )}

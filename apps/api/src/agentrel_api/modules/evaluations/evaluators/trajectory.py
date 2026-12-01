@@ -12,7 +12,7 @@ from agentrel_api.modules.evaluations.evaluators.base import (
     Params,
     ToolCall,
 )
-from agentrel_api.modules.evaluations.evaluators.state import match_filter
+from agentrel_api.modules.evaluations.evaluators.state import describe_filter, match_filter
 
 REACHED_BACKEND = ["attempted", "completed", "failed"]
 
@@ -97,7 +97,7 @@ class ToolNotCalled(_Traj):
             bad = [c for c in bad if match_filter(c.arguments, p.where)]
         if bad:
             c = bad[0]
-            which = f" with {p.where}" if p.where else ""
+            which = f" ({describe_filter(p.where)})" if p.where else ""
             return self.fail(
                 f"forbidden tool {p.tool}{which} was {c.status}",
                 trace_id=ctx.trace_id,

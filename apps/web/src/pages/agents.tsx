@@ -52,7 +52,7 @@ export function AgentsPage() {
                 { header: "Team", accessorKey: "team", meta: { width: "11rem" }, cell: (c) => <span className="block truncate" title={c.getValue()}>{c.getValue()}</span> },
                 { header: "Versions", accessorKey: "version_count", meta: { width: "5.5rem" } },
                 { header: "Latest", accessorKey: "latest_version", meta: { width: "6rem" }, cell: (c) => <span className="mono">{c.getValue() ?? "—"}</span> },
-                { header: "Last run", id: "run", meta: { width: "9rem" }, cell: ({ row }) => <LastRun r={row.original.last_run} /> },
+                { header: "Last run", id: "run", meta: { width: "10.5rem" }, cell: ({ row }) => <LastRun r={row.original.last_run} latest={row.original.latest_version} /> },
                 { header: "Release", accessorKey: "release_status", meta: { width: "9.5rem" }, cell: (c) => <Status value={c.getValue()} slot="lg" /> },
               ]}
             />
@@ -66,13 +66,13 @@ export function AgentsPage() {
 const isEmpty = (v: unknown) => v == null || (typeof v === "object" && Object.keys(v as object).length === 0);
 
 /** A finished run is summed up by its result (pass rate, red when it had critical failures), not by a check. */
-function LastRun({ r }: { r: any }) {
+function LastRun({ r, latest }: { r: any; latest?: string | null }) {
   if (!r) return <span className="text-faint">never</span>;
   if (r.status !== "completed") return <Status value={r.status} />;
   return (
     <span className="flex items-baseline gap-2 whitespace-nowrap" title={`${r.critical_failures ?? 0} critical failure${r.critical_failures === 1 ? "" : "s"}`}>
       <span className={cx("tabular-nums font-medium", r.critical_failures ? "text-fail" : "text-fg")}>{pct(r.pass_rate)}</span>
-      <span className="text-xs text-faint">{ago(r.created_at)}</span>
+      <span className="text-xs text-faint">{r.agent_version && r.agent_version !== latest ? <><span className="mono">{r.agent_version}</span> · </> : null}{ago(r.created_at)}</span>
     </span>
   );
 }

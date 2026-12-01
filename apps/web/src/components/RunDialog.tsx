@@ -14,6 +14,7 @@ const schema = z
     dataset_version_id: z.string().optional(),
     repeat: z.string().regex(/^\d*$/, "number").optional(),
     name: z.string().max(200).optional(),
+    environment: z.string().optional(),
   })
   .refine((v) => v.suite_id || v.dataset_version_id, { message: "select a suite or a dataset", path: ["suite_id"] });
 
@@ -22,11 +23,12 @@ type Form = z.infer<typeof schema>;
 export function RunDialog({ open, onClose, versions, defaultVersion }: { open: boolean; onClose: () => void; versions: { id: string; version: string }[]; defaultVersion?: string }) {
   const suites = useQuery({ queryKey: ["suites"], queryFn: () => api("/test-suites"), enabled: open });
   const datasets = useQuery({ queryKey: ["datasets"], queryFn: () => api("/datasets"), enabled: open });
+  const envs = useQuery({ queryKey: ["environments"], queryFn: () => api("/environments"), enabled: open });
   const qc = useQueryClient();
   const nav = useNavigate();
   const { register, handleSubmit, formState, watch, setValue } = useForm<Form>({
     resolver: zodResolver(schema),
-    defaultValues: { agent_version_id: defaultVersion ?? versions[0]?.id, suite_id: "", dataset_version_id: "", repeat: "" },
+    defaultValues: { agent_version_id: defaultVersion ?? versions[0]?.id, suite_id: "", dataset_version_id: "", repeat: "", environment: "" },
   });
   const m = useMutation({ meta: { success: "Evaluation run started" }, 
     mutationFn: (f: Form) =>
@@ -36,6 +38,7 @@ export function RunDialog({ open, onClose, versions, defaultVersion }: { open: b
         dataset_version_id: f.dataset_version_id || null,
         repeat: f.repeat ? Number(f.repeat) : null,
         name: f.name,
+        environment: serving.some((e: any) => e.slug === f.environment) ? f.environment : null, // stale after a version change
       }),
     onSuccess: (run) => {
       qc.invalidateQueries();
@@ -44,9 +47,11 @@ export function RunDialog({ open, onClose, versions, defaultVersion }: { open: b
     },
   });
   const err = formState.errors;
+  // Environments where the chosen version is the one serving now.
+  const serving = ((envs.data as any[]) ?? []).filter((e) => e.active?.agent_version?.id === watch("agent_version_id") && ["DEPLOYED", "HEALTHY"].includes(e.active?.status));
   // Select is a controlled component (value + onChange(e.target.value)) without a name, so it
   // is bound through watch/setValue rather than register().
-  const bind = (k: "agent_version_id" | "suite_id" | "dataset_version_id") => ({
+  const bind = (k: "agent_version_id" | "suite_id" | "dataset_version_id" | "environment") => ({
     value: watch(k) ?? "",
     onChange: (e: { target: { value: string } }) =>
       setValue(k, e.target.value, { shouldValidate: formState.isSubmitted, shouldDirty: true }),
@@ -83,6 +88,16 @@ export function RunDialog({ open, onClose, versions, defaultVersion }: { open: b
           </div>
         </div>
         {err.suite_id && <div className="text-xs text-fail">{err.suite_id.message}</div>}
+        {serving.length > 0 && (
+          <div>
+            <Label hint="where the scenarios send their requests">Run against</Label>
+            <Select aria-label="Run against" {...bind("environment")}>
+              <option value="">The version's registered endpoint</option>
+              {serving.map((e: any) => <option key={e.slug} value={e.slug}>{e.name} deployment · {e.active.endpoint}</option>)}
+            </Select>
+            <p className="mt-1 text-[12px] text-muted">A release policy that requires artifact provenance only counts runs against a deployment of this exact image.</p>
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-3">
           <div>
             <Label hint="override scenario repeat">Repeat</Label>

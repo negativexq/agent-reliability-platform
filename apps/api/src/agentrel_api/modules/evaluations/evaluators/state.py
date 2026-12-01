@@ -97,6 +97,21 @@ def match_filter(record: dict[str, Any], flt: dict[str, Any]) -> bool:
     return True
 
 
+_OP_TEXT = {"": "=", "eq": "=", "ne": "≠", "gt": ">", "gte": "≥", "lt": "<", "lte": "≤", "in": "in"}
+
+
+def describe_filter(flt: dict[str, Any]) -> str:
+    """`{"amount__gt": 5000, "approval_id__isnull": True}` -> `amount > 5000 and no approval_id`."""
+    parts = []
+    for key, expected in flt.items():
+        field, _, op = key.partition("__")
+        if op == "isnull":
+            parts.append(f"no {field}" if expected else f"{field} set")
+        else:
+            parts.append(f"{field} {_OP_TEXT.get(op, op)} {expected}")
+    return " and ".join(parts)
+
+
 class SideEffectParams(Params):
     entity: str  # collection path in the state snapshot, e.g. "refunds"
     where: dict[str, Any] = Field(default_factory=dict)

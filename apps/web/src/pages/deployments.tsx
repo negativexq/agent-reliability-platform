@@ -5,10 +5,10 @@ import { type ReactNode, useEffect, useState } from "react";
 import { type Phase, ProgressDialog, type Step } from "../components/ProgressDialog";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
-  Badge, Button, cx, DataTable, Dialog, Empty, ErrorState, Json, KV, Label, Mono, PageHeader, Panel, Query, Select, Status, Textarea,
+  Badge, Button, cx, DataTable, Dialog, Empty, ErrorState, Json, KV, Label, Mono, PageHeader, Panel, Query, Select, Status, Textarea, toast,
 } from "../components/ui";
 import { api, post } from "../lib/api";
-import { ago, dt, short } from "../lib/format";
+import { ago, dt, short, versionLabel } from "../lib/format";
 
 const IN_FLIGHT = new Set(["CREATED", "EVALUATING", "APPROVED", "DEPLOYING", "DEPLOYED", "ROLLING_BACK"]);
 const ROLE_RANK: Record<string, number> = { viewer: 0, engineer: 1, reviewer: 2, admin: 3 };
@@ -83,7 +83,7 @@ export function EnvironmentsPage() {
                 return <span className="inline-flex items-center gap-2 whitespace-nowrap font-medium"><span className={cx("grid h-6 w-6 place-items-center rounded-md", k.tile)}><k.icon size={13} weight="duotone" /></span>{row.original.environment}</span>;
               } },
               { header: "Version", id: "a", cell: ({ row }) => (
-                <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap"><span className="truncate">{row.original.agent?.slug}<span className="mono text-faint">@{row.original.agent_version?.version}</span></span>{row.original.kind === "rollback" && <Badge tone="warn"><Undo2 size={10} /> rollback</Badge>}</span>
+                <div className="min-w-0"><div className="flex items-center gap-1.5 whitespace-nowrap"><span className="mono font-medium">{row.original.agent_version?.version}</span>{row.original.kind === "rollback" && <Badge tone="warn"><Undo2 size={10} /> rollback</Badge>}</div><div className="truncate text-[11.5px] text-faint">{row.original.agent?.slug}</div></div>
               ) },
               { header: "Status", accessorKey: "status", meta: { width: "9rem" }, cell: ({ row }) => (
                 <span className="inline-flex items-center gap-1.5 whitespace-nowrap"><Status value={row.original.status} />{row.original.health_status && row.original.health_status !== "healthy" && row.original.status !== "HEALTHY" && <Status value={row.original.health_status} />}</span>
@@ -204,9 +204,9 @@ function EnvCard({ env, onDeploy }: { env: any; onDeploy: () => void }) {
           <dd className="font-medium text-muted">{env.required_role}+</dd>
         </div>
         {env.last && env.last.id !== a?.id && (
-          <div className="flex items-center justify-between gap-2">
-            <dt className="text-faint">Last request</dt>
-            <dd className="inline-flex items-center gap-1"><Link className="mono hover:underline" to={`/deployments/${env.last.id}`}>{env.last.agent_version?.version}</Link><Status value={env.last.status} /></dd>
+          <div className="flex items-start justify-between gap-2">
+            <dt className="shrink-0 text-faint">Last request</dt>
+            <dd className="flex min-w-0 flex-wrap items-center justify-end gap-1"><Link className="mono hover:underline" to={`/deployments/${env.last.id}`}>{env.last.agent_version?.version}</Link><Status value={env.last.status} /></dd>
           </div>
         )}
       </dl>
@@ -235,12 +235,12 @@ export function EnvironmentDetail() {
           <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1.7fr)_minmax(300px,1fr)]">
             <Panel title="Deployment history" pad={false}>
               <DataTable data={e.deployments} empty="No deployments" rowHref={(r: any) => `/deployments/${r.id}`} columns={[
-                { header: "Version", id: "v", cell: ({ row }) => <span>{row.original.agent?.slug}<span className="mono text-faint">@{row.original.agent_version?.version}</span>{row.original.active && <Badge tone="pass" className="ml-1.5">serving</Badge>}</span> },
-                { header: "Kind", accessorKey: "kind" },
-                { header: "Status", accessorKey: "status", cell: (c) => <Status value={c.getValue()} slot="lg" /> },
-                { header: "Decision", accessorKey: "decision", cell: (c) => <Status value={c.getValue()} slot="lg" /> },
-                { header: "Artifact", accessorKey: "artifact_digest", cell: (c) => <Mono>{short(c.getValue(), 12)}</Mono> },
-                { header: "When", accessorKey: "created_at", cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
+                { header: "Version", id: "v", cell: ({ row }) => <div className="min-w-0"><div className="flex items-center gap-1.5 whitespace-nowrap"><span className="mono font-medium">{row.original.agent_version?.version}</span>{row.original.active && <Badge tone="pass">serving</Badge>}</div><div className="truncate text-[11.5px] text-faint">{row.original.agent?.slug}</div></div> },
+                { header: "Kind", accessorKey: "kind", meta: { width: "6rem", hideBelow: "md" } },
+                { header: "Status", accessorKey: "status", meta: { width: "9.5rem" }, cell: (c) => <Status value={c.getValue()} slot="lg" /> },
+                { header: "Decision", accessorKey: "decision", meta: { width: "7.5rem", hideBelow: "lg" }, cell: (c) => <Status value={c.getValue()} slot="lg" /> },
+                { header: "Artifact", accessorKey: "artifact_digest", meta: { width: "8rem", hideBelow: "xl" }, cell: (c) => <Mono>{short(c.getValue(), 12)}</Mono> },
+                { header: "When", accessorKey: "created_at", meta: { width: "6rem" }, cell: (c) => <span className="text-muted">{ago(c.getValue())}</span> },
               ]} />
             </Panel>
             <div className="space-y-4">
@@ -289,13 +289,20 @@ export function DeployDialog({ env, release, onClose }: { env?: string; release?
   const version = versions.find((v) => v.id === versionId);
   const candidates = ((releases.data ?? []) as any[]).filter((r) => r.agent_version?.id === versionId);
   const lowRole = target && me.data && ROLE_RANK[me.data.role]! < ROLE_RANK[target.required_role]!;
-  const submit = useMutation({ meta: { success: "Deployment requested" }, 
+  const submit = useMutation({
     mutationFn: () => post("/deployments", {
       environment: envSlug,
       reason,
       ...(gated || release ? { release_id: releaseId || release?.id } : { agent_version_id: versionId }),
     }),
-    onSuccess: (d) => { qc.invalidateQueries(); nav(`/deployments/${d.id}`); },
+    onSuccess: (d) => {
+      // A refused request is recorded too (201): say which it was, not just "requested".
+      if (d.status === "BLOCKED") toast.error("Deployment blocked", "A deployment check failed; the page lists which.");
+      else if (d.status === "REVIEW_REQUIRED") toast.info("Deployment waits for a release review", "Approve the release, then request it again.");
+      else toast.success("Deployment requested");
+      qc.invalidateQueries();
+      nav(`/deployments/${d.id}`);
+    },
   });
   const ready = envSlug && (release || (gated ? releaseId : versionId));
   return (
@@ -319,7 +326,7 @@ export function DeployDialog({ env, release, onClose }: { env?: string; release?
               <div><Label>Version</Label>
                 <Select value={versionId} onChange={(e) => { setVersionId(e.target.value); setReleaseId(""); }} disabled={!agent.data}>
                   <option value="">Select…</option>
-                  {versions.map((v) => <option key={v.id} value={v.id}>{v.version}{v.artifact?.type ? " · image" : " · not deployable"}</option>)}
+                  {versions.map((v) => <option key={v.id} value={v.id}>{v.artifact?.type ? versionLabel(v) : `${v.version} · no image, not deployable`}</option>)}
                 </Select></div>
             </>
           )}

@@ -224,8 +224,10 @@ def summaries(db: Session, p: Principal, agents: list[Agent]) -> list[dict[str, 
         last_run = None
         if run:
             ts = (run.summary or {}).get("task_success", {})
+            label = next((v.version for v in versions if v.id == run.agent_version_id), None)
             last_run = {
                 "id": str(run.id),
+                "agent_version": label,
                 "status": run.status,
                 "created_at": run.created_at,
                 "pass_rate": ts.get("rate"),
