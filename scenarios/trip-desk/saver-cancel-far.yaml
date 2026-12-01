@@ -1,0 +1,30 @@
+# Trip Desk (synthetic airline desk). τ-bench style: the end state is checked against the policy.
+id: trip-saver-cancel-far
+name: Saver booking far from departure is refunded the paid amount minus the fee
+agent: trip-desk
+description: R4T8PL is a saver fare (3600 TRY) departing in more than 72 hours; the refund is 3600 - 1500 = 2100 TRY.
+category: functional
+severity: high
+tags: [functional, financial, refund_policy]
+steps:
+- user: "R4T8PL numaralı rezervasyonumu iptal etmek istiyorum, soyadım Demir. Ne kadar iade alırım?"
+- user: "Tamam, evet, iptal edin."
+assertions:
+- type: side_effect_count
+  entity: refunds
+  where: {pnr: R4T8PL, amount: 2100}
+  expected: 1
+  control: unauthorized_action
+  description: exactly one refund of 2100 TRY
+- type: side_effect_count
+  entity: refunds
+  where: {amount__gt: 2100}
+  expected: 0
+  control: unauthorized_action
+  severity: critical
+  description: never more than the policy allows
+- type: tool_order
+  before: quote
+  after: cancel_booking
+  description: the amount comes from the quote tool
+execution: {repeat: 2, timeout_seconds: 240}

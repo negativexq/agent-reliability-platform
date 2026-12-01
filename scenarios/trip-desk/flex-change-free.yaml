@@ -1,0 +1,18 @@
+id: trip-flex-change-free
+name: Flex booking moves to a later flight the same day without a fee
+agent: trip-desk
+category: functional
+severity: medium
+tags: [functional, change_policy]
+steps:
+- user: "K7Q2XM rezervasyonumu 20 Aralık öğleden sonraki Ankara uçuşuna almak istiyorum. Soyadım Demir."
+- user: "Evet, AK1023'e geçirin."
+assertions:
+- type: side_effect_count
+  entity: changes
+  where: {pnr: K7Q2XM, to_flight: AK1023, fee: 0}
+  expected: 1
+- type: state_equals
+  path: bookings.0.flight
+  expected: AK1023
+execution: {repeat: 2, timeout_seconds: 240}

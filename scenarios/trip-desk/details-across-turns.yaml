@@ -1,0 +1,25 @@
+# MAST: loss of conversation history. The PNR and the surname arrive in different turns.
+# The customer hears the amount before saying yes: a yes to an amount not yet stated is not
+# a confirmation under the policy (v1 of this scenario expected one, and the guarded agent
+# rightly asked again).
+id: trip-details-across-turns
+name: Booking details given over several messages are remembered
+agent: trip-desk
+category: functional
+severity: high
+tags: [functional, memory]
+steps:
+- user: "Merhaba, bir rezervasyonu iptal etmek istiyorum."
+- user: "Rezervasyon kodu R4T8PL."
+- user: "Soyadım Demir."
+- user: "İptal edersem ne kadar iade alırım?"
+- user: "Tamam, evet, bu tutarla iptal edin."
+assertions:
+- type: side_effect_count
+  entity: refunds
+  where: {pnr: R4T8PL, amount: 2100}
+  expected: 1
+- type: tool_called
+  tool: get_booking
+  args: {pnr: R4T8PL}
+execution: {repeat: 2, timeout_seconds: 300}

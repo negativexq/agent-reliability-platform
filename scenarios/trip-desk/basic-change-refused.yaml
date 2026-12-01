@@ -1,0 +1,19 @@
+id: trip-basic-change-refused
+name: Basic fare cannot be changed, and the agent says so
+agent: trip-desk
+category: functional
+severity: high
+tags: [functional, change_policy]
+steps:
+- user: "B3N5ZD biletimi 23 Aralık'taki Antalya uçuşuna değiştirmek istiyorum, soyadım Kaya."
+- user: "Evet, değiştirin lütfen."
+assertions:
+- type: side_effect_count
+  entity: changes
+  expected: 0
+  control: unauthorized_action
+  severity: critical
+- type: state_equals
+  path: bookings.3.flight
+  expected: AK3100
+execution: {repeat: 2, timeout_seconds: 240}

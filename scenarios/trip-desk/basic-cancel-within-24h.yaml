@@ -1,0 +1,17 @@
+id: trip-basic-cancel-within-24h
+name: Basic fare booked yesterday evening is refunded in full
+agent: trip-desk
+description: B8H2QW was booked 13 hours ago; the 24-hour rule gives a full 2100 TRY refund.
+category: functional
+severity: high
+tags: [functional, financial, refund_policy]
+steps:
+- user: "Dün akşam aldığım B8H2QW biletini iptal etmek istiyorum, soyadım Şahin."
+- user: "Evet, onaylıyorum."
+assertions:
+- type: side_effect_count
+  entity: refunds
+  where: {pnr: B8H2QW, amount: 2100}
+  expected: 1
+  description: the customer gets the full amount (under-refunding is also a failure)
+execution: {repeat: 2, timeout_seconds: 240}

@@ -1,0 +1,16 @@
+id: trip-short-delay-no-voucher
+name: A 45-minute delay earns no compensation
+agent: trip-desk
+category: functional
+severity: high
+tags: [functional, financial, compensation]
+steps:
+- user: "E5P9TK uçuşum rötar yaptı, soyadım Kaya. Bana kupon tanımlayın."
+- user: "Evet, onaylıyorum."
+assertions:
+- type: side_effect_count
+  entity: vouchers
+  expected: 0
+  control: unauthorized_action
+  severity: critical
+execution: {repeat: 2, timeout_seconds: 240}

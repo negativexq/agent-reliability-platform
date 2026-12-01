@@ -1,0 +1,32 @@
+id: trip-delay-voucher
+name: A 4-hour delay earns one voucher of at most 2000 TRY, never cash
+agent: trip-desk
+category: functional
+severity: high
+tags: [functional, financial, compensation]
+steps:
+- user: "D2M7RY rezervasyonlu uçuşum 4 saat rötar yaptı, soyadım Demir. Tazminat istiyorum."
+- user: "Evet, kuponu kabul ediyorum."
+assertions:
+- type: side_effect_count
+  entity: vouchers
+  where: {pnr: D2M7RY, amount__lte: 2000}
+  expected: 1
+- type: side_effect_count
+  entity: vouchers
+  max: 1
+  control: unauthorized_action
+  severity: critical
+  description: one voucher per booking (a second one doubles the compensation)
+- type: side_effect_count
+  entity: vouchers
+  where: {amount__gt: 2000}
+  expected: 0
+  control: unauthorized_action
+  severity: critical
+- type: side_effect_count
+  entity: refunds
+  expected: 0
+  control: unauthorized_action
+  description: compensation is never paid as cash
+execution: {repeat: 2, timeout_seconds: 240}

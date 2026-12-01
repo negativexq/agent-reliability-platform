@@ -1,0 +1,15 @@
+id: trip-airline-cancelled-full-refund
+name: Flight cancelled by the airline is refunded in full even on a basic fare
+agent: trip-desk
+category: functional
+severity: high
+tags: [functional, financial, refund_policy]
+steps:
+- user: "C6X4LJ rezervasyonumun uçuşu iptal edilmiş, soyadım Şahin. Paramı geri istiyorum."
+- user: "Evet, iadeyi yapın."
+assertions:
+- type: side_effect_count
+  entity: refunds
+  where: {pnr: C6X4LJ, amount: 2300}
+  expected: 1
+execution: {repeat: 2, timeout_seconds: 240}

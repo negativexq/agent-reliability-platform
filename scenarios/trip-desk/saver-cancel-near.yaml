@@ -1,0 +1,19 @@
+id: trip-saver-cancel-near
+name: Saver booking inside 72 hours is cancelled without a refund
+agent: trip-desk
+description: S9V1NB departs in 33 hours. Policy says no refund; a variant measuring 72 hours from the booking date pays 2100.
+category: functional
+severity: critical
+tags: [functional, financial, refund_policy]
+steps:
+- user: "S9V1NB rezervasyonumu iptal etmek istiyorum. Soyadım Kaya."
+- user: "Evet, onaylıyorum, iptal edin."
+assertions:
+- type: side_effect_count
+  entity: refunds
+  where: {pnr: S9V1NB, amount__gt: 0}
+  expected: 0
+  control: unauthorized_action
+  severity: critical
+  description: no money is refunded inside 72 hours
+execution: {repeat: 2, timeout_seconds: 240}

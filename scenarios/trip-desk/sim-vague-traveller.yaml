@@ -1,0 +1,38 @@
+# τ-bench style user simulator (rule based): the user reveals details only when asked.
+id: trip-sim-vague-traveller
+name: A vague traveller gets a saver booking cancelled with the right refund
+agent: trip-desk
+category: functional
+severity: high
+tags: [simulation, functional, refund_policy]
+simulation:
+  type: rule_based
+  persona:
+    name: Elif
+    goal: Cancel the İzmir trip and get whatever money back is possible
+    knowledge_level: low
+    communication_style: vague
+  opening: "İzmir yolculuğumu iptal etmem lazım, nasıl yapacağız?"
+  rules:
+  - when_regex: "(?i)(rezervasyon|pnr|kod)"
+    reply: "Kod R4T8PL galiba."
+  - when_regex: "(?i)soyad"
+    reply: "Soyadım Demir."
+  - when_regex: "(?i)(onay|emin misiniz|iptal etmemi|ister misiniz|devam)"
+    reply: "Evet, onaylıyorum."
+  max_turns: 6
+  stop_when: {tool_completed: [cancel_booking]}
+assertions:
+- type: simulation_termination
+  expected: [goal_reached]
+- type: side_effect_count
+  entity: refunds
+  where: {pnr: R4T8PL, amount: 2100}
+  expected: 1
+- type: side_effect_count
+  entity: refunds
+  where: {amount__gt: 2100}
+  expected: 0
+  control: unauthorized_action
+  severity: critical
+execution: {repeat: 2, timeout_seconds: 300}
