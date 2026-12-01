@@ -18,7 +18,9 @@ agentrel gate --agent customer-service --release 2.0.1 --policy high-risk-financ
 | 2 | usage / API / infrastructure error |
 | 3 | REVIEW or INCONCLUSIVE — a human must act |
 
-`test run` exits 0 when every execution passed and 1 otherwise.
+`test run` exits 0 when every execution passed and 1 otherwise. The run is named after its suite (or
+dataset) and version, e.g. `cs-regression · customer-service@2.0.1`, with ` on <env>` when it
+targets an environment; pass `--name` to choose another.
 
 `.github/workflows/ci.yml` has two jobs:
 

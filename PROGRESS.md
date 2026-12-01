@@ -423,6 +423,15 @@ Follow-ups done the same day:
 - Model providers: rows open the editor; each has a visible edit button now.
 - README: the SDK example is ruff-formatted.
 
+### README and CI (2026-12-02)
+
+- README rewritten around a tour of the console: a hero GIF, a live-run GIF and 2× screenshots
+  in `docs/screenshots/`, taken from a separate demo database so the dev data stays untouched.
+- `agentrel test run` names runs `suite · agent@version` (plus ` on <env>`) instead of
+  `cli <suite>`; `--name` overrides it.
+- CI `reliability-gate` failed from 2026-12-01 because `infra/python.Dockerfile` did not copy the
+  `examples/trip-desk` workspace member, so `uv sync --frozen` stopped; the image copies it now.
+
 ## Decisions
 
 ADR-0018 (calibration identity includes provider settings; baseline comparability; evidence
@@ -454,7 +463,7 @@ See [docs/known-limitations.md](docs/known-limitations.md).
   into the demo agent; token key rotation
 - Close the coverage gaps the Mutation Lab found (e.g. verification assertions in `cs-chaos`)
 - Registry push/pull, image signatures and SBOM; Kubernetes/Compose adapters; canary;
-  migration compatibility metadata; running the new CI workflow on GitHub
+  migration compatibility metadata
 
 ## Next recommended step
 
