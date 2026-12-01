@@ -94,7 +94,7 @@ def create_run(
         agent_version_id=av.id,
         suite_id=suite_id,
         dataset_version_id=dataset_version_id,
-        name=name or f"run {utcnow():%Y-%m-%d %H:%M}",
+        name=name or f"run {utcnow():%Y-%m-%d %H:%M} UTC",
         status="queued",
         config={
             "repeat_override": repeat,
