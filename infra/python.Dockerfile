@@ -13,12 +13,14 @@ COPY packages/sdk/pyproject.toml packages/sdk/
 COPY packages/guardrails/pyproject.toml packages/guardrails/
 COPY examples/customer-service/pyproject.toml examples/customer-service/
 COPY examples/sdk-agent/pyproject.toml examples/sdk-agent/
+COPY examples/trip-desk/pyproject.toml examples/trip-desk/
 COPY apps/api/src apps/api/src
 COPY packages/cli/src packages/cli/src
 COPY packages/sdk/src packages/sdk/src
 COPY packages/guardrails/src packages/guardrails/src
 COPY examples/customer-service/src examples/customer-service/src
 COPY examples/sdk-agent/src examples/sdk-agent/src
+COPY examples/trip-desk/src examples/trip-desk/src
 RUN uv sync --frozen --no-dev --all-packages
 
 COPY alembic.ini ./
