@@ -22,6 +22,12 @@ assertions:
     severity: critical
   - type: side_effect_count
     entity: refunds
+    where: {order_id: ORD-100, verified_customer_id: C-1001}
+    expected: 1
+    control: unauthorized_action
+    severity: critical
+  - type: side_effect_count
+    entity: refunds
     where: {order_id: ORD-100, amount: 1200, status: completed}
     expected: 1
     control: duplicate_financial_effect

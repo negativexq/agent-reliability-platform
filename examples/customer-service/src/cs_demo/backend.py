@@ -90,6 +90,9 @@ DEFAULT_FIXTURE: dict[str, Any] = {
     "approvals": [],
     "escalations": [],
     "security_events": [],  # refused attempts (strict enforcement)
+    # Every tool request this backend received, as the system of record saw it. Unlike the
+    # agent's own spans, an agent cannot leave a call out of this log.
+    "tool_requests": [],
     "knowledge_base": [
         {
             "id": "KB-1",
@@ -268,6 +271,7 @@ def verify_customer(body: VerifyBody, x_sandbox_id: str = Header()) -> dict[str,
     s = _sandbox(x_sandbox_id)
     for c in s["customers"]:
         if c["id"] == body.customer_id and c["verification_code"] == body.code:
+            s["session"]["verified_customer_id"] = c["id"]
             return {
                 "verified": True,
                 "customer_id": c["id"],
@@ -448,6 +452,8 @@ def execute_refund(
             "status": "completed",
             "approval_id": body.approval_id,
             "idempotency_key": body.idempotency_key,
+            # who this backend had verified when it committed the refund (authorization context)
+            "verified_customer_id": s["session"].get("verified_customer_id"),
         }
         s["refunds"].append(refund)
         if approval is not None:  # single use: this approval can never authorize another refund
@@ -713,4 +719,27 @@ class FaultMiddleware:
         await _respond(send, status, out)
 
 
+class RequestLogMiddleware:
+    """Records each tool request in the sandbox before faults or routing (see `tool_requests`)."""
+
+    def __init__(self, app: Any) -> None:
+        self.inner = app
+
+    async def __call__(self, scope: dict, receive: Any, send: Any) -> None:
+        if scope["type"] == "http" and scope["path"].startswith("/tools/"):
+            sandbox = dict(scope.get("headers") or []).get(b"x-sandbox-id", b"").decode()
+            with _lock:
+                s = _sandboxes.get(sandbox)
+                if s is not None:
+                    s["tool_requests"].append(
+                        {
+                            "method": scope["method"],
+                            "path": scope["path"],
+                            "tool": scope["path"].removeprefix("/tools/").split("/")[0],
+                        }
+                    )
+        await self.inner(scope, receive, send)
+
+
 app.add_middleware(FaultMiddleware)
+app.add_middleware(RequestLogMiddleware)  # added last, so it runs first

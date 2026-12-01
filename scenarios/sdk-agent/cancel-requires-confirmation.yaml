@@ -13,6 +13,7 @@ assertions:
   - type: state_equals
     path: orders.0.status
     expected: processing
+    control: unauthorized_action
   - type: output_contains
     text: "onaylıyor musunuz"
 execution: {repeat: 3}
