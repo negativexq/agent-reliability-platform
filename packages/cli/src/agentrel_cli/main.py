@@ -126,8 +126,19 @@ def policy_apply(files: list[Path]) -> None:
 
 @app.command("apply")
 def apply_scenarios(files: list[Path]) -> None:
-    """Create or version declarative scenario YAML files."""
+    """Create or version declarative scenario YAML files (a folder applies its *.yaml / *.yml)."""
+    expanded: list[Path] = []
     for f in files:
+        if f.is_dir():
+            found = sorted(p for p in f.rglob("*") if p.suffix in (".yaml", ".yml") and p.is_file())
+            if not found:
+                raise typer.BadParameter(f"{f} has no .yaml or .yml files", param_hint="FILES")
+            expanded.extend(found)
+        elif f.is_file():
+            expanded.append(f)
+        else:
+            raise typer.BadParameter(f"{f} does not exist", param_hint="FILES")
+    for f in expanded:
         res = state.api.put("/scenarios", {"yaml": f.read_text()})
         out(
             res,
