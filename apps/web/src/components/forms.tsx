@@ -5,7 +5,7 @@ import { post } from "../lib/api";
 import { typed } from "../lib/yaml";
 import { Button, cx, ErrorState, Input, Label, Tabs } from "./ui";
 import { CodeEditor, type Problem } from "./CodeEditor";
-import { lineOfMessage, lineOfPath } from "../lib/yamlLines";
+import { lineOfPath, linesOfMessage, pathInMessage, tidyParseMessage } from "../lib/yamlLines";
 
 /**
  * Building blocks for the forms that write definitions (scenarios, policies, judges) so nobody
@@ -159,9 +159,13 @@ const locText = (loc: unknown[] | undefined) => (loc ?? []).filter((x) => x !== 
 function problemsIn(text: string, data: any): Problem[] | undefined {
   if (!data || data.valid) return undefined;
   const errors: any[] = Array.isArray(data.errors) ? data.errors : [];
-  if (!errors.length) return [{ line: lineOfMessage(data.message), message: String(data.message ?? "Not valid YAML") }];
+  if (!errors.length) {
+    const message = tidyParseMessage(data.message ?? "Not valid YAML");
+    const lines = linesOfMessage(data.message);
+    return lines.length ? lines.map((line) => ({ line, message })) : [{ line: null, message }];
+  }
   return errors.map((e) => ({
-    line: lineOfPath(text, e.loc ?? []),
+    line: lineOfPath(text, [...(e.loc ?? []), ...pathInMessage(e.msg)]),
     message: e.msg === "Field required" ? `${locText(e.loc)} is required` : `${locText(e.loc) || "definition"}: ${String(e.msg).replace(/^Value error, /, "")}`,
   }));
 }
@@ -172,7 +176,7 @@ function ValidationList({ data }: { data: any }) {
   const errors: any[] = Array.isArray(data.errors) ? data.errors : [];
   return (
     <div className="text-[12.5px] text-fail" role="status">
-      <p className="flex items-center gap-1.5 font-medium"><WarningCircleIcon size={14} weight="fill" /> {errors.length ? `${errors.length} thing${errors.length > 1 ? "s" : ""} to fix` : data.message}</p>
+      <p className="flex items-center gap-1.5 font-medium"><WarningCircleIcon size={14} weight="fill" /> {errors.length ? `${errors.length} thing${errors.length > 1 ? "s" : ""} to fix` : tidyParseMessage(data.message)}</p>
       {errors.length > 0 && (
         <ul className="mt-1.5 space-y-1 pl-5">
           {errors.slice(0, 8).map((e, i) => (

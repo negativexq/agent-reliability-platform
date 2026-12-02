@@ -70,8 +70,30 @@ function blockEnd(lines: string[], from: number, limit: number, parentIndent: nu
   return limit;
 }
 
-/** The line a YAML parse error names ("… line 7, column 3"), if any. */
-export function lineOfMessage(message: unknown): number | null {
-  const all = String(message ?? "").match(/line (\d+)/g);
-  return all ? Number(all[all.length - 1]!.slice(5)) : null;
+/** The lines a YAML parse error names, in order and once each: PyYAML names where the
+ * construct opened ("while parsing a flow mapping … line 20") and where it broke ("line 21"). */
+export function linesOfMessage(message: unknown): number[] {
+  const all = [...String(message ?? "").matchAll(/line (\d+)/g)].map((m) => Number(m[1]));
+  return [...new Set(all)];
 }
+
+/** A parse error without PyYAML's `in "<unicode string>"` source notes. */
+export function tidyParseMessage(message: unknown): string {
+  return String(message ?? "").replace(/\s*in "<unicode string>",/g, "").trim();
+}
+
+/**
+ * The fields a message names before its text ("side_effect_count: expected: Input should be…"):
+ * a check's errors come back at the check (`["assertions", 0]`) with the rest of the path in the
+ * message, so those names extend the path. Dotted names split, numbers become list indexes.
+ */
+export function pathInMessage(message: unknown): (string | number)[] {
+  const out: (string | number)[] = [];
+  const parts = String(message ?? "").replace(/^Value error, /, "").split(": ");
+  for (const part of parts.slice(0, -1)) {
+    if (!/^[A-Za-z_][\w.]*$/.test(part)) break;
+    for (const seg of part.split(".")) out.push(/^\d+$/.test(seg) ? Number(seg) : seg);
+  }
+  return out;
+}
+

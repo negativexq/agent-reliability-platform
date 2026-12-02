@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { CartesianGrid, Line, LineChart, ReferenceLine, XAxis, YAxis } from "recharts";
+import { CartesianGrid, Line, LineChart, ReferenceLine, useActiveTooltipLabel, XAxis, YAxis } from "recharts";
 import { LOCALE } from "../lib/format";
 import { cx, Select } from "./ui";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "./vendor/chart";
@@ -86,6 +86,8 @@ function RunTrend({ runs, spec }: { runs: Run[]; spec: Spec }) {
     return [...by.entries()].sort((a, b) => b[1].n - a[1].n || b[1].last.localeCompare(a[1].last));
   }, [usable]);
   const [picked, setPicked] = useState<string | undefined>();
+  // The run the tooltip is on (pointer or arrow keys), so Enter opens it as a click does.
+  const active = useRef<number | undefined>(undefined);
   const suiteId = picked && suites.some(([id]) => id === picked) ? picked : suites[0]?.[0];
 
   const rows = useMemo(() => usable
@@ -97,10 +99,12 @@ function RunTrend({ runs, spec }: { runs: Run[]; spec: Spec }) {
   // Name a version change only where its label has room; the tooltip always names the version.
   const named = new Set<string>();
   let lastNamed = -Infinity;
-  for (const r of versionStarts) if (r.i - lastNamed >= Math.max(2, rows.length / 7)) { named.add(r.id); lastNamed = r.i; }
+  for (const r of versionStarts) if (r.i - lastNamed >= (rows.length <= 8 ? 1 : Math.max(2, rows.length / 7))) { named.add(r.id); lastNamed = r.i; }
   // Runs within two days: tick with the time of day, otherwise the date.
   const sameDays = rows.length > 1 && Date.parse(rows[rows.length - 1]!.at) - Date.parse(rows[0]!.at) < 2 * 86400_000;
   const tick = (iso: string) => (sameDays ? `${day(iso)} ${time(iso)}` : day(iso));
+  // Runs minutes apart share a label: show it once rather than repeat it along the axis.
+  const xTicks = ticksFor(rows.length).filter((i, k, all) => all.findIndex((j) => tick(rows[j]!.at) === tick(rows[i]!.at)) === k);
 
   if (!suites.length) return <p className="px-4 py-6 text-[13px] text-muted">{spec.empty}</p>;
 
@@ -130,15 +134,18 @@ function RunTrend({ runs, spec }: { runs: Run[]; spec: Spec }) {
       {rows.length === 1 ? (
         <p className="py-6 text-[13px] text-muted">One run so far ({pct(rows[0]!.rate)}). The trend appears after the next run of this series.</p>
       ) : (
-        <ChartContainer config={config} className="h-48 w-full" role="img" aria-label={`${spec.label} of ${rows.length} runs, from ${pct(first!.rate)} to ${pct(latest!.rate)}`}>
-          <LineChart data={rows} margin={{ top: 16, right: 16, bottom: 0, left: 0 }} onClick={(s: any) => { const r = rows[Number(s?.activeIndex ?? s?.activeTooltipIndex)]; if (r) navigate(`/runs/${r.id}`); }} style={{ cursor: "pointer" }}>
+        <ChartContainer config={config} className="h-48 w-full" role="group" aria-label={`${spec.label} of ${rows.length} runs, from ${pct(first!.rate)} to ${pct(latest!.rate)}. Arrow keys move between runs, Enter opens one.`}
+          onKeyDown={(e) => { const r = active.current == null ? undefined : rows[active.current]; if (e.key === "Enter" && r) navigate(`/runs/${r.id}`); }}>
+          {/* keyed by series: switching it starts with no run under the tooltip */}
+          <LineChart key={suiteId} data={rows} margin={{ top: 16, right: 16, bottom: 0, left: 0 }} onClick={() => { const r = active.current == null ? undefined : rows[active.current]; if (r) navigate(`/runs/${r.id}`); }} style={{ cursor: "pointer" }}>
             <CartesianGrid vertical={false} />
-            <XAxis dataKey="i" type="number" domain={[0, rows.length - 1]} ticks={ticksFor(rows.length)} tickFormatter={(i: number) => rows[i] ? tick(rows[i]!.at) : ""} tickLine={false} axisLine={false} tickMargin={6} />
+            <XAxis dataKey="i" type="number" domain={[0, rows.length - 1]} ticks={xTicks} tickFormatter={(i: number) => rows[i] ? tick(rows[i]!.at) : ""} tickLine={false} axisLine={false} tickMargin={6} />
             <YAxis domain={[0, 1]} ticks={[0, 0.5, 1]} tickFormatter={pct} tickLine={false} axisLine={false} width={40} />
             {versionStarts.map((r) => (
               <ReferenceLine key={r.id} x={r.i - 0.5} stroke="var(--faint)" strokeDasharray="3 3" label={named.has(r.id) ? { value: r.version, position: "insideTopLeft", fill: "var(--muted)", fontSize: 10, offset: 4 } : undefined} />
             ))}
             <ChartTooltip cursor={{ strokeDasharray: "3 3" }} content={<RunTip rows={rows} spec={spec} />} />
+            <ActiveRun onChange={(i) => { active.current = i; }} />
             <Line dataKey="rate" type="linear" stroke="var(--color-rate)" strokeWidth={2} isAnimationActive={false}
               dot={(p: any) => <Dot key={p.index} {...p} critical={rows[p.index]?.critical} />}
               activeDot={(p: any) => <Dot key={p.index} {...p} critical={rows[p.index]?.critical} r={5.5} />} />
@@ -147,6 +154,13 @@ function RunTrend({ runs, spec }: { runs: Run[]; spec: Spec }) {
       )}
     </div>
   );
+}
+
+/** Reports the index of the run the tooltip is on (the x value is the run's index). */
+function ActiveRun({ onChange }: { onChange: (i: number | undefined) => void }) {
+  const label = useActiveTooltipLabel();
+  useEffect(() => onChange(label == null ? undefined : Number(label)), [label, onChange]);
+  return null;
 }
 
 function ticksFor(n: number) {
@@ -172,7 +186,7 @@ function RunTip({ active, payload, rows, spec }: { active?: boolean; payload?: a
       <div className="flex justify-between gap-4"><span className="text-muted">{spec.label}</span><span className="font-medium text-fg tabular-nums">{pct(r.rate)}</span></div>
       {r.n != null && <div className="flex justify-between gap-4"><span className="text-muted">Executions</span><span className="tabular-nums text-fg">{r.n}</span></div>}
       <div className="flex justify-between gap-4"><span className="text-muted">{spec.problemsLabel}</span><span className={cx("tabular-nums", r.critical ? "font-medium text-fail" : "text-fg")}>{r.critical}</span></div>
-      <div className="pt-0.5 text-faint">Click to open the run</div>
+      <div className="pt-0.5 text-faint">Click or press Enter to open the run</div>
     </div>
   );
 }
