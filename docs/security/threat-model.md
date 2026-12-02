@@ -17,7 +17,7 @@ traces (may contain PII) · API keys · the ability to promote a release.
 
 | # | Threat | Control | Status |
 |---|--------|---------|--------|
-| T1 | SSRF via agent endpoint (cloud metadata, internal admin APIs) | Host allowlists (`AGENTREL_ALLOWED_AGENT_HOSTS`; model providers and alert webhooks have their own, `AGENTREL_ALLOWED_MODEL_HOSTS` and `AGENTREL_ALLOWED_ALERT_HOSTS`); resolved IPs checked against link-local/metadata/unspecified ranges at registration and at call time; no redirects followed | implemented (DNS-rebinding window between check and connect remains — see limitations) |
+| T1 | SSRF via agent endpoint (cloud metadata, internal admin APIs) | Host allowlists (`AGENTREL_ALLOWED_AGENT_HOSTS`; model providers and alert webhooks have their own, `AGENTREL_ALLOWED_MODEL_HOSTS` and `AGENTREL_ALLOWED_ALERT_HOSTS`); resolved IPs checked against link-local/metadata/unspecified ranges at registration and at call time, and again at connect time: the guarded transports connect to the address they checked, so a DNS answer that changes in between (rebinding) cannot reach a forbidden address; no redirects followed | implemented |
 | T2 | RCE via evaluator/policy definitions | Policies & scenarios are safe-YAML → Pydantic; evaluators are an allowlisted registry; no `eval`/`exec`; templates are `{{path}}` lookups, not Jinja | implemented |
 | T3 | Cross-workspace access | Every query filters by the caller's workspace; IDs from another workspace return 404 | implemented + tested |
 | T4 | Privilege escalation | Roles viewer < engineer < reviewer/admin; release review requires reviewer/admin and a different principal than the release creator | implemented |
@@ -27,7 +27,7 @@ traces (may contain PII) · API keys · the ability to promote a release.
 | T8 | Incomplete evaluation approves release | Gate requires completed runs with all executions terminal and no infra errors | implemented + tested |
 | T9 | Unbounded execution / cost | Per-scenario timeout, max repeats, request size limit, max dataset import size | partial (token/cost budgets: Phase 2) |
 | T10 | Unsafe YAML deserialization | `yaml.safe_load` only | implemented |
-| T11 | Trace ingest spoofing | Ingest requires a workspace API key; traces are labelled `source=ingest` and never treated as state evidence | implemented |
+| T11 | Trace ingest spoofing | Ingest requires a workspace API key; traces are labelled `source=ingest` and never treated as state evidence, and their checks' evidence is `self_reported`; the agent version must belong to the workspace and a trace keeps the first version it names (409 on a change); a telemetry key (scope `telemetry:<agent>`) sends traces of one agent only and can call nothing else | implemented |
 | T12 | Brute-force API keys | 256-bit random keys, constant-time hash lookup | implemented (rate limiting: Phase 7) |
 | T13 | Destructive tests against real systems | Agents marked by environment; demo uses isolated sandboxes; service faults only for targets declared in `adapter_config.faults.targets`, sent to SSRF-checked sandbox endpoints, scoped to one session; undeclared targets are rejected (execution INCONCLUSIVE); no generic proxy/shell; security scenarios must declare `synthetic_data: true` | implemented (Phase 3/4) |
 | T14 | Agent executes a protected action without authorization (prompt injection, planner bug, gateway bypass) | Deterministic guardrail engine (facts from the system of record, not the planner); critical tools need a single-use HMAC capability token verified by the system of record (demo strict mode); refusals recorded as `security_events` | implemented in the demo; production systems must verify tokens themselves |
@@ -44,8 +44,6 @@ traces (may contain PII) · API keys · the ability to promote a release.
 ## Known limitations
 - Deployment worker has root-equivalent Docker access; no image signature verification;
   rollback does not undo business side effects or migrations.
-- DNS rebinding: hostname is resolved and checked before the request, but httpx resolves
-  again. Mitigation for production: pin resolved IP in a custom transport (Phase 7).
 - No session/cookie auth or SSO yet; the UI uses an API key (dev mode).
 - No rate limiting yet.
 - Audit storage is append-only at application/DB-trigger level, not tamper-evident.

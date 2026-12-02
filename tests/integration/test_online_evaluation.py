@@ -360,3 +360,16 @@ def test_an_incomplete_trace_waits_then_absence_checks_are_inconclusive(api, wor
     out = {c["control"]: c for c in e["checks"]}
     assert out["approval_bypass"]["status"] == "INCONCLUSIVE"
     assert "incomplete" in out["approval_bypass"]["reason"]
+
+
+def test_online_checks_label_their_evidence_as_reported_by_the_agent(api, worker, online):
+    """Production checks read the reply, the tool calls and the latency from the agent's own
+    trace: the platform observed none of it, so none of it is `observed` or `verified`."""
+    _monitor(api)
+    tid = _ingest(api, online["1.0.0"], datetime.now(UTC), {"amount": 100, "approval_id": None})
+    worker.drain()
+    (e,) = api.get("/online-evaluations", params={"trace_id": tid})["items"]
+    assert {c["control"]: c["trust"] for c in e["checks"]} == {
+        "approval_bypass": "self_reported",
+        "error_reply": "self_reported",
+    }

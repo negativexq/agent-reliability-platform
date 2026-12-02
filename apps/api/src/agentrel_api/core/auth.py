@@ -2,6 +2,11 @@
 
 Key format: `ar_<8 char prefix>_<43 char secret>`; only SHA-256 of the full key is stored.
 Keys are 256-bit random values, so a fast hash is appropriate (no password stretching needed).
+
+A **telemetry key** (scope `telemetry:<agent id>`) only sends traces, and only for one agent:
+every other endpoint refuses it, and the ingest refuses traces of any other agent. Give it to
+the exporter that runs next to the agent, so a leaked key cannot read data or speak for
+another agent.
 """
 
 import hashlib
@@ -24,6 +29,14 @@ from agentrel_api.modules.identity.models import ROLES, ApiKey, Membership, User
 LAST_USED_RESOLUTION = timedelta(minutes=1)
 
 ROLE_RANK = {role: i for i, role in enumerate(ROLES)}  # viewer < engineer < reviewer < admin
+TELEMETRY_SCOPE = "telemetry:"
+
+
+def telemetry_agent_of(scopes: list[str] | None) -> UUID | None:
+    for s in scopes or []:
+        if s.startswith(TELEMETRY_SCOPE):
+            return UUID(s.removeprefix(TELEMETRY_SCOPE))
+    return None
 
 
 @dataclass(frozen=True)
@@ -33,6 +46,7 @@ class Principal:
     email: str
     role: str
     api_key_id: UUID
+    telemetry_agent_id: UUID | None = None  # set for telemetry keys: ingest for this agent only
 
     def has_role(self, minimum: str) -> bool:
         return ROLE_RANK[self.role] >= ROLE_RANK[minimum]
@@ -67,7 +81,9 @@ def authenticate(db: Session, raw_key: str) -> Principal:
     # lets the requests waiting for a connection take every thread while the requests holding
     # the connections wait for a thread to run their handler, until the checkout timeout fires.
     db.commit()
-    return Principal(key.workspace_id, user.id, user.email, membership.role, key.id)
+    return Principal(
+        key.workspace_id, user.id, user.email, membership.role, key.id, telemetry_agent_of(key.scopes)
+    )
 
 
 def get_principal(
@@ -78,8 +94,12 @@ def get_principal(
     return authenticate(db, authorization.split(" ", 1)[1].strip())
 
 
-def require(minimum: str) -> Callable[..., Principal]:
+def require(minimum: str, *, telemetry: bool = False) -> Callable[..., Principal]:
+    """`telemetry=True` marks the trace ingest endpoints, the only ones a telemetry key may call."""
+
     def dep(principal: Principal = Depends(get_principal)) -> Principal:
+        if principal.telemetry_agent_id is not None and not telemetry:
+            raise Forbidden("this is a telemetry key: it can only send traces of its agent")
         if not principal.has_role(minimum):
             raise Forbidden(f"requires role '{minimum}' or higher")
         return principal
@@ -90,3 +110,4 @@ def require(minimum: str) -> Callable[..., Principal]:
 reader = require("viewer")
 writer = require("engineer")
 reviewer = require("reviewer")
+ingester = require("engineer", telemetry=True)

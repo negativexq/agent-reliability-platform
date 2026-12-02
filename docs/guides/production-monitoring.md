@@ -17,6 +17,15 @@ either:
   `service.name` (the agent's slug) and `service.version` (a registered version). Resource
   attributes (`service.name`, `service.version`, `deployment.environment`) are kept on every span.
 
+For an exporter that runs next to the agent, create a **telemetry key**: Settings → API keys →
+New API key, *Access: only send traces of <agent>* (or `POST /api/v1/api-keys {"name": …,
+"telemetry_agent": "<slug>"}`, engineer role or higher). It can only call the two ingest
+endpoints, and only for traces that name a version of that agent (403 otherwise), so a leaked
+exporter key can neither read data nor speak for another agent.
+
+Production checks read the reply, the tool calls and the latency from the agent's own trace,
+so their evidence is labelled `self_reported` (judge verdicts stay `judged`).
+
 Traces that name no agent are stored and charted, but no monitor checks them. A trace's agent
 version is set by the first batch that names one and cannot change afterwards: a later batch
 that names a different version is refused with 409, so late spans cannot move a trace, and
@@ -78,7 +87,10 @@ AGENTREL_API_KEY=... uv run python -m agentrel_api.traffic --environment staging
   lists them all). A critical failure counts once per trace, even when later revisions repeat
   it. Re-sending spans the platform already has does not add a revision.
 - Changing the checks or the severity starts a new **monitor version**. Failure rates are
-  compared only within one version, so editing a monitor never looks like a regression.
+  compared only within one version, so editing a monitor never looks like a regression. A trace
+  is checked with the monitor as it is when the check runs, and the result records that
+  version: a trace still waiting when you edit the monitor is checked by the new checks and
+  counted in the new version.
 - **Pause** stops checking new traces. Results that are already stored stay.
 
 ## 3. Findings

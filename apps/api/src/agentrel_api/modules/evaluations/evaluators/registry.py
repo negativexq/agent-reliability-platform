@@ -104,13 +104,20 @@ ONLINE_EVALUATORS = frozenset(
 TRUST_LEVELS = ("judged", "self_reported", "observed", "verified")
 
 
-def evidence_trust(name: str, status: str) -> str | None:
-    """Trust level of a result's evidence; None when the result decided nothing."""
+def evidence_trust(name: str, status: str, source: str = "platform") -> str | None:
+    """Trust level of a result's evidence; None when the result decided nothing.
+
+    `source` is where the evidence came from. In evaluation runs (`platform`) the platform
+    receives the reply and measures latency itself, and reads state from the system of record.
+    A production trace (`trace`) is the agent's own report of all of it, so nothing read from
+    it is better than `self_reported`."""
     if status not in ("PASS", "FAIL"):
         return None
     cls = EVALUATORS.get(name)
     if cls is None or getattr(cls, "semantic", False):
         return "judged"
+    if source == "trace":
+        return "self_reported"
     if "trajectory" in cls.needs:  # the weakest source an evaluator reads decides
         return "self_reported"
     if "state" in cls.needs:

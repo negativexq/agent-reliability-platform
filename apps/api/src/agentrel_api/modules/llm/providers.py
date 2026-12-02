@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from agentrel_api.core.config import get_settings
-from agentrel_api.modules.integrations.ssrf import UnsafeEndpoint, check_url
+from agentrel_api.modules.integrations.ssrf import UnsafeEndpoint, check_url, guarded_async_transport
 
 # Tests inject an in-process transport (fake OpenAI-compatible server).
 provider_transport: httpx.AsyncBaseTransport | None = None
@@ -192,7 +192,9 @@ async def complete(
     started = time.perf_counter()
     try:
         async with httpx.AsyncClient(
-            timeout=spec.timeout_seconds, follow_redirects=False, transport=provider_transport
+            timeout=spec.timeout_seconds,
+            follow_redirects=False,
+            transport=provider_transport or guarded_async_transport(),
         ) as client:
             resp = await client.post(url, json=body, headers=headers)
     except httpx.TimeoutException as exc:

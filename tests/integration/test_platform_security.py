@@ -3,6 +3,7 @@
 import pytest
 from agentrel_api.core.db import get_engine
 from agentrel_api.seed import create_key
+from agentrel_cli.client import ApiError
 from sqlalchemy import text
 
 from tests.conftest import api_for
@@ -147,3 +148,75 @@ def test_a_traces_agent_version_cannot_be_changed_by_later_spans(client, api):
     api.post("/traces/ingest", {"spans": _spans(tid, span_id="1112131415161718", parent="a1b2c3d4e5f60718")})
     t = api.get(f"/traces/{tid}")
     assert t["agent"] == {"slug": a["slug"], "version": "1.0.0"} and t["span_count"] == 3
+
+
+def test_a_telemetry_key_sends_traces_for_its_own_agent_only(client, api):
+    mine, other = _agent(api, "tele-mine"), _agent(api, "tele-other")
+    v_mine, v_other = _version(api, mine["id"]), _version(api, other["id"])
+    key = api.post("/api-keys", {"name": "tele-mine exporter", "telemetry_agent": "tele-mine"})
+    assert key["telemetry_agent"] == {"id": mine["id"], "slug": "tele-mine"}
+    h = {"Authorization": f"Bearer {key['key']}"}
+
+    def ingest(tid, version):
+        body = {"spans": _spans(tid)}
+        if version:
+            body["agent_version_id"] = version
+        return client.post("/api/v1/traces/ingest", headers=h, json=body)
+
+    assert ingest("1" * 32, v_mine["id"]).status_code == 202
+    r = ingest("2" * 32, v_other["id"])  # another agent's version
+    assert r.status_code == 403 and "tele-mine" in r.json()["error"]["message"]
+    r = ingest("3" * 32, None)  # no version: the key cannot vouch for the trace
+    assert r.status_code == 403
+    # OTLP must name the key's agent with service.name
+    otlp = {
+        "resourceSpans": [
+            {
+                "resource": {
+                    "attributes": [
+                        {"key": "service.name", "value": {"stringValue": "tele-other"}},
+                        {"key": "service.version", "value": {"stringValue": "1.0.0"}},
+                    ]
+                },
+                "scopeSpans": [
+                    {
+                        "spans": [
+                            {
+                                "traceId": "4" * 32,
+                                "spanId": "a1b2c3d4e5f60718",
+                                "name": "turn",
+                                "startTimeUnixNano": "1767225600000000000",
+                                "endTimeUnixNano": "1767225600100000000",
+                            }
+                        ]
+                    }
+                ],
+            }
+        ]
+    }
+    assert client.post("/api/v1/traces/otlp", headers=h, json=otlp).status_code == 403
+    # and it is good for nothing else: not even reading
+    assert client.get("/api/v1/agents", headers=h).status_code == 403
+    assert client.get("/api/v1/traces", headers=h).status_code == 403
+    assert (
+        client.post(
+            "/api/v1/agents",
+            headers=h,
+            json={"slug": "x", "name": "x", "risk_level": "low", "agent_type": "rag"},
+        ).status_code
+        == 403
+    )
+    stored = api.get(f"/traces/{'1' * 32}")
+    assert stored["agent"] == {"slug": "tele-mine", "version": "1.0.0"}
+
+
+def test_a_telemetry_key_needs_an_engineer_and_a_known_agent(client, api, capsys):
+    _agent(api, "tele-x")
+    with pytest.raises(ApiError) as e:
+        api.post("/api-keys", {"name": "bad", "telemetry_agent": "no-such-agent"})
+    assert e.value.status == 404
+    create_key("viewer2@demo.test", "viewer")
+    viewer = api_for(client, capsys.readouterr().out.strip().splitlines()[-1])
+    with pytest.raises(ApiError) as e:
+        viewer.post("/api-keys", {"name": "v", "telemetry_agent": "tele-x"})
+    assert e.value.status == 403

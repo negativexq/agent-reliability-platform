@@ -17,7 +17,7 @@ from typing import Any
 import httpx
 
 from agentrel_api.core.config import get_settings
-from agentrel_api.modules.integrations.ssrf import UnsafeEndpoint, check_url
+from agentrel_api.modules.integrations.ssrf import UnsafeEndpoint, check_url, guarded_transport
 
 SECRET_REF = re.compile(r"^secret:([A-Z0-9_]{1,64})$")
 USER_AGENT = "AgentReliability-Alerts/1"
@@ -92,16 +92,21 @@ def lines(payload: dict[str, Any]) -> list[str]:
 # ----------------------------------------------------------------------------- channels
 
 
+send_transport: httpx.BaseTransport | None = None  # injectable for tests
+
+
 def _post(url: str, body: bytes, headers: dict[str, str]) -> int:
-    check_alert_url(url, resolve=True)  # DNS is checked again at send time
+    check_alert_url(url, resolve=True)  # DNS is checked again at send time...
     try:
-        r = httpx.post(
-            url,
-            content=body,
-            headers={"Content-Type": "application/json", "User-Agent": USER_AGENT, **headers},
-            timeout=get_settings().alert_timeout_s,
-            follow_redirects=False,
-        )
+        # ...and the connection goes to the address that passed the check
+        with httpx.Client(transport=send_transport or guarded_transport()) as client:
+            r = client.post(
+                url,
+                content=body,
+                headers={"Content-Type": "application/json", "User-Agent": USER_AGENT, **headers},
+                timeout=get_settings().alert_timeout_s,
+                follow_redirects=False,
+            )
     except httpx.TimeoutException as exc:
         raise DeliveryError(f"timed out: {exc}", retryable=True) from exc
     except httpx.HTTPError as exc:

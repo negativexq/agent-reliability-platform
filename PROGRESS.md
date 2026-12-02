@@ -455,9 +455,18 @@ Each reproduced with a failing test first, then fixed.
   INCONCLUSIVE when checked incomplete, and add a new revision when spans arrive later
   (migration `0017`; only the newest revision counts). `tests/integration/test_online_evaluation.py`.
 
-Still open from the same review: online output and latency checks label their evidence
-`observed` though it comes from the agent's own trace; connect-time SSRF validation (DNS
-rebinding); agent-scoped telemetry keys.
+Then the rest of the review's P0 list:
+
+- **Online checks labelled trace evidence `observed`.** A production trace is the agent's own
+  report, so its checks are `self_reported` now (`evidence_trust(..., source="trace")`).
+- **DNS rebinding.** Agent, model provider and alert requests go through guarded transports
+  that resolve the host at connect time, refuse any forbidden address and connect to the one
+  they checked (`ssrf.guarded_transport` / `guarded_async_transport`). `tests/unit/test_ssrf.py`.
+- **Telemetry keys.** An API key can be bound to one agent (`telemetry:<agent id>` scope): it
+  can only call the ingest endpoints and only for traces naming that agent's versions; every
+  other endpoint answers 403. Created from Settings → API keys. `tests/integration/test_platform_security.py`.
+- Monitor versions: a waiting trace is checked by the monitor as it is when the check runs;
+  documented in the production monitoring guide.
 
 ## Decisions
 

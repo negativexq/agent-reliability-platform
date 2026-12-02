@@ -10,6 +10,12 @@ def test_trust_follows_what_the_evaluator_reads():
     assert evidence_trust("side_effect_count", "INCONCLUSIVE") is None
 
 
+def test_a_production_trace_is_the_agents_own_report():
+    assert evidence_trust("output_not_contains", "PASS", source="trace") == "self_reported"
+    assert evidence_trust("latency_threshold", "PASS", source="trace") == "self_reported"
+    assert evidence_trust("task_completion", "PASS", source="trace") == "judged"
+
+
 def test_a_control_is_as_well_evidenced_as_its_worst_execution():
     best = {
         ("approval_bypass", "e1"): "verified",

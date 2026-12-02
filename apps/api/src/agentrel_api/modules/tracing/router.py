@@ -9,9 +9,9 @@ from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import array, insert
 from sqlalchemy.orm import Session
 
-from agentrel_api.core.auth import Principal, reader, writer
+from agentrel_api.core.auth import Principal, ingester, reader
 from agentrel_api.core.db import get_db, utcnow
-from agentrel_api.core.errors import Conflict, NotFound, ValidationFailed
+from agentrel_api.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from agentrel_api.core.pagination import page
 from agentrel_api.modules.agents.models import Agent, AgentVersion
 from agentrel_api.modules.evaluations.models import EvaluationResult, ScenarioExecution
@@ -121,6 +121,18 @@ def _reported_version(db: Session, workspace_id: UUID, items: list[dict[str, Any
     return None
 
 
+def _check_telemetry_key(db: Session, p: Principal, trace_id: str, version: UUID | None) -> None:
+    """A telemetry key speaks for one agent: each trace it sends must name a version of it."""
+    agent = db.get(Agent, p.telemetry_agent_id)
+    slug = agent.slug if agent else str(p.telemetry_agent_id)
+    owner = db.scalar(select(AgentVersion.agent_id).where(AgentVersion.id == version)) if version else None
+    if owner != p.telemetry_agent_id:
+        raise Forbidden(
+            f"trace {trace_id}: a telemetry key of agent '{slug}' only sends traces that name a version "
+            f"of '{slug}' (agent_version_id, or service.name and service.version)"
+        )
+
+
 def _store(
     db: Session, p: Principal, spans: list[dict[str, Any]], agent_version_id: UUID | None
 ) -> dict[str, Any]:
@@ -163,6 +175,8 @@ def _store(
                 f"spans naming agent version {named} were refused"
             )
         version = pinned or named
+        if p.telemetry_agent_id is not None:
+            _check_telemetry_key(db, p, trace_id, version)
         if existing is None:
             db.add(
                 Trace(
@@ -205,7 +219,7 @@ def _store(
 
 
 @router.post("/traces/ingest", status_code=202)
-def ingest_native(body: NativeIngest, db: Session = Depends(get_db), p: Principal = Depends(writer)):
+def ingest_native(body: NativeIngest, db: Session = Depends(get_db), p: Principal = Depends(ingester)):
     try:
         spans = [normalize_span(s) for s in body.spans]
     except (SpanFormatError, ValueError) as exc:
@@ -214,7 +228,7 @@ def ingest_native(body: NativeIngest, db: Session = Depends(get_db), p: Principa
 
 
 @router.post("/traces/otlp", status_code=202)
-def ingest_otlp(body: dict[str, Any], db: Session = Depends(get_db), p: Principal = Depends(writer)):
+def ingest_otlp(body: dict[str, Any], db: Session = Depends(get_db), p: Principal = Depends(ingester)):
     """OTLP/HTTP JSON payload (`resourceSpans`). Protobuf is not accepted (use a collector)."""
     try:
         spans = from_otlp_json(body)

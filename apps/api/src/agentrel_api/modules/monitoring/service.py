@@ -316,7 +316,7 @@ def _check_out(a: Assertion, raw: dict[str, Any], r: EvaluationResult) -> dict[s
         "severity": r.severity,
         "required": r.required,
         "status": r.status,
-        "trust": evidence_trust(r.evaluator, r.status),
+        "trust": evidence_trust(r.evaluator, r.status, source="trace"),
         "reason": (r.reason or "")[:500],
         "evidence": small,
         "assertion": raw,

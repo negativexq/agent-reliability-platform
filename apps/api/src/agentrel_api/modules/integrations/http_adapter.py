@@ -19,7 +19,7 @@ from agentrel_api.modules.integrations.base import (
     Capabilities,
     ExecutionContext,
 )
-from agentrel_api.modules.integrations.ssrf import UnsafeEndpoint, check_url
+from agentrel_api.modules.integrations.ssrf import UnsafeEndpoint, check_url, guarded_async_transport
 
 _SECRET_REF = re.compile(r"^secret:([A-Z0-9_]{1,64})$")
 _TEMPLATE = re.compile(r"\{\{[^}]*\}\}")
@@ -162,7 +162,8 @@ class HttpAgentAdapter:
         self.agent_faults: AgentFaultInjector | None = None
 
     def _client(self, timeout: float) -> httpx.AsyncClient:
-        return httpx.AsyncClient(timeout=timeout, follow_redirects=False, transport=self._transport)
+        transport = self._transport or guarded_async_transport()  # address checked at connect time
+        return httpx.AsyncClient(timeout=timeout, follow_redirects=False, transport=transport)
 
     async def _request(
         self,

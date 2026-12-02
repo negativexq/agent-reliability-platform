@@ -4,6 +4,7 @@ Signing in with an email and password issues an ordinary API key named "console 
 console sends it like any other key, and signing out revokes it.
 """
 
+import contextlib
 import time
 from collections import defaultdict, deque
 from typing import Any
@@ -14,23 +15,34 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from agentrel_api.core.auth import ROLE_RANK, Principal, generate_key, hash_key, reader
+from agentrel_api.core.auth import (
+    ROLE_RANK,
+    TELEMETRY_SCOPE,
+    Principal,
+    generate_key,
+    hash_key,
+    reader,
+    telemetry_agent_of,
+)
 from agentrel_api.core.config import get_settings
 from agentrel_api.core.db import get_db, utcnow
 from agentrel_api.core.errors import AppError, Conflict, Forbidden, NotFound, Unauthorized, ValidationFailed
 from agentrel_api.core.passwords import verify_password
+from agentrel_api.modules.agents.models import Agent
 from agentrel_api.modules.audit.service import record
 from agentrel_api.modules.identity.models import ApiKey, Membership, User, Workspace
 
 router = APIRouter(tags=["identity"])
 
 
-def key_out(k: ApiKey, email: str) -> dict[str, Any]:
+def key_out(k: ApiKey, email: str, agent_slug: str | None = None) -> dict[str, Any]:
+    agent_id = telemetry_agent_of(k.scopes)
     return {
         "id": k.id,
         "name": k.name,
         "prefix": k.prefix,
         "user": email,
+        "telemetry_agent": {"id": agent_id, "slug": agent_slug} if agent_id else None,
         "created_at": k.created_at,
         "last_used_at": k.last_used_at,
         "revoked_at": k.revoked_at,
@@ -229,12 +241,19 @@ def list_keys(p: Principal = Depends(reader), db: Session = Depends(get_db)) -> 
     )
     if not p.has_role("admin"):
         q = q.where(ApiKey.user_id == p.user_id)
-    return [key_out(k, e) for k, e in db.execute(q.order_by(ApiKey.created_at.desc())).all()]
+    rows = db.execute(q.order_by(ApiKey.created_at.desc())).all()
+    ids = {a for k, _ in rows if (a := telemetry_agent_of(k.scopes))}
+    slugs = dict(db.execute(select(Agent.id, Agent.slug).where(Agent.id.in_(ids))).all()) if ids else {}
+    return [key_out(k, e, slugs.get(a) if (a := telemetry_agent_of(k.scopes)) else None) for k, e in rows]
 
 
 class KeyIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     email: str | None = Field(default=None, description="admins may create keys for other members")
+    telemetry_agent: str | None = Field(
+        default=None,
+        description="agent slug or id: a key that can only send traces of this agent (engineer or higher)",
+    )
 
 
 @router.post("/api-keys", status_code=201)
@@ -252,6 +271,17 @@ def create_key(body: KeyIn, p: Principal = Depends(reader), db: Session = Depend
     user, membership = row
     if ROLE_RANK[membership.role] > ROLE_RANK[p.role]:
         raise Forbidden("cannot create a key with more privileges than your own")
+    agent: Agent | None = None
+    if body.telemetry_agent:
+        if ROLE_RANK[membership.role] < ROLE_RANK["engineer"]:
+            raise Forbidden("a telemetry key sends traces, which needs the engineer role or higher")
+        ref = body.telemetry_agent
+        cond = Agent.slug == ref
+        with contextlib.suppress(ValueError):  # a slug, not an id
+            cond = cond | (Agent.id == UUID(ref))
+        agent = db.scalar(select(Agent).where(Agent.workspace_id == p.workspace_id, cond))
+        if agent is None:
+            raise NotFound(f"agent '{ref}' not found")
     raw = generate_key()
     k = ApiKey(
         workspace_id=p.workspace_id,
@@ -259,13 +289,24 @@ def create_key(body: KeyIn, p: Principal = Depends(reader), db: Session = Depend
         name=body.name,
         prefix=raw[:11],
         key_hash=hash_key(raw),
-        scopes=[],
+        scopes=[f"{TELEMETRY_SCOPE}{agent.id}"] if agent else [],
     )
     db.add(k)
     db.flush()
-    record(db, p, "api_key.create", "api_key", k.id, data={"name": body.name, "user": target_email})
+    record(
+        db,
+        p,
+        "api_key.create",
+        "api_key",
+        k.id,
+        data={"name": body.name, "user": target_email, **({"telemetry_agent": agent.slug} if agent else {})},
+    )
     db.commit()
-    return {**key_out(k, user.email), "key": raw, "warning": "Store this key now; it cannot be shown again."}
+    return {
+        **key_out(k, user.email, agent.slug if agent else None),
+        "key": raw,
+        "warning": "Store this key now; it cannot be shown again.",
+    }
 
 
 @router.delete("/api-keys/{key_id}")
