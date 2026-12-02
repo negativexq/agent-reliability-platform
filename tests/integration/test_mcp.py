@@ -38,8 +38,8 @@ def call(client, method, params=None, key=ADMIN, path="/api/v1/mcp"):
     return client.post(path, headers=headers, json=body)
 
 
-def tool(client, name, key=ADMIN, path="/api/v1/mcp", **args):
-    r = call(client, "tools/call", {"name": name, "arguments": args}, key=key, path=path)
+def tool(client, tool_name, key=ADMIN, path="/api/v1/mcp", **args):
+    r = call(client, "tools/call", {"name": tool_name, "arguments": args}, key=key, path=path)
     assert r.status_code == 200, r.text
     result = r.json()["result"]
     text = "\n".join(c["text"] for c in result["content"] if c["type"] == "text")
@@ -217,3 +217,61 @@ def test_tool_errors_name_the_problem(client, production):
     assert err and "version needs agent" in text
     err, text = tool(client, "explain_gate", release="customer-service@9.9.9")
     assert err and "no release named" in text
+
+
+def test_the_remaining_tools_answer(client, production):
+    agents = json.loads(tool(client, "list_agents")[1])
+    assert "customer-service" in {a["slug"] for a in agents}
+    assert json.loads(tool(client, "whoami")[1])["role"] == "admin"
+    one = json.loads(tool(client, "list_evaluators", name="tool_not_called")[1])
+    assert "where" in one["params_schema"]["properties"]
+    err, text = tool(client, "list_evaluators", name="no_such_check")
+    assert err and "no evaluator" in text
+    mon = recorded(tool(client, "monitor_results", monitor="cs-production")[1])
+    assert mon["monitor"]["stats"]["last_24h"]["failed"] == 1
+    assert mon["evaluations"][0]["trace_id"] == production["bad"]
+
+    write = "/api/v1/mcp/write"
+    finding = recorded(tool(client, "list_findings")[1])["findings"][0]
+    seen = json.loads(
+        tool(client, "acknowledge_finding", path=write, finding_id=finding["id"], note="on it")[1]
+    )
+    assert seen["status"] == "acknowledged"
+    run = json.loads(
+        tool(
+            client,
+            "start_evaluation_run",
+            path=write,
+            agent="customer-service",
+            version="1.0.0",
+            suite="cs-regression",
+            repeat=1,
+        )[1]
+    )
+    assert run["status"] == "queued"
+    assert json.loads(tool(client, "resolve", ref=run["run_id"])[1])["type"] == "evaluation_run"
+    err, text = tool(
+        client, "start_evaluation_run", path=write, agent="customer-service", version="9.9", suite="x"
+    )
+    assert err and "no version" in text
+
+
+def test_the_key_role_and_workspace_limit_the_tools(client, production, capsys):
+    from agentrel_api.seed import create_key
+
+    create_key("viewer-mcp@demo.test", "viewer")
+    viewer = capsys.readouterr().out.strip().splitlines()[-1]
+    finding = recorded(tool(client, "list_findings", key=viewer)[1])["findings"][0]  # a viewer reads
+    write = "/api/v1/mcp/write"
+    err, text = tool(client, "acknowledge_finding", key=viewer, path=write, finding_id=finding["id"])
+    assert err and "not allowed" in text
+    err, text = tool(client, "save_scenario", key=viewer, path=write, yaml="id: x")
+    assert err and "not allowed" in text
+
+    create_key("outsider-mcp@other.test", "admin", "other")
+    outsider = capsys.readouterr().out.strip().splitlines()[-1]
+    assert recorded(tool(client, "list_findings", key=outsider)[1])["findings"] == []
+    err, text = tool(client, "get_finding", key=outsider, finding_id=finding["id"])
+    assert err and "not found" in text
+    err, _ = tool(client, "get_trace", key=outsider, trace_id=production["bad"])
+    assert err
