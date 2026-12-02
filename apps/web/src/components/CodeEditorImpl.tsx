@@ -61,6 +61,10 @@ function diagnostics(state: EditorState, problems: Problem[] | undefined): Diagn
   return out;
 }
 
+/** JSON parse errors; an empty field is not one (it means "not set"). */
+const parseJson = jsonParseLinter();
+const jsonLint = (view: EditorView) => (view.state.doc.toString().trim() ? parseJson(view) : []);
+
 function nameAttrs(ariaLabel?: string, labelledBy?: string) {
   const attrs: Record<string, string> = { "aria-multiline": "true", spellcheck: "false", autocapitalize: "off", autocorrect: "off" };
   if (ariaLabel) attrs["aria-label"] = ariaLabel;
@@ -86,7 +90,7 @@ export default function CodeEditorImpl({ value, onChange, language = "yaml", row
           indentUnit.of("  "), EditorState.tabSize.of(2),
           // Tab indents; Escape then Tab leaves the editor (CodeMirror's own focus escape).
           keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
-          language === "json" ? [json(), linter(jsonParseLinter(), { delay: 300 })] : language === "yaml" ? yaml() : [],
+          language === "json" ? [json(), linter(jsonLint, { delay: 300 })] : language === "yaml" ? yaml() : [],
           // Long lines (descriptions, messages) wrap, as they did in the text area.
           EditorView.lineWrapping,
           syntaxHighlighting(highlight), lintGutter(), theme,

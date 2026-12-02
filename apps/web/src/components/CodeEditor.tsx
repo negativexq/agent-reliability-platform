@@ -46,7 +46,7 @@ export function CodeEditor(props: CodeEditorProps) {
   // point at the editor with htmlFor, so name the editor by it and let a click on it focus the text.
   useLayoutEffect(() => {
     if (props["aria-label"]) return;
-    const label = box.current?.previousElementSibling;
+    const label = labelBefore(box.current);
     if (!(label instanceof HTMLLabelElement)) return;
     if (!label.id) label.id = labelId;
     setLabelledBy(label.id);
@@ -81,3 +81,11 @@ export function CodeEditor(props: CodeEditorProps) {
 }
 
 const problems = (p: CodeEditorProps) => (p.problems ?? []).some((x) => x.line);
+
+/** The <label> right before the editor, or before the wrapper the editor opens (a field that
+ * puts a hint under the editor wraps both in a <div>). */
+function labelBefore(el: HTMLElement | null): Element | null | undefined {
+  if (el?.previousElementSibling instanceof HTMLLabelElement) return el.previousElementSibling;
+  const parent = el?.parentElement;
+  return parent && parent.firstElementChild === el ? parent.previousElementSibling : null;
+}
