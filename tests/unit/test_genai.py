@@ -101,6 +101,24 @@ def test_credentials_are_still_redacted():
     assert s["attributes"]["api_token"] == "[REDACTED]" and s["attributes"]["auth.token"] == "[REDACTED]"
 
 
+def test_ai_sdk_usage_counts_are_kept_and_its_credentials_are_not():
+    s = _span(
+        {
+            "ai.usage.inputTokens": 465,
+            "ai.usage.promptTokens": 465,
+            "ai.settings.maxOutputTokens": 512,
+            "ai.request.headers.authorization": "Bearer sk-live",
+            "ai.request.headers.x-api-key": "k",
+            "ai.usage.token": "not a count",
+        }
+    )
+    a = s["attributes"]
+    assert a["ai.usage.inputTokens"] == 465 and a["ai.settings.maxOutputTokens"] == 512
+    assert a["ai.request.headers.authorization"] == "[REDACTED]"
+    assert a["ai.request.headers.x-api-key"] == "[REDACTED]"
+    assert a["ai.usage.token"] == "[REDACTED]"  # only counts are exempt
+
+
 def test_otlp_kind_from_conventions():
     def otlp(attrs):
         payload = {

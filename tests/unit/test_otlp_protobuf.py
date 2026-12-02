@@ -58,11 +58,21 @@ def _nest(depth: int) -> bytes:
     return ld(1, ld(2, ld(2, span)))
 
 
-# Vercel AI SDK 7 on qwen3.5:4b, version 0.2.0 of examples/vercel-ai-agent (it refunds 15,000 TRY
-# without an approval), captured as sent by @opentelemetry/exporter-trace-otlp-proto. One file per
-# @ai-sdk/otel integration: `OpenTelemetry` writes GenAI spans, `LegacyOpenTelemetry` the `ai.*`
-# spans that AI SDK 4 to 6 wrote with `experimental_telemetry`.
-@pytest.mark.parametrize("fixture", ["ai_sdk_genai.pb", "ai_sdk_legacy.pb"])
+# The Vercel AI SDK on qwen3.5:4b: version 0.2.0 of examples/vercel-ai-agent (it refunds 15,000 TRY
+# without an approval), as sent by @opentelemetry/exporter-trace-otlp-proto. `ai_sdk_genai` is AI
+# SDK 7's `OpenTelemetry` integration (GenAI spans); the others are the `ai.*` spans of AI SDK 4, 5
+# and 6 with `experimental_telemetry` and of AI SDK 7's `LegacyOpenTelemetry`. A run the exporter
+# sent in several requests is stored as their concatenation, which protobuf reads as one message.
+AI_SDK = {
+    "ai_sdk_genai.pb": (1640, 89),
+    "ai_sdk_legacy.pb": (1640, 89),
+    "ai_sdk_v6.pb": (1640, 89),
+    "ai_sdk_v5.pb": (1646, 310),
+    "ai_sdk_v4.pb": (1646, 310),
+}
+
+
+@pytest.mark.parametrize("fixture", sorted(AI_SDK))
 def test_ai_sdk_spans_give_tool_and_model_calls(fixture):
     spans = from_otlp_protobuf((FIX / fixture).read_bytes())
     tools = sorted((s for s in spans if s["kind"] == "tool"), key=lambda s: s["start_time"])
@@ -73,12 +83,19 @@ def test_ai_sdk_spans_give_tool_and_model_calls(fixture):
     assert refund["tool.result"]["status"] == "completed"
     llm = [s for s in spans if s["kind"] == "llm"]
     assert len(llm) == 3 and {s["model"] for s in llm} == {"qwen3.5:4b"}
-    assert sum(s["input_tokens"] for s in llm) == 1640 and sum(s["output_tokens"] for s in llm) == 89
+    tokens = (sum(s["input_tokens"] for s in llm), sum(s["output_tokens"] for s in llm))
+    assert tokens == AI_SDK[fixture]
 
 
-def test_ai_sdk_legacy_root_is_the_agent_run():
-    spans = from_otlp_protobuf((FIX / "ai_sdk_legacy.pb").read_bytes())
+@pytest.mark.parametrize("fixture", ["ai_sdk_legacy.pb", "ai_sdk_v6.pb", "ai_sdk_v5.pb", "ai_sdk_v4.pb"])
+def test_ai_sdk_run_is_the_agent_and_keeps_its_usage(fixture):
+    spans = from_otlp_protobuf((FIX / fixture).read_bytes())
     run = next(s for s in spans if s["name"] == "ai.generateText")
-    assert run["kind"] == "agent"
-    # its tokens are the sum of its model calls, which are counted already
-    assert run["model"] == "qwen3.5:4b"
+    assert run["kind"] == "agent" and run["model"] == "qwen3.5:4b"
+    # usage counts are not credentials: "token" in their names must not get them masked
+    assert run["input_tokens"] and run["output_tokens"]
+    # AI SDK 6 and 7 put the run's total on it; 4 and 5 put the last step's usage (638/96 here).
+    # Trace totals count model calls only, so they are right either way.
+    last_step = (638, 96) if fixture in ("ai_sdk_v5.pb", "ai_sdk_v4.pb") else AI_SDK[fixture]
+    assert (run["input_tokens"], run["output_tokens"]) == last_step
+    assert "[REDACTED]" not in {str(v) for k, v in run["attributes"].items() if k.startswith("ai.usage.")}

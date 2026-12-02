@@ -42,6 +42,6 @@ const { reply, traceId } = await tracer.startActiveSpan('refund-agent.turn', asy
   }
 });
 // flush; a failed export must not hide the reply
-await provider.shutdown().catch((err) => console.error(`trace export failed: ${err}`));
+await provider.shutdown().catch((err) => console.error(`trace export failed: ${err?.errors?.[0] ?? err}`));
 console.log(reply);
 console.log(`trace ${traceId}  refunds ${JSON.stringify(REFUNDS)}`);

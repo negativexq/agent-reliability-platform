@@ -9,7 +9,8 @@ two vocabularies:
   and its instrumentations);
 - the Vercel AI SDK's own `ai.*` spans (`ai.generateText`, `ai.generateText.doGenerate`,
   `ai.toolCall`), written by AI SDK 4 to 6 with `experimental_telemetry` and by AI SDK 7's
-  `LegacyOpenTelemetry`. AI SDK 7's `OpenTelemetry` writes GenAI spans.
+  `LegacyOpenTelemetry` (checked against real output of 4.3, 5.0, 6.0 and 7.0). AI SDK 7's
+  `OpenTelemetry` writes GenAI spans.
 
 This module maps both onto what the platform's evaluators and views read: the span kind,
 `tool.name` / `tool.arguments` / `tool.result` / `tool.status` for tool calls, and the model
@@ -62,8 +63,8 @@ _INPUT_TOKEN_KEYS = (
     "gen_ai.usage.input_tokens",
     "gen_ai.usage.prompt_tokens",
     "llm.token_count.prompt",
-    "ai.usage.inputTokens",  # AI SDK 5+
-    "ai.usage.promptTokens",  # AI SDK 4
+    "ai.usage.inputTokens",  # AI SDK 6, 7
+    "ai.usage.promptTokens",  # AI SDK 4, 5
 )
 _OUTPUT_TOKEN_KEYS = (
     "gen_ai.usage.output_tokens",
@@ -139,12 +140,12 @@ def enrich(kind: str, status: str, attrs: dict[str, Any]) -> dict[str, Any]:
         "tool.name": _first(attrs, ("gen_ai.tool.name", "ai.toolCall.name")),
         "tool.call_id": _first(attrs, ("gen_ai.tool.call.id", "ai.toolCall.id")),
         "tool.arguments": _json_or_text(
-            _first(attrs, ("gen_ai.tool.call.arguments", "ai.toolCall.args", "ai.toolCall.input"))
+            _first(attrs, ("gen_ai.tool.call.arguments", "ai.toolCall.args"))
             if not oi_tool or "gen_ai.tool.call.arguments" in attrs
             else attrs.get("input.value")
         ),
         "tool.result": _json_or_text(
-            _first(attrs, ("gen_ai.tool.call.result", "ai.toolCall.result", "ai.toolCall.output"))
+            _first(attrs, ("gen_ai.tool.call.result", "ai.toolCall.result"))
             if not oi_tool or "gen_ai.tool.call.result" in attrs
             else attrs.get("output.value")
         ),

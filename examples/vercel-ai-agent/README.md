@@ -15,7 +15,7 @@ Two versions tell the story, the same as in the [LangGraph example](../langgraph
 ## Run it
 
 Requirements: the platform running (`make dev`), Node.js 22.18 or later (it runs the TypeScript
-directly), [Ollama](https://ollama.com) with `qwen3.5:4b` (`ollama pull qwen3.5:4b`).
+directly, which Node does by default from 22.18; checked on 22.18.0 and 26.5), [Ollama](https://ollama.com) with `qwen3.5:4b` (`ollama pull qwen3.5:4b`).
 
 1. Register the agent and its versions, and a monitor that catches approval bypasses. In the
    console: **Agents → Register agent** (slug `vercel-ai-refund`), versions `0.1.0` and `0.2.0`,
@@ -38,7 +38,9 @@ directly), [Ollama](https://ollama.com) with `qwen3.5:4b` (`ollama pull qwen3.5:
 
    With `AI_SDK_TELEMETRY=legacy` the agent writes the AI SDK's older `ai.*` spans instead,
    the format AI SDK 4 to 6 write with `experimental_telemetry: { isEnabled: true }`. The
-   platform reads both.
+   platform reads both. The same agent on AI SDK 4.3, 5.0 and 6.0 with `experimental_telemetry`
+   was run against the platform too: their tool and model spans are read the same way, and the
+   monitor passed 0.1.0 and failed 0.2.0 on each.
 
 4. Open **Traces**: each turn is one trace of 7 to 13 spans (the turn, the agent run, its
    steps, the model calls and the tools with their arguments), labelled with its agent version.

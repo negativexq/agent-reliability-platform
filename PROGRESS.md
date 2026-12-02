@@ -512,6 +512,15 @@ Then the rest of the review's P0 list:
   `ai.*.doGenerate` / `doStream` a model call with its tokens, `ai.generateText` the agent run.
   Fixtures of both formats come from the real run; both versions in both formats ran against
   an isolated platform: 0.1.0 passed, 0.2.0 failed `approval_bypass`.
+- **AI SDK 4, 5 and 6 checked, not assumed.** The same agent on ai 4.3.19, 5.0.295 and 6.0.341
+  with `experimental_telemetry`, captured and run against the platform: 0.1.0 passed and 0.2.0
+  failed on each; fixtures of all three. What the real output changed: all of them write
+  `ai.toolCall.args` / `.result` (the `input` / `output` fallbacks added on a guess are gone);
+  AI SDK 5 writes `promptTokens` like 4, not `inputTokens` like 6. The secret mask redacted every
+  `ai.usage.*Tokens` count because the key contains "token"; AI SDK usage counts are now exempt,
+  credentials under `ai.*` still masked. AI SDK 4 and 5 put the last step's usage, not the
+  total, on the run span; trace totals count model calls only and matched them in every run.
+  The example also ran on Node 22.18.0.
 - `tool_not_called` with `where` said "execute_refund not executed" when the tool ran outside
   the filter; it says no matching call ran and how many others did.
 

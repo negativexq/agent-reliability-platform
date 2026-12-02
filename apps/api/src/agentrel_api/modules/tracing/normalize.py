@@ -19,8 +19,12 @@ from agentrel_api.modules.tracing.models import SPAN_KINDS
 _HEX32 = re.compile(r"^[0-9a-f]{32}$")
 _HEX16 = re.compile(r"^[0-9a-f]{16}$")
 SENSITIVE_KEYS = re.compile(r"(authorization|password|secret|api[_-]?key|token|card_number|iban)", re.I)
-# Token *counts* (GenAI / OpenInference usage), not credentials: matched by "token" above.
-USAGE_KEYS = re.compile(r"^(gen_ai\.usage\.|llm\.token_count\.|gen_ai\.request\.max_tokens$)")
+# Token *counts* (GenAI / OpenInference / Vercel AI SDK usage), not credentials: matched by
+# "token" above. AI SDK keys are camelCase counts (`ai.usage.inputTokens`, `...TokenDetails.*`).
+USAGE_KEYS = re.compile(
+    r"^(gen_ai\.usage\.|llm\.token_count\.|gen_ai\.request\.max_tokens$"
+    r"|ai\.usage\.[A-Za-z.]*Tokens$|ai\.settings\.max(Output)?Tokens$)"
+)
 MAX_ATTR_BYTES = 16_384
 
 

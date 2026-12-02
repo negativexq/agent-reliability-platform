@@ -216,7 +216,9 @@ def test_order_compares_times_not_strings():
     assert run(a, ctx([approval, refund])).status == "PASS"
 
 
-@pytest.mark.parametrize("fixture", ["ai_sdk_genai.pb", "ai_sdk_legacy.pb"])
+@pytest.mark.parametrize(
+    "fixture", ["ai_sdk_genai.pb", "ai_sdk_legacy.pb", "ai_sdk_v6.pb", "ai_sdk_v5.pb", "ai_sdk_v4.pb"]
+)
 def test_ai_sdk_approval_bypass_is_caught_in_either_span_format(fixture):
     from pathlib import Path
 
