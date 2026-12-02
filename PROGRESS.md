@@ -564,6 +564,27 @@ failed first:
   `sample_trace_ids` in the REST API, and the tool uses them.
 - Checked on the showcase data, on a separate port, with the SDK client.
 
+### Trace reads pinned to a revision (2026-12-02)
+
+- Offset paging of a trace's spans shifted when spans arrived during the read (an exporter
+  sends late batches; their spans may have started earlier). Every ingest into a trace is now
+  a revision: `traces.revision` counts them and `spans.ingest_revision` records each span's
+  (migration 0018; existing rows read as revision 0, no rewrite). A read is pinned to the
+  revision it starts on and pages with a cursor of `(revision, start_time, span_id)`, so later
+  spans neither shift its pages nor join it. `current_revision` tells the reader the trace
+  grew; MCP `get_trace` takes `span_cursor` (replacing `span_offset`) and its last part names
+  the newer revision.
+- Ingest locks the trace row (creating it first with `ON CONFLICT DO NOTHING`), so concurrent
+  ingests into one trace take revisions in commit order. Two first batches of a new trace no
+  longer race to create it, and its span count no longer races either.
+- Tests: revisions per ingest, a read that stays on its revision while spans arrive before the
+  cursor, inside the next page and after the end, a named revision, eight concurrent ingests
+  into one new trace, and an MCP read that grows between its parts. With the revision filter
+  switched off, the three read tests fail.
+- On the showcase database (migrated to 0018): a trace from before the migration reads as
+  revision 0, cursor pages match the whole read, and the API still on the previous commit
+  reads it too.
+
 ### get_trace replies sized for a model (2026-12-02)
 
 - Measured in Codex up to 10,000 spans: paging was complete and fast (about 60 ms a page), but a

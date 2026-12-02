@@ -30,6 +30,7 @@ from pydantic import ConfigDict
 
 from agentrel_api.core.config import get_settings
 from agentrel_api.modules.mcp.platform import Platform
+from agentrel_api.modules.tracing import span_cursor as span_cursor_lib
 
 READ = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=False)
@@ -485,17 +486,20 @@ async def search_traces(
     return reply({"total": page.get("total"), "next_cursor": page.get("next_cursor"), "traces": items})
 
 
-async def get_trace(ctx: Context, trace_id: str, include_messages: bool = False, span_offset: int = 0) -> str:
+async def get_trace(
+    ctx: Context, trace_id: str, include_messages: bool = False, span_cursor: str | None = None
+) -> str:
     """One trace step by step: each tool call with its arguments, result and status, each
     model call with its model and tokens, approvals, guardrails and errors, plus what the
     production monitors concluded about it. include_messages adds the model calls' inputs
     and outputs (long). A reply stays under about 60 KB: for a long trace, pass the reply's
-    next_span_offset as span_offset to read on (the monitor and evaluation summary comes
-    with the first part only)."""
+    next_span_cursor as span_cursor to read on (the monitor and evaluation summary comes
+    with the first part only). A read stays on the revision of the trace it started on; if
+    spans arrived meanwhile, its last part says so in newer_revision."""
     p = platform(ctx)
     trace_id = trace_id.strip().lower()
-    span_offset = max(0, span_offset)
-    t = await p.get(f"/traces/{trace_id}", limit=SPAN_PAGE, offset=span_offset)
+    first_part = not span_cursor
+    t = await p.get(f"/traces/{trace_id}", limit=SPAN_PAGE, span_cursor=span_cursor)
     checks = await p.get("/online-evaluations", trace_id=trace_id)
     flagged: dict[str, list[str]] = {}
     monitors = []
@@ -533,9 +537,9 @@ async def get_trace(ctx: Context, trace_id: str, include_messages: bool = False,
             if r["status"] != "PASS":
                 flagged.setdefault(r["span_id"], []).append(r["control"] or r["evaluator"])
 
-    data: dict[str, Any] = trace_head(t)
+    data: dict[str, Any] = {**trace_head(t), "revision": t.get("revision")}
     truncated: list[str] = []
-    if span_offset == 0:
+    if first_part:
         data["monitor_checks"] = monitors
         if t.get("execution"):
             data["evaluation"] = {**t["execution"], "checks": results}
@@ -558,9 +562,10 @@ async def get_trace(ctx: Context, trace_id: str, include_messages: bool = False,
         data["truncated"] = truncated
 
     raw = t.get("spans") or []
-    total = t.get("span_count") or 0
-    # room for spans_read and next_span_offset, added below
-    used = len(reply(data).encode()) + 120
+    total = t.get("revision_span_count") or 0
+    position = t.get("position") or 0
+    # room for spans_read, next_span_cursor and newer_revision, added below
+    used = len(reply(data).encode()) + 400
     taken: list[tuple[int, dict[str, Any]]] = []  # (raw position after the step, step)
     consumed = 0  # raw spans dealt with, shown or not
     for i, s in enumerate(raw):
@@ -579,15 +584,26 @@ async def get_trace(ctx: Context, trace_id: str, include_messages: bool = False,
     data["steps"] = [st for _, st in taken]
 
     def finish() -> None:
-        end = span_offset + consumed
-        data.pop("spans_read", None)
-        data.pop("next_span_offset", None)
-        if span_offset and not raw:
-            data["spans_read"] = f"none: span_offset {span_offset} is past the trace's {total} spans"
-        elif span_offset or end < total:
-            data["spans_read"] = f"{span_offset + 1}-{end} of {total}"
-            if end < total:
-                data["next_span_offset"] = end
+        for k in ("spans_read", "revision_span_count", "next_span_cursor", "newer_revision"):
+            data.pop(k, None)
+        if consumed < len(raw):  # cut by the budget: go on after the last span dealt with
+            last = raw[consumed - 1]
+            nxt = span_cursor_lib.encode(t["revision"], last["start_time"], last["span_id"])
+        else:
+            nxt = t.get("next_span_cursor")
+        if not first_part or nxt:
+            data["spans_read"] = f"{position + 1}-{position + consumed} of {total}"
+            data["revision_span_count"] = total
+        if nxt:
+            data["next_span_cursor"] = nxt
+        elif (t.get("current_revision") or 0) > (t.get("revision") or 0):
+            data["revision_span_count"] = total
+            data["newer_revision"] = {
+                "revision": t["current_revision"],
+                "span_count": t.get("span_count"),
+                "note": "spans arrived while this trace was read; call get_trace again without "
+                "span_cursor to read the newest revision",
+            }
 
     finish()
     # the estimate above is close; if the reply still runs over, give back steps from the end

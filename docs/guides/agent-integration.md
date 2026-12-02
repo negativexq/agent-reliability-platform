@@ -122,6 +122,16 @@ returns the same data, and `GET /api/v1/metrics/activity?days=` the traces and f
 `tool_status`, each item has `tool_calls`: `{calls, failed, blocked}` for those calls. The metrics
 totals include `tool_calls`, `tool_failed` and `tool_blocked`.
 
+`GET /api/v1/traces/{trace_id}` returns the trace with a page of its spans (`limit`, up to 5,000),
+in start order with the span id breaking ties. Every ingest into a trace is a revision of it,
+and each span carries the `revision` it arrived in (a span sent again keeps its first). A read is
+pinned to one revision: the newest when it starts, or the one named with `revision`. Page with
+`span_cursor`, the previous page's `next_span_cursor`: it carries the revision, so spans that
+arrive during the read neither shift its pages nor join it. `current_revision` says whether
+the trace has grown since, `revision_span_count` how many spans the read covers and
+`position` how many came before this page. Ingests into one trace lock its row, so revisions
+follow commit order.
+
 ### Production traces and monitors
 
 To have production traffic checked by monitors, say which agent version produced each trace:

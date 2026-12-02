@@ -30,6 +30,9 @@ class Trace(IdMixin, CreatedMixin, Base):
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     span_count: Mapped[int] = mapped_column(Integer, default=0)
+    # How many ingests wrote to the trace; each span records the one it arrived in, so a paged
+    # read can stay on the revision it started from (0: written before revisions existed).
+    revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     attributes: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     # Rolled up from the spans (see tracing.usage). NULL means not reported, never zero.
     models: Mapped[list[str]] = mapped_column(JSONB, default=list)
@@ -91,3 +94,5 @@ class Span(IdMixin, Base):
     input_tokens: Mapped[int | None] = mapped_column(Integer)
     output_tokens: Mapped[int | None] = mapped_column(Integer)
     cost_usd: Mapped[float | None] = mapped_column(Float)
+    # The trace revision the span arrived in (NULL: before revisions existed, read as 0).
+    ingest_revision: Mapped[int | None] = mapped_column(Integer)

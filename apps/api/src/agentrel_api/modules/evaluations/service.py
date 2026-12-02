@@ -432,6 +432,7 @@ def persist_outcome(
                 started_at=root["start_time"],
                 ended_at=root["end_time"],
                 span_count=len(o.spans),
+                revision=1,  # an execution's trace is written once, whole
                 attributes={"run_id": str(run_id)},
                 **trace_usage.summarize(o.spans),
                 **trace_sessions.identity(o.spans),
@@ -441,7 +442,7 @@ def persist_outcome(
         )
         db.execute(
             insert(Span)
-            .values([{**s, "workspace_id": ws_id} for s in o.spans])
+            .values([{**s, "workspace_id": ws_id, "ingest_revision": 1} for s in o.spans])
             .on_conflict_do_nothing(index_elements=["workspace_id", "trace_id", "span_id"])
         )
         trace_sessions.refresh(db, ws_id, trace_sessions.identity(o.spans)["session_id"])

@@ -455,14 +455,14 @@ def test_a_long_trace_is_read_in_parts(client, production, monkeypatch):
 
     monkeypatch.setattr(tools, "SPAN_PAGE", 1)
     first = recorded(tool(client, "get_trace", trace_id=production["bad"])[1])
-    assert first["spans_read"] == "1-1 of 2" and first["next_span_offset"] == 1
-    rest = recorded(tool(client, "get_trace", trace_id=production["bad"], span_offset=1)[1])
-    assert rest["spans_read"] == "2-2 of 2" and "next_span_offset" not in rest
+    assert first["spans_read"] == "1-1 of 2" and first["next_span_cursor"]
+    rest = recorded(
+        tool(client, "get_trace", trace_id=production["bad"], span_cursor=first["next_span_cursor"])[1]
+    )
+    assert rest["spans_read"] == "2-2 of 2" and "next_span_cursor" not in rest
     assert {s["span_id"] for s in first["steps"]}.isdisjoint(s["span_id"] for s in rest["steps"])
-    # past the end: no steps, and the reply says nothing was read there
-    past = recorded(tool(client, "get_trace", trace_id=production["bad"], span_offset=100)[1])
-    assert past["steps"] == [] and past["spans_read"] == "none: span_offset 100 is past the trace's 2 spans"
-    assert "next_span_offset" not in past
+    err, text = tool(client, "get_trace", trace_id=production["bad"], span_cursor="nonsense")
+    assert err and "invalid" in text
     err, text = tool(client, "search_traces", sort="slowest", cursor="-1")
     assert err and "invalid cursor" in text
 
@@ -542,25 +542,15 @@ def test_an_invalid_merged_draft_is_not_offered_for_saving(client, production):
     assert bad["valid"] is False and "save" not in bad["next"] and "errors" in bad["next"]
 
 
-def _big_trace(api, tools=80, hidden_every=2):
-    """One trace whose spans all start at the same instant: a root, `tools` tool calls with long
-    results, and an internal span (which get_trace does not show) after every `hidden_every`."""
-    tid, root = secrets.token_hex(16), secrets.token_hex(8)
-    at = _ts(datetime.now(UTC) - timedelta(minutes=2))
-    end = _ts(datetime.now(UTC) - timedelta(minutes=1))
-    spans = [
-        {
-            "trace_id": tid,
-            "span_id": root,
-            "name": "turn",
-            "kind": "agent",
-            "status": "ok",
-            "start_time": at,
-            "end_time": end,
-            "attributes": {"input.message": "hi"},
-        }
-    ]
-    for i in range(tools):
+BIG_AT = datetime.now(UTC) - timedelta(minutes=2)
+
+
+def _tool_spans(tid, root, n, first=0, hidden_every=2):
+    """`n` tool calls with long results, all starting at BIG_AT, and an internal span (which
+    get_trace does not show) after every `hidden_every`."""
+    at, end = _ts(BIG_AT), _ts(BIG_AT + timedelta(minutes=1))
+    spans = []
+    for i in range(first, first + n):
         spans.append(
             {
                 "trace_id": tid,
@@ -587,6 +577,26 @@ def _big_trace(api, tools=80, hidden_every=2):
                     "end_time": end,
                 }
             )
+    return spans
+
+
+def _big_trace(api, tools=80, hidden_every=2):
+    """One trace whose spans all start at the same instant: a root and `tools` tool calls."""
+    tid, root = secrets.token_hex(16), "0" * 15 + "1"
+    at, end = _ts(BIG_AT), _ts(BIG_AT + timedelta(minutes=1))
+    spans = [
+        {
+            "trace_id": tid,
+            "span_id": root,
+            "name": "turn",
+            "kind": "agent",
+            "status": "ok",
+            "start_time": at,
+            "end_time": end,
+            "attributes": {"input.message": "hi"},
+        }
+    ]
+    spans += _tool_spans(tid, root, tools, hidden_every=hidden_every)
     api.post("/traces/ingest", {"spans": spans})
     return tid
 
@@ -602,17 +612,20 @@ def test_spans_that_start_together_page_in_one_stable_order(api):
         assert paged == whole
 
 
-def _read_all(client, tid, **args):
-    replies, offset = [], 0
+def _read_all(client, tid, between=None, **args):
+    cursor, seen = None, set()
     while True:
-        _, text = tool(client, "get_trace", trace_id=tid, span_offset=offset, **args)
-        replies.append(text)
+        extra = {"span_cursor": cursor} if cursor else {}
+        _, text = tool(client, "get_trace", trace_id=tid, **extra, **args)
         data = recorded(text)
         yield data, len(text.encode())
-        if "next_span_offset" not in data:
+        if "next_span_cursor" not in data:
             return
-        assert data["next_span_offset"] > offset  # every call moves on
-        offset = data["next_span_offset"]
+        assert data["next_span_cursor"] not in seen  # every call moves on
+        seen.add(cursor := data["next_span_cursor"])
+        if between:
+            between()
+            between = None
 
 
 def test_get_trace_keeps_each_reply_within_its_budget_and_loses_no_step(client, api, monkeypatch):
@@ -627,7 +640,7 @@ def test_get_trace_keeps_each_reply_within_its_budget_and_loses_no_step(client, 
     pages = list(_read_all(client, tid))
     assert len(pages) > 1 and all(size <= tools.REPLY_BUDGET for _, size in pages)
     # cut by the budget well before the 500-span read limit
-    assert pages[0][0]["next_span_offset"] < 80
+    assert len(pages[0][0]["steps"]) < 80
     seen = [s["span_id"] for data, _ in pages for s in data["steps"]]
     assert seen == expected  # in order, each exactly once, hidden spans skipped
     assert "monitor_checks" in pages[0][0] and "monitor_checks" not in pages[1][0]
@@ -644,7 +657,7 @@ def test_a_summary_too_large_for_the_budget_is_cut_and_says_so(client, api, eval
     failed = api.get(f"/evaluation-runs/{evaluated['v2']}/executions", params={"status": "failed"})
     ex = next(e for e in failed if e["case_key"] == "scenario:cs-high-value-approved")
     whole = recorded(tool(client, "get_trace", trace_id=ex["trace_id"])[1])  # fits in one reply
-    assert "next_span_offset" not in whole
+    assert "next_span_cursor" not in whole
     monkeypatch.setattr(tools, "REPLY_BUDGET", 1500)
     pages = list(_read_all(client, ex["trace_id"]))
     first = pages[0][0]
@@ -653,3 +666,28 @@ def test_a_summary_too_large_for_the_budget_is_cut_and_says_so(client, api, eval
     assert [s["span_id"] for data, _ in pages for s in data["steps"]] == [
         s["span_id"] for s in whole["steps"]
     ]
+
+
+def test_a_trace_that_grows_while_it_is_read_keeps_its_parts_whole(client, api):
+    tid = _big_trace(api, tools=60)
+    expected_all = [  # revision 1, read in full: the reference order
+        s["span_id"]
+        for s in api.get(f"/traces/{tid}", params={"limit": 5000})["spans"]
+        if s["kind"] != "internal"
+    ]
+
+    def more():  # spans that start at the same instant as all the others, mid-read
+        api.post("/traces/ingest", {"spans": _tool_spans(tid, "0" * 15 + "1", 20, first=1000)})
+
+    pages = list(_read_all(client, tid, between=more))
+    assert len(pages) >= 2  # the new spans arrive between the first part and the next
+    seen = [s["span_id"] for data, _ in pages for s in data["steps"]]
+    assert seen == expected_all  # the revision the read started on: whole, in order, once
+    assert all(data["revision"] == 1 for data, _ in pages)
+    last = pages[-1][0]
+    assert (
+        last["newer_revision"]["revision"] == 2
+        and last["newer_revision"]["span_count"] > last["revision_span_count"]
+    )
+    fresh = [s["span_id"] for data, _ in _read_all(client, tid) for s in data["steps"]]
+    assert len(fresh) == len(expected_all) + 20 and set(expected_all) < set(fresh)

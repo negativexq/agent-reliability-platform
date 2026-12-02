@@ -61,10 +61,15 @@ A tool refuses an argument it does not take and names it, rather than answering 
 
 Tools that return lists page with `cursor`: pass the reply's `next_cursor` to get the next page.
 A `get_trace` reply stays under 60 KiB, notice included, so a long trace does not fill the
-model's context: pass `next_span_offset` as `span_offset` for the rest. The offset counts
-spans, shown or not, so no step is skipped or repeated. The monitor and evaluation summary
-comes with the first part only; if it alone would take more than half the budget, its
-longest lists are cut and `truncated` says which.
+model's context: pass `next_span_cursor` as `span_cursor` for the rest. The cursor points past
+the last span dealt with, shown or not, so no step is skipped or repeated. The monitor and
+evaluation summary comes with the first part only; if it alone would take more than half the
+budget, its longest lists are cut and `truncated` says which.
+
+A read stays on the revision of the trace it started on (every ingest into a trace is a new
+revision). Spans that arrive while a long trace is read, even ones that started earlier, do not
+shift its parts or slip into them. If the trace grew meanwhile, the last part says so in
+`newer_revision`; call `get_trace` again without `span_cursor` to read the newest revision.
 
 Resources: `agentrel://evaluators/{name}` (one assertion type and its parameters) and
 `agentrel://policies/{slug}` (a policy's latest definition), for clients that attach resources

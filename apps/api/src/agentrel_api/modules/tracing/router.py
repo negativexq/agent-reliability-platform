@@ -4,11 +4,11 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select, text
+from sqlalchemy import func, or_, select, text, tuple_
 from sqlalchemy.dialects.postgresql import array, insert
 from sqlalchemy.orm import Session
 
@@ -21,6 +21,7 @@ from agentrel_api.modules.agents.models import Agent, AgentVersion
 from agentrel_api.modules.evaluations.models import EvaluationResult, ScenarioExecution
 from agentrel_api.modules.monitoring import service as monitoring
 from agentrel_api.modules.tracing import metrics, sessions, usage
+from agentrel_api.modules.tracing import span_cursor as span_cursor_lib
 from agentrel_api.modules.tracing.models import Span, Trace, TraceSession
 from agentrel_api.modules.tracing.normalize import (
     SpanFormatError,
@@ -101,6 +102,7 @@ def _span_out(s: Span) -> dict[str, Any]:
         "input_tokens": s.input_tokens,
         "output_tokens": s.output_tokens,
         "cost_usd": s.cost_usd,
+        "revision": s.ingest_revision or 0,
     }
 
 
@@ -157,14 +159,46 @@ def _store(
     for s in spans:
         by_trace[s["trace_id"]].append(s)
     for trace_id, items in by_trace.items():
-        existing = db.scalar(
-            select(Trace).where(Trace.workspace_id == p.workspace_id, Trace.trace_id == trace_id)
+        root = next((s for s in items if not s["parent_span_id"]), items[0])
+        has_error = any(s["status"] == "error" for s in items)
+        # The trace row is locked for the rest of the transaction: ingests into one trace take
+        # their revisions one at a time, in commit order, so a read pinned to revision N sees
+        # every span of revisions up to N. A new trace is created first (or found, when another
+        # ingest created it a moment ago) so that there is a row to lock.
+        created = bool(
+            db.execute(
+                insert(Trace)
+                .values(
+                    id=uuid4(),
+                    workspace_id=p.workspace_id,
+                    trace_id=trace_id,
+                    source="ingest",
+                    root_name=root["name"],
+                    status="unset",
+                    span_count=0,
+                    revision=0,
+                    attributes={},
+                    models=[],
+                    created_at=utcnow(),
+                )
+                .on_conflict_do_nothing(index_elements=["workspace_id", "trace_id"])
+                .returning(Trace.id)
+            ).scalar()
         )
-        if existing is not None and existing.source != "ingest":
+        existing = db.scalar(
+            select(Trace)
+            .where(Trace.workspace_id == p.workspace_id, Trace.trace_id == trace_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if existing is None:  # pragma: no cover - the row was inserted or found just above
+            raise Conflict(f"trace {trace_id} could not be stored; send it again")
+        if existing.source != "ingest":
             raise ValidationFailed(f"trace {trace_id} belongs to an evaluation; ingest refused")
+        revision = existing.revision + 1
         db.execute(
             insert(Span)
-            .values([{**s, "workspace_id": p.workspace_id} for s in items])
+            .values([{**s, "workspace_id": p.workspace_id, "ingest_revision": revision} for s in items])
             .on_conflict_do_nothing(index_elements=["workspace_id", "trace_id", "span_id"])
         )
         stats = db.execute(
@@ -172,12 +206,10 @@ def _store(
                 Span.workspace_id == p.workspace_id, Span.trace_id == trace_id
             )
         ).one()
-        root = next((s for s in items if not s["parent_span_id"]), items[0])
-        has_error = any(s["status"] == "error" for s in items)
         # A trace's agent version is set once, by the first batch that names it; later spans
         # (a late export, a retry) cannot move the trace, and its checks, to another version.
         named = agent_version_id or _reported_version(db, p.workspace_id, items)
-        pinned = existing.agent_version_id if existing else None
+        pinned = existing.agent_version_id
         if pinned and named and named != pinned:
             raise Conflict(
                 f"trace {trace_id} already belongs to agent version {pinned}; "
@@ -186,26 +218,13 @@ def _store(
         version = pinned or named
         if p.telemetry_agent_id is not None:
             _check_telemetry_key(db, p, trace_id, version)
-        if existing is None:
-            db.add(
-                Trace(
-                    workspace_id=p.workspace_id,
-                    trace_id=trace_id,
-                    source="ingest",
-                    agent_version_id=version,
-                    root_name=root["name"],
-                    status="error" if has_error else root["status"],
-                    started_at=stats[1],
-                    ended_at=stats[2],
-                    span_count=stats[0],
-                    created_at=utcnow(),
-                )
-            )
-        else:
-            existing.span_count, existing.started_at, existing.ended_at = stats
-            existing.agent_version_id = version
-            if has_error:
-                existing.status = "error"
+        existing.span_count, existing.started_at, existing.ended_at = stats
+        existing.agent_version_id = version
+        existing.revision = revision
+        if created:
+            existing.status = "error" if has_error else root["status"]
+        elif has_error:
+            existing.status = "error"
         db.flush()
         usage.rollup(db, p.workspace_id, trace_id)
         # The conversation this trace belongs to (a later batch may be the first to name it).
@@ -468,26 +487,51 @@ def get_trace(
     trace_id: str,
     limit: int = 2000,
     offset: int = 0,
+    revision: int | None = None,
+    span_cursor: str | None = None,
     db: Session = Depends(get_db),
     p: Principal = Depends(reader),
 ):
+    """A trace with a page of its spans, in start order (span id breaks ties).
+
+    A read is pinned to one revision of the trace: the newest when it starts, or `revision`.
+    Page with `span_cursor` (the previous page's `next_span_cursor`): it carries the revision,
+    so spans that arrive during the read neither shift its pages nor join it. `offset` still
+    works, within the same revision. `current_revision` says whether the trace has grown since.
+    """
     if offset < 0:
         raise ValidationFailed("offset must not be negative")
+    after = span_cursor_lib.decode(span_cursor) if span_cursor else None
     t = db.scalar(
         select(Trace).where(Trace.workspace_id == p.workspace_id, Trace.trace_id == trace_id.lower())
     )
     if t is None:
         raise NotFound("trace not found")
+    pinned = after[0] if after else (t.revision if revision is None else revision)
+    if after and revision is not None and revision != pinned:
+        raise ValidationFailed("revision differs from the span cursor's")
+    if not 0 <= pinned <= t.revision:
+        raise ValidationFailed(f"revision must be between 0 and {t.revision}")
     limit = max(1, min(limit, 5000))
-    spans = db.scalars(
-        select(Span)
-        .where(Span.workspace_id == p.workspace_id, Span.trace_id == t.trace_id)
-        # id breaks ties between spans that start together, so offset pages neither repeat
-        # nor skip a span
-        .order_by(Span.start_time, Span.id)
-        .limit(limit)
-        .offset(offset)
-    ).all()
+    in_revision = (
+        Span.workspace_id == p.workspace_id,
+        Span.trace_id == t.trace_id,
+        or_(Span.ingest_revision.is_(None), Span.ingest_revision <= pinned),
+    )
+    q = select(Span).where(*in_revision)
+    position = offset
+    if after:
+        mark = tuple_(Span.start_time, Span.span_id) > tuple_(after[1], after[2])
+        q = q.where(mark)
+        position = db.scalar(select(func.count()).where(*in_revision, ~mark)) or 0
+    elif offset:
+        q = q.offset(offset)
+    rows = db.scalars(q.order_by(Span.start_time, Span.span_id).limit(limit + 1)).all()
+    spans, more = rows[:limit], len(rows) > limit
+    revision_span_count = (
+        t.span_count if pinned == t.revision else db.scalar(select(func.count()).where(*in_revision)) or 0
+    )
+    next_cursor = span_cursor_lib.encode(pinned, spans[-1].start_time, spans[-1].span_id) if more else None
     evidence: list[dict[str, Any]] = []
     execution = None
     if t.execution_id:
@@ -532,6 +576,11 @@ def get_trace(
         "spans": [_span_out(s) for s in spans],
         "limit": limit,
         "offset": offset,
+        "revision": pinned,
+        "current_revision": t.revision,
+        "revision_span_count": revision_span_count,
+        "position": position,
+        "next_span_cursor": next_cursor,
     }
 
 
