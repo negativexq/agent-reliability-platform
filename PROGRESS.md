@@ -564,6 +564,22 @@ failed first:
   `sample_trace_ids` in the REST API, and the tool uses them.
 - Checked on the showcase data, on a separate port, with the SDK client.
 
+### MCP answers that looked right but were not (2026-12-02)
+
+A wider check through Codex on the showcase found four replies that succeeded but misled. Tests
+reproduced each before the fix:
+
+- `trace_metrics` suggested `source="production"`, which no trace carries: it returned 0 while
+  127 traces had arrived as `ingest`. `source` now takes only `ingest` or `evaluation`, and the
+  description says ingest is production traffic.
+- Unknown arguments were dropped by the SDK, so `trace_metrics(agent=...)` returned the whole
+  workspace as if filtered. Every tool now refuses an argument it does not take and names it;
+  the schemas say `additionalProperties: false`.
+- `resolve` could not open the `/policies/…` and `/sessions/…` links `get_policy` and
+  `get_session` return. It now reads both, and policy slugs.
+- A merged regression draft that failed validation still said to save it. `next` now points at
+  the errors.
+
 ### MCP gaps closed (2026-12-02)
 
 - Regression drafts from a finding could not run: a production trace has no fixture. The draft

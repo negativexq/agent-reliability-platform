@@ -20,12 +20,13 @@ import re
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
-from urllib.parse import urlparse
+from urllib.parse import quote, unquote, urlparse
 
 import yaml as yamllib
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
+from pydantic import ConfigDict
 
 from agentrel_api.core.config import get_settings
 from agentrel_api.modules.mcp.platform import Platform
@@ -302,17 +303,19 @@ async def resolve(ctx: Context, ref: str) -> str:
             "releases": ["release"],
             "monitors": ["monitor"],
             "agents": ["agent"],
+            "policies": ["policy"],
+            "sessions": ["session"],
         }.get(page[0], [])
         if not kinds:
             raise ToolError(f"resolve does not read /{page[0]} links yet")
     elif _TRACE_ID.match(key):
         kinds = ["trace"]
     elif _UUID.match(key):
-        kinds = ["finding", "release", "run", "agent", "monitor"]
+        kinds = ["finding", "release", "run", "agent", "monitor", "policy", "session"]
     elif "@" in ref:
         kinds = ["release"]
     else:
-        kinds = ["agent", "monitor"]
+        kinds = ["agent", "monitor", "policy", "session"]
 
     for kind in kinds:
         if kind == "trace":
@@ -386,6 +389,39 @@ async def resolve(ctx: Context, ref: str) -> str:
                         "name": m.get("name"),
                         "enabled": m.get("enabled"),
                         "link": link(f"/monitors/{m.get('id')}"),
+                    }
+                )
+        elif kind == "policy":
+            pol = next(
+                (x for x in await p.get("/policies") if key in (x.get("slug"), str(x.get("id")))), None
+            )
+            if pol:
+                return reply(
+                    {
+                        "type": "policy",
+                        "next": "get_policy",
+                        "id": pol.get("id"),
+                        "slug": pol.get("slug"),
+                        "name": pol.get("name"),
+                        "risk_level": pol.get("risk_level"),
+                        "latest_version": pol.get("latest_version"),
+                        "link": link(f"/policies/{pol.get('id')}"),
+                    }
+                )
+        elif kind == "session":
+            # a session id is the agent's own string: use it as given, case included
+            sid = unquote(page[1]) if page else ref
+            sess = await p.try_get(f"/sessions/{quote(sid, safe='')}")
+            if sess:
+                return reply(
+                    {
+                        "type": "session",
+                        "next": "get_session",
+                        "session_id": sess.get("session_id"),
+                        "user_id": sess.get("user_id"),
+                        "trace_count": sess.get("trace_count"),
+                        "last_at": sess.get("last_at"),
+                        "link": link(f"/sessions/{quote(str(sess.get('session_id')), safe='')}"),
                     }
                 )
     raise ToolError(f"nothing in this workspace matches {ref!r}")
@@ -931,6 +967,11 @@ async def draft_regression_test(
         if not definition.get("fixture")
         else "review the YAML, then save it (save_scenario on the write endpoint, or `agentrel apply`)"
     )
+    if data.get("valid") is False:
+        data["next"] = (
+            "the merged YAML does not validate: fix what errors names (list_evaluators shows "
+            "each assertion type's parameters) and call again"
+        )
     return reply(data)
 
 
@@ -1024,12 +1065,14 @@ async def trace_metrics(
     window: Literal["24h", "7d", "30d"] = "24h",
     since: str | None = None,
     until: str | None = None,
-    source: str | None = None,
+    source: Literal["ingest", "evaluation"] | None = None,
 ) -> str:
-    """Production health of the whole workspace: trace volume, error rate, latency, tokens
-    and cost, against the previous period, and the same by model and by tool. window: 24h
-    (default), 7d or 30d; or since and until (ISO times or spans back from now such as
-    7d). source: only traces from this source (for example production or evaluation)."""
+    """Health of the whole workspace, all agents together (it takes no agent filter: for one
+    agent use search_traces): trace volume, error rate, latency, tokens and cost, against the
+    previous period, and the same by model and by tool. window: 24h (default), 7d or 30d; or
+    since and until (ISO times or spans back from now such as 7d). source: ingest (traces
+    running agents sent: production traffic) or evaluation (traces of test runs); both when
+    omitted."""
     start, end = since_time(since), since_time(until)
     if start and not end:
         end = datetime.now(UTC).isoformat()
@@ -1078,7 +1121,7 @@ async def list_sessions(
 async def get_session(ctx: Context, session_id: str) -> str:
     """One conversation turn by turn: each turn's trace id, status and the user's message and
     the agent's answer. Open a turn with get_trace."""
-    s = await platform(ctx).get(f"/sessions/{session_id.strip()}")
+    s = await platform(ctx).get(f"/sessions/{quote(session_id.strip(), safe='')}")
     turns = [
         {
             **{k: v for k, v in t.items() if k not in ("input", "output")},
@@ -1091,7 +1134,7 @@ async def get_session(ctx: Context, session_id: str) -> str:
         {
             **{k: v for k, v in s.items() if k != "turns"},
             "turns": turns,
-            "link": link(f"/sessions/{s.get('session_id')}"),
+            "link": link(f"/sessions/{quote(str(s.get('session_id')), safe='')}"),
         }
     )
 
@@ -1262,4 +1305,17 @@ def build(name: str, *, write: bool) -> MCPServer:
         server.tool(
             description=inspect.cleandoc(fn.__doc__ or ""), annotations=annotations, structured_output=False
         )(fn)
+    _refuse_unknown_arguments(server)
     return server
+
+
+def _refuse_unknown_arguments(server: MCPServer) -> None:
+    """The SDK drops arguments a tool does not take, so `trace_metrics(agent=...)` would answer
+    for the whole workspace as if filtered. Each tool's argument model is made strict instead:
+    such a call fails and names the argument, and the schema says additionalProperties false."""
+    for t in server._tool_manager.list_tools():
+        base = t.fn_metadata.arg_model
+        t.fn_metadata.arg_model = type(
+            base.__name__, (base,), {"model_config": ConfigDict(**{**base.model_config, "extra": "forbid"})}
+        )
+        t.parameters["additionalProperties"] = False

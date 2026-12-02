@@ -493,3 +493,44 @@ def test_a_failed_execution_draft_keeps_its_fixture(client, api, evaluated):
     ex = next(e for e in failed if e["case_key"] == "scenario:cs-high-value-approved")
     draft = recorded(tool(client, "draft_regression_test", execution_id=ex["id"])[1])
     assert draft["has_fixture"] is True and "review the YAML" in draft["next"]
+
+
+def test_a_call_that_cannot_be_answered_as_asked_fails_instead_of_widening(client, production):
+    # an argument the tool does not take is refused, not dropped (the metrics are workspace-wide)
+    err, text = tool(client, "trace_metrics", agent="customer-service")
+    assert err and "agent" in text
+    err, text = tool(client, "get_trace", trace_id=production["bad"], spans="all")
+    assert err and "spans" in text
+    # the sources are the ones traces carry: production traffic arrives as ingest
+    err, text = tool(client, "trace_metrics", source="production")
+    assert err and "ingest" in text
+    assert recorded(tool(client, "trace_metrics", source="ingest")[1])["totals"]["traces"] >= 2
+    schema = next(
+        t for t in call(client, "tools/list").json()["result"]["tools"] if t["name"] == "trace_metrics"
+    )["inputSchema"]
+    assert schema["additionalProperties"] is False
+    assert schema["properties"]["source"]["anyOf"][0]["enum"] == ["ingest", "evaluation"]
+
+
+def test_resolve_opens_the_links_the_tools_return(client, production):
+    policy = recorded(tool(client, "get_policy")[1])[0]
+    hit = recorded(tool(client, "resolve", ref=policy["link"])[1])
+    assert hit["type"] == "policy" and hit["slug"] == policy["slug"] and hit["next"] == "get_policy"
+    assert recorded(tool(client, "resolve", ref=policy["slug"])[1])["type"] == "policy"
+    conv = recorded(tool(client, "get_session", session_id="sess-mcp-1")[1])
+    hit = recorded(tool(client, "resolve", ref=conv["link"])[1])
+    assert hit["type"] == "session" and hit["session_id"] == "sess-mcp-1" and hit["next"] == "get_session"
+
+
+def test_an_invalid_merged_draft_is_not_offered_for_saving(client, production):
+    finding = recorded(tool(client, "list_findings")[1])["findings"][0]
+    bad = recorded(
+        tool(
+            client,
+            "draft_regression_test",
+            finding_id=finding["id"],
+            fixture={"approval_policy": "approve"},
+            add_assertions=[{"type": "no_such_check"}],
+        )[1]
+    )
+    assert bad["valid"] is False and "save" not in bad["next"] and "errors" in bad["next"]

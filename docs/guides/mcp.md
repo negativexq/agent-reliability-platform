@@ -40,7 +40,7 @@ Read (18, on both endpoints):
 
 | Tool | Answers |
 |---|---|
-| `resolve` | What a console link, id, release name (`agent@1.2.0`) or slug is, and which tool reads it |
+| `resolve` | What a console link, id, release name (`agent@1.2.0`) or slug is, and which tool reads it. It opens every link the tools return |
 | `search_traces` | Traces by agent and version, status, tool called, failed or blocked tool calls, model, time |
 | `get_trace` | One trace as steps (tool calls with arguments, results and status; model calls with tokens; errors), what the monitors concluded and, for an evaluation run's trace, every assertion result, each attached to the step it points at |
 | `list_findings` / `get_finding` | Production findings (paged), and one finding's failed check with the offending call |
@@ -52,9 +52,12 @@ Read (18, on both endpoints):
 | `validate_scenario` | Checks a scenario YAML the way saving it would |
 | `list_evaluators` | The assertion types, or one type's parameters |
 | `get_policy` | The release policies, or one policy's definition: required suites, critical constraints, thresholds |
-| `trace_metrics` | Workspace health over 24h, 7d, 30d or a custom range: volume, error rate, latency, tokens, cost, against the previous period, by model and by tool |
+| `trace_metrics` | Health of the whole workspace (no agent filter) over 24h, 7d, 30d or a custom range: volume, error rate, latency, tokens, cost, against the previous period, by model and by tool. `source` is `ingest` (traces running agents send: production traffic) or `evaluation` (test runs) |
 | `list_sessions` / `get_session` | Conversations (paged), and one conversation turn by turn with each turn's message and answer |
 | `list_agents`, `whoami` | The workspace's agents; the key's user and role |
+
+A tool refuses an argument it does not take and names it, rather than answering without it:
+`trace_metrics` with `agent` fails instead of returning the whole workspace's numbers.
 
 Tools that return lists page with `cursor`: pass the reply's `next_cursor` to get the next page.
 `get_trace` reads 500 spans at a time: pass `next_span_offset` as `span_offset` for the rest.
@@ -102,7 +105,7 @@ to write one:
   scenario, a `tool_order` check (approval before the tool) with a note on what it needs.
 
 Call the tool again with `fixture` and `add_assertions`: the reply carries the merged YAML and
-whether it validates. A draft from a failed execution already has the execution's fixture.
+whether it validates. When it does not, `next` points at the errors rather than at saving. A draft from a failed execution already has the execution's fixture.
 
 ## Recorded data is untrusted
 
