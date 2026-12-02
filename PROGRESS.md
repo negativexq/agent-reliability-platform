@@ -546,6 +546,18 @@ Then the rest of the review's P0 list:
   critical_failures 36, with failure groups and sample traces) and compared it with 1.0.0.
   Claude Code as the client was not run: the nested CLI could not sign in from the shell.
 
+### CI release gate fixed (2026-12-02)
+
+- The reliability-gate job failed from ee53dba onward. All 45 executions errored with "cannot
+  connect to http://localhost:8101/…/reset". Pinning outbound connections to the checked address
+  used only the first DNS answer: `localhost` resolves to ::1 first, and the demo backend listens
+  on IPv4 only. The guarded transports now check every address, refuse the host if any one is
+  forbidden, and try the checked addresses in order. Unit tests reproduced the failure for the
+  sync and async transports before the fix.
+- The job was replayed locally on a throwaway database with separate container names: the old
+  code failed the same way, and with the fix 5.1.0 is BLOCKed (exit 1) and 5.1.1 goes to REVIEW
+  (exit 3).
+
 ## Decisions
 
 ADR-0018 (calibration identity includes provider settings; baseline comparability; evidence

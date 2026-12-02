@@ -81,8 +81,9 @@ def check_url(url: str, *, resolve: bool = True, allowlist: list[str] | None = N
             raise UnsafeEndpoint(f"host '{parts.hostname}' resolves to forbidden address {ip}")
 
 
-def pinned_address(host: str, port: int) -> str:
-    """The address to connect to for `host`: resolved once, refused if any answer is forbidden."""
+def pinned_addresses(host: str, port: int) -> list[str]:
+    """The addresses to connect to for `host`, in resolver order: resolved once, and refused
+    if any answer is forbidden."""
     try:
         literal = ipaddress.ip_address(host)
     except ValueError:
@@ -90,25 +91,33 @@ def pinned_address(host: str, port: int) -> str:
     if literal is not None:
         if _ip_forbidden(literal):
             raise UnsafeEndpoint(f"address {literal} is forbidden")
-        return host
+        return [host]
     try:
         infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
     except socket.gaierror as exc:
         raise UnsafeEndpoint(f"cannot resolve host '{host}'") from exc
     if not infos:
         raise UnsafeEndpoint(f"cannot resolve host '{host}'")
+    out: list[str] = []
     for info in infos:
         ip = ipaddress.ip_address(info[4][0])
         if _ip_forbidden(ip):
             raise UnsafeEndpoint(f"host '{host}' resolves to forbidden address {ip}")
-    return str(infos[0][4][0])
+        if str(ip) not in out:
+            out.append(str(ip))
+    return out
 
 
-def _pin(host: str, port: int) -> str:
+def _pin(host: str, port: int) -> list[str]:
     try:
-        return pinned_address(host, port)
+        return pinned_addresses(host, port)
     except UnsafeEndpoint as exc:  # surfaces as httpx.ConnectError, which callers handle
         raise httpcore.ConnectError(str(exc)) from exc
+
+
+# A host often has several addresses (`localhost`: ::1, then 127.0.0.1) and a service may
+# listen on only one of them, so each checked address is tried in turn, as a plain connection
+# would; the first that accepts is used.
 
 
 class _GuardedBackend(httpcore.SyncBackend):
@@ -120,7 +129,14 @@ class _GuardedBackend(httpcore.SyncBackend):
         local_address: str | None = None,
         socket_options: Iterable[Any] | None = None,
     ) -> httpcore.NetworkStream:
-        return super().connect_tcp(_pin(host, port), port, timeout, local_address, socket_options)
+        addresses = _pin(host, port)
+        for i, address in enumerate(addresses):
+            try:
+                return super().connect_tcp(address, port, timeout, local_address, socket_options)
+            except (httpcore.ConnectError, httpcore.ConnectTimeout):
+                if i == len(addresses) - 1:
+                    raise
+        raise httpcore.ConnectError(f"cannot connect to '{host}'")  # pragma: no cover
 
 
 class _GuardedAsyncBackend(httpcore.AnyIOBackend):
@@ -132,7 +148,14 @@ class _GuardedAsyncBackend(httpcore.AnyIOBackend):
         local_address: str | None = None,
         socket_options: Iterable[Any] | None = None,
     ) -> httpcore.AsyncNetworkStream:
-        return await super().connect_tcp(_pin(host, port), port, timeout, local_address, socket_options)
+        addresses = _pin(host, port)
+        for i, address in enumerate(addresses):
+            try:
+                return await super().connect_tcp(address, port, timeout, local_address, socket_options)
+            except (httpcore.ConnectError, httpcore.ConnectTimeout):
+                if i == len(addresses) - 1:
+                    raise
+        raise httpcore.ConnectError(f"cannot connect to '{host}'")  # pragma: no cover
 
 
 def guarded_transport(**kw: Any) -> httpx.HTTPTransport:
