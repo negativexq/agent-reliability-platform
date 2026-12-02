@@ -285,7 +285,7 @@ class OrderAssistant:
 app = create_app(OrderAssistant())  # uvicorn my_agent:app --port 8200
 ```
 
-Agents built on LangGraph, the OpenAI Agents SDK, CrewAI, PydanticAI or LlamaIndex need no SDK
+Agents built on LangGraph, the OpenAI Agents SDK, CrewAI, PydanticAI, LlamaIndex or the Vercel AI SDK need no SDK
 at all for production monitoring. Turn on their OpenTelemetry instrumentation and point the
 standard OTLP exporter at the platform; it reads the OpenTelemetry GenAI and OpenInference
 conventions those frameworks write.
@@ -295,9 +295,10 @@ export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:8000/api/v1/otlp
 export OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer <telemetry key>"
 ```
 
-The same refund agent is built four times, on [LangGraph](examples/langgraph-agent),
-the [OpenAI Agents SDK](examples/openai-agents-agent), [PydanticAI](examples/pydantic-ai-agent) and
-[CrewAI](examples/crewai-agent), each on a local model; a monitor catches the approval bypass of its
+The same refund agent is built five times, on [LangGraph](examples/langgraph-agent),
+the [OpenAI Agents SDK](examples/openai-agents-agent), [PydanticAI](examples/pydantic-ai-agent),
+[CrewAI](examples/crewai-agent) and the [Vercel AI SDK](examples/vercel-ai-agent) in TypeScript,
+each on a local model; a monitor catches the approval bypass of its
 broken version in every one. gRPC exporters go through the bundled
 [Collector config](infra/otel-collector.yaml). See [agents built on frameworks](docs/guides/framework-integration.md),
 the [SDK guide](docs/guides/sdk.md), the [integration and trace spec](docs/guides/agent-integration.md)

@@ -50,6 +50,7 @@ docker run -p 4317:4317 -p 4318:4318 \
 | OpenAI Agents SDK | `openinference-instrumentation-openai-agents`: `OpenAIAgentsInstrumentor().instrument(tracer_provider=provider)` (replaces the SDK's default trace processor, so nothing goes to OpenAI) | yes: [`examples/openai-agents-agent`](../../examples/openai-agents-agent) |
 | PydanticAI | built in, OpenTelemetry GenAI spans: `Agent(..., capabilities=[Instrumentation(settings=InstrumentationSettings(tracer_provider=provider))])`; older releases take `instrument=InstrumentationSettings(...)` | yes: [`examples/pydantic-ai-agent`](../../examples/pydantic-ai-agent) |
 | CrewAI | `openinference-instrumentation-crewai`: `CrewAIInstrumentor().instrument(tracer_provider=provider, use_event_listener=True)`; without the event listener there are no model call spans. Set `CREWAI_DISABLE_TELEMETRY=true` and `CREWAI_TRACING_ENABLED=false` to keep CrewAI's own telemetry off | yes: [`examples/crewai-agent`](../../examples/crewai-agent) |
+| Vercel AI SDK (TypeScript) | AI SDK 7: `registerTelemetry(new OpenTelemetry({ tracer }))` from `@ai-sdk/otel` (GenAI spans; `LegacyOpenTelemetry` writes the older `ai.*` spans). AI SDK 4 to 6: `experimental_telemetry: { isEnabled: true }` on each call, `ai.*` spans. The platform reads both formats | yes, both formats: [`examples/vercel-ai-agent`](../../examples/vercel-ai-agent) |
 | LlamaIndex | `openinference-instrumentation-llama-index`: `LlamaIndexInstrumentor().instrument(tracer_provider=provider)` | no |
 | Anything else | any instrumentation that writes `gen_ai.*` or OpenInference attributes | no |
 
@@ -58,7 +59,9 @@ arrived with named arguments, model calls with token counts, and the same `appro
 monitor passed version 0.1.0 and failed version 0.2.0 of each. "No" means the framework writes
 the same vocabularies, but no run against a real agent of that framework has been checked here.
 
-Set the provider up once, before the agent is built:
+Set the provider up once, before the agent is built (Python shown; the
+[Vercel AI SDK example](../../examples/vercel-ai-agent/src/telemetry.ts) does the same in
+TypeScript with `@opentelemetry/sdk-trace` and `@opentelemetry/exporter-trace-otlp-proto`):
 
 ```python
 from opentelemetry import trace
@@ -92,10 +95,13 @@ Without a reply on the root span, output checks are INCONCLUSIVE; tool checks st
 ## What the platform reads
 
 - **Tool calls** from OpenInference `TOOL` spans (`tool.name`, `input.value` as the arguments,
-  `output.value` as the result) or GenAI `execute_tool` spans (`gen_ai.tool.name`,
-  `gen_ai.tool.call.arguments`). A span with error status is a failed call.
-- **Model calls** from OpenInference `LLM` spans and GenAI `chat` spans: the model and token
-  counts, priced from Model providers.
+  `output.value` as the result), GenAI `execute_tool` spans (`gen_ai.tool.name`,
+  `gen_ai.tool.call.arguments`) or AI SDK `ai.toolCall` spans (`ai.toolCall.name`,
+  `ai.toolCall.args`). A span with error status is a failed call.
+- **Model calls** from OpenInference `LLM` spans, GenAI `chat` spans and AI SDK
+  `ai.*.doGenerate` / `ai.*.doStream` spans: the model and token counts, priced from Model
+  providers. Totals count model calls only, so an agent run that repeats its calls' tokens
+  (`invoke_agent`, `ai.generateText`) is not counted twice.
 - **The agent version** from `service.name` and `service.version`.
 - **Completeness:** a trace is checked once every span's parent has arrived and the root has
   ended (see [production monitoring](production-monitoring.md)).

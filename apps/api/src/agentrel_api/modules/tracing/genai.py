@@ -6,7 +6,10 @@ two vocabularies:
 - OpenTelemetry GenAI semantic conventions (`gen_ai.*`; https://opentelemetry.io/docs/specs/semconv/gen-ai/),
   still marked Development, so older attribute names are accepted too;
 - OpenInference (`openinference.span.kind`, `llm.*`, `tool.*`, `input.value`; used by Phoenix
-  and its instrumentations).
+  and its instrumentations);
+- the Vercel AI SDK's own `ai.*` spans (`ai.generateText`, `ai.generateText.doGenerate`,
+  `ai.toolCall`), written by AI SDK 4 to 6 with `experimental_telemetry` and by AI SDK 7's
+  `LegacyOpenTelemetry`. AI SDK 7's `OpenTelemetry` writes GenAI spans.
 
 This module maps both onto what the platform's evaluators and views read: the span kind,
 `tool.name` / `tool.arguments` / `tool.result` / `tool.status` for tool calls, and the model
@@ -42,13 +45,32 @@ _GENAI_OPERATIONS = {
     "create_agent": "agent",
 }
 
+# Vercel AI SDK `ai.operationId` values: the generation call is the agent run (it loops over
+# model and tool calls), `do*` are the provider calls, `ai.toolCall` a tool execution.
+_AI_SDK_RUNS = {"ai.generateText", "ai.streamText", "ai.generateObject", "ai.streamObject"}
+_AI_SDK_MODEL_CALLS = (".doGenerate", ".doStream", ".doEmbed")
+
 # First key present wins.
-_MODEL_KEYS = ("gen_ai.response.model", "gen_ai.request.model", "llm.model_name")
-_INPUT_TOKEN_KEYS = ("gen_ai.usage.input_tokens", "gen_ai.usage.prompt_tokens", "llm.token_count.prompt")
+_MODEL_KEYS = (
+    "gen_ai.response.model",
+    "gen_ai.request.model",
+    "llm.model_name",
+    "ai.response.model",
+    "ai.model.id",
+)
+_INPUT_TOKEN_KEYS = (
+    "gen_ai.usage.input_tokens",
+    "gen_ai.usage.prompt_tokens",
+    "llm.token_count.prompt",
+    "ai.usage.inputTokens",  # AI SDK 5+
+    "ai.usage.promptTokens",  # AI SDK 4
+)
 _OUTPUT_TOKEN_KEYS = (
     "gen_ai.usage.output_tokens",
     "gen_ai.usage.completion_tokens",
     "llm.token_count.completion",
+    "ai.usage.outputTokens",
+    "ai.usage.completionTokens",
 )
 # A cost the agent or its framework reported itself, in USD.
 _COST_KEYS = ("agentrel.cost_usd", "gen_ai.usage.cost", "llm.cost.total")
@@ -95,6 +117,14 @@ def convention_kind(attrs: dict[str, Any]) -> str | None:
     op = attrs.get("gen_ai.operation.name")
     if op is not None and str(op).lower() in _GENAI_OPERATIONS:
         return _GENAI_OPERATIONS[str(op).lower()]
+    ai_op = attrs.get("ai.operationId")
+    if isinstance(ai_op, str):
+        if ai_op == "ai.toolCall":
+            return "tool"
+        if ai_op.endswith(_AI_SDK_MODEL_CALLS):
+            return "llm"
+        if ai_op in _AI_SDK_RUNS:
+            return "agent"
     return None
 
 
@@ -106,13 +136,17 @@ def enrich(kind: str, status: str, attrs: dict[str, Any]) -> dict[str, Any]:
         return out
     oi_tool = str(attrs.get("openinference.span.kind", "")).upper() == "TOOL"
     sources: dict[str, Any] = {
-        "tool.name": attrs.get("gen_ai.tool.name"),
-        "tool.call_id": attrs.get("gen_ai.tool.call.id"),
+        "tool.name": _first(attrs, ("gen_ai.tool.name", "ai.toolCall.name")),
+        "tool.call_id": _first(attrs, ("gen_ai.tool.call.id", "ai.toolCall.id")),
         "tool.arguments": _json_or_text(
-            attrs.get("gen_ai.tool.call.arguments", attrs.get("input.value") if oi_tool else None)
+            _first(attrs, ("gen_ai.tool.call.arguments", "ai.toolCall.args", "ai.toolCall.input"))
+            if not oi_tool or "gen_ai.tool.call.arguments" in attrs
+            else attrs.get("input.value")
         ),
         "tool.result": _json_or_text(
-            attrs.get("gen_ai.tool.call.result", attrs.get("output.value") if oi_tool else None)
+            _first(attrs, ("gen_ai.tool.call.result", "ai.toolCall.result", "ai.toolCall.output"))
+            if not oi_tool or "gen_ai.tool.call.result" in attrs
+            else attrs.get("output.value")
         ),
     }
     from_convention = False
@@ -122,7 +156,8 @@ def enrich(kind: str, status: str, attrs: dict[str, Any]) -> dict[str, Any]:
             from_convention = True
     # Only spans written to a convention get a derived status: a native tool span without one
     # means something else to the evaluators (not reached, still pending).
-    if "tool.status" not in out and (from_convention or oi_tool or "gen_ai.operation.name" in attrs):
+    written_to_convention = oi_tool or "gen_ai.operation.name" in attrs or "ai.operationId" in attrs
+    if "tool.status" not in out and (from_convention or written_to_convention):
         out["tool.status"] = "failed" if status == "error" else "completed"
     return out
 

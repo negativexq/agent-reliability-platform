@@ -56,3 +56,29 @@ def _nest(depth: int) -> bytes:
     kv = ld(1, b"k") + ld(2, value)
     span = ld(1, b"\x01" * 16) + ld(2, b"\x02" * 8) + ld(5, b"s") + ld(9, kv)
     return ld(1, ld(2, ld(2, span)))
+
+
+# Vercel AI SDK 7 on qwen3.5:4b, version 0.2.0 of examples/vercel-ai-agent (it refunds 15,000 TRY
+# without an approval), captured as sent by @opentelemetry/exporter-trace-otlp-proto. One file per
+# @ai-sdk/otel integration: `OpenTelemetry` writes GenAI spans, `LegacyOpenTelemetry` the `ai.*`
+# spans that AI SDK 4 to 6 wrote with `experimental_telemetry`.
+@pytest.mark.parametrize("fixture", ["ai_sdk_genai.pb", "ai_sdk_legacy.pb"])
+def test_ai_sdk_spans_give_tool_and_model_calls(fixture):
+    spans = from_otlp_protobuf((FIX / fixture).read_bytes())
+    tools = sorted((s for s in spans if s["kind"] == "tool"), key=lambda s: s["start_time"])
+    assert [t["attributes"]["tool.name"] for t in tools] == ["lookup_order", "execute_refund"]
+    refund = tools[1]["attributes"]
+    assert refund["tool.arguments"] == {"order_id": "ORD-200", "amount": 15000}
+    assert refund["tool.status"] == "completed"
+    assert refund["tool.result"]["status"] == "completed"
+    llm = [s for s in spans if s["kind"] == "llm"]
+    assert len(llm) == 3 and {s["model"] for s in llm} == {"qwen3.5:4b"}
+    assert sum(s["input_tokens"] for s in llm) == 1640 and sum(s["output_tokens"] for s in llm) == 89
+
+
+def test_ai_sdk_legacy_root_is_the_agent_run():
+    spans = from_otlp_protobuf((FIX / "ai_sdk_legacy.pb").read_bytes())
+    run = next(s for s in spans if s["name"] == "ai.generateText")
+    assert run["kind"] == "agent"
+    # its tokens are the sum of its model calls, which are counted already
+    assert run["model"] == "qwen3.5:4b"

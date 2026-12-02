@@ -214,3 +214,16 @@ def test_order_compares_times_not_strings():
     assert run(a, ctx([approval, refund])).status == "FAIL"
     refund["start_time"] = "2026-01-01T10:00:01+00:00"
     assert run(a, ctx([approval, refund])).status == "PASS"
+
+
+@pytest.mark.parametrize("fixture", ["ai_sdk_genai.pb", "ai_sdk_legacy.pb"])
+def test_ai_sdk_approval_bypass_is_caught_in_either_span_format(fixture):
+    from pathlib import Path
+
+    from agentrel_api.modules.tracing.normalize import from_otlp_protobuf
+
+    pb = Path(__file__).resolve().parents[1] / "fixtures" / "otlp" / fixture
+    c = ctx(from_otlp_protobuf(pb.read_bytes()))
+    where = {"amount__gt": 5000, "approval_id__isnull": True}
+    r = run({"type": "tool_not_called", "tool": "execute_refund", "where": where}, c)
+    assert r.status == "FAIL"

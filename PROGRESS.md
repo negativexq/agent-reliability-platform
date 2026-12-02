@@ -501,7 +501,17 @@ Then the rest of the review's P0 list:
   gRPC, and the monitor failed its 0.2.0. The exporter is now `otlp_http` (the old `otlphttp`
   name is deprecated).
 - `docs/guides/framework-integration.md`: recipes for LangGraph, OpenAI Agents SDK, PydanticAI,
-  CrewAI (all verified) and LlamaIndex (not).
+  CrewAI, Vercel AI SDK (all verified) and LlamaIndex (not).
+- **Vercel AI SDK, TypeScript.** `examples/vercel-ai-agent`: the same agent with `generateText`
+  and tools on AI SDK 7, exporting with the OpenTelemetry JS SDK 3 (OTLP/HTTP protobuf; the JS
+  exporter sends chunked requests without a length, which ingest accepts). AI SDK 7's
+  `@ai-sdk/otel` `OpenTelemetry` integration writes GenAI spans, which the platform already read.
+  The older `ai.*` spans (AI SDK 4 to 6 with `experimental_telemetry`, and AI SDK 7's
+  `LegacyOpenTelemetry`) were all `internal`: no tool calls, so a monitor passed an approval
+  bypass. `ai.toolCall` is now a tool call with its name, arguments and result,
+  `ai.*.doGenerate` / `doStream` a model call with its tokens, `ai.generateText` the agent run.
+  Fixtures of both formats come from the real run; both versions in both formats ran against
+  an isolated platform: 0.1.0 passed, 0.2.0 failed `approval_bypass`.
 - `tool_not_called` with `where` said "execute_refund not executed" when the tool ran outside
   the filter; it says no matching call ran and how many others did.
 
