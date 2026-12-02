@@ -316,6 +316,8 @@ def list_traces(
     model: str | None = None,
     tool: str | None = None,
     tool_status: str | None = None,
+    agent: str | None = None,
+    version: str | None = None,
     sort: str = "newest",
     limit: int = 50,
     cursor: str | None = None,
@@ -327,7 +329,10 @@ def list_traces(
     `model` keeps traces with a model call to it, `tool` those with a call to that tool, and
     `tool_status` (failed, blocked) only those where such a call (to any tool, without `tool`)
     failed or was blocked; with either, each item carries `tool_calls`: those calls' counts.
+    `agent` (a slug) keeps that agent's traces, `version` one of its versions.
     `sort=slowest` orders by duration, longest first."""
+    if version and not agent:
+        raise ValidationFailed("version needs agent")
     if tool_status not in (None, "failed", "blocked"):
         raise ValidationFailed("tool_status must be failed or blocked")
     if sort not in ("newest", "slowest"):
@@ -341,6 +346,15 @@ def list_traces(
         query = query.where(Trace.status == status)
     if session_id:
         query = query.where(Trace.session_id == session_id)
+    if agent:
+        versions = (
+            select(AgentVersion.id)
+            .join(Agent, Agent.id == AgentVersion.agent_id)
+            .where(Agent.workspace_id == p.workspace_id, Agent.slug == agent)
+        )
+        if version:
+            versions = versions.where(AgentVersion.version == version)
+        query = query.where(Trace.agent_version_id.in_(versions))
     if q:
         by_scenario = (
             select(ScenarioExecution.id)

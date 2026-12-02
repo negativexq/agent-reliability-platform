@@ -15,6 +15,7 @@ dependencies = [
   "jsonschema>=4.23",
   "python-multipart>=0.0.17",
   "agentrel-guardrails",
+  "mcp>=1.20",
 ]
 
 [build-system]

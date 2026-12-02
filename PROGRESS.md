@@ -524,6 +524,28 @@ Then the rest of the review's P0 list:
 - `tool_not_called` with `where` said "execute_refund not executed" when the tool ran outside
   the filter; it says no matching call ran and how many others did.
 
+### MCP server (2026-12-02)
+
+- The API serves MCP over streamable HTTP. `/api/v1/mcp` has 13 read tools: resolve,
+  search_traces, get_trace, list_findings, get_finding, monitor_results, explain_gate,
+  compare_versions, draft_regression_test, validate_scenario, list_evaluators, list_agents and
+  whoami. `/api/v1/mcp/write` adds save_scenario, start_evaluation_run, acknowledge_finding and
+  resolve_finding.
+- Tools call the REST routes in the same process with the caller's key, so roles, workspace
+  scoping, validation and audit are the REST API's. A request without a working key gets 401
+  before it reaches MCP, and telemetry keys get 403. The transport is stateless with JSON
+  responses, so there is no session store. A fresh session manager starts with each app
+  lifespan.
+- Recorded trace content comes back after a notice and between `agent-data` markers with a
+  random id per reply, and long values are cut to 1,500 characters. A planted instruction in a
+  tool argument stays inside the block (tested).
+- `/traces` takes `agent` and `version` filters, which it lacked.
+- Checked with the MCP SDK's own client against the showcase data. It found the vercel-ai-refund
+  0.2.0 approval-bypass finding and its offending `execute_refund` call, then read the trace with
+  the call flagged. It explained the customer-service@2.0.0 block (approval_bypasses 24,
+  critical_failures 36, with failure groups and sample traces) and compared it with 1.0.0.
+  Claude Code as the client was not run: the nested CLI could not sign in from the shell.
+
 ## Decisions
 
 ADR-0018 (calibration identity includes provider settings; baseline comparability; evidence

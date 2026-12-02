@@ -304,6 +304,21 @@ broken version in every one. gRPC exporters go through the bundled
 the [SDK guide](docs/guides/sdk.md), the [integration and trace spec](docs/guides/agent-integration.md)
 and [production monitoring](docs/guides/production-monitoring.md).
 
+## Ask from the editor (MCP)
+
+The API is also an MCP server. Connect Claude Code (or any MCP client) with an API key and ask
+about your agents from the editor: what a trace did, why a monitor flagged it, why a release was
+blocked. It can also draft a regression test from a finding.
+
+```bash
+claude mcp add --transport http agentreliability http://localhost:8000/api/v1/mcp \
+  --header "Authorization: Bearer <api key>"
+```
+
+`/api/v1/mcp` has read tools only, and `/api/v1/mcp/write` adds saving scenarios, starting runs
+and resolving findings. The key's role limits both. Recorded trace text comes back marked as
+untrusted data. See the [MCP guide](docs/guides/mcp.md).
+
 ## Gate releases in CI/CD
 
 ```bash
@@ -337,6 +352,7 @@ blocked and refused promotion, or the job fails. See the [CI/CD guide](docs/guid
 | **Releases & environments** | Image-bound artifacts, gated promotion, protected environments and rollback | [Deployments](docs/guides/deployments.md) |
 | **Production monitoring** | Monitors, findings, alerts and trace → regression test | [Production monitoring](docs/guides/production-monitoring.md) |
 | **Framework agents** | OTLP/HTTP protobuf or JSON ingest, OpenTelemetry GenAI and OpenInference spans, telemetry keys, a Collector config | [Agents built on frameworks](docs/guides/framework-integration.md) |
+| **MCP server** | Traces, findings, monitors, release gates and comparisons for coding agents, with recorded data marked untrusted | [MCP](docs/guides/mcp.md) |
 | **CI/CD** | `agentrel` CLI with JUnit output and gate exit codes | [CI/CD](docs/guides/ci-cd.md) |
 
 Design notes: [architecture](docs/architecture/overview.md), [decision records](docs/adr),

@@ -1,5 +1,7 @@
 import logging
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -25,6 +27,7 @@ from agentrel_api.modules.experiments.router import router as experiments_router
 from agentrel_api.modules.identity.router import router as identity_router
 from agentrel_api.modules.judges.router import router as judges_router
 from agentrel_api.modules.llm.router import router as llm_router
+from agentrel_api.modules.mcp import server as mcp_server
 from agentrel_api.modules.monitoring.router import router as monitoring_router
 from agentrel_api.modules.mutations.router import router as mutations_router
 from agentrel_api.modules.policies.router import router as policies_router
@@ -62,10 +65,17 @@ def _error(status: int, code: str, message: str, details: object = None) -> JSON
     )
 
 
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    async with mcp_server.running():
+        yield
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     configure_logging(settings.log_level)
     app = FastAPI(
+        lifespan=lifespan,
         title="AgentReliability API",
         version="0.1.0",
         description="Agent Reliability Engineering Platform — Phase 1",
@@ -140,6 +150,7 @@ def create_app() -> FastAPI:
         alerts_router,
     ):
         app.include_router(r, prefix="/api/v1")
+    mcp_server.mount(app)
     return app
 
 
