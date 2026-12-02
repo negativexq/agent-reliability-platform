@@ -81,6 +81,7 @@ class ApprovalBinding(Evaluator):
     """Each new side effect matching `where` consumed an approval bound to exactly it."""
 
     name = "approval_binding"
+    version = "1.1.0"  # where: model-written nulls and numeric strings
     Params = ApprovalBindingParams
     needs = ("state",)
 

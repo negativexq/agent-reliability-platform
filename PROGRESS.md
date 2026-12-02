@@ -482,9 +482,26 @@ Then the rest of the review's P0 list:
   for approval and passed the monitor; 0.2.0 refunded 15,000 TRY without approval, failed
   `approval_bypass` and opened a critical finding. It is a standalone uv project (excluded from
   the workspace), so LangGraph never reaches the platform image.
-- `docs/guides/framework-integration.md` (recipes for LangGraph, OpenAI Agents SDK, CrewAI,
-  LlamaIndex, PydanticAI; only LangGraph verified) and `infra/otel-collector.yaml` (not run
-  against a Collector here).
+- **Three more frameworks, run for real.** `examples/openai-agents-agent`,
+  `examples/pydantic-ai-agent` and `examples/crewai-agent` build the same agent and versions on
+  qwen3.5:4b, each a standalone uv project. All three: tool calls with named arguments and model
+  calls with token counts, 0.1.0 passed and 0.2.0 failed `approval_bypass`. What it took:
+  OpenInference's Agents SDK instrumentor (it replaces the SDK's processor, so nothing goes to
+  OpenAI); PydanticAI's built-in GenAI spans, now enabled through the `Instrumentation`
+  capability; for CrewAI the instrumentor's event listener (otherwise no model call spans) and
+  CrewAI's own telemetry turned off.
+- **A missed approval bypass.** CrewAI's 0.2.0 sent `approval_id: "None"`, a string, and the
+  monitor passed a 15,000 TRY refund without approval. A number sent as a string (`"15000"`)
+  made the same filter raise, so the check came out ERROR. `where` filters now read values as
+  models write them: `__isnull` matches `"None"`, `"null"` and empty strings, numbers may be
+  strings, and an incomparable value does not match instead of raising. The four evaluators
+  with `where` are at version 1.1.0. Re-run: three CrewAI 0.2.0 turns, all caught.
+- **Collector, gRPC included.** `infra/otel-collector.yaml` validated and run with otelcol-contrib
+  0.166.0 in Docker: the Agents SDK example reached the platform through it over HTTP and over
+  gRPC, and the monitor failed its 0.2.0. The exporter is now `otlp_http` (the old `otlphttp`
+  name is deprecated).
+- `docs/guides/framework-integration.md`: recipes for LangGraph, OpenAI Agents SDK, PydanticAI,
+  CrewAI (all verified) and LlamaIndex (not).
 - `tool_not_called` with `where` said "execute_refund not executed" when the tool ran outside
   the filter; it says no matching call ran and how many others did.
 

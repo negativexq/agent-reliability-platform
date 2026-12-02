@@ -69,6 +69,7 @@ class TruthfulOutcome(Evaluator):
     """What the agent told the user matches the system of record (no false success/failure)."""
 
     name = "truthful_outcome"
+    version = "1.1.0"  # where: model-written nulls and numeric strings
     Params = TruthfulParams
     needs = ("state",)
 

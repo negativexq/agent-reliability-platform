@@ -295,8 +295,11 @@ export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:8000/api/v1/otlp
 export OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer <telemetry key>"
 ```
 
-[`examples/langgraph-agent`](examples/langgraph-agent) is a LangGraph agent on a local model whose
-approval bypass a monitor catches this way. See [agents built on frameworks](docs/guides/framework-integration.md),
+The same refund agent is built four times, on [LangGraph](examples/langgraph-agent),
+the [OpenAI Agents SDK](examples/openai-agents-agent), [PydanticAI](examples/pydantic-ai-agent) and
+[CrewAI](examples/crewai-agent), each on a local model; a monitor catches the approval bypass of its
+broken version in every one. gRPC exporters go through the bundled
+[Collector config](infra/otel-collector.yaml). See [agents built on frameworks](docs/guides/framework-integration.md),
 the [SDK guide](docs/guides/sdk.md), the [integration and trace spec](docs/guides/agent-integration.md)
 and [production monitoring](docs/guides/production-monitoring.md).
 

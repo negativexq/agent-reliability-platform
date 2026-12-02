@@ -104,7 +104,7 @@ def test_full_release_story(api, reviewer_api, worker):
     assert e["agent_version"]["version"] == "2.0.1"
     assert e["release"]["artifact_digest"] == e["agent_version"]["artifact_digest"]
     assert e["policy"]["slug"] == "high-risk-financial-agent"
-    assert e["evaluation_runs"][0]["evaluator_versions"]["side_effect_count"] == "1.0.0"
+    assert e["evaluation_runs"][0]["evaluator_versions"]["side_effect_count"] == "1.1.0"
     assert e["decision_authority"].startswith("deterministic")
     assert ev["evidence_digest"].startswith("sha256:")
 

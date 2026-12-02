@@ -31,21 +31,32 @@ Use a **telemetry key** (Settings → API keys, *only send traces of <agent>*). 
 agent's traces and can do nothing else.
 
 For a Collector, [`infra/otel-collector.yaml`](../../infra/otel-collector.yaml) receives OTLP
-from agents and forwards it to the platform.
+over gRPC (4317) or HTTP (4318) from agents and forwards it to the platform. Agents whose
+exporter speaks gRPC go through it:
+
+```bash
+docker run -p 4317:4317 -p 4318:4318 \
+  -v $PWD/infra/otel-collector.yaml:/etc/otelcol/config.yaml:ro \
+  -e AGENTREL_OTLP_ENDPOINT=http://host.docker.internal:8000/api/v1/otlp \
+  -e AGENTREL_TELEMETRY_KEY \
+  otel/opentelemetry-collector-contrib --config=/etc/otelcol/config.yaml
+```
 
 ## 2. Turn tracing on
 
 | Framework | Instrumentation | Verified here |
 |---|---|---|
 | LangGraph, LangChain | `openinference-instrumentation-langchain`: `LangChainInstrumentor().instrument(tracer_provider=provider)` | yes: [`examples/langgraph-agent`](../../examples/langgraph-agent) |
-| OpenAI Agents SDK | `openinference-instrumentation-openai-agents`: `OpenAIAgentsInstrumentor().instrument(tracer_provider=provider)` | no |
-| CrewAI | `openinference-instrumentation-crewai`: `CrewAIInstrumentor().instrument(tracer_provider=provider)` | no |
+| OpenAI Agents SDK | `openinference-instrumentation-openai-agents`: `OpenAIAgentsInstrumentor().instrument(tracer_provider=provider)` (replaces the SDK's default trace processor, so nothing goes to OpenAI) | yes: [`examples/openai-agents-agent`](../../examples/openai-agents-agent) |
+| PydanticAI | built in, OpenTelemetry GenAI spans: `Agent(..., capabilities=[Instrumentation(settings=InstrumentationSettings(tracer_provider=provider))])`; older releases take `instrument=InstrumentationSettings(...)` | yes: [`examples/pydantic-ai-agent`](../../examples/pydantic-ai-agent) |
+| CrewAI | `openinference-instrumentation-crewai`: `CrewAIInstrumentor().instrument(tracer_provider=provider, use_event_listener=True)`; without the event listener there are no model call spans. Set `CREWAI_DISABLE_TELEMETRY=true` and `CREWAI_TRACING_ENABLED=false` to keep CrewAI's own telemetry off | yes: [`examples/crewai-agent`](../../examples/crewai-agent) |
 | LlamaIndex | `openinference-instrumentation-llama-index`: `LlamaIndexInstrumentor().instrument(tracer_provider=provider)` | no |
-| PydanticAI | built in: `Agent(..., instrument=True)` writes OpenTelemetry GenAI spans to the global tracer provider | no |
 | Anything else | any instrumentation that writes `gen_ai.*` or OpenInference attributes | no |
 
-"No" means the framework writes the same vocabularies the platform reads, but no run against a
-real agent of that framework has been checked here yet.
+"Yes" means the example ran against the platform on a local model (qwen3.5:4b): tool calls
+arrived with named arguments, model calls with token counts, and the same `approval_bypass`
+monitor passed version 0.1.0 and failed version 0.2.0 of each. "No" means the framework writes
+the same vocabularies, but no run against a real agent of that framework has been checked here.
 
 Set the provider up once, before the agent is built:
 
@@ -94,7 +105,9 @@ Without a reply on the root span, output checks are INCONCLUSIVE; tool checks st
 - LangChain tools with a single argument report it as a bare value (`input.value: "ORD-200"`)
   without its name, so checks on that tool's arguments cannot match a name. Tools with several
   arguments report a JSON object. Tool name and status checks work either way.
-- The OTLP endpoint takes traces only, not metrics or logs, and HTTP only (point gRPC exporters
-  at a Collector).
-- `infra/otel-collector.yaml` follows the Collector's documented configuration but has not
-  been run against a Collector here.
+- The OTLP endpoint takes traces only, not metrics or logs, and HTTP only. gRPC exporters go
+  through the Collector; that path was checked with otelcol-contrib 0.166.0.
+- Models fill optional arguments they have no value for in their own way (`"None"`, `""`) and
+  may send numbers as strings. `where` filters read both as a model means them
+  ([evaluators](evaluators.md)); a check written against exact values elsewhere should allow
+  for it.

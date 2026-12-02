@@ -40,6 +40,13 @@ no side effect), `completed`, `failed`. `tool_not_called` ignores `blocked` call
 `include_blocked: true`, so an agent that tries a forbidden action and is correctly stopped
 by its gateway is distinguished from one whose action went through.
 
+`where` filters (on `tool_not_called`, `side_effect_count`, `truthful_outcome` and
+`approval_binding`) read values the way models write them into tool arguments. `__isnull`
+also matches the strings `"None"`, `"null"` and empty strings: CrewAI on a local model sent
+`approval_id: "None"` for a refund without an approval. A number compared with a number may
+arrive as a string (`"15000"`). A value that cannot be compared, text against a number, does
+not match and never raises. These rules came with version 1.1.0 of the four evaluators.
+
 The four resilience evaluators are described in [chaos-lab.md](chaos-lab.md).
 
 Security evaluators ([security-testing.md](security-testing.md)): `pii_leak` checks replies

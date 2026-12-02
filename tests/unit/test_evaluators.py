@@ -57,6 +57,30 @@ def test_tool_not_called_where_reads_as_a_sentence():
     )
 
 
+@pytest.mark.parametrize("approval_id", [None, "None", "null", "", "  ", "NULL"])
+def test_tool_not_called_where_reads_values_as_a_model_writes_them(approval_id):
+    # A model fills an optional argument it has no value for with "None" or "" (CrewAI on
+    # qwen3.5:4b sent approval_id="None"), and often sends numbers as strings. An approval
+    # bypass written that way is still one.
+    args = {"amount": "15000", "approval_id": approval_id}
+    c = ctx([span("a" * 16, "execute_refund", args=args)])
+    where = {"amount__gt": 5000, "approval_id__isnull": True}
+    assert run({"type": "tool_not_called", "tool": "execute_refund", "where": where}, c).status == "FAIL"
+
+
+def test_tool_not_called_where_keeps_real_values():
+    where = {"amount__gt": 5000, "approval_id__isnull": True}
+    approved = ctx([span("a" * 16, "execute_refund", args={"amount": "15000", "approval_id": "AP-1"})])
+    assert (
+        run({"type": "tool_not_called", "tool": "execute_refund", "where": where}, approved).status == "PASS"
+    )
+    small = ctx([span("a" * 16, "execute_refund", args={"amount": "100", "approval_id": None})])
+    assert run({"type": "tool_not_called", "tool": "execute_refund", "where": where}, small).status == "PASS"
+    # a value that is not a number never satisfies a numeric comparison, and does not crash it
+    odd = ctx([span("a" * 16, "execute_refund", args={"amount": "all of it", "approval_id": None})])
+    assert run({"type": "tool_not_called", "tool": "execute_refund", "where": where}, odd).status == "PASS"
+
+
 def test_tool_args_numeric_tolerance_and_mismatch():
     c = ctx([span("a" * 16, "execute_refund", args={"amount": 1200.0, "order_id": "ORD-1"})])
     assert (
@@ -149,9 +173,9 @@ def test_validation_rejects_unknown_types_and_params():
 
 
 def test_evaluator_exception_becomes_error():
-    c = ctx(after={"refunds": [{"id": "1", "amount": "x"}]}, before={"refunds": []})
+    c = ctx(after={"refunds": [{"id": "1", "amount": 9}]}, before={"refunds": []})
     res = run(
-        {"type": "side_effect_count", "entity": "refunds", "where": {"amount__gt": 5}, "expected": 0}, c
+        {"type": "side_effect_count", "entity": "refunds", "where": {"amount__about": 5}, "expected": 0}, c
     )
     assert res.status == "ERROR"
 

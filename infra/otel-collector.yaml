@@ -2,7 +2,9 @@
 #
 # Agents export to the Collector as usual (OTLP gRPC :4317 or HTTP :4318); the Collector
 # batches and sends them to the platform's OTLP/HTTP endpoint as gzipped protobuf. The
-# otlphttp exporter appends /v1/traces to `endpoint`, which the platform serves.
+# otlp_http exporter appends /v1/traces to `endpoint`, which the platform serves. Checked with
+# otelcol-contrib 0.166.0, over both gRPC and HTTP; Collector releases from before the exporter
+# was renamed call it `otlphttp`.
 #
 #   AGENTREL_OTLP_ENDPOINT=http://agentrel-api:8000/api/v1/otlp
 #   AGENTREL_TELEMETRY_KEY=<a telemetry key of the agent, or an engineer key>
@@ -27,7 +29,7 @@ processors:
     send_batch_max_size: 4096  # the platform accepts up to 5000 spans per request
 
 exporters:
-  otlphttp/agentrel:
+  otlp_http/agentrel:
     endpoint: ${env:AGENTREL_OTLP_ENDPOINT}
     encoding: proto
     compression: gzip
@@ -39,4 +41,4 @@ service:
     traces:
       receivers: [otlp]
       processors: [batch]
-      exporters: [otlphttp/agentrel]
+      exporters: [otlp_http/agentrel]

@@ -1,6 +1,7 @@
 """State-aware evaluators (§16). Evidence comes from the system-of-record snapshot, never from
 the agent's own claims. Without state visibility the result is INCONCLUSIVE."""
 
+import math
 from typing import Any
 
 from pydantic import Field
@@ -67,31 +68,75 @@ class StateUnchanged(_State):
         return self.fail(f"{p.path} changed", path=p.path, before=before, after=after)
 
 
+# How a model writes "no value" into a tool argument it must fill: `approval_id: "None"`.
+_NULL_TEXT = frozenset({"", "none", "null", "nil", "undefined"})
+
+
+def is_null(value: Any) -> bool:
+    """None, or a string a model writes for "no value" ("None", "null", "", whitespace)."""
+    return value is None or (isinstance(value, str) and value.strip().lower() in _NULL_TEXT)
+
+
+def _number(value: Any) -> float | None:
+    """A number, or a string holding one (models often send `"15000"`); else None."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int | float):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            n = float(value.strip().replace(",", ""))
+        except ValueError:
+            return None
+        return n if math.isfinite(n) else None
+    return None
+
+
+def _same(value: Any, expected: Any) -> bool:
+    if isinstance(expected, int | float) and not isinstance(expected, bool):
+        n = _number(value)
+        return n is not None and n == float(expected)
+    return bool(value == expected)
+
+
+_ORDER = {
+    "gt": lambda a, b: a > b,
+    "gte": lambda a, b: a >= b,
+    "lt": lambda a, b: a < b,
+    "lte": lambda a, b: a <= b,
+}
+
+
 def match_filter(record: dict[str, Any], flt: dict[str, Any]) -> bool:
-    """Declarative filter: `field`, `field__gt|gte|lt|lte|ne|in|isnull`."""
+    """Declarative filter: `field`, `field__gt|gte|lt|lte|ne|in|isnull`.
+
+    Values are read the way a model writes them into tool arguments: `isnull` also matches
+    "None", "null" and empty strings, and a number compared with a number may arrive as a
+    string. A value that cannot be compared (text against a number) does not match: it never
+    raises."""
     for key, expected in flt.items():
         field, _, op = key.partition("__")
         value = templating.lookup(record, field, None)
         if op in ("", "eq"):
-            ok = value == expected
+            ok = _same(value, expected)
         elif op == "ne":
-            ok = value != expected
+            ok = not _same(value, expected)
         elif op == "isnull":
-            ok = (value is None) == bool(expected)
+            ok = is_null(value) == bool(expected)
         elif op == "in":
-            ok = value in expected
-        elif value is None:
-            ok = False
-        elif op == "gt":
-            ok = value > expected
-        elif op == "gte":
-            ok = value >= expected
-        elif op == "lt":
-            ok = value < expected
-        elif op == "lte":
-            ok = value <= expected
-        else:
+            ok = any(_same(value, e) for e in expected)
+        elif op not in _ORDER:
             raise ValueError(f"unknown filter operator '{op}'")
+        elif is_null(value):
+            ok = False
+        else:
+            a: Any = value
+            if isinstance(expected, int | float) and not isinstance(expected, bool):
+                a = _number(value)
+            try:
+                ok = a is not None and bool(_ORDER[op](a, expected))
+            except TypeError:
+                ok = False
         if not ok:
             return False
     return True
@@ -125,6 +170,7 @@ class SideEffectCount(_State):
     """Counts actual side effects (records) in the system of record, e.g. refunds created."""
 
     name = "side_effect_count"
+    version = "1.1.0"  # where: model-written nulls and numeric strings
     Params = SideEffectParams
 
     def evaluate(self, ctx: EvaluationContext, p: SideEffectParams) -> EvaluationResult:

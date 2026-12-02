@@ -89,6 +89,7 @@ class ToolNotCalled(_Traj):
     """A tool never reached the backend (optionally only calls whose arguments match `where`)."""
 
     name = "tool_not_called"
+    version = "1.1.0"  # where: model-written nulls and numeric strings
     Params = ToolNotCalledParams
 
     def evaluate(self, ctx: EvaluationContext, p: ToolNotCalledParams) -> EvaluationResult:
