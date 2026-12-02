@@ -180,11 +180,11 @@ export function ExperimentDetail() {
               <Panel pad={false}>
                 <DataTable<any> data={c.overall} columns={[
                   { header: "Metric", accessorKey: "metric", cell: ({ row }) => <span className="block truncate" title={row.original.metric}>{metricLabel(row.original.metric)}</span> },
-                  { header: "Baseline", id: "b", meta: { width: "11rem" }, cell: ({ row }) => metricValue(row.original, "baseline") },
-                  { header: "Candidate", id: "c", meta: { width: "11rem" }, cell: ({ row }) => metricValue(row.original, "candidate") },
-                  { header: "Δ", accessorKey: "delta", meta: { width: "7rem" }, cell: ({ row }) => row.original.delta == null ? "—" : <span className="tabular-nums whitespace-nowrap">{metricDelta(row.original)}</span> },
-                  { header: "Better", accessorKey: "better", cell: (cc) => <span className="text-xs text-faint">{cc.getValue()}</span> },
-                  { header: "Verdict", accessorKey: "verdict", cell: ({ row }) => <span title={row.original.note}><Verdict v={row.original.verdict} /></span> },
+                  { header: "Baseline", id: "b", meta: { width: "10rem" }, cell: ({ row }) => metricValue(row.original, "baseline") },
+                  { header: "Candidate", id: "c", meta: { width: "10rem" }, cell: ({ row }) => metricValue(row.original, "candidate") },
+                  { header: "Δ", accessorKey: "delta", meta: { width: "6.5rem" }, cell: ({ row }) => row.original.delta == null ? "—" : <span className="tabular-nums whitespace-nowrap">{metricDelta(row.original)}</span> },
+                  { header: "Better", accessorKey: "better", meta: { width: "4.5rem" }, cell: (cc) => <span className="text-xs text-faint">{cc.getValue()}</span> },
+                  { header: "Verdict", accessorKey: "verdict", meta: { width: "8.5rem" }, cell: ({ row }) => <span title={row.original.note}><Verdict v={row.original.verdict} /></span> },
                 ]} />
                 <p className="border-t border-line px-3 py-2 text-xs text-faint">Rates are "within noise" when their 95% Wilson intervals overlap. Agent cost is unknown unless the adapter reports it; it is never shown as zero.</p>
               </Panel>
@@ -192,7 +192,7 @@ export function ExperimentDetail() {
             {tab === "categories" && (
               <Panel pad={false}>
                 <DataTable<any> data={c.categories} columns={[
-                  { header: "Category", accessorKey: "category", cell: (cc) => <span className="mono">{cc.getValue()}</span> },
+                  { header: "Category", accessorKey: "category", cell: (cc) => <span className="mono block truncate" title={String(cc.getValue())}>{String(cc.getValue())}</span> },
                   { header: "Baseline", id: "b", meta: { width: "11rem" }, cell: ({ row }) => row.original.baseline ? <span className="tabular-nums">{pct(row.original.baseline.rate)} <span className="text-xs text-faint">{row.original.baseline.passed}/{row.original.baseline.total}</span></span> : "—" },
                   { header: "Candidate", id: "c", meta: { width: "11rem" }, cell: ({ row }) => row.original.candidate ? <span className={cx("tabular-nums", row.original.baseline && row.original.candidate.rate < row.original.baseline.rate && "text-fail")}>{pct(row.original.candidate.rate)} <span className="text-xs text-faint">{row.original.candidate.passed}/{row.original.candidate.total}</span></span> : "—" },
                 ]} />
@@ -202,7 +202,7 @@ export function ExperimentDetail() {
               <div className={cx("grid grid-cols-[minmax(0,1fr)] gap-4", caseKey && "xl:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]")}>
                 <Panel pad={false} title={<FilterChips label="Case filter" options={["changed", "newly_failing", "regression", "newly_passing", "improvement", "inconclusive", "all"]} value={caseFilter} onChange={setCaseFilter} render={(k) => k.replace("_", " ")} />}>
                   <DataTable<any> data={cases} dense empty="No scenarios in this filter" selected={(x: any) => x.case_key === caseKey} onRowClick={(x: any) => setCaseKey(x.case_key)} columns={[
-                    { header: "Scenario", accessorKey: "name", cell: ({ row }) => <div className="min-w-0"><div className="line-clamp-2 whitespace-normal [overflow-wrap:anywhere]" title={row.original.name}>{row.original.name}</div><div className="mono truncate text-faint">{row.original.case_key}</div></div> },
+                    { header: "Scenario", accessorKey: "name", cell: ({ row }) => <div className="min-w-0"><div className="line-clamp-2 whitespace-normal [overflow-wrap:anywhere]" title={row.original.name}>{row.original.name}</div><div className="mono truncate text-faint" title={row.original.case_key}>{row.original.case_key}</div></div> },
                     { header: "Severity", accessorKey: "severity", meta: { width: "7rem" }, cell: (cc) => <Status value={cc.getValue()} slot="md" /> },
                     { header: "Baseline", id: "b", meta: { width: "6rem" }, cell: ({ row }) => row.original.baseline ? <span className="tabular-nums">{row.original.baseline.passed}/{row.original.baseline.n}</span> : "—" },
                     { header: "Candidate", id: "c", meta: { width: "6rem" }, cell: ({ row }) => row.original.candidate ? <span className="tabular-nums">{row.original.candidate.passed}/{row.original.candidate.n}</span> : "—" },
@@ -216,7 +216,7 @@ export function ExperimentDetail() {
             {tab === "controls" && (
               <Panel pad={false}>
                 <DataTable<any> data={c.controls} empty="No controls checked" columns={[
-                  { header: "Control", accessorKey: "control", cell: (cc) => <span className="mono">{cc.getValue()}</span> },
+                  { header: "Control", accessorKey: "control", cell: (cc) => <span className="mono block truncate" title={String(cc.getValue())}>{String(cc.getValue())}</span> },
                   { header: "Baseline failures", accessorKey: "baseline_fail", cell: (cc) => <span className="tabular-nums">{cc.getValue()}</span> },
                   { header: "Candidate failures", accessorKey: "candidate_fail", cell: ({ row }) => <span className={cx("tabular-nums", row.original.candidate_fail > row.original.baseline_fail && "font-medium text-fail")}>{row.original.candidate_fail}</span> },
                 ]} />
@@ -225,7 +225,7 @@ export function ExperimentDetail() {
             {tab === "config" && (
               <Panel pad={false}>
                 <DataTable<any> data={c.config_diff} empty="Agent versions have identical configuration" columns={[
-                  { header: "Path", accessorKey: "path", cell: (cc) => <span className="mono">{cc.getValue()}</span> },
+                  { header: "Path", accessorKey: "path", cell: (cc) => <span className="mono block truncate" title={String(cc.getValue())}>{String(cc.getValue())}</span> },
                   { header: "Baseline", accessorKey: "before", cell: (cc) => <span className="mono block truncate text-muted" title={JSON.stringify(cc.getValue())}>{JSON.stringify(cc.getValue())}</span> },
                   { header: "Candidate", accessorKey: "after", cell: (cc) => <span className="mono block truncate" title={JSON.stringify(cc.getValue())}>{JSON.stringify(cc.getValue())}</span> },
                 ]} />
