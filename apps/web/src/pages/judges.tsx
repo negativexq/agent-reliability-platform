@@ -13,6 +13,7 @@ import {
 } from "../components/ui";
 import { api, post, put } from "../lib/api";
 import { ago, dt, pct, short } from "../lib/format";
+import { CodeEditor } from "../components/CodeEditor";
 
 // ======================================================================== model providers
 
@@ -541,7 +542,7 @@ function ImportDialog({ setId, onClose }: { setId: string; onClose: () => void }
         <Select value={format} onChange={(e) => setFormat(e.target.value)} className="w-28"><option>jsonl</option><option>json</option><option>csv</option></Select>
         <FileInput accept=".jsonl,.json,.csv" file={picked} onFile={async (f) => { setPicked(f); if (f) { setContent(await f.text()); setFormat(f.name.split(".").pop() ?? "jsonl"); } }} />
       </div>
-      <Textarea rows={12} value={content} onChange={(e) => setContent(e.target.value)} />
+      <CodeEditor language={format === "json" ? "json" : "text"} rows={12} maxHeight="50vh" value={content} onChange={setContent} aria-label="Labels to import" />
       {imp.error && <div className="mt-3"><ErrorState error={imp.error} /></div>}
       {imp.data && <div className="mt-3 text-pass">{imp.data.inserted} inserted, {imp.data.skipped_existing} already present.</div>}
       <div className="mt-4 flex justify-end gap-2"><Button onClick={onClose}>Close</Button><Button variant="primary" disabled={!content || imp.isPending} onClick={() => imp.mutate()}>Import</Button></div>

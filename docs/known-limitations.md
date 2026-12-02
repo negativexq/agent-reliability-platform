@@ -156,5 +156,7 @@ Stated plainly so nobody mistakes them for features.
   OIDC/SAML, no key expiry or scopes beyond role.
 - **Single-node worker scheduling**: no autoscaling, priorities or per-tenant fairness.
   Calibration runs and judge calls share the same worker pool as agent executions.
-- **UI**: YAML/JSON editors are plain text areas; no trend charts; one JS bundle (~650 kB).
+- **UI**: the editors mark validation problems only for definitions checked by the server
+  (scenarios, policies); other JSON fields mark parse errors only. Pass-rate trends are per agent
+  and suite; there is no trend across agents or of chaos/security results over time.
 - **Demo data is synthetic Turkish customer-service traffic**: not a benchmark.

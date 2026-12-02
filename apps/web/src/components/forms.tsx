@@ -3,7 +3,9 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { post } from "../lib/api";
 import { typed } from "../lib/yaml";
-import { Button, cx, ErrorState, Input, Label, Tabs, Textarea } from "./ui";
+import { Button, cx, ErrorState, Input, Label, Tabs } from "./ui";
+import { CodeEditor, type Problem } from "./CodeEditor";
+import { lineOfMessage, lineOfPath } from "../lib/yamlLines";
 
 /**
  * Building blocks for the forms that write definitions (scenarios, policies, judges) so nobody
@@ -153,6 +155,17 @@ export function IconButton({ label, onClick, children }: { label: string; onClic
 /** Text for one validation error location: ["assertions", 0, "tool"] → "assertions › 1 › tool". */
 const locText = (loc: unknown[] | undefined) => (loc ?? []).filter((x) => x !== "body").map((x) => (typeof x === "number" ? String(x + 1) : String(x).replace(/_/g, " "))).join(" › ");
 
+/** Validation problems placed on the lines of the YAML they are about. */
+function problemsIn(text: string, data: any): Problem[] | undefined {
+  if (!data || data.valid) return undefined;
+  const errors: any[] = Array.isArray(data.errors) ? data.errors : [];
+  if (!errors.length) return [{ line: lineOfMessage(data.message), message: String(data.message ?? "Not valid YAML") }];
+  return errors.map((e) => ({
+    line: lineOfPath(text, e.loc ?? []),
+    message: e.msg === "Field required" ? `${locText(e.loc)} is required` : `${locText(e.loc) || "definition"}: ${String(e.msg).replace(/^Value error, /, "")}`,
+  }));
+}
+
 function ValidationList({ data }: { data: any }) {
   if (!data) return <p className="text-[12.5px] text-faint">Checking…</p>;
   if (data.valid) return <p className="flex items-center gap-1.5 text-[12.5px] font-medium text-pass"><CheckCircleIcon size={14} weight="fill" /> Ready to save</p>;
@@ -226,7 +239,7 @@ export function DefinitionEditor<T>({ value, onChange, render, yamlOf, validateP
         </div>
         <div className="p-4">
           {switchError && <p className="mb-3 rounded-lg bg-fail/8 px-3 py-2 text-[12.5px] text-fail" role="alert">{switchError}</p>}
-          {mode === "form" ? <div className="space-y-5">{render()}</div> : <Textarea rows={30} value={text} onChange={(e) => setText(e.target.value)} aria-label="Definition YAML" />}
+          {mode === "form" ? <div className="space-y-5">{render()}</div> : <CodeEditor rows={24} value={text} onChange={setText} aria-label="Definition YAML" problems={mode === "yaml" ? problemsIn(text, current) : undefined} />}
         </div>
       </div>
       <aside className="min-w-0 space-y-3 xl:sticky xl:top-4">

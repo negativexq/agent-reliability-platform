@@ -1,12 +1,12 @@
 # PROGRESS
 
-_Last updated: 2026-12-02_
+_Last updated: 2026-12-03_
 
 ## Current phase
 
 **Phase 6: production operations, in progress.** Online evaluation, findings and
-trace → regression and alert delivery are done; incidents and dashboards are not, and periodic
-deployment health monitoring is deferred (see bottom).
+trace → regression, alert delivery and the metrics dashboard are done; incidents are not, and
+periodic deployment health monitoring is deferred (see bottom).
 
 ## Phase 0 — foundations (done)
 
@@ -665,6 +665,27 @@ reproduced each before the fix:
   fallback check and merged with a fixture into a valid scenario; links pointed at the console
   on 5174; with an 8-per-minute limit, the request past 8 got 429.
 
+### Console editors and trends (2026-12-03)
+
+- YAML and JSON fields use CodeMirror 6 instead of plain text areas: scenario and policy
+  definitions, the scenario form's JSON fields, a version's adapter config, regression drafts,
+  label imports and the guardrail playground. Line numbers, highlighting, Tab indentation
+  (Escape then Tab leaves the editor), and the theme's colours in light and dark.
+- In the YAML view of a definition, the server's validation problems are marked on their line
+  (wavy underline, a dot in the gutter, the message on hover). The line comes from the error's
+  path (`quality › task_success_rate › min`) or from the line a parse error names.
+- The editor loads on first use (its own chunk, about 120 kB gzipped); until then the field is
+  the plain text area, so it is usable at once and still works if the chunk fails to load.
+- Agent overview: "Pass rate over time", one point per finished run of a suite (no injected
+  faults, no mutants), oldest to newest; dashed rules where the version changes, hollow red
+  points for runs with critical failures, a tooltip per run and a click to open it.
+- Recharts and CodeMirror each sit in one long-cached chunk loaded only by the pages that use
+  them; the entry chunk loads React, the router, TanStack and the app shell only. Routes were
+  already split per page (the "one bundle" line in the limitations was out of date).
+- Checked in the browser on the showcase data: the trend of customer-service on cs-regression
+  (10 runs, five versions), click-through to a run, a policy with a bad threshold and a
+  mis-indented key marked on lines 3 and 6, light and dark, 375 px wide.
+
 ### CI release gate fixed (2026-12-02)
 
 - The reliability-gate job failed from ee53dba onward. All 45 executions errored with "cannot
@@ -699,7 +720,7 @@ See [docs/known-limitations.md](docs/known-limitations.md).
 ## Outstanding (not done)
 
 - Multi-judge aggregation (optional in spec)
-- Agent cost reporting; trend charts; Monaco editor; bundle code-splitting
+- Agent cost reporting
 - `POST /scenarios/{id}/execute` ad-hoc single-scenario endpoint
 - Better demo rubric for `task_completion` (correct refusal = success) and real expert labels
 

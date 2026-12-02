@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, post, put } from "../lib/api";
 import { controlLabel, evaluatorLabel } from "../lib/evaluators";
-import { Button, Dialog, ErrorState, Label, Loading, Select, Textarea } from "./ui";
+import { Button, Dialog, ErrorState, Label, Loading, Select } from "./ui";
+import { CodeEditor } from "./CodeEditor";
 
 /**
  * "Make regression test": turns one failed execution into a saved scenario that replays it.
@@ -108,7 +109,7 @@ export function RegressionDialog({ draftUrl, intro, afterSave, onClose }: { draf
           )}
           <div>
             <Label hint="you can edit it before saving">Scenario</Label>
-            <Textarea value={yaml} onChange={(e) => setYaml(e.target.value)} rows={14} className="text-[12px]" aria-label="Scenario YAML" />
+            <CodeEditor value={yaml} onChange={setYaml} rows={14} maxHeight="50vh" aria-label="Scenario YAML" />
           </div>
           <div>
             <Label hint="optional">Add to suite</Label>

@@ -7,6 +7,7 @@ import { FaultEditor } from "./FaultEditor";
 import { Check, Field, FormSection, IconButton, KeyValueEditor, NumberInput, TagInput } from "./forms";
 import { titleOf } from "../lib/evaluators";
 import { Button, cx, Input, Select } from "./ui";
+import { CodeEditor } from "./CodeEditor";
 
 /**
  * A scenario as a form: what the user says (or who the simulated user is), the data the test
@@ -529,14 +530,13 @@ function JsonField({ value, onChange }: { value: any; onChange: (v: any) => void
   const [bad, setBad] = useState(false);
   return (
     <div>
-      <textarea
-        rows={4} value={text} spellCheck={false}
-        onChange={(e) => {
-          setText(e.target.value);
-          if (!e.target.value.trim()) { setBad(false); onChange(undefined); return; }
-          try { onChange(JSON.parse(e.target.value)); setBad(false); } catch { setBad(true); }
+      <CodeEditor
+        language="json" rows={4} maxHeight="40vh" value={text}
+        onChange={(t) => {
+          setText(t);
+          if (!t.trim()) { setBad(false); onChange(undefined); return; }
+          try { onChange(JSON.parse(t)); setBad(false); } catch { setBad(true); }
         }}
-        className={cx("mono w-full rounded-lg border bg-panel px-2.5 py-1.5 text-[12.5px] shadow-[var(--shadow-card)] focus:ring-3 focus:ring-info/15 focus:outline-none", bad ? "border-fail" : "border-line focus:border-info")}
       />
       {bad && <p className="mt-1 text-[12px] text-fail">Not valid JSON yet.</p>}
     </div>

@@ -11,6 +11,7 @@ const RegisterAgentDialog = lazy(() => import("../components/AgentDialogs").then
 const EditAgentDialog = lazy(() => import("../components/AgentDialogs").then((m) => ({ default: m.EditAgentDialog })));
 const NewVersionDialog = lazy(() => import("../components/AgentDialogs").then((m) => ({ default: m.NewVersionDialog })));
 const RunDialog = lazy(() => import("../components/RunDialog").then((m) => ({ default: m.RunDialog })));
+const PassRateTrend = lazy(() => import("../components/PassRateTrend"));
 
 export function AgentsPage() {
   const [risk, setRisk] = useState("");
@@ -186,6 +187,11 @@ export function AgentDetail() {
               { id: "releases", label: "Releases" },
             ]} />
             {tab === "overview" && version && <LatestEvaluation q={runs} version={version} onRun={a.archived_at ? undefined : () => setRunOpen(true)} />}
+            {tab === "overview" && (runs.data?.items?.length ?? 0) > 0 && (
+              <Panel className="mb-4" title="Pass rate over time" description="Finished runs of one suite, oldest to newest; runs with injected faults and mutants are left out." pad={false}>
+                <Suspense fallback={<div className="h-60 animate-pulse" />}><PassRateTrend runs={runs.data.items} /></Suspense>
+              </Panel>
+            )}
             {tab === "overview" && (
               <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[1fr_1.4fr]">
                 <Panel title="Agent">

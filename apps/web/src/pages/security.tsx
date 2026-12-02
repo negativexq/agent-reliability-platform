@@ -11,6 +11,7 @@ import { FrameworkBadge, SecurityCategorySheet } from "../components/SecurityCat
 import { api, post } from "../lib/api";
 import { usePaged } from "../lib/paging";
 import { ago, dt, short } from "../lib/format";
+import { CodeEditor } from "../components/CodeEditor";
 
 const RETEST_TONE: Record<string, "pass" | "fail" | "warn" | "neutral"> = {
   fixed: "pass", still_failing: "fail", retest_inconclusive: "warn", not_retested: "neutral",
@@ -519,7 +520,7 @@ function Playground({ versions }: { versions: any[] }) {
         </Select>
       ) : <p className="mb-2 text-[12.5px] text-muted">A check runs against the policy of an agent version; none declares one yet.</p>}
       <Label hint="stage input/output: text, structured · stage tool: tool, args, context">Request</Label>
-      <Textarea rows={14} className="mono text-xs" value={body} onChange={(e) => setBody(e.target.value)} />
+      <CodeEditor language="json" rows={14} maxHeight="60vh" value={body} onChange={setBody} aria-label="Request (JSON)" />
       {chosen?.tools?.length > 0 && <p className="mt-1 text-[12px] text-muted">Tools in this policy: <span className="mono">{chosen.tools.join(", ")}</span>; any other tool is {chosen.default_tool_action === "ESCALATE" ? "escalated to a human" : "blocked"}.</p>}
       {run.error && <div className="mt-2"><ErrorState error={run.error} /></div>}
       {run.data && (

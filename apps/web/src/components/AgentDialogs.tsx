@@ -4,6 +4,7 @@ import { type ReactNode, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, post } from "../lib/api";
 import { Button, cx, Dialog, ErrorState, Input, Label, Select, Textarea } from "./ui";
+import { CodeEditor } from "./CodeEditor";
 
 const RISKS = ["low", "medium", "high", "critical"] as const;
 const TYPES = ["conversational", "rag", "tool_calling", "workflow", "autonomous", "multi_agent", "classification", "decision_support"] as const;
@@ -98,7 +99,7 @@ function VersionFields({ kind, v, set }: { kind: Integration; v: VersionDraft; s
       )}
       {v.advanced && (
         <Field label="Adapter config (JSON)" hint="full control: state endpoints, retries, templates, faults">
-          <Textarea rows={12} value={v.raw} onChange={(e) => set({ raw: e.target.value })} />
+          <CodeEditor language="json" rows={12} maxHeight="50vh" value={v.raw} onChange={(raw) => set({ raw })} />
         </Field>
       )}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-2">
