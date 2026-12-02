@@ -61,8 +61,10 @@ class Settings(BaseSettings):
     allowed_alert_hosts: str = "localhost,127.0.0.1,hooks.slack.com"
     alert_max_attempts: int = Field(default=6, ge=3, le=10)
     alert_timeout_s: float = 10
-    # Base address of the console, for links in alerts.
+    # Base address of the console, for links in alerts and in MCP replies.
     console_url: str = "http://localhost:5173"
+    # MCP requests one API key may send per minute, on each API replica (0: no limit).
+    mcp_requests_per_minute: int = Field(default=120, ge=0)
     # SMTP relay for e-mail channels: operator configuration, never API input.
     smtp_host: str | None = None
     smtp_port: int = 587

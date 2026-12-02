@@ -564,6 +564,30 @@ failed first:
   `sample_trace_ids` in the REST API, and the tool uses them.
 - Checked on the showcase data, on a separate port, with the SDK client.
 
+### MCP gaps closed (2026-12-02)
+
+- Regression drafts from a finding could not run: a production trace has no fixture. The draft
+  now returns the trace's tool results, fixtures of up to three of the agent's saved scenarios
+  and the checks those scenarios use on the same control (for the approval bypass: `tool_order`
+  and `side_effect_count`, which the monitor's draft lacked). Called again with `fixture` and
+  `add_assertions`, it returns the merged YAML and whether it validates. With no saved scenario
+  it suggests a `tool_order` check on the failed control.
+- New read tools: `get_policy`, `trace_metrics`, `list_sessions`, `get_session`. New write tool:
+  `request_review` (a review task for an execution). Production traces have no feedback API,
+  so there is no tool for it.
+- Resources: `agentrel://evaluators/{name}` and `agentrel://policies/{slug}`.
+- `get_trace` reads 500 spans at a time and pages with `span_offset`.
+- Every reply is wrapped as untrusted data, not only recorded traces: agent names, finding notes
+  and descriptions are written by people too.
+- MCP requests are limited per key (`AGENTREL_MCP_REQUESTS_PER_MINUTE`, default 120, per
+  process; 429 with Retry-After). The key is still checked against `/me` on every request, so a
+  revoked key stops at once.
+- `AGENTREL_CONSOLE_URL` is documented as the base of MCP links.
+- Not done: OAuth sign-in for MCP clients, and runs in Claude Code, Cursor and VS Code as clients.
+- Checked with the SDK client on the showcase data: the vercel-ai-refund finding drafted with the
+  fallback check and merged with a fixture into a valid scenario; links pointed at the console
+  on 5174; with an 8-per-minute limit, the request past 8 got 429.
+
 ### CI release gate fixed (2026-12-02)
 
 - The reliability-gate job failed from ee53dba onward. All 45 executions errored with "cannot

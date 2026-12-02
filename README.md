@@ -322,8 +322,9 @@ claude mcp add --transport http agentreliability http://localhost:8000/api/v1/mc
   --header "Authorization: Bearer <api key>"
 ```
 
-`/api/v1/mcp` has read tools only, and `/api/v1/mcp/write` adds saving scenarios, starting runs
-and resolving findings. The key's role limits both. Recorded trace text comes back marked as
+`/api/v1/mcp` has read tools only (traces, findings, runs, gates, comparisons, policies, metrics,
+sessions), and `/api/v1/mcp/write` adds saving scenarios, starting runs, asking for a review and
+resolving findings. The key's role limits both. Recorded trace text comes back marked as
 untrusted data. See the [MCP guide](docs/guides/mcp.md).
 
 ## Gate releases in CI/CD

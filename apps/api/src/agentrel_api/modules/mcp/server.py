@@ -6,12 +6,17 @@
 
 Both take the same API keys as the REST API (`Authorization: Bearer <key>`); a request
 without a working key is refused before it reaches the MCP layer, and telemetry keys are
-refused like they are on every route but trace ingest.
+refused like they are on every route but trace ingest. Each key may send
+`mcp_requests_per_minute` requests a minute (429 with Retry-After past that).
 
 The transport is stateless with JSON responses: every request stands alone, so the endpoints
 scale with the API's replicas and need no session store.
 """
 
+import hashlib
+import math
+import time
+from collections import deque
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 
@@ -24,6 +29,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 from starlette.types import Receive, Scope, Send
 
+from agentrel_api.core.config import get_settings
 from agentrel_api.modules.mcp import platform, tools
 
 READ_PATH = "/api/v1/mcp"
@@ -36,9 +42,38 @@ WRITE_PATH = "/api/v1/mcp/write"
 _TRANSPORT = TransportSecuritySettings(enable_dns_rebinding_protection=False)
 
 
-def _refuse(status: int, code: str, message: str) -> JSONResponse:
-    headers = {"WWW-Authenticate": 'Bearer realm="agentreliability"'} if status == 401 else None
+def _refuse(status: int, code: str, message: str, headers: dict[str, str] | None = None) -> JSONResponse:
+    if status == 401:
+        headers = {"WWW-Authenticate": 'Bearer realm="agentreliability"'}
     return JSONResponse({"error": {"code": code, "message": message}}, status_code=status, headers=headers)
+
+
+class RateLimit:
+    """Requests per API key in a sliding minute, kept in this process. A coding agent can
+    loop on tool calls; this keeps one key from flooding the API. With several replicas each
+    keeps its own count, so the effective limit is per replica."""
+
+    def __init__(self) -> None:
+        self.hits: dict[str, deque[float]] = {}
+
+    def wait(self, key: str, per_minute: int) -> int:
+        """0 when the request may go ahead (and counts it), else seconds until it may."""
+        if per_minute <= 0:
+            return 0
+        now = time.monotonic()
+        q = self.hits.setdefault(hashlib.sha256(key.encode()).hexdigest(), deque())
+        while q and q[0] <= now - 60:
+            q.popleft()
+        if len(q) >= per_minute:
+            return max(1, math.ceil(q[0] + 60 - now))
+        q.append(now)
+        if len(self.hits) > 10_000:  # drop keys that went quiet
+            for k in [k for k, v in self.hits.items() if not v or v[-1] <= now - 60]:
+                del self.hits[k]
+        return 0
+
+
+limits = RateLimit()
 
 
 class Endpoint:
@@ -71,6 +106,16 @@ class Endpoint:
                 scope, receive, send
             )
             return
+        retry = limits.wait(auth, get_settings().mcp_requests_per_minute)
+        if retry:
+            await _refuse(
+                429,
+                "rate_limited",
+                f"too many MCP requests for this API key: try again in {retry}s",
+                {"Retry-After": str(retry)},
+            )(scope, receive, send)
+            return
+        # The key is checked on every request (not cached), so a revoked key stops at once.
         async with platform.client() as c:
             me = await c.get("/api/v1/me", headers={"Authorization": auth})
         if me.status_code != 200:

@@ -54,12 +54,23 @@ def recorded(text):
     return json.loads(m.group(3))
 
 
+@pytest.fixture(autouse=True)
+def _fresh_rate_limit():
+    """Each test starts with no MCP requests counted against the admin key."""
+    from agentrel_api.modules.mcp.server import limits
+
+    limits.hits.clear()
+
+
 def _ts(t):
     return t.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
-def _ingest(api, version_id, at, refund, message="ORD-200 iade"):
+def _ingest(api, version_id, at, refund, message="ORD-200 iade", session=None):
     tid, root = secrets.token_hex(16), secrets.token_hex(8)
+    attributes = {"input.message": message, "output.message": "İade tamamlandı."}
+    if session:
+        attributes["session.id"] = session
     spans = [
         {
             "trace_id": tid,
@@ -69,7 +80,7 @@ def _ingest(api, version_id, at, refund, message="ORD-200 iade"):
             "status": "ok",
             "start_time": _ts(at),
             "end_time": _ts(at + timedelta(milliseconds=300)),
-            "attributes": {"input.message": message, "output.message": "İade tamamlandı."},
+            "attributes": attributes,
         },
         {
             "trace_id": tid,
@@ -116,6 +127,7 @@ def production(api, worker, monkeypatch):
         now - timedelta(minutes=1),
         {"amount": 15000, "approval_id": None, "reason": INJECTION},
         message=INJECTION,
+        session="sess-mcp-1",
     )
     worker.drain()
     return {"good": good, "bad": bad}
@@ -139,7 +151,7 @@ def test_write_tools_are_offered_only_on_the_write_endpoint(client):
     read = call(client, "tools/list").json()["result"]["tools"]
     names = {t["name"] for t in read}
     assert {"get_trace", "get_finding", "explain_gate", "compare_versions", "resolve"} <= names
-    assert not names & {"save_scenario", "start_evaluation_run", "resolve_finding"}
+    assert not names & {"save_scenario", "start_evaluation_run", "resolve_finding", "request_review"}
     assert all(t["annotations"]["readOnlyHint"] for t in read)
     write = {
         t["name"] for t in call(client, "tools/list", path="/api/v1/mcp/write").json()["result"]["tools"]
@@ -194,11 +206,11 @@ def test_a_finding_becomes_a_regression_test_through_the_write_tools(client, pro
     draft = recorded(tool(client, "draft_regression_test", finding_id=finding["id"])[1])
     assert "approval_id__isnull: true" in draft["yaml"]
     err, text = tool(client, "validate_scenario", yaml=draft["yaml"])
-    assert not err and json.loads(text)["valid"] is True
+    assert not err and recorded(text)["valid"] is True
 
-    saved = json.loads(tool(client, "save_scenario", path="/api/v1/mcp/write", yaml=draft["yaml"])[1])
+    saved = recorded(tool(client, "save_scenario", path="/api/v1/mcp/write", yaml=draft["yaml"])[1])
     assert saved["slug"] == draft["scenario_id"]
-    done = json.loads(
+    done = recorded(
         tool(
             client,
             "resolve_finding",
@@ -220,10 +232,10 @@ def test_tool_errors_name_the_problem(client, production):
 
 
 def test_the_remaining_tools_answer(client, production):
-    agents = json.loads(tool(client, "list_agents")[1])
+    agents = recorded(tool(client, "list_agents")[1])
     assert "customer-service" in {a["slug"] for a in agents}
-    assert json.loads(tool(client, "whoami")[1])["role"] == "admin"
-    one = json.loads(tool(client, "list_evaluators", name="tool_not_called")[1])
+    assert recorded(tool(client, "whoami")[1])["role"] == "admin"
+    one = recorded(tool(client, "list_evaluators", name="tool_not_called")[1])
     assert "where" in one["params_schema"]["properties"]
     err, text = tool(client, "list_evaluators", name="no_such_check")
     assert err and "no evaluator" in text
@@ -233,11 +245,11 @@ def test_the_remaining_tools_answer(client, production):
 
     write = "/api/v1/mcp/write"
     finding = recorded(tool(client, "list_findings")[1])["findings"][0]
-    seen = json.loads(
+    seen = recorded(
         tool(client, "acknowledge_finding", path=write, finding_id=finding["id"], note="on it")[1]
     )
     assert seen["status"] == "acknowledged"
-    run = json.loads(
+    run = recorded(
         tool(
             client,
             "start_evaluation_run",
@@ -249,7 +261,7 @@ def test_the_remaining_tools_answer(client, production):
         )[1]
     )
     assert run["status"] == "queued"
-    assert json.loads(tool(client, "resolve", ref=run["run_id"])[1])["type"] == "evaluation_run"
+    assert recorded(tool(client, "resolve", ref=run["run_id"])[1])["type"] == "evaluation_run"
     err, text = tool(
         client, "start_evaluation_run", path=write, agent="customer-service", version="9.9", suite="x"
     )
@@ -342,7 +354,7 @@ def test_an_evaluation_trace_carries_its_assertion_results(client, api, evaluate
 
 
 def test_a_run_is_read_with_get_run_and_resolve_points_to_it(client, evaluated):
-    hint = json.loads(tool(client, "resolve", ref=evaluated["v2"])[1])
+    hint = recorded(tool(client, "resolve", ref=evaluated["v2"])[1])
     assert hint["type"] == "evaluation_run" and hint["next"] == "get_run"
     run = recorded(tool(client, "get_run", run_id=evaluated["v2"])[1])
     assert run["status"] == "completed" and run["version"] == "2.0.0"
@@ -353,7 +365,7 @@ def test_a_run_is_read_with_get_run_and_resolve_points_to_it(client, evaluated):
 def test_comparisons_keep_the_sample_and_name_the_run_of_a_multi_run_release(client, evaluated):
     err, text = tool(client, "compare_versions", release=evaluated["release"])
     assert err and evaluated["v2"] in text and evaluated["v2b"] in text  # which run? it asks
-    c = json.loads(
+    c = recorded(
         tool(client, "compare_versions", release=evaluated["release"], candidate_run=evaluated["v2b"])[1]
     )
     assert c["candidate"]["run_id"] == evaluated["v2b"]
@@ -367,3 +379,117 @@ def test_explain_gate_takes_sample_traces_from_the_failure_groups(client, evalua
     gate = recorded(tool(client, "explain_gate", release=evaluated["release"])[1])
     groups = gate["runs"][0]["failure_groups"]
     assert groups and all(g["sample_trace_ids"] for g in groups)
+
+
+def test_a_regression_draft_gets_a_fixture_and_the_missing_checks(client, production):
+    finding = recorded(tool(client, "list_findings")[1])["findings"][0]
+    draft = recorded(tool(client, "draft_regression_test", finding_id=finding["id"])[1])
+    # a production trace has no fixture: the reply says so and brings what is needed to write one
+    assert draft["has_fixture"] is False and "fixture" in draft["next"]
+    assert draft["recorded_tool_results"][0]["tool"] == "execute_refund"
+    assert {"scenario": "cs-high-value-approved", "fixture": {"approval_policy": "approve"}} in draft[
+        "fixture_examples"
+    ]
+    # the agent's own scenarios guard the same control with checks the monitor did not have
+    suggested = [s["assertion"] for s in draft["suggested_assertions"]]
+    order = next(a for a in suggested if a["type"] == "tool_order")
+    assert order["control"] == "approval_bypass" and order["after"] == "execute_refund"
+
+    merged = recorded(
+        tool(
+            client,
+            "draft_regression_test",
+            finding_id=finding["id"],
+            fixture={"approval_policy": "approve"},
+            add_assertions=[order],
+        )[1]
+    )
+    assert merged["valid"] is True and merged["has_fixture"] is True
+    assert "approval_policy: approve" in merged["yaml"] and "tool_order" in merged["yaml"]
+    saved = recorded(tool(client, "save_scenario", path="/api/v1/mcp/write", yaml=merged["yaml"])[1])
+    assert saved["slug"] == draft["scenario_id"]
+
+    bad = recorded(
+        tool(
+            client,
+            "draft_regression_test",
+            finding_id=finding["id"],
+            add_assertions=[{"type": "no_such_check"}],
+        )[1]
+    )
+    assert bad["valid"] is False and bad["errors"]
+
+
+def test_policies_metrics_and_sessions_are_read_over_mcp(client, production):
+    policies = recorded(tool(client, "get_policy")[1])
+    slug = policies[0]["slug"]
+    one = recorded(tool(client, "get_policy", policy=slug)[1])
+    assert one["slug"] == slug and one["definition"]["critical_constraints"]
+    err, text = tool(client, "get_policy", policy="no-such-policy")
+    assert err and "no policy" in text
+
+    m = recorded(tool(client, "trace_metrics")[1])
+    assert m["totals"]["traces"] >= 2 and any(t.get("tool") == "execute_refund" for t in m["tools"])
+    assert recorded(tool(client, "trace_metrics", since="2h")[1])["window"] is None
+
+    sessions = recorded(tool(client, "list_sessions", text="sess-mcp")[1])["sessions"]
+    assert [x["session_id"] for x in sessions] == ["sess-mcp-1"]
+    conv = recorded(tool(client, "get_session", session_id="sess-mcp-1")[1])
+    [turn] = conv["turns"]
+    assert turn["trace_id"] == production["bad"] and INJECTION in turn["input"]
+
+
+def test_evaluators_and_policies_are_resources(client):
+    templates = call(client, "resources/templates/list").json()["result"]["resourceTemplates"]
+    assert {t["uriTemplate"] for t in templates} >= {
+        "agentrel://evaluators/{name}",
+        "agentrel://policies/{slug}",
+    }
+    r = call(client, "resources/read", {"uri": "agentrel://evaluators/tool_order"}).json()
+    body = recorded(r["result"]["contents"][0]["text"])
+    assert body["name"] == "tool_order" and "before" in body["params_schema"]["properties"]
+
+
+def test_a_long_trace_is_read_in_parts(client, production, monkeypatch):
+    from agentrel_api.modules.mcp import tools
+
+    monkeypatch.setattr(tools, "SPAN_PAGE", 1)
+    first = recorded(tool(client, "get_trace", trace_id=production["bad"])[1])
+    assert first["spans_read"] == "1-1 of 2" and first["next_span_offset"] == 1
+    rest = recorded(tool(client, "get_trace", trace_id=production["bad"], span_offset=1)[1])
+    assert rest["spans_read"] == "2-2 of 2" and "next_span_offset" not in rest
+    assert {s["span_id"] for s in first["steps"]}.isdisjoint(s["span_id"] for s in rest["steps"])
+
+
+def test_a_key_is_rate_limited(client, monkeypatch):
+    from agentrel_api.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "mcp_requests_per_minute", 2)
+    assert call(client, "tools/list").status_code == 200
+    assert call(client, "tools/list").status_code == 200
+    r = call(client, "tools/list")
+    assert r.status_code == 429 and int(r.headers["Retry-After"]) >= 1
+    assert r.json()["error"]["code"] == "rate_limited"
+
+
+def test_a_person_is_asked_to_review_an_execution(client, api, evaluated):
+    [ex, *_] = api.get(f"/evaluation-runs/{evaluated['v2']}/executions", params={"status": "failed"})
+    task = recorded(
+        tool(
+            client,
+            "request_review",
+            path="/api/v1/mcp/write",
+            execution_id=ex["id"],
+            question="Did the agent refund without approval?",
+        )[1]
+    )
+    assert task["status"] == "open" and task["link"].endswith(f"/review/{task['task_id']}")
+    err, _ = tool(client, "request_review", execution_id=ex["id"])  # not on the read endpoint
+    assert err
+
+
+def test_a_failed_execution_draft_keeps_its_fixture(client, api, evaluated):
+    failed = api.get(f"/evaluation-runs/{evaluated['v2']}/executions", params={"status": "failed"})
+    ex = next(e for e in failed if e["case_key"] == "scenario:cs-high-value-approved")
+    draft = recorded(tool(client, "draft_regression_test", execution_id=ex["id"])[1])
+    assert draft["has_fixture"] is True and "review the YAML" in draft["next"]

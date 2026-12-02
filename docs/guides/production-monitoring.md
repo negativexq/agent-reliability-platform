@@ -147,7 +147,7 @@ environment (`secret:NAME` reads `AGENTREL_SECRET_NAME`):
 | `AGENTREL_ALLOWED_ALERT_HOSTS` | `localhost,127.0.0.1,hooks.slack.com` | hosts alerts may reach; `*.example.com` allowed |
 | `AGENTREL_ALERT_MAX_ATTEMPTS` | `6` | tries per delivery (3–10) before it is marked failed |
 | `AGENTREL_ALERT_TIMEOUT_S` | `10` | per request or SMTP session |
-| `AGENTREL_CONSOLE_URL` | `http://localhost:5173` | base of the finding link in messages |
+| `AGENTREL_CONSOLE_URL` | `http://localhost:5173` | base of the finding link in messages and of the links in MCP replies |
 | `AGENTREL_SMTP_HOST`, `_PORT`, `_USERNAME`, `_PASSWORD`, `_STARTTLS`, `_FROM` | port 587, STARTTLS on | SMTP relay for e-mail channels |
 
 **Delivery.** The alert is written in the same transaction as the finding change and sent by
