@@ -275,3 +275,95 @@ def test_the_key_role_and_workspace_limit_the_tools(client, production, capsys):
     assert err and "not found" in text
     err, _ = tool(client, "get_trace", key=outsider, trace_id=production["bad"])
     assert err
+
+
+def test_findings_and_monitor_results_page_with_the_cursor(client, api, worker, production):
+    # a second monitor and another bypass: two findings, three checked traces on cs-production
+    api.post(
+        "/monitors",
+        {"slug": "cs-second", "name": "Second", "agent": "customer-service", "assertions": [APPROVAL_CHECK]},
+    )
+    v2 = api.agent_version("customer-service", "2.0.0")["id"]
+    _ingest(api, v2, datetime.now(UTC), {"amount": 9000, "approval_id": None})
+    worker.drain()
+
+    first = recorded(tool(client, "list_findings", limit=1)[1])
+    second = recorded(tool(client, "list_findings", limit=1, cursor=first["next_cursor"])[1])
+    assert first["next_cursor"] and second["findings"]
+    assert first["findings"][0]["id"] != second["findings"][0]["id"]
+
+    a = recorded(tool(client, "monitor_results", monitor="cs-production", status="all", limit=1)[1])
+    b = recorded(
+        tool(
+            client, "monitor_results", monitor="cs-production", status="all", limit=1, cursor=a["next_cursor"]
+        )[1]
+    )
+    assert a["evaluations"][0]["trace_id"] != b["evaluations"][0]["trace_id"]
+
+
+@pytest.fixture
+def evaluated(api, worker):
+    """cs-regression run once on 1.0.0 (approval kept) and twice on 2.0.0 (approval bypass)."""
+    ids = demo.setup(api, ROOT, AGENT_URL, BACKEND_URL, log=lambda *_: None)
+
+    def run(version):
+        av = api.agent_version("customer-service", version)
+        return api.post(
+            "/evaluation-runs", {"agent_version_id": av["id"], "suite_id": ids["suite_id"], "repeat": 1}
+        )
+
+    v1, v2a, v2b = run("1.0.0"), run("2.0.0"), run("2.0.0")
+    worker.drain()
+    policy = api.get("/policies")[0]["latest"]["id"]
+    release = api.post(
+        "/releases",
+        {
+            "name": "customer-service@2.0.0",
+            "agent_version_id": api.agent_version("customer-service", "2.0.0")["id"],
+            "policy_version_id": policy,
+            "evaluation_run_ids": [v2a["id"], v2b["id"]],
+            "baseline_run_id": v1["id"],
+        },
+    )
+    return {"v1": v1["id"], "v2": v2a["id"], "v2b": v2b["id"], "release": release["id"]}
+
+
+def test_an_evaluation_trace_carries_its_assertion_results(client, api, evaluated):
+    failed = api.get(f"/evaluation-runs/{evaluated['v2']}/executions", params={"status": "failed"})
+    ex = next(e for e in failed if e["case_key"] == "scenario:cs-high-value-approved")
+    trace = recorded(tool(client, "get_trace", trace_id=ex["trace_id"])[1])
+    checks = trace["evaluation"]["checks"]
+    assert {c["evaluator"] for c in checks if c["status"] == "FAIL"} >= {"tool_order", "side_effect_count"}
+    assert any(c["status"] == "PASS" for c in checks)  # all of them, not only the failures
+    pinned = [c for c in checks if c.get("span_id")]
+    assert pinned
+    step = next(s for s in trace["steps"] if s["span_id"] == pinned[0]["span_id"])
+    assert pinned[0]["evaluator"] in {c["evaluator"] for c in step["checks"]}
+
+
+def test_a_run_is_read_with_get_run_and_resolve_points_to_it(client, evaluated):
+    hint = json.loads(tool(client, "resolve", ref=evaluated["v2"])[1])
+    assert hint["type"] == "evaluation_run" and hint["next"] == "get_run"
+    run = recorded(tool(client, "get_run", run_id=evaluated["v2"])[1])
+    assert run["status"] == "completed" and run["version"] == "2.0.0"
+    group = run["failure_groups"][0]
+    assert group["control"] == "approval_bypass" and group["sample_trace_ids"]
+
+
+def test_comparisons_keep_the_sample_and_name_the_run_of_a_multi_run_release(client, evaluated):
+    err, text = tool(client, "compare_versions", release=evaluated["release"])
+    assert err and evaluated["v2"] in text and evaluated["v2b"] in text  # which run? it asks
+    c = json.loads(
+        tool(client, "compare_versions", release=evaluated["release"], candidate_run=evaluated["v2b"])[1]
+    )
+    assert c["candidate"]["run_id"] == evaluated["v2b"]
+    success = next(m for m in c["metrics"] if m["metric"] == "task_success")
+    assert success["baseline_sample"]["n"] > 0 and "ci_low" in success["candidate_sample"]
+    err, text = tool(client, "compare_versions", release=evaluated["release"], candidate_run=evaluated["v1"])
+    assert err and "not one of this release's runs" in text
+
+
+def test_explain_gate_takes_sample_traces_from_the_failure_groups(client, evaluated):
+    gate = recorded(tool(client, "explain_gate", release=evaluated["release"])[1])
+    groups = gate["runs"][0]["failure_groups"]
+    assert groups and all(g["sample_trace_ids"] for g in groups)

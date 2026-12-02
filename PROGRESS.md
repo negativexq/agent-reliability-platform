@@ -526,7 +526,7 @@ Then the rest of the review's P0 list:
 
 ### MCP server (2026-12-02)
 
-- The API serves MCP over streamable HTTP. `/api/v1/mcp` has 13 read tools: resolve,
+- The API serves MCP over streamable HTTP. `/api/v1/mcp` has 13 read tools (14 with get_run, added below): resolve,
   search_traces, get_trace, list_findings, get_finding, monitor_results, explain_gate,
   compare_versions, draft_regression_test, validate_scenario, list_evaluators, list_agents and
   whoami. `/api/v1/mcp/write` adds save_scenario, start_evaluation_run, acknowledge_finding and
@@ -545,6 +545,24 @@ Then the rest of the review's P0 list:
   the call flagged. It explained the customer-service@2.0.0 block (approval_bypasses 24,
   critical_failures 36, with failure groups and sample traces) and compared it with 1.0.0.
   Claude Code as the client was not run: the nested CLI could not sign in from the shell.
+
+### MCP fixes from a review in Codex (2026-12-02)
+
+A review through Codex found these gaps, all confirmed in the code and covered by tests that
+failed first:
+
+- `list_findings` and `monitor_results` returned a `next_cursor` but took no cursor, so the
+  second page was out of reach. Both now take `cursor`.
+- `get_trace` dropped an evaluation trace's assertion results. It now returns every result, PASS
+  ones included, and attaches each to the step it points at.
+- `compare_versions` kept only the rates. Rate metrics now carry their sample (successes, n)
+  and 95% interval, and scenarios show passed/n. For a release with several runs it used to pick
+  the first one silently; it now asks for `candidate_run` and lists the runs.
+- `resolve` on a run suggested `compare_versions`, which needs more than a run id. The new
+  `get_run` shows a run's status, sample and failure groups, and `resolve` points to it.
+- `explain_gate` fetched every failed execution to show three traces. Failure groups now carry
+  `sample_trace_ids` in the REST API, and the tool uses them.
+- Checked on the showcase data, on a separate port, with the SDK client.
 
 ### CI release gate fixed (2026-12-02)
 

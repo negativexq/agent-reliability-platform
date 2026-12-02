@@ -86,6 +86,23 @@ def failure_groups(db: Session, workspace_id: UUID, run_id: UUID) -> dict[str, A
     failing_executions = {e for g in groups.values() for e in g["_execs"]}
     out = [_finish(g) for g in groups.values()]
     out.sort(key=lambda g: (not g["required"], -SEVERITY_RANK.get(g["severity"], 0), -g["executions"]))
+    # the traces of the sample executions, so a reader can open one without listing the run
+    from agentrel_api.modules.tracing.models import Trace
+
+    samples = {e for g in out for e in g["sample_execution_ids"]}
+    traces = (
+        dict(
+            db.execute(
+                select(Trace.execution_id, Trace.trace_id).where(
+                    Trace.workspace_id == workspace_id, Trace.execution_id.in_(samples)
+                )
+            ).all()
+        )
+        if samples
+        else {}
+    )
+    for g in out:
+        g["sample_trace_ids"] = [traces[e] for e in g["sample_execution_ids"] if e in traces]
     return {"run_id": run_id, "failing_executions": len(failing_executions), "groups": out}
 
 

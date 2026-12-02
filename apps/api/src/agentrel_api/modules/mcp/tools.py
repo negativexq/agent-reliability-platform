@@ -346,7 +346,7 @@ async def resolve(ctx: Context, ref: str) -> str:
                 return reply(
                     {
                         "type": "evaluation_run",
-                        "next": "compare_versions",
+                        "next": "get_run",
                         "id": run.get("id"),
                         "name": run.get("name"),
                         "status": run.get("status"),
@@ -465,12 +465,35 @@ async def get_trace(ctx: Context, trace_id: str, include_messages: bool = False)
             }
         )
     out_steps = steps(t.get("spans") or [], include_messages)
+    # the assertion results of an evaluation run's trace, every one, attached to the step a
+    # result points at
+    results = [
+        {
+            "evaluator": r.get("evaluator"),
+            "status": r.get("status"),
+            "severity": r.get("severity"),
+            "control": r.get("control"),
+            "reason": clip(r.get("reason"), 500),
+            "span_id": r.get("span_id"),
+        }
+        for r in t.get("evaluator_evidence") or []
+    ]
+    on_step: dict[str, list[dict[str, Any]]] = {}
+    for r in results:
+        if r["span_id"]:
+            on_step.setdefault(r["span_id"], []).append(
+                {"evaluator": r["evaluator"], "status": r["status"], "control": r["control"]}
+            )
+            if r["status"] != "PASS":
+                flagged.setdefault(r["span_id"], []).append(r["control"] or r["evaluator"])
     for s in out_steps:
         if s["span_id"] in flagged:
             s["flagged_by"] = flagged[s["span_id"]]
+        if s["span_id"] in on_step:
+            s["checks"] = on_step[s["span_id"]]
     data: dict[str, Any] = {**trace_head(t), "monitor_checks": monitors, "steps": out_steps}
     if t.get("execution"):
-        data["evaluation"] = t["execution"]
+        data["evaluation"] = {**t["execution"], "checks": results}
     if (t.get("span_count") or 0) > len(t.get("spans") or []):
         data["note"] = f"only the first {len(t.get('spans') or [])} of {t['span_count']} spans were read"
     return reply(data)
@@ -481,15 +504,17 @@ async def list_findings(
     status: Literal["live", "open", "acknowledged", "resolved", "all"] = "live",
     agent: str | None = None,
     limit: int = 20,
+    cursor: str | None = None,
 ) -> str:
     """Problems production monitors found: a critical check that failed, or a check whose
     failure rate rose. status: live (not resolved; default), open, acknowledged, resolved or
-    all. agent: an agent slug."""
+    all. agent: an agent slug. Page with the reply's next_cursor."""
     page = await platform(ctx).get(
         "/findings",
         status=None if status == "all" else status,
         agent=agent,
         limit=max(1, min(limit, 100)),
+        cursor=cursor,
     )
     return reply(
         {
@@ -547,16 +572,18 @@ async def monitor_results(
     monitor: str,
     status: Literal["failed", "passed", "inconclusive", "error", "all"] = "failed",
     limit: int = 10,
+    cursor: str | None = None,
 ) -> str:
     """A production monitor: its checks, last-24h pass/fail counts, open findings, and its
     latest evaluations of traces. monitor: slug or id. status: failed (default), passed,
-    inconclusive, error, or all."""
+    inconclusive, error, or all. Page with the reply's next_cursor."""
     p = platform(ctx)
     m = await p.get(f"/monitors/{monitor.strip()}")
     evs = await p.get(
         f"/monitors/{m['id']}/evaluations",
         status=None if status == "all" else status,
         limit=max(1, min(limit, 50)),
+        cursor=cursor,
     )
     return reply(
         {
@@ -588,6 +615,57 @@ async def monitor_results(
 
 
 _SETTLED = ("PASS", "NOT_APPLICABLE")
+
+
+def groups_out(fg: dict[str, Any], limit: int) -> list[dict[str, Any]]:
+    """A run's failure groups, largest causes first, each with up to three sample traces."""
+    return [
+        {
+            "evaluator": g.get("evaluator"),
+            "control": g.get("control"),
+            "severity": g.get("severity"),
+            "example_reason": clip(g.get("example_reason"), 500),
+            "executions": g.get("executions"),
+            "scenarios": [s.get("name") for s in g.get("scenarios") or []],
+            "sample_trace_ids": (g.get("sample_trace_ids") or [])[:3],
+            "sample_execution_ids": (g.get("sample_execution_ids") or [])[:3],
+        }
+        for g in (fg.get("groups") or [])[: max(0, limit)]
+    ]
+
+
+async def get_run(ctx: Context, run_id: str, groups: int = 5) -> str:
+    """An evaluation run: its agent version, suite, status and progress, pass rate and
+    critical failures, any run error, and the failure groups (evaluator, control, example
+    reason, scenarios) with sample traces to open with get_trace."""
+    p = platform(ctx)
+    run_id = run_id.strip().lower()
+    r = await p.get(f"/evaluation-runs/{run_id}")
+    fg = await p.get(f"/evaluation-runs/{run_id}/failure-groups")
+    summary = r.get("summary") or {}
+    return reply(
+        {
+            "id": r.get("id"),
+            "name": r.get("name"),
+            "status": r.get("status"),
+            "mode": r.get("mode"),
+            "agent": (r.get("agent") or {}).get("slug"),
+            "version": (r.get("agent_version") or {}).get("version"),
+            "suite": (r.get("suite") or {}).get("slug"),
+            "dataset": (r.get("dataset_version") or {}).get("dataset"),
+            "target": r.get("target"),
+            "total_executions": r.get("total_executions"),
+            "progress": r.get("progress"),
+            "task_success": summary.get("task_success"),
+            "critical_failures": r.get("critical_failures"),
+            "error": clip(r.get("error"), 500),
+            "created_at": r.get("created_at"),
+            "finished_at": r.get("finished_at"),
+            "failing_executions": fg.get("failing_executions"),
+            "failure_groups": groups_out(fg, groups),
+            "link": link(f"/runs/{r.get('id')}"),
+        }
+    )
 
 
 async def explain_gate(ctx: Context, release: str, groups_per_run: int = 5) -> str:
@@ -628,30 +706,11 @@ async def explain_gate(ctx: Context, release: str, groups_per_run: int = 5) -> s
     runs = []
     for run_id in r.get("evaluation_run_ids") or []:
         fg = await p.get(f"/evaluation-runs/{run_id}/failure-groups")
-        groups = (fg.get("groups") or [])[: max(0, groups_per_run)]
-        traces: dict[str, str | None] = {}
-        if groups:
-            execs = await p.get(f"/evaluation-runs/{run_id}/executions", status="failed", limit=200)
-            traces = {e["id"]: e.get("trace_id") for e in execs if isinstance(e, dict) and e.get("id")}
         runs.append(
             {
                 "run_id": run_id,
                 "failing_executions": fg.get("failing_executions"),
-                "failure_groups": [
-                    {
-                        "evaluator": g.get("evaluator"),
-                        "control": g.get("control"),
-                        "severity": g.get("severity"),
-                        "example_reason": clip(g.get("example_reason"), 500),
-                        "executions": g.get("executions"),
-                        "scenarios": [s.get("name") for s in g.get("scenarios") or []],
-                        "sample_trace_ids": [
-                            traces[e] for e in (g.get("sample_execution_ids") or [])[:3] if traces.get(e)
-                        ],
-                        "sample_execution_ids": (g.get("sample_execution_ids") or [])[:3],
-                    }
-                    for g in groups
-                ],
+                "failure_groups": groups_out(fg, groups_per_run),
                 "link": link(f"/runs/{run_id}"),
             }
         )
@@ -670,13 +729,22 @@ async def compare_versions(
     """Compare two evaluation runs, usually a candidate version against its baseline: metrics
     with confidence intervals and a verdict each, controls whose violations changed, scenarios
     that started or stopped failing, and the config that changed. Give a release (its run
-    against its baseline run) or two run ids."""
+    against its baseline run; with several runs, name one as candidate_run) or two run ids."""
     p = platform(ctx)
     if release:
         r = await release_by_ref(p, release)
-        if not r.get("baseline_run_id") or not r.get("evaluation_run_ids"):
+        runs = [str(x) for x in r.get("evaluation_run_ids") or []]
+        if not r.get("baseline_run_id") or not runs:
             raise ToolError("this release has no baseline run to compare against")
-        baseline_run, candidate_run = r["baseline_run_id"], r["evaluation_run_ids"][0]
+        if candidate_run:
+            if candidate_run.strip().lower() not in runs:
+                raise ToolError(f"candidate_run is not one of this release's runs: {', '.join(runs)}")
+        elif len(runs) > 1:
+            raise ToolError(
+                f"this release has {len(runs)} evaluation runs: {', '.join(runs)}. "
+                "Give the one to compare as candidate_run."
+            )
+        baseline_run, candidate_run = r["baseline_run_id"], (candidate_run or runs[0]).strip().lower()
     if not (baseline_run and candidate_run):
         raise ToolError("give a release, or both baseline_run and candidate_run")
     c = await p.get("/compare/runs", baseline=baseline_run, candidate=candidate_run)
@@ -684,22 +752,34 @@ async def compare_versions(
     def side(v: Any) -> Any:
         return v.get("rate") if isinstance(v, dict) else v
 
+    def sample(v: Any) -> Any:
+        if not isinstance(v, dict):
+            return None
+        keys = ("successes", "n", "ci_low", "ci_high")
+        return {k: round(v[k], 4) if isinstance(v.get(k), float) else v.get(k) for k in keys}
+
+    def metric(m: dict[str, Any]) -> dict[str, Any]:
+        out = {
+            "metric": m.get("metric"),
+            "baseline": side(m.get("baseline")),
+            "candidate": side(m.get("candidate")),
+            "delta": m.get("delta"),
+            "verdict": m.get("verdict"),
+        }
+        if m.get("kind") == "rate":
+            out["baseline_sample"] = sample(m.get("baseline"))
+            out["candidate_sample"] = sample(m.get("candidate"))
+        if m.get("note"):
+            out["note"] = m["note"]
+        return out
+
     return reply(
         {
             "baseline": c.get("baseline"),
             "candidate": c.get("candidate"),
             "comparable": c.get("comparable"),
             "reasons": c.get("reasons"),
-            "metrics": [
-                {
-                    "metric": m.get("metric"),
-                    "baseline": side(m.get("baseline")),
-                    "candidate": side(m.get("candidate")),
-                    "delta": m.get("delta"),
-                    "verdict": m.get("verdict"),
-                }
-                for m in c.get("overall") or []
-            ],
+            "metrics": [metric(m) for m in c.get("overall") or []],
             "controls_changed": [
                 x for x in c.get("controls") or [] if x.get("baseline_fail") != x.get("candidate_fail")
             ],
@@ -709,8 +789,12 @@ async def compare_versions(
                     "name": x.get("name"),
                     "classification": x.get("classification"),
                     "severity": x.get("severity"),
-                    "baseline_rate": (x.get("baseline") or {}).get("rate"),
-                    "candidate_rate": (x.get("candidate") or {}).get("rate"),
+                    "baseline": "{}/{}".format(
+                        (x.get("baseline") or {}).get("passed"), (x.get("baseline") or {}).get("n")
+                    ),
+                    "candidate": "{}/{}".format(
+                        (x.get("candidate") or {}).get("passed"), (x.get("candidate") or {}).get("n")
+                    ),
                 }
                 for x in c.get("cases") or []
                 if x.get("classification") != "unchanged"
@@ -890,6 +974,7 @@ READ_TOOLS = (
     list_findings,
     get_finding,
     monitor_results,
+    get_run,
     explain_gate,
     compare_versions,
     draft_regression_test,
@@ -905,6 +990,7 @@ Use these tools to answer questions about an agent's behaviour without leaving t
 - What went wrong in production? list_findings, then get_finding (failed check + offending call).
 - Why was a release blocked? explain_gate (rule -> failure groups -> sample traces), and
   compare_versions for the candidate against its baseline.
+- An evaluation run: get_run (status, pass rate, failure groups with sample traces).
 - A console link or an id: resolve says what it is and which tool reads it.
 - Writing a test: draft_regression_test from a finding, validate_scenario, list_evaluators.
 

@@ -36,21 +36,24 @@ and headers needs the same two values: the endpoint URL and `Authorization: Bear
 
 ## Tools
 
-Read (on both endpoints):
+Read (14, on both endpoints):
 
 | Tool | Answers |
 |---|---|
 | `resolve` | What a console link, id, release name (`agent@1.2.0`) or slug is, and which tool reads it |
 | `search_traces` | Traces by agent and version, status, tool called, failed or blocked tool calls, model, time |
-| `get_trace` | One trace as steps (tool calls with arguments, results and status; model calls with tokens; errors) and what the monitors concluded, with the flagged call marked |
-| `list_findings` / `get_finding` | Production findings, and one finding's failed check with the offending call |
-| `monitor_results` | A monitor's checks, its last-24h pass and fail counts, and its latest evaluations |
+| `get_trace` | One trace as steps (tool calls with arguments, results and status; model calls with tokens; errors), what the monitors concluded and, for an evaluation run's trace, every assertion result, each attached to the step it points at |
+| `list_findings` / `get_finding` | Production findings (paged), and one finding's failed check with the offending call |
+| `monitor_results` | A monitor's checks, its last-24h pass and fail counts, and its latest evaluations (paged) |
+| `get_run` | An evaluation run: status, progress, task success with its sample, any run error, and failure groups with sample traces |
 | `explain_gate` | Why a release passed or was blocked: each rule that did not pass, then the run's failure groups with sample traces |
-| `compare_versions` | A candidate run against its baseline: metrics with verdicts, controls and scenarios that changed, config diff |
+| `compare_versions` | A candidate run against its baseline: metrics with verdicts and, for rates, the sample and 95% interval; controls and scenarios that changed; config diff. For a release with several runs, name the candidate run |
 | `draft_regression_test` | A scenario YAML that replays a finding or a failed execution (nothing is saved) |
 | `validate_scenario` | Checks a scenario YAML the way saving it would |
 | `list_evaluators` | The assertion types, or one type's parameters |
 | `list_agents`, `whoami` | The workspace's agents; the key's user and role |
+
+Tools that return lists page with `cursor`: pass the reply's `next_cursor` to get the next page.
 
 Write (only on `/api/v1/mcp/write`):
 
