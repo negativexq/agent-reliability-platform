@@ -6,6 +6,8 @@ dependencies = []
 
 [tool.uv.workspace]
 members = ["apps/api", "packages/cli", "packages/sdk", "packages/guardrails", "examples/customer-service", "examples/sdk-agent", "examples/trip-desk"]
+# a standalone project with its own lock: framework dependencies stay out of the platform
+exclude = ["examples/langgraph-agent"]
 
 [tool.uv.sources]
 agentrel-api = { workspace = true }

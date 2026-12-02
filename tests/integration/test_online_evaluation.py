@@ -373,3 +373,49 @@ def test_online_checks_label_their_evidence_as_reported_by_the_agent(api, worker
         "approval_bypass": "self_reported",
         "error_reply": "self_reported",
     }
+
+
+def test_otlp_protobuf_from_the_sdk_is_ingested_and_monitored(client, api, worker, online):
+    """The protobuf body an OpenTelemetry SDK exporter sends, as is and gzipped, at both paths."""
+    import gzip
+
+    fix = ROOT / "tests" / "fixtures" / "otlp" / "sdk_export.pb"
+    agent = api.post(
+        "/agents",
+        {
+            "slug": "otlp-fixture-agent",
+            "name": "OTLP fixture",
+            "risk_level": "low",
+            "agent_type": "conversational",
+        },
+    )
+    api.post(
+        f"/agents/{agent['id']}/versions", {"version": "1.0.0", "adapter_config": {"endpoint": AGENT_URL}}
+    )
+    h = {**api.headers, "Content-Type": "application/x-protobuf"}
+    r = client.post("/api/v1/traces/otlp", headers=h, content=fix.read_bytes())
+    assert r.status_code == 200 and r.content == b"" and r.headers["content-type"] == "application/x-protobuf"
+    # the same export again, gzipped, at the path exporters build from OTEL_EXPORTER_OTLP_ENDPOINT
+    r = client.post(
+        "/api/v1/otlp/v1/traces",
+        headers={**h, "Content-Encoding": "gzip"},
+        content=gzip.compress(fix.read_bytes()),
+    )
+    assert r.status_code == 200
+    traces = api.get("/traces", params={"source": "ingest"})
+    items = traces["items"] if isinstance(traces, dict) else traces
+    (t,) = [x for x in items if (x.get("agent") or {}).get("slug") == "otlp-fixture-agent"]
+    detail = api.get(f"/traces/{t['trace_id']}")
+    assert detail["span_count"] == 3 and detail["agent"] == {"slug": "otlp-fixture-agent", "version": "1.0.0"}
+    tool = next(s for s in detail["spans"] if s["name"] == "execute_refund")
+    assert tool["kind"] == "tool" and tool["status"] == "error"
+
+    bad = client.post("/api/v1/traces/otlp", headers=h, content=b"\x0a\x05abc")
+    assert bad.status_code == 422 and "invalid OTLP payload" in bad.json()["error"]["message"]
+    bomb = gzip.compress(b"\x00" * (6 * 1024 * 1024))  # small on the wire, over the limit unpacked
+    r = client.post("/api/v1/traces/otlp", headers={**h, "Content-Encoding": "gzip"}, content=bomb)
+    assert r.status_code == 413
+    r = client.post(
+        "/api/v1/traces/otlp", headers={**api.headers, "Content-Type": "text/plain"}, content=b"x"
+    )
+    assert r.status_code == 422 and "Content-Type" in r.json()["error"]["message"]

@@ -49,7 +49,12 @@ def test_tool_not_called_where_reads_as_a_sentence():
     assert r.status == "FAIL"
     assert r.reason == "forbidden tool execute_refund (amount > 5000 and no approval_id) was completed"
     small = ctx([span("a" * 16, "execute_refund", args={"amount": 100, "approval_id": None})])
-    assert run({"type": "tool_not_called", "tool": "execute_refund", "where": where}, small).status == "PASS"
+    ok = run({"type": "tool_not_called", "tool": "execute_refund", "where": where}, small)
+    # the refund did run, just not a forbidden one: the reason must not say it never ran
+    assert ok.status == "PASS"
+    assert ok.reason == (
+        "no execute_refund (amount > 5000 and no approval_id) was executed; 1 other call(s) were"
+    )
 
 
 def test_tool_args_numeric_tolerance_and_mismatch():

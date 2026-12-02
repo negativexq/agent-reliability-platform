@@ -46,3 +46,8 @@ def brief_errors(exc: Any, limit: int = 500) -> str:
         for e in exc.errors(include_url=False)
     ]
     return "; ".join(parts)[:limit]
+
+
+class PayloadTooLarge(AppError):
+    status_code = 413
+    code = "payload_too_large"

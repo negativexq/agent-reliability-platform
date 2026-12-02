@@ -194,3 +194,167 @@ def to_eval_dict(span: dict[str, Any]) -> dict[str, Any]:
         if isinstance(out.get(k), datetime):
             out[k] = out[k].astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
     return out
+
+
+# ----------------------------------------------------------------------------- OTLP protobuf
+# OTLP/HTTP with `Content-Type: application/x-protobuf` is what OpenTelemetry SDK exporters
+# send by default. Rather than depend on the generated protobuf classes, this reads the few
+# messages of opentelemetry/proto/collector/trace/v1 that ingest needs straight from the wire
+# format and turns them into the protobuf JSON mapping, which `from_otlp_json` already reads.
+# Unknown fields are skipped, as protobuf requires. Nesting is bounded (attribute values can
+# nest arrays and maps) so a crafted payload cannot exhaust the stack.
+
+_MAX_VALUE_DEPTH = 16
+
+
+def _varint(buf: bytes, i: int) -> tuple[int, int]:
+    result = shift = 0
+    while True:
+        if i >= len(buf) or shift > 63:
+            raise SpanFormatError("truncated or oversized varint")
+        b = buf[i]
+        i += 1
+        result |= (b & 0x7F) << shift
+        if not b & 0x80:
+            return result, i
+        shift += 7
+
+
+def _fields(buf: bytes) -> Any:
+    """Yields (field number, wire type, value): int for varint, bytes for fixed and length-delimited."""
+    i = 0
+    while i < len(buf):
+        key, i = _varint(buf, i)
+        field, wt = key >> 3, key & 7
+        if field == 0:
+            raise SpanFormatError("field number 0")
+        if wt == 0:
+            v, i = _varint(buf, i)
+            yield field, wt, v
+        elif wt == 1:
+            if i + 8 > len(buf):
+                raise SpanFormatError("truncated fixed64")
+            yield field, wt, buf[i : i + 8]
+            i += 8
+        elif wt == 2:
+            n, i = _varint(buf, i)
+            if i + n > len(buf):
+                raise SpanFormatError("length-delimited field runs past the end")
+            yield field, wt, buf[i : i + n]
+            i += n
+        elif wt == 5:
+            if i + 4 > len(buf):
+                raise SpanFormatError("truncated fixed32")
+            yield field, wt, buf[i : i + 4]
+            i += 4
+        else:
+            raise SpanFormatError(f"unsupported wire type {wt}")
+
+
+def _text(b: Any) -> str:
+    if not isinstance(b, bytes):
+        raise SpanFormatError("expected a string field")
+    try:
+        return b.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise SpanFormatError("string field is not UTF-8") from exc
+
+
+def _u64(b: Any) -> int:
+    if not isinstance(b, bytes) or len(b) != 8:
+        raise SpanFormatError("expected a fixed64 field")
+    return int.from_bytes(b, "little")
+
+
+def _pb_any(buf: bytes, depth: int) -> dict[str, Any]:
+    import base64
+    import struct
+
+    if depth > _MAX_VALUE_DEPTH:
+        raise SpanFormatError("attribute value nested too deeply")
+    out: dict[str, Any] = {}
+    for f, wt, v in _fields(buf):
+        if f == 1 and wt == 2:
+            out = {"stringValue": _text(v)}
+        elif f == 2 and wt == 0:
+            out = {"boolValue": bool(v)}
+        elif f == 3 and wt == 0:
+            out = {"intValue": str(v - (1 << 64) if v >= 1 << 63 else v)}
+        elif f == 4 and wt == 1:
+            out = {"doubleValue": struct.unpack("<d", v)[0]}
+        elif f == 5 and wt == 2:
+            out = {
+                "arrayValue": {
+                    "values": [_pb_any(x, depth + 1) for g, w, x in _fields(v) if g == 1 and w == 2]
+                }
+            }
+        elif f == 6 and wt == 2:
+            out = {
+                "kvlistValue": {
+                    "values": [_pb_kv(x, depth + 1) for g, w, x in _fields(v) if g == 1 and w == 2]
+                }
+            }
+        elif f == 7 and wt == 2:
+            out = {"bytesValue": base64.b64encode(v).decode()}
+    return out
+
+
+def _pb_kv(buf: bytes, depth: int = 0) -> dict[str, Any]:
+    key, value = "", {}
+    for f, wt, v in _fields(buf):
+        if f == 1 and wt == 2:
+            key = _text(v)
+        elif f == 2 and wt == 2:
+            value = _pb_any(v, depth)
+    return {"key": key, "value": value}
+
+
+def _pb_span(buf: bytes) -> dict[str, Any]:
+    s: dict[str, Any] = {"attributes": [], "events": []}
+    for f, wt, v in _fields(buf):
+        if wt == 2 and f in (1, 2, 4):
+            s[{1: "traceId", 2: "spanId", 4: "parentSpanId"}[f]] = v.hex()
+        elif f == 5 and wt == 2:
+            s["name"] = _text(v)
+        elif f == 7 and wt == 1:
+            s["startTimeUnixNano"] = str(_u64(v))
+        elif f == 8 and wt == 1:
+            s["endTimeUnixNano"] = str(_u64(v))
+        elif f == 9 and wt == 2:
+            s["attributes"].append(_pb_kv(v))
+        elif f == 11 and wt == 2:
+            ev: dict[str, Any] = {}
+            for g, w, x in _fields(v):
+                if g == 1 and w == 1:
+                    ev["timeUnixNano"] = str(_u64(x))
+                elif g == 2 and w == 2:
+                    ev["name"] = _text(x)
+            s["events"].append(ev)
+        elif f == 15 and wt == 2:
+            s["status"] = {"code": next((x for g, w, x in _fields(v) if g == 3 and w == 0), 0)}
+    if not s.get("parentSpanId"):
+        s.pop("parentSpanId", None)
+    return s
+
+
+def from_otlp_protobuf(data: bytes) -> list[dict[str, Any]]:
+    """Spans of an OTLP ExportTraceServiceRequest in protobuf encoding."""
+    payload: dict[str, Any] = {"resourceSpans": []}
+    try:
+        for f, wt, rs in _fields(data):
+            if f != 1 or wt != 2:
+                continue
+            entry: dict[str, Any] = {"resource": {"attributes": []}, "scopeSpans": []}
+            for g, w, x in _fields(rs):
+                if g == 1 and w == 2:
+                    entry["resource"]["attributes"] = [
+                        _pb_kv(a) for h, y, a in _fields(x) if h == 1 and y == 2
+                    ]
+                elif g == 2 and w == 2:
+                    entry["scopeSpans"].append(
+                        {"spans": [_pb_span(sp) for h, y, sp in _fields(x) if h == 2 and y == 2]}
+                    )
+            payload["resourceSpans"].append(entry)
+    except RecursionError as exc:  # pragma: no cover - bounded by _MAX_VALUE_DEPTH
+        raise SpanFormatError("message nested too deeply") from exc
+    return from_otlp_json(payload)

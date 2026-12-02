@@ -13,7 +13,9 @@ either:
 
 - the native ingest, `POST /api/v1/traces/ingest {"spans": [...], "agent_version_id": "<uuid>"}`.
   The version must belong to your workspace (422 otherwise);
-- or OTLP/JSON, `POST /api/v1/traces/otlp`, with the OpenTelemetry resource attributes
+- or OTLP/HTTP, protobuf (what OpenTelemetry exporters send by default) or JSON, optionally
+  gzipped, at `POST /api/v1/traces/otlp` or `POST /api/v1/otlp/v1/traces` (the path exporters
+  build from `OTEL_EXPORTER_OTLP_ENDPOINT=<api>/api/v1/otlp`), with the OpenTelemetry resource attributes
   `service.name` (the agent's slug) and `service.version` (a registered version). Resource
   attributes (`service.name`, `service.version`, `deployment.environment`) are kept on every span.
 

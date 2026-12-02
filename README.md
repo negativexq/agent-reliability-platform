@@ -285,10 +285,20 @@ class OrderAssistant:
 app = create_app(OrderAssistant())  # uvicorn my_agent:app --port 8200
 ```
 
-Production traces arrive through the native ingest endpoint or as OTLP/JSON with the standard
-OpenTelemetry resource attributes. See the [SDK guide](docs/guides/sdk.md), the
-[integration and trace spec](docs/guides/agent-integration.md) and
-[production monitoring](docs/guides/production-monitoring.md).
+Agents built on LangGraph, the OpenAI Agents SDK, CrewAI, PydanticAI or LlamaIndex need no SDK
+at all for production monitoring. Turn on their OpenTelemetry instrumentation and point the
+standard OTLP exporter at the platform; it reads the OpenTelemetry GenAI and OpenInference
+conventions those frameworks write.
+
+```bash
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:8000/api/v1/otlp
+export OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer <telemetry key>"
+```
+
+[`examples/langgraph-agent`](examples/langgraph-agent) is a LangGraph agent on a local model whose
+approval bypass a monitor catches this way. See [agents built on frameworks](docs/guides/framework-integration.md),
+the [SDK guide](docs/guides/sdk.md), the [integration and trace spec](docs/guides/agent-integration.md)
+and [production monitoring](docs/guides/production-monitoring.md).
 
 ## Gate releases in CI/CD
 
@@ -322,6 +332,7 @@ blocked and refused promotion, or the job fails. See the [CI/CD guide](docs/guid
 | **Policies** | Versioned YAML: quality bars, must-never-happen rules, latency and cost, regressions, security, judge and test-strength requirements | [Policy spec](docs/guides/policy-spec.md) |
 | **Releases & environments** | Image-bound artifacts, gated promotion, protected environments and rollback | [Deployments](docs/guides/deployments.md) |
 | **Production monitoring** | Monitors, findings, alerts and trace → regression test | [Production monitoring](docs/guides/production-monitoring.md) |
+| **Framework agents** | OTLP/HTTP protobuf or JSON ingest, OpenTelemetry GenAI and OpenInference spans, telemetry keys, a Collector config | [Agents built on frameworks](docs/guides/framework-integration.md) |
 | **CI/CD** | `agentrel` CLI with JUnit output and gate exit codes | [CI/CD](docs/guides/ci-cd.md) |
 
 Design notes: [architecture](docs/architecture/overview.md), [decision records](docs/adr),

@@ -1,24 +1,33 @@
+import json
+import zlib
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import array, insert
 from sqlalchemy.orm import Session
 
 from agentrel_api.core.auth import Principal, ingester, reader
+from agentrel_api.core.config import get_settings
 from agentrel_api.core.db import get_db, utcnow
-from agentrel_api.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
+from agentrel_api.core.errors import Conflict, Forbidden, NotFound, PayloadTooLarge, ValidationFailed
 from agentrel_api.core.pagination import page
 from agentrel_api.modules.agents.models import Agent, AgentVersion
 from agentrel_api.modules.evaluations.models import EvaluationResult, ScenarioExecution
 from agentrel_api.modules.monitoring import service as monitoring
 from agentrel_api.modules.tracing import metrics, sessions, usage
 from agentrel_api.modules.tracing.models import Span, Trace, TraceSession
-from agentrel_api.modules.tracing.normalize import SpanFormatError, from_otlp_json, normalize_span
+from agentrel_api.modules.tracing.normalize import (
+    SpanFormatError,
+    from_otlp_json,
+    from_otlp_protobuf,
+    normalize_span,
+)
 
 router = APIRouter(tags=["traces"])
 
@@ -227,16 +236,73 @@ def ingest_native(body: NativeIngest, db: Session = Depends(get_db), p: Principa
     return _store(db, p, spans, body.agent_version_id)
 
 
-@router.post("/traces/otlp", status_code=202)
-def ingest_otlp(body: dict[str, Any], db: Session = Depends(get_db), p: Principal = Depends(ingester)):
-    """OTLP/HTTP JSON payload (`resourceSpans`). Protobuf is not accepted (use a collector)."""
+@dataclass(frozen=True)
+class OtlpBody:
+    data: bytes
+    protobuf: bool
+
+
+async def otlp_body(request: Request) -> OtlpBody:
+    """The raw OTLP/HTTP body, gunzipped, within `max_request_bytes` before and after."""
+    limit = get_settings().max_request_bytes
+    chunks, size = [], 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > limit:
+            raise PayloadTooLarge("request body too large")
+        chunks.append(chunk)
+    data = b"".join(chunks)
+    encoding = request.headers.get("content-encoding", "").lower().strip()
+    if encoding == "gzip":
+        d = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        try:
+            data = d.decompress(data, limit + 1)
+        except zlib.error as exc:
+            raise ValidationFailed(f"invalid gzip body: {exc}") from exc
+        if len(data) > limit or d.unconsumed_tail:
+            raise PayloadTooLarge("request body too large once decompressed")
+    elif encoding not in ("", "identity"):
+        raise ValidationFailed(f"unsupported Content-Encoding '{encoding}' (use gzip or none)")
+    ctype = request.headers.get("content-type", "application/json").split(";")[0].strip().lower()
+    if ctype not in ("application/x-protobuf", "application/protobuf", "application/json"):
+        raise ValidationFailed(
+            f"unsupported Content-Type '{ctype}' (use application/x-protobuf or application/json)"
+        )
+    return OtlpBody(data, ctype != "application/json")
+
+
+_OTLP_DOC = {
+    "requestBody": {
+        "required": True,
+        "content": {
+            "application/x-protobuf": {"schema": {"type": "string", "format": "binary"}},
+            "application/json": {"schema": {"type": "object"}},
+        },
+    }
+}
+
+
+@router.post("/traces/otlp", status_code=202, openapi_extra=_OTLP_DOC)
+@router.post("/otlp/v1/traces", status_code=202, openapi_extra=_OTLP_DOC, include_in_schema=False)
+def ingest_otlp(
+    body: OtlpBody = Depends(otlp_body), db: Session = Depends(get_db), p: Principal = Depends(ingester)
+) -> Any:
+    """OTLP/HTTP trace export, protobuf (what OpenTelemetry SDK exporters send by default) or
+    JSON, optionally gzipped. `/otlp/v1/traces` is the same endpoint at the path exporters
+    derive from `OTEL_EXPORTER_OTLP_ENDPOINT=<api>/api/v1/otlp`."""
     try:
-        spans = from_otlp_json(body)
-    except (SpanFormatError, ValueError, KeyError, TypeError) as exc:
+        spans = (
+            from_otlp_protobuf(body.data) if body.protobuf else from_otlp_json(json.loads(body.data or b"{}"))
+        )
+    except (SpanFormatError, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise ValidationFailed(f"invalid OTLP payload: {exc}") from exc
     if len(spans) > 5000:
         raise ValidationFailed("too many spans in one request")
-    return _store(db, p, spans, None)
+    out = _store(db, p, spans, None)
+    if body.protobuf:
+        # OTLP/HTTP: success is 200 with an (empty) ExportTraceServiceResponse in the request's encoding
+        return Response(status_code=200, media_type="application/x-protobuf")
+    return out
 
 
 @router.get("/traces")

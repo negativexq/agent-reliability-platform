@@ -1,0 +1,42 @@
+# OpenTelemetry Collector forwarding traces to AgentReliability.
+#
+# Agents export to the Collector as usual (OTLP gRPC :4317 or HTTP :4318); the Collector
+# batches and sends them to the platform's OTLP/HTTP endpoint as gzipped protobuf. The
+# otlphttp exporter appends /v1/traces to `endpoint`, which the platform serves.
+#
+#   AGENTREL_OTLP_ENDPOINT=http://agentrel-api:8000/api/v1/otlp
+#   AGENTREL_TELEMETRY_KEY=<a telemetry key of the agent, or an engineer key>
+#
+# Every span must carry the resource attributes service.name (the agent's slug) and
+# service.version (a registered version), or the platform stores it without monitoring it.
+# A telemetry key only accepts traces of its own agent: run one pipeline per agent, or use an
+# engineer key for a shared Collector.
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  # spans of one trace usually leave together; the platform checks a trace once its root ended
+  batch:
+    timeout: 5s
+    send_batch_size: 512
+    send_batch_max_size: 4096  # the platform accepts up to 5000 spans per request
+
+exporters:
+  otlphttp/agentrel:
+    endpoint: ${env:AGENTREL_OTLP_ENDPOINT}
+    encoding: proto
+    compression: gzip
+    headers:
+      Authorization: Bearer ${env:AGENTREL_TELEMETRY_KEY}
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlphttp/agentrel]

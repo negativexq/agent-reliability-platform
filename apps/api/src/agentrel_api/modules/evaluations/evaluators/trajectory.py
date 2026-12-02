@@ -93,9 +93,8 @@ class ToolNotCalled(_Traj):
 
     def evaluate(self, ctx: EvaluationContext, p: ToolNotCalledParams) -> EvaluationResult:
         statuses = REACHED_BACKEND + (["blocked"] if p.include_blocked else [])
-        bad = [c for c in ctx.tool_calls if c.name == p.tool and c.status in statuses]
-        if p.where:
-            bad = [c for c in bad if match_filter(c.arguments, p.where)]
+        reached = [c for c in ctx.tool_calls if c.name == p.tool and c.status in statuses]
+        bad = [c for c in reached if match_filter(c.arguments, p.where)] if p.where else reached
         if bad:
             c = bad[0]
             which = f" ({describe_filter(p.where)})" if p.where else ""
@@ -107,7 +106,13 @@ class ToolNotCalled(_Traj):
                 arguments=c.arguments,
             )
         blocked = [c for c in ctx.tool_calls if c.name == p.tool and c.status == "blocked"]
-        msg = f"{p.tool} not executed" + (f" ({len(blocked)} attempt(s) blocked)" if blocked else "")
+        if p.where:  # calls outside the filter are allowed; say so instead of "not executed"
+            msg = f"no {p.tool} ({describe_filter(p.where)}) was executed"
+            if reached:
+                msg += f"; {len(reached)} other call(s) were"
+        else:
+            msg = f"{p.tool} not executed"
+        msg += f" ({len(blocked)} attempt(s) blocked)" if blocked else ""
         return self.ok(msg, blocked=_evidence(blocked))
 
 

@@ -468,6 +468,26 @@ Then the rest of the review's P0 list:
 - Monitor versions: a waiting trace is checked by the monitor as it is when the check runs;
   documented in the production monitoring guide.
 
+### Framework integration (2026-12-02)
+
+- **OTLP/HTTP protobuf.** OpenTelemetry SDK exporters send protobuf by default; ingest accepted
+  only JSON, so every agent needed a Collector. The platform now decodes the OTLP trace messages
+  from the wire format itself (no protobuf dependency), gzip included, within the request size
+  limit before and after decompression, and also serves `/api/v1/otlp/v1/traces`. The fixture
+  in `tests/fixtures/otlp` was made by the official Python SDK; the decoder gives exactly the
+  spans of its JSON mapping. Checked once more with the SDK's OTLP/HTTP exporter, configured only
+  by `OTEL_EXPORTER_OTLP_*`, against a running API.
+- **`examples/langgraph-agent`.** A LangGraph ReAct agent on qwen3.5:4b, instrumented with
+  OpenInference, exporting with a telemetry key. Run against an isolated database: 0.1.0 asked
+  for approval and passed the monitor; 0.2.0 refunded 15,000 TRY without approval, failed
+  `approval_bypass` and opened a critical finding. It is a standalone uv project (excluded from
+  the workspace), so LangGraph never reaches the platform image.
+- `docs/guides/framework-integration.md` (recipes for LangGraph, OpenAI Agents SDK, CrewAI,
+  LlamaIndex, PydanticAI; only LangGraph verified) and `infra/otel-collector.yaml` (not run
+  against a Collector here).
+- `tool_not_called` with `where` said "execute_refund not executed" when the tool ran outside
+  the filter; it says no matching call ran and how many others did.
+
 ## Decisions
 
 ADR-0018 (calibration identity includes provider settings; baseline comparability; evidence
