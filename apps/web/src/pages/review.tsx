@@ -11,11 +11,12 @@ import { usePaged } from "../lib/paging";
 import { api, post } from "../lib/api";
 import { ago, dt, pct, short } from "../lib/format";
 import { JudgeEvidence } from "./judges";
+import { useTab } from "../lib/useTab";
 
 const TASK_TONE: Record<string, "pass" | "warn" | "info"> = { resolved: "pass", disagreement: "warn", open: "info" };
 
 export function ReviewQueuePage() {
-  const [tab, setTab] = useState("mine");
+  const [tab, setTab] = useTab(["mine", "open", "disagreement", "resolved", "all"]);
   const q = usePaged(["tasks", tab], `/annotation-tasks${tab === "mine" ? "?mine=true" : tab === "all" ? "" : `?status=${tab}`}`);
   const stats = useQuery({ queryKey: ["annotation-stats"], queryFn: () => api("/annotations/stats") });
   const s = stats.data;

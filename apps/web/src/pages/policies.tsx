@@ -8,6 +8,7 @@ import { RuleTable } from "./releases";
 import { Badge, Button, DataTable, FilterChips, ErrorState, Json, Label, Mono, PageHeader, Panel, Query, Status, Tabs, Slot } from "../components/ui";
 import { api, post } from "../lib/api";
 import { ago, dt, short } from "../lib/format";
+import { useTab } from "../lib/useTab";
 
 
 export function PoliciesPage() {
@@ -81,7 +82,7 @@ function PolicyEditor({ initial, onDone, isNew }: { initial: Policy; onDone: (po
 
 export function PolicyDetail() {
   const { id } = useParams();
-  const [tab, setTab] = useState("rules");
+  const [tab, setTab] = useTab(["rules", "edit", "simulate", "history"]);
   const q = useQuery({ queryKey: ["policy", id], queryFn: () => api(`/policies/${id}`) });
   return (
     <Query q={q} skeleton="page">

@@ -7,12 +7,13 @@ import { BLANK_SCENARIO, normalizeScenario, ScenarioForm, scenarioYaml, type Sce
 import { Badge, Button, cx, DataTable, Dialog, ErrorState, Input, Json, Label, Mono, PageHeader, Panel, Query, Select, Status, Tabs, Textarea } from "../components/ui";
 import { api, put, post } from "../lib/api";
 import { dt, short } from "../lib/format";
+import { useTab } from "../lib/useTab";
 
 
 export function SuitesPage() {
   const suites = useQuery({ queryKey: ["suites"], queryFn: () => api("/test-suites") });
   const scenarios = useQuery({ queryKey: ["scenarios"], queryFn: () => api("/scenarios") });
-  const [tab, setTab] = useState("suites");
+  const [tab, setTab] = useTab(["suites", "scenarios", "new"]);
   const [suiteDialog, setSuiteDialog] = useState<null | { suite?: any }>(null);
   const nav = useNavigate();
   return (
@@ -161,7 +162,7 @@ function ScenarioEditor({ initial, onSaved, existingId }: { initial: Scenario; o
 export function ScenarioDetail() {
   const { id } = useParams();
   const q = useQuery({ queryKey: ["scenario", id], queryFn: () => api(`/scenarios/${id}`) });
-  const [tab, setTab] = useState("definition");
+  const [tab, setTab] = useTab(["definition", "edit", "history"]);
   const [ver, setVer] = useState<number | null>(null);
   return (
     <Query q={q} skeleton="page">

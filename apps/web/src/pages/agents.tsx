@@ -5,6 +5,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { Button, confirmAction, cx, DataTable, Empty, FilterChips, Json, KV, Mono, PageHeader, Panel, Progress, Query, Select, Status, Tabs } from "../components/ui";
 import { api, post } from "../lib/api";
 import { ago, dt, pct, short, versionLabel } from "../lib/format";
+import { useTab } from "../lib/useTab";
 
 // Dialogs carry the form and validation libraries; load them when one is opened.
 const RegisterAgentDialog = lazy(() => import("../components/AgentDialogs").then((m) => ({ default: m.RegisterAgentDialog })));
@@ -118,7 +119,7 @@ function LatestEvaluation({ q, version, onRun }: { q: any; version: any; onRun?:
 
 export function AgentDetail() {
   const { id } = useParams();
-  const [tab, setTab] = useState("overview");
+  const [tab, setTab] = useTab(["overview", "versions", "contract", "evaluations", "releases"]);
   const [runOpen, setRunOpen] = useState(false);
   const [versionId, setVersionId] = useState<string>("");
   const [newVersion, setNewVersion] = useState(false);

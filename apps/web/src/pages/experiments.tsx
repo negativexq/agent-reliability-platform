@@ -10,6 +10,7 @@ Slot,
 } from "../components/ui";
 import { api, post } from "../lib/api";
 import { ago, ms, pct, short } from "../lib/format";
+import { useTab } from "../lib/useTab";
 
 const CLASS_TONE: Record<string, "pass" | "fail" | "warn" | "neutral" | "info"> = {
   newly_failing: "fail", regression: "fail", newly_passing: "pass", improvement: "pass", unchanged: "neutral",
@@ -140,7 +141,7 @@ function metricDelta(row: any) {
 export function ExperimentDetail() {
   const { id } = useParams();
   const q = useQuery({ queryKey: ["experiment", id], queryFn: () => api(`/experiments/${id}`), refetchInterval: (qq) => ((qq.state.data as any)?.status === "running" ? 2500 : false) });
-  const [tab, setTab] = useState("overall");
+  const [tab, setTab] = useTab(["overall", "categories", "cases", "controls", "config"]);
   const [caseFilter, setCaseFilter] = useState("changed");
   const [caseKey, setCaseKey] = useState<string | null>(null);
   return (

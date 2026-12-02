@@ -12,6 +12,7 @@ import { api, post } from "../lib/api";
 import { usePaged } from "../lib/paging";
 import { ago, dt, short } from "../lib/format";
 import { CodeEditor } from "../components/CodeEditor";
+import { useTab } from "../lib/useTab";
 
 const SecurityTrend = lazy(() => import("../components/RunTrend").then((m) => ({ default: m.SecurityTrend })));
 
@@ -27,7 +28,7 @@ function Disclaimer({ text }: { text?: string }) {
 // ----------------------------------------------------------------------------- Security
 
 export function SecurityPage() {
-  const [tab, setTab] = useState("findings");
+  const [tab, setTab] = useTab(["findings", "coverage", "catalog"]);
   return (
     <>
       <PageHeader

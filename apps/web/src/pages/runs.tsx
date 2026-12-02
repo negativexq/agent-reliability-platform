@@ -18,6 +18,7 @@ import { RescoreButton } from "../components/RescoreDialog";
 import { ago, diffState, dt, ms, pct, short } from "../lib/format";
 import { ExecutionFaults, faultText, MutationDialog, ResiliencePanel } from "./chaos";
 import { JudgeEvidence } from "./judges";
+import { useTab, withParam } from "../lib/useTab";
 
 const ACTIVE = new Set(["queued", "running", "cancelling"]);
 
@@ -109,7 +110,7 @@ export function RunDetail() {
   const { id } = useParams();
   const [params, setParams] = useSearchParams();
   const [filter, setFilter] = useState("issues");
-  const [tab, setTab] = useState("executions");
+  const [tab, setTab] = useTab(["executions", "causes", "cases", "controls", "security"]);
   const [mutate, setMutate] = useState(false);
   const qc = useQueryClient();
   const run = useQuery({
@@ -198,8 +199,8 @@ export function RunDetail() {
               ...(s.security?.coverage?.categories?.length ? [{ id: "security", label: "Security" }] : []),
             ]} />
             {tab === "security" && <RunSecurityTab runId={r.id} />}
-            {tab === "causes" && <FailureCauses q={causes} active={active} onOpen={(ex) => setParams({ execution: ex })} />}
-            {selected && <ExecutionPanel key={selected} id={selected} onClose={() => setParams({})} />}
+            {tab === "causes" && <FailureCauses q={causes} active={active} onOpen={(ex) => setParams((p) => withParam(p, "execution", ex))} />}
+            {selected && <ExecutionPanel key={selected} id={selected} onClose={() => setParams((p) => withParam(p, "execution", null))} />}
 
             {tab === "executions" && (
               <div>
@@ -215,7 +216,7 @@ export function RunDetail() {
                           ? (active ? "Waiting for the first execution to finish" : run.data?.error ? `No executions: ${run.data.error}` : "This run has no executions")
                           : filter === "issues" ? (active ? "No failing, errored or inconclusive executions so far" : "No failing, errored or inconclusive executions") : "No executions"}
                         selected={(e: any) => e.id === selected}
-                        onRowClick={(e: any) => setParams({ execution: e.id })}
+                        onRowClick={(e: any) => setParams((p) => withParam(p, "execution", e.id))}
                         columns={[
                           { header: "Scenario", accessorKey: "case_name", cell: ({ row }) => <div className="min-w-0"><div className="line-clamp-2 whitespace-normal [overflow-wrap:anywhere]" title={row.original.case_name}>{row.original.case_name}</div><div className="mono truncate text-faint">{row.original.case_key}#{row.original.repeat_index}</div></div> },
                           { header: "Severity", meta: { width: "7rem" }, accessorKey: "severity", cell: (c) => <Status value={c.getValue()} slot="md" /> },

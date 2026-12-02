@@ -14,6 +14,7 @@ import {
 import { api, post, put } from "../lib/api";
 import { ago, dt, pct, short } from "../lib/format";
 import { CodeEditor } from "../components/CodeEditor";
+import { useTab } from "../lib/useTab";
 
 // ======================================================================== model providers
 
@@ -472,7 +473,7 @@ export function CalibrationSetDetail() {
   const { id } = useParams();
   const q = useQuery({ queryKey: ["cal-set", id], queryFn: () => api(`/calibration-sets/${id}`), refetchInterval: (qq) => ((qq.state.data as any)?.runs?.some((r: any) => ["queued", "running"].includes(r.status)) ? 2000 : false) });
   const judges = useQuery({ queryKey: ["judges"], queryFn: () => api("/judges") });
-  const [tab, setTab] = useState("items");
+  const [tab, setTab] = useTab(["items", "runs"]);
   const [imp, setImp] = useState(false);
   const [jv, setJv] = useState("");
   const [cmp, setCmp] = useState<string[]>([]);

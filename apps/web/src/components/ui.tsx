@@ -625,7 +625,7 @@ export function useSlidingHighlight<E extends HTMLElement = HTMLDivElement>(key:
 export function Tabs({ tabs, value, onChange }: { tabs: { id: string; label: ReactNode }[]; value: string; onChange: (id: string) => void }) {
   const [ref, highlight] = useSlidingHighlight(value);
   return (
-    <div ref={ref} className="relative mb-4 inline-flex max-w-full gap-0.5 overflow-x-auto rounded-lg border border-line bg-subtle/70 p-0.5 [--slide-radius:0.375rem]" role="tablist">
+    <div ref={ref} className="relative mb-4 inline-flex max-w-full flex-wrap gap-0.5 rounded-lg border border-line bg-subtle/70 p-0.5 [--slide-radius:0.375rem]" role="tablist">
       {highlight}
       {tabs.map((t) => (
         <button
