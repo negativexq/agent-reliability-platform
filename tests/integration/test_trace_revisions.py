@@ -119,3 +119,58 @@ def test_concurrent_ingests_of_one_trace_take_revisions_in_turn(client, api):
         revs.setdefault(int(s["span_id"], 16) // 10, set()).add(s["revision"])
     assert all(len(r) == 1 for r in revs.values())
     assert sorted(r.pop() for r in revs.values()) == list(range(1, 9))
+
+
+def _together(*batches):
+    """Send the batches at the same moment, one thread each; the errors they raised."""
+    errors: list[BaseException] = []
+    start = threading.Barrier(len(batches))
+
+    def send(fn):
+        try:
+            start.wait()
+            fn()
+        except BaseException as exc:  # noqa: BLE001 - reported by the caller
+            errors.append(exc)
+
+    threads = [threading.Thread(target=send, args=(b,)) for b in batches]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    return errors
+
+
+def _batch(api, items):
+    """One ingest of several traces: items are (trace_id, span number, session or None)."""
+    spans = []
+    for tid, n, session in items:
+        s = _span(tid, n)
+        if session:
+            s["attributes"] = {"session.id": session}
+        spans.append(s)
+    return lambda: api.post("/traces/ingest", {"spans": spans})
+
+
+def test_batches_naming_the_same_traces_in_opposite_order_do_not_deadlock(api):
+    for round_ in range(5):
+        a, b = secrets.token_hex(16), secrets.token_hex(16)
+        errors = _together(
+            _batch(api, [(a, 1, None), (b, 2, None)]), _batch(api, [(b, 3, None), (a, 4, None)])
+        )
+        assert not errors, (round_, errors)
+        for tid in (a, b):
+            t = api.get(f"/traces/{tid}")
+            assert t["revision"] == 2 and t["span_count"] == 2
+
+
+def test_batches_whose_traces_share_sessions_in_opposite_order_do_not_deadlock(api):
+    for round_ in range(5):
+        s1, s2 = f"s1-{secrets.token_hex(4)}", f"s2-{secrets.token_hex(4)}"
+        # each batch's traces in trace-id order touch the two sessions in opposite order
+        a1, a2 = sorted(secrets.token_hex(16) for _ in range(2))
+        b1, b2 = sorted(secrets.token_hex(16) for _ in range(2))
+        errors = _together(_batch(api, [(a1, 1, s2), (a2, 2, s1)]), _batch(api, [(b1, 3, s1), (b2, 4, s2)]))
+        assert not errors, (round_, errors)
+        for s in (s1, s2):
+            assert api.get(f"/sessions/{s}")["trace_count"] == 2

@@ -130,7 +130,10 @@ pinned to one revision: the newest when it starts, or the one named with `revisi
 arrive during the read neither shift its pages nor join it. `current_revision` says whether
 the trace has grown since, `revision_span_count` how many spans the read covers and
 `position` how many came before this page. Ingests into one trace lock its row, so revisions
-follow commit order.
+follow commit order. A batch locks its traces in trace id order, and rebuilds the session
+summaries it touched once, in session id order, each under the session row's lock: concurrent
+batches over the same traces or sessions wait for each other rather than deadlock or drop a
+trace from a session's count.
 
 ### Production traces and monitors
 

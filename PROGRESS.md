@@ -564,6 +564,19 @@ failed first:
   `sample_trace_ids` in the REST API, and the tool uses them.
 - Checked on the showcase data, on a separate port, with the SDK client.
 
+### Concurrent ingest: deadlock and lost session updates (2026-12-02)
+
+- Found through Codex, three times out of three: two batches writing to the same two traces in
+  opposite order deadlocked on the trace locks added with revisions (one got 202, the other
+  500). A batch now locks its traces in trace id order.
+- A test for the same pattern across sessions found an older bug: two batches whose traces join
+  one session each rebuilt the session summary from what they could see before the other
+  committed, and the last write dropped a trace (`trace_count` 1 instead of 2). The summary row
+  is now locked (created first if need be) before its traces are read, and a batch rebuilds
+  the sessions it touched once at its end, in session id order.
+- Tests: reversed batches over two traces, and batches whose traces meet in two sessions in
+  opposite order, five rounds each; both failed before the fix and pass three runs in a row.
+
 ### Trace reads pinned to a revision (2026-12-02)
 
 - Offset paging of a trace's spans shifted when spans arrived during the read (an exporter

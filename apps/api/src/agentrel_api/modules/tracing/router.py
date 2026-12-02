@@ -158,7 +158,11 @@ def _store(
     by_trace: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for s in spans:
         by_trace[s["trace_id"]].append(s)
-    for trace_id, items in by_trace.items():
+    touched_sessions: set[str] = set()
+    # Traces are locked in trace id order, whatever order the batch names them in: two batches
+    # that write to the same traces then wait for each other instead of deadlocking.
+    for trace_id in sorted(by_trace):
+        items = by_trace[trace_id]
         root = next((s for s in items if not s["parent_span_id"]), items[0])
         has_error = any(s["status"] == "error" for s in items)
         # The trace row is locked for the rest of the transaction: ingests into one trace take
@@ -236,10 +240,11 @@ def _store(
             ident = sessions.stored_identity(db, p.workspace_id, trace_id)
             trace.session_id, trace.user_id = ident["session_id"], ident["user_id"]
             db.flush()
-            if before and before != trace.session_id:
-                sessions.refresh(db, p.workspace_id, before)
-            sessions.refresh(db, p.workspace_id, trace.session_id)
+            touched_sessions.update(x for x in (before, trace.session_id) if x)
         stored.append((trace_id, version))
+    # Session summaries are rebuilt once per batch, in session id order, for the same reason.
+    for session_id in sorted(touched_sessions):
+        sessions.refresh(db, p.workspace_id, session_id)
     # production traces of a monitored agent: queue their online checks
     monitoring.schedule(db, p.workspace_id, stored)
     db.commit()

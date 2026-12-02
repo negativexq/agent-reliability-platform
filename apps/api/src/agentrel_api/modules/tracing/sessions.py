@@ -57,6 +57,19 @@ def refresh(db: Session, workspace_id: UUID, session_id: str | None) -> None:
     """Rebuild one session's summary from its traces (delete it when none is left)."""
     if not session_id:
         return
+    # Lock the summary row (creating it if need be) before reading the traces: a concurrent
+    # ingest into the same session waits here, and then reads this one's traces too, instead
+    # of both summing what they saw and the last write dropping the other's trace.
+    db.execute(
+        insert(TraceSession)
+        .values(workspace_id=workspace_id, session_id=session_id, created_at=utcnow())
+        .on_conflict_do_nothing(index_elements=["workspace_id", "session_id"])
+    )
+    db.execute(
+        select(TraceSession.id)
+        .where(TraceSession.workspace_id == workspace_id, TraceSession.session_id == session_id)
+        .with_for_update()
+    )
     rows = db.execute(
         select(
             Trace.status,
