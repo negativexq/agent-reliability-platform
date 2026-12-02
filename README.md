@@ -9,6 +9,11 @@ good-looking demo. AgentReliability tests every agent version against real scena
 attacks, shows exactly what the agent did, and lets a versioned policy decide whether it ships.
 After release, it keeps watching production and turns every new failure into a test.
 
+[![MCP server](https://img.shields.io/badge/MCP-server-000000?style=for-the-badge&logo=modelcontextprotocol&logoColor=white)](#ask-from-the-editor-mcp)
+
+**Comes with an MCP server:** ask Claude Code, or any MCP client, why a release was blocked or
+what a trace did, without leaving the editor. [Connect in one command →](#ask-from-the-editor-mcp)
+
 [![CI](https://github.com/negativexq/agent-reliability-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/negativexq/agent-reliability-platform/actions/workflows/ci.yml)
 ![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
@@ -33,6 +38,7 @@ After release, it keeps watching production and turns every new failure into a t
 - [Quickstart](#quickstart)
 - [Five-minute demo](#five-minute-demo)
 - [Integrate your agent](#integrate-your-agent)
+- [Ask from the editor (MCP)](#ask-from-the-editor-mcp)
 - [Gate releases in CI/CD](#gate-releases-in-cicd)
 - [Feature reference](#feature-reference)
 - [Development](#development)
@@ -47,11 +53,12 @@ After release, it keeps watching production and turns every new failure into a t
 | 🛡️ **Attacks it before anyone else does** | Security suites cover prompt injection, goal hijacking, data exfiltration, broken authorization and approval tampering, with findings tracked per category. A runtime guardrail engine and amount-bound approvals protect the agent in production. |
 | ⚖️ **Decides with a policy, and shows why** | A versioned YAML policy turns the evidence into **PASS**, **BLOCK**, **REVIEW** or **INCONCLUSIVE**. The same evidence and policy always give the same answer, and every rule links back to the executions that decided it. |
 | 🚀 **Ships only what passed** | Releases are bound to an image digest and promoted development → staging → production. A protected environment refuses any version that didn't pass its gate, and rollback is one click. |
+| 🔌 **Answers from your editor** | A built-in MCP server lets Claude Code or any MCP client search traces, read the exact tool calls, explain a release gate or a production finding, and draft a regression test. It uses your API key and role, and marks trace text as untrusted. |
 | 🔭 **Keeps watching after release** | Monitors check production traces as they arrive, open findings when a critical rule fails or the failure rate rises, and alert your on-call through webhooks, Slack or e-mail. A failed trace becomes a regression test in one click. |
 
 Evidence is immutable: agent versions, runs and decisions can't be edited after the fact, and
-PostgreSQL triggers enforce it. Everything works from the web console, the REST API and the
-`agentrel` CLI, and results never depend on a paid LLM.
+PostgreSQL triggers enforce it. Everything works from the web console, the REST API, the
+`agentrel` CLI and the MCP server, and results never depend on a paid LLM.
 
 ## A tour of the console
 
