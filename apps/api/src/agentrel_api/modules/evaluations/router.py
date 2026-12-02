@@ -4,7 +4,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 import yaml
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -202,7 +202,7 @@ def list_runs(
     kind: Literal["chaos", "security", "mutation"] | None = None,
     limit: int = 50,
     cursor: str | None = None,
-    offset: int = 0,
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     p: Principal = Depends(reader),
 ):

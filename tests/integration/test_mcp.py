@@ -459,6 +459,12 @@ def test_a_long_trace_is_read_in_parts(client, production, monkeypatch):
     rest = recorded(tool(client, "get_trace", trace_id=production["bad"], span_offset=1)[1])
     assert rest["spans_read"] == "2-2 of 2" and "next_span_offset" not in rest
     assert {s["span_id"] for s in first["steps"]}.isdisjoint(s["span_id"] for s in rest["steps"])
+    # past the end: no steps, and the reply says nothing was read there
+    past = recorded(tool(client, "get_trace", trace_id=production["bad"], span_offset=100)[1])
+    assert past["steps"] == [] and past["spans_read"] == "none: span_offset 100 is past the trace's 2 spans"
+    assert "next_span_offset" not in past
+    err, text = tool(client, "search_traces", sort="slowest", cursor="-1")
+    assert err and "invalid cursor" in text
 
 
 def test_a_key_is_rate_limited(client, monkeypatch):

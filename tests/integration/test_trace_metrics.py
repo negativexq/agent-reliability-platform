@@ -262,7 +262,16 @@ def test_trace_list_drill_down_filters(api):
     assert outcome[d] == {"calls": 1, "failed": 1, "blocked": 0}
     assert "tool_calls" not in api.get("/traces")["items"][0]
 
-    for bad in ({"tool": "lookup", "tool_status": "odd"}, {"sort": "random"}):
+    for bad in (
+        {"tool": "lookup", "tool_status": "odd"},
+        {"sort": "random"},
+        {"sort": "slowest", "cursor": "-1"},  # a negative position is refused, not a 500
+        {"sort": "slowest", "offset": -1},
+        {"offset": -1},
+    ):
         with pytest.raises(ApiError) as e:
             api.get("/traces", params=bad)
         assert e.value.status in (400, 422)
+    with pytest.raises(ApiError) as e:
+        api.get(f"/traces/{c}", params={"offset": -1})
+    assert e.value.status in (400, 422)

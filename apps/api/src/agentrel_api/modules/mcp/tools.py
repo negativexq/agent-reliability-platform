@@ -531,8 +531,10 @@ async def get_trace(ctx: Context, trace_id: str, include_messages: bool = False,
         data["evaluation"] = {**t["execution"], "checks": results}
     read = len(t.get("spans") or [])
     total = t.get("span_count") or 0
-    if span_offset or total > span_offset + read:
-        data["spans_read"] = f"{span_offset + 1 if read else span_offset}-{span_offset + read} of {total}"
+    if span_offset and not read:
+        data["spans_read"] = f"none: span_offset {span_offset} is past the trace's {total} spans"
+    elif span_offset or total > span_offset + read:
+        data["spans_read"] = f"{span_offset + 1}-{span_offset + read} of {total}"
         if total > span_offset + read:
             data["next_span_offset"] = span_offset + read
     return reply(data)

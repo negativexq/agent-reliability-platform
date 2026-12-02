@@ -564,6 +564,17 @@ failed first:
   `sample_trace_ids` in the REST API, and the tool uses them.
 - Checked on the showcase data, on a separate port, with the SDK client.
 
+### Paging bounds (2026-12-02)
+
+A Codex run against the showcase found two edge cases, both reproduced by tests first:
+
+- `search_traces(sort="slowest", cursor="-1")` reached PostgreSQL as `OFFSET -1` and failed with
+  a 500. A negative cursor or offset is now refused as bad input. The same hole was open on
+  `offset` of `/evaluation-runs`, `/dataset-versions/{id}/items`, `/audit-events` and
+  `/traces/{id}`; all refuse it now (`test_paging_bounds.py`).
+- `get_trace` with a `span_offset` past the last span returned no steps but `spans_read:
+  100-100 of 10`. It now says no span was read there and why.
+
 ### MCP answers that looked right but were not (2026-12-02)
 
 A wider check through Codex on the showcase found four replies that succeeded but misled. Tests

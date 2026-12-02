@@ -396,6 +396,8 @@ def list_traces(
         elif tool_status == "blocked":
             conds.append(tool_blocked)
         query = query.where(select(Span.id).where(*conds).exists())
+    if offset < 0:
+        raise ValidationFailed("offset must not be negative")
     total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
     limit = max(1, min(limit, 200))
     if sort == "slowest":
@@ -404,6 +406,8 @@ def list_traces(
             at = int(cursor) if cursor else offset
         except ValueError as exc:
             raise ValidationFailed("invalid cursor") from exc
+        if at < 0:
+            raise ValidationFailed("invalid cursor")
         duration = func.coalesce(Trace.ended_at - Trace.started_at, text("interval '0'"))
         rows = db.scalars(query.order_by(duration.desc(), Trace.id.desc()).limit(limit + 1).offset(at)).all()
         next_cursor = str(at + limit) if len(rows) > limit else None
@@ -467,6 +471,8 @@ def get_trace(
     db: Session = Depends(get_db),
     p: Principal = Depends(reader),
 ):
+    if offset < 0:
+        raise ValidationFailed("offset must not be negative")
     t = db.scalar(
         select(Trace).where(Trace.workspace_id == p.workspace_id, Trace.trace_id == trace_id.lower())
     )
