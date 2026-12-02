@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ShieldWarningIcon as ShieldAlert } from "@phosphor-icons/react";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   Badge, Button, cx, DataTable, Dialog, ErrorState, Json, KV, Label, Mono, PageHeader, Panel, Query, Select, Stat, Status,
@@ -12,6 +12,8 @@ import { api, post } from "../lib/api";
 import { usePaged } from "../lib/paging";
 import { ago, dt, short } from "../lib/format";
 import { CodeEditor } from "../components/CodeEditor";
+
+const SecurityTrend = lazy(() => import("../components/RunTrend").then((m) => ({ default: m.SecurityTrend })));
 
 const RETEST_TONE: Record<string, "pass" | "fail" | "warn" | "neutral"> = {
   fixed: "pass", still_failing: "fail", retest_inconclusive: "warn", not_retested: "neutral",
@@ -139,6 +141,11 @@ function Coverage() {
   const detail = useQuery({ queryKey: ["run-security", runId], queryFn: () => api(`/evaluation-runs/${runId}/security`), enabled: !!runId });
   return (
     <div className="space-y-4">
+      {secRuns.length > 0 && (
+        <Panel title="Categories passed over time" description="Share of security categories with no failure and a verdict, per finished run of one agent and suite." pad={false}>
+          <Suspense fallback={<div className="h-60 animate-pulse" />}><SecurityTrend runs={secRuns} /></Suspense>
+        </Panel>
+      )}
       <Panel title="Runs with security scenarios" description="Select a run to see its security coverage" pad={false}>
         <Query q={runs}>
           {() => (

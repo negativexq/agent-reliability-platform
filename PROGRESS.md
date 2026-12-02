@@ -685,6 +685,14 @@ reproduced each before the fix:
 - Checked in the browser on the showcase data: the trend of customer-service on cs-regression
   (10 runs, five versions), click-through to a run, a policy with a bad threshold and a
   mis-indented key marked on lines 3 and 6, light and dark, 375 px wide.
+- The same chart, as one component with three presets, on two more pages: Chaos Lab plots the
+  recovery rate of each agent and suite (hollow points: false success reports or duplicate side
+  effects), Security → Coverage by run the share of categories passed (hollow points: findings).
+- Fleet overview: `GET /overview` gives each agent a `trend` (the suite of its latest counted
+  run and up to 12 of its pass rates, oldest first; one query for the whole fleet, so the query
+  budget test still holds), drawn as a sparkline column on screens 1280 px and wider.
+  Tests: `tests/integration/test_overview_trend.py` (which runs count, the suite followed, the
+  last twelve, none without runs).
 
 ### CI release gate fixed (2026-12-02)
 

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PlusIcon as Plus } from "@phosphor-icons/react";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   Badge, Button, cx, DataTable, Dialog, Empty, ErrorState, Input, Label, PageHeader, Panel, Query, Select, Stat, Status,
@@ -14,6 +14,8 @@ import { MutantEditor, mutantsReady, type Mutant } from "../components/MutantEdi
 import { api, post } from "../lib/api";
 import { usePaged } from "../lib/paging";
 import { ago, ms, pct, short, versionLabel } from "../lib/format";
+
+const RecoveryTrend = lazy(() => import("../components/RunTrend").then((m) => ({ default: m.RecoveryTrend })));
 
 const ACTIVE = new Set(["queued", "running", "cancelling"]);
 
@@ -33,6 +35,11 @@ export function ChaosLabPage() {
         subtitle="Break things on purpose (timeouts, errors, outages) and see whether the agent recovers and tells the truth about what happened."
         actions={<Button variant="primary" onClick={() => setOpen(true)}><Plus size={13} /> New chaos run</Button>}
       />
+      {(runs.data?.items?.length ?? 0) > 0 && (
+        <Panel title="Recovery over time" description="Share of fault-injected executions the agent recovered from, per finished chaos run of one agent and suite." pad={false} className="mb-4">
+          <Suspense fallback={<div className="h-60 animate-pulse" />}><RecoveryTrend runs={runs.data!.items} /></Suspense>
+        </Panel>
+      )}
       <Panel title="Chaos runs" pad={false} className="mb-4">
         <Query q={runs}>
           {(d) => (

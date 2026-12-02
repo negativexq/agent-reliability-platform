@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from agentrel_api.core.auth import Principal, reader
 from agentrel_api.core.db import get_db
 from agentrel_api.modules.agents import service as agents
+from agentrel_api.modules.agents.models import AgentVersion
 from agentrel_api.modules.evaluations.models import (
     EvaluationResult,
     EvaluationRun,
@@ -15,6 +16,7 @@ from agentrel_api.modules.evaluations.models import (
 )
 from agentrel_api.modules.evaluations.router import runs_out
 from agentrel_api.modules.releases.models import Release, ReleaseDecision
+from agentrel_api.modules.scenarios.models import TestSuite
 
 router = APIRouter(tags=["overview"])
 
@@ -25,6 +27,9 @@ def overview(db: Session = Depends(get_db), p: Principal = Depends(reader)):
     fleet = agents.summaries(db, p, agents.list_agents(db, p, None, None))
     for a in fleet:
         a.pop("versions", None)
+    trends = _trends(db, ws, [a["id"] for a in fleet])
+    for a in fleet:
+        a["trend"] = trends.get(a["id"])
     runs = db.scalars(
         select(EvaluationRun)
         .where(EvaluationRun.workspace_id == ws)
@@ -90,3 +95,64 @@ def overview(db: Session = Depends(get_db), p: Principal = Depends(reader)):
             for r, case_key, case_name, trace_id in findings
         ],
     }
+
+
+TREND_POINTS = 12
+# Runs read per agent to find the latest suite's points among runs of other suites.
+TREND_WINDOW = 60
+
+
+def _trends(db: Session, ws, agent_ids: list) -> dict:
+    """Pass rates of each agent's recent runs of one suite (the suite of its latest counted run),
+    oldest first. A run counts when it measures the agent as written: completed, scored, without
+    injected faults and not a mutant. One query for the whole fleet."""
+    if not agent_ids:
+        return {}
+    rate = EvaluationRun.summary["task_success"]["rate"].as_float()
+    ranked = (
+        select(
+            AgentVersion.agent_id.label("agent_id"),
+            EvaluationRun.id.label("run_id"),
+            EvaluationRun.created_at.label("created_at"),
+            EvaluationRun.suite_id.label("suite_id"),
+            AgentVersion.version.label("version"),
+            rate.label("pass_rate"),
+            EvaluationRun.summary["critical_failures"].as_integer().label("critical_failures"),
+            func.row_number()
+            .over(partition_by=AgentVersion.agent_id, order_by=EvaluationRun.created_at.desc())
+            .label("n"),
+        )
+        .join(AgentVersion, AgentVersion.id == EvaluationRun.agent_version_id)
+        .where(
+            EvaluationRun.workspace_id == ws,
+            AgentVersion.agent_id.in_(agent_ids),
+            EvaluationRun.status == "completed",
+            EvaluationRun.mode != "mutation",
+            EvaluationRun.has_faults.is_(False),
+            EvaluationRun.suite_id.is_not(None),
+            rate.is_not(None),
+        )
+        .subquery()
+    )
+    rows = db.execute(
+        select(ranked, TestSuite.slug.label("suite"))
+        .join(TestSuite, TestSuite.id == ranked.c.suite_id)
+        .where(ranked.c.n <= TREND_WINDOW)
+        .order_by(ranked.c.agent_id, ranked.c.n)
+    ).all()
+    out: dict = {}
+    for r in rows:  # newest first per agent
+        t = out.setdefault(r.agent_id, {"suite_id": r.suite_id, "suite": r.suite, "points": []})
+        if r.suite_id == t["suite_id"] and len(t["points"]) < TREND_POINTS:
+            t["points"].append(
+                {
+                    "run_id": r.run_id,
+                    "created_at": r.created_at,
+                    "version": r.version,
+                    "pass_rate": r.pass_rate,
+                    "critical_failures": r.critical_failures or 0,
+                }
+            )
+    for t in out.values():
+        t["points"].reverse()
+    return out

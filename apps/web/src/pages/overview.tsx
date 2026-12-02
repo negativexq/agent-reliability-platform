@@ -8,6 +8,7 @@ import { controlLabel, evaluatorLabel } from "../lib/evaluators";
 import { ReasonText } from "../components/ReasonText";
 import { api } from "../lib/api";
 import { ago, pct } from "../lib/format";
+import { RateSpark } from "../components/Sparkline";
 
 export function OverviewPage() {
   const q = useQuery({ queryKey: ["overview"], queryFn: () => api("/overview"), refetchInterval: 10_000 });
@@ -45,6 +46,7 @@ export function OverviewPage() {
                       { header: "Risk", accessorKey: "risk_level", meta: { width: "8rem", hideBelow: "xl" }, cell: (c) => <Status value={c.getValue()} slot="md" /> },
                       { header: "Last evaluation", id: "run", meta: { width: "11rem" }, cell: ({ row }) => { const r = row.original.last_run; return r ? <span className="flex items-center gap-2"><Status value={r.status} /><span className="truncate text-muted">{r.agent_version && r.agent_version !== row.original.latest_version ? <><span className="mono text-fg">{r.agent_version}</span> · </> : null}{ago(r.created_at)}</span></span> : <span className="text-faint">never</span>; } },
                       { header: "Pass rate", id: "pass", meta: { width: "6.5rem" }, cell: ({ row }) => <span className="tabular-nums">{pct(row.original.last_run?.pass_rate)}</span> },
+                      { header: "Trend", id: "trend", meta: { width: "7.5rem", hideBelow: "xl" }, cell: ({ row }) => { const t = row.original.trend; return t ? <RateSpark points={t.points} suite={t.suite} /> : <span className="text-faint">—</span>; } },
                       { header: "Critical", id: "crit", meta: { width: "5.5rem" }, cell: ({ row }) => { const n = row.original.last_run?.critical_failures; return n == null ? "—" : <span className={n ? "font-medium text-fail" : "text-pass"}>{n}</span>; } },
                       { header: "Release", accessorKey: "release_status", meta: { width: "9.5rem" }, cell: (c) => <Status value={c.getValue()} slot="lg" /> },
                     ]}

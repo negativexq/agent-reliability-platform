@@ -11,7 +11,7 @@ const RegisterAgentDialog = lazy(() => import("../components/AgentDialogs").then
 const EditAgentDialog = lazy(() => import("../components/AgentDialogs").then((m) => ({ default: m.EditAgentDialog })));
 const NewVersionDialog = lazy(() => import("../components/AgentDialogs").then((m) => ({ default: m.NewVersionDialog })));
 const RunDialog = lazy(() => import("../components/RunDialog").then((m) => ({ default: m.RunDialog })));
-const PassRateTrend = lazy(() => import("../components/PassRateTrend"));
+const PassRateTrend = lazy(() => import("../components/RunTrend").then((m) => ({ default: m.PassRateTrend })));
 
 export function AgentsPage() {
   const [risk, setRisk] = useState("");

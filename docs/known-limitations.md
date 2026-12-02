@@ -157,6 +157,7 @@ Stated plainly so nobody mistakes them for features.
 - **Single-node worker scheduling**: no autoscaling, priorities or per-tenant fairness.
   Calibration runs and judge calls share the same worker pool as agent executions.
 - **UI**: the editors mark validation problems only for definitions checked by the server
-  (scenarios, policies); other JSON fields mark parse errors only. Pass-rate trends are per agent
-  and suite; there is no trend across agents or of chaos/security results over time.
+  (scenarios, policies); other JSON fields mark parse errors only. Trends compare runs of one suite
+  (and agent): a pass rate from another suite is not on the same line. Chaos and security trends
+  use the latest 50 and 200 runs the pages list.
 - **Demo data is synthetic Turkish customer-service traffic**: not a benchmark.

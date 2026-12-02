@@ -22,3 +22,28 @@ export function Sparkline({ values, color = "var(--info)", className }: { values
     </svg>
   );
 }
+
+/**
+ * Pass rates of an agent's recent runs on a fixed 0–100% scale, oldest to newest, for a table
+ * cell. Runs with critical failures are hollow red dots; the newest run is a filled dot. The
+ * label states the numbers, so the line is never the only carrier of them.
+ */
+export function RateSpark({ points, suite }: { points: { pass_rate: number; critical_failures?: number; version?: string }[]; suite?: string }) {
+  if (points.length < 2) return <span className="text-faint">{points.length ? "1 run" : "—"}</span>;
+  const W = 88, H = 22, pad = 3;
+  const x = (i: number) => pad + (i / (points.length - 1)) * (W - 2 * pad);
+  const y = (v: number) => H - pad - v * (H - 2 * pad);
+  const d = points.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p.pass_rate).toFixed(1)}`).join("");
+  const first = points[0]!, last = points[points.length - 1]!;
+  const pc = (v: number) => `${Math.round(v * 100)}%`;
+  const label = `Pass rate of the last ${points.length} runs${suite ? ` of ${suite}` : ""}: ${pc(first.pass_rate)} to ${pc(last.pass_rate)}`;
+  return (
+    <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label} className="block overflow-visible">
+      <title>{label}</title>
+      <line x1={pad} x2={W - pad} y1={y(1)} y2={y(1)} stroke="var(--line)" strokeDasharray="2 3" />
+      <path d={d} fill="none" stroke="var(--info)" strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" />
+      {points.map((p, i) => (p.critical_failures ? <circle key={i} cx={x(i)} cy={y(p.pass_rate)} r={2.5} fill="var(--panel)" stroke="var(--fail)" strokeWidth={1.5} /> : null))}
+      {!last.critical_failures && <circle cx={x(points.length - 1)} cy={y(last.pass_rate)} r={2.5} fill="var(--info)" />}
+    </svg>
+  );
+}
