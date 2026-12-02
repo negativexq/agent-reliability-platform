@@ -61,17 +61,22 @@ function diagnostics(state: EditorState, problems: Problem[] | undefined): Diagn
   return out;
 }
 
+function nameAttrs(ariaLabel?: string, labelledBy?: string) {
+  const attrs: Record<string, string> = { "aria-multiline": "true", spellcheck: "false", autocapitalize: "off", autocorrect: "off" };
+  if (ariaLabel) attrs["aria-label"] = ariaLabel;
+  else if (labelledBy) attrs["aria-labelledby"] = labelledBy;
+  return EditorView.contentAttributes.of(attrs);
+}
+
 export default function CodeEditorImpl({ value, onChange, language = "yaml", rows = 12, maxHeight, readOnly, placeholder, problems, labelledBy, "aria-label": ariaLabel, className }: CodeEditorProps & { labelledBy?: string }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const change = useRef(onChange);
   change.current = onChange;
   const editable = useRef(new Compartment());
+  const named = useRef(new Compartment());
 
   useEffect(() => {
-    const attrs: Record<string, string> = { "aria-multiline": "true", spellcheck: "false", autocapitalize: "off", autocorrect: "off" };
-    if (ariaLabel) attrs["aria-label"] = ariaLabel;
-    else if (labelledBy) attrs["aria-labelledby"] = labelledBy;
     const v = new EditorView({
       parent: host.current!,
       state: EditorState.create({
@@ -82,8 +87,10 @@ export default function CodeEditorImpl({ value, onChange, language = "yaml", row
           // Tab indents; Escape then Tab leaves the editor (CodeMirror's own focus escape).
           keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
           language === "json" ? [json(), linter(jsonParseLinter(), { delay: 300 })] : language === "yaml" ? yaml() : [],
+          // Long lines (descriptions, messages) wrap, as they did in the text area.
+          EditorView.lineWrapping,
           syntaxHighlighting(highlight), lintGutter(), theme,
-          EditorView.contentAttributes.of(attrs),
+          named.current.of(nameAttrs(ariaLabel, labelledBy)),
           editable.current.of([EditorState.readOnly.of(!!readOnly), EditorView.editable.of(!readOnly)]),
           placeholder ? placeholderExt(placeholder) : [],
           EditorView.updateListener.of((u) => { if (u.docChanged) change.current?.(u.state.doc.toString()); }),
@@ -107,6 +114,11 @@ export default function CodeEditorImpl({ value, onChange, language = "yaml", row
     const v = view.current;
     if (v) v.dispatch(setDiagnostics(v.state, diagnostics(v.state, problems)));
   }, [problems, value]);
+
+  // The label is found after the editor is built (see CodeEditor), so its name is set again then.
+  useEffect(() => {
+    view.current?.dispatch({ effects: named.current.reconfigure(nameAttrs(ariaLabel, labelledBy)) });
+  }, [ariaLabel, labelledBy]);
 
   useEffect(() => {
     view.current?.dispatch({ effects: editable.current.reconfigure([EditorState.readOnly.of(!!readOnly), EditorView.editable.of(!readOnly)]) });
