@@ -482,7 +482,9 @@ def get_trace(
     spans = db.scalars(
         select(Span)
         .where(Span.workspace_id == p.workspace_id, Span.trace_id == t.trace_id)
-        .order_by(Span.start_time)
+        # id breaks ties between spans that start together, so offset pages neither repeat
+        # nor skip a span
+        .order_by(Span.start_time, Span.id)
         .limit(limit)
         .offset(offset)
     ).all()

@@ -60,7 +60,11 @@ A tool refuses an argument it does not take and names it, rather than answering 
 `trace_metrics` with `agent` fails instead of returning the whole workspace's numbers.
 
 Tools that return lists page with `cursor`: pass the reply's `next_cursor` to get the next page.
-`get_trace` reads 500 spans at a time: pass `next_span_offset` as `span_offset` for the rest.
+A `get_trace` reply stays under 60 KiB, notice included, so a long trace does not fill the
+model's context: pass `next_span_offset` as `span_offset` for the rest. The offset counts
+spans, shown or not, so no step is skipped or repeated. The monitor and evaluation summary
+comes with the first part only; if it alone would take more than half the budget, its
+longest lists are cut and `truncated` says which.
 
 Resources: `agentrel://evaluators/{name}` (one assertion type and its parameters) and
 `agentrel://policies/{slug}` (a policy's latest definition), for clients that attach resources

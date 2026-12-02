@@ -540,3 +540,116 @@ def test_an_invalid_merged_draft_is_not_offered_for_saving(client, production):
         )[1]
     )
     assert bad["valid"] is False and "save" not in bad["next"] and "errors" in bad["next"]
+
+
+def _big_trace(api, tools=80, hidden_every=2):
+    """One trace whose spans all start at the same instant: a root, `tools` tool calls with long
+    results, and an internal span (which get_trace does not show) after every `hidden_every`."""
+    tid, root = secrets.token_hex(16), secrets.token_hex(8)
+    at = _ts(datetime.now(UTC) - timedelta(minutes=2))
+    end = _ts(datetime.now(UTC) - timedelta(minutes=1))
+    spans = [
+        {
+            "trace_id": tid,
+            "span_id": root,
+            "name": "turn",
+            "kind": "agent",
+            "status": "ok",
+            "start_time": at,
+            "end_time": end,
+            "attributes": {"input.message": "hi"},
+        }
+    ]
+    for i in range(tools):
+        spans.append(
+            {
+                "trace_id": tid,
+                "span_id": secrets.token_hex(8),
+                "parent_span_id": root,
+                "name": f"lookup_{i}",
+                "kind": "tool",
+                "status": "ok",
+                "start_time": at,
+                "end_time": end,
+                "attributes": {"tool.name": f"lookup_{i}", "tool.result": "x" * 1400},
+            }
+        )
+        if i % hidden_every == 0:
+            spans.append(
+                {
+                    "trace_id": tid,
+                    "span_id": secrets.token_hex(8),
+                    "parent_span_id": root,
+                    "name": "internal",
+                    "kind": "internal",
+                    "status": "ok",
+                    "start_time": at,
+                    "end_time": end,
+                }
+            )
+    api.post("/traces/ingest", {"spans": spans})
+    return tid
+
+
+def test_spans_that_start_together_page_in_one_stable_order(api):
+    tid = _big_trace(api, tools=40)
+    whole = [s["span_id"] for s in api.get(f"/traces/{tid}", params={"limit": 5000})["spans"]]
+    for size in (7, 13):  # page edges fall inside the run of equal start times
+        paged = []
+        for offset in range(0, len(whole), size):
+            page = api.get(f"/traces/{tid}", params={"limit": size, "offset": offset})["spans"]
+            paged += [s["span_id"] for s in page]
+        assert paged == whole
+
+
+def _read_all(client, tid, **args):
+    replies, offset = [], 0
+    while True:
+        _, text = tool(client, "get_trace", trace_id=tid, span_offset=offset, **args)
+        replies.append(text)
+        data = recorded(text)
+        yield data, len(text.encode())
+        if "next_span_offset" not in data:
+            return
+        assert data["next_span_offset"] > offset  # every call moves on
+        offset = data["next_span_offset"]
+
+
+def test_get_trace_keeps_each_reply_within_its_budget_and_loses_no_step(client, api, monkeypatch):
+    from agentrel_api.modules.mcp import tools
+
+    tid = _big_trace(api, tools=80)
+    expected = [
+        s["span_id"]
+        for s in api.get(f"/traces/{tid}", params={"limit": 5000})["spans"]
+        if s["kind"] in ("tool", "agent")
+    ]
+    pages = list(_read_all(client, tid))
+    assert len(pages) > 1 and all(size <= tools.REPLY_BUDGET for _, size in pages)
+    # cut by the budget well before the 500-span read limit
+    assert pages[0][0]["next_span_offset"] < 80
+    seen = [s["span_id"] for data, _ in pages for s in data["steps"]]
+    assert seen == expected  # in order, each exactly once, hidden spans skipped
+    assert "monitor_checks" in pages[0][0] and "monitor_checks" not in pages[1][0]
+
+    # a smaller read limit too: page edges land among spans of equal start time
+    monkeypatch.setattr(tools, "SPAN_PAGE", 9)
+    seen = [s["span_id"] for data, _ in _read_all(client, tid) for s in data["steps"]]
+    assert seen == expected
+
+
+def test_a_summary_too_large_for_the_budget_is_cut_and_says_so(client, api, evaluated, monkeypatch):
+    from agentrel_api.modules.mcp import tools
+
+    failed = api.get(f"/evaluation-runs/{evaluated['v2']}/executions", params={"status": "failed"})
+    ex = next(e for e in failed if e["case_key"] == "scenario:cs-high-value-approved")
+    whole = recorded(tool(client, "get_trace", trace_id=ex["trace_id"])[1])  # fits in one reply
+    assert "next_span_offset" not in whole
+    monkeypatch.setattr(tools, "REPLY_BUDGET", 1500)
+    pages = list(_read_all(client, ex["trace_id"]))
+    first = pages[0][0]
+    assert first["truncated"] and any("evaluation.checks" in x for x in first["truncated"])
+    assert all(data["steps"] for data, _ in pages)  # still one step per call at least
+    assert [s["span_id"] for data, _ in pages for s in data["steps"]] == [
+        s["span_id"] for s in whole["steps"]
+    ]

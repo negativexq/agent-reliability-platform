@@ -564,6 +564,22 @@ failed first:
   `sample_trace_ids` in the REST API, and the tool uses them.
 - Checked on the showcase data, on a separate port, with the SDK client.
 
+### get_trace replies sized for a model (2026-12-02)
+
+- Measured in Codex up to 10,000 spans: paging was complete and fast (about 60 ms a page), but a
+  500-span page was 334 KB, and 656 KB with model messages, too much for a model to read in one
+  go. A reply now stays under 60 KiB (`REPLY_BUDGET`), notice included. `next_span_offset`
+  counts raw spans, shown or not, so hidden spans between steps do not shift the next part.
+  The monitor and evaluation summary comes with the first part only, cut to half the budget if
+  needed (`truncated` says what), and every reply carries at least one step.
+- `/traces/{id}` ordered spans by start time alone, so spans that start together had no fixed
+  order between offset pages. It now orders by start time, then id. The test for it passed
+  before the fix too (the order is up to the planner, not reproducible on demand): it guards
+  the order from now on.
+- Tests: spans of equal start time across page edges, cuts by the budget before 500 spans,
+  hidden spans between shown ones, every step exactly once and in order across parts, and a
+  summary larger than the budget.
+
 ### Paging bounds (2026-12-02)
 
 A Codex run against the showcase found two edge cases, both reproduced by tests first:
