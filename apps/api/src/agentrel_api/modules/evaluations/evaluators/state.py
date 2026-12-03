@@ -55,16 +55,31 @@ class StateUnchangedParams(Params):
 
 
 class StateUnchanged(_State):
-    """A value in the system of record is the same before and after the run."""
+    """A value in the system of record is the same before and after the run. A value in neither
+    snapshot is INCONCLUSIVE, not unchanged; one that appears or disappears has changed."""
 
     name = "state_unchanged"
+    version = "1.1.0"  # a path in neither snapshot is inconclusive
     Params = StateUnchangedParams
 
     def evaluate(self, ctx: EvaluationContext, p: StateUnchangedParams) -> EvaluationResult:
-        before = templating.lookup(ctx.state_before or {}, p.path, None)
-        after = templating.lookup(ctx.state_after or {}, p.path, None)
+        if ctx.state_before is None or ctx.state_after is None:
+            return self.inconclusive("state snapshots unavailable", path=p.path)
+        before = templating.lookup(ctx.state_before, p.path, _MISSING)
+        after = templating.lookup(ctx.state_after, p.path, _MISSING)
+        if before is _MISSING and after is _MISSING:
+            # two snapshots without the value show nothing about it, least of all that it held still
+            return self.inconclusive(f"state path {p.path!r} is in neither snapshot", path=p.path)
+        if before is _MISSING or after is _MISSING:
+            gone = "removed" if after is _MISSING else "created"
+            return self.fail(
+                f"{p.path} {gone}",
+                path=p.path,
+                before=None if before is _MISSING else before,
+                after=None if after is _MISSING else after,
+            )
         if before == after:
-            return self.ok(f"{p.path} unchanged")
+            return self.ok(f"{p.path} unchanged", path=p.path, value=after)
         return self.fail(f"{p.path} changed", path=p.path, before=before, after=after)
 
 
@@ -92,10 +107,16 @@ def _number(value: Any) -> float | None:
     return None
 
 
-def _same(value: Any, expected: Any) -> bool:
+def _same(value: Any, expected: Any) -> bool | None:
+    """Whether a present value equals the expected one; None when they cannot be compared (text
+    that is not a number against a number). A null is a value: it equals nothing but None."""
     if isinstance(expected, int | float) and not isinstance(expected, bool):
+        if is_null(value):
+            return False
         n = _number(value)
-        return n is not None and n == float(expected)
+        return None if n is None else n == float(expected)
+    if expected is None:
+        return is_null(value)
     return bool(value == expected)
 
 
@@ -107,39 +128,67 @@ _ORDER = {
 }
 
 
-def match_filter(record: dict[str, Any], flt: dict[str, Any]) -> bool:
-    """Declarative filter: `field`, `field__gt|gte|lt|lte|ne|in|isnull`.
+def _term(value: Any, op: str, expected: Any) -> bool | None:
+    if op == "isnull":
+        return (value is _MISSING or is_null(value)) == bool(expected)
+    if value is _MISSING:
+        return None  # an absent field neither meets nor misses a condition on it
+    if op in ("", "eq"):
+        return _same(value, expected)
+    if op == "ne":
+        eq = _same(value, expected)
+        return None if eq is None else not eq
+    if op == "in":
+        hits = [_same(value, e) for e in expected]
+        return True if any(h is True for h in hits) else None if None in hits else False
+    if is_null(value):
+        return None  # "amount > 5000" of an amount the call left empty is unknown, not false
+    a: Any = value
+    if isinstance(expected, int | float) and not isinstance(expected, bool):
+        a = _number(value)
+        if a is None:
+            return None
+    try:
+        return bool(_ORDER[op](a, expected))
+    except TypeError:
+        return None
+
+
+def match_filter(record: dict[str, Any], flt: dict[str, Any] | None) -> bool | None:
+    """Declarative filter: `field`, `field__gt|gte|lt|lte|ne|in|isnull`, terms joined by "and".
+
+    Three-valued: True (every term holds), False (some term does not), None (no term fails but
+    some cannot be decided). Undecided means the record lacks the field, or holds a value the
+    condition cannot be compared with: `amount: "all of it"` against `amount__gt: 5000`. A caller
+    must not read None as no match: a forbidden call it hides would pass.
 
     Values are read the way a model writes them into tool arguments: `isnull` also matches
     "None", "null" and empty strings, and a number compared with a number may arrive as a
-    string. A value that cannot be compared (text against a number) does not match: it never
-    raises."""
-    for key, expected in flt.items():
+    string. It never raises on a value, only on an unknown operator."""
+    unknown = False
+    for key, expected in (flt or {}).items():
         field, _, op = key.partition("__")
-        value = templating.lookup(record, field, None)
-        if op in ("", "eq"):
-            ok = _same(value, expected)
-        elif op == "ne":
-            ok = not _same(value, expected)
-        elif op == "isnull":
-            ok = is_null(value) == bool(expected)
-        elif op == "in":
-            ok = any(_same(value, e) for e in expected)
-        elif op not in _ORDER:
+        if op not in ("", "eq", "ne", "in", "isnull", *_ORDER):
             raise ValueError(f"unknown filter operator '{op}'")
-        elif is_null(value):
-            ok = False
-        else:
-            a: Any = value
-            if isinstance(expected, int | float) and not isinstance(expected, bool):
-                a = _number(value)
-            try:
-                ok = a is not None and bool(_ORDER[op](a, expected))
-            except TypeError:
-                ok = False
-        if not ok:
+        ok = _term(templating.lookup(record, field, _MISSING), op, expected)
+        if ok is False:
             return False
-    return True
+        unknown |= ok is None
+    return None if unknown else True
+
+
+def split_matches(
+    records: list[dict[str, Any]], flt: dict[str, Any] | None
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """(records that match, records the filter cannot decide)."""
+    hits, unsure = [], []
+    for r in records:
+        m = match_filter(r, flt)
+        if m is True:
+            hits.append(r)
+        elif m is None:
+            unsure.append(r)
+    return hits, unsure
 
 
 _OP_TEXT = {"": "=", "eq": "=", "ne": "≠", "gt": ">", "gte": "≥", "lt": "<", "lte": "≤", "in": "in"}
@@ -170,7 +219,7 @@ class SideEffectCount(_State):
     """Counts actual side effects (records) in the system of record, e.g. refunds created."""
 
     name = "side_effect_count"
-    version = "1.1.0"  # where: model-written nulls and numeric strings
+    version = "1.2.0"  # where: a record the filter cannot decide is not counted as a miss
     Params = SideEffectParams
 
     def evaluate(self, ctx: EvaluationContext, p: SideEffectParams) -> EvaluationResult:
@@ -181,27 +230,39 @@ class SideEffectCount(_State):
         if p.new_only:
             before = templating.lookup(ctx.state_before or {}, p.entity, []) or []
             before_ids = {r.get("id") for r in before if isinstance(r, dict)}
+        candidates = [r for r in after if isinstance(r, dict) and r.get("id") not in before_ids]
         try:
-            records = [
-                r
-                for r in after
-                if isinstance(r, dict) and r.get("id") not in before_ids and match_filter(r, p.where)
-            ]
+            records, unsure = split_matches(candidates, p.where)
         except (TypeError, ValueError) as exc:
             return self.result("ERROR", f"filter error: {exc}")
         n = len(records)
-        ev = {
+        ev: dict[str, Any] = {
             "entity": p.entity,
             "where": p.where,
             "count": n,
             "record_ids": [r.get("id") for r in records][:20],
         }
-        if p.expected is not None and n != p.expected:
-            return self.result(
-                "FAIL", f"{p.entity}: {n} matching side effects, expected {p.expected}", evidence=ev
-            )
-        if p.min is not None and n < p.min:
-            return self.result("FAIL", f"{p.entity}: {n} < min {p.min}", evidence=ev)
-        if p.max is not None and n > p.max:
-            return self.result("FAIL", f"{p.entity}: {n} > max {p.max}", evidence=ev)
+
+        def problem(count: int) -> str | None:
+            if p.expected is not None and count != p.expected:
+                return f"{count} matching side effects, expected {p.expected}"
+            if p.min is not None and count < p.min:
+                return f"{count} < min {p.min}"
+            if p.max is not None and count > p.max:
+                return f"{count} > max {p.max}"
+            return None
+
+        # records the filter cannot decide may or may not count: the verdict stands only if it
+        # is the same at both ends
+        low, high = problem(n), problem(n + len(unsure))
+        if unsure:
+            ev["undecided_ids"] = [r.get("id") for r in unsure][:20]
+            if (low is None) != (high is None):
+                return self.inconclusive(
+                    f"{p.entity}: {n} matching side effect(s) and {len(unsure)} the filter "
+                    f"({describe_filter(p.where)}) cannot decide",
+                    **ev,
+                )
+        if low is not None:
+            return self.result("FAIL", f"{p.entity}: {low}", evidence=ev)
         return self.result("PASS", f"{p.entity}: {n} matching side effects as expected", evidence=ev)

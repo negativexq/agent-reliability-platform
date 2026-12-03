@@ -144,8 +144,14 @@ def validate_assertion(a: Assertion) -> None:
         raise ValueError(f"{a.type}: {msgs}") from exc
 
 
-def run_assertion(a: Assertion, ctx: EvaluationContext, default_severity: str) -> EvaluationResult:
-    """Runs one assertion. Evaluator exceptions become ERROR — never PASS (§14)."""
+def run_assertion(
+    a: Assertion, ctx: EvaluationContext, default_severity: str, incomplete: str = ""
+) -> EvaluationResult:
+    """Runs one assertion. Evaluator exceptions become ERROR — never PASS (§14).
+
+    `incomplete` says why spans of the trace may be missing. A result of a check that reads the
+    tool path is then kept only if a span still to come could not change it (`on_partial`);
+    otherwise it is INCONCLUSIVE."""
     started = time.perf_counter()
     severity = a.severity or default_severity
     cls = EVALUATORS.get(a.type)
@@ -163,7 +169,18 @@ def run_assertion(a: Assertion, ctx: EvaluationContext, default_severity: str) -
             )
         else:
             try:
-                res = cls().evaluate(ctx, cls.Params.model_validate(a.params()))
+                ev, params = cls(), cls.Params.model_validate(a.params())
+                res = ev.evaluate(ctx, params)
+                if incomplete and "trajectory" in cls.needs and res.status in ("PASS", "FAIL"):
+                    res.evidence = {**res.evidence, "trace_incomplete": incomplete}
+                    if not ev.on_partial(ctx, params, res):
+                        res = EvaluationResult(
+                            cls.name,
+                            cls.version,
+                            "INCONCLUSIVE",
+                            f"trace incomplete ({incomplete}); on the spans received: {res.reason}",
+                            evidence=res.evidence,
+                        )
             except Exception as exc:  # noqa: BLE001 - isolate evaluator failures
                 res = EvaluationResult(
                     cls.name, cls.version, "ERROR", f"evaluator raised {type(exc).__name__}: {exc}"

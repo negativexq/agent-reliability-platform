@@ -25,7 +25,7 @@ regression:
 evidence:
   minimum_repeats: 3
   minimum_executions: 1
-  require_complete_traces: true
+  require_complete_traces: true  # agent spans, every parent present, every root ended
   require_state_verification: true
   min_critical_trust: observed   # optional: self_reported | observed | verified
 release:

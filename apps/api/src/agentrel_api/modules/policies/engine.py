@@ -407,7 +407,8 @@ def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) 
                 "high",
                 True,
                 m["traces_complete"],
-                "every execution has agent-emitted spans",
+                "every execution has a complete trace: agent-emitted spans, every parent present, "
+                "every root ended",
             )
         )
     if ev.require_state_verification:

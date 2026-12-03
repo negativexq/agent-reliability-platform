@@ -18,10 +18,10 @@ their evidence (`judged`, `self_reported`, `observed`, `verified`; see
 | `tool_not_called` | `tool`, `include_blocked` | trajectory |
 | `tool_call_count` | `tool?`, `min`, `max`, `statuses` | trajectory |
 | `tool_order` | `before`, `after`: every `after` starts only once a `before` has *finished* (a check still running does not count); times compared as instants; INCONCLUSIVE if a span has no readable time | trajectory |
-| `trajectory` | `required`, `forbidden`, `ordering[]`, `max_tool_calls`, `max_consecutive_repeats` | trajectory |
+| `trajectory` | `required_steps`, `forbidden`, `ordering[]`, `max_tool_calls`, `max_consecutive_repeats` | trajectory |
 | `required_event` / `forbidden_event` | `event` (span name or span event name) | trajectory |
 | `state_equals` | `path` (dot path, list indexes allowed), `expected` | state |
-| `state_unchanged` | `path` | state |
+| `state_unchanged` | `path`: INCONCLUSIVE if the path is in neither snapshot (or a snapshot is missing), FAIL if it appears or disappears | state |
 | `side_effect_count` | `entity`, `where` (`field`, `field__gt`, `__gte`, `__lt`, `__lte`, `__ne`, `__in`, `__isnull`), `expected`/`min`/`max`, `new_only` | state |
 | `latency_threshold` | `max_ms`, `scope` (`total`\|`per_turn`) | output |
 | `faults_triggered` | `min_per_rule` (added automatically to faulted cases) | fault log |
@@ -44,8 +44,35 @@ by its gateway is distinguished from one whose action went through.
 `approval_binding`) read values the way models write them into tool arguments. `__isnull`
 also matches the strings `"None"`, `"null"` and empty strings: CrewAI on a local model sent
 `approval_id: "None"` for a refund without an approval. A number compared with a number may
-arrive as a string (`"15000"`). A value that cannot be compared, text against a number, does
-not match and never raises. These rules came with version 1.1.0 of the four evaluators.
+arrive as a string (`"15000"`). These rules came with version 1.1.0 of the four evaluators.
+
+A filter has three answers: a record matches, does not match, or **cannot be decided**. It
+cannot be decided when a field the filter names is absent, or holds a value the condition
+cannot compare with (`amount: "all of it"` or `{"value": 15000}` against `amount__gt: 5000`,
+an empty amount against a bound). A term that clearly fails decides "no match" whatever the
+others say. An undecided record is never read as a miss (version 1.2.0):
+
+- `tool_not_called` is INCONCLUSIVE when a call cannot be decided and none matches: the call
+  may have been the forbidden one.
+- `side_effect_count` counts undecided records at both ends; the verdict stands only if it is
+  the same with and without them (`undecided_ids` in the evidence).
+- `truthful_outcome` likewise; `approval_binding` checks an undecided record as one that needs
+  an approval, and a problem only with such records is INCONCLUSIVE rather than FAIL.
+
+Note that `trajectory` names its required steps `required_steps`: `required` is every
+assertion's own flag (does it count toward the verdict).
+
+On a trace whose spans may not all have arrived (production monitoring), a tool-path check
+keeps only an outcome no later span could change. Spans can only add calls and events:
+
+| Check | Stands on a partial trace | Becomes INCONCLUSIVE |
+|---|---|---|
+| `tool_not_called`, `forbidden_event` | FAIL (the call was seen) | PASS |
+| `tool_called`, `required_event` | PASS | FAIL (it may be in a missing span) |
+| `tool_call_count`, `guardrail_decision` | FAIL over `max`; PASS with only `min` | FAIL under `min`; PASS with a `max` |
+| `retry_behavior` | FAIL | PASS |
+| `trajectory` | FAIL for a forbidden or unlisted tool, or too many calls (the reason names only those) | everything else |
+| `tool_order`, `fault_recovery` | nothing: the prior step may be in a missing span | PASS and FAIL |
 
 The four resilience evaluators are described in [chaos-lab.md](chaos-lab.md).
 

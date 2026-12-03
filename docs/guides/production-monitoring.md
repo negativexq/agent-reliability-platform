@@ -79,10 +79,17 @@ AGENTREL_API_KEY=... uv run python -m agentrel_api.traffic --environment staging
   10 by default), so spans sent in several batches are checked together.
 - A trace is checked once it is **complete**: every span's parent has arrived and the root span
   has ended. An incomplete trace is waited for up to `AGENTREL_ONLINE_EVAL_MAX_WAIT_S` (120 by
-  default) and then checked anyway. In that check, tool-path checks that would pass are
-  **INCONCLUSIVE** instead, because the missing spans may hold the call they rule out. Failures
-  stand: a forbidden call that was seen happened. The trace page marks such a check
+  default) and then checked anyway. In that check a tool-path check keeps only an outcome no
+  missing span could change: a forbidden call that was seen happened, so that failure stands.
+  A pass is **INCONCLUSIVE** (the missing spans may hold the call it rules out), and so is a
+  failure that a missing span could undo: a required call not seen yet, or a refund with no
+  approval before it when the approval may be in a span that never arrived. The table in
+  [evaluators.md](evaluators.md) lists each check. The trace page marks such a check
   *incomplete trace*.
+- Two workers may check one trace at the same time. The one that loses the race for a
+  revision reads the spans again and stores a newer revision if it saw more than the winner.
+  A critical failure is reported once per trace and check, matched by what the check asserts,
+  so editing or reordering a monitor's checks neither repeats nor hides one.
 - Spans that arrive **after** a trace was checked are checked again, as a new **revision**.
   Only the newest revision counts in the monitor's rates and lists; earlier revisions are kept
   as evidence and never changed (`GET /api/v1/online-evaluations?trace_id=…&history=true`

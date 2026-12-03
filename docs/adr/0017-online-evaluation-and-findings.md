@@ -40,7 +40,8 @@ A naive "fail rate went up" alarm fires on noise.
    unique per (monitor, trace) and immutable: the evidence trigger from ADR-0005 applies.
    *Amended 2026-12-02 (migration 0017):* a result is unique per (monitor, trace, revision).
    A trace is checked once complete (every parent present, root ended) or after
-   `online_eval_max_wait_s`, when passing trajectory checks become INCONCLUSIVE. Spans that
+   `online_eval_max_wait_s`, when passing trajectory checks become INCONCLUSIVE (*amended
+   2026-12-03:* and failures a missing span could undo, per `Evaluator.on_partial`). Spans that
    arrive later add a revision; only the newest counts, earlier ones stay as evidence. Jobs
    are deduplicated per (monitor, trace, span count).
 4. **Agent identity comes from the trace.** The native ingest names `agent_version_id`. OTLP

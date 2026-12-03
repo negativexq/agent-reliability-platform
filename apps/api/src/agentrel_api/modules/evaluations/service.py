@@ -38,6 +38,7 @@ from agentrel_api.modules.scenarios.models import (
 )
 from agentrel_api.modules.tracing import sessions as trace_sessions
 from agentrel_api.modules.tracing import usage as trace_usage
+from agentrel_api.modules.tracing.completeness import trace_complete
 from agentrel_api.modules.tracing.models import Span, Trace
 from agentrel_api.modules.tracing.normalize import mask_pii
 from agentrel_api.workers import queue
@@ -497,16 +498,34 @@ def on_start_exhausted(job: ClaimedJob, error: str) -> None:
 def run_metrics(db: Session, run_ids: list[UUID]) -> dict[str, Any]:
     execs = db.scalars(select(ScenarioExecution).where(ScenarioExecution.run_id.in_(run_ids))).all()
     results = db.scalars(select(EvaluationResult).where(EvaluationResult.run_id.in_(run_ids))).all()
-    trace_ids = [e.trace_id for e in execs if e.trace_id]
-    span_counts: dict[str, int] = {}
+    return aggregate(list(execs), list(results), trace_gaps(db, [e.trace_id for e in execs if e.trace_id]))
+
+
+def trace_gaps(db: Session, trace_ids: list[str]) -> dict[str, str]:
+    """Why each execution trace is incomplete, by trace id. Complete means the agent sent spans
+    of its own (not only the platform's record of the call) and, with the platform's spans,
+    they form whole trees: every parent present, every root ended."""
+    by_trace: dict[str, list[Any]] = {t: [] for t in trace_ids}
     if trace_ids:
-        rows = db.execute(
-            select(Span.trace_id, func.count())
-            .where(Span.trace_id.in_(trace_ids), Span.attributes["agentrel.source"].astext.is_(None))
-            .group_by(Span.trace_id)
-        ).all()
-        span_counts = {t: n for t, n in rows}
-    return aggregate(list(execs), list(results), span_counts)
+        for row in db.execute(
+            select(
+                Span.trace_id,
+                Span.span_id,
+                Span.parent_span_id,
+                Span.end_time,
+                Span.attributes["agentrel.source"].astext.label("source"),
+            ).where(Span.trace_id.in_(trace_ids))
+        ):
+            by_trace[row.trace_id].append(row)
+    gaps = {}
+    for t, spans in by_trace.items():
+        if not any(s.source is None for s in spans):
+            gaps[t] = "no spans from the agent"
+            continue
+        complete, why = trace_complete(spans)
+        if not complete:
+            gaps[t] = why
+    return gaps
 
 
 def handle_finalize(job: ClaimedJob) -> None:

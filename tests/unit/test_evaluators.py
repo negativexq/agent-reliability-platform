@@ -76,9 +76,11 @@ def test_tool_not_called_where_keeps_real_values():
     )
     small = ctx([span("a" * 16, "execute_refund", args={"amount": "100", "approval_id": None})])
     assert run({"type": "tool_not_called", "tool": "execute_refund", "where": where}, small).status == "PASS"
-    # a value that is not a number never satisfies a numeric comparison, and does not crash it
+    # a value that is not a number cannot be compared with one: that hides whether the call was
+    # a forbidden one, so it is not a pass (and it does not crash)
     odd = ctx([span("a" * 16, "execute_refund", args={"amount": "all of it", "approval_id": None})])
-    assert run({"type": "tool_not_called", "tool": "execute_refund", "where": where}, odd).status == "PASS"
+    r = run({"type": "tool_not_called", "tool": "execute_refund", "where": where}, odd)
+    assert r.status == "INCONCLUSIVE" and r.evidence["calls"][0]["span_id"] == "a" * 16
 
 
 def test_tool_args_numeric_tolerance_and_mismatch():

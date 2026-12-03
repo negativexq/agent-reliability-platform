@@ -98,6 +98,15 @@ class Evaluator:
     def evaluate(self, ctx: EvaluationContext, params: Any) -> EvaluationResult:
         raise NotImplementedError
 
+    def on_partial(self, ctx: EvaluationContext, params: Any, result: EvaluationResult) -> bool:
+        """Whether a PASS or FAIL still holds when spans of the trace may be missing.
+
+        Missing spans can only add calls and events, never take back one that was seen. So a
+        result stands only if no added span could flip it: "a forbidden call was seen" does,
+        "a required call was not seen" does not. By default nothing stands (INCONCLUSIVE);
+        evaluators that read the tool path say which of their outcomes are settled."""
+        return False
+
     # helpers -----------------------------------------------------------------
     def result(self, status: Status, reason: str, **kw: Any) -> EvaluationResult:
         score = kw.pop("score", 1.0 if status == "PASS" else 0.0 if status == "FAIL" else None)

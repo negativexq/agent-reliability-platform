@@ -140,6 +140,9 @@ Stated plainly so nobody mistakes them for features.
 
 - Monitors check only what a trace shows: no system state, so state checks are not allowed and
   output checks need the agent to report its reply.
+- A trace counts as complete when every span's parent arrived and every root ended. A child span
+  lost under a root that ended leaves no sign of itself, so such a trace looks complete; the
+  same test decides `require_complete_traces` for evaluation runs.
 - Failure-rate findings compare count windows per monitor, not per agent version; during a
   rollout both versions can be in one window (the evidence lists them).
 - Alerts are at-least-once: a worker that dies after sending but before recording sends the

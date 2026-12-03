@@ -56,6 +56,19 @@ def migrated():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     cfg = Config(os.path.join(root, "alembic.ini"))
     cfg.attributes["database_url"] = TEST_DB
+    # Tests truncate when they start, so the last test of the previous session left its rows; a
+    # downgrade restoring an older constraint can trip over them (two revisions of one check).
+    eng = create_engine(TEST_DB)
+    with eng.begin() as c:
+        tables = c.execute(
+            text(
+                "SELECT tablename FROM pg_tables"
+                " WHERE schemaname = 'public' AND tablename <> 'alembic_version'"
+            )
+        ).scalars()
+        if names := ", ".join(f'"{t}"' for t in tables):
+            c.execute(text(f"TRUNCATE {names} CASCADE"))
+    eng.dispose()
     command.downgrade(cfg, "base")
     command.upgrade(cfg, "head")
     return True

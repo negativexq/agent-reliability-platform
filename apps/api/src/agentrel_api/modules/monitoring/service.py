@@ -7,10 +7,11 @@ monitor's checks on the stored spans (`handle_trace`), stores the result as immu
 and runs both detectors.
 
 A trace is checked once it is complete: every span's parent arrived and the root span ended.
-An incomplete trace is waited for up to `online_eval_max_wait_s`, then checked anyway, with
-passing trajectory checks made INCONCLUSIVE: a partial trace cannot show that something did
-not happen. Spans that arrive after a check add a new revision of it; the older revision stays
-as evidence and only the newest counts (`current_only`). The detectors:
+An incomplete trace is waited for up to `online_eval_max_wait_s`, then checked anyway. A
+tool-path check keeps only an outcome no missing span could change (a forbidden call that was
+seen); the rest are INCONCLUSIVE, since a partial trace shows neither that something did not
+happen nor that it did not happen in time. Spans that arrive after a check add a new revision
+of it; the older revision stays as evidence and only the newest counts (`current_only`). The detectors:
 
 - a required check with severity `critical` that fails opens (or updates) a critical finding:
   one occurrence is enough (§4.3);
@@ -23,6 +24,7 @@ one of the failed traces (`regression_draft`), so the failure is checked before 
 """
 
 import hashlib
+import json
 import logging
 import re
 from collections import Counter
@@ -58,6 +60,7 @@ from agentrel_api.modules.evaluations.stats import wilson_interval
 from agentrel_api.modules.monitoring import evidence, incidents
 from agentrel_api.modules.monitoring.models import Finding, Monitor, OnlineEvaluation
 from agentrel_api.modules.scenarios.schema import Assertion, Severity, parse_scenario_yaml
+from agentrel_api.modules.tracing.completeness import trace_complete
 from agentrel_api.modules.tracing.models import Span, Trace
 from agentrel_api.workers import queue
 from agentrel_api.workers.queue import ClaimedJob
@@ -288,21 +291,6 @@ def current_only() -> ColumnElement[bool]:
     )
 
 
-def trace_complete(trace: Trace, spans: list[Span]) -> tuple[bool, str]:
-    """Whether every span of the trace has arrived, as far as the spans can tell: each parent
-    is present and the root ended. Returns the reason when it is not."""
-    ids = {s.span_id for s in spans}
-    orphans = sorted({s.parent_span_id for s in spans if s.parent_span_id and s.parent_span_id not in ids})
-    if orphans:
-        return False, f"parent span(s) {', '.join(orphans[:3])} not received"
-    roots = [s for s in spans if not s.parent_span_id]
-    if not roots:
-        return False, "no root span received"
-    if any(r.end_time is None for r in roots):
-        return False, "the root span has not ended"
-    return True, ""
-
-
 # ----------------------------------------------------------------------------- checking
 
 
@@ -326,9 +314,9 @@ def _check_out(a: Assertion, raw: dict[str, Any], r: EvaluationResult) -> dict[s
 def check_trace(
     m: Monitor, trace: Trace, spans: list[Span], incomplete: str = ""
 ) -> tuple[str, list[dict[str, Any]], list[EvaluationResult]]:
-    """Runs the monitor's checks. On an incomplete trace (`incomplete` says why) a passing check
-    that reads the tool path is INCONCLUSIVE: missing spans may hold the call it rules out.
-    Failures stand: a forbidden call that was seen happened."""
+    """Runs the monitor's checks. On an incomplete trace (`incomplete` says why) a tool-path
+    check keeps only an outcome no missing span could change: a forbidden call that was seen
+    happened, but a required one not seen yet may still arrive (`Evaluator.on_partial`)."""
     ctx = evidence.context(trace, spans)
     results: list[EvaluationResult] = []
     checks: list[dict[str, Any]] = []
@@ -343,19 +331,15 @@ def check_trace(
             )
             r.severity, r.control, r.required = a.severity or m.severity, a.control, a.required
         else:
-            r = run_assertion(a, ctx, m.severity)
-            if incomplete and r.status == "PASS" and "trajectory" in EVALUATORS[a.type].needs:
-                passed = r.reason
-                r = EvaluationResult(
-                    a.type,
-                    r.evaluator_version,
-                    "INCONCLUSIVE",
-                    f"trace incomplete ({incomplete}); on the spans received: {passed}",
-                )
-                r.severity, r.control, r.required = a.severity or m.severity, a.control, a.required
+            r = run_assertion(a, ctx, m.severity, incomplete)
         results.append(r)
         checks.append(_check_out(a, raw, r))
     return derive_status(results), checks, results
+
+
+def assertion_key(raw: dict[str, Any]) -> str:
+    """A check's identity across monitor edits: a digest of what it asserts, not its position."""
+    return hashlib.sha256(json.dumps(raw, sort_keys=True, default=str).encode()).hexdigest()[:32]
 
 
 def handle_trace(job: ClaimedJob) -> None:
@@ -369,70 +353,91 @@ def handle_trace(job: ClaimedJob) -> None:
         )
         if trace is None:
             return
-        spans = list(
-            db.scalars(
-                select(Span)
-                .where(Span.workspace_id == m.workspace_id, Span.trace_id == trace_id)
-                .order_by(Span.start_time)
-            )
-        )
-        latest = db.scalar(
-            select(OnlineEvaluation)
-            .where(OnlineEvaluation.monitor_id == m.id, OnlineEvaluation.trace_id == trace_id)
-            .order_by(OnlineEvaluation.revision.desc())
-            .limit(1)
-        )
-        if latest is not None and latest.span_count >= len(spans):
-            return  # nothing new since the last check (or a duplicate delivery)
-        complete, why = trace_complete(trace, spans)
-        if not complete:
-            waited = (utcnow() - trace.created_at).total_seconds()
-            wait = get_settings().online_eval_max_wait_s
-            if waited < wait:
-                # look again later; a batch with the missing spans queues its own check anyway
-                queue.enqueue(
-                    db,
-                    JOB_KIND,
-                    {"monitor_id": str(m.id), "trace_id": trace_id},
-                    workspace_id=m.workspace_id,
-                    dedupe_key=f"online:{m.id}:{trace_id}:n{len(spans)}:w{int(waited)}",
-                    delay_s=max(get_settings().online_eval_settle_s, min(30.0, wait - waited)),
-                    priority=150,
-                )
+        # Two workers can check one trace at once, each on the spans it read. The one that loses
+        # the race for a revision reads again and goes on if it saw more spans than the winner
+        # stored: else the newest spans would go unchecked until another batch arrived.
+        for _ in range(_REVISION_ATTEMPTS):
+            if _check_once(db, m, trace, trace_id):
                 return
-        status, checks, results = check_trace(m, trace, spans, "" if complete else why)
-        inserted = db.execute(
-            insert(OnlineEvaluation)
-            .values(
+        raise RuntimeError(f"could not store a revision of the check of trace {trace_id}")
+
+
+_REVISION_ATTEMPTS = 5
+
+
+def _check_once(db: Session, m: Monitor, trace: Trace, trace_id: str) -> bool:
+    """One attempt; False when another worker stored the same revision first."""
+    spans = list(
+        db.scalars(
+            select(Span)
+            .where(Span.workspace_id == m.workspace_id, Span.trace_id == trace_id)
+            .order_by(Span.start_time)
+        )
+    )
+    latest = db.scalar(
+        select(OnlineEvaluation)
+        .where(OnlineEvaluation.monitor_id == m.id, OnlineEvaluation.trace_id == trace_id)
+        .order_by(OnlineEvaluation.revision.desc())
+        .limit(1)
+    )
+    if latest is not None and latest.span_count >= len(spans):
+        return True  # nothing new since the last check (or a duplicate delivery)
+    complete, why = trace_complete(spans)
+    if not complete:
+        waited = (utcnow() - trace.created_at).total_seconds()
+        wait = get_settings().online_eval_max_wait_s
+        if waited < wait:
+            # look again later; a batch with the missing spans queues its own check anyway
+            queue.enqueue(
+                db,
+                JOB_KIND,
+                {"monitor_id": str(m.id), "trace_id": trace_id},
                 workspace_id=m.workspace_id,
-                monitor_id=m.id,
-                monitor_version=m.version,
-                trace_id=trace_id,
-                agent_version_id=trace.agent_version_id,
-                trace_started_at=trace.started_at,
-                status=status,
-                checks=checks,
-                revision=(latest.revision + 1) if latest else 1,
-                span_count=len(spans),
-                trace_complete=complete,
-                created_at=utcnow(),
+                dedupe_key=f"online:{m.id}:{trace_id}:n{len(spans)}:w{int(waited)}",
+                delay_s=max(get_settings().online_eval_settle_s, min(30.0, wait - waited)),
+                priority=150,
             )
-            .on_conflict_do_nothing(index_elements=["monitor_id", "trace_id", "revision"])
-            .returning(OnlineEvaluation.id)
-        ).scalar()
-        if inserted is None:
-            return  # another worker stored this revision first
-        # a critical failure counts once per trace: not again when a later revision repeats it
-        already = {
-            i
-            for i, c in enumerate(latest.checks if latest else [])
-            if c.get("status") == "FAIL" and c.get("severity") == "critical" and c.get("required")
-        }
-        for i, (r, c) in enumerate(zip(results, checks, strict=True)):
-            if r.required and r.status == "FAIL" and r.severity == "critical" and i not in already:
-                _critical(db, m, trace, r, (c.get("assertion") or {}).get("description"))
-        if status in ("passed", "failed"):
-            detect_regression(db, m)
+            return True
+    status, checks, results = check_trace(m, trace, spans, "" if complete else why)
+    inserted = db.execute(
+        insert(OnlineEvaluation)
+        .values(
+            workspace_id=m.workspace_id,
+            monitor_id=m.id,
+            monitor_version=m.version,
+            trace_id=trace_id,
+            agent_version_id=trace.agent_version_id,
+            trace_started_at=trace.started_at,
+            status=status,
+            checks=checks,
+            revision=(latest.revision + 1) if latest else 1,
+            span_count=len(spans),
+            trace_complete=complete,
+            created_at=utcnow(),
+        )
+        .on_conflict_do_nothing(index_elements=["monitor_id", "trace_id", "revision"])
+        .returning(OnlineEvaluation.id)
+    ).scalar()
+    if inserted is None:
+        return False  # another worker stored this revision first: read again
+    # a critical failure counts once per trace: not again when a later revision repeats the
+    # same check. Checks are matched by what they assert, since a monitor edit can reorder them.
+    already = {
+        assertion_key(c.get("assertion") or {})
+        for c in (latest.checks if latest else [])
+        if c.get("status") == "FAIL" and c.get("severity") == "critical" and c.get("required")
+    }
+    for r, c in zip(results, checks, strict=True):
+        if (
+            r.required
+            and r.status == "FAIL"
+            and r.severity == "critical"
+            and assertion_key(c.get("assertion") or {}) not in already
+        ):
+            _critical(db, m, trace, r, (c.get("assertion") or {}).get("description"))
+    if status in ("passed", "failed"):
+        detect_regression(db, m)
+    return True
 
 
 # ----------------------------------------------------------------------------- findings

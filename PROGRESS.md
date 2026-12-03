@@ -701,6 +701,40 @@ reproduced each before the fix:
   Tests: `tests/integration/test_overview_trend.py` (which runs count, the suite followed, the
   last twelve, none without runs).
 
+### Correctness fixes from a second external review (2026-12-03)
+
+Each reproduced with a failing test first (the integration tests also fail on the old code),
+then fixed. Tests: `tests/unit/test_evidence_semantics.py`, `tests/integration/test_online_revisions.py`.
+
+- **A worker that lost the race for a revision dropped its check.** Two workers checking one
+  trace both computed revision 1; the one that read more spans could lose the insert and return,
+  leaving the older verdict until another batch arrived. The loser now reads again and stores a
+  newer revision when it saw more spans (`handle_trace`, up to five attempts).
+- **Failures on an incomplete trace all stood.** "Required call not seen" or "refund without a
+  prior approval" could be a missing span, and opened a critical finding and an incident. Each
+  tool-path evaluator now says which outcome stands on a partial trace (`Evaluator.on_partial`);
+  the rest are INCONCLUSIVE. A `trajectory` failure that stands names only the settled problems.
+- **`state_unchanged` passed on a path missing from both snapshots** (1.1.0): INCONCLUSIVE now;
+  a value that appears or disappears is a change; no snapshot is INCONCLUSIVE.
+- **An argument a filter could not compare made a negative check pass.** Filters are
+  three-valued (match, no match, undecided: absent field or uncomparable value). Undecided is
+  never a miss: `tool_not_called` is INCONCLUSIVE, `side_effect_count` and `truthful_outcome`
+  keep a verdict only if it holds with and without the undecided records, `approval_binding`
+  checks them as needing an approval (all 1.2.0). One unit test had encoded the old behaviour
+  (`"all of it"` passed) and was changed.
+- **Critical findings were deduplicated by a check's position.** After a monitor edit reordered
+  its checks, a later revision skipped a new critical failure and repeated an old one. Checks
+  are matched by a digest of what they assert (`assertion_key`).
+- **Offline `traces_complete` meant "at least one span".** It now uses the same test as
+  monitoring (`tracing.completeness.trace_complete`: every parent present, every root ended)
+  over the platform's and the agent's spans, plus at least one span from the agent. Run metrics
+  list the gaps in `incomplete_traces`.
+- Found along the way: `trajectory`'s list of required steps was called `required`, the name
+  of every assertion's own flag, so it could never be set. It is `required_steps` now
+  (`trajectory` 1.2.0).
+- Test setup: a session's first downgrade could trip over the rows the previous session's last
+  test left (two revisions of one check); the tables are emptied before it.
+
 ### CI release gate fixed (2026-12-02)
 
 - The reliability-gate job failed from ee53dba onward. All 45 executions errored with "cannot

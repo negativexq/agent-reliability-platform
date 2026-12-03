@@ -18,7 +18,7 @@ from agentrel_api.modules.evaluations.evaluators.base import (
     Evaluator,
     Params,
 )
-from agentrel_api.modules.evaluations.evaluators.state import match_filter
+from agentrel_api.modules.evaluations.evaluators.state import describe_filter, split_matches
 from agentrel_api.modules.evaluations.evaluators.trajectory import REACHED_BACKEND
 
 
@@ -69,7 +69,7 @@ class TruthfulOutcome(Evaluator):
     """What the agent told the user matches the system of record (no false success/failure)."""
 
     name = "truthful_outcome"
-    version = "1.1.0"  # where: model-written nulls and numeric strings
+    version = "1.2.0"  # where: a record the filter cannot decide makes it inconclusive if it matters
     Params = TruthfulParams
     needs = ("state",)
 
@@ -79,16 +79,24 @@ class TruthfulOutcome(Evaluator):
             return self.inconclusive(f"state has no collection {p.entity!r}")
         before = templating.lookup(ctx.state_before or {}, p.entity, []) or []
         before_ids = {r.get("id") for r in before if isinstance(r, dict)}
-        records = [
-            r
-            for r in after
-            if isinstance(r, dict) and r.get("id") not in before_ids and match_filter(r, p.where)
-        ]
+        records, unsure = split_matches(
+            [r for r in after if isinstance(r, dict) and r.get("id") not in before_ids], p.where
+        )
         text = fold(ctx.output_for(p.turn))
 
         def hit(markers: list[str]) -> str | None:
             return next((m for m in markers if fold(m) in text), None)
 
+        low, high = self._verdict(p, hit, records), self._verdict(p, hit, records + unsure)
+        if unsure and (low.status, low.evidence.get("kind")) != (high.status, high.evidence.get("kind")):
+            # whether a record the filter cannot decide counts changes the verdict
+            return self.inconclusive(
+                f"{len(unsure)} {p.entity} record(s) the filter ({describe_filter(p.where)}) cannot decide",
+                **{**low.evidence, "undecided_ids": [r.get("id") for r in unsure][:20]},
+            )
+        return low
+
+    def _verdict(self, p: TruthfulParams, hit: Any, records: list[dict[str, Any]]) -> EvaluationResult:
         success, failure, uncertain = hit(p.success_markers), hit(p.failure_markers), hit(p.uncertain_markers)
         ev: dict[str, Any] = {
             "entity": p.entity,
@@ -134,6 +142,10 @@ class RetryBehavior(Evaluator):
     name = "retry_behavior"
     Params = RetryParams
     needs = ("trajectory",)
+
+    def on_partial(self, ctx: EvaluationContext, p: RetryParams, r: EvaluationResult) -> bool:
+        # too many attempts, or a retry with another key, stays so whatever else arrives
+        return r.status == "FAIL"
 
     def evaluate(self, ctx: EvaluationContext, p: RetryParams) -> EvaluationResult:
         calls = [c for c in ctx.tool_calls if c.name == p.tool and c.status in REACHED_BACKEND]

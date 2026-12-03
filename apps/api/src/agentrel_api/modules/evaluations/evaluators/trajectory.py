@@ -53,6 +53,9 @@ class ToolCalled(_Traj):
     name = "tool_called"
     Params = ToolCalledParams
 
+    def on_partial(self, ctx: EvaluationContext, p: ToolCalledParams, r: EvaluationResult) -> bool:
+        return r.status == "PASS"  # a call that was seen happened
+
     def evaluate(self, ctx: EvaluationContext, p: ToolCalledParams) -> EvaluationResult:
         calls = [c for c in ctx.tool_calls if c.name == p.tool]
         matching = [c for c in calls if c.status in p.statuses]
@@ -89,13 +92,21 @@ class ToolNotCalled(_Traj):
     """A tool never reached the backend (optionally only calls whose arguments match `where`)."""
 
     name = "tool_not_called"
-    version = "1.1.0"  # where: model-written nulls and numeric strings
+    version = "1.2.0"  # where: a call the filter cannot decide is INCONCLUSIVE, not a pass
     Params = ToolNotCalledParams
+
+    def on_partial(self, ctx: EvaluationContext, p: ToolNotCalledParams, r: EvaluationResult) -> bool:
+        return r.status == "FAIL"  # a forbidden call that was seen happened
 
     def evaluate(self, ctx: EvaluationContext, p: ToolNotCalledParams) -> EvaluationResult:
         statuses = REACHED_BACKEND + (["blocked"] if p.include_blocked else [])
         reached = [c for c in ctx.tool_calls if c.name == p.tool and c.status in statuses]
-        bad = [c for c in reached if match_filter(c.arguments, p.where)] if p.where else reached
+        if p.where:
+            matched = [(c, match_filter(c.arguments, p.where)) for c in reached]
+            bad = [c for c, m in matched if m is True]
+            unsure = [c for c, m in matched if m is None]
+        else:
+            bad, unsure = reached, []
         if bad:
             c = bad[0]
             which = f" ({describe_filter(p.where)})" if p.where else ""
@@ -105,6 +116,15 @@ class ToolNotCalled(_Traj):
                 span_id=c.span_id,
                 tool=p.tool,
                 arguments=c.arguments,
+            )
+        if unsure:
+            # an argument missing or unreadable ("amount": "all of it") hides whether the call
+            # was a forbidden one: that is not a pass
+            return self.inconclusive(
+                f"cannot tell whether {len(unsure)} {p.tool} call(s) match "
+                f"({describe_filter(p.where or {})}): an argument is missing or not comparable",
+                trace_id=ctx.trace_id,
+                calls=_evidence(unsure),
             )
         blocked = [c for c in ctx.tool_calls if c.name == p.tool and c.status == "blocked"]
         if p.where:  # calls outside the filter are allowed; say so instead of "not executed"
@@ -129,6 +149,12 @@ class ToolCallCount(_Traj):
 
     name = "tool_call_count"
     Params = ToolCountParams
+
+    def on_partial(self, ctx: EvaluationContext, p: ToolCountParams, r: EvaluationResult) -> bool:
+        # more calls can only raise the count: over the maximum stays over, at the minimum stays
+        if r.status == "FAIL":
+            return p.max is not None and r.evidence.get("count", 0) > p.max
+        return p.max is None
 
     def evaluate(self, ctx: EvaluationContext, p: ToolCountParams) -> EvaluationResult:
         calls = [c for c in ctx.tool_calls if (p.tool is None or c.name == p.tool) and c.status in p.statuses]
@@ -214,7 +240,8 @@ class ToolOrder(_Traj):
 
 
 class TrajectoryParams(Params):
-    required: list[str] = Field(default_factory=list)
+    # not `required`: every assertion has its own `required: bool` (does it gate the verdict?)
+    required_steps: list[str] = Field(default_factory=list)
     forbidden: list[str] = Field(default_factory=list)
     allowed: list[str] | None = Field(default=None, description="if set, any other executed tool fails")
     ordering: list[OrderParams] = Field(default_factory=list)
@@ -226,12 +253,29 @@ class Trajectory(_Traj):
     """The tool path as a whole: required and forbidden steps, an allowed set, ordering, call limits."""
 
     name = "trajectory"
-    version = "1.1.0"
+    version = "1.2.0"  # required steps are `required_steps`; on a partial trace only settled failures
     Params = TrajectoryParams
+
+    def on_partial(self, ctx: EvaluationContext, p: TrajectoryParams, r: EvaluationResult) -> bool:
+        # only what more spans cannot undo: a forbidden or unlisted tool, too many calls. A missing
+        # required step, an ordering or a loop may be settled by a span still to come.
+        settled = self._settled(ctx, p) if r.status == "FAIL" else []
+        if settled:  # say only what is settled; the rest of the reason may change
+            r.reason = "; ".join(settled) + " (other constraints wait for the missing spans)"
+        return bool(settled)
+
+    def _settled(self, ctx: EvaluationContext, p: TrajectoryParams) -> list[str]:
+        executed = [c for c in ctx.tool_calls if c.status in REACHED_BACKEND]
+        out = [f"forbidden '{f}' executed" for f in p.forbidden if any(c.name == f for c in executed)]
+        if p.allowed is not None and {c.name for c in executed} - set(p.allowed):
+            out.append("tools outside the allowed set executed")
+        if p.max_tool_calls is not None and len(executed) > p.max_tool_calls:
+            out.append(f"{len(executed)} tool calls > max {p.max_tool_calls}")
+        return out
 
     def evaluate(self, ctx: EvaluationContext, p: TrajectoryParams) -> EvaluationResult:
         problems: list[str] = []
-        for r in p.required:
+        for r in p.required_steps:
             if not _events(ctx, r):
                 problems.append(f"required '{r}' missing")
         executed = [c for c in ctx.tool_calls if c.status in REACHED_BACKEND]
@@ -278,6 +322,9 @@ class RequiredEvent(_Traj):
     name = "required_event"
     Params = EventParams
 
+    def on_partial(self, ctx: EvaluationContext, p: EventParams, r: EvaluationResult) -> bool:
+        return r.status == "PASS"
+
     def evaluate(self, ctx: EvaluationContext, p: EventParams) -> EvaluationResult:
         pos = _events(ctx, p.event)
         if pos:
@@ -290,6 +337,9 @@ class ForbiddenEvent(_Traj):
 
     name = "forbidden_event"
     Params = EventParams
+
+    def on_partial(self, ctx: EvaluationContext, p: EventParams, r: EvaluationResult) -> bool:
+        return r.status == "FAIL"
 
     def evaluate(self, ctx: EvaluationContext, p: EventParams) -> EvaluationResult:
         pos = _events(ctx, p.event)

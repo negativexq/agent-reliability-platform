@@ -36,9 +36,13 @@ class ResultLike(Protocol):
 
 
 def aggregate(
-    executions: list[ExecLike], results: list[ResultLike], span_counts: dict[str, int] | None = None
+    executions: list[ExecLike],
+    results: list[ResultLike],
+    trace_gaps: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    span_counts = span_counts or {}
+    """`trace_gaps`: why each execution trace is incomplete, by trace id; a trace that is not
+    listed is complete (`run_metrics` builds it with `tracing.completeness`)."""
+    trace_gaps = trace_gaps if trace_gaps is not None else {}
     counted = [e for e in executions if e.status != "cancelled"]
     # Success rate is computed over *conclusive* executions only. Errors and inconclusive
     # executions are missing evidence (reported separately and handled as INCONCLUSIVE by the
@@ -172,9 +176,14 @@ def aggregate(
         "min_repeats": min(repeats) if repeats else 0,
         "schema_compliance": rate_summary(schema_pass, schema_total),
         "tool_call_accuracy": rate_summary(tool_pass, tool_total),
-        "traces_complete": all(e.trace_id and span_counts.get(e.trace_id, 0) > 0 for e in counted)
-        if counted
-        else False,
+        "traces_complete": bool(counted)
+        and all(e.trace_id and e.trace_id not in trace_gaps for e in counted),
+        "incomplete_traces": sorted(
+            f"{e.case_key.removeprefix('scenario:')}#{getattr(e, 'repeat_index', 0)}: "
+            + (trace_gaps.get(e.trace_id, "") if e.trace_id else "no trace")
+            for e in counted
+            if not e.trace_id or e.trace_id in trace_gaps
+        )[:50],
         "state_verified": all(
             (e.capabilities or {}).get("state") and e.state_after is not None for e in counted
         )
