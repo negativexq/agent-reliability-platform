@@ -23,8 +23,12 @@ and there is no single record of what happened and when.
    - otherwise a *high* or *critical* finding opens a new incident; a *medium* or *low* one
      stays on its own (people can still add it to an incident).
 
-   This is serialised per agent with a transaction-scoped advisory lock, so two workers that
-   open findings of the same agent at once cannot open two incidents. A finding that is only
+   This is serialised per workspace with a transaction-scoped advisory lock, so two workers
+   that open findings of the same agent at once cannot open two incidents. The lock also fixes
+   the lock order for every incident and finding change: this lock, then the incident, then
+   its findings. The worker takes it before it updates or opens a finding, a person before the
+   incident or the findings an incident groups, so a person resolving an incident and a worker
+   adding a finding to it queue instead of deadlocking. A finding that is only
    updated (new occurrence of a live finding) does not touch its incident.
 3. **Severity follows the worst finding.** A joining finding more severe than the incident
    raises it (timeline event); a person may also change it. It is never lowered automatically.

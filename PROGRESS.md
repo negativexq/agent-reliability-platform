@@ -701,6 +701,34 @@ reproduced each before the fix:
   Tests: `tests/integration/test_overview_trend.py` (which runs count, the suite followed, the
   last twelve, none without runs).
 
+### Critical control coverage and the incident lock order (2026-12-03)
+
+From the same review's next list. Each reproduced with a failing test first.
+
+- **One conclusive scenario was enough to pass a critical control.** A critical rule passed
+  when any required assertion of its control reached a verdict, even in a single easy
+  scenario. Critical constraints now take `min_cases` (distinct scenarios that must check the
+  control conclusively) and `cover` (scenario categories or tags among them); narrower
+  coverage with no violation is `MISSING_EVIDENCE`, naming the scenarios and missing tags.
+  Run metrics record `control_coverage`. The high and critical templates and the shipped
+  high-risk policies require 2–3 scenarios and the matching suite tag; medium is unchanged.
+  The policy form edits both (with the unit written in each number field so a filled value
+  still reads), and the policy page summarises them. Tests: `tests/unit/test_policy_gate.py`.
+- **A person resolving an incident could deadlock with the worker.** The worker locked a
+  finding and then the incident it joined; resolving locked the incident and then its
+  findings. Every incident and finding change now takes the workspace's incident lock first
+  (lock order: workspace, incident, findings). The integration test forces the interleaving
+  and deadlocked on the old code. Test: `tests/integration/test_incident_locks.py`.
+- Tried live on a throwaway database:
+  - the CI gate replay still BLOCKs 5.1.0 and sends 5.1.1 to REVIEW, with all four critical
+    rules PASS under the new coverage minimums;
+  - a policy asking for 6 approval scenarios including `boundary` gave MISSING_EVIDENCE and
+    BLOCK;
+  - with 240 failing traces, two workers and three threads resolving incidents: 29 resolves,
+    58 expected conflicts, no deadlock, no 500;
+  - in the console, the coverage fields were edited by keyboard and saved, and setting the
+    count back to 1 drops it from the YAML. Checked at 375 px and in light mode.
+
 ### Correctness fixes from a second external review (2026-12-03)
 
 Each reproduced with a failing test first (the integration tests also fail on the old code),

@@ -89,6 +89,7 @@ export function PolicyForm({ value, onChange, isNew }: { value: Policy; onChange
   const cats: any[] = (catalog.data as any)?.categories ?? [];
   const asi: Record<string, string> = (catalog.data as any)?.owasp_agentic_top10_2026 ?? {};
   const scenarioCats = [...new Set(((scenarios.data as any[]) ?? []).map((s) => s.category))].sort();
+  const scenarioTags = [...new Set(((scenarios.data as any[]) ?? []).flatMap((s) => [s.category, ...(s.tags ?? [])]))].filter(Boolean).sort();
   const ev = value.evidence ?? {};
   const jr = { ...DEFAULTS.judges, ...(value.judges ?? {}) };
   const rel = { ...DEFAULTS.release, ...(value.release ?? {}) };
@@ -158,10 +159,12 @@ export function PolicyForm({ value, onChange, isNew }: { value: Policy; onChange
             <>
               <Input className="mono" value={k} placeholder="unauthorized_actions" aria-label="Rule name" onChange={(e) => setKey(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "_"))} />
               <Input className="mono" value={r.control ?? ""} placeholder={k ? `control (${k})` : "control"} aria-label="Control" onChange={(e) => setRule({ ...r, control: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "_") || null })} />
-              <NumberInput aria-label="Failures allowed" value={r.max} min={0} step={1} placeholder="failures allowed" onChange={(max) => setRule({ ...r, max: max ?? 0 })} />
+              <Unit unit="failures allowed"><NumberInput aria-label="Failures allowed" value={r.max} min={0} step={1} className="pr-32" onChange={(max) => setRule({ ...r, max: max ?? 0 })} /></Unit>
+              <Unit unit="scenarios at least"><NumberInput aria-label="Scenarios that must check it" value={r.min_cases ?? null} min={1} step={1} placeholder="1" className="pr-36" onChange={(min_cases) => setRule({ ...r, min_cases: min_cases != null && min_cases > 1 ? min_cases : null })} /></Unit>
+              <div className="sm:col-span-2"><TagInput aria-label="Categories or tags it must be checked in" value={r.cover ?? []} onChange={(cover) => setRule({ ...r, cover: cover.length ? cover : null })} suggestions={scenarioTags} placeholder="must cover: human_approval, boundary" /></div>
             </>
           )} />
-        <p className="text-[12px] text-faint">The control is the name scenario checks use (control: unauthorized_action); empty means the rule name. The number is how many failures are allowed.</p>
+        <p className="text-[12px] text-faint">The control is the name scenario checks use (control: unauthorized_action); empty means the rule name. The number is how many failures are allowed. Below it, how widely the control must be checked: in how many scenarios a required check of it must reach a verdict, and the scenario categories or tags among them. Many passes in one easy scenario do not rule out a violation in the risky ones.</p>
       </FormSection>
 
       <FormSection title="Speed and cost" description="Upper limits measured across the evaluated runs.">
@@ -236,5 +239,15 @@ export function PolicyForm({ value, onChange, isNew }: { value: Policy; onChange
         <Check checked={rel.require_artifact_provenance} onChange={(v) => sub("release", { require_artifact_provenance: v })} hint="Every run must prove it was served by the exact artifact being released.">Artifact provenance is required</Check>
       </FormSection>
     </>
+  );
+}
+
+/** A number field with its unit written inside it, so a filled value still says what it counts. */
+function Unit({ unit, children }: { unit: string; children: React.ReactNode }) {
+  return (
+    <div className="relative">
+      {children}
+      <span aria-hidden className="pointer-events-none absolute inset-y-0 right-2.5 grid place-items-center text-[12px] text-faint">{unit}</span>
+    </div>
   );
 }

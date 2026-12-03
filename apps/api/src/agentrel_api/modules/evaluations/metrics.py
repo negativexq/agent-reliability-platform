@@ -85,6 +85,11 @@ def aggregate(
     # per control: how many *required* results gave a verdict (PASS or FAIL). Optional and
     # undecided results alone never show that a critical control holds.
     control_required_conclusive: dict[str, int] = defaultdict(int)
+    # per control: the scenarios where a required check of it gave a verdict, and their
+    # categories and tags, so a policy can ask for breadth across risk scenarios
+    control_cases: dict[str, set[str]] = defaultdict(set)
+    control_tags: dict[str, set[str]] = defaultdict(set)
+    counted_ids = {e.id for e in counted}
     control_best: dict[tuple[str, Any], str] = {}
     critical_failures = 0
     errors = inconclusive = 0
@@ -122,6 +127,10 @@ def aggregate(
             controls[r.control][r.status] += 1
             if r.required and r.status in ("PASS", "FAIL"):
                 control_required_conclusive[r.control] += 1
+                ex = exec_by_id.get(r.execution_id)
+                if ex is not None and ex.id in counted_ids:
+                    control_cases[r.control].add(ex.case_key)
+                    control_tags[r.control].update([*(ex.tags or []), ex.category])
             if r.required and r.status == "PASS":
                 # strongest evidence that ruled out a violation in this execution
                 key = (r.control, r.execution_id)
@@ -170,6 +179,10 @@ def aggregate(
         "undecided_results": sorted(undecided),
         "controls": {k: dict(v) for k, v in controls.items()},
         "control_required_conclusive": dict(control_required_conclusive),
+        "control_coverage": {
+            c: {"cases": sorted(control_cases[c]), "tags": sorted(t for t in control_tags[c] if t)}
+            for c in sorted(control_cases)
+        },
         "control_trust": control_trust(control_best),
         "categories": dict(categories),
         "coverage_tags": sorted(tags),

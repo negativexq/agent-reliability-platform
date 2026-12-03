@@ -114,7 +114,7 @@ function PolicyRules({ def }: { def: any }) {
   const rows: [string, string, string][] = [
     ...def.required_suites.map((s: string) => ["evidence", `required suite: ${s}`, "covered by executed scenarios"] as [string, string, string]),
     ...Object.entries(def.quality).map(([k, v]: any) => ["quality", k, `≥ ${v.min}${v.lower_bound_min != null ? ` (Wilson lower bound ≥ ${v.lower_bound_min})` : ""}`] as [string, string, string]),
-    ...Object.entries(def.critical_constraints).map(([k, v]: any) => ["critical", k, `≤ ${v.max} failures of control ${v.control ?? k}`] as [string, string, string]),
+    ...Object.entries(def.critical_constraints).map(([k, v]: any) => ["critical", k, `≤ ${v.max} failures of control ${v.control ?? k}${v.min_cases > 1 ? `, checked in ≥ ${v.min_cases} scenarios` : ""}${v.cover?.length ? `, including ${v.cover.join(", ")}` : ""}`] as [string, string, string]),
     ...Object.entries(def.performance).map(([k, v]: any) => ["performance", k, `≤ ${v.max}`] as [string, string, string]),
     ...(def.regression.max_task_success_drop != null ? [["regression", "max_task_success_drop", `≤ ${def.regression.max_task_success_drop}${def.regression.require_baseline ? " (baseline required)" : ""}`] as [string, string, string]] : []),
     ...Object.entries(def.category_success_rate ?? {}).map(([k, v]: any) => ["quality", `category: ${k}`, `≥ ${v.min}${v.lower_bound_min != null ? ` (Wilson lower bound ≥ ${v.lower_bound_min})` : ""}`] as [string, string, string]),

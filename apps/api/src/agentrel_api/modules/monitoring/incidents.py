@@ -74,8 +74,14 @@ def ref(i: Incident) -> str:
     return f"INC-{i.number}"
 
 
-def _lock_workspace(db: Session, workspace_id: UUID) -> None:
-    """Serialises incident numbering and grouping in a workspace until the transaction ends."""
+def lock_workspace(db: Session, workspace_id: UUID) -> None:
+    """Serialises incident and finding changes in a workspace until the transaction ends.
+
+    Lock order, everywhere: this lock, then the incident, then its findings. A transaction
+    that may lock an incident takes it before locking any incident or finding row: the
+    worker before it updates or opens a finding (`service._open`), a person before the
+    incident (`_locked`) or the findings they group (`create`). Two such transactions then
+    queue on this lock instead of each holding a row the other waits for. Re-entrant."""
     db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"incidents:{workspace_id}"})
 
 
@@ -114,7 +120,7 @@ def _create(
     summary: str = "",
     owner: str | None = None,
 ) -> Incident:
-    _lock_workspace(db, workspace_id)
+    lock_workspace(db, workspace_id)
     number = (
         db.scalar(select(func.max(Incident.number)).where(Incident.workspace_id == workspace_id)) or 0
     ) + 1
@@ -165,7 +171,7 @@ def _opened(db: Session, i: Incident, actor: str, p: Principal | None, findings:
 def finding_opened(db: Session, f: Finding) -> Incident | None:
     """A new finding joins its agent's live incident, or a high or critical one opens one.
     Called in the transaction that opened the finding."""
-    _lock_workspace(db, f.workspace_id)
+    lock_workspace(db, f.workspace_id)
     live = db.scalar(
         select(Incident)
         .where(Incident.agent_id == f.agent_id, Incident.status.in_(LIVE))
@@ -220,6 +226,7 @@ def get(db: Session, p: Principal, key: str) -> Incident:
 
 
 def _locked(db: Session, i: Incident) -> Incident:
+    lock_workspace(db, i.workspace_id)
     db.refresh(i, with_for_update=True)
     return i
 
@@ -317,6 +324,7 @@ def _findings_to_add(db: Session, p: Principal, ids: list[UUID], agent_id: UUID 
 
 
 def create(db: Session, p: Principal, body: IncidentIn) -> Incident:
+    lock_workspace(db, p.workspace_id)  # before the findings it groups (lock order)
     agent_id = _agent(db, p, body.agent).id if body.agent else None
     findings = _findings_to_add(db, p, body.finding_ids, agent_id)
     if agent_id is None:

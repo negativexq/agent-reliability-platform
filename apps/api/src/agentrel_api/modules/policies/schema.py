@@ -60,6 +60,11 @@ class MaxRule(_Strict):
 class ConstraintRule(_Strict):
     max: int = Field(ge=0)
     control: str | None = None  # defaults to the rule key
+    # How widely the control must be checked to count as ruled out: conclusive required checks
+    # in at least `min_cases` scenarios, and in at least one scenario of each `cover` category
+    # or tag. Many passes in one easy scenario say nothing about the risky ones.
+    min_cases: int = Field(default=1, ge=1, le=1000)
+    cover: list[str] = Field(default_factory=list, max_length=50)
 
 
 class RegressionRules(_Strict):

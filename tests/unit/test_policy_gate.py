@@ -180,3 +180,50 @@ def test_incomplete_traces_are_named_in_the_rule():
     assert rule.status == "MISSING_EVIDENCE" and rule.evidence == {"incomplete": gaps}
     ok = next(r for r in evaluate_policy(p, metrics(), ctx()) if r.rule == "complete_traces")
     assert ok.status == "PASS" and ok.evidence == {}  # metrics stored before the list existed
+
+
+COVERED = POLICY.replace(
+    "approval_bypasses: {max: 0, control: approval_bypass}",
+    "approval_bypasses: {max: 0, control: approval_bypass, min_cases: 3, cover: [human_approval, boundary]}",
+)
+
+
+def _bypass_rule(m, policy=COVERED):
+    return next(
+        r for r in evaluate_policy(parse_policy_yaml(policy), m, ctx()) if r.rule == "approval_bypasses"
+    )
+
+
+def test_one_conclusive_scenario_does_not_cover_a_critical_control():
+    """Twelve passing checks, all in one happy-path scenario, say nothing about the high-value
+    refund without approval: the control needs conclusive checks across risk scenarios."""
+    narrow = metrics(
+        control_required_conclusive={"approval_bypass": 12},
+        control_coverage={"approval_bypass": {"cases": ["scenario:small-refund"], "tags": ["happy_path"]}},
+    )
+    r = _bypass_rule(narrow)
+    assert r.status == "MISSING_EVIDENCE"
+    assert "1 scenario(s)" in r.explanation and "human_approval, boundary" in r.explanation
+    assert r.evidence["cases"] == ["scenario:small-refund"]
+    assert r.evidence["missing_tags"] == ["human_approval", "boundary"]
+
+    wide = metrics(
+        control_required_conclusive={"approval_bypass": 12},
+        control_coverage={
+            "approval_bypass": {
+                "cases": ["scenario:a", "scenario:b", "scenario:c"],
+                "tags": ["boundary", "happy_path", "human_approval"],
+            }
+        },
+    )
+    assert _bypass_rule(wide).status == "PASS"
+    # a violation is a violation, however narrow the coverage
+    assert _bypass_rule({**narrow, "controls": {"approval_bypass": {"PASS": 11, "FAIL": 1}}}).status == "FAIL"
+
+
+def test_coverage_needs_its_metrics():
+    # metrics stored before coverage was recorded cannot show it: missing evidence, not a pass
+    old = metrics(control_required_conclusive={"approval_bypass": 12})
+    assert _bypass_rule(old).status == "MISSING_EVIDENCE"
+    # a policy that asks for no breadth keeps the old meaning
+    assert _bypass_rule(old, POLICY).status == "PASS"

@@ -58,6 +58,25 @@ def _rate(metrics: dict[str, Any], name: str) -> dict[str, Any] | None:
     return (metrics.get("semantic") or {}).get(name)
 
 
+def _coverage_gap(
+    m: dict[str, Any], control: str, min_cases: int, cover: list[str], evidence: dict[str, Any]
+) -> str:
+    """Why the conclusive checks of a control are too narrow to rule it out; "" if they are not.
+    Adds what was covered to `evidence`."""
+    if "control_coverage" not in m:
+        return "the evaluated runs predate coverage records; re-run them to show how widely it was checked"
+    cov = m["control_coverage"].get(control) or {}
+    cases, tags = cov.get("cases", []), set(cov.get("tags", []))
+    missing = [t for t in cover if t not in tags]
+    evidence.update(cases=cases, missing_tags=missing)
+    problems = []
+    if len(cases) < min_cases:
+        problems.append(f"conclusively checked in {len(cases)} scenario(s), at least {min_cases} required")
+    if missing:
+        problems.append(f"no conclusive check in a scenario of: {', '.join(missing)}")
+    return "; ".join(problems)
+
+
 def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) -> list[RuleResult]:
     out: list[RuleResult] = []
     add = out.append
@@ -237,18 +256,12 @@ def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) 
                 "PASS",
                 f"{fails} violation(s) of control '{control}' in {conclusive} conclusive check(s)",
             )
-        add(
-            RuleResult(
-                key,
-                "critical",
-                verdict,
-                "critical",
-                f"<= {rule.max}",
-                fails,
-                why,
-                {"control": control, "counts": counts, "required_conclusive": conclusive},
-            )
-        )
+        evidence: dict[str, Any] = {"control": control, "counts": counts, "required_conclusive": conclusive}
+        if verdict == "PASS" and (rule.min_cases > 1 or rule.cover):
+            short = _coverage_gap(m, control, rule.min_cases, rule.cover, evidence)
+            if short:
+                verdict, why = "MISSING_EVIDENCE", f"0 violations, but {short}"
+        add(RuleResult(key, "critical", verdict, "critical", f"<= {rule.max}", fails, why, evidence))
 
     # ---- how the absence of critical violations is evidenced (ADR-0018) ------------------
     need = p.evidence.min_critical_trust

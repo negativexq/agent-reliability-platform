@@ -464,6 +464,9 @@ def _open(
     traces: list[str],
 ) -> Finding:
     """Updates the live finding for (monitor, kind, key) or opens one."""
+    # the workspace's incident lock before any finding row: opening one may lock the agent's
+    # live incident, and a person resolving that incident locks it, then its findings
+    incidents.lock_workspace(db, m.workspace_id)
     now = utcnow()
     for _ in range(2):
         f = _live(db, m, kind, key)
