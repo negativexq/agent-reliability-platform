@@ -11,7 +11,7 @@ from agentrel_api.core.db import get_db
 from agentrel_api.core.errors import NotFound
 from agentrel_api.core.pagination import page
 from agentrel_api.modules.agents.models import Agent, AgentVersion
-from agentrel_api.modules.monitoring import incidents, service
+from agentrel_api.modules.monitoring import incidents, service, trend
 from agentrel_api.modules.monitoring.models import Finding, Incident, Monitor, OnlineEvaluation
 
 router = APIRouter(tags=["monitoring"])
@@ -101,6 +101,20 @@ def _evaluation_out(
         "trace_complete": e.trace_complete,
         "created_at": e.created_at,
     }
+
+
+@router.get("/monitors/{ref}/trend")
+def monitor_trend(
+    ref: str,
+    window: str = "24h",
+    version: int | None = None,
+    db: Session = Depends(get_db),
+    p: Principal = Depends(reader),
+):
+    """The failure rate of one monitor version (the current one by default) per time bucket
+    over `window` (24h, 7d or 30d), with 95% intervals, the agent versions seen and the
+    findings opened in the window."""
+    return trend.trend(db, service.get_monitor(db, p, ref), window, version)
 
 
 @router.get("/monitors/{ref}/evaluations")

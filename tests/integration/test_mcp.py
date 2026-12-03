@@ -691,3 +691,30 @@ def test_a_trace_that_grows_while_it_is_read_keeps_its_parts_whole(client, api):
     )
     fresh = [s["span_id"] for data, _ in _read_all(client, tid) for s in data["steps"]]
     assert len(fresh) == len(expected_all) + 20 and set(expected_all) < set(fresh)
+
+
+def test_incidents_are_read_over_mcp(client, api, production):
+    finding = recorded(tool(client, "list_findings")[1])["findings"][0]
+    assert finding["incident"] == "INC-1"  # the critical finding opened one
+
+    page = recorded(tool(client, "list_incidents")[1])
+    [inc] = page["incidents"]
+    assert inc["ref"] == "INC-1" and inc["status"] == "open" and inc["severity"] == "critical"
+    assert inc["agent"] == "customer-service" and inc["live_findings"] == 1
+    assert inc["link"].endswith(f"/incidents/{inc['id']}")
+    assert recorded(tool(client, "list_incidents", status="resolved")[1])["incidents"] == []
+
+    api.post(f"/incidents/{inc['id']}/notes", {"note": "v2 skips the approval step"})
+    full = recorded(tool(client, "get_incident", incident="INC-1")[1])
+    assert full["id"] == inc["id"] and full["findings"][0]["id"] == finding["id"]
+    assert [e["kind"] for e in full["timeline"]][-1] == "note"
+    assert full["timeline"][-1]["note"] == "v2 skips the approval step"
+    assert recorded(tool(client, "get_incident", incident=inc["id"])[1])["ref"] == "INC-1"
+
+    # a console link or the INC-n ref resolves to it
+    for ref in (inc["link"], "INC-1", "inc-1"):
+        hit = recorded(tool(client, "resolve", ref=ref)[1])
+        assert hit["type"] == "incident" and hit["ref"] == "INC-1" and hit["next"] == "get_incident"
+
+    err, text = tool(client, "get_incident", incident="INC-9")
+    assert err and "INC-9" in text

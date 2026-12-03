@@ -40,10 +40,11 @@ Read (18, on both endpoints):
 
 | Tool | Answers |
 |---|---|
-| `resolve` | What a console link, id, release name (`agent@1.2.0`) or slug is, and which tool reads it. It opens every link the tools return |
+| `resolve` | What a console link, id, incident (`INC-4`), release name (`agent@1.2.0`) or slug is, and which tool reads it. It opens every link the tools return |
 | `search_traces` | Traces by agent and version, status, tool called, failed or blocked tool calls, model, time |
 | `get_trace` | One trace as steps (tool calls with arguments, results and status; model calls with tokens; errors), what the monitors concluded and, for an evaluation run's trace, every assertion result, each attached to the step it points at |
-| `list_findings` / `get_finding` | Production findings (paged), and one finding's failed check with the offending call |
+| `list_findings` / `get_finding` | Production findings (paged), and one finding's failed check with the offending call; each names its incident |
+| `list_incidents` / `get_incident` | Incidents (paged): findings of one agent grouped with an owner and a status; one incident with its summary, resolution, findings and timeline (`INC-4`, `4` or its id) |
 | `monitor_results` | A monitor's checks, its last-24h pass and fail counts, and its latest evaluations (paged) |
 | `get_run` | An evaluation run: status, progress, task success with its sample, any run error, and failure groups with sample traces |
 | `explain_gate` | Why a release passed or was blocked: each rule that did not pass, then the run's failure groups with sample traces |

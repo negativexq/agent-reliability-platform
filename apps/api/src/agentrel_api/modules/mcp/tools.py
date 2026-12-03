@@ -46,6 +46,7 @@ SPAN_PAGE = 500  # spans get_trace reads from the API per call at most
 REPLY_BUDGET = 60 * 1024  # bytes of one get_trace reply (a model reads it all)
 
 _TRACE_ID = re.compile(r"^[0-9a-f]{32}$")
+_INCIDENT = re.compile(r"^inc-\d+$", re.IGNORECASE)
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _RELATIVE = re.compile(r"^(\d+)\s*([mhd])$")
 
@@ -232,8 +233,31 @@ def finding_head(f: dict[str, Any]) -> dict[str, Any]:
         "first_seen_at": f.get("first_seen_at"),
         "last_seen_at": f.get("last_seen_at"),
         "latest_trace_id": (f.get("evidence") or {}).get("trace_id"),
+        "incident": (f.get("incident") or {}).get("ref"),
         "link": link(f"/findings/{f.get('id')}"),
     }
+
+
+def incident_head(i: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": i.get("id"),
+        "ref": i.get("ref"),
+        "title": i.get("title"),
+        "severity": i.get("severity"),
+        "status": i.get("status"),
+        "owner": i.get("owner"),
+        "agent": (i.get("agent") or {}).get("slug"),
+        "findings": i.get("findings_count"),
+        "live_findings": i.get("live_findings"),
+        "opened_at": i.get("opened_at"),
+        "resolved_at": i.get("resolved_at"),
+        "link": link(f"/incidents/{i.get('id')}"),
+    }
+
+
+def _incident_key(ref: str) -> str:
+    key = ref.strip()
+    return key.upper() if _INCIDENT.match(key) else key.lower()
 
 
 async def release_by_ref(p: Platform, ref: str) -> dict[str, Any]:
@@ -297,9 +321,9 @@ async def list_agents(ctx: Context) -> str:
 async def resolve(ctx: Context, ref: str) -> str:
     """What a console link, id or name points to, with the tool that reads it in full.
 
-    Accepts a console link (…/traces/<id>, /findings/<id>, /runs/<id>, /releases/<id>,
-    /monitors/<id>, /agents/<id>), a 32-character trace id, a UUID, a release name such as
-    my-agent@1.2.0, or an agent or monitor slug."""
+    Accepts a console link (…/traces/<id>, /findings/<id>, /incidents/<id>, /runs/<id>,
+    /releases/<id>, /monitors/<id>, /agents/<id>), a 32-character trace id, a UUID, an
+    incident such as INC-4, a release name such as my-agent@1.2.0, or an agent or monitor slug."""
     p = platform(ctx)
     ref = ref.strip()
     page = _console_path(ref)
@@ -311,6 +335,7 @@ async def resolve(ctx: Context, ref: str) -> str:
         kinds = {
             "traces": ["trace"],
             "findings": ["finding"],
+            "incidents": ["incident"],
             "runs": ["run"],
             "releases": ["release"],
             "monitors": ["monitor"],
@@ -322,8 +347,10 @@ async def resolve(ctx: Context, ref: str) -> str:
             raise ToolError(f"resolve does not read /{page[0]} links yet")
     elif _TRACE_ID.match(key):
         kinds = ["trace"]
+    elif _INCIDENT.match(key):
+        kinds = ["incident"]
     elif _UUID.match(key):
-        kinds = ["finding", "release", "run", "agent", "monitor", "policy", "session"]
+        kinds = ["finding", "incident", "release", "run", "agent", "monitor", "policy", "session"]
     elif "@" in ref:
         kinds = ["release"]
     else:
@@ -338,6 +365,10 @@ async def resolve(ctx: Context, ref: str) -> str:
             f = await p.try_get(f"/findings/{key}")
             if f:
                 return reply({"type": "finding", "next": "get_finding", **finding_head(f)})
+        elif kind == "incident":
+            i = await p.try_get(f"/incidents/{_incident_key(key)}")
+            if i:
+                return reply({"type": "incident", "next": "get_incident", **incident_head(i)})
         elif kind == "release":
             try:
                 r = await release_by_ref(p, key)
@@ -681,6 +712,61 @@ async def get_finding(ctx: Context, finding_id: str) -> str:
             ]
     data["next"] = "get_trace for the whole run; draft_regression_test to turn it into a test"
     return reply(data)
+
+
+async def list_incidents(
+    ctx: Context,
+    status: Literal["live", "open", "acknowledged", "mitigated", "resolved", "all"] = "live",
+    agent: str | None = None,
+    limit: int = 20,
+    cursor: str | None = None,
+) -> str:
+    """Incidents: production findings of one agent grouped for follow-up, with an owner and a
+    status (open, acknowledged, mitigated, resolved). status: live (not resolved; default) or
+    one of those, or all. agent: an agent slug. Page with the reply's next_cursor."""
+    page = await platform(ctx).get(
+        "/incidents",
+        status=None if status == "all" else status,
+        agent=agent,
+        limit=max(1, min(limit, 100)),
+        cursor=cursor,
+    )
+    return reply(
+        {
+            "next_cursor": page.get("next_cursor"),
+            "incidents": [incident_head(i) for i in page.get("items") or []],
+        }
+    )
+
+
+async def get_incident(ctx: Context, incident: str) -> str:
+    """An incident with its summary, resolution, findings and timeline (oldest first: who did
+    what, and the notes people wrote). incident: INC-4, 4, or its id."""
+    key = incident.strip()
+    i = await platform(ctx).get(f"/incidents/{_incident_key(key)}")
+    timeline = []
+    for e in i.get("events") or []:
+        data = dict(e.get("data") or {})
+        timeline.append(
+            {
+                "at": e.get("at"),
+                "actor": e.get("actor"),
+                "kind": e.get("kind"),
+                **{k: clip(v, 1000) for k, v in data.items()},
+            }
+        )
+    return reply(
+        {
+            **incident_head(i),
+            "summary": clip(i.get("summary"), 2000),
+            "acknowledged_at": i.get("acknowledged_at"),
+            "mitigated_at": i.get("mitigated_at"),
+            "resolution": i.get("resolution"),
+            "findings": [finding_head(f) for f in i.get("findings") or []],
+            "timeline": timeline,
+            "next": "get_finding for a finding's evidence",
+        }
+    )
 
 
 async def monitor_results(
@@ -1318,6 +1404,8 @@ READ_TOOLS = (
     get_trace,
     list_findings,
     get_finding,
+    list_incidents,
+    get_incident,
     monitor_results,
     get_run,
     explain_gate,
@@ -1337,6 +1425,8 @@ Use these tools to answer questions about an agent's behaviour without leaving t
 
 - What did the agent do? search_traces, then get_trace (tool calls with arguments and results).
 - What went wrong in production? list_findings, then get_finding (failed check + offending call).
+  Findings of one agent are grouped as incidents (INC-n): list_incidents, then get_incident
+  (owner, status, findings and the timeline of what people did).
 - Why was a release blocked? explain_gate (rule -> failure groups -> sample traces), and
   compare_versions for the candidate against its baseline.
 - An evaluation run: get_run (status, pass rate, failure groups with sample traces).

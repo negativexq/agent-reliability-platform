@@ -5,8 +5,8 @@ _Last updated: 2026-12-03_
 ## Current phase
 
 **Phase 6: production operations, in progress.** Online evaluation, findings and
-trace → regression, alert delivery, the metrics dashboard and incidents are done; periodic
-deployment health monitoring is deferred (see bottom).
+trace → regression, alert delivery, the metrics dashboard, incidents and per-monitor failure-rate
+charts are done; periodic deployment health monitoring is deferred (see bottom).
 
 ## Phase 0 — foundations (done)
 
@@ -213,7 +213,8 @@ downgrade failed with judge-qualified evaluator versions.
 | Traffic | `python -m agentrel_api.traffic` sends scripted, fault-free scenario conversations to a version or environment and reports the spans (demo step 16) |
 | Alerts (ADR-0019) | channels (webhook with HMAC signature, Slack incoming webhook, SMTP e-mail), rules (events, minimum severity, agents), delivery outbox written with the finding change, retries on 429/5xx/timeouts up to `AGENTREL_ALERT_MAX_ATTEMPTS`, admin resend, test button; secrets as `secret:NAME`; outbound host allowlist; migration `0016` |
 | Incidents (ADR-0020) | findings of one agent grouped as INC-n; a high or critical finding opens one, later findings of the agent join the live one, medium/low stay alone; severity raised by the worst finding; open → acknowledged → mitigated → resolved (acknowledging takes ownership; resolving needs a note and no live findings unless resolved with it); a new finding reopens a mitigated incident, a resolved one is never reopened; owner is a workspace member; append-only timeline `incident_events` + audit; alert events `incident.opened` / `incident.resolved`; migration `0019` |
-| UI | Monitors (list, form, detail with results), Findings (list, detail with window comparison, incident link, Open incident), Incidents (list with status filters, open dialog, detail with resolution, findings, timeline and notes; edit, acknowledge, mitigate, resolve, add/remove findings), Alerts (channels, rules, delivery history with payload), Production checks on the trace page, findings in the bell |
+| Monitor trend | `GET /monitors/{ref}/trend?window=24h\|7d\|30d&version=`: decided traces per bucket (buckets as trace metrics) for one monitor version, failure rate with 95% Wilson interval, agent versions per bucket, findings opened in the window |
+| UI | Monitors (list, form, detail with results and a failure-rate chart: range, monitor version, checked traces by result, versions seen, findings opened), Findings (list, detail with window comparison, incident link, Open incident), Incidents (list with status filters, open dialog, detail with resolution, findings, timeline and notes; edit, acknowledge, mitigate, resolve, add/remove findings), Alerts (channels, rules, delivery history with payload), Production checks on the trace page, findings in the bell |
 
 Tests: `tests/integration/test_online_evaluation.py` (validation, sampling, regression and
 critical findings, inconclusive replies, OTLP attribution, demo v1 clean / v2 approval bypass);
@@ -221,7 +222,9 @@ critical findings, inconclusive replies, OTLP attribution, demo v1 clean / v2 ap
 events with dedupe, retry, exhaustion and resend, rollback writes nothing);
 `tests/integration/test_incidents.py` (auto grouping and the opened alert, owner and status
 flow, reopen, resolve rules, recurrence opens a new incident, immutable timeline, medium
-findings, manual grouping across agents refused, moving a finding).
+findings, manual grouping across agents refused, moving a finding);
+`tests/integration/test_monitor_trend.py` (buckets, rates and intervals, versions seen,
+findings, windows, monitor versions); `test_mcp.py` covers `list_incidents` / `get_incident`.
 
 ## Evidence hardening (after an external review)
 
@@ -745,6 +748,5 @@ See [docs/known-limitations.md](docs/known-limitations.md).
 
 ## Next recommended step
 
-Finish Phase 6: monitoring dashboards per monitor (failure rate over time). Periodic deployment
-health monitoring with auto-rollback stays in the backlog for now. Then Phase 7 (retention
-first).
+Phase 6 is done except periodic deployment health monitoring with auto-rollback, which stays
+deferred. Next: Phase 7 (retention first).

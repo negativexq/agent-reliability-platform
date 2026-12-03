@@ -150,6 +150,9 @@ Stated plainly so nobody mistakes them for features.
   person to acknowledge.
 - A resolved incident is never reopened; a recurrence opens a new one, and nothing links the two.
 - A regression draft needs a fixture added by hand: production data is never copied.
+- A monitor's "in 24h" counts are by when the check ran; its failure-rate chart is by when the
+  trace started. They differ only when traces arrive late (a backfill, a delayed exporter).
+  The chart has fixed ranges (24 hours, 7 days, 30 days) and shows one monitor version at a time.
 
 ## Platform
 

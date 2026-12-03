@@ -75,7 +75,7 @@ Future = documented, not exposed in UI until built.
 - [x] Alert delivery (webhooks, e-mail, Slack) and notification rules (ADR-0019)
 - [x] Incidents grouping findings, with timeline and owner (ADR-0020)
 - [ ] Periodic deployment health monitoring with auto-rollback (deferred)
-- [ ] Monitoring dashboards per monitor (failure rate over time)
+- [x] Monitoring dashboards per monitor (failure rate over time)
 
 ## Phase 7 — Hardening
 Sessions/SSO, rate limits, retention, load tests, backup/restore, on-prem guide.

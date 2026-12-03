@@ -58,7 +58,7 @@ function outlierCap(rows: Row[], keys: string[]) {
   return p90 > 0 && max > 4 * p90 ? p90 * 1.5 : undefined;
 }
 
-export function MetricChart({ rows, config, series, format, bucketSeconds, label, syncId, onZoom, onPick, capOutliers, height = 190 }: {
+export function MetricChart({ rows, config, series, format, bucketSeconds, label, syncId, onZoom, onPick, capOutliers, yTop, height = 190 }: {
   rows: Row[];
   config: ChartConfig;
   series: MetricSeries[];
@@ -70,6 +70,8 @@ export function MetricChart({ rows, config, series, format, bucketSeconds, label
   onPick?: (start: string, end: string, key?: string) => void;
   /** Lines only: cut the y-axis above rare spikes, naming the peak under the chart. */
   capOutliers?: boolean;
+  /** A fixed top for the y-axis (from 0), ticked in quarters: for bounded values such as a rate. */
+  yTop?: number;
   height?: number;
 }) {
   const [fullScale, setFullScale] = useState(false);
@@ -159,7 +161,7 @@ export function MetricChart({ rows, config, series, format, bucketSeconds, label
           </defs>
           <CartesianGrid vertical={false} strokeDasharray="3 4" />
           <XAxis dataKey="t" tickLine={false} axisLine={false} tickMargin={6} ticks={axis.ticks} interval={0} tickFormatter={(t) => bucketLabel(t, axis.days ? 86400 : bucketSeconds)} />
-          <YAxis tickLine={false} axisLine={false} width={46} tickCount={4} tickFormatter={(v) => format(v)} allowDecimals={false} domain={capped ? [0, cap] : undefined} allowDataOverflow={capped} />
+          <YAxis tickLine={false} axisLine={false} width={46} tickCount={4} tickFormatter={(v) => format(v)} allowDecimals={false} domain={yTop != null ? [0, yTop] : capped ? [0, cap] : undefined} ticks={yTop != null ? [0, yTop / 4, yTop / 2, (3 * yTop) / 4, yTop] : undefined} allowDataOverflow={capped} />
           <ChartTooltip
             cursor={series.some((s) => s.type === "bar") ? true : { strokeWidth: 1 }}
             isAnimationActive={false}

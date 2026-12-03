@@ -10,6 +10,9 @@ import { api, post } from "../lib/api";
 import { controlLabel, evaluatorLabel } from "../lib/evaluators";
 import { ago, dt, pct, short } from "../lib/format";
 import { usePaged } from "../lib/paging";
+import { withParam } from "../lib/useTab";
+import { MetricChart, type MetricSeries } from "../components/MetricChart";
+import { ChartLegendRow, type ChartConfig } from "../components/vendor/chart";
 
 /*
  * Production monitoring (§4.3, §44 phase 6): monitors check a sample of an agent's production
@@ -224,10 +227,11 @@ export function MonitorDetail() {
               <Stat label="Inconclusive in 24h" value={day.inconclusive} tone={day.inconclusive > 0 ? "warn" : undefined} hint="the trace could not answer a check" />
               <Stat label="Open findings" value={m.stats.open_findings} tone={m.stats.open_findings > 0 ? "fail" : undefined} hint={`last check ${ago(m.stats.last_evaluated_at)}`} />
             </div>
+            <MonitorTrend m={m} />
             <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1.7fr)_minmax(300px,1fr)]">
               <Panel pad={false} title="Checked traces" description="Newest first">
                 <div className="border-b border-line px-3 py-2">
-                  <FilterChips label="Result" options={RESULT_FILTERS} value={status} onChange={(s) => setParams(s === "all" ? {} : { status: s }, { replace: true })} render={(s) => s[0]!.toUpperCase() + s.slice(1)} />
+                  <FilterChips label="Result" options={RESULT_FILTERS} value={status} onChange={(s) => setParams((p) => withParam(p, "status", s === "all" ? null : s), { replace: true })} render={(s) => s[0]!.toUpperCase() + s.slice(1)} />
                 </div>
                 <Query q={results}>
                   {(d: any) => (
@@ -285,6 +289,99 @@ export function MonitorDetail() {
         );
       }}
     </Query>
+  );
+}
+
+const TREND_WINDOWS = ["24h", "7d", "30d"] as const;
+const RATE: ChartConfig = { rate: { label: "Failure rate", color: "var(--fail)", indicator: "line", format: (v: number | null | undefined) => (v == null ? "no decided traces" : `${Math.round(v * 10) / 10}%`) } };
+const CHECKED: ChartConfig = {
+  passed: { label: "Passed", color: "color-mix(in oklab, var(--fg) 20%, var(--panel))", format: (v: number | null | undefined) => String(v ?? 0) },
+  failed: { label: "Failed", color: "var(--fail)", format: (v: number | null | undefined) => String(v ?? 0) },
+  inconclusive: { label: "Inconclusive", color: "var(--warn)", format: (v: number | null | undefined) => String(v ?? 0) },
+};
+const RATE_SERIES: MetricSeries[] = [{ key: "rate", type: "line" }];
+const CHECKED_SERIES: MetricSeries[] = [{ key: "passed", type: "bar", stack: "c" }, { key: "failed", type: "bar", stack: "c" }, { key: "inconclusive", type: "bar", stack: "c" }];
+
+/** The monitor's failure rate and checked traces per time bucket, for one monitor version. */
+function MonitorTrend({ m }: { m: any }) {
+  const [params, setParams] = useSearchParams();
+  const range = (TREND_WINDOWS as readonly string[]).includes(params.get("window") ?? "") ? (params.get("window") as (typeof TREND_WINDOWS)[number]) : "24h";
+  const asked = Number(params.get("version"));
+  const version = Number.isInteger(asked) && asked >= 1 && asked <= m.version ? asked : m.version;
+  const q = useQuery({
+    queryKey: ["monitor-trend", m.id, range, version],
+    queryFn: () => api(`/monitors/${m.id}/trend?window=${range}&version=${version}`),
+    refetchInterval: 60_000,
+  });
+  const set = (key: string, value: string | null) => setParams((p) => withParam(p, key, value), { replace: true });
+  const span = range === "24h" ? "24 hours" : range === "7d" ? "7 days" : "30 days";
+  return (
+    <section className="mb-4 min-w-0 rounded-xl border border-line bg-panel shadow-[var(--shadow-card)]">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
+        <div>
+          <h2 className="text-[13px] font-medium">Failure rate over time</h2>
+          <p className="mt-0.5 text-xs text-muted">Failed out of decided traces (passed or failed), by when the trace started. Inconclusive checks decide nothing.</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {m.version > 1 && (
+            <Select value={String(version)} onChange={(e) => set("version", e.target.value === String(m.version) ? null : e.target.value)} aria-label="Monitor version" className="w-auto">
+              {Array.from({ length: m.version }, (_, i) => m.version - i).map((v) => <option key={v} value={String(v)}>{v === m.version ? `Version ${v} (current)` : `Version ${v}`}</option>)}
+            </Select>
+          )}
+          <FilterChips label="Time range" options={TREND_WINDOWS} value={range} onChange={(w) => set("window", w === "24h" ? null : w)} />
+        </div>
+      </header>
+      <Query q={q}>
+        {(d: any) => {
+          const rows = d.series.map((b: any) => ({ ...b, rate: b.failure_rate == null ? null : b.failure_rate * 100 }));
+          // a percentage axis that ends on a round number and never past 100%
+          const peak = Math.max(0, ...rows.map((r: any) => r.rate ?? 0));
+          const yTop = [4, 8, 20, 40, 60, 80, 100].find((x) => x >= peak) ?? 100;
+          const t = d.totals;
+          const overall = t.decided ? t.failed / t.decided : null;
+          const versions = [...new Set<string>(d.series.flatMap((b: any) => b.agent_versions))];
+          if (!t.decided && !t.inconclusive && !t.error) {
+            return <p className="px-4 py-6 text-center text-[13px] text-muted">No traces checked by version {d.monitor_version} in the last {span}.</p>;
+          }
+          return (
+            <div className="grid grid-cols-[minmax(0,1fr)] gap-x-4 lg:grid-cols-2">
+              <div className="min-w-0 px-2 pt-3 pb-1">
+                <div className="flex items-baseline justify-between gap-2 px-2 pb-1">
+                  <span className="text-xs text-muted">{overall == null ? "No decided traces" : <><span className="font-medium text-fg tabular-nums">{pct(overall)}</span> failed overall ({t.failed} of {t.decided})</>}</span>
+                </div>
+                <MetricChart syncId={`monitor-${m.id}`} rows={rows} config={RATE} series={RATE_SERIES} yTop={yTop} format={(v) => (v == null ? "" : `${Math.round(v)}%`)} bucketSeconds={d.bucket_seconds} label={`Failure rate per bucket over the last ${span}: ${overall == null ? "no decided traces" : `${pct(overall)} overall`}`} />
+              </div>
+              <div className="min-w-0 px-2 pt-3 pb-1">
+                <div className="flex flex-wrap items-baseline justify-between gap-2 px-2 pb-1">
+                  <span className="text-xs text-muted"><span className="font-medium text-fg tabular-nums">{t.decided + t.inconclusive + t.error}</span> checked{t.error > 0 && `, ${t.error} could not be checked`}</span>
+                  <ChartLegendRow config={CHECKED} />
+                </div>
+                <MetricChart syncId={`monitor-${m.id}`} rows={rows} config={CHECKED} series={CHECKED_SERIES} format={(v) => String(v ?? 0)} bucketSeconds={d.bucket_seconds} label={`Checked traces per bucket over the last ${span}: ${t.passed} passed, ${t.failed} failed, ${t.inconclusive} inconclusive`} />
+              </div>
+              {(versions.length > 0 || d.findings.length > 0) && (
+                <div className="col-span-full space-y-2 border-t border-line px-4 py-2.5 text-[12.5px]">
+                  {versions.length > 0 && <p className="text-muted">Agent versions seen: <span className="mono text-fg">{versions.join(", ")}</span></p>}
+                  {d.findings.length > 0 && (
+                    <div>
+                      <p className="mb-1 text-muted">Findings opened in this time ({d.findings.length})</p>
+                      <ul className="space-y-1">
+                        {d.findings.slice().reverse().map((f: any) => (
+                          <li key={f.id} className="flex min-w-0 items-center gap-2">
+                            <Status value={f.severity} />
+                            <Link to={`/findings/${f.id}`} className="min-w-0 truncate text-info hover:underline" title={f.title}>{f.title}</Link>
+                            <span className="ml-auto shrink-0 whitespace-nowrap text-faint" title={dt(f.at)}>{f.status === "resolved" ? "resolved · " : ""}{ago(f.at)}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        }}
+      </Query>
+    </section>
   );
 }
 

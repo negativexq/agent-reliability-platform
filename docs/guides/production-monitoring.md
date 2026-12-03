@@ -119,6 +119,13 @@ resolved, the next occurrence opens a new finding.
 
 The bell in the top bar counts live findings next to blocked releases.
 
+**Failure rate over time.** A monitor's page charts its failure rate over the last 24 hours,
+7 days or 30 days: failed out of decided traces per hour, six hours or day, by when the trace
+started, next to the checked traces by result. It shows one monitor version at a time (the
+current one unless you pick another), the agent versions seen, and the findings opened in that
+time. `GET /api/v1/monitors/{ref}/trend?window=24h|7d|30d&version=` returns the same buckets,
+each with a 95% interval for its rate.
+
 ## 4. Incidents
 
 An **incident** groups the findings of one agent so one person can follow them up. Each has a
@@ -229,7 +236,7 @@ suite, and, from a finding, resolve the finding with the test linked.
 API:
 
 - `GET /api/v1/monitors`, `POST /api/v1/monitors`, `GET|PATCH /api/v1/monitors/{slug|id}`;
-- `GET /api/v1/monitors/{ref}/evaluations?status=`;
+- `GET /api/v1/monitors/{ref}/evaluations?status=`, `GET /api/v1/monitors/{ref}/trend?window=&version=`;
 - `GET /api/v1/online-evaluations?trace_id=`, `GET /api/v1/online-evaluations/{id}/regression-draft`;
 - `GET /api/v1/findings?status=open|acknowledged|resolved|live&agent=`, `GET /api/v1/findings/{id}`;
 - `POST /api/v1/findings/{id}/acknowledge {note}`, `POST /api/v1/findings/{id}/resolve {note, scenario_id}`;
