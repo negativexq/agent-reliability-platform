@@ -420,11 +420,24 @@ def _check_once(db: Session, m: Monitor, trace: Trace, trace_id: str) -> bool:
     ).scalar()
     if inserted is None:
         return False  # another worker stored this revision first: read again
-    # a critical failure counts once per trace: not again when a later revision repeats the
-    # same check. Checks are matched by what they assert, since a monitor edit can reorder them.
+    # a critical failure counts once per trace: not again when any earlier revision failed the
+    # same check, also with an inconclusive one in between. Checks are matched by what they
+    # assert, since a monitor edit can reorder them.
+    earlier = (
+        db.scalars(
+            select(OnlineEvaluation.checks).where(
+                OnlineEvaluation.monitor_id == m.id,
+                OnlineEvaluation.trace_id == trace_id,
+                OnlineEvaluation.id != inserted,
+            )
+        ).all()
+        if latest
+        else []
+    )
     already = {
         assertion_key(c.get("assertion") or {})
-        for c in (latest.checks if latest else [])
+        for checks_ in earlier
+        for c in checks_ or []
         if c.get("status") == "FAIL" and c.get("severity") == "critical" and c.get("required")
     }
     for r, c in zip(results, checks, strict=True):

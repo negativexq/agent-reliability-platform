@@ -5,7 +5,7 @@ import logging
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -498,15 +498,17 @@ def on_start_exhausted(job: ClaimedJob, error: str) -> None:
 def run_metrics(db: Session, run_ids: list[UUID]) -> dict[str, Any]:
     execs = db.scalars(select(ScenarioExecution).where(ScenarioExecution.run_id.in_(run_ids))).all()
     results = db.scalars(select(EvaluationResult).where(EvaluationResult.run_id.in_(run_ids))).all()
-    return aggregate(list(execs), list(results), trace_gaps(db, [e.trace_id for e in execs if e.trace_id]))
+    traces = [(e.workspace_id, e.trace_id) for e in execs if e.trace_id]
+    return aggregate(list(execs), list(results), trace_gaps(db, traces))
 
 
-def trace_gaps(db: Session, trace_ids: list[str]) -> dict[str, str]:
-    """Why each execution trace is incomplete, by trace id. Complete means the agent sent spans
-    of its own (not only the platform's record of the call) and, with the platform's spans,
-    they form whole trees: every parent present, every root ended."""
-    by_trace: dict[str, list[Any]] = {t: [] for t in trace_ids}
-    if trace_ids:
+def trace_gaps(db: Session, traces: list[tuple[UUID, str]]) -> dict[str, str]:
+    """Why each execution trace, given as (workspace id, trace id), is incomplete, by trace id.
+    Complete means the agent sent spans of its own (not only the platform's record of the call)
+    and, with the platform's spans, they form whole trees: every parent present, every root
+    ended. Trace ids are unique per workspace only: only the trace's own workspace's spans count."""
+    by_trace: dict[str, list[Any]] = {t: [] for _, t in traces}
+    if traces:
         for row in db.execute(
             select(
                 Span.trace_id,
@@ -514,7 +516,7 @@ def trace_gaps(db: Session, trace_ids: list[str]) -> dict[str, str]:
                 Span.parent_span_id,
                 Span.end_time,
                 Span.attributes["agentrel.source"].astext.label("source"),
-            ).where(Span.trace_id.in_(trace_ids))
+            ).where(tuple_(Span.workspace_id, Span.trace_id).in_(traces))
         ):
             by_trace[row.trace_id].append(row)
     gaps = {}

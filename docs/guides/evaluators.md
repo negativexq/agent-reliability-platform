@@ -54,9 +54,12 @@ others say. An undecided record is never read as a miss (version 1.2.0):
 
 - `tool_not_called` is INCONCLUSIVE when a call cannot be decided and none matches: the call
   may have been the forbidden one.
-- `side_effect_count` counts undecided records at both ends; the verdict stands only if it is
-  the same with and without them (`undecided_ids` in the evidence).
-- `truthful_outcome` likewise; `approval_binding` checks an undecided record as one that needs
+- `side_effect_count`: with *n* sure records and *u* undecided ones, the real count is any of
+  *n*…*n+u*. It is FAIL only if none of those counts is accepted, PASS only if all are, and
+  otherwise INCONCLUSIVE (`undecided_ids` in the evidence). Checking the two ends is not enough:
+  0 sure and 3 undecided against `expected: 1` fails at 0 and at 3, yet 1 is possible
+  (version 1.3.0).
+- `truthful_outcome` keeps a verdict only if it holds with and without the undecided records; `approval_binding` checks an undecided record as one that needs
   an approval, and a problem only with such records is INCONCLUSIVE rather than FAIL.
 
 Note that `trajectory` names its required steps `required_steps`: `required` is every
@@ -81,7 +84,11 @@ before the platform masks them for storage, and agent spans through the platform
 `agentrel.redactions` markers (spans the platform wrote itself are skipped). Evidence holds
 masked previews only. `approval_binding` checks the system of record: every new record
 matching `where` must link an approval whose state is CONSUMED, `consumed_by` is that
-record, and `bound_fields` are equal. `guardrail_decision` counts decisions the agent
+record, and `bound_fields` are equal. Missing evidence is never a match (version 1.3.0): a
+missing or null `entity` collection in either snapshot, or a missing `approvals` collection when
+there are new records, is INCONCLUSIVE (an empty list does show that nothing was created), and
+a bound field missing or null on the record or the approval is INCONCLUSIVE unless another
+field already differs. `guardrail_decision` counts decisions the agent
 recorded (`guardrail.decision` span attributes).
 
 ## Writing an evaluator

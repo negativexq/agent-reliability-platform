@@ -701,6 +701,33 @@ reproduced each before the fix:
   Tests: `tests/integration/test_overview_trend.py` (which runs count, the suite followed, the
   last twelve, none without runs).
 
+### Evidence semantics and tenant isolation, from a third review (2026-12-03)
+
+Each reproduced with a failing test first, then fixed.
+
+- **`side_effect_count` checked only the two ends of the possible count.** With 0 sure and
+  3 undecided records against `expected: 1`, both 0 and 3 fail, so it said FAIL, but 1 is
+  possible. It now compares the possible range with the accepted one: FAIL only if they do not
+  meet, PASS only if the possible range lies inside (1.3.0).
+- **`approval_binding` read missing evidence as a match.** A missing or null `refunds` collection
+  was an empty list (PASS: nothing created), a missing `approvals` collection meant "no
+  approval", and a bound field absent on both sides compared equal (`"None" == "None"`). These
+  are INCONCLUSIVE now; an empty list still shows that nothing was created, and a real
+  difference in another field still fails (1.3.0).
+- **Span queries for run metrics ignored the workspace.** Trace ids are unique per workspace
+  only. `trace_gaps` (offline completeness) and `security_metrics` (guardrail decisions,
+  redactions, gateway bypasses) read spans by trace id alone, so another tenant's spans with
+  the same trace id could complete a trace or add a bypass to a run. Both now match
+  (workspace, trace id). The rest of the span queries were checked: all filter by workspace.
+- **A critical violation could count twice in one trace.** Deduplication looked only at the
+  previous revision: FAIL, INCONCLUSIVE, FAIL counted two occurrences. It now looks at every
+  earlier revision of the trace.
+- Tests: `tests/unit/test_evidence_semantics.py`, `tests/integration/test_trace_gaps.py`,
+  `tests/integration/test_online_revisions.py`, `tests/integration/test_phase4_security.py`.
+- Tried live: the CI gate replay on a throwaway database still BLOCKs 5.1.0 and sends 5.1.1
+  to REVIEW with every automated rule passing, so the stricter `approval_binding` and
+  `side_effect_count` stay conclusive on the demo agent's real state.
+
 ### Critical control coverage and the incident lock order (2026-12-03)
 
 From the same review's next list. Each reproduced with a failing test first.

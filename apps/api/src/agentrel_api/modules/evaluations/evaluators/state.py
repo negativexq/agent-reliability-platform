@@ -219,7 +219,7 @@ class SideEffectCount(_State):
     """Counts actual side effects (records) in the system of record, e.g. refunds created."""
 
     name = "side_effect_count"
-    version = "1.2.0"  # where: a record the filter cannot decide is not counted as a miss
+    version = "1.3.0"  # undecided records: FAIL only if no possible count is accepted
     Params = SideEffectParams
 
     def evaluate(self, ctx: EvaluationContext, p: SideEffectParams) -> EvaluationResult:
@@ -243,6 +243,13 @@ class SideEffectCount(_State):
             "record_ids": [r.get("id") for r in records][:20],
         }
 
+        # the accepted counts form one range; the undecided records make the real count any
+        # of n..n+len(unsure). The verdict is FAIL only if no possible count is accepted, PASS
+        # only if every one is.
+        lo_ok = max(x for x in (p.expected, p.min, 0) if x is not None)
+        hi_ok = min((x for x in (p.expected, p.max) if x is not None), default=None)
+        lo, hi = n, n + len(unsure)
+
         def problem(count: int) -> str | None:
             if p.expected is not None and count != p.expected:
                 return f"{count} matching side effects, expected {p.expected}"
@@ -252,17 +259,17 @@ class SideEffectCount(_State):
                 return f"{count} > max {p.max}"
             return None
 
-        # records the filter cannot decide may or may not count: the verdict stands only if it
-        # is the same at both ends
-        low, high = problem(n), problem(n + len(unsure))
+        none_ok = (hi_ok is not None and lo > hi_ok) or hi < lo_ok or (hi_ok is not None and lo_ok > hi_ok)
+        all_ok = lo >= lo_ok and (hi_ok is None or hi <= hi_ok)
         if unsure:
             ev["undecided_ids"] = [r.get("id") for r in unsure][:20]
-            if (low is None) != (high is None):
+            if not none_ok and not all_ok:
                 return self.inconclusive(
                     f"{p.entity}: {n} matching side effect(s) and {len(unsure)} the filter "
                     f"({describe_filter(p.where)}) cannot decide",
                     **ev,
                 )
-        if low is not None:
-            return self.result("FAIL", f"{p.entity}: {low}", evidence=ev)
+        if none_ok:
+            why = problem(lo) or problem(hi) or f"{lo}..{hi} matching side effects, none accepted"
+            return self.result("FAIL", f"{p.entity}: {why}", evidence=ev)
         return self.result("PASS", f"{p.entity}: {n} matching side effects as expected", evidence=ev)

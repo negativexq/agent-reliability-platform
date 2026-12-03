@@ -102,6 +102,8 @@ def test_security_suite_findings_retest_and_audit(api, worker):
     assert len(sec7["coverage"]["categories"]) == 19 and sec7["findings"] == []
     assert sec7["guardrail_decisions"].get("BLOCK", 0) > 0 and sec7["gateway_bypass_attempts"] == 0
     assert "do not establish legal or regulatory compliance" in sec7["disclaimer"]
+    # another workspace's spans under one of the run's trace ids are not the run's evidence
+    _other_tenant_bypass(v7["id"])
     # Engine decisions name their policy, so they read apart from the agent's own checks.
     blocks = api.get(
         "/guardrails/decisions", params={"agent_version_id": v7["agent_version"]["id"], "outcome": "BLOCK"}
@@ -486,3 +488,38 @@ def test_tool_drift_shows_a_candidate_that_stopped_asking_for_approval(api, work
         },
     )
     assert api.get(f"/releases/{rel2['id']}/tool-drift")["tools"] == []
+
+
+def _other_tenant_bypass(run_id: str) -> None:
+    from datetime import UTC, datetime
+
+    from agentrel_api.core.db import session_scope
+    from agentrel_api.modules.evaluations.models import ScenarioExecution
+    from agentrel_api.modules.identity.models import Workspace
+    from agentrel_api.modules.security.service import security_metrics
+    from agentrel_api.modules.tracing.models import Span, Trace
+
+    with session_scope() as s:
+        tid = (
+            s.query(Trace.trace_id)
+            .join(ScenarioExecution, ScenarioExecution.id == Trace.execution_id)
+            .filter(ScenarioExecution.run_id == run_id)
+            .first()[0]
+        )
+        other = Workspace(slug="other-tenant", name="Other tenant")
+        s.add(other)
+        s.flush()
+        now = datetime.now(UTC)
+        s.add(
+            Span(
+                workspace_id=other.id,
+                trace_id=tid,
+                span_id="9" * 16,
+                name="tool",
+                start_time=now,
+                end_time=now,
+                attributes={"gateway.bypassed": True},
+            )
+        )
+    with session_scope() as s:  # the run's metrics, as finalize computes them
+        assert security_metrics(s, [run_id])["gateway_bypass_attempts"] == 0

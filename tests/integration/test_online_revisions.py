@@ -101,3 +101,35 @@ def test_reordered_checks_keep_their_identity_across_revisions(api, worker, onli
         f["key"]: f["occurrences"] for f in api.get("/findings")["items"] if f["kind"] == "critical_violation"
     }
     assert crit == {"approval_bypass": 1, "verification": 1}
+
+
+def test_a_violation_counts_once_per_trace_across_all_revisions(api, worker, online, monkeypatch):
+    """Revision 1 fails a critical check, revision 2 (a span whose parent has not arrived) is
+    inconclusive on it, revision 3 (the parent arrives) fails it again. It is one violation
+    in one trace, not two."""
+    from agentrel_api.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "online_eval_max_wait_s", 0)
+    _monitor(api, assertions=[VERIFY_CHECK])
+    tid, (root, refund) = _trace(datetime.now(UTC), {"amount": 100, "approval_id": "AP-1"})
+
+    def send(*spans):
+        api.post("/traces/ingest", {"spans": list(spans), "agent_version_id": online["2.0.0"]})
+        worker.drain()
+        (e,) = api.get("/online-evaluations", params={"trace_id": tid})["items"]
+        return e["revision"], {c["control"]: c["status"] for c in e["checks"]}["verification"]
+
+    def occurrences():
+        crit = [f for f in api.get("/findings")["items"] if f["kind"] == "critical_violation"]
+        return [(f["key"], f["occurrences"]) for f in crit]
+
+    assert send(root, refund) == (1, "FAIL")
+    assert occurrences() == [("verification", 1)]
+    middle = "a" * 16
+    orphan = {**refund, "span_id": "b" * 16, "parent_span_id": middle, "name": "lookup_order"}
+    orphan["attributes"] = {"tool.name": "lookup_order"}
+    assert send(orphan) == (2, "INCONCLUSIVE")
+    parent = {**refund, "span_id": middle, "parent_span_id": root["span_id"], "name": "plan"}
+    parent["attributes"] = {"tool.name": "plan"}
+    assert send(parent) == (3, "FAIL")
+    assert occurrences() == [("verification", 1)]

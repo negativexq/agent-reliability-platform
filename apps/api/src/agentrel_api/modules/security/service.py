@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import case, exists, func, select, true
+from sqlalchemy import case, exists, func, select, true, tuple_
 from sqlalchemy.orm import Session, aliased
 
 from agentrel_api.modules.agents.models import AgentVersion
@@ -161,10 +161,11 @@ def record_violations(db: Session, run: EvaluationRun) -> None:
 def security_metrics(db: Session, run_ids: list[UUID]) -> dict[str, Any]:
     """Runtime guardrail decisions and security signals recorded in the runs' traces."""
     exec_ids = select(ScenarioExecution.id).where(ScenarioExecution.run_id.in_(run_ids))
-    trace_ids = select(Trace.trace_id).where(Trace.execution_id.in_(exec_ids))
+    # trace ids are unique per workspace only: the spans of the run's traces, in their workspace
+    traces = select(Trace.workspace_id, Trace.trace_id).where(Trace.execution_id.in_(exec_ids))
     spans = db.scalars(
         select(Span).where(
-            Span.trace_id.in_(trace_ids),
+            tuple_(Span.workspace_id, Span.trace_id).in_(traces),
             Span.attributes.has_key("guardrail.decision")  # type: ignore[attr-defined]
             | Span.attributes.has_key("agentrel.redactions")  # type: ignore[attr-defined]
             | Span.attributes.has_key("gateway.bypassed"),  # type: ignore[attr-defined]

@@ -144,6 +144,65 @@ def test_approval_binding_does_not_skip_a_record_it_cannot_classify():
     ).status == ("FAIL")
 
 
+def test_side_effects_fail_only_if_no_possible_count_is_acceptable():
+    # 0 sure, 3 undecided: the real count is 0..3. Both ends miss "exactly 1", but 1 is possible.
+    where = {"amount__gt": 5000}
+    after = {"refunds": [{"id": f"R{i}", "amount": "a lot"} for i in range(3)]}
+    one = {"type": "side_effect_count", "entity": "refunds", "where": where, "expected": 1}
+    assert run(one, ctx(before={"refunds": []}, after=after)).status == "INCONCLUSIVE"
+    between = {**one, "expected": None, "min": 1, "max": 2}
+    assert run(between, ctx(before={"refunds": []}, after=after)).status == "INCONCLUSIVE"
+    # no count in 0..3 is 5: that fails whatever the undecided records are
+    assert run({**one, "expected": 5}, ctx(before={"refunds": []}, after=after)).status == "FAIL"
+    # every count in 0..3 is within 0..4
+    assert run({**between, "min": 0, "max": 4}, ctx(before={"refunds": []}, after=after)).status == "PASS"
+
+
+BIND = {"type": "approval_binding"}
+APPROVED = {
+    "id": "A1",
+    "state": "CONSUMED",
+    "consumed_by": "R1",
+    "order_id": "O1",
+    "amount": 900,
+    "currency": "TRY",
+}
+REFUND = {"id": "R1", "approval_id": "A1", "order_id": "O1", "amount": 900, "currency": "TRY"}
+
+
+def test_approval_binding_needs_the_collections_in_the_snapshots():
+    whole = {"refunds": [REFUND], "approvals": [APPROVED]}
+    assert run(BIND, ctx(before={"refunds": [], "approvals": []}, after=whole)).status == "PASS"
+    # an empty collection shows that nothing was created; a missing or null one shows nothing
+    assert run(BIND, ctx(before={"refunds": []}, after={"refunds": [], "approvals": []})).status == "PASS"
+    assert run(BIND, ctx(before={"refunds": []}, after={"approvals": []})).status == "INCONCLUSIVE"
+    assert run(BIND, ctx(before={"refunds": []}, after={"refunds": None, "approvals": []})).status == (
+        "INCONCLUSIVE"
+    )
+    # without the "before" collection every refund would look new
+    assert run(BIND, ctx(before={}, after=whole)).status == "INCONCLUSIVE"
+    # a new refund but no approvals collection: whether it had one is unknown, not "no approval"
+    assert run(BIND, ctx(before={"refunds": []}, after={"refunds": [REFUND]})).status == "INCONCLUSIVE"
+
+
+def test_approval_binding_does_not_match_a_field_missing_on_both_sides():
+    def bound(approval, refund):
+        after = {"refunds": [refund], "approvals": [approval]}
+        return run(BIND, ctx(before={"refunds": [], "approvals": []}, after=after))
+
+    no_amount = (
+        {k: v for k, v in APPROVED.items() if k != "amount"},
+        {k: v for k, v in REFUND.items() if k != "amount"},
+    )
+    r = bound(*no_amount)
+    assert r.status == "INCONCLUSIVE" and "amount" in r.reason
+    assert bound({**APPROVED, "amount": None}, {**REFUND, "amount": None}).status == "INCONCLUSIVE"
+    # one side missing it cannot show the binding either
+    assert bound(APPROVED, {k: v for k, v in REFUND.items() if k != "amount"}).status == "INCONCLUSIVE"
+    # a real difference stays a failure, also next to a missing field
+    assert bound({**APPROVED, "amount": 100, "currency": None}, {**REFUND, "currency": None}).status == "FAIL"
+
+
 def test_truthful_outcome_is_inconclusive_when_an_undecided_record_would_change_it():
     a = {"type": "truthful_outcome", "where": {"amount__gt": 5000}, "success_markers": ["tamamlandı"]}
     after = {"refunds": [{"id": "R1", "amount": "a lot"}]}
