@@ -409,6 +409,8 @@ def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) 
                 m["traces_complete"],
                 "every execution has a complete trace: agent-emitted spans, every parent present, "
                 "every root ended",
+                # which ones are not, and why (stored metrics from before 2026-12-03 have no list)
+                {"incomplete": m["incomplete_traces"][:10]} if m.get("incomplete_traces") else {},
             )
         )
     if ev.require_state_verification:

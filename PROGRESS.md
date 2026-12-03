@@ -734,6 +734,18 @@ then fixed. Tests: `tests/unit/test_evidence_semantics.py`, `tests/integration/t
   (`trajectory` 1.2.0).
 - Test setup: a session's first downgrade could trip over the rows the previous session's last
   test left (two revisions of one check); the tables are emptied before it.
+- Tried live on a throwaway database (real API, workers, demo agent, console):
+  - an incomplete trace with an approved refund gave INCONCLUSIVE checks and no finding;
+  - a forbidden refund seen on an incomplete trace still failed;
+  - `amount: "all of it"` was INCONCLUSIVE;
+  - after reordering a monitor's checks and a late span, the new check's failure was reported
+    and the old ones were not repeated;
+  - a suite run on the demo agent had complete traces;
+  - the same suite through a proxy that drops one parent span per trace listed 45 incomplete
+    traces, and the release gate's `complete_traces` rule was MISSING_EVIDENCE. The rule now
+    names the incomplete traces in its evidence (the release page's rule panel lists them).
+  - The two-worker race did not occur with natural timing, on the old code either (80 and 150
+    traces, two workers, concurrent batches); the integration test forces the interleaving.
 
 ### CI release gate fixed (2026-12-02)
 

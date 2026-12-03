@@ -167,3 +167,16 @@ def test_critical_control_with_required_conclusive_checks_passes():
         controls={"approval_bypass": {"PASS": 12}}, control_required_conclusive={"approval_bypass": 12}
     )
     assert gate(m).decision == "REVIEW"
+
+
+def test_incomplete_traces_are_named_in_the_rule():
+    p = parse_policy_yaml(POLICY)
+    gaps = ["refund#0: parent span(s) abc not received", "refund#1: no spans from the agent"]
+    rule = next(
+        r
+        for r in evaluate_policy(p, metrics(traces_complete=False, incomplete_traces=gaps), ctx())
+        if r.rule == "complete_traces"
+    )
+    assert rule.status == "MISSING_EVIDENCE" and rule.evidence == {"incomplete": gaps}
+    ok = next(r for r in evaluate_policy(p, metrics(), ctx()) if r.rule == "complete_traces")
+    assert ok.status == "PASS" and ok.evidence == {}  # metrics stored before the list existed
