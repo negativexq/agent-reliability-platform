@@ -358,7 +358,7 @@ blocked and refused promotion, or the job fails. See the [CI/CD guide](docs/guid
 | **Business approvals** | Approvals bound to the exact action and amount | [Approvals](docs/guides/approvals.md) |
 | **Policies** | Versioned YAML: quality bars, must-never-happen rules, latency and cost, regressions, security, judge and test-strength requirements | [Policy spec](docs/guides/policy-spec.md) |
 | **Releases & environments** | Image-bound artifacts, gated promotion, protected environments and rollback | [Deployments](docs/guides/deployments.md) |
-| **Production monitoring** | Monitors, findings, alerts and trace → regression test | [Production monitoring](docs/guides/production-monitoring.md) |
+| **Production monitoring** | Monitors, findings, incidents, alerts and trace → regression test | [Production monitoring](docs/guides/production-monitoring.md) |
 | **Framework agents** | OTLP/HTTP protobuf or JSON ingest, OpenTelemetry GenAI and OpenInference spans, telemetry keys, a Collector config | [Agents built on frameworks](docs/guides/framework-integration.md) |
 | **MCP server** | Traces, findings, monitors, release gates and comparisons for coding agents, with recorded data marked untrusted | [MCP](docs/guides/mcp.md) |
 | **CI/CD** | `agentrel` CLI with JUnit output and gate exit codes | [CI/CD](docs/guides/ci-cd.md) |

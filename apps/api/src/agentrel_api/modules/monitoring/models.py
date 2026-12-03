@@ -18,6 +18,7 @@ from agentrel_api.core.db import Base, CreatedMixin, IdMixin, utcnow
 
 FINDING_KINDS = ("critical_violation", "failure_rate_regression")
 FINDING_STATUSES = ("open", "acknowledged", "resolved")
+INCIDENT_STATUSES = ("open", "acknowledged", "mitigated", "resolved")
 
 
 class Monitor(IdMixin, CreatedMixin, Base):
@@ -102,3 +103,45 @@ class Finding(IdMixin, CreatedMixin, Base):
     evidence: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     resolution: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # the incident it is part of (ADR-0020); a finding belongs to at most one
+    incident_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("incidents.id", ondelete="SET NULL"), index=True
+    )
+
+
+class Incident(IdMixin, CreatedMixin, Base):
+    """Findings of one agent grouped for follow-up, with an owner and a status (ADR-0020)."""
+
+    __tablename__ = "incidents"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "number"),
+        Index("ix_incidents_ws_status_opened", "workspace_id", "status", "opened_at"),
+        Index("ix_incidents_agent_status", "agent_id", "status"),
+    )
+    workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
+    number: Mapped[int] = mapped_column(Integer)  # INC-<number>, per workspace
+    agent_id: Mapped[UUID] = mapped_column(ForeignKey("agents.id", ondelete="CASCADE"))
+    title: Mapped[str] = mapped_column(String(300))
+    summary: Mapped[str] = mapped_column(Text, default="")
+    severity: Mapped[str] = mapped_column(String(16))
+    status: Mapped[str] = mapped_column(String(16), default="open")
+    owner: Mapped[str | None] = mapped_column(String(320))  # e-mail of a workspace member
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    mitigated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by: Mapped[str] = mapped_column(String(320), default="system")
+    resolution: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class IncidentEvent(IdMixin, CreatedMixin, Base):
+    """One line of an incident's timeline. Insert-only (immutability trigger, ADR-0005)."""
+
+    __tablename__ = "incident_events"
+    __table_args__ = (Index("ix_incident_events_incident_created", "incident_id", "created_at"),)
+    workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
+    incident_id: Mapped[UUID] = mapped_column(ForeignKey("incidents.id", ondelete="CASCADE"))
+    actor: Mapped[str] = mapped_column(String(320))  # an e-mail, or "system"
+    kind: Mapped[str] = mapped_column(String(32))
+    data: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)

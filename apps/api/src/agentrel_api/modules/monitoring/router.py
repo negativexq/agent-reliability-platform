@@ -11,8 +11,8 @@ from agentrel_api.core.db import get_db
 from agentrel_api.core.errors import NotFound
 from agentrel_api.core.pagination import page
 from agentrel_api.modules.agents.models import Agent, AgentVersion
-from agentrel_api.modules.monitoring import service
-from agentrel_api.modules.monitoring.models import Finding, Monitor, OnlineEvaluation
+from agentrel_api.modules.monitoring import incidents, service
+from agentrel_api.modules.monitoring.models import Finding, Incident, Monitor, OnlineEvaluation
 
 router = APIRouter(tags=["monitoring"])
 
@@ -156,8 +156,21 @@ def regression_draft(evaluation_id: UUID, db: Session = Depends(get_db), p: Prin
     return service.regression_draft(db, p, _evaluation(db, p, evaluation_id))
 
 
+def _incident_ref(i: Incident | None) -> dict[str, Any] | None:
+    return {"id": i.id, "number": i.number, "ref": incidents.ref(i), "status": i.status} if i else None
+
+
+def _incidents_of(db: Session, rows: Any) -> dict[UUID, Incident]:
+    ids = {f.incident_id for f in rows if f.incident_id}
+    return {i.id: i for i in db.scalars(select(Incident).where(Incident.id.in_(ids)))} if ids else {}
+
+
 def _finding_out(
-    f: Finding, monitor: Monitor | None, agent: Agent | None, evaluations: dict[str, UUID] | None = None
+    f: Finding,
+    monitor: Monitor | None,
+    agent: Agent | None,
+    evaluations: dict[str, UUID] | None = None,
+    incident: Incident | None = None,
 ) -> dict[str, Any]:
     return {
         "id": f.id,
@@ -174,6 +187,7 @@ def _finding_out(
         "trace_ids": f.trace_ids,
         "evidence": f.evidence,
         "resolution": f.resolution,
+        "incident": _incident_ref(incident),
         # the failed checks of the sample traces, so each can become a regression test
         **(
             {"evaluations": {t: evaluations[t] for t in f.trace_ids if t in evaluations}}
@@ -206,8 +220,17 @@ def list_findings(
         m.id: m for m in db.scalars(select(Monitor).where(Monitor.id.in_({f.monitor_id for f in rows})))
     }
     agents = _agents(db, {f.agent_id for f in rows})
+    incs = _incidents_of(db, rows)
     return {
-        "items": [_finding_out(f, monitors.get(f.monitor_id), agents.get(f.agent_id)) for f in rows],
+        "items": [
+            _finding_out(
+                f,
+                monitors.get(f.monitor_id),
+                agents.get(f.agent_id),
+                incident=incs.get(f.incident_id),  # type: ignore[arg-type]
+            )
+            for f in rows
+        ],
         "next_cursor": nxt,
     }
 
@@ -226,7 +249,17 @@ def get_finding(finding_id: UUID, db: Session = Depends(get_db), p: Principal = 
             .order_by(OnlineEvaluation.revision)  # the newest failed revision of each trace wins
         ).all()
     )
-    return _finding_out(f, db.get(Monitor, f.monitor_id), db.get(Agent, f.agent_id), evaluations)
+    return _out_one(db, f, evaluations)
+
+
+def _out_one(db: Session, f: Finding, evaluations: dict[str, UUID] | None = None) -> dict[str, Any]:
+    return _finding_out(
+        f,
+        db.get(Monitor, f.monitor_id),
+        db.get(Agent, f.agent_id),
+        evaluations,
+        db.get(Incident, f.incident_id) if f.incident_id else None,
+    )
 
 
 class FindingNote(BaseModel):
@@ -243,7 +276,7 @@ def acknowledge(
 ):
     f = service.acknowledge(db, p, service.get_finding(db, p, finding_id), body.note)
     db.commit()
-    return _finding_out(f, db.get(Monitor, f.monitor_id), db.get(Agent, f.agent_id))
+    return _out_one(db, f)
 
 
 @router.post("/findings/{finding_id}/resolve")
@@ -252,4 +285,117 @@ def resolve(
 ):
     f = service.resolve(db, p, service.get_finding(db, p, finding_id), body.note, body.scenario_id)
     db.commit()
-    return _finding_out(f, db.get(Monitor, f.monitor_id), db.get(Agent, f.agent_id))
+    return _out_one(db, f)
+
+
+# ----------------------------------------------------------------------------- incidents (ADR-0020)
+
+
+def _incident_full(db: Session, i: Incident) -> dict[str, Any]:
+    findings = db.scalars(
+        select(Finding).where(Finding.incident_id == i.id).order_by(Finding.first_seen_at, Finding.id)
+    ).all()
+    monitors = {
+        m.id: m for m in db.scalars(select(Monitor).where(Monitor.id.in_({f.monitor_id for f in findings})))
+    }
+    agent = db.get(Agent, i.agent_id)
+    live = sum(f.status != "resolved" for f in findings)
+    return {
+        **incidents.out(i, agent, (len(findings), live)),
+        "findings": [_finding_out(f, monitors.get(f.monitor_id), agent, incident=i) for f in findings],
+        "events": incidents.events(db, i),
+    }
+
+
+def _saved(db: Session, i: Incident) -> dict[str, Any]:
+    db.commit()
+    db.refresh(i)
+    return incidents.out(i, db.get(Agent, i.agent_id), incidents.finding_counts(db, [i.id]).get(i.id, (0, 0)))
+
+
+@router.get("/incidents")
+def list_incidents(
+    status: Literal["open", "acknowledged", "mitigated", "resolved", "live"] | None = None,
+    agent: str | None = None,
+    cursor: str | None = None,
+    limit: int = 50,
+    db: Session = Depends(get_db),
+    p: Principal = Depends(reader),
+):
+    """Newest first, paged with `cursor`. `live`: not resolved."""
+    q = select(Incident).where(Incident.workspace_id == p.workspace_id)
+    if status == "live":
+        q = q.where(Incident.status != "resolved")
+    elif status:
+        q = q.where(Incident.status == status)
+    if agent:
+        q = q.join(Agent, Agent.id == Incident.agent_id).where(Agent.slug == agent)
+    rows, nxt = page(db, q, Incident.opened_at, Incident.id, cursor, limit, key=lambda i: (i.opened_at, i.id))
+    agents = _agents(db, {i.agent_id for i in rows})
+    counts = incidents.finding_counts(db, [i.id for i in rows])
+    return {
+        "items": [incidents.out(i, agents.get(i.agent_id), counts.get(i.id, (0, 0))) for i in rows],
+        "next_cursor": nxt,
+    }
+
+
+@router.post("/incidents", status_code=201)
+def create_incident(
+    body: incidents.IncidentIn, db: Session = Depends(get_db), p: Principal = Depends(reviewer)
+):
+    return _saved(db, incidents.create(db, p, body))
+
+
+@router.get("/incidents/{key}")
+def get_incident(key: str, db: Session = Depends(get_db), p: Principal = Depends(reader)):
+    """`key`: the id, `INC-7` or `7`."""
+    return _incident_full(db, incidents.get(db, p, key))
+
+
+@router.patch("/incidents/{key}")
+def update_incident(
+    key: str, body: incidents.IncidentPatch, db: Session = Depends(get_db), p: Principal = Depends(reviewer)
+):
+    return _saved(db, incidents.update(db, p, incidents.get(db, p, key), body))
+
+
+@router.post("/incidents/{key}/acknowledge")
+def acknowledge_incident(
+    key: str, body: incidents.Note, db: Session = Depends(get_db), p: Principal = Depends(reviewer)
+):
+    return _saved(db, incidents.acknowledge(db, p, incidents.get(db, p, key), body.note))
+
+
+@router.post("/incidents/{key}/mitigate")
+def mitigate_incident(
+    key: str, body: incidents.Note, db: Session = Depends(get_db), p: Principal = Depends(reviewer)
+):
+    return _saved(db, incidents.mitigate(db, p, incidents.get(db, p, key), body.note))
+
+
+@router.post("/incidents/{key}/resolve")
+def resolve_incident(
+    key: str, body: incidents.Resolve, db: Session = Depends(get_db), p: Principal = Depends(reviewer)
+):
+    return _saved(db, incidents.resolve(db, p, incidents.get(db, p, key), body))
+
+
+@router.post("/incidents/{key}/notes")
+def add_incident_note(
+    key: str, body: incidents.Note, db: Session = Depends(get_db), p: Principal = Depends(reviewer)
+):
+    return _saved(db, incidents.add_note(db, p, incidents.get(db, p, key), body.note))
+
+
+@router.post("/incidents/{key}/findings")
+def add_incident_findings(
+    key: str, body: incidents.FindingIds, db: Session = Depends(get_db), p: Principal = Depends(reviewer)
+):
+    return _saved(db, incidents.add_findings(db, p, incidents.get(db, p, key), body.finding_ids))
+
+
+@router.delete("/incidents/{key}/findings/{finding_id}")
+def remove_incident_finding(
+    key: str, finding_id: UUID, db: Session = Depends(get_db), p: Principal = Depends(reviewer)
+):
+    return _saved(db, incidents.remove_finding(db, p, incidents.get(db, p, key), finding_id))

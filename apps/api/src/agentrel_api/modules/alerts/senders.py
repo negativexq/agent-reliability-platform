@@ -60,6 +60,11 @@ def sign(key: str, timestamp: str, body: bytes) -> str:
 def subject(payload: dict[str, Any]) -> str:
     if payload.get("event") == "alert.test":
         return "[AgentReliability] Test alert"
+    if payload.get("incident"):
+        i = payload["incident"]
+        state = "resolved" if payload.get("event") == "incident.resolved" else "opened"
+        sev = str(i.get("severity", "")).upper()
+        return f"[AgentReliability] {sev} {i.get('ref', '')} {state}: {i.get('title', '')}"[:250]
     f = payload.get("finding") or {}
     verb = {"finding.opened": "", "finding.acknowledged": "acknowledged: ", "finding.resolved": "resolved: "}
     sev = str(f.get("severity", "")).upper()
@@ -69,6 +74,8 @@ def subject(payload: dict[str, Any]) -> str:
 def lines(payload: dict[str, Any]) -> list[str]:
     if payload.get("event") == "alert.test":
         return ["This is a test alert from AgentReliability. The channel works."]
+    if payload.get("incident"):
+        return _incident_lines(payload)
     f = payload.get("finding") or {}
     agent, monitor = f.get("agent") or {}, f.get("monitor") or {}
     out = [
@@ -84,6 +91,25 @@ def lines(payload: dict[str, Any]) -> list[str]:
         )
     if payload.get("event") == "finding.resolved" and res.get("resolved_by"):
         out.append(f"Resolved by {res['resolved_by']}" + (f": {res['note']}" if res.get("note") else ""))
+    if payload.get("url"):
+        out.append(payload["url"])
+    return out
+
+
+def _incident_lines(payload: dict[str, Any]) -> list[str]:
+    i = payload["incident"]
+    agent = i.get("agent") or {}
+    out = [
+        f"{i.get('ref', '')} {i.get('title', '')}",
+        f"Severity: {i.get('severity')} · status: {i.get('status')} · findings: {i.get('findings')}",
+        f"Agent: {agent.get('slug')} · owner: {i.get('owner') or 'nobody yet'}",
+        f"Opened: {i.get('opened_at')}",
+    ]
+    res = i.get("resolution") or {}
+    if payload.get("event") == "incident.resolved" and res.get("resolved_by"):
+        out.append(f"Resolved by {res['resolved_by']}: {res.get('note', '')}")
+        if res.get("root_cause"):
+            out.append(f"Root cause: {res['root_cause']}")
     if payload.get("url"):
         out.append(payload["url"])
     return out

@@ -145,7 +145,10 @@ Stated plainly so nobody mistakes them for features.
 - Alerts are at-least-once: a worker that dies after sending but before recording sends the
   same delivery again (receivers deduplicate on `X-AgentRel-Delivery`). There is no digest or
   rate limit per channel, and e-mail needs an SMTP relay set by the operator.
-- Findings are not grouped into incidents, and there is no on-call routing or escalation.
+- Incidents group findings of one agent only; a problem spanning agents is several incidents.
+  There is no on-call routing, paging or escalation: the owner is set by hand or by the first
+  person to acknowledge.
+- A resolved incident is never reopened; a recurrence opens a new one, and nothing links the two.
 - A regression draft needs a fixture added by hand: production data is never copied.
 
 ## Platform

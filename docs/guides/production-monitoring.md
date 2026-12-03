@@ -1,4 +1,4 @@
-# Production monitoring: monitors, findings and trace → regression
+# Production monitoring: monitors, findings, incidents and trace → regression
 
 Release gates test an agent before it ships. Monitors keep checking it afterwards: they run
 checks on a sample of the agent's **production traces** as they arrive. When a critical check
@@ -119,7 +119,27 @@ resolved, the next occurrence opens a new finding.
 
 The bell in the top bar counts live findings next to blocked releases.
 
-## 4. Alerts
+## 4. Incidents
+
+An **incident** groups the findings of one agent so one person can follow them up. Each has a
+number per workspace (`INC-1`, `INC-2`, …), an owner, a status and a timeline.
+
+- A **high** or **critical** finding opens an incident, unless the agent already has a live
+  one (not resolved): then it joins that one. **Medium** and **low** findings join a live
+  incident but do not open one.
+- The incident's severity is raised by its worst finding and is never lowered on its own.
+- Status: **open** → **acknowledged** → **mitigated** → **resolved**. The first person to
+  acknowledge becomes the owner if there is none. A new finding while **mitigated** reopens it.
+- **Resolve** needs a note (and an optional root cause). It is refused while findings are still
+  live, unless you choose to resolve them with the same note.
+- A resolved incident is never reopened: the next finding opens a new incident.
+- People can also open one by hand, from a finding (**Open incident**) or from the Incidents
+  page, add or remove findings of the same agent, and change the title, summary, severity or
+  owner (a workspace member). These actions need the reviewer role.
+- Every change is a timeline entry that cannot be edited or deleted; add a note to correct
+  one. Changes are also in the audit log.
+
+## 5. Alerts
 
 Findings can be sent outside the console as they open, are acknowledged and get resolved.
 Set it up on the **Alerts** page (admin role); everyone can read the setup and the history.
@@ -132,7 +152,8 @@ Set it up on the **Alerts** page (admin role); everyone can read the setup and t
   optionally, on agents. With no agent chosen, it covers every agent, including later ones.
 - **Test** on a channel sends a test message right away and shows the receiver's answer.
 
-Events: `finding.opened`, `finding.acknowledged`, `finding.resolved`. More failures on a live
+Events: `finding.opened`, `finding.acknowledged`, `finding.resolved`, `incident.opened`,
+`incident.resolved`. More failures on a live
 finding do not alert again; a recurrence after resolution is a new finding and alerts. One
 event reaches a channel once, even when several rules match it.
 
@@ -168,7 +189,9 @@ from its detail panel. Delivery is at-least-once: a receiver should deduplicate 
 Body (`schema: agentrel.alert.v1`): `event`, `event_id`, `occurred_at`, `delivery_id`, `url`
 (the finding in the console) and `finding` with `id`, `kind`, `key`, `title`, `severity`,
 `status`, `occurrences`, first/last seen, up to 5 `trace_ids`, `agent`, `monitor` and
-`resolution`.
+`resolution`. Incident events carry `incident` instead, with `id`, `ref`, `title`, `severity`,
+`status`, `owner`, `opened_at`, `resolved_at`, the number of `findings`, `agent` and
+`resolution`, and `url` points at the incident.
 
 Verifying a signature in Python:
 
@@ -184,7 +207,7 @@ def verify(secret: str, headers, body: bytes, max_age_s: int = 300) -> bool:
     return hmac.compare_digest(headers.get("X-AgentRel-Signature", ""), f"sha256={want}")
 ```
 
-## 5. Trace → regression test
+## 6. Trace → regression test
 
 **Make regression test** appears on:
 
@@ -210,6 +233,9 @@ API:
 - `GET /api/v1/online-evaluations?trace_id=`, `GET /api/v1/online-evaluations/{id}/regression-draft`;
 - `GET /api/v1/findings?status=open|acknowledged|resolved|live&agent=`, `GET /api/v1/findings/{id}`;
 - `POST /api/v1/findings/{id}/acknowledge {note}`, `POST /api/v1/findings/{id}/resolve {note, scenario_id}`;
+- `GET /api/v1/incidents?status=live|open|acknowledged|mitigated|resolved&agent=`, `POST /api/v1/incidents {title, summary, severity, finding_ids, agent, owner}`;
+- `GET|PATCH /api/v1/incidents/{id|INC-n}`; `POST /api/v1/incidents/{ref}/acknowledge|mitigate {note}`, `POST /api/v1/incidents/{ref}/resolve {note, root_cause, resolve_findings}`, `POST /api/v1/incidents/{ref}/notes {note}`;
+- `POST /api/v1/incidents/{ref}/findings {finding_ids}`, `DELETE /api/v1/incidents/{ref}/findings/{finding_id}`;
 - `GET|POST /api/v1/alert-channels`, `PATCH|DELETE /api/v1/alert-channels/{id}`, `POST /api/v1/alert-channels/{id}/test`;
 - `GET|POST /api/v1/alert-rules`, `PATCH|DELETE /api/v1/alert-rules/{id}`;
 - `GET /api/v1/alert-deliveries?channel_id=&status=&resource_id=`, `POST /api/v1/alert-deliveries/{id}/retry`.

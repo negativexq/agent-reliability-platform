@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTheme } from "../lib/theme";
-import { BellIcon as Bell, BellRingingIcon as BellRinging, BinocularsIcon as Binoculars, SirenIcon as Siren, ChartLineIcon as ChartLine, ChatsCircleIcon as Chats, CheckCircleIcon as CheckCircle, KeyIcon as Key, PlugsConnectedIcon as PlugsConnected, UserCircleIcon as UserCircle, PulseIcon as Activity, RobotIcon as Bot, CubeIcon as Boxes, BugIcon as Bug, CaretRightIcon as ChevronRight, CpuIcon as Cpu, DatabaseIcon as Database, ClockCounterClockwiseIcon as FileClock, FlaskIcon as FlaskConical, GaugeIcon as Gauge, GavelIcon as Gavel, GitDiffIcon as GitCompare, TrayIcon as Inbox, ListChecksIcon as ListChecks, MoonIcon as Moon, SignOutIcon as SignOut, SidebarSimpleIcon as PanelLeft, RocketLaunchIcon as Rocket, ScalesIcon as Scale, MagnifyingGlassIcon as Search, HardDrivesIcon as Server, GearSixIcon as Settings, ShieldWarningIcon as ShieldAlert, ShieldCheckIcon as ShieldCheck, SlidersHorizontalIcon as SlidersHorizontal, StampIcon as Stamp, SunIcon as Sun, PathIcon as Waypoints, LightningIcon as Zap } from "@phosphor-icons/react";
+import { BellIcon as Bell, BellRingingIcon as BellRinging, BinocularsIcon as Binoculars, SirenIcon as Siren, FireIcon as Fire, ChartLineIcon as ChartLine, ChatsCircleIcon as Chats, CheckCircleIcon as CheckCircle, KeyIcon as Key, PlugsConnectedIcon as PlugsConnected, UserCircleIcon as UserCircle, PulseIcon as Activity, RobotIcon as Bot, CubeIcon as Boxes, BugIcon as Bug, CaretRightIcon as ChevronRight, CpuIcon as Cpu, DatabaseIcon as Database, ClockCounterClockwiseIcon as FileClock, FlaskIcon as FlaskConical, GaugeIcon as Gauge, GavelIcon as Gavel, GitDiffIcon as GitCompare, TrayIcon as Inbox, ListChecksIcon as ListChecks, MoonIcon as Moon, SignOutIcon as SignOut, SidebarSimpleIcon as PanelLeft, RocketLaunchIcon as Rocket, ScalesIcon as Scale, MagnifyingGlassIcon as Search, HardDrivesIcon as Server, GearSixIcon as Settings, ShieldWarningIcon as ShieldAlert, ShieldCheckIcon as ShieldCheck, SlidersHorizontalIcon as SlidersHorizontal, StampIcon as Stamp, SunIcon as Sun, PathIcon as Waypoints, LightningIcon as Zap } from "@phosphor-icons/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import { api, ApiError, config, post } from "../lib/api";
@@ -43,6 +43,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
     { to: "/metrics", label: "Metrics", icon: ChartLine },
     { to: "/monitors", label: "Monitors", icon: Binoculars, hint: "checks on production traces" },
     { to: "/findings", label: "Findings", icon: Siren, hint: "production regressions and critical failures" },
+    { to: "/incidents", label: "Incidents", icon: Fire, hint: "findings grouped for follow-up, with an owner" },
     { to: "/alerts", label: "Alerts", icon: BellRinging, hint: "webhook, Slack and e-mail notifications" },
     { to: "/traces", label: "Traces", icon: Waypoints },
     { to: "/sessions", label: "Sessions", icon: Chats },

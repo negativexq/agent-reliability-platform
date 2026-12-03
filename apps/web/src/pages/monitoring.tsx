@@ -326,7 +326,7 @@ export function FindingsPage() {
                   cell: ({ row }) => (
                     <div className="min-w-0 leading-tight">
                       <div className="font-medium max-md:line-clamp-2 md:truncate">{row.original.title}</div>
-                      <div className="truncate text-[11.5px] text-muted">{KIND_LABEL[row.original.kind] ?? row.original.kind} · {row.original.agent?.name ?? "—"} · {row.original.monitor?.name ?? "—"}</div>
+                      <div className="truncate text-[11.5px] text-muted">{row.original.incident && <span className="mono">{row.original.incident.ref} · </span>}{KIND_LABEL[row.original.kind] ?? row.original.kind} · {row.original.agent?.name ?? "—"} · {row.original.monitor?.name ?? "—"}</div>
                     </div>
                   ),
                 },
@@ -376,6 +376,7 @@ export function FindingDetail() {
                   <span>{KIND_LABEL[f.kind] ?? f.kind}</span>
                   {f.agent && <Link className="text-info hover:underline" to={`/agents/${f.agent.id}`}>{f.agent.name}</Link>}
                   {f.monitor && <Link className="text-info hover:underline" to={`/monitors/${f.monitor.id}`}>{f.monitor.name}</Link>}
+                  {f.incident && <Link className="text-info hover:underline" to={`/incidents/${f.incident.id}`}>part of {f.incident.ref}</Link>}
                   <span>first seen {ago(f.first_seen_at)} · last {ago(f.last_seen_at)}</span>
                   {f.status === "acknowledged" && f.resolution?.acknowledged_by && (
                     <span className="basis-full text-muted" title={f.resolution.note || undefined}>
@@ -386,6 +387,7 @@ export function FindingDetail() {
               }
               actions={f.status !== "resolved" && (
                 <>
+                  {!f.incident && <OpenIncidentButton f={f} />}
                   {f.status === "open" && <Button onClick={() => setAction("acknowledge")}>Acknowledge</Button>}
                   <Button variant="primary" onClick={() => setAction("resolve")}>Resolve</Button>
                 </>
@@ -467,6 +469,18 @@ export function FindingDetail() {
       }}
     </Query>
   );
+}
+
+/** Starts an incident from a finding that is not part of one. */
+function OpenIncidentButton({ f }: { f: any }) {
+  const nav = useNavigate();
+  const qc = useQueryClient();
+  const m = useMutation({
+    mutationFn: () => post("/incidents", { title: f.title, finding_ids: [f.id] }),
+    meta: { success: "Incident opened", errorToast: true },
+    onSuccess: (i: any) => { qc.invalidateQueries({ queryKey: ["incidents"] }); qc.invalidateQueries({ queryKey: ["finding", f.id] }); nav(`/incidents/${i.id}`); },
+  });
+  return <Button disabled={m.isPending} onClick={() => m.mutate()}>{m.isPending ? "Opening…" : "Open incident"}</Button>;
 }
 
 function useFindingDone(id: string) {

@@ -31,6 +31,8 @@ EVENTS = {
     "finding.opened": "A production finding opened (a critical violation or a failure-rate regression)",
     "finding.acknowledged": "Someone acknowledged a finding",
     "finding.resolved": "A finding was resolved",
+    "incident.opened": "An incident opened: findings of an agent grouped for follow-up",
+    "incident.resolved": "An incident was resolved",
 }
 SEVERITIES = ("low", "medium", "high", "critical")
 SLUG = r"^[a-z0-9][a-z0-9\-]{1,63}$"
@@ -206,6 +208,9 @@ def delivery_out(d: AlertDelivery, channels: dict[UUID, AlertChannel]) -> dict[s
 def subject_title(payload: dict[str, Any]) -> str:
     if payload.get("event") == "alert.test":
         return "Test alert"
+    if payload.get("incident"):
+        i = payload["incident"]
+        return f"{i.get('ref', '')} {i.get('title', '')}".strip()
     return str((payload.get("finding") or {}).get("title", ""))
 
 

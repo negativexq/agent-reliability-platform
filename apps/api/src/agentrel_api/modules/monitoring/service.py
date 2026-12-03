@@ -55,7 +55,7 @@ from agentrel_api.modules.evaluations.evaluators.registry import (
 )
 from agentrel_api.modules.evaluations.regression import _Dumper
 from agentrel_api.modules.evaluations.stats import wilson_interval
-from agentrel_api.modules.monitoring import evidence
+from agentrel_api.modules.monitoring import evidence, incidents
 from agentrel_api.modules.monitoring.models import Finding, Monitor, OnlineEvaluation
 from agentrel_api.modules.scenarios.schema import Assertion, Severity, parse_scenario_yaml
 from agentrel_api.modules.tracing.models import Span, Trace
@@ -504,6 +504,7 @@ def _open(
         )
         log.warning("finding opened", extra={"monitor": m.slug, "kind": kind, "key": key})
         alerts.emit_finding(db, f, "finding.opened")  # outbox: sent only if this commits
+        incidents.finding_opened(db, f)  # joins the agent's live incident or opens one (ADR-0020)
         return f
     raise RuntimeError("could not open or update the finding")
 
@@ -634,6 +635,7 @@ def acknowledge(db: Session, p: Principal, f: Finding, note: str) -> Finding:
     f.resolution = {"acknowledged_by": p.email, "acknowledged_at": utcnow().isoformat(), "note": note}
     record(db, p, "finding.acknowledged", "finding", f.id, data={"note": note})
     alerts.emit_finding(db, f, "finding.acknowledged")
+    incidents.finding_changed(db, p, f, "finding_acknowledged", note)
     return f
 
 
@@ -668,6 +670,7 @@ def resolve(db: Session, p: Principal, f: Finding, note: str, scenario_id: UUID 
         data={"note": note, "scenario": scenario.slug if scenario else None},
     )
     alerts.emit_finding(db, f, "finding.resolved")
+    incidents.finding_changed(db, p, f, "finding_resolved", note.strip())
     return f
 
 

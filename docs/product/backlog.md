@@ -73,7 +73,7 @@ Future = documented, not exposed in UI until built.
 - [x] Trace → regression workflow (draft from a failed production check, link to the finding)
 - [x] Synthetic production traffic tool for the demo
 - [x] Alert delivery (webhooks, e-mail, Slack) and notification rules (ADR-0019)
-- [ ] Incidents grouping findings, with timeline and owner
+- [x] Incidents grouping findings, with timeline and owner (ADR-0020)
 - [ ] Periodic deployment health monitoring with auto-rollback (deferred)
 - [ ] Monitoring dashboards per monitor (failure rate over time)
 
