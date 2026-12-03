@@ -3,8 +3,8 @@
 Release gates test an agent before it ships. Monitors keep checking it afterwards: they run
 checks on a sample of the agent's **production traces** as they arrive. When a critical check
 fails, or the failure rate rises by more than chance explains, they open a **finding**. A failed
-production trace becomes a regression test with one click, so the same failure is tested before
-every later release.
+production trace becomes a regression test draft with one click; once its fixture is added and
+it is reviewed into a suite, the same failure is tested before every later release.
 
 ## 1. Send production traces
 

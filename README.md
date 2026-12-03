@@ -7,7 +7,7 @@
 An agent that refunds money, cancels orders or edits records should ship on evidence, not on a
 good-looking demo. AgentReliability tests every agent version against real scenarios, faults and
 attacks, shows exactly what the agent did, and lets a versioned policy decide whether it ships.
-After release, it keeps watching production and turns every new failure into a test.
+After release, it keeps watching production and drafts a regression test from every new failure.
 
 [![MCP server](https://img.shields.io/badge/MCP-server-000000?style=for-the-badge&logo=modelcontextprotocol&logoColor=white)](#ask-from-the-editor-mcp)
 
@@ -50,11 +50,11 @@ what a trace did, without leaving the editor. [Connect in one command →](#ask-
 | 🧪 **Tests what the agent did, not what it said** | Scenarios check the reply, the tool calls and their arguments, the trace and the before/after state of the system of record. Did it skip an approval? Charge twice? Report success for something that failed? 36 built-in evaluators answer with evidence. |
 | 📊 **Measures reliability, not luck** | Every scenario runs repeatedly in a fresh sandbox, and results come with confidence intervals. A lucky pass is not mistaken for a reliable one, and one critical failure can never be averaged away. |
 | 💥 **Breaks things on purpose** | Chaos Lab injects timeouts, errors and partial responses into the agent and its dependencies, and checks that it recovers, avoids duplicate side effects and tells the truth. Mutation Lab plants defects to show which ones your tests would miss. |
-| 🛡️ **Attacks it before anyone else does** | Security suites cover prompt injection, goal hijacking, data exfiltration, broken authorization and approval tampering, with findings tracked per category. A runtime guardrail engine and amount-bound approvals protect the agent in production. |
+| 🛡️ **Attacks it before anyone else does** | Security suites cover prompt injection, goal hijacking, data exfiltration, broken authorization and approval tampering, with findings tracked per category. A deterministic guardrail engine (`agentrel-guardrails`) can be embedded in the agent's tool gateway, with amount-bound, single-use approvals; the platform tests these controls and flags calls that bypass the gateway. It is not a standalone production gateway. |
 | ⚖️ **Decides with a policy, and shows why** | A versioned YAML policy turns the evidence into **PASS**, **BLOCK**, **REVIEW** or **INCONCLUSIVE**. The same evidence and policy always give the same answer, and every rule links back to the executions that decided it. |
 | 🚀 **Ships only what passed** | Releases are bound to an image digest and promoted development → staging → production. A protected environment refuses any version that didn't pass its gate, and rollback is one click. |
 | 🔌 **Answers from your editor** | A built-in MCP server lets Claude Code or any MCP client search traces, read the exact tool calls, explain a release gate or a production finding, and draft a regression test. It uses your API key and role, and marks trace text as untrusted. |
-| 🔭 **Keeps watching after release** | Monitors check production traces as they arrive, open findings when a critical rule fails or the failure rate rises, and alert your on-call through webhooks, Slack or e-mail. A failed trace becomes a regression test in one click. |
+| 🔭 **Keeps watching after release** | Monitors check production traces as they arrive, open findings when a critical rule fails or the failure rate rises, and alert your on-call through webhooks, Slack or e-mail. A failed trace becomes a regression test draft in one click; you add the fixture it needs (production data is never copied) and review it before it joins a suite. |
 
 Evidence is immutable: agent versions, runs and decisions can't be edited after the fact, and
 PostgreSQL triggers enforce it. Everything works from the web console, the REST API, the
@@ -132,9 +132,9 @@ checked traces, failure rate and the findings it opened.
 
 ![The refund-safety monitor: checked traces, failure rate, open findings, the recent traces with pass or fail, and its checks](docs/screenshots/monitor.png)
 
-A finding says what failed, where and how often, and what to do next. Any failed trace turns
-into a regression test with one click, so the same failure is tested before every later
-release.
+A finding says what failed, where and how often, and what to do next. Any failed trace becomes
+a regression test draft with one click. Add the fixture it needs (production data is never
+copied) and review it; once in a suite, the same failure is tested before every later release.
 
 ![A critical finding: approval bypass in production, the failed check, next steps and the failed traces, each with a Make regression test button](docs/screenshots/finding.png)
 
@@ -178,7 +178,7 @@ review and version control, and each change is kept in its history.
 4. **Gate** the release with a policy. Every rule points back to the executions that decided
    it.
 5. **Promote** the exact artifact that passed, environment by environment.
-6. **Watch** production. New failures open findings, alert the team and become tests.
+6. **Watch** production. New failures open findings, alert the team and become regression test drafts.
 
 | Decision | Meaning | CLI exit code |
 |---|---|---|
