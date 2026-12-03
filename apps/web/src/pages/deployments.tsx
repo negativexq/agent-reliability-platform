@@ -342,7 +342,7 @@ export function DeployDialog({ env, release, onClose }: { env?: string; release?
           </div>
         )}
         <div><Label hint="recorded with the deployment and in the audit log">Reason</Label>
-          <Textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} className="font-sans" placeholder="e.g. promote 5.1.1 after review" /></div>
+          <Textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. promote 5.1.1 after review" /></div>
         <p className="text-xs text-faint">The platform checks the request deterministically (release decision for this exact artifact, promotion order, image binding) and records the outcome either way. Only the worker talks to the deployment target.</p>
         {lowRole && <p className="text-xs text-warn">Deploying to {target.slug} requires the {target.required_role} role; your key is {me.data.role}.</p>}
         {submit.error && <ErrorState error={submit.error} />}
@@ -523,7 +523,7 @@ function RollbackDialog({ dep, onClose }: { dep: any; onClose: () => void }) {
           <p>Restores <span className="font-medium">{cand.agent?.slug}@{cand.agent_version?.version}</span> (<Mono>{short(cand.artifact_digest, 12)}</Mono>), the last artifact that served this environment healthy. Its release decision is checked again before anything runs.</p>
         ) : <p className="text-warn">There is no earlier healthy deployment with a different artifact in this environment.</p>}
         <p className="text-xs text-faint">Rolling back an agent does not undo refunds or other business operations it already performed, nor data migrations.</p>
-        <div><Label>Reason</Label><Textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} className="font-sans" /></div>
+        <div><Label>Reason</Label><Textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} /></div>
         {m.error && <ErrorState error={m.error} />}
         <div className="flex justify-end gap-2">
           <Button onClick={onClose}>Cancel</Button>

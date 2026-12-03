@@ -57,7 +57,7 @@ export function CodeEditor(props: CodeEditorProps) {
 
   const plain = (
     <Textarea
-      rows={rows} value={value} readOnly={readOnly} placeholder={placeholder}
+      code rows={rows} value={value} readOnly={readOnly} placeholder={placeholder}
       onChange={(e) => onChange?.(e.target.value)} aria-label={props["aria-label"]} aria-labelledby={labelledBy}
       className="border-0 shadow-none focus:ring-0"
     />

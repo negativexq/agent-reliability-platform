@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PlusIcon } from "@phosphor-icons/react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Check, Field } from "../components/forms";
 import { Badge, Button, DataTable, Dialog, ErrorState, FilterChips, Input, KV, LoadMore, PageHeader, Panel, Query, Select, Status, Textarea } from "../components/ui";
@@ -116,7 +116,7 @@ export function IncidentDetail() {
   const { id = "" } = useParams();
   const q = useQuery({ queryKey: ["incident", id], queryFn: () => api(`/incidents/${id}`) });
   const [action, setAction] = useState<Action | null>(null);
-  const done = useDone(id);
+  const done = useDone();
   const remove = useMutation({
     mutationFn: (findingId: string) => api(`/incidents/${id}/findings/${findingId}`, { method: "DELETE" }),
     meta: { success: "Finding removed from the incident" },
@@ -199,10 +199,12 @@ function duration(from: string, to: string) {
   return h < 48 ? `${h} h ${mins % 60} min` : `${Math.floor(h / 24)} days ${h % 24} h`;
 }
 
-function useDone(id: string) {
+/** Refreshes what a change to an incident touches. An incident page is cached under the key in
+ *  its address (its id, or INC-n), so every open incident is refreshed, not one id. */
+function useDone() {
   const qc = useQueryClient();
   return () => {
-    qc.invalidateQueries({ queryKey: ["incident", id] });
+    qc.invalidateQueries({ queryKey: ["incident"] });
     qc.invalidateQueries({ queryKey: ["incidents"] });
     qc.invalidateQueries({ queryKey: ["findings"] });
     qc.invalidateQueries({ queryKey: ["finding"] });
@@ -219,7 +221,7 @@ function Transition({ i, kind, onClose }: { i: any; kind: "acknowledge" | "mitig
   const [note, setNote] = useState("");
   const [cause, setCause] = useState("");
   const [withFindings, setWithFindings] = useState(false);
-  const done = useDone(i.id);
+  const done = useDone();
   const t = TRANSITION[kind];
   const m = useMutation({
     mutationFn: () => post(`/incidents/${i.id}/${kind}`, kind === "resolve" ? { note, root_cause: cause, resolve_findings: withFindings } : { note }),
@@ -260,7 +262,7 @@ function Edit({ i, onClose }: { i: any; onClose: () => void }) {
   const [summary, setSummary] = useState(i.summary ?? "");
   const [severity, setSeverity] = useState(i.severity);
   const [owner, setOwner] = useState(i.owner ?? "");
-  const done = useDone(i.id);
+  const done = useDone();
   const m = useMutation({
     mutationFn: () => api(`/incidents/${i.id}`, { method: "PATCH", json: { title: title.trim(), summary, severity, owner: owner || null } }),
     meta: { success: "Incident updated" },
@@ -299,7 +301,19 @@ function AddFindings({ i, onClose }: { i: any; onClose: () => void }) {
   const q = useQuery({ queryKey: ["findings", "for-incident", i.agent?.slug], queryFn: () => api(`/findings?agent=${encodeURIComponent(i.agent?.slug ?? "")}&limit=100`) });
   const free: any[] = ((q.data as any)?.items ?? []).filter((f: any) => !f.incident);
   const [chosen, setChosen] = useState<string[]>([]);
-  const done = useDone(i.id);
+  // The list arrives after the dialog has focused its first button (Cancel); move focus to the
+  // first finding once, unless the person has already moved it elsewhere.
+  const list = useRef<HTMLUListElement>(null);
+  const moved = useRef(false);
+  useEffect(() => {
+    if (moved.current || !free.length) return;
+    moved.current = true;
+    const at = document.activeElement;
+    const dialog = list.current?.closest("[role=dialog]");
+    if (!at || at === document.body || (dialog?.contains(at) && /^(cancel|close)$/i.test((at.textContent || at.getAttribute("aria-label") || "").trim())))
+      list.current?.querySelector<HTMLInputElement>("input")?.focus();
+  }, [free.length]);
+  const done = useDone();
   const m = useMutation({
     mutationFn: () => post(`/incidents/${i.id}/findings`, { finding_ids: chosen }),
     meta: { success: "Findings added" },
@@ -313,7 +327,7 @@ function AddFindings({ i, onClose }: { i: any; onClose: () => void }) {
           {() => free.length === 0
             ? <p className="text-[13px] text-muted">No findings to add.</p>
             : (
-              <ul className="max-h-[50vh] space-y-2 overflow-y-auto">
+              <ul ref={list} className="max-h-[50vh] space-y-2 overflow-y-auto">
                 {free.map((f) => (
                   <li key={f.id}>
                     <Check checked={chosen.includes(f.id)} onChange={(v) => setChosen((c) => v ? [...c, f.id] : c.filter((x) => x !== f.id))} hint={`${f.severity} · ${LABEL[f.status] ?? f.status} · last seen ${ago(f.last_seen_at)}`}>
@@ -336,7 +350,7 @@ function AddFindings({ i, onClose }: { i: any; onClose: () => void }) {
 
 function Timeline({ incident: i }: { incident: any }) {
   const [note, setNote] = useState("");
-  const done = useDone(i.id);
+  const done = useDone();
   const m = useMutation({
     mutationFn: () => post(`/incidents/${i.id}/notes`, { note }),
     meta: { success: "Note added" },

@@ -195,7 +195,7 @@ export function RegisterAgentDialog({ onClose }: { onClose: () => void }) {
               <Input value={slug} onChange={(e) => setA({ ...a, slug: e.target.value, slugEdited: true })} placeholder="customer-service" className={cx("mono", slug && !slugOk && "border-fail")} />
             </Field>
           </div>
-          <Field label="Description" hint="optional"><Textarea rows={2} value={a.description} onChange={(e) => setA({ ...a, description: e.target.value })} className="font-sans text-[13px]" placeholder="What the agent does and for whom" /></Field>
+          <Field label="Description" hint="optional"><Textarea rows={2} value={a.description} onChange={(e) => setA({ ...a, description: e.target.value })} placeholder="What the agent does and for whom" /></Field>
           <div className="grid grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-3">
             <Field label="Risk level"><Select value={a.risk_level} onChange={(e) => setA({ ...a, risk_level: e.target.value })}>{RISKS.map((r) => <option key={r}>{r}</option>)}</Select></Field>
             <Field label="Type"><Select value={a.agent_type} onChange={(e) => setA({ ...a, agent_type: e.target.value })}>{TYPES.map((t) => <option key={t} value={t}>{t.replace(/_/g, " ")}</option>)}</Select></Field>
@@ -254,7 +254,7 @@ export function EditAgentDialog({ agent, isAdmin, onClose }: { agent: any; isAdm
     <Dialog open onClose={onClose} title={`Edit ${agent.name}`} wide>
       <div className="space-y-4">
         <Field label="Name"><Input value={a.name} onChange={(e) => setA({ ...a, name: e.target.value })} autoFocus /></Field>
-        <Field label="Description" hint="optional"><Textarea rows={2} value={a.description} onChange={(e) => setA({ ...a, description: e.target.value })} className="font-sans text-[13px]" /></Field>
+        <Field label="Description" hint="optional"><Textarea rows={2} value={a.description} onChange={(e) => setA({ ...a, description: e.target.value })} /></Field>
         <div className="grid grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-3">
           <Field label="Risk level"><Select value={a.risk_level} onChange={(e) => setA({ ...a, risk_level: e.target.value })}>{RISKS.map((r) => <option key={r}>{r}</option>)}</Select></Field>
           <Field label="Type"><Select value={a.agent_type} onChange={(e) => setA({ ...a, agent_type: e.target.value })}>{TYPES.map((t) => <option key={t} value={t}>{t.replace(/_/g, " ")}</option>)}</Select></Field>

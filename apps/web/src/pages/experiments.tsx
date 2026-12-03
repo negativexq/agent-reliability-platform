@@ -76,7 +76,7 @@ function LaunchDialog({ onClose }: { onClose: () => void }) {
     <Dialog open onClose={onClose} title="New experiment" wide>
       <div className="grid grid-cols-2 gap-3">
         <div className="col-span-2"><Label>Name</Label><Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></div>
-        <div className="col-span-2"><Label hint="what you expect to change, and why">Hypothesis</Label><Textarea rows={2} className="font-sans" value={f.hypothesis} onChange={(e) => setF({ ...f, hypothesis: e.target.value })} /></div>
+        <div className="col-span-2"><Label hint="what you expect to change, and why">Hypothesis</Label><Textarea rows={2} value={f.hypothesis} onChange={(e) => setF({ ...f, hypothesis: e.target.value })} /></div>
         <div className="col-span-2"><Label>Agent</Label><Select value={agentId} onChange={(e) => setAgentId(e.target.value)}><option value="">Select…</option>{(agents.data ?? []).map((a: any) => <option key={a.id} value={a.id}>{a.slug}</option>)}</Select></div>
         <div><Label>Baseline version</Label><Select value={f.baseline_version_id} onChange={(e) => setF({ ...f, baseline_version_id: e.target.value })}><option value="">Select…</option>{versions.map((v: any) => <option key={v.id} value={v.id}>{v.version}</option>)}</Select></div>
         <div><Label>Candidate version</Label><Select value={f.candidate_version_id} onChange={(e) => setF({ ...f, candidate_version_id: e.target.value })}><option value="">Select…</option>{versions.map((v: any) => <option key={v.id} value={v.id}>{v.version}</option>)}</Select></div>

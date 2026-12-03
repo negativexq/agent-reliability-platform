@@ -453,7 +453,7 @@ export function ReleaseDetail() {
                     <p className="rounded-md border border-line bg-subtle/50 px-3 py-2 text-[12.5px] text-muted">You created this release, so another person with the reviewer role has to sign it off (separation of duties).</p>
                   ) : d?.decision === "REVIEW" ? (
                     <div className="space-y-2">
-                      <Textarea rows={2} placeholder="Review comment" value={comment} onChange={(e) => setComment(e.target.value)} className="font-sans" />
+                      <Textarea rows={2} placeholder="Review comment" value={comment} onChange={(e) => setComment(e.target.value)} />
                       <div className="flex gap-2">
                         <Button variant="primary" onClick={() => review.mutate("approve")} disabled={review.isPending}>Approve</Button>
                         <Button variant="danger" onClick={() => review.mutate("reject")} disabled={review.isPending}>Reject</Button>

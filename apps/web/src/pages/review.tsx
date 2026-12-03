@@ -111,7 +111,7 @@ export function ReviewTask() {
                         {["pass", "fail"].map((v) => <Button key={v} variant={verdict === v ? "primary" : "default"} onClick={() => setVerdict(v)} className="flex-1 justify-center">{v.toUpperCase()}</Button>)}
                       </div>
                       <div><Label hint="optional, e.g. 1–5">Score</Label><Input type="number" value={score} onChange={(e) => setScore(e.target.value)} /></div>
-                      <div><Label hint={canAdjudicate ? "required" : "what did you see?"}>Comment</Label><Textarea rows={3} value={comment} onChange={(e) => setComment(e.target.value)} className="font-sans" /></div>
+                      <div><Label hint={canAdjudicate ? "required" : "what did you see?"}>Comment</Label><Textarea rows={3} value={comment} onChange={(e) => setComment(e.target.value)} /></div>
                       {(annotate.error || adjudicate.error) && <ErrorState error={annotate.error ?? adjudicate.error} />}
                       <Button variant="primary" disabled={!verdict || (canAdjudicate && !comment) || annotate.isPending || adjudicate.isPending} onClick={() => (canAdjudicate ? adjudicate.mutate() : annotate.mutate())}>{canAdjudicate ? "Record final verdict" : "Submit label"}</Button>
                     </div>

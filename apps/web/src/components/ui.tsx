@@ -263,11 +263,13 @@ export function Select({ value, onChange, children, className, disabled, id, "ar
   );
 }
 
-export function Textarea({ ref: outer, ...props }: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { ref?: React.Ref<HTMLTextAreaElement> }) {
+/** A multi-line text field for prose (notes, comments, descriptions); `code` sets it in the
+ *  monospace face with spell checking off, for YAML, JSON and the like. */
+export function Textarea({ ref: outer, code, ...props }: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { ref?: React.Ref<HTMLTextAreaElement>; code?: boolean }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const auto = useId();
   useSiblingLabel(ref, props.id ?? auto, props.id);
-  return <textarea id={auto} spellCheck={false} {...props} ref={useMergedRef(ref, outer)} className={fieldCls(cx("mono leading-relaxed", props.className))} />;
+  return <textarea id={auto} spellCheck={!code} {...props} ref={useMergedRef(ref, outer)} className={fieldCls(cx(code ? "mono leading-relaxed" : "leading-normal", props.className))} />;
 }
 
 export function Label({ children, hint }: { children: ReactNode; hint?: string }) {
@@ -747,13 +749,26 @@ export function Sheet({ open, onClose, title, subtitle, children, label }: { ope
 export function FilterChips<T extends string>({ options, value, onChange, label, render }: { options: readonly T[]; value: T; onChange: (v: T) => void; label: string; render?: (v: T) => ReactNode }) {
   const [ref, highlight] = useSlidingHighlight(value);
   return (
-    <div ref={ref} className="relative flex flex-wrap gap-1 [--slide-radius:0.375rem]" role="radiogroup" aria-label={label}>
+    <div ref={ref} className="relative flex flex-wrap gap-1 [--slide-radius:0.375rem]" role="radiogroup" aria-label={label}
+      onKeyDown={(e) => {
+        // a radio group: one Tab stop, the arrow keys (and Home/End) move and choose
+        const at = options.indexOf(value);
+        const to = e.key === "ArrowRight" || e.key === "ArrowDown" ? (at + 1) % options.length
+          : e.key === "ArrowLeft" || e.key === "ArrowUp" ? (at - 1 + options.length) % options.length
+          : e.key === "Home" ? 0 : e.key === "End" ? options.length - 1 : -1;
+        if (to < 0 || at < 0) return;
+        e.preventDefault();
+        onChange(options[to]!);
+        e.currentTarget.querySelectorAll<HTMLButtonElement>("[role=radio]")[to]?.focus();
+      }}>
       {highlight}
       {options.map((o) => (
         <button
           key={o}
+          type="button"
           role="radio"
           aria-checked={value === o}
+          tabIndex={value === o || !options.includes(value) ? 0 : -1}
           data-active={value === o}
           onClick={() => onChange(o)}
           className={cx(

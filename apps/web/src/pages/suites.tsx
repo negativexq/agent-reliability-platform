@@ -82,7 +82,7 @@ function SuiteDialog({ suite, scenarios, onClose }: { suite?: any; scenarios: an
               <div><Label hint="lowercase, used by the CLI">Slug</Label><Input className={cx("mono", effSlug && !slugOk && "border-fail")} value={effSlug} onChange={(e) => setSlug(e.target.value)} placeholder="booking-policy" /></div>
             </div>
             <div className="grid grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-2">
-              <div><Label hint="optional">Description</Label><Textarea rows={2} className="font-sans text-[13px]" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What this suite proves before a release" /></div>
+              <div><Label hint="optional">Description</Label><Textarea rows={2} className="text-[13px]" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What this suite proves before a release" /></div>
               <div>
                 <Label hint="optional">Agent</Label>
                 <Select value={agentId} onChange={(e) => setAgentId(e.target.value)}>
