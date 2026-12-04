@@ -31,8 +31,9 @@ pytestmark = [pytest.mark.integration, pytest.mark.browser]
 
 @pytest.fixture(scope="session")
 def web_dist():
-    if dist := os.environ.get("E2E_WEB_DIST"):
-        return Path(dist).resolve()
+    if dist := os.environ.get("E2E_WEB_DIST"):  # CI builds the console in an earlier step
+        yield Path(dist).resolve()
+        return
     if shutil.which("npx") is None:
         pytest.skip("node is not installed")
     out = Path(tempfile.mkdtemp(prefix="agentrel-web-"))
