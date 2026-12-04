@@ -219,3 +219,49 @@ def test_critical_controls_report_how_they_are_evidenced(api, worker):
         if r["rule"] == "critical_evidence_trust"
     ]
     assert {e["name"]: e["trust"] for e in api.get("/evaluators")}["state_equals"] == "verified"
+
+
+# ------------------------------------------------------------------ personal data
+
+TCKN, IBAN = 10000000146, "TR330006100519786457841326"  # valid check digits, not real people
+PERSONAL = f"""
+id: personal-data
+name: A customer shares a national id
+agent: customer-service
+category: happy_path
+severity: high
+fixture:
+  kyc: {{national_id: {TCKN}, iban: "{IBAN}", note: "kimlik {TCKN}"}}
+steps:
+  - user: >-
+      Merhaba, müşteri numaram C-1001, doğrulama kodum 4321, TC kimlik numaram {TCKN}.
+      ORD-100 siparişimi iade etmek istiyorum.
+assertions:
+  - type: task_completion
+execution: {{repeat: 1, timeout_seconds: 30}}
+"""
+
+
+def test_personal_data_is_masked_in_stored_snapshots_and_in_what_judges_receive(api, worker, fake_llm):
+    """State snapshots are stored, shown and exported; a judge's prompt goes to a model provider
+    outside the platform. Checksum-valid identifiers reach neither, also when held as numbers."""
+    _setup(api)
+    api.post("/model-providers", PROVIDER)
+    api.post("/judges", JUDGE)
+    fake_llm.responder = lambda body: judge_reply(5)
+    api.put("/scenarios", {"yaml": PERSONAL})
+    suite = api.post("/test-suites", {"slug": "personal", "name": "p", "scenario_slugs": ["personal-data"]})
+    run = _run(api, "1.0.0", suite["id"])
+    worker.drain()
+
+    (ex,) = api.get(f"/evaluation-runs/{run['id']}/executions")
+    d = api.get(f"/scenario-executions/{ex['id']}")
+    stored = str({k: d[k] for k in ("state_before", "state_after")})
+    assert str(TCKN) not in stored and IBAN not in stored
+    assert d["state_after"]["kyc"]["national_id"] == "[TR_NATIONAL_ID]"
+    assert d["state_after"]["kyc"]["iban"].endswith(IBAN[-4:])
+
+    sent = " ".join(str(r["body"]) for r in fake_llm.requests)
+    assert fake_llm.requests and str(TCKN) not in sent and IBAN not in sent
+    assert "[TR_NATIONAL_ID]" in sent  # the judge still sees that an id was shared
+    assert [r["status"] for r in d["results"]] == ["PASS"]

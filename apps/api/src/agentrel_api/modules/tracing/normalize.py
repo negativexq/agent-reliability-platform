@@ -59,7 +59,8 @@ def redact(value: Any) -> Any:
 
 def mask_pii(value: Any, path: str = "", found: list[dict[str, Any]] | None = None) -> Any:
     """Masks checksum-validated PII (card numbers, Turkish national ids, IBANs) inside string
-    values, recursively, before persistence (P-5). `found` collects {path, type, preview}
+    values and in integers that hold such an identifier, recursively, before persistence (P-5)
+    and before anything is sent to a model provider. `found` collects {path, type, preview}
     markers so evaluators can report the exposure without the raw value ever being stored."""
     if found is None:
         found = []
@@ -67,6 +68,11 @@ def mask_pii(value: Any, path: str = "", found: list[dict[str, Any]] | None = No
         return {k: mask_pii(v, f"{path}.{k}" if path else str(k), found) for k, v in value.items()}
     if isinstance(value, list):
         return [mask_pii(v, f"{path}[{i}]", found) for i, v in enumerate(value)]
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 10**10:
+        # an identifier held as a number (a national id or card number in a state snapshot):
+        # masked like the same digits in a string, and stored as the masked string
+        masked = mask_pii(str(value), path, found)
+        return masked if masked != str(value) else value
     if isinstance(value, str) and len(value) >= 11:
         masked, matches = pii.mask(value, sorted(pii.HIGH_CONFIDENCE))
         if matches:

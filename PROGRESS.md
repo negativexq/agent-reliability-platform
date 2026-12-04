@@ -701,6 +701,24 @@ reproduced each before the fix:
   Tests: `tests/integration/test_overview_trend.py` (which runs count, the suite followed, the
   last twelve, none without runs).
 
+### Personal data in snapshots and judge prompts (2026-12-04)
+
+Compared with Langfuse, LangSmith, Datadog, Arize, Weave and Braintrust (they mask in the SDK
+before data leaves the app, or on ingestion, and set retention per project). Two gaps specific
+to this platform came first, each reproduced with a failing test:
+
+- **State snapshots were stored as read.** A national id or IBAN in the system of record's
+  state reached the database, the execution page and evidence exports. Snapshots are masked
+  before storage now; checks still run on them as read.
+- **A judge's prompt carried personal data to the model provider.** The conversation, tool
+  arguments, state changes and reference answer are masked before the prompt is built, and
+  quotes are verified against the masked text (so a judge quoting `[TR_NATIONAL_ID]` verifies).
+- Identifiers held as numbers were not masked anywhere (only strings were); an integer that
+  is a valid national id or card number is masked to the same string as its digits.
+- Tests: `tests/unit/test_personal_data.py`, `tests/integration/test_evidence_hardening.py`.
+- Tried live: the CI gate replay still BLOCKs 5.1.0 and sends 5.1.1 to REVIEW with every
+  automated rule passing; checks on the demo's state are unaffected by masking the stored copy.
+
 ### Evidence semantics and tenant isolation, from a third review (2026-12-03)
 
 Each reproduced with a failing test first, then fixed.

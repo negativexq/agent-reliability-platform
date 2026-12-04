@@ -116,7 +116,14 @@ holds against a broken agent, not only a well-behaved one.
 
 - Span attributes and events are masked on ingestion. Detected high-confidence values become
   previews, sensitive keys are redacted by name, and an `agentrel.redactions` marker is added.
-- Persisted outputs, structured outputs, results and evidence are masked as well.
+- Persisted outputs, structured outputs, results and evidence are masked as well, and so
+  are the state snapshots read from the system of record (2026-12-04). Checks run on the
+  snapshots as read; what is stored, shown and exported is masked. Identifiers held as numbers
+  (a national id as an integer) are masked like the same digits in text. A check re-run later
+  on stored evidence (rescore, mutation lab) sees the masked values.
+- A judge's prompt goes to a model provider outside the platform: the conversation, tool
+  arguments, state changes and reference answer are masked before it is built, and the
+  judge's quotes are verified against the masked text (2026-12-04).
 - Scenario definitions are stored as authored. Their fixtures must be synthetic, and the
   security block enforces this for security scenarios.
 

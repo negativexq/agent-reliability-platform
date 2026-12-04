@@ -406,8 +406,9 @@ def persist_outcome(
                 **({"llm_usage": o.llm_usage} if o.llm_usage else {}),
                 **({"faults": o.faults} if o.faults else {}),
             },
-            state_before=o.state_before,
-            state_after=o.state_after,
+            # checks ran on the snapshots as read; what is stored, shown and exported is masked
+            state_before=mask_pii(o.state_before),
+            state_after=mask_pii(o.state_after),
             capabilities=caps,
             latency_ms=o.latency_ms,
             error=o.error,

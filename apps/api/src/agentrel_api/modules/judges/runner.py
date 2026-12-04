@@ -6,7 +6,7 @@ measured exactly the way it is used.
 
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from agentrel_api.core.canonical import sha256_digest
@@ -15,6 +15,7 @@ from agentrel_api.modules.judges.criteria import CRITERIA
 from agentrel_api.modules.judges.schema import JudgeDefinition
 from agentrel_api.modules.llm import providers
 from agentrel_api.modules.llm.providers import OutputFormatError, ProviderError, ProviderSpec, Usage
+from agentrel_api.modules.tracing.normalize import mask_pii
 
 PROMPT_VERSION = "judge-v1"
 MAX_BLOCK_CHARS = 6000
@@ -301,11 +302,24 @@ def validate_output(parsed: Any, cfg: JudgeDefinition) -> tuple[float, str, list
     return float(score), rationale.strip()[:1500], evidence
 
 
+def masked_task(task: JudgeTask) -> JudgeTask:
+    return replace(
+        task,
+        turns=mask_pii(task.turns),
+        tool_calls=mask_pii(task.tool_calls),
+        state_changes=mask_pii(task.state_changes),
+        reference=mask_pii(task.reference),
+    )
+
+
 async def run_judge(snap: JudgeSnapshot, task: JudgeTask, threshold: float | None = None) -> JudgeVerdict:
     cfg = snap.config
     if snap.provider is None:
         return JudgeVerdict("ERROR", f"judge '{snap.judge_slug}' references an unknown model provider")
     limit = cfg.pass_threshold if threshold is None else threshold
+    # the prompt goes to a model provider outside the platform: personal data is masked in
+    # everything the judge sees, and its quotes are verified against that same masked text
+    task = masked_task(task)
     messages = build_messages(cfg, task)
     verdict = JudgeVerdict("INCONCLUSIVE", "judge produced no valid output")
     for attempt in (1, 2):
