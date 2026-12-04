@@ -7,6 +7,7 @@ OTLP/JSON: resourceSpans[].scopeSpans[].spans[] with *UnixNano timestamps and ty
 attribute values. Kind comes from attribute `agentrel.kind` (or `openinference.span.kind`).
 """
 
+import json
 import re
 from datetime import UTC, datetime
 from typing import Any
@@ -104,7 +105,18 @@ def normalize_span(raw: dict[str, Any], default_trace_id: str | None = None) -> 
     if status not in ("ok", "error", "unset"):
         status = "unset"
     found: list[dict[str, Any]] = []
+    name = mask_pii(str(raw.get("name") or "span")[:200], "name", found)  # names carry data too
     attributes = mask_pii(redact(raw_attrs), "attributes", found)
+    # markers the sender left (it masked before sending: SDK, masking exporter) are kept, in
+    # their masked form: a marker is never a way to store a raw value
+    earlier = attributes.get("agentrel.redactions")
+    if isinstance(earlier, str):  # OpenTelemetry attributes cannot hold objects: a JSON string
+        try:
+            earlier = json.loads(earlier)
+        except ValueError:
+            earlier = None
+    if isinstance(earlier, list):
+        found = [m for m in earlier if isinstance(m, dict) and isinstance(m.get("type"), str)] + found
     attributes = genai.enrich(kind, status, attributes)
     events = mask_pii(redact(raw.get("events") or []), "events", found)
     if found:
@@ -114,7 +126,7 @@ def normalize_span(raw: dict[str, Any], default_trace_id: str | None = None) -> 
         "trace_id": trace_id,
         "span_id": span_id,
         "parent_span_id": parent,
-        "name": str(raw.get("name") or "span")[:200],
+        "name": name,
         "kind": kind,
         "status": status,
         "start_time": start,

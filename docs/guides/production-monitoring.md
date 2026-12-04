@@ -19,6 +19,23 @@ either:
   `service.name` (the agent's slug) and `service.version` (a registered version). Resource
   attributes (`service.name`, `service.version`, `deployment.environment`) are kept on every span.
 
+### Personal data
+
+The platform masks card numbers, Turkish national ids and IBANs on ingestion (span names,
+attributes and events) and marks the span with `agentrel.redactions`; `pii_leak` reads those
+markers, so a reply that leaked one still fails although only the masked copy is stored. To
+keep the raw values from leaving the agent at all, wrap its exporter:
+
+```python
+from agentrel_sdk.otel import MaskingSpanExporter  # pip install 'agentrel-sdk[otel,pii]'
+
+provider.add_span_processor(BatchSpanProcessor(MaskingSpanExporter(OTLPSpanExporter())))
+```
+
+It masks every span's name, attributes and event attributes and records what it masked as
+`agentrel.redactions` (a JSON string: OpenTelemetry attributes cannot hold objects), which the
+platform reads like its own markers. Pass `mask=pii_masker([...])` or any text mask to choose.
+
 For an exporter that runs next to the agent, create a **telemetry key**: Settings → API keys →
 New API key, *Access: only send traces of <agent>* (or `POST /api/v1/api-keys {"name": …,
 "telemetry_agent": "<slug>"}`, engineer role or higher). It can only call the two ingest

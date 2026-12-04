@@ -701,6 +701,28 @@ reproduced each before the fix:
   Tests: `tests/integration/test_overview_trend.py` (which runs count, the suite followed, the
   last twelve, none without runs).
 
+### Masking before data leaves the agent (2026-12-04)
+
+The pattern Langfuse, LangSmith, Braintrust and Weave use, with one addition: whatever is
+masked is reported as a marker, so a leak is still detected although the platform never
+receives the value.
+
+- **SDK:** `create_app(adapter, mask=pii_masker())` masks the reply, structured output, spans
+  (name, attributes, events) and state snapshot, integers included. Span markers go into
+  `agentrel.redactions`, reply markers into the response's `redactions`; the platform keeps the
+  reply's on its `agent.turn[i]` span (`agentrel.reply_redactions`) and `pii_leak` counts them
+  for that turn. Without that, a masked leak passed (checked by reverting the platform side).
+- **OpenTelemetry:** `agentrel_sdk.otel.MaskingSpanExporter` wraps the agent's exporter and
+  masks names, attributes and event attributes; markers travel as a JSON string attribute,
+  which ingestion parses. Through `/traces/otlp`, a monitor's `pii_leak` fails the masked reply.
+- **Found on the way:** ingestion did not mask span *names* (a span called
+  `lookup 10000000146` was stored as is); it does now. Ingestion also replaced markers the
+  sender had left whenever it masked something itself; it keeps them now, in masked form.
+- Extras: `agentrel-sdk[pii]` (agentrel-guardrails), `agentrel-sdk[otel]` (opentelemetry-sdk,
+  also a dev dependency for the tests).
+- Tests: `tests/unit/test_sdk_masking.py`, `tests/unit/test_otel_masking.py`,
+  `tests/integration/test_sdk_masked_run.py`, `tests/integration/test_online_pii.py`.
+
 ### Production replies that leak personal data fail the online check (2026-12-04)
 
 - **`pii_leak` passed every production reply.** Online checks read the trace back from the

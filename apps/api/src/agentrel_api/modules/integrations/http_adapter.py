@@ -43,6 +43,7 @@ class ResponseMapping(BaseModel):
     output: str = "output"
     structured: str | None = None
     spans: str | None = None
+    redactions: str | None = None  # what the agent masked in its reply before sending it
 
 
 class RetryConfig(BaseModel):
@@ -152,6 +153,18 @@ class AgentFaultInjector:
             )
             return rule
         return None
+
+
+def _markers(raw: Any) -> list[dict[str, Any]]:
+    """Redaction markers an agent reports: type, masked preview and where. Kept to that shape
+    and bounded; never a raw value (the agent masked it before sending)."""
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for m in raw[:50]:
+        if isinstance(m, dict) and isinstance(m.get("type"), str):
+            out.append({k: str(m[k])[:200] for k in ("type", "preview", "path") if m.get(k) is not None})
+    return out
 
 
 class HttpAgentAdapter:
@@ -271,6 +284,7 @@ class HttpAgentAdapter:
             raise AdapterError(f"response mapping '{mapping.output}' not found in agent response")
         spans = templating.lookup(data, mapping.spans, []) if mapping.spans else []
         structured = templating.lookup(data, mapping.structured, None) if mapping.structured else None
+        marks = templating.lookup(data, mapping.redactions, []) if mapping.redactions else []
         return AgentResponse(
             output=str(output),
             status_code=resp.status_code,
@@ -278,6 +292,7 @@ class HttpAgentAdapter:
             raw=data,
             structured=structured,
             spans=spans if isinstance(spans, list) else [],
+            redactions=_markers(marks),
         )
 
     async def _call_endpoint(self, spec: Any, session_id: str, body_ctx: dict[str, Any]) -> Any:
@@ -383,6 +398,7 @@ class SdkAdapterConfig(BaseModel):
                 output="output",
                 structured="structured",
                 spans="spans" if self.capabilities.trajectory else None,
+                redactions="redactions",
             ),
             session_header=None,
             timeout_seconds=self.timeout_seconds,

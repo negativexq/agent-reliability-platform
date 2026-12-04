@@ -57,6 +57,30 @@ register the same token on the platform as a secret reference.
 Spans are parented under the platform's `traceparent`, so they appear in the same trace as the
 platform's own spans. They are still agent-reported: state verification is the independent check.
 
+## Personal data
+
+`create_app(adapter, mask=pii_masker())` masks personal data in everything the app sends: the
+reply, the structured output, every span (name, attributes, events) and the state snapshot,
+also integers that hold an identifier. `pii_masker()` uses the platform's detectors (card
+numbers, Turkish national ids, IBANs; `pii_masker(["credit_card", "email"])` to choose) and
+needs `pip install 'agentrel-sdk[pii]'`. Any function from text to `(masked text, markers)`
+works as a mask.
+
+The platform never receives the raw values, but a leak stays a leak: what was masked travels
+as markers (type, masked preview, where), in the span's `agentrel.redactions` and in the
+response's `redactions`. The platform keeps the reply's markers on its record of the turn, so
+`pii_leak` still fails a reply that repeated a card number, for the right turn.
+
+```python
+from agentrel_sdk import create_app
+from agentrel_sdk.masking import pii_masker
+
+app = create_app(MyAgent(), mask=pii_masker())
+```
+
+Agents instrumented with OpenTelemetry mask their production spans the same way, before export:
+see [production monitoring](production-monitoring.md#personal-data).
+
 ## Registering
 
 ```json

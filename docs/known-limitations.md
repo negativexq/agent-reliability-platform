@@ -93,6 +93,9 @@ Stated plainly so nobody mistakes them for features.
   establish compliance with anything.
 - Scenario definitions (and execution `case_snapshot`) are stored as authored: their
   synthetic card numbers are not masked. Only synthetic data is allowed there.
+- `pii_leak` with a single `turn` cannot use the markers ingestion leaves on a stored trace
+  (a marker does not say which turn it came from); `turn: -1` (the default) does. Markers an
+  SDK agent reports for its reply do carry the turn.
 - An LLM persona (multi-turn simulation) sees the agent's replies unmasked: it runs in the
   sandbox on the scenario's synthetic data and may need the values to stay in its role.
 - No retention period or deletion by customer yet: traces, executions and snapshots are kept

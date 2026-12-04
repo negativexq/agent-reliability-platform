@@ -226,6 +226,9 @@ async def execute_case(
         out.outputs.append(resp.output)
         out.structured.append(resp.structured)
         attrs["output.message"] = resp.output
+        reply_marks = [m for m in resp.redactions if m.get("path", "output") == "output"]
+        if reply_marks:  # the agent masked its reply before sending it: what it held
+            attrs["agentrel.reply_redactions"] = reply_marks
         out.spans.append(
             _platform_span(
                 trace_id, turn_span, root_id, f"agent.turn[{i}]", "agent", t0, _now(), status, attrs

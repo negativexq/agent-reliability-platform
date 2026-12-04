@@ -6,7 +6,8 @@
     POST /agentrel/v1/sessions/{id}/reset       {fixture}        (StatefulAgentAdapter only)
     GET  /agentrel/v1/sessions/{id}/state                        (StatefulAgentAdapter only)
 
-Set AGENTREL_SDK_TOKEN to require `Authorization: Bearer <token>` on every request.
+Set AGENTREL_SDK_TOKEN to require `Authorization: Bearer <token>` on every request. Pass
+`mask=` (see `agentrel_sdk.masking`) to mask personal data in everything the app sends.
 """
 
 import hmac
@@ -20,6 +21,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from agentrel_sdk.adapter import AgentAdapter, capabilities_of
+from agentrel_sdk.masking import Marker, TextMask, mask_span, mask_value
 from agentrel_sdk.tracing import recording
 from agentrel_sdk.types import AgentRequest, AgentResponse, ExecutionContext
 
@@ -30,7 +32,7 @@ async def _maybe_await(value: Any) -> Any:
     return await value if inspect.isawaitable(value) else value
 
 
-def create_app(adapter: AgentAdapter, *, token: str | None = None) -> Starlette:
+def create_app(adapter: AgentAdapter, *, token: str | None = None, mask: TextMask | None = None) -> Starlette:
     secret = token if token is not None else os.environ.get("AGENTREL_SDK_TOKEN")
     caps = capabilities_of(adapter)
 
@@ -88,14 +90,17 @@ def create_app(adapter: AgentAdapter, *, token: str | None = None) -> Starlette:
                 resp = AgentResponse(output=resp)
             if not isinstance(resp, AgentResponse):
                 raise ValueError("adapter.invoke must return AgentResponse or str")
-            spans = rec.export()
-        return JSONResponse(
-            {
-                "output": resp.output,
-                "structured": resp.structured,
-                "spans": spans if caps["trajectory"] else [],
-            }
-        )
+            spans = rec.export() if caps["trajectory"] else []
+        body: dict[str, Any] = {"output": resp.output, "structured": resp.structured, "spans": spans}
+        if mask is not None:
+            # nothing unmasked leaves the process; the markers say what was masked, so the
+            # platform still sees a leak it never receives
+            found: list[Marker] = []
+            body["output"] = mask_value(resp.output, mask, "output", found)
+            body["structured"] = mask_value(resp.structured, mask, "structured", found)
+            body["spans"] = [mask_span(sp, mask) for sp in spans]
+            body["redactions"] = found
+        return JSONResponse(body)
 
     async def reset(request: Request) -> JSONResponse:
         if not caps["state"]:
@@ -108,7 +113,7 @@ def create_app(adapter: AgentAdapter, *, token: str | None = None) -> Starlette:
         if not caps["state"]:
             return JSONResponse({"error": "adapter is not stateful"}, status_code=404)
         snap = await _maybe_await(adapter.snapshot_state(request.path_params["session_id"]))  # type: ignore[attr-defined]
-        return JSONResponse(snap)
+        return JSONResponse(snap if mask is None else mask_value(snap, mask, "", []))
 
     return Starlette(
         routes=[

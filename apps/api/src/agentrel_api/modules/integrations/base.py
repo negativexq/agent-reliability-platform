@@ -49,6 +49,7 @@ class AgentResponse:
     raw: Any = None
     structured: Any = None
     spans: list[dict[str, Any]] = field(default_factory=list)
+    redactions: list[dict[str, Any]] = field(default_factory=list)  # what the agent masked
 
 
 class AdapterError(Exception):
