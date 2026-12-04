@@ -49,6 +49,9 @@ test-integration: db ## integration + e2e tests against real PostgreSQL
 test-e2e: db ## end-to-end release story only
 	$(UV) run pytest tests/e2e
 
+test-browser: db ## the console in Chromium against the API (uv sync --group browser; playwright install chromium)
+	$(UV) run --group browser pytest tests/browser
+
 lint: ## ruff lint + format check
 	$(UV) run ruff check apps packages examples tests
 	$(UV) run ruff format --check apps packages examples tests

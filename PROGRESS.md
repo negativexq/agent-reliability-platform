@@ -701,6 +701,28 @@ reproduced each before the fix:
   Tests: `tests/integration/test_overview_trend.py` (which runs count, the suite followed, the
   last twelve, none without runs).
 
+### The console is tested in a browser (2026-12-04)
+
+From the same review: the console had type checking and a production build in CI, but no test
+that drives it. `tests/browser` runs it in Chromium (Python Playwright, a new `browser`
+dependency group) against the real API and database:
+
+- **Harness:** the console is built once per session and served from the same origin as an
+  in-process API server on a free port, so the browser calls the API as in production, with no
+  CORS setup. Data is arranged through the API and the in-process worker, which drains on its
+  own thread (Playwright's sync API keeps an event loop on the test's thread). Each person gets
+  a browser context of their own; an uncaught page error fails the test.
+- **Flows:** sign-in with a password, a wrong password refused, back to the page asked for, and
+  sign-out revoking the browser's key; the release creator sees no Approve button, a reviewer
+  approves (REVIEW → PASS) and promotes the release to staging from its page (the in-memory
+  adapter serves the approved image); a production failure becomes a regression test added to
+  `cs-regression`; an admin of another workspace sees none of it, also with direct links.
+- **Found on the way:** the sign-in error was not announced to screen readers; it now has
+  `role="alert"`.
+- Checked by removing the separation-of-duties check from the release page: the test fails.
+- `make test-browser`; CI runs it after the web build (`playwright install --with-deps
+  chromium` on the runner). Without the group the tests are skipped.
+
 ### Production regressions compared version by version (2026-12-04)
 
 From the same review: the failure-rate detector compared the newest decided results of a

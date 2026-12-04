@@ -195,7 +195,7 @@ export function LoginPage() {
             </div>
 
             <div aria-live="polite">
-              {error && <p className="rounded-[3px] bg-[var(--danger)]/12 px-3 py-2 text-[13.5px] font-medium text-[var(--danger)]">{error}</p>}
+              {error && <p role="alert" className="rounded-[3px] bg-[var(--danger)]/12 px-3 py-2 text-[13.5px] font-medium text-[var(--danger)]">{error}</p>}
             </div>
 
             <button

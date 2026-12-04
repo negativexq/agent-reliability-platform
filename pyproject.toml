@@ -19,6 +19,9 @@ sdk-demo = { workspace = true }
 trip-desk = { workspace = true }
 
 [dependency-groups]
+browser = [
+    "playwright>=1.65",
+]
 dev = [
   "agentrel-api",
   "agentrel-cli",
@@ -37,7 +40,7 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
-markers = ["integration: needs PostgreSQL", "e2e: starts demo services"]
+markers = ["integration: needs PostgreSQL", "e2e: starts demo services", "browser: drives the console in Chromium (uv sync --group browser)"]
 
 [tool.ruff]
 line-length = 110

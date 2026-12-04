@@ -41,6 +41,14 @@ jobs:
       - name: Web build (tsc strict + vite)
         working-directory: apps/web
         run: npm ci && npm run build
+      - name: Browser tests (the console in Chromium against the API)
+        env:
+          PYTHONPATH: .
+          E2E_WEB_DIST: apps/web/dist
+        run: |
+          uv sync --frozen --all-packages --group browser
+          uv run playwright install --with-deps chromium
+          uv run pytest tests/browser
 
   reliability-gate:
     # Phase 5 release pipeline (ADR-0016): every candidate is deployed as its image to the

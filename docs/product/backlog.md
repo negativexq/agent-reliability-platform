@@ -87,6 +87,6 @@ Sessions/SSO, rate limits, retention, load tests, backup/restore, on-prem guide.
 - [ ] Browser sessions instead of an API key in `localStorage` (HttpOnly cookie, short-lived
       session, OIDC)
 - [ ] A TypeScript API client generated from the OpenAPI schema (today `api<T = any>`)
-- [ ] Browser end-to-end tests for release approval, promotion, regression drafts and
+- [x] Browser end-to-end tests for release approval, promotion, regression drafts and
       workspace isolation
 - [x] Fence the alert delivery status on the job attempt, as deployments are

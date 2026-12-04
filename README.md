@@ -382,12 +382,13 @@ packages/guardrails   agentrel-guardrails: deterministic runtime guardrail engin
 examples/             demo agents and their sandbox backends
 scenarios/ policies/ datasets/ mutations/   declarative content
 migrations/           Alembic, with immutability triggers
-tests/                unit, integration and end-to-end, against real PostgreSQL
+tests/                unit, integration, end-to-end and browser, against real PostgreSQL
 docs/                 architecture, ADRs, threat model, guides
 ```
 
 ```bash
 make test        # unit + integration + e2e (needs `make db`)
+make test-browser  # the console in Chromium (uv sync --group browser; uv run playwright install chromium)
 make lint        # ruff
 make typecheck   # mypy + tsc
 ```
