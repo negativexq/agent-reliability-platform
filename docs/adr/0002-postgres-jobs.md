@@ -5,7 +5,9 @@
 ## Decision
 A `jobs` table claimed with `SELECT … FOR UPDATE SKIP LOCKED`, with leases
 (`lease_expires_at`), heartbeats, attempt counters (used as fencing tokens), retry with
-backoff, dedupe keys and cancellation. Jobs whose lease expired are reclaimable.
+backoff, dedupe keys and cancellation. Jobs whose lease expired are reclaimable until they have
+used `max_attempts`; after that the worker marks them failed and runs their exhaustion handler
+(a worker that is killed never reports the failure itself, so the limit is enforced on reclaim).
 
 ## Why
 - Job creation commits atomically with the business row (no dual-write problem).
@@ -16,6 +18,10 @@ backoff, dedupe keys and cancellation. Jobs whose lease expired are reclaimable.
 - Never hold a DB transaction across an agent/HTTP call.
 - Handlers are idempotent: results are keyed `(execution_id, assertion_index)`; execution
   completion is fenced on `attempt`.
+- A handler whose external side effect can outlast its lease (a deployment) records the
+  outcome only while it still holds the job (`queue.holds`, which locks the job row until the
+  write commits). A worker whose lease expired drops its result; the attempt that took over
+  records its own.
 - At-least-once delivery is assumed; exactly-once *effects* come from idempotent persistence.
 
 ## Rejected

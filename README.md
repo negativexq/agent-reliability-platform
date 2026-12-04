@@ -188,7 +188,7 @@ review and version control, and each change is kept in its history.
 | **PASS** | Every rule in the policy is met | `0` |
 | **BLOCK** | A rule failed, e.g. a critical scenario or a security control | `1` |
 | **REVIEW** | The automated rules passed, and the policy asks for a human sign-off | `3` |
-| **INCONCLUSIVE** | Not enough trustworthy evidence to decide | `3` |
+| **INCONCLUSIVE** | Not enough trustworthy evidence to decide | `4` |
 
 A scenario looks like this:
 

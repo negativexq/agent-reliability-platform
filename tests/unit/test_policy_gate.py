@@ -227,3 +227,16 @@ def test_coverage_needs_its_metrics():
     assert _bypass_rule(old).status == "MISSING_EVIDENCE"
     # a policy that asks for no breadth keeps the old meaning
     assert _bypass_rule(old, POLICY).status == "PASS"
+
+
+def test_an_approval_is_bound_to_the_evidence_behind_the_rules_not_only_their_results():
+    """Same rule results from other runs, another policy or other calibration data are other
+    evidence: the reviewer did not look at it."""
+    p = parse_policy_yaml(POLICY)
+    rules = evaluate_policy(p, metrics(), ctx())
+    seen = {"policy": "sha256:p1", "context": {"runs": [{"id": "r1"}]}}
+    first = decide(p, rules, DIGEST, [], bound=seen)
+    review = Review("approve", "rev@x", first.fingerprint, DIGEST)
+    assert decide(p, rules, DIGEST, [review], bound=seen).decision == "PASS"
+    for other in ({**seen, "context": {"runs": [{"id": "r2"}]}}, {**seen, "policy": "sha256:p2"}):
+        assert decide(p, rules, DIGEST, [review], bound=other).decision == "REVIEW"

@@ -154,8 +154,8 @@ The `reliability-gate` job in `.github/workflows/ci.yml`:
 
 1. builds the images;
 2. runs a negative control: 5.1.0 must BLOCK and staging must refuse it;
-3. gates the candidate: BLOCK fails the job, REVIEW warns, because a human must approve in
-   the UI and CI cannot.
+3. gates the candidate: BLOCK and INCONCLUSIVE (exit 4) fail the job, REVIEW (exit 3) warns,
+   because a human must approve in the UI and CI cannot.
 
 ## Consequences
 

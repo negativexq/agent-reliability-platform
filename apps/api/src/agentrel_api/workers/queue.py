@@ -61,14 +61,15 @@ def enqueue(
 
 
 def claim(db: Session, worker_id: str, lease_seconds: int) -> ClaimedJob | None:
-    """Claims one runnable job: queued & due, or running with an expired lease (crash recovery)."""
+    """Claims one runnable job: queued & due, or running with an expired lease (crash recovery).
+    A lost job that has used all its attempts is not claimed again: `reap_exhausted` ends it."""
     now = utcnow()
     job = db.execute(
         select(Job)
         .where(
             or_(
                 (Job.status == "queued") & (Job.run_after <= now),
-                (Job.status == "running") & (Job.lease_expires_at < now),
+                (Job.status == "running") & (Job.lease_expires_at < now) & (Job.attempts < Job.max_attempts),
             )
         )
         .order_by(Job.priority, Job.run_after)
@@ -87,6 +88,48 @@ def claim(db: Session, worker_id: str, lease_seconds: int) -> ClaimedJob | None:
     claimed = ClaimedJob(job.id, job.kind, dict(job.payload), job.attempts, job.max_attempts, worker_id)
     db.commit()
     return claimed
+
+
+def reap_exhausted(db: Session, limit: int = 20) -> list[ClaimedJob]:
+    """Fails jobs whose worker was lost (lease expired) on their last attempt. A worker that
+    dies never calls `fail`, so without this such a job would stay `running` forever. Returns
+    them so the caller can run their exhaustion handlers; each is returned once."""
+    now = utcnow()
+    jobs = db.scalars(
+        select(Job)
+        .where(Job.status == "running", Job.lease_expires_at < now, Job.attempts >= Job.max_attempts)
+        .limit(limit)
+        .with_for_update(skip_locked=True)
+    ).all()
+    lost = []
+    for job in jobs:
+        lost.append(ClaimedJob(job.id, job.kind, dict(job.payload), job.attempts, job.max_attempts, ""))
+        job.status, job.finished_at, job.updated_at = "failed", now, now
+        job.last_error = (
+            f"the worker was lost on attempt {job.attempts} of {job.max_attempts} (lease expired)"
+        )
+        job.locked_by, job.lease_expires_at = None, None
+    db.commit()
+    return lost
+
+
+def holds(db: Session, j: ClaimedJob) -> bool:
+    """Whether this worker still holds the job at this attempt, locking the job row until the
+    caller's transaction ends. A handler checks it before recording the outcome of an external
+    side effect, so a worker whose lease expired cannot overwrite the attempt that took over."""
+    return (
+        db.scalar(
+            select(Job.id)
+            .where(
+                Job.id == j.id,
+                Job.locked_by == j.worker_id,
+                Job.attempts == j.attempt,
+                Job.status == "running",
+            )
+            .with_for_update()
+        )
+        is not None
+    )
 
 
 def heartbeat(db: Session, jobs: list[ClaimedJob], lease_seconds: int) -> int:

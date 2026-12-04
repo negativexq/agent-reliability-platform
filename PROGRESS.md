@@ -701,6 +701,37 @@ reproduced each before the fix:
   Tests: `tests/integration/test_overview_trend.py` (which runs count, the suite followed, the
   last twelve, none without runs).
 
+### Correctness fixes from a third external review (2026-12-04)
+
+A static review of `e85540b` listed concurrency and release-semantics risks it had not run.
+Each was checked against the source; four held and were reproduced by a failing test first:
+
+- **A job whose worker kept dying was never given up.** `claim` reclaimed any expired lease and
+  only `fail()` enforced `max_attempts`, which a killed process never calls. Expired jobs that
+  used their last attempt are no longer claimed; the worker marks them failed
+  (`queue.reap_exhausted`) and runs their exhaustion handler, so the deployment, run or
+  delivery behind them is closed too.
+- **A deployment worker that lost its lease still recorded the outcome.** Worker A's lease ran
+  out during the adapter call, B took the job over; A's late failure was written while B was
+  deploying, and B's success then found the deployment FAILED although the target served the
+  new artifact. The outcome is now recorded only while the attempt still holds the job
+  (`queue.holds`, the job row locked until the write commits). Reproduced with two threads.
+- **CI passed an INCONCLUSIVE release.** The CLI exited 3 for REVIEW and INCONCLUSIVE alike,
+  and the reliability-gate job accepts 3 as "a reviewer must approve". INCONCLUSIVE now exits
+  4 (also `test run` with inconclusive executions) and fails the job; REVIEW still warns.
+- **A review was bound to the rule results only.** The fingerprint now also covers the policy's
+  digest and the policy context the rules were computed from (runs, provenance, baseline,
+  judge calibration, mutation and security data). Reviews are scoped to one release, whose runs
+  and policy version are fixed, so no bypass was found; this makes the binding explicit. An
+  approval given before this change must be given again when the release is re-evaluated.
+- Not changed: the missing-child-span limit of trace completeness is already documented; the
+  API key in `localStorage`, the untyped API client and the lack of browser tests are real gaps
+  and stay in the backlog. Noticed along the way: an alert delivery can, in a narrow race,
+  record `failed` after another attempt sent it (duplicates are already accepted there).
+- Tests: `tests/unit/test_cli_exit_codes.py`, `tests/unit/test_policy_gate.py`,
+  `tests/integration/test_queue.py`, `tests/integration/test_phase5_release.py`. Each fix was
+  removed in turn and its test failed.
+
 ### Production traces expire, and can be deleted on request (2026-12-04)
 
 Item four of the personal-data plan. Only production traces (`source = 'ingest'`) are deleted,

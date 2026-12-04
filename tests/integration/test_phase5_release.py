@@ -272,6 +272,12 @@ def test_failing_candidate_cannot_be_promoted_good_one_ships_and_rolls_back(
     assert ev["agent_version"]["artifact"]["image_id"] == DIGESTS["5.1.1"]
     assert ev["evaluation_runs"][0]["provenance"]["artifact_digest"] == DIGESTS["5.1.1"]
     assert ev["evaluation_runs"][0]["provenance"]["served_whole_run"] is True
+    # the review is bound to what the rules were computed from, not only to their results
+    from agentrel_api.modules.policies.engine import RuleResult
+    from agentrel_api.modules.releases.gate import fingerprint
+
+    rules = [RuleResult(**r) for r in api.get(f"/releases/{rel_fix['id']}/evidence")["rule_results"]]
+    assert ev["fingerprint"] != fingerprint(rules, DIGESTS["5.1.1"])
     assert {d["environment"] for d in api.get(f"/releases/{rel_fix['id']}")["deployments"]} >= {
         "staging",
         "production",
@@ -390,3 +396,60 @@ def test_environment_admin_and_target_validation(api, client, deploy_env, monkey
     assert "test-gateway-token" not in json.dumps(targets)
     lc = api.get("/deployment-lifecycle")
     assert lc["transitions"]["APPROVED"] == ["DEPLOYING", "FAILED"]
+
+
+def test_a_worker_that_lost_its_deployment_job_does_not_record_the_outcome(
+    api, worker, deploy_env, monkeypatch, db
+):
+    """Worker A's lease expires while the adapter is deploying; worker B takes the job over.
+    A's late result (here a failure) must not be written over B's attempt."""
+    import threading
+
+    from agentrel_api.core.db import session_scope, utcnow
+    from agentrel_api.modules.deployments import service
+    from agentrel_api.modules.deployments.adapters.base import DeployError
+    from agentrel_api.workers import queue
+    from agentrel_api.workers.models import Job
+    from sqlalchemy import update
+
+    _setup(api, monkeypatch)
+    worker.drain()
+    v = api.agent_version("customer-service", "5.0.0")["id"]
+    dep = api.post("/deployments", {"environment": "development", "agent_version_id": v})
+    with session_scope() as s:
+        a = queue.claim(s, "A", 60)
+    assert a is not None and a.kind == "deployment.execute"
+
+    a_in, a_go, b_in, b_go = (threading.Event() for _ in range(4))
+    real = FakeDockerAdapter.deploy
+
+    def deploy(self, req):
+        if threading.current_thread().name == "A":
+            a_in.set()
+            a_go.wait(10)
+            raise DeployError("the connection to the engine dropped")
+        b_in.set()
+        b_go.wait(10)
+        return real(self, req)
+
+    monkeypatch.setattr(FakeDockerAdapter, "deploy", deploy)
+    ta = threading.Thread(target=service.handle_execute, args=(a,), name="A")
+    ta.start()
+    assert a_in.wait(10)
+    with session_scope() as s:  # A stops heartbeating; its lease runs out
+        s.execute(update(Job).where(Job.id == a.id).values(lease_expires_at=utcnow()))
+    with session_scope() as s:
+        b = queue.claim(s, "B", 60)
+    assert b is not None and b.id == a.id and b.attempt == 2
+    tb = threading.Thread(target=service.handle_execute, args=(b,), name="B")
+    tb.start()
+    assert b_in.wait(10)
+    a_go.set()
+    ta.join(10)
+    b_go.set()
+    tb.join(10)
+
+    d = api.get(f"/deployments/{dep['id']}")
+    assert d["status"] == "HEALTHY", [(e["to"], e["reason"]) for e in d["events"]]
+    assert "FAILED" not in [e["to"] for e in d["events"]]
+    assert api.get("/environments/development")["active"]["id"] == dep["id"]

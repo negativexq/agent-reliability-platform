@@ -6,6 +6,7 @@ worker talks to a deployment adapter. Every transition is checked against the li
 recorded in deployment_events and the audit log.
 """
 
+import logging
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID
@@ -32,6 +33,8 @@ from agentrel_api.modules.deployments.targets import (
 from agentrel_api.modules.releases.models import Release, ReleaseDecision
 from agentrel_api.workers import queue
 from agentrel_api.workers.queue import ClaimedJob
+
+log = logging.getLogger(__name__)
 
 SYSTEM = "system"
 
@@ -672,15 +675,29 @@ def handle_execute(job: ClaimedJob) -> None:
             _transition(db, dep, "DEPLOYING", SYSTEM, f"adapter {dep.adapter} on target {dep.target}")
         adapter_name = dep.adapter
     adapter = get_adapter(adapter_name)
+    # The adapter call happens outside any transaction and can outlast the lease. Each outcome
+    # is recorded only while this attempt still holds the job (the job row stays locked until
+    # the write commits): a worker whose lease expired must not overwrite the attempt that took
+    # the job over, which is deploying the same artifact itself.
     try:
         result = adapter.deploy(req)
     except DeployError as exc:
         with session_scope() as db:
+            if not queue.holds(db, job):
+                log.warning(
+                    "deployment outcome dropped: the job was taken over", extra={"deployment_id": str(dep_id)}
+                )
+                return
             dep = db.get(Deployment, dep_id, with_for_update=True)
             if dep is not None and dep.status == "DEPLOYING":
                 _fail(db, dep, str(exc))
         return
     with session_scope() as db:
+        if not queue.holds(db, job):
+            log.warning(
+                "deployment outcome dropped: the job was taken over", extra={"deployment_id": str(dep_id)}
+            )
+            return
         dep = db.get(Deployment, dep_id, with_for_update=True)
         assert dep is not None
         if dep.status != "DEPLOYING":
@@ -688,6 +705,8 @@ def handle_execute(job: ClaimedJob) -> None:
         _activate(db, dep, result.endpoint, result.details)
     health = adapter.health(req)
     with session_scope() as db:
+        if not queue.holds(db, job):
+            return  # the attempt that took over checks health itself
         dep = db.get(Deployment, dep_id, with_for_update=True)
         assert dep is not None
         _apply_health(db, dep, health.status, health.details, post_deploy=True)

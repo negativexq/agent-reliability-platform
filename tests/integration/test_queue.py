@@ -90,3 +90,43 @@ def test_default_attempts_come_from_settings(db, monkeypatch):
     _enqueue(dedupe_key="explicit", max_attempts=4)
     with session_scope() as s:
         assert sorted(j.max_attempts for j in s.scalars(select(Job))) == [4, 5]
+
+
+def _expire():
+    with session_scope() as s:
+        s.execute(update(Job).values(lease_expires_at=utcnow() - timedelta(seconds=1)))
+
+
+def test_a_job_whose_worker_keeps_dying_stops_at_max_attempts(db):
+    """A worker killed mid-job never calls fail(); the attempt limit must still hold."""
+    _enqueue(max_attempts=2)
+    for n in (1, 2):
+        with session_scope() as s:
+            j = queue.claim(s, f"w{n}", 60)
+        assert j is not None and j.attempt == n
+        _expire()  # the process died: no fail(), no heartbeat
+    with session_scope() as s:
+        assert queue.claim(s, "w3", 60) is None
+    with session_scope() as s:
+        (lost,) = queue.reap_exhausted(s)
+    assert lost.id == j.id and lost.attempt == 2
+    with session_scope() as s:
+        job = s.get(Job, j.id)
+        assert job.status == "failed" and job.attempts == 2 and job.locked_by is None
+        assert "lease expired" in job.last_error
+        assert queue.reap_exhausted(s) == []  # reported once
+
+
+def test_the_worker_runs_the_exhaustion_handler_of_a_lost_job(db, monkeypatch):
+    from agentrel_api.workers import runner
+
+    seen: list = []
+    monkeypatch.setitem(
+        runner.HANDLERS, "noop", runner.Handler(lambda j: None, lambda j, e: seen.append((j.id, e)))
+    )
+    _enqueue(max_attempts=1)
+    with session_scope() as s:
+        j = queue.claim(s, "dead", 60)
+    _expire()
+    assert runner.Worker(worker_id="rescuer").run_once() is False  # nothing left to run
+    assert [x[0] for x in seen] == [j.id] and "lease expired" in seen[0][1]

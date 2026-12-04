@@ -75,6 +75,7 @@ class Worker:
 
     def run_once(self, slot: str = "0") -> bool:
         """Claims and processes a single job. Returns False when the queue is empty."""
+        self._reap()
         with session_scope() as db:
             job = queue.claim(db, f"{self.worker_id}/{slot}", self.lease)
         if job is None:
@@ -101,6 +102,20 @@ class Worker:
                 self._active.pop(str(job.id), None)
             self.processed += 1
         return True
+
+    def _reap(self) -> None:
+        """Ends jobs lost on their last attempt and runs their exhaustion handlers."""
+        with session_scope() as db:
+            lost = queue.reap_exhausted(db)
+        for job in lost:
+            error = f"the worker was lost on attempt {job.attempt} of {job.max_attempts} (lease expired)"
+            log.error("job exhausted: %s", job.kind, extra={"job_id": str(job.id)})
+            handler = HANDLERS.get(job.kind)
+            if handler and handler.on_exhausted:
+                try:
+                    handler.on_exhausted(job, error)
+                except Exception:  # noqa: BLE001 - one handler must not stop the worker
+                    log.exception("exhaustion handler failed: %s", job.kind, extra={"job_id": str(job.id)})
 
     def drain(self, timeout_s: float = 60) -> None:
         """Processes jobs until the queue is idle (tests and `make demo`)."""

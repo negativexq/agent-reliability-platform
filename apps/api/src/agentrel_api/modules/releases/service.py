@@ -1,5 +1,6 @@
 """Release candidates, deterministic gate evaluation, human review and evidence."""
 
+from dataclasses import asdict
 from typing import Any
 from uuid import UUID
 
@@ -7,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from agentrel_api.core.auth import Principal
+from agentrel_api.core.canonical import sha256_digest
 from agentrel_api.core.db import utcnow
 from agentrel_api.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from agentrel_api.modules.agents.models import Agent, AgentVersion
@@ -122,7 +124,8 @@ def _evaluate(
         security=policy_security_context(db, [r.id for r in runs], av),
     )
     rules = evaluate_policy(policy, metrics, ctx)
-    return decide(policy, rules, release_digest, reviews), metrics, runs
+    bound = {"policy": sha256_digest(policy.model_dump(mode="json")), "context": asdict(ctx)}
+    return decide(policy, rules, release_digest, reviews, bound=bound), metrics, runs
 
 
 def simulate(

@@ -16,9 +16,11 @@ agentrel gate --agent customer-service --release 2.0.1 --policy high-risk-financ
 | 0 | PASS |
 | 1 | BLOCK |
 | 2 | usage / API / infrastructure error |
-| 3 | REVIEW or INCONCLUSIVE — a human must act |
+| 3 | REVIEW — the automated rules passed; a human must approve |
+| 4 | INCONCLUSIVE — not enough trustworthy evidence to decide; fix the evidence first |
 
-`test run` exits 0 when every execution passed and 1 otherwise. The run is named after its suite (or
+`test run` exits 0 when every execution passed, 1 when some failed, 4 when none failed but some
+were inconclusive, and 2 when the run did not complete. The run is named after its suite (or
 dataset) and version, e.g. `cs-regression · customer-service@2.0.1`, with ` on <env>` when it
 targets an environment; pass `--name` to choose another.
 
@@ -39,7 +41,7 @@ targets an environment; pass `--name` to choose another.
    - **Candidate:** `release_pipeline.sh candidate $CANDIDATE` deploys the image to `test`,
      runs `cs-regression` against that deployment and gates it with
      `high-risk-financial-release`, which requires artifact provenance. BLOCK and errors fail
-     the job. REVIEW only warns: a reviewer must approve in the UI before
+     the job, and so does INCONCLUSIVE (not enough evidence). REVIEW only warns: a reviewer must approve in the UI before
      `release_pipeline.sh promote <release> staging` can succeed, and CI cannot approve on a
      reviewer's behalf.
    - JUnit, run JSON, evidence, deploy JSON and service logs are uploaded as the

@@ -24,18 +24,30 @@ class GateDecision:
     fingerprint: str
 
 
-def fingerprint(rules: list[RuleResult], artifact_digest: str) -> str:
+def fingerprint(rules: list[RuleResult], artifact_digest: str, bound: dict[str, Any] | None = None) -> str:
     """Identity of the evidence a reviewer looked at. A review only counts for the same
-    evidence + artifact; new runs or a different artifact require a new review."""
+    evidence + artifact; new runs or a different artifact require a new review.
+
+    `bound` is what the rule results were computed from (the policy's digest and the policy
+    context: runs, provenance, baseline, judge calibration, mutation and security data), so
+    the same results from other evidence are not mistaken for what the reviewer saw."""
     core = [r.as_dict() for r in rules if r.category != "review"]
-    return sha256_digest({"artifact": artifact_digest, "rules": core})
+    doc: dict[str, Any] = {"artifact": artifact_digest, "rules": core}
+    if bound is not None:
+        doc["bound"] = bound
+    return sha256_digest(doc)
 
 
 def decide(
-    policy: PolicyDefinition, rules: list[RuleResult], artifact_digest: str, reviews: list[Review]
+    policy: PolicyDefinition,
+    rules: list[RuleResult],
+    artifact_digest: str,
+    reviews: list[Review],
+    *,
+    bound: dict[str, Any] | None = None,
 ) -> GateDecision:
     rules = list(rules)
-    fp = fingerprint(rules, artifact_digest)
+    fp = fingerprint(rules, artifact_digest, bound)
     relevant = [r for r in reviews if r.fingerprint == fp and r.artifact_digest == artifact_digest]
     rejected = [r for r in relevant if r.verdict == "reject"]
     approved = [r for r in relevant if r.verdict == "approve"]

@@ -34,8 +34,8 @@ candidate() {
   "${AR[@]}" --json test run --agent "$AGENT" --version "$version" --suite "$SUITE" --env "$TEST_ENV" \
     --junit "$out/junit.xml" >"$out/run.json"
   code=$?
-  # 1 = some scenarios failed: that is evidence for the gate, not a pipeline error
-  [ "$code" = 0 ] || [ "$code" = 1 ] || [ "$code" = 3 ] || die "evaluation run failed (exit $code)"
+  # 1 = some scenarios failed, 4 = some were inconclusive: evidence for the gate, not a pipeline error
+  [ "$code" = 0 ] || [ "$code" = 1 ] || [ "$code" = 4 ] || die "evaluation run failed (exit $code)"
   local run_id
   run_id=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['run']['id'])" "$out/run.json") || die "no run id"
 

@@ -1,7 +1,8 @@
 """`agentrel` — CI/CD entry point for the Agent Reliability Platform.
 
 Exit codes (§27): 0 PASS · 1 BLOCK / test failures · 2 infrastructure or execution error ·
-3 REVIEW or INCONCLUSIVE.
+3 REVIEW (a human must approve) · 4 INCONCLUSIVE (not enough evidence to decide). A pipeline
+may accept 3 and wait for the reviewer; 4 means the evidence has to be fixed first.
 """
 
 import json
@@ -31,8 +32,13 @@ app.add_typer(dataset_app, name="dataset")
 app.add_typer(test_app, name="test")
 app.add_typer(policy_app, name="policy")
 
-EXIT_PASS, EXIT_BLOCK, EXIT_ERROR, EXIT_REVIEW = 0, 1, 2, 3
-DECISION_EXIT = {"PASS": EXIT_PASS, "BLOCK": EXIT_BLOCK, "REVIEW": EXIT_REVIEW, "INCONCLUSIVE": EXIT_REVIEW}
+EXIT_PASS, EXIT_BLOCK, EXIT_ERROR, EXIT_REVIEW, EXIT_INCONCLUSIVE = 0, 1, 2, 3, 4
+DECISION_EXIT = {
+    "PASS": EXIT_PASS,
+    "BLOCK": EXIT_BLOCK,
+    "REVIEW": EXIT_REVIEW,
+    "INCONCLUSIVE": EXIT_INCONCLUSIVE,
+}
 
 
 class State:
@@ -247,7 +253,7 @@ def test_run(
     if p.get("failed"):
         raise typer.Exit(EXIT_BLOCK)
     if p.get("inconclusive"):
-        raise typer.Exit(EXIT_REVIEW)
+        raise typer.Exit(EXIT_INCONCLUSIVE)
 
 
 # ------------------------------------------------------------------------------ gate

@@ -119,8 +119,10 @@ jobs:
           set +e
           ./scripts/release_pipeline.sh candidate "$CANDIDATE"
           code=$?
-          # 0 PASS, 3 REVIEW/INCONCLUSIVE (a reviewer must act in the UI; CI cannot approve), 1 BLOCK, 2 error
+          # 0 PASS, 1 BLOCK, 2 error, 3 REVIEW (a reviewer must approve in the UI; CI cannot),
+          # 4 INCONCLUSIVE (not enough trustworthy evidence: the job fails)
           if [ "$code" = 3 ]; then echo "::warning::release $CANDIDATE requires human review before promotion"; exit 0; fi
+          if [ "$code" = 4 ]; then echo "::error::release $CANDIDATE is INCONCLUSIVE: the evidence is not enough to decide"; fi
           exit $code
       - name: Deployment state
         if: always()
