@@ -14,6 +14,13 @@ from agentrel_api.modules.evaluations.models import (
     ScenarioExecution,
 )
 from agentrel_api.modules.experiments.models import Experiment
+from agentrel_api.modules.gateways.models import (
+    ChainEvent,
+    Gateway,
+    GatewayCheckpoint,
+    GatewayKey,
+    ToolReceipt,
+)
 from agentrel_api.modules.identity.models import ApiKey, Membership, User, Workspace
 from agentrel_api.modules.judges.models import (
     CalibrationItem,
@@ -40,6 +47,11 @@ from agentrel_api.workers.models import Job
 
 __all__ = [
     "Base",
+    "ChainEvent",
+    "Gateway",
+    "GatewayCheckpoint",
+    "GatewayKey",
+    "ToolReceipt",
     "Agent",
     "AgentVersion",
     "AuditEvent",

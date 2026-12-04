@@ -20,6 +20,7 @@ from agentrel_api.core.auth import (
     ROLE_RANK,
     TELEMETRY_SCOPE,
     Principal,
+    gateway_of,
     generate_key,
     hash_key,
     reader,
@@ -32,20 +33,25 @@ from agentrel_api.core.errors import AppError, Conflict, Forbidden, NotFound, Un
 from agentrel_api.core.passwords import verify_password
 from agentrel_api.modules.agents.models import Agent
 from agentrel_api.modules.audit.service import record
+from agentrel_api.modules.gateways.models import Gateway
 from agentrel_api.modules.identity.models import ApiKey, Membership, User, Workspace
 from agentrel_api.modules.tracing import pii_policy
 
 router = APIRouter(tags=["identity"])
 
 
-def key_out(k: ApiKey, email: str, agent_slug: str | None = None) -> dict[str, Any]:
+def key_out(
+    k: ApiKey, email: str, agent_slug: str | None = None, gateway_name: str | None = None
+) -> dict[str, Any]:
     agent_id = telemetry_agent_of(k.scopes)
+    gateway_id = gateway_of(k.scopes)
     return {
         "id": k.id,
         "name": k.name,
         "prefix": k.prefix,
         "user": email,
         "telemetry_agent": {"id": agent_id, "slug": agent_slug} if agent_id else None,
+        "gateway": {"id": gateway_id, "name": gateway_name} if gateway_id else None,
         "created_at": k.created_at,
         "last_used_at": k.last_used_at,
         "revoked_at": k.revoked_at,
@@ -247,7 +253,18 @@ def list_keys(p: Principal = Depends(reader), db: Session = Depends(get_db)) -> 
     rows = db.execute(q.order_by(ApiKey.created_at.desc())).all()
     ids = {a for k, _ in rows if (a := telemetry_agent_of(k.scopes))}
     slugs = dict(db.execute(select(Agent.id, Agent.slug).where(Agent.id.in_(ids))).all()) if ids else {}
-    return [key_out(k, e, slugs.get(a) if (a := telemetry_agent_of(k.scopes)) else None) for k, e in rows]
+    gids = {g for k, _ in rows if (g := gateway_of(k.scopes))}
+    named = select(Gateway.id, Gateway.name).where(Gateway.id.in_(gids))
+    names = dict(db.execute(named).all()) if gids else {}
+    return [
+        key_out(
+            k,
+            e,
+            slugs.get(a) if (a := telemetry_agent_of(k.scopes)) else None,
+            names.get(g) if (g := gateway_of(k.scopes)) else None,
+        )
+        for k, e in rows
+    ]
 
 
 class KeyIn(BaseModel):

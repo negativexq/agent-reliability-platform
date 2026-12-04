@@ -122,6 +122,7 @@ name = "agentrel-guardrails"
 version = "0.1.0"
 source = { editable = "packages/guardrails" }
 dependencies = [
+    { name = "cryptography" },
     { name = "jsonschema" },
     { name = "pydantic" },
     { name = "pyyaml" },
@@ -129,6 +130,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "cryptography", specifier = ">=44" },
     { name = "jsonschema", specifier = ">=4.23" },
     { name = "pydantic", specifier = ">=2.9" },
     { name = "pyyaml", specifier = ">=6.0" },

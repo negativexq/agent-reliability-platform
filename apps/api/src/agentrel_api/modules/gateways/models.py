@@ -1,0 +1,119 @@
+"""Tool gateways, their signing keys and the receipts they send (ADR-0021).
+
+Receipts, checkpoints and chain events are insert-only (DB trigger, ADR-0005). The gateway row
+holds the chain's verified head, which ingest moves forward under a row lock.
+"""
+
+from datetime import datetime
+from uuid import UUID
+
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    UniqueConstraint,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import UUID as PGUUID
+from sqlalchemy.orm import Mapped, mapped_column
+
+from agentrel_api.core.db import Base, CreatedMixin, IdMixin, utcnow
+
+CUSTODY = ("file", "kms", "tee")
+CHAIN_EVENTS = ("conflict", "link_mismatch", "checkpoint_mismatch")
+
+
+class Gateway(IdMixin, CreatedMixin, Base):
+    __tablename__ = "gateways"
+    __table_args__ = (UniqueConstraint("workspace_id", "name"),)
+    workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(64))  # `gateway_id` inside its receipts
+    agent_id: Mapped[UUID] = mapped_column(ForeignKey("agents.id", ondelete="CASCADE"))
+    description: Mapped[str] = mapped_column(String(500), default="")
+    created_by: Mapped[str] = mapped_column(String(320))
+    # receipts 1..verified_seq are all present and each links to the one before
+    verified_seq: Mapped[int] = mapped_column(Integer, default=0)
+    verified_digest: Mapped[str | None] = mapped_column(String(71))
+    max_seq: Mapped[int] = mapped_column(Integer, default=0)
+    checkpoint_seq: Mapped[int | None] = mapped_column(Integer)
+    checkpoint_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    checkpoint_received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class GatewayKey(IdMixin, CreatedMixin, Base):
+    """A gateway's public key. `custody` is the operator's declaration of where the private key is
+    kept; the platform cannot check it."""
+
+    __tablename__ = "gateway_keys"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "key_id"),
+        CheckConstraint("algorithm = 'ed25519'", name="algorithm_valid"),
+        CheckConstraint(f"custody IN {CUSTODY}", name="custody_valid"),
+    )
+    workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
+    gateway_ref: Mapped[UUID] = mapped_column(ForeignKey("gateways.id", ondelete="CASCADE"), index=True)
+    key_id: Mapped[str] = mapped_column(String(128))
+    algorithm: Mapped[str] = mapped_column(String(16), default="ed25519")
+    public_key: Mapped[str] = mapped_column(String(64))
+    custody: Mapped[str] = mapped_column(String(8))
+    valid_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    valid_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_by: Mapped[str | None] = mapped_column(String(320))
+
+
+class ToolReceipt(IdMixin, Base):
+    __tablename__ = "tool_receipts"
+    __table_args__ = (
+        UniqueConstraint("gateway_ref", "seq"),
+        UniqueConstraint("gateway_ref", "receipt_id"),
+        CheckConstraint("kind IN ('call', 'close')", name="kind_valid"),
+        Index("ix_tool_receipts_execution", "workspace_id", "execution_id"),
+        Index("ix_tool_receipts_trace", "workspace_id", "trace_id"),
+    )
+    workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
+    gateway_ref: Mapped[UUID] = mapped_column(ForeignKey("gateways.id", ondelete="CASCADE"))
+    receipt_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True))
+    seq: Mapped[int] = mapped_column(Integer)
+    prev: Mapped[str | None] = mapped_column(String(71))
+    digest: Mapped[str] = mapped_column(String(71))
+    key_id: Mapped[str] = mapped_column(String(128))
+    kind: Mapped[str] = mapped_column(String(8))
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # the gateway's clock
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    mode: Mapped[str | None] = mapped_column(String(16))
+    tool: Mapped[str | None] = mapped_column(String(128))
+    decision: Mapped[str | None] = mapped_column(String(32))
+    execution_id: Mapped[str | None] = mapped_column(String(256))
+    trace_id: Mapped[str | None] = mapped_column(String(256))
+    tool_call_id: Mapped[str | None] = mapped_column(String(256))
+    envelope: Mapped[dict] = mapped_column(JSONB)  # as received: the signed bytes are in it
+    payload: Mapped[dict] = mapped_column(JSONB)
+
+
+class GatewayCheckpoint(IdMixin, Base):
+    __tablename__ = "gateway_checkpoints"
+    workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
+    gateway_ref: Mapped[UUID] = mapped_column(ForeignKey("gateways.id", ondelete="CASCADE"), index=True)
+    seq: Mapped[int] = mapped_column(Integer)
+    digest: Mapped[str | None] = mapped_column(String(71))
+    key_id: Mapped[str] = mapped_column(String(128))
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    envelope: Mapped[dict] = mapped_column(JSONB)
+
+
+class ChainEvent(IdMixin, CreatedMixin, Base):
+    """Something in a gateway's chain that a correct gateway never produces."""
+
+    __tablename__ = "gateway_chain_events"
+    __table_args__ = (CheckConstraint(f"kind IN {CHAIN_EVENTS}", name="kind_valid"),)
+    workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
+    gateway_ref: Mapped[UUID] = mapped_column(ForeignKey("gateways.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(32))
+    seq: Mapped[int] = mapped_column(Integer)
+    detail: Mapped[dict] = mapped_column(JSONB, default=dict)

@@ -1,0 +1,43 @@
+{
+  "note": "ADR-0021 golden vectors. Key: Ed25519 seed 00 01 .. 1f (test only).",
+  "public_key": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=",
+  "call": {
+    "envelope": {
+      "payloadType": "application/vnd.agentrel.tool-receipt+json",
+      "payload": "eyJhY3QiOnsiYWdlbnRfaWQiOiJjcy1hZ2VudCIsImFydGlmYWN0X2RpZ2VzdCI6bnVsbCwiY3JlZGVudGlhbF9pZCI6ImNyZWQtMSIsInZlcnNpb25faWQiOm51bGx9LCJhcHByb3ZhbF9pZCI6bnVsbCwiYXJnc19kaWdlc3QiOiJzaGEyNTY6N2NlMDUzYTBlMjAyZmZkZGNlYzJlZTI1MGQzZTRkYzgxZWFhZTliYjZkM2EwMzNjZDMxYmJkNGExMjJmZjkwNiIsImFyZ3NfcHJldmlldyI6eyJhbW91bnQiOjE1MDAwLCJvcmRlcl9pZCI6Ik9SRC0xMDQyIn0sImF0IjoiMjAyNi0xMi0wNVQwOTozMDowMC4xMjVaIiwiY29udGV4dCI6eyJleGVjdXRpb25faWQiOiJleGVjLTEiLCJzZXNzaW9uX2lkIjpudWxsLCJzcGFuX2lkIjoiYmJiYmJiYmJiYmJiYmJiYiIsInRvb2xfY2FsbF9pZCI6ImNhbGwtMSIsInRyYWNlX2lkIjoiYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEifSwiZGVjaXNpb24iOiJBTExPVyIsImVuZm9yY2VkIjp0cnVlLCJnYXRld2F5X2lkIjoiZ3ctdGVzdCIsImtleV9pZCI6Imd3LXRlc3QvMSIsImtpbmQiOiJjYWxsIiwibW9kZSI6ImVuZm9yY2UiLCJwb2xpY3lfZGlnZXN0Ijoic2hhMjU2OjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiLCJwcmV2IjpudWxsLCJyZWFzb24iOiIiLCJyZWNlaXB0X2lkIjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAxIiwic2VxIjoxLCJzdWIiOnsiZW5kX3VzZXIiOm51bGwsInRlbmFudCI6bnVsbH0sInRva2VuX25vbmNlIjpudWxsLCJ0b29sIjoiZXhlY3V0ZV9yZWZ1bmQiLCJ1cHN0cmVhbSI6eyJhdHRlc3RhdGlvbiI6bnVsbCwibGF0ZW5jeV9tcyI6NDEsInJlc3VsdF9kaWdlc3QiOiJzaGEyNTY6MTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsInN0YXR1cyI6MjAwfSwidiI6MX0=",
+      "signatures": [
+        {
+          "keyid": "gw-test/1",
+          "sig": "/pt1SQszjN0/fjNObyjWvdMFUFdc7KZYjKAOQeVWZaWWS58PKTnkn2EuHSnl6PRfMItIl/Ac6BObTkbHzLEMAQ=="
+        }
+      ]
+    },
+    "digest": "sha256:d4db8be9e87fb9d6aa950d2d90e32632a4852c7c1695e82b2f5b5d7328568ebb"
+  },
+  "close": {
+    "envelope": {
+      "payloadType": "application/vnd.agentrel.tool-receipt+json",
+      "payload": "eyJhdCI6IjIwMjYtMTItMDVUMDk6MzA6MDAuMTI1WiIsImNhbGxzIjoxLCJjb250ZXh0Ijp7ImV4ZWN1dGlvbl9pZCI6ImV4ZWMtMSJ9LCJnYXRld2F5X2lkIjoiZ3ctdGVzdCIsImtleV9pZCI6Imd3LXRlc3QvMSIsImtpbmQiOiJjbG9zZSIsImxhc3Rfc2VxIjoxLCJwcmV2Ijoic2hhMjU2OmQ0ZGI4YmU5ZTg3ZmI5ZDZhYTk1MGQyZDkwZTMyNjMyYTQ4NTJjN2MxNjk1ZTgyYjJmNWI1ZDczMjg1NjhlYmIiLCJyZWNlaXB0X2lkIjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAyIiwic2VxIjoyLCJ2IjoxfQ==",
+      "signatures": [
+        {
+          "keyid": "gw-test/1",
+          "sig": "xgNDH7qxWopDf51F5rJSWTaeT9sg2tE1LPP1K0a8BMZqfpxodmMJn0KxrA+1WmR1OlOtmhGDcYOAAtlaTDRbCA=="
+        }
+      ]
+    },
+    "digest": "sha256:0df8381c69d49d6e5df734f413b4225572e92c9c7ad2eb9df93b34a540b6e9bd"
+  },
+  "checkpoint": {
+    "envelope": {
+      "payloadType": "application/vnd.agentrel.gateway-checkpoint+json",
+      "payload": "eyJhdCI6IjIwMjYtMTItMDVUMDk6MzA6MDAuMTI1WiIsImRpZ2VzdCI6InNoYTI1NjowZGY4MzgxYzY5ZDQ5ZDZlNWRmNzM0ZjQxM2I0MjI1NTcyZTkyYzljN2FkMmViOWRmOTNiMzRhNTQwYjZlOWJkIiwiZ2F0ZXdheV9pZCI6Imd3LXRlc3QiLCJrZXlfaWQiOiJndy10ZXN0LzEiLCJzZXEiOjIsInYiOjF9",
+      "signatures": [
+        {
+          "keyid": "gw-test/1",
+          "sig": "Xw4Pxu9Pax6mFlwOLnpFzBk+AdnzZZRtTnjGfIQmV9k1Mr+5dc9vTeHboRQhFXGM9gC5iTkXNS6y6Wq+aifNDw=="
+        }
+      ]
+    },
+    "digest": "sha256:b599d158c834b3cd9ceaeb8205ded91b1066a0855abf316a9827b95df2e8b899"
+  }
+}

@@ -7,6 +7,9 @@ A **telemetry key** (scope `telemetry:<agent id>`) only sends traces, and only f
 every other endpoint refuses it, and the ingest refuses traces of any other agent. Give it to
 the exporter that runs next to the agent, so a leaked key cannot read data or speak for
 another agent.
+
+A **gateway key** (scope `gateway:<gateway id>`) only sends that tool gateway's signed receipts
+(ADR-0021); every other endpoint refuses it.
 """
 
 import hashlib
@@ -30,12 +33,20 @@ LAST_USED_RESOLUTION = timedelta(minutes=1)
 
 ROLE_RANK = {role: i for i, role in enumerate(ROLES)}  # viewer < engineer < reviewer < admin
 TELEMETRY_SCOPE = "telemetry:"
+GATEWAY_SCOPE = "gateway:"
 
 
 def telemetry_agent_of(scopes: list[str] | None) -> UUID | None:
     for s in scopes or []:
         if s.startswith(TELEMETRY_SCOPE):
             return UUID(s.removeprefix(TELEMETRY_SCOPE))
+    return None
+
+
+def gateway_of(scopes: list[str] | None) -> UUID | None:
+    for s in scopes or []:
+        if s.startswith(GATEWAY_SCOPE):
+            return UUID(s.removeprefix(GATEWAY_SCOPE))
     return None
 
 
@@ -47,6 +58,7 @@ class Principal:
     role: str
     api_key_id: UUID
     telemetry_agent_id: UUID | None = None  # set for telemetry keys: ingest for this agent only
+    gateway_id: UUID | None = None  # set for gateway keys: receipts of this gateway only
 
     def has_role(self, minimum: str) -> bool:
         return ROLE_RANK[self.role] >= ROLE_RANK[minimum]
@@ -82,7 +94,13 @@ def authenticate(db: Session, raw_key: str) -> Principal:
     # the connections wait for a thread to run their handler, until the checkout timeout fires.
     db.commit()
     return Principal(
-        key.workspace_id, user.id, user.email, membership.role, key.id, telemetry_agent_of(key.scopes)
+        key.workspace_id,
+        user.id,
+        user.email,
+        membership.role,
+        key.id,
+        telemetry_agent_of(key.scopes),
+        gateway_of(key.scopes),
     )
 
 
@@ -94,12 +112,15 @@ def get_principal(
     return authenticate(db, authorization.split(" ", 1)[1].strip())
 
 
-def require(minimum: str, *, telemetry: bool = False) -> Callable[..., Principal]:
-    """`telemetry=True` marks the trace ingest endpoints, the only ones a telemetry key may call."""
+def require(minimum: str, *, telemetry: bool = False, gateway: bool = False) -> Callable[..., Principal]:
+    """`telemetry=True` marks the trace ingest endpoints, the only ones a telemetry key may call;
+    `gateway=True` the receipt ingest, the only one a gateway key may call."""
 
     def dep(principal: Principal = Depends(get_principal)) -> Principal:
         if principal.telemetry_agent_id is not None and not telemetry:
             raise Forbidden("this is a telemetry key: it can only send traces of its agent")
+        if principal.gateway_id is not None and not gateway:
+            raise Forbidden("this is a gateway key: it can only send its gateway's receipts")
         if not principal.has_role(minimum):
             raise Forbidden(f"requires role '{minimum}' or higher")
         return principal
@@ -111,3 +132,4 @@ reader = require("viewer")
 writer = require("engineer")
 reviewer = require("reviewer")
 ingester = require("engineer", telemetry=True)
+receipt_sender = require("engineer", gateway=True)

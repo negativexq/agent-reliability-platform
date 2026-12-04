@@ -1,6 +1,6 @@
 # ADR-0021: A tool gateway that signs a receipt for every tool call
 
-**Status:** proposed · **Date:** 2026-12-04
+**Status:** accepted; stage 1 built (2026-12-05) · **Date:** 2026-12-04
 
 ## Context
 
@@ -75,7 +75,7 @@ platform outage must not stop production tools, and tool traffic and its data st
 operator's network.
 
 **Modes.** `enforce` applies decisions. `log_only` lets every call through but signs receipts
-with the decision the policy *would* have made (`would_block`, `would_require_approval`), so a
+with the decision the policy *would* have made (`decision: BLOCK` with `mode: log_only`), so a
 policy can be tried on real traffic before it blocks anything. Receipts carry the mode, and a
 `log_only` receipt never counts as an enforced control.
 
@@ -190,8 +190,13 @@ One receipt per tool call, also for BLOCK, REQUIRE_APPROVAL, ESCALATE and upstre
   the last stored receipt of that gateway, and stores the envelope immutably (ADR-0005, DB
   trigger). It records `received_at` beside the gateway's `at`, because the gateway's clock is
   its own; revocation is judged on `received_at` when the two disagree by more than the
-  allowed skew. A chain gap is stored as an event and raises a finding once it persists past a
-  grace period, since batches can arrive out of order.
+  allowed skew. Missing receipts are listed as gaps; a second receipt for a sequence number, a
+  broken link or a checkpoint that disagrees with a stored receipt is stored as a chain event.
+  A gap raises a finding once it persists past a grace period (stage 4), since batches can
+  arrive out of order.
+- After a revocation, receipts the key signed before it are accepted for an hour so a spool
+  can drain, but only those signed within an hour of arriving, so a stolen key cannot backdate
+  new ones.
 
 ### 5. What receipts change in evidence
 

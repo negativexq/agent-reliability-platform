@@ -1082,6 +1082,17 @@ receipts when an execution is covered and flags receipts that contradict the tra
 existing gateways, receipt formats and standards (OWASP ASI02, OTel GenAI, MCP auth, SCITT,
 DSSE, EU AI Act Art. 12). Five stages, MCP last; nothing built yet. OIDC/SSO is not planned.
 
+### Tool receipts, stage 1 (2026-12-05)
+
+`agentrel_guardrails.receipts`: RFC 8785 argument digests (checked against the RFC's number
+vectors), DSSE envelopes with Ed25519, strict payload parsing (no duplicate keys), the
+per-gateway chain, close receipts and checkpoints, golden vectors that an independent check
+verifies with plain Ed25519 and SHA-256. Platform: gateway registration with keys and declared
+custody, gateway-scoped API keys, `POST /tool-receipts` with a result per envelope, chain head,
+gaps and events, rotation and revocation (with a backdating limit), immutable storage
+(migration 0023). Guide: [tool receipts](docs/guides/tool-receipts.md). Not yet: the gateway
+service, `authenticated` evidence, checks over receipts.
+
 ## Decisions
 
 ADR-0018 (calibration identity includes provider settings; baseline comparability; evidence
@@ -1118,4 +1129,4 @@ See [docs/known-limitations.md](docs/known-limitations.md).
 ## Next recommended step
 
 Phase 6 is done except periodic deployment health monitoring with auto-rollback, which stays
-deferred. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Next: stage 1 of the tool gateway (ADR-0021), the receipt library and receipt ingest. A Presidio adapter (names, addresses) stays in the backlog.
+deferred. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Next: stage 2 of the tool gateway (ADR-0021), the gateway service and its demo wiring. A Presidio adapter (names, addresses) stays in the backlog.

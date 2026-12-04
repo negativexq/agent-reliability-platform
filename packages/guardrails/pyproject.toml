@@ -3,7 +3,7 @@ name = "agentrel-guardrails"
 version = "0.1.0"
 description = "Deterministic runtime guardrail engine: input, tool and output controls, PII detection, approval binding, capability tokens"
 requires-python = ">=3.12"
-dependencies = ["pydantic>=2.9", "jsonschema>=4.23", "pyyaml>=6.0"]
+dependencies = ["pydantic>=2.9", "jsonschema>=4.23", "pyyaml>=6.0", "cryptography>=44"]
 
 [build-system]
 requires = ["hatchling"]

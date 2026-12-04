@@ -1,0 +1,421 @@
+"""Signed tool receipts (ADR-0021): what a tool gateway saw and decided, in a form the platform
+can verify but not forge.
+
+- A receipt or a checkpoint is a JSON payload in a DSSE envelope, signed with Ed25519 over the
+  pre-authentication encoding of its type and its bytes. The signature covers the bytes as they
+  were sent, so nobody has to agree on how to re-serialize JSON.
+- Receipts from one gateway form a hash chain: `seq` counts up from 1 and `prev` is the digest
+  of the previous envelope (`envelope_digest`). A checkpoint names the chain's tip, so receipts
+  that were never sent show up as a gap.
+- Argument digests are the one place canonical JSON is needed, because the platform computes
+  the same digest from the agent's span: they use RFC 8785 (`jcs`).
+
+No platform dependency: a gateway uses `ReceiptChain` to sign, the platform `open_envelope` to
+verify.
+"""
+
+import base64
+import binascii
+import hashlib
+import json
+import math
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Annotated, Any, Literal
+from uuid import UUID, uuid4
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+
+from agentrel_guardrails.policy import OUTCOMES
+
+RECEIPT_TYPE = "application/vnd.agentrel.tool-receipt+json"
+CHECKPOINT_TYPE = "application/vnd.agentrel.gateway-checkpoint+json"
+PAYLOAD_TYPES = (RECEIPT_TYPE, CHECKPOINT_TYPE)
+ALGORITHM = "ed25519"
+MAX_PAYLOAD_BYTES = 64 * 1024
+MAX_SAFE_INTEGER = 2**53
+
+Digest = Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
+KeyId = Annotated[str, Field(pattern=r"^[A-Za-z0-9._:/-]{1,128}$")]
+GatewayId = Annotated[str, Field(pattern=r"^[A-Za-z0-9._-]{1,64}$")]
+Short = Annotated[str, Field(max_length=256)]
+
+
+class ReceiptError(Exception):
+    """`code`: invalid_envelope, unsupported_type, unknown_key, bad_signature, invalid_payload,
+    key_mismatch."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+# ------------------------------------------------------------------ RFC 8785 (JCS)
+
+
+def _number(x: float) -> str:
+    """ECMAScript Number-to-String (RFC 8785 §3.2.2.3) from the shortest round-trip digits."""
+    if not math.isfinite(x):
+        raise ReceiptError("invalid_payload", "NaN and Infinity have no JSON form")
+    if x == 0:
+        return "0"
+    sign = "-" if x < 0 else ""
+    mantissa, _, exp = repr(abs(x)).partition("e")
+    whole, _, frac = mantissa.partition(".")
+    raw = whole + frac
+    lead = len(raw) - len(raw.lstrip("0"))
+    digits = raw.strip("0")
+    n = len(whole) + (int(exp) if exp else 0) - lead  # value = 0.<digits> × 10^n
+    k = len(digits)
+    if k <= n <= 21:
+        text = digits + "0" * (n - k)
+    elif 0 < n <= 21:
+        text = f"{digits[:n]}.{digits[n:]}"
+    elif -6 < n <= 0:
+        text = "0." + "0" * -n + digits
+    else:
+        e = n - 1
+        text = digits[0] + (f".{digits[1:]}" if k > 1 else "") + f"e{'+' if e >= 0 else '-'}{abs(e)}"
+    return sign + text
+
+
+def _jcs(value: Any) -> str:
+    if value is None or isinstance(value, bool):
+        return json.dumps(value)
+    if isinstance(value, int):
+        if abs(value) > MAX_SAFE_INTEGER:
+            raise ReceiptError(
+                "invalid_payload", f"integer {value} is beyond what a JSON number keeps exactly"
+            )
+        return str(value)
+    if isinstance(value, float):
+        return _number(value)
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, list | tuple):
+        return "[" + ",".join(_jcs(v) for v in value) + "]"
+    if isinstance(value, dict):
+        if not all(isinstance(k, str) for k in value):
+            raise ReceiptError("invalid_payload", "object keys must be strings")
+        keys = sorted(value, key=lambda k: k.encode("utf-16-be", "surrogatepass"))
+        return "{" + ",".join(f"{json.dumps(k, ensure_ascii=False)}:{_jcs(value[k])}" for k in keys) + "}"
+    raise ReceiptError("invalid_payload", f"{type(value).__name__} has no JSON form")
+
+
+def jcs(value: Any) -> bytes:
+    """RFC 8785 canonical JSON, UTF-8."""
+    try:
+        return _jcs(value).encode()
+    except UnicodeEncodeError as exc:
+        raise ReceiptError("invalid_payload", "strings must be valid Unicode") from exc
+
+
+def args_digest(args: Mapping[str, Any]) -> str:
+    """Digest of tool arguments as the gateway received them; the platform recomputes it from the
+    agent's span to compare the two."""
+    return "sha256:" + hashlib.sha256(jcs(dict(args))).hexdigest()
+
+
+# ------------------------------------------------------------------ payloads
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class Actor(_Strict):
+    """Who called: from the credential the gateway verified, never from the agent's own claim."""
+
+    agent_id: Short
+    version_id: Short | None = None
+    artifact_digest: Short | None = None
+    credential_id: Short
+
+
+class Subject(_Strict):
+    end_user: Short | None = None  # hashed
+    tenant: Short | None = None
+
+
+class CallContext(_Strict):
+    execution_id: Short | None = None
+    session_id: Short | None = None
+    trace_id: Short | None = None
+    span_id: Short | None = None
+    tool_call_id: Short | None = None  # gen_ai.tool.call.id
+
+
+class Upstream(_Strict):
+    status: int | None = None
+    latency_ms: int | None = Field(default=None, ge=0)
+    result_digest: Digest | None = None
+    attestation: dict[str, Any] | None = None  # the upstream's own signature, if it gives one
+
+
+class _Chained(_Strict):
+    v: Literal[1]
+    receipt_id: UUID
+    gateway_id: GatewayId
+    key_id: KeyId
+    seq: int = Field(ge=1)
+    prev: Digest | None
+    at: AwareDatetime
+
+    def model_post_init(self, _: Any) -> None:
+        if (self.seq == 1) != (self.prev is None):
+            raise ValueError("prev is empty exactly for the first receipt (seq 1)")
+
+
+class CallReceipt(_Chained):
+    kind: Literal["call"]
+    mode: Literal["enforce", "log_only"]
+    act: Actor
+    sub: Subject = Subject()
+    context: CallContext
+    tool: Annotated[str, Field(min_length=1, max_length=128)]
+    args_digest: Digest
+    args_preview: dict[str, Any] = {}
+    policy_digest: Digest
+    decision: Literal[OUTCOMES]  # type: ignore[valid-type]
+    reason: Annotated[str, Field(max_length=1000)] = ""
+    approval_id: Short | None = None
+    token_nonce: Short | None = None
+    upstream: Upstream = Upstream()
+    enforced: bool
+
+
+class CloseReceipt(_Chained):
+    """Ends an execution or session: how many calls the gateway saw for it."""
+
+    kind: Literal["close"]
+    context: CallContext
+    calls: int = Field(ge=0)
+    last_seq: int | None = Field(default=None, ge=1)
+
+
+class Checkpoint(_Strict):
+    """The chain's tip at a moment, signed even when there was no traffic."""
+
+    v: Literal[1]
+    gateway_id: GatewayId
+    key_id: KeyId
+    seq: int = Field(ge=0)
+    digest: Digest | None
+    at: AwareDatetime
+
+    def model_post_init(self, _: Any) -> None:
+        if (self.seq == 0) != (self.digest is None):
+            raise ValueError("digest is empty exactly for an empty chain (seq 0)")
+
+
+Receipt = Annotated[CallReceipt | CloseReceipt, Field(discriminator="kind")]
+_RECEIPT = TypeAdapter(Receipt)
+
+
+def validate_payload(payload_type: str, payload: Any) -> CallReceipt | CloseReceipt | Checkpoint:
+    try:
+        if payload_type == RECEIPT_TYPE:
+            return _RECEIPT.validate_python(payload)
+        if payload_type == CHECKPOINT_TYPE:
+            return Checkpoint.model_validate(payload)
+    except ValidationError as exc:
+        first = exc.errors()[0]
+        where = ".".join(str(p) for p in first["loc"]) or "payload"
+        raise ReceiptError("invalid_payload", f"{where}: {first['msg']}") from exc
+    raise ReceiptError("unsupported_type", f"unsupported payload type '{payload_type}'")
+
+
+# ------------------------------------------------------------------ keys and DSSE
+
+
+def private_key_from_seed(seed: bytes) -> Ed25519PrivateKey:
+    return Ed25519PrivateKey.from_private_bytes(seed)
+
+
+def public_key_b64(key: Ed25519PrivateKey | Ed25519PublicKey) -> str:
+    pub = key.public_key() if isinstance(key, Ed25519PrivateKey) else key
+    return base64.b64encode(pub.public_bytes(Encoding.Raw, PublicFormat.Raw)).decode()
+
+
+def _b64decode(text: Any, what: str, code: str) -> bytes:
+    if not isinstance(text, str):
+        raise ReceiptError(code, f"{what} must be base64 text")
+    try:
+        return base64.b64decode(text, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ReceiptError(code, f"{what} is not base64") from exc
+
+
+def load_public_key(text: str) -> Ed25519PublicKey:
+    raw = _b64decode(text, "public key", "invalid_key")
+    if len(raw) != 32:
+        raise ReceiptError("invalid_key", "an Ed25519 public key is 32 bytes")
+    return Ed25519PublicKey.from_public_bytes(raw)
+
+
+def pae(payload_type: str, payload: bytes) -> bytes:
+    """DSSE pre-authentication encoding: what is actually signed."""
+    t = payload_type.encode()
+    return b"DSSEv1 %d %s %d %s" % (len(t), t, len(payload), payload)
+
+
+def _digest_of(payload_type: str, payload: bytes) -> str:
+    return "sha256:" + hashlib.sha256(pae(payload_type, payload)).hexdigest()
+
+
+def envelope_digest(envelope: Mapping[str, Any]) -> str:
+    """The chain links envelopes by this: the signed bytes, not the envelope's JSON spelling."""
+    return _digest_of(envelope["payloadType"], _b64decode(envelope["payload"], "payload", "invalid_envelope"))
+
+
+def sign(payload_type: str, payload: bytes, key_id: str, key: Ed25519PrivateKey) -> dict[str, Any]:
+    sig = key.sign(pae(payload_type, payload))
+    return {
+        "payloadType": payload_type,
+        "payload": base64.b64encode(payload).decode(),
+        "signatures": [{"keyid": key_id, "sig": base64.b64encode(sig).decode()}],
+    }
+
+
+def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for k, v in pairs:
+        if k in out:
+            raise ValueError(f"duplicate key '{k}'")
+        out[k] = v
+    return out
+
+
+def _no_constants(name: str) -> Any:
+    raise ValueError(f"{name} is not JSON")
+
+
+@dataclass(frozen=True)
+class Opened:
+    payload_type: str
+    payload: dict[str, Any]
+    model: CallReceipt | CloseReceipt | Checkpoint
+    key_id: str
+    digest: str
+    raw: bytes = field(repr=False)
+
+
+def open_envelope(envelope: Any, keys: Mapping[str, Ed25519PublicKey]) -> Opened:
+    """Verifies the signature with the key the envelope names, then parses and checks the payload.
+    Raises ReceiptError; returns nothing that was not signed."""
+    if not isinstance(envelope, dict) or set(envelope) != {"payloadType", "payload", "signatures"}:
+        raise ReceiptError("invalid_envelope", "an envelope has payloadType, payload and signatures only")
+    ptype = envelope["payloadType"]
+    if ptype not in PAYLOAD_TYPES:
+        raise ReceiptError("unsupported_type", f"unsupported payload type '{ptype}'")
+    sigs = envelope["signatures"]
+    if not isinstance(sigs, list) or len(sigs) != 1 or not isinstance(sigs[0], dict):
+        raise ReceiptError("invalid_envelope", "exactly one signature is expected")
+    if set(sigs[0]) != {"keyid", "sig"} or not isinstance(sigs[0]["keyid"], str):
+        raise ReceiptError("invalid_envelope", "a signature has keyid and sig only")
+    payload = _b64decode(envelope["payload"], "payload", "invalid_envelope")
+    if len(payload) > MAX_PAYLOAD_BYTES:
+        raise ReceiptError("invalid_envelope", f"payload over {MAX_PAYLOAD_BYTES} bytes")
+    sig = _b64decode(sigs[0]["sig"], "signature", "invalid_envelope")
+    key_id = sigs[0]["keyid"]
+    key = keys.get(key_id)
+    if key is None:
+        raise ReceiptError("unknown_key", f"no usable key '{key_id}'")
+    try:
+        key.verify(sig, pae(ptype, payload))
+    except InvalidSignature as exc:
+        raise ReceiptError("bad_signature", f"signature does not verify with key '{key_id}'") from exc
+    try:
+        data = json.loads(payload, object_pairs_hook=_no_duplicates, parse_constant=_no_constants)
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise ReceiptError("invalid_payload", f"payload is not strict JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ReceiptError("invalid_payload", "payload must be a JSON object")
+    model = validate_payload(ptype, data)
+    if model.key_id != key_id:
+        raise ReceiptError("key_mismatch", f"signed with '{key_id}' but names '{model.key_id}'")
+    return Opened(ptype, data, model, key_id, _digest_of(ptype, payload), payload)
+
+
+# ------------------------------------------------------------------ the gateway's side
+
+
+def _iso(at: datetime) -> str:
+    if at.tzinfo is None:
+        raise ReceiptError("invalid_payload", "receipt times need a time zone")
+    return at.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _serialize(payload: dict[str, Any]) -> bytes:
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+
+
+class ReceiptChain:
+    """Signs a gateway's receipts in order. Persist `seq` and `prev` with each receipt (the
+    spool) and pass them back after a restart, or the chain forks."""
+
+    def __init__(
+        self,
+        gateway_id: str,
+        key_id: str,
+        key: Ed25519PrivateKey,
+        *,
+        seq: int = 0,
+        prev: str | None = None,
+    ):
+        self.gateway_id, self.key_id, self.key = gateway_id, key_id, key
+        self.seq, self.prev = seq, prev
+
+    def rotate(self, key_id: str, key: Ed25519PrivateKey) -> None:
+        self.key_id, self.key = key_id, key
+
+    def _append(self, body: dict[str, Any], at: datetime | None, receipt_id: UUID | None) -> dict[str, Any]:
+        payload = {
+            "v": 1,
+            "receipt_id": str(receipt_id or uuid4()),
+            "gateway_id": self.gateway_id,
+            "key_id": self.key_id,
+            "seq": self.seq + 1,
+            "prev": self.prev,
+            "at": _iso(at or datetime.now(UTC)),
+            **body,
+        }
+        validate_payload(RECEIPT_TYPE, payload)  # nothing invalid is signed or counted
+        raw = _serialize(payload)
+        envelope = sign(RECEIPT_TYPE, raw, self.key_id, self.key)
+        self.seq, self.prev = payload["seq"], _digest_of(RECEIPT_TYPE, raw)
+        return envelope
+
+    def call(
+        self, body: dict[str, Any], *, at: datetime | None = None, receipt_id: UUID | None = None
+    ) -> dict[str, Any]:
+        return self._append({"kind": "call", **body}, at, receipt_id)
+
+    def close(
+        self,
+        context: dict[str, Any],
+        *,
+        calls: int,
+        last_seq: int | None = None,
+        at: datetime | None = None,
+        receipt_id: UUID | None = None,
+    ) -> dict[str, Any]:
+        last = last_seq if last_seq is not None else (self.seq if calls and self.seq else None)
+        body = {"kind": "close", "context": context, "calls": calls, "last_seq": last}
+        return self._append(body, at, receipt_id)
+
+    def checkpoint(self, *, at: datetime | None = None) -> dict[str, Any]:
+        payload = {
+            "v": 1,
+            "gateway_id": self.gateway_id,
+            "key_id": self.key_id,
+            "seq": self.seq,
+            "digest": self.prev,
+            "at": _iso(at or datetime.now(UTC)),
+        }
+        validate_payload(CHECKPOINT_TYPE, payload)
+        return sign(CHECKPOINT_TYPE, _serialize(payload), self.key_id, self.key)

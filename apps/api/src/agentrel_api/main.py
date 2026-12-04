@@ -24,6 +24,7 @@ from agentrel_api.modules.datasets.router import router as datasets_router
 from agentrel_api.modules.deployments.router import router as deployments_router
 from agentrel_api.modules.evaluations.router import router as evaluations_router
 from agentrel_api.modules.experiments.router import router as experiments_router
+from agentrel_api.modules.gateways.router import router as gateways_router
 from agentrel_api.modules.identity.router import router as identity_router
 from agentrel_api.modules.judges.router import router as judges_router
 from agentrel_api.modules.llm.router import router as llm_router
@@ -146,6 +147,7 @@ def create_app() -> FastAPI:
         security_router,
         approvals_router,
         deployments_router,
+        gateways_router,
         monitoring_router,
         alerts_router,
     ):
