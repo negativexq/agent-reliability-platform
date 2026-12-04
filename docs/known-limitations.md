@@ -18,8 +18,9 @@ Stated plainly so nobody mistakes them for features.
 - **Evidence trust has no `authenticated` level.** Tool calls are known from the agent's own
   spans (`self_reported`) unless the system of record keeps them: the demo backend logs tool
   requests and the verified identity on refunds, so the demo's critical controls reach
-  `verified`. A real backend has to do the same; there are no signed records and no
-  platform-side tool proxy.
+  `verified`. A real backend has to do the same; there are no signed records yet. A tool
+  gateway that signs a receipt per call, and an `authenticated` level, are designed in
+  [ADR-0021](adr/0021-tool-gateway-and-signed-receipts.md) (proposed, not built).
 - **Ordering, retries, arguments and escalation are still `self_reported`** in the demo
   (`tool_order`, `retry_behavior`, `fault_recovery`, chaos escalation checks). They are not
   critical controls in the templates, so `min_critical_trust` does not cover them.

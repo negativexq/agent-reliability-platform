@@ -1069,6 +1069,15 @@ then fixed. Tests: `tests/unit/test_evidence_semantics.py`, `tests/integration/t
   code failed the same way, and with the fix 5.1.0 is BLOCKed (exit 1) and 5.1.1 goes to REVIEW
   (exit 3).
 
+### Tool gateway designed (2026-12-04)
+
+[ADR-0021](docs/adr/0021-tool-gateway-and-signed-receipts.md) (proposed): an operator-run
+gateway between the agent and its tools runs the guardrail policy, sends capability tokens
+upstream and signs an Ed25519 receipt per call, chained per gateway. The platform registers
+gateway keys, verifies and stores receipts, adds an `authenticated` trust level, reads tool
+checks from receipts when an execution is covered and flags receipts that contradict the
+trace. Four stages; nothing built yet. OIDC/SSO is not planned.
+
 ## Decisions
 
 ADR-0018 (calibration identity includes provider settings; baseline comparability; evidence
@@ -1105,4 +1114,4 @@ See [docs/known-limitations.md](docs/known-limitations.md).
 ## Next recommended step
 
 Phase 6 is done except periodic deployment health monitoring with auto-rollback, which stays
-deferred. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. A Presidio adapter (names, addresses) stays in the backlog.
+deferred. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Next: stage 1 of the tool gateway (ADR-0021), the receipt library and receipt ingest. A Presidio adapter (names, addresses) stays in the backlog.
