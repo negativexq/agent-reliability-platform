@@ -13,9 +13,10 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 
 from agentrel_api.core.config import get_settings
-from agentrel_api.core.db import session_scope
+from agentrel_api.core.db import session_scope, utcnow
 from agentrel_api.core.logging import configure_logging
 from agentrel_api.modules.alerts import service as alerts
 from agentrel_api.modules.deployments import service as deployments
@@ -23,6 +24,7 @@ from agentrel_api.modules.evaluations import service as evaluations
 from agentrel_api.modules.judges import service as judges
 from agentrel_api.modules.monitoring import service as monitoring
 from agentrel_api.modules.mutations import service as mutations
+from agentrel_api.modules.tracing import retention
 from agentrel_api.workers import queue
 from agentrel_api.workers.queue import ClaimedJob
 
@@ -46,7 +48,17 @@ HANDLERS: dict[str, Handler] = {
     "deployment.health": Handler(deployments.handle_health),
     "online_evaluation.trace": Handler(monitoring.handle_trace),
     "alert.deliver": Handler(alerts.handle_deliver, alerts.on_deliver_exhausted),
+    "retention.sweep": Handler(retention.handle_sweep),
 }
+SCHEDULE_EVERY_S = 300
+
+
+def schedule_periodic(now: datetime | None = None) -> None:
+    """Queues the periodic jobs: the retention sweep, once per hour. Every worker calls this; the
+    dedupe key makes one job of each hour however many workers there are."""
+    at = now or utcnow()
+    with session_scope() as db:
+        queue.enqueue(db, "retention.sweep", {}, dedupe_key=f"retention.sweep:{at:%Y-%m-%dT%H}")
 
 
 class Worker:
@@ -123,11 +135,21 @@ class Worker:
             except Exception:  # noqa: BLE001
                 log.exception("heartbeat failed")
 
+    def _scheduler(self) -> None:
+        while True:
+            try:
+                schedule_periodic()
+            except Exception:  # noqa: BLE001 - e.g. database temporarily unavailable
+                log.exception("scheduling periodic jobs failed")
+            if self.stop_event.wait(SCHEDULE_EVERY_S):
+                return
+
     def serve(self) -> None:
         threads = [
             threading.Thread(target=self._loop, args=(str(i),), daemon=True) for i in range(self.concurrency)
         ]
         threads.append(threading.Thread(target=self._heartbeat, daemon=True))
+        threads.append(threading.Thread(target=self._scheduler, daemon=True))
         for t in threads:
             t.start()
         log.info("worker started", extra={"worker": self.worker_id})

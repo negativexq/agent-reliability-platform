@@ -48,6 +48,10 @@ stored test results and snapshots, security findings and judge prompts. `POST
 saving it ([personal-data.md](personal-data.md)). A change is audited (`workspace.pii_policy`) and applies from then on: stored data is
 not masked again.
 
+Production traces are kept until deleted unless the workspace sets a retention period, and an
+admin can delete one trace or every trace of an end user on request:
+[retention and deletion](personal-data.md#retention-and-deletion).
+
 For an exporter that runs next to the agent, create a **telemetry key**: Settings → API keys →
 New API key, *Access: only send traces of <agent>* (or `POST /api/v1/api-keys {"name": …,
 "telemetry_agent": "<slug>"}`, engineer role or higher). It can only call the two ingest

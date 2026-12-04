@@ -99,8 +99,13 @@ Stated plainly so nobody mistakes them for features.
   SDK agent reports for its reply do carry the turn.
 - An LLM persona (multi-turn simulation) sees the agent's replies unmasked: it runs in the
   sandbox on the scenario's synthetic data and may need the values to stay in its role.
-- No retention period or deletion by customer yet: traces, executions and snapshots are kept
-  until deleted with their workspace.
+- Retention and deletion cover production traces only (with their spans and conversation
+  summaries). Test runs, online check results, findings and the audit log are immutable
+  evidence and are kept until the workspace is deleted. They hold synthetic data or masked
+  previews, and a finding can point at a trace that was deleted since.
+- Retention counts from when the platform received a trace, not from its start time, and runs
+  once an hour: a trace can outlive its period by up to an hour. A span that arrives after its
+  trace was deleted starts a new trace.
 
 ## Versioning
 

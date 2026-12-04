@@ -1,9 +1,9 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CaretDownIcon as ChevronDown, CaretRightIcon as ChevronRight, XIcon } from "@phosphor-icons/react";
 import type React from "react";
 import { useMemo, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
-import { Button, cx, DataTable, Empty, FilterChips, Input, Json, KV, Mono, PageHeader, Panel, Query, Select, Status, LoadMore } from "../components/ui";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Button, confirmAction, cx, DataTable, Empty, FilterChips, Input, Json, KV, Mono, PageHeader, Panel, Query, Select, Status, LoadMore } from "../components/ui";
 import { usePaged } from "../lib/paging";
 import { stepsOf, TraceGraph } from "../components/TraceGraph";
 import { api } from "../lib/api";
@@ -179,6 +179,17 @@ function buildTree(spans: any[]): SpanNode[] {
 export function TraceExplorer() {
   const { traceId } = useParams();
   const q = useQuery({ queryKey: ["trace", traceId], queryFn: () => api(`/traces/${traceId}`) });
+  const me = useQuery({ queryKey: ["me"], queryFn: () => api("/me") });
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const remove = useMutation({
+    meta: { success: "Trace deleted", errorToast: true },
+    mutationFn: () => api(`/traces/${traceId}`, { method: "DELETE" }),
+    onSuccess: () => { qc.removeQueries({ queryKey: ["trace", traceId] }); qc.invalidateQueries({ queryKey: ["traces"] }); navigate("/traces"); },
+  });
+  async function deleteTrace() {
+    if (await confirmAction({ title: "Delete this production trace?", body: "The trace and its spans are deleted, and its conversation summary is updated. This cannot be undone. Check results and findings stay; they hold masked previews only.", confirmLabel: "Delete trace" })) remove.mutate();
+  }
   const [sel, setSel] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [filter, setFilter] = useState("");
@@ -215,7 +226,12 @@ export function TraceExplorer() {
                   {t.execution && <Link className="text-info hover:underline" to={`/runs/${t.execution.run_id}?execution=${t.execution.id}`}>execution <span className="mono">{scenarioKey(t.execution.case_key)}</span> ({t.execution.status})</Link>}
                 </span>
               }
-              actions={<Input placeholder="Filter spans" value={filter} onChange={(e) => setFilter(e.target.value)} className="w-52" />}
+              actions={
+                <div className="flex items-center gap-2">
+                  <Input placeholder="Filter spans" value={filter} onChange={(e) => setFilter(e.target.value)} className="w-52" />
+                  {t.source === "ingest" && me.data?.role === "admin" && <Button variant="danger" onClick={() => void deleteTrace()} disabled={remove.isPending}>{remove.isPending ? "Deleting…" : "Delete trace"}</Button>}
+                </div>
+              }
             />
             <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(320px,1fr)]">
               <Panel pad={false} title={

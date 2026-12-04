@@ -7,20 +7,21 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import func, or_, select, text, tuple_
 from sqlalchemy.dialects.postgresql import array, insert
 from sqlalchemy.orm import Session
 
-from agentrel_api.core.auth import Principal, ingester, reader
+from agentrel_api.core.auth import Principal, ingester, reader, require
 from agentrel_api.core.config import get_settings
 from agentrel_api.core.db import get_db, utcnow
 from agentrel_api.core.errors import Conflict, Forbidden, NotFound, PayloadTooLarge, ValidationFailed
 from agentrel_api.core.pagination import page
 from agentrel_api.modules.agents.models import Agent, AgentVersion
+from agentrel_api.modules.audit.service import record
 from agentrel_api.modules.evaluations.models import EvaluationResult, ScenarioExecution
 from agentrel_api.modules.monitoring import service as monitoring
-from agentrel_api.modules.tracing import metrics, pii_policy, sessions, usage
+from agentrel_api.modules.tracing import metrics, pii_policy, retention, sessions, usage
 from agentrel_api.modules.tracing import span_cursor as span_cursor_lib
 from agentrel_api.modules.tracing.models import Span, Trace, TraceSession
 from agentrel_api.modules.tracing.normalize import (
@@ -724,3 +725,56 @@ def trace_activity(
     if not 7 <= days <= 371:
         raise ValidationFailed("days must be between 7 and 371")
     return {"days": metrics.daily_activity(db, p.workspace_id, days, source or None)}
+
+
+# ------------------------------------------------------------------ deletion (tracing/retention.py)
+
+
+@router.delete("/traces/{trace_id}")
+def delete_trace(
+    trace_id: str, db: Session = Depends(get_db), p: Principal = Depends(require("admin"))
+) -> dict[str, int]:
+    """Deletes one production trace, with its spans. A test run's trace is evidence: 409."""
+    t = db.scalar(select(Trace).where(Trace.workspace_id == p.workspace_id, Trace.trace_id == trace_id))
+    if t is None:
+        raise NotFound("trace not found")
+    if t.source != retention.PRODUCTION:
+        raise Conflict("this trace belongs to a test run, whose evidence cannot be deleted")
+    out = retention.delete_traces(db, p.workspace_id, [trace_id])
+    record(
+        db, p, "traces.delete", "trace", trace_id, data={"by": "trace_id", "traces": 1, "spans": out["spans"]}
+    )
+    db.commit()
+    return out
+
+
+class TraceDeletion(BaseModel):
+    """Exactly one of the two: every trace of an end user (and their conversations), or of one
+    conversation."""
+
+    model_config = ConfigDict(extra="forbid")
+    user_id: str | None = Field(default=None, min_length=1, max_length=200)
+    session_id: str | None = Field(default=None, min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def _one(self) -> "TraceDeletion":
+        if (self.user_id is None) == (self.session_id is None):
+            raise ValueError("give exactly one of user_id and session_id")
+        return self
+
+
+@router.post("/traces/deletions")
+def delete_traces_of(
+    body: TraceDeletion, db: Session = Depends(get_db), p: Principal = Depends(require("admin"))
+) -> dict[str, int]:
+    """An erasure request: deletes the production traces of an end user or a conversation. The
+    audit log records how many were deleted, never the id that was named."""
+    ids = retention.traces_of(db, p.workspace_id, user_id=body.user_id, session_id=body.session_id)
+    out = retention.delete_traces(db, p.workspace_id, ids)
+    by = "user_id" if body.user_id is not None else "session_id"
+    record(
+        db, p, "traces.delete", "workspace", p.workspace_id,
+        data={"by": by, "traces": out["traces"], "spans": out["spans"]},
+    )  # fmt: skip
+    db.commit()
+    return out

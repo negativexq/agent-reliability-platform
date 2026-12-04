@@ -701,6 +701,31 @@ reproduced each before the fix:
   Tests: `tests/integration/test_overview_trend.py` (which runs count, the suite followed, the
   last twelve, none without runs).
 
+### Production traces expire, and can be deleted on request (2026-12-04)
+
+Item four of the personal-data plan. Only production traces (`source = 'ingest'`) are deleted,
+with their spans and conversation summaries: they are where real end-user data arrives. Test
+runs, online check results, findings, incidents and the audit log stay; they are immutable
+evidence and hold synthetic data or masked previews only.
+
+- **Retention:** `workspaces.trace_retention_days` (migration 0021, NULL by default: kept until
+  deleted; 7 to 3650). `GET`/`PUT /workspace/retention` (writing: admins, audited as
+  `workspace.retention`). The worker queues a `retention.sweep` job once an hour (dedupe key per
+  hour, scheduler thread in `Worker.serve`); it deletes traces older than the period by
+  `created_at`, 500 per transaction, and audits `traces.expire` with counts.
+- **Deletion:** `DELETE /traces/{trace_id}` (409 for a test run's trace) and
+  `POST /traces/deletions` with exactly one of `user_id` / `session_id`. An end user's
+  conversations go entirely, also turns that did not repeat the user id. Admins only; audited
+  as `traces.delete` with counts, never the named id.
+- **Console:** Settings → Retention (period with a confirmation when it gets shorter, and an
+  erasure form), *Delete trace* on a production trace. Tried in the browser on a scratch stack:
+  saving 30 days, the real worker deleting a trace backdated 40 days and keeping a recent one,
+  erasing one end user (2 traces), deleting one trace, the audit entries without the user id,
+  375 px wide (the erasure form was squeezed and now stacks).
+- Checked by removing the source filter and the conversation expansion in turn: the tests fail.
+- Tests: `tests/integration/test_trace_retention.py`. Docs: the personal-data guide, known
+  limitations, production monitoring, the threat model (T16), the README.
+
 ### A workspace chooses what personal data is masked (2026-12-04)
 
 Item three of the plan from the comparison with other products (Datadog Sensitive Data Scanner,
@@ -932,4 +957,4 @@ See [docs/known-limitations.md](docs/known-limitations.md).
 ## Next recommended step
 
 Phase 6 is done except periodic deployment health monitoring with auto-rollback, which stays
-deferred. Next: Phase 7 (retention first).
+deferred. Phase 7: trace retention and deletion are done; next, a Presidio adapter.

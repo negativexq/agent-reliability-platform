@@ -12,7 +12,7 @@ from uuid import UUID
 
 from agentrel_guardrails import pii
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -381,3 +381,35 @@ def preview_pii_policy(body: PolicyPreview, p: Principal = Depends(reader)) -> d
     policy = pii_policy.compile_policy(body.policy.model_dump())
     masked, matches = pii.mask(body.text, policy.types, policy.rules)
     return {"masked": masked, "matches": [{"type": m.type, "preview": m.preview} for m in matches]}
+
+
+# ------------------------------------------------------------------ retention (tracing/retention.py)
+
+
+class RetentionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    trace_retention_days: int | None = Field(ge=7, le=3650)
+
+
+@router.get("/workspace/retention")
+def get_retention(p: Principal = Depends(reader), db: Session = Depends(get_db)) -> dict[str, Any]:
+    """How many days production traces are kept (null: until they are deleted)."""
+    ws = db.get(Workspace, p.workspace_id)
+    if ws is None:
+        raise NotFound("workspace not found")
+    return {"trace_retention_days": ws.trace_retention_days}
+
+
+@router.put("/workspace/retention")
+def put_retention(
+    body: RetentionIn, p: Principal = Depends(require("admin")), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    """Sets the retention period. Production traces stored longer ago than this are deleted by
+    the hourly sweep; test runs, check results and findings are kept."""
+    ws = db.get(Workspace, p.workspace_id)
+    if ws is None:
+        raise NotFound("workspace not found")
+    ws.trace_retention_days = body.trace_retention_days
+    record(db, p, "workspace.retention", "workspace", ws.id, data=body.model_dump())
+    db.commit()
+    return {"trace_retention_days": ws.trace_retention_days}

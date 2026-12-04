@@ -17,6 +17,7 @@ class Trace(IdMixin, CreatedMixin, Base):
         UniqueConstraint("workspace_id", "trace_id"),
         Index("ix_traces_ws_started", "workspace_id", "started_at"),
         Index("ix_traces_ws_session_started", "workspace_id", "session_id", "started_at"),
+        Index("ix_traces_ws_source_created", "workspace_id", "source", "created_at"),
     )
     workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
     trace_id: Mapped[str] = mapped_column(String(32))

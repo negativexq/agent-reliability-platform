@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type Icon, BuildingsIcon as Buildings, IdentificationCardIcon as IdentificationCard, KeyIcon as Key, MonitorIcon as Monitor, MoonIcon as Moon, PaintBrushIcon as PaintBrush, SunIcon as Sun, PlugsConnectedIcon as PlugsConnected, UserCircleIcon as UserCircle, UsersThreeIcon as UsersThree } from "@phosphor-icons/react";
+import { type Icon, BuildingsIcon as Buildings, ClockCounterClockwiseIcon as ClockCounterClockwise, IdentificationCardIcon as IdentificationCard, KeyIcon as Key, MonitorIcon as Monitor, MoonIcon as Moon, PaintBrushIcon as PaintBrush, SunIcon as Sun, PlugsConnectedIcon as PlugsConnected, UserCircleIcon as UserCircle, UsersThreeIcon as UsersThree } from "@phosphor-icons/react";
 import { type ReactNode, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Badge, Button, cx, DataTable, Dialog, ErrorState, FilterChips, Input, Json, Label, Mono, PageHeader, Panel, Query, Select, Sheet, confirmAction, Slot, LoadMore } from "../components/ui";
 import { PiiPolicySettings } from "../components/PiiPolicy";
+import { RetentionSettings } from "../components/Retention";
 import { usePaged } from "../lib/paging";
 import { titleOf } from "../lib/evaluators";
 import { type ThemeMode, useTheme } from "../lib/theme";
@@ -201,12 +202,13 @@ function AppearanceSettings() {
 const initials = (email?: string) => (email ?? "?").split("@")[0]!.split(/[._-]/).map((p) => p[0]).join("").slice(0, 2).toUpperCase();
 const ROLE_TONE: Record<string, "info" | "pass" | "warn" | "neutral"> = { admin: "info", reviewer: "pass", operator: "warn" };
 
-type SettingsTab = "account" | "appearance" | "workspace" | "personal-data" | "connection" | "keys" | "members";
+type SettingsTab = "account" | "appearance" | "workspace" | "personal-data" | "retention" | "connection" | "keys" | "members";
 const SETTINGS_NAV: { id: SettingsTab; label: string; icon: Icon; title: string; description: string; adminOnly?: boolean }[] = [
   { id: "account", label: "Account", icon: UserCircle, title: "Account", description: "Who this browser is signed in as. Every action you take is recorded under this identity in the audit log." },
   { id: "appearance", label: "Appearance", icon: PaintBrush, title: "Appearance", description: "How the console looks in this browser. Other browsers and other members keep their own choice." },
   { id: "workspace", label: "Workspace", icon: Buildings, title: "Workspace", description: "What this workspace holds and the limits the server enforces. Limits are set by the operator in the API's environment, not here." },
   { id: "personal-data", label: "Personal data", icon: IdentificationCard, title: "Personal data", description: "What the platform masks before it stores a trace or test result, or sends a prompt to a model provider. A matched value is replaced before it reaches either." },
+  { id: "retention", label: "Retention", icon: ClockCounterClockwise, title: "Retention and deletion", description: "How long production traces are kept, and deleting an end user's traces on request. Every change and deletion is recorded in the audit log." },
   { id: "connection", label: "API connection", icon: PlugsConnected, title: "API connection", description: "The server this console talks to and the key it uses. Stored in this browser only; other browsers keep their own." },
   { id: "keys", label: "API keys", icon: Key, title: "API keys", description: "Keys for CI pipelines, SDKs and agents. A key is shown once and never has more access than its member's role." },
   { id: "members", label: "Members", icon: UsersThree, title: "Members", description: "People with access to this workspace and their roles.", adminOnly: true },
@@ -271,6 +273,7 @@ export function SettingsPage() {
           {tab.id === "appearance" && <AppearanceSettings />}
           {tab.id === "workspace" && <WorkspaceSettings />}
           {tab.id === "personal-data" && <PiiPolicySettings isAdmin={isAdmin} />}
+          {tab.id === "retention" && <RetentionSettings isAdmin={isAdmin} />}
           {tab.id === "connection" && <ConnectionForm />}
           {tab.id === "keys" && <ApiKeysTable meKeyId={me.data?.api_key_id} />}
           {tab.id === "members" && <MembersList />}

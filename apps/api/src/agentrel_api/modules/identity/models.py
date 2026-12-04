@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String, UniqueConstraint, text
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, String, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -16,6 +16,8 @@ class Workspace(IdMixin, CreatedMixin, Base):
     name: Mapped[str] = mapped_column(String(200))
     # what is masked on top of the built-in identifiers (tracing/pii_policy.py): {types, rules}
     pii_policy: Mapped[dict] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
+    # days production traces are kept (tracing/retention.py); NULL: until deleted
+    trace_retention_days: Mapped[int | None] = mapped_column(Integer)
 
 
 class User(IdMixin, CreatedMixin, Base):

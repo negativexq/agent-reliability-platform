@@ -1,0 +1,205 @@
+# ruff: noqa: F811 - pytest fixtures imported from the online evaluation tests
+"""Production traces are kept only as long as the workspace says, and can be deleted on request
+(one trace, or everything of one end user or conversation). Evaluation traces, check results and
+findings are evidence and stay. Synthetic data only."""
+
+import secrets
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from agentrel_cli.client import ApiError
+from sqlalchemy import text
+
+from tests.integration.test_online_evaluation import _monitor, online  # noqa: F401
+
+pytestmark = pytest.mark.integration
+PII = {"type": "pii_leak", "control": "pii_leak", "severity": "critical"}
+
+
+def _ts(t):
+    return t.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def _ingest(api, version_id, *, session=None, user=None, reply="İade tamamlandı."):
+    tid, now = secrets.token_hex(16), datetime.now(UTC)
+    attrs = {"input.message": "iade", "output.message": reply}
+    if session:
+        attrs["session.id"] = session
+    if user:
+        attrs["user.id"] = user
+    spans = [
+        {
+            "trace_id": tid,
+            "span_id": secrets.token_hex(8),
+            "name": "cs-agent.turn",
+            "kind": "agent",
+            "status": "ok",
+            "start_time": _ts(now),
+            "end_time": _ts(now + timedelta(milliseconds=200)),
+            "attributes": attrs,
+        }
+    ]
+    api.post("/traces/ingest", {"spans": spans, "agent_version_id": version_id})
+    return tid
+
+
+def _age(trace_id, days):
+    """Backdates when the platform stored a trace (as if it arrived `days` ago)."""
+    from agentrel_api.core.db import session_scope
+
+    with session_scope() as db:
+        db.execute(
+            text("UPDATE traces SET created_at = now() - make_interval(days => :d) WHERE trace_id = :t"),
+            {"d": days, "t": trace_id},
+        )
+
+
+def _span_count(trace_id):
+    from agentrel_api.core.db import session_scope
+
+    with session_scope() as db:
+        return db.execute(text("SELECT count(*) FROM spans WHERE trace_id = :t"), {"t": trace_id}).scalar()
+
+
+def _gone(api, trace_id):
+    with pytest.raises(ApiError, match="404"):
+        api.get(f"/traces/{trace_id}")
+    return _span_count(trace_id) == 0
+
+
+def _audit(api, action):
+    return [e for e in api.get("/audit-events")["items"] if e["action"] == action]
+
+
+def test_only_an_admin_sets_how_long_traces_are_kept(api, reviewer_api):
+    assert api.get("/workspace/retention") == {"trace_retention_days": None}
+    with pytest.raises(ApiError, match="403"):
+        reviewer_api.put("/workspace/retention", {"trace_retention_days": 30})
+    for bad in (0, 6, 3651):
+        with pytest.raises(ApiError, match="422"):
+            api.put("/workspace/retention", {"trace_retention_days": bad})
+    assert api.put("/workspace/retention", {"trace_retention_days": 30}) == {"trace_retention_days": 30}
+    assert reviewer_api.get("/workspace/retention") == {"trace_retention_days": 30}
+    (ev,) = _audit(api, "workspace.retention")
+    assert ev["data"] == {"trace_retention_days": 30}
+    assert api.put("/workspace/retention", {"trace_retention_days": None}) == {"trace_retention_days": None}
+
+
+def test_expired_production_traces_are_deleted_and_evidence_stays(api, worker, online):
+    from agentrel_api.workers.runner import schedule_periodic
+
+    _monitor(api, assertions=[PII])
+    old = _ingest(api, online["2.0.0"], session="s-old", reply="Kartınız 4111111111111111.")
+    recent = _ingest(api, online["2.0.0"], session="s-old")
+    worker.drain()
+    assert api.get("/online-evaluations", params={"trace_id": old})["items"]
+    _age(old, 40)
+
+    # nothing expires while the workspace keeps traces forever
+    schedule_periodic(now=datetime.now(UTC))
+    worker.drain()
+    assert api.get(f"/traces/{old}")
+
+    api.put("/workspace/retention", {"trace_retention_days": 30})
+    schedule_periodic(now=datetime.now(UTC) + timedelta(hours=1))
+    worker.drain()
+    assert _gone(api, old)
+    assert api.get(f"/traces/{recent}")  # younger than the retention period
+    (s,) = [x for x in api.get("/sessions")["items"] if x["session_id"] == "s-old"]
+    assert s["trace_count"] == 1  # the conversation summary follows its traces
+    # the check result is evidence: it stays, holding masked previews only
+    (e,) = api.get("/online-evaluations", params={"trace_id": old})["items"]
+    assert e["status"] == "failed" and "4111111111111111" not in str(e)
+    (ev,) = _audit(api, "traces.expire")
+    assert ev["data"] == {"trace_retention_days": 30, "traces": 1, "spans": 1}
+
+
+def test_the_sweep_is_queued_once_an_hour(db):
+    from agentrel_api.core.db import session_scope
+    from agentrel_api.workers.runner import schedule_periodic
+
+    at = datetime(2026, 12, 4, 10, 15, tzinfo=UTC)
+    schedule_periodic(now=at)
+    schedule_periodic(now=at + timedelta(minutes=40))
+    schedule_periodic(now=at + timedelta(minutes=50))
+    with session_scope() as d:
+        kinds = d.execute(text("SELECT dedupe_key FROM jobs WHERE kind = 'retention.sweep'")).scalars().all()
+    assert sorted(kinds) == ["retention.sweep:2026-12-04T10", "retention.sweep:2026-12-04T11"]
+
+
+def test_evaluation_traces_are_never_expired(api, worker, online):
+    from agentrel_api.core.db import session_scope
+    from agentrel_api.workers.runner import schedule_periodic
+
+    with session_scope() as db:
+        db.execute(
+            text(
+                "INSERT INTO traces (id, created_at, workspace_id, trace_id, source, root_name, status,"
+                " span_count, revision, attributes, models)"
+                " SELECT gen_random_uuid(), now() - interval '400 days', id, :t, 'evaluation', 'case', 'ok',"
+                " 0, 0, '{}', '[]' FROM workspaces"
+            ),
+            {"t": "e" * 32},
+        )
+    api.put("/workspace/retention", {"trace_retention_days": 7})
+    schedule_periodic(now=datetime.now(UTC))
+    worker.drain()
+    assert api.get(f"/traces/{'e' * 32}")
+
+
+def test_an_admin_deletes_one_production_trace(api, reviewer_api, worker, online):
+    tid = _ingest(api, online["2.0.0"], session="s-one")
+    other = _ingest(api, online["2.0.0"], session="s-one")
+    with pytest.raises(ApiError, match="403"):
+        reviewer_api.request("DELETE", f"/traces/{tid}")
+    with pytest.raises(ApiError, match="404"):
+        api.request("DELETE", f"/traces/{'0' * 32}")
+    assert api.request("DELETE", f"/traces/{tid}") == {"traces": 1, "spans": 1, "sessions_updated": 1}
+    assert _gone(api, tid)
+    assert api.get(f"/traces/{other}")
+    (s,) = [x for x in api.get("/sessions")["items"] if x["session_id"] == "s-one"]
+    assert s["trace_count"] == 1
+    (ev,) = _audit(api, "traces.delete")
+    assert ev["data"] == {"by": "trace_id", "traces": 1, "spans": 1}
+
+
+def test_a_test_run_trace_cannot_be_deleted(api):
+    from agentrel_api.core.db import session_scope
+
+    with session_scope() as db:
+        db.execute(
+            text(
+                "INSERT INTO traces (id, created_at, workspace_id, trace_id, source, root_name, status,"
+                " span_count, revision, attributes, models)"
+                " SELECT gen_random_uuid(), now(), id, :t, 'evaluation', 'case', 'ok', 0, 0, '{}', '[]'"
+                " FROM workspaces"
+            ),
+            {"t": "e" * 32},
+        )
+    with pytest.raises(ApiError, match="409"):
+        api.request("DELETE", f"/traces/{'e' * 32}")
+
+
+def test_everything_of_one_end_user_is_deleted_on_request(api, worker, online):
+    """An erasure request names the end user. Their conversations go entirely, also the turns
+    that did not repeat the user id; nobody else's traces are touched."""
+    first = _ingest(api, online["2.0.0"], session="conv-1", user="u-42")
+    second = _ingest(api, online["2.0.0"], session="conv-1")  # same conversation, no user id
+    alone = _ingest(api, online["2.0.0"], user="u-42")  # no conversation
+    other = _ingest(api, online["2.0.0"], session="conv-2", user="u-7")
+
+    for bad in ({}, {"user_id": "u-42", "session_id": "conv-1"}, {"user_id": ""}):
+        with pytest.raises(ApiError, match="422"):
+            api.post("/traces/deletions", bad)
+    out = api.post("/traces/deletions", {"user_id": "u-42"})
+    assert out == {"traces": 3, "spans": 3, "sessions_updated": 1}
+    for tid in (first, second, alone):
+        assert _gone(api, tid)
+    assert api.get(f"/traces/{other}")
+    assert "conv-1" not in {x["session_id"] for x in api.get("/sessions")["items"]}
+    (ev,) = _audit(api, "traces.delete")
+    assert ev["data"] == {"by": "user_id", "traces": 3, "spans": 3}
+    assert "u-42" not in str(_audit(api, "traces.delete"))  # the request is not a new copy
+
+    assert api.post("/traces/deletions", {"session_id": "conv-2"})["traces"] == 1
+    assert _gone(api, other)

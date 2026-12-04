@@ -357,7 +357,7 @@ blocked and refused promotion, or the job fails. See the [CI/CD guide](docs/guid
 | **Chaos Lab** | Timeouts, HTTP errors, slow and partial responses in the agent, worker or any dependency | [Chaos Lab](docs/guides/chaos-lab.md) |
 | **Mutation Lab** | Behavioural and trace mutants that measure the strength of a suite | [Mutation Lab](docs/guides/mutation-lab.md) |
 | **Security** | Adversarial suites across OWASP-style agent risks, findings per category | [Security testing](docs/guides/security-testing.md) |
-| **Personal data** | Masking before storage and before judge prompts, a workspace policy (email, phone, your own RE2 rules), masking inside the agent (SDK, OpenTelemetry exporter), and `pii_leak` that still catches a masked leak | [Personal data](docs/guides/personal-data.md) |
+| **Personal data** | Masking before storage and before judge prompts, a workspace policy (email, phone, your own RE2 rules), masking inside the agent (SDK, OpenTelemetry exporter), `pii_leak` that still catches a masked leak, a retention period for production traces and deletion on request | [Personal data](docs/guides/personal-data.md) |
 | **Guardrails** | `agentrel-guardrails`, a deterministic runtime engine for input, tool and output controls with single-use capability tokens | [Guardrails](docs/guides/guardrails.md) |
 | **Business approvals** | Approvals bound to the exact action and amount | [Approvals](docs/guides/approvals.md) |
 | **Policies** | Versioned YAML: quality bars, must-never-happen rules, latency and cost, regressions, security, judge and test-strength requirements | [Policy spec](docs/guides/policy-spec.md) |

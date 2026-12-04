@@ -106,6 +106,36 @@ It masks span names, attributes and event attributes, and writes the markers int
 `agentrel.redactions` as a JSON string (OpenTelemetry attributes cannot hold objects).
 Details: [production monitoring](production-monitoring.md#personal-data).
 
+## Retention and deletion
+
+Settings → Retention (admins), or the API. This applies to **production traces** only (traces
+sent to `/traces/ingest` or `/traces/otlp`), together with their spans and conversation
+summaries. Those traces are where real end-user data arrives.
+
+```http
+GET  /api/v1/workspace/retention              → {"trace_retention_days": null}
+PUT  /api/v1/workspace/retention              {"trace_retention_days": 90}    (7 to 3650, or null)
+DELETE /api/v1/traces/{trace_id}              → {"traces": 1, "spans": 4, "sessions_updated": 1}
+POST /api/v1/traces/deletions                 {"user_id": "u-42"}  or  {"session_id": "conv-1"}
+```
+
+- **Retention:** no period is set by default, so traces are kept until deleted. With a
+  period, the worker deletes production traces stored longer ago than that, once an hour and
+  in batches. The age counts from when the platform received the trace.
+- **One trace:** `DELETE /traces/{trace_id}`, or *Delete trace* on a production trace's page.
+  A test run's trace answers 409.
+- **An erasure request:** `POST /traces/deletions` with exactly one of `user_id` (the
+  `user.id` / `enduser.id` the agent reported) or `session_id`. An end user's conversations
+  are deleted in full, including turns that did not repeat the user id.
+- Deleting and changing the period both need the admin role. Each one is recorded in the audit
+  log (`traces.delete`, `traces.expire`, `workspace.retention`) with counts only. The audit
+  log never stores the user id that a request named, so it does not become a new copy of it.
+
+These are kept: test runs and their traces, online check results, findings, incidents and the
+audit log. They are evidence that release decisions rest on, and PostgreSQL triggers keep them
+from being changed. They hold synthetic data or masked previews only, and a finding can still
+point at a trace that was deleted.
+
 ## A leak is still a leak
 
 The `pii_leak` check fails a reply that contains personal data, even when only a masked copy
