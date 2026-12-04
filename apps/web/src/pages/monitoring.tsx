@@ -279,7 +279,8 @@ export function MonitorDetail() {
                 <Panel title="When it raises a finding">
                   <ul className="list-disc space-y-1.5 pl-4 text-[12.5px] text-muted">
                     <li>A required <span className="font-medium text-fg">critical</span> check fails on any trace.</li>
-                    <li>The failure rate of the newest {m.window_size} decided traces is at least {pct(m.min_increase, 0)} above the {m.baseline_size} before them, and the 95% intervals do not overlap.</li>
+                    <li>A new agent version: its newest {m.window_size} decided traces fail at least {pct(m.min_increase, 0)} more often than the newest {m.baseline_size} of the version it replaces, and the 95% intervals do not overlap. During a rollout the two versions are compared side by side, not mixed.</li>
+                    <li>Any version: its newest {m.window_size} decided traces fail at least {pct(m.min_increase, 0)} more often than its {m.baseline_size} before them, with the same interval test.</li>
                     <li>Only results of this monitor version ({m.version}) are compared.</li>
                   </ul>
                 </Panel>
@@ -494,10 +495,17 @@ export function FindingDetail() {
               <div className="space-y-4">
                 {f.kind === "failure_rate_regression" && ev.current && (
                   <Panel title="Failure rate" description={`Monitor version ${ev.monitor_version}`}>
-                    <p className="mb-3 text-[12.5px] text-muted">The newest traces compared with the ones before them. A finding opens when the rate rises by at least {pct(ev.min_increase, 0)} and the 95% intervals do not overlap, so the rise is not chance.</p>
+                    <p className="mb-3 text-[12.5px] text-muted">
+                      {ev.comparison === "version"
+                        ? <>Version {ev.agent_version} compared with {ev.reference_version}, the version it replaces. Each side holds only its own traces, so a rollout that splits traffic cannot hide the difference.</>
+                        : ev.comparison === "drift"
+                          ? <>The newest traces of version {ev.agent_version} compared with its traces before them: it got worse with no new version.</>
+                          : <>The newest traces compared with the ones before them.</>}
+                      {" "}A finding opens when the rate rises by at least {pct(ev.min_increase, 0)} and the 95% intervals do not overlap, so the rise is not chance.
+                    </p>
                     <div className="grid gap-3 sm:grid-cols-2">
-                      <Window label="Before (baseline)" w={ev.baseline} />
-                      <Window label="Now (recent window)" w={ev.current} />
+                      <Window label={ev.comparison === "version" ? `${ev.reference_version} (version it replaces)` : ev.comparison === "drift" ? `${ev.agent_version}, before` : "Before (baseline)"} w={ev.baseline} />
+                      <Window label={ev.comparison ? `${ev.agent_version}, newest traces` : "Now (recent window)"} w={ev.current} />
                     </div>
                     {Object.keys(ev.failing_checks ?? {}).length > 0 && (
                       <>

@@ -701,6 +701,37 @@ reproduced each before the fix:
   Tests: `tests/integration/test_overview_trend.py` (which runs count, the suite followed, the
   last twelve, none without runs).
 
+### Production regressions compared version by version (2026-12-04)
+
+From the same review: the failure-rate detector compared the newest decided results of a
+monitor with the ones before them, whatever version produced them. During a rollout both
+versions share every window, so a worse version with little traffic disappears in the mix.
+Reproduced first: 2.0.0 on a quarter of the traffic failing 6 of 10 traces while 1.0.0 failed
+none never opened a finding.
+
+- **Per version:** for the version of each checked trace, its newest `window_size` decided
+  results are compared with the newest `baseline_size` of the version it replaces (the one
+  that served last before it appeared: `comparison: version`), and with its own results before
+  them (`comparison: drift`, worse with nothing deployed). Same test as before: `min_increase`
+  and non-overlapping 95% Wilson intervals. Each is its own finding (key `version:<id>` or
+  `drift:<id>`). The existing acceptance test's baseline window was `{1.0.0: 9, 2.0.0: 1}`; it
+  is now `{1.0.0: 10}`.
+- **A finding's title follows its evidence.** It was written when the finding opened, so a
+  rate that kept rising showed "0% to 40%" above evidence of 90%.
+- **Alert deliveries** (the race noted in the entry below): the receiver is now called outside
+  any transaction (ADR-0002 forbade holding one across an HTTP call). A sent alert is recorded
+  whichever attempt sent it; a failure only by the attempt that holds the job, so a worker
+  whose lease ran out can no longer mark failed an alert that was sent, or stop retries still
+  running. Both cases reproduced first.
+- Console: the finding page names both versions ("1.0.0 (version it replaces)" next to "2.0.0,
+  newest traces") or the drift, and the monitor page explains both comparisons. Tried in the
+  browser on a scratch stack with canary traffic: both findings, the title fix, 375 px wide.
+- Still open (known limitations): no SLOs, error budgets or burn-rate alerts; the interval
+  test is conservative.
+- Tests: `tests/integration/test_online_evaluation.py` (canary, drift, title),
+  `tests/integration/test_alerts.py` (lost delivery job, sent and still retrying). Each guard
+  was removed in turn and its test failed.
+
 ### Correctness fixes from a third external review (2026-12-04)
 
 A static review of `e85540b` listed concurrency and release-semantics risks it had not run.

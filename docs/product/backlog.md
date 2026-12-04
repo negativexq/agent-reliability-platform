@@ -89,4 +89,4 @@ Sessions/SSO, rate limits, retention, load tests, backup/restore, on-prem guide.
 - [ ] A TypeScript API client generated from the OpenAPI schema (today `api<T = any>`)
 - [ ] Browser end-to-end tests for release approval, promotion, regression drafts and
       workspace isolation
-- [ ] Fence the alert delivery status on the job attempt, as deployments are
+- [x] Fence the alert delivery status on the job attempt, as deployments are

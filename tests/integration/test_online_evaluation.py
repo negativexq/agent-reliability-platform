@@ -189,8 +189,9 @@ def test_production_regression_opens_findings_and_becomes_a_test(api, reviewer_a
     reg = api.get(f"/findings/{live['failure_rate_regression']['id']}")
     ev = reg["evidence"]
     assert ev["current"]["rate"] == 1.0 and ev["baseline"]["rate"] == 0.0
+    assert ev["comparison"] == "version" and ev["reference_version"] == "1.0.0"
     assert ev["current"]["agent_versions"] == {"2.0.0": 10}
-    assert ev["baseline"]["agent_versions"] == {"1.0.0": 9, "2.0.0": 1}  # the first turn passed
+    assert ev["baseline"]["agent_versions"] == {"1.0.0": 10}  # versions are not mixed
     assert ev["failing_checks"] == {"approval_bypass": 10}
     assert set(reg["trace_ids"]) == set(failed) and set(reg["evaluations"]) == set(failed)
 
@@ -419,3 +420,58 @@ def test_otlp_protobuf_from_the_sdk_is_ingested_and_monitored(client, api, worke
         "/api/v1/traces/otlp", headers={**api.headers, "Content-Type": "text/plain"}, content=b"x"
     )
     assert r.status_code == 422 and "Content-Type" in r.json()["error"]["message"]
+
+
+def _live_regressions(api):
+    return [
+        f
+        for f in api.get("/findings", params={"status": "live"})["items"]
+        if f["kind"] == "failure_rate_regression"
+    ]
+
+
+def test_a_canary_that_fails_more_is_found_even_while_it_gets_little_traffic(api, worker, online):
+    """During a rollout two versions share every window. Version 2.0.0 gets a quarter of the
+    traffic and fails 6 of its 10 traces; 1.0.0 fails none. Mixed together the newest traces
+    never look clearly worse than the ones before them, compared by version they do."""
+    v1, v2 = online["1.0.0"], online["2.0.0"]
+    _monitor(api, assertions=[ERROR_REPLY], window_size=10, baseline_size=20, min_increase=0.1)
+    t0 = datetime.now(UTC) - timedelta(hours=1)
+    for i in range(30):
+        _ingest(api, v1, t0 + timedelta(seconds=10 * i), None)
+    j = 0
+    for k in range(40):
+        at = t0 + timedelta(seconds=300 + 10 * k)
+        if k % 4 == 0:
+            bad = j % 5 in (0, 1, 3)
+            _ingest(api, v2, at, None, reply="İşleminizi tamamlayamıyorum." if bad else "İade tamamlandı.")
+            j += 1
+        else:
+            _ingest(api, v1, at, None)
+    worker.drain()
+
+    (f,) = _live_regressions(api)
+    ev = api.get(f"/findings/{f['id']}")["evidence"]
+    assert ev["comparison"] == "version"
+    assert (ev["agent_version"], ev["reference_version"]) == ("2.0.0", "1.0.0")
+    assert ev["current"]["agent_versions"] == {"2.0.0": 10} and ev["current"]["failed"] == 6
+    assert ev["baseline"]["agent_versions"] == {"1.0.0": 20} and ev["baseline"]["failed"] == 0
+    assert "2.0.0" in f["title"] and "1.0.0" in f["title"]
+
+
+def test_a_version_that_gets_worse_by_itself_is_found(api, worker, online):
+    """No new version: the same one starts failing (a dependency, a prompt served elsewhere)."""
+    v1 = online["1.0.0"]
+    _monitor(api, assertions=[ERROR_REPLY], window_size=10, baseline_size=20, min_increase=0.1)
+    t0 = datetime.now(UTC) - timedelta(hours=1)
+    for i in range(30):
+        reply = "İşleminizi tamamlayamıyorum." if i >= 20 else "İade tamamlandı."
+        _ingest(api, v1, t0 + timedelta(seconds=10 * i), None, reply=reply)
+    worker.drain()
+
+    (f,) = _live_regressions(api)
+    ev = api.get(f"/findings/{f['id']}")["evidence"]
+    assert ev["comparison"] == "drift" and ev["agent_version"] == "1.0.0"
+    assert ev["current"]["rate"] == 1.0 and ev["baseline"]["rate"] == 0.0
+    # the title follows the evidence: it opened at a lower rate and kept rising
+    assert f["title"].endswith("rose from 0% to 100%"), f["title"]

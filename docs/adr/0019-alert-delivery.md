@@ -34,7 +34,9 @@ Delivery talks to systems outside the platform, so it has to:
    with exponential backoff, up to `AGENTREL_ALERT_MAX_ATTEMPTS` (default 6). Other 4xx
    answers and configuration errors (missing secret, SMTP not configured, refused recipient)
    fail at once: retrying cannot fix them. Receivers deduplicate on `X-AgentRel-Delivery`.
-   A failed delivery can be retried by an admin from the console.
+   A failed delivery can be retried by an admin from the console. The receiver is called
+   outside any database transaction. A worker whose lease ran out while it waited records a
+   sent alert but not a failure: the attempt that took the job over decides that.
 5. **Secrets are references.** Like model providers, credentials are `secret:NAME`, resolved
    from `AGENTREL_SECRET_NAME` at send time:
    - the HMAC signing secret of a webhook;

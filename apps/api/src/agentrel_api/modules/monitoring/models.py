@@ -92,7 +92,9 @@ class Finding(IdMixin, CreatedMixin, Base):
     monitor_id: Mapped[UUID] = mapped_column(ForeignKey("monitors.id", ondelete="CASCADE"))
     agent_id: Mapped[UUID] = mapped_column(ForeignKey("agents.id", ondelete="CASCADE"))
     kind: Mapped[str] = mapped_column(String(32))
-    key: Mapped[str] = mapped_column(String(100))  # the failing control, or "failure_rate"
+    key: Mapped[str] = mapped_column(
+        String(100)
+    )  # the failing control, or "version:<id>" / "drift:<id>" for a failure rate
     title: Mapped[str] = mapped_column(String(300))
     severity: Mapped[str] = mapped_column(String(16))
     status: Mapped[str] = mapped_column(String(16), default="open")

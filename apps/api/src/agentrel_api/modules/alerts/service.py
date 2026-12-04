@@ -454,32 +454,53 @@ def emit_finding(db: Session, f: Any, event_type: str) -> int:
 # ----------------------------------------------------------------------------- sending
 
 
-def _attempt(db: Session, d: AlertDelivery, c: AlertChannel | None) -> tuple[bool, DeliveryError | None]:
-    if c is None or not c.enabled:
-        return False, DeliveryError("the channel is disabled or was deleted", retryable=False)
+def _send(
+    kind: str, config: dict[str, Any], payload: dict[str, Any], delivery_id: str
+) -> tuple[dict[str, Any] | None, DeliveryError | None]:
     try:
-        res = send(c.kind, c.config or {}, d.payload, str(d.id))
+        return send(kind, config, payload, delivery_id), None
     except DeliveryError as exc:
-        return False, exc
+        return None, exc
     except Exception as exc:  # noqa: BLE001 - an unexpected sender bug is recorded and retried
-        return False, DeliveryError(f"{type(exc).__name__}: {exc}", retryable=True)
-    d.status, d.sent_at, d.response_status, d.last_error = "sent", utcnow(), res.get("status"), None
-    return True, None
+        return None, DeliveryError(f"{type(exc).__name__}: {exc}", retryable=True)
 
 
 def handle_deliver(job: ClaimedJob) -> None:
+    """Sends one delivery. The receiver is called outside any transaction (ADR-0002). A sent
+    alert is recorded whichever attempt sent it; a failure only while this attempt still holds
+    the job, so a worker whose lease ran out while it waited cannot mark failed an alert that
+    the attempt after it sent, nor stop that attempt's retries."""
+    delivery_id = UUID(job.payload["delivery_id"])
     with session_scope() as db:
-        d = db.get(AlertDelivery, UUID(job.payload["delivery_id"]))
+        d = db.get(AlertDelivery, delivery_id)
         if d is None or d.status == "sent":
             return
         c = db.get(AlertChannel, d.channel_id)
         d.attempts, d.updated_at = d.attempts + 1, utcnow()
-        ok, err = _attempt(db, d, c)
-        if ok:
+        target = (c.kind, dict(c.config or {})) if c is not None and c.enabled else None
+        payload = dict(d.payload)
+    res: dict[str, Any] | None
+    err: DeliveryError | None
+    if target is None:
+        res, err = None, DeliveryError("the channel is disabled or was deleted", retryable=False)
+    else:
+        res, err = _send(target[0], target[1], payload, str(delivery_id))
+    with session_scope() as db:
+        d = db.get(AlertDelivery, delivery_id, with_for_update=True)
+        if d is None or d.status == "sent":
+            return
+        # a sent alert is a fact whichever attempt sent it; a failure counts only for the
+        # attempt that still holds the job
+        if err is not None and not queue.holds(db, job):
+            log.warning("alert failure dropped: the job was taken over", extra={"delivery": str(delivery_id)})
+            return
+        if err is None:
+            assert res is not None
+            d.status, d.sent_at, d.response_status, d.last_error = "sent", utcnow(), res.get("status"), None
+            d.updated_at = utcnow()
             log.info("alert sent", extra={"delivery": str(d.id), "event": d.event_type})
             return
-        assert err is not None
-        d.last_error, d.response_status = str(err)[:2000], err.status
+        d.last_error, d.response_status, d.updated_at = str(err)[:2000], err.status, utcnow()
         if not err.retryable:
             d.status = "failed"
             log.warning("alert failed", extra={"delivery": str(d.id), "error": str(err)[:200]})
@@ -538,7 +559,10 @@ def test_channel(db: Session, p: Principal, c: AlertChannel) -> dict[str, Any]:
     if not c.enabled:
         ok, err = False, DeliveryError("the channel is disabled", retryable=False)
     else:
-        ok, err = _attempt(db, d, c)
+        res, err = _send(c.kind, c.config or {}, d.payload, str(d.id))
+        ok = err is None
+        if res is not None:
+            d.status, d.sent_at, d.response_status, d.last_error = "sent", utcnow(), res.get("status"), None
     if not ok:
         assert err is not None
         d.status, d.last_error, d.response_status = "failed", str(err)[:2000], err.status

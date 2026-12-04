@@ -15,9 +15,11 @@ of it; the older revision stays as evidence and only the newest counts (`current
 
 - a required check with severity `critical` that fails opens (or updates) a critical finding:
   one occurrence is enough (§4.3);
-- the newest `window_size` decided results are compared with the `baseline_size` before them;
-  a failure rate at least `min_increase` higher, with non-overlapping 95% Wilson intervals,
-  opens a regression finding. Inconclusive results are left out of both rates.
+- failure rates are compared per agent version (`detect_regression`): the newest
+  `window_size` decided results of a version against the version it replaces (`version`) and
+  against its own `baseline_size` before them (`drift`). A rate at least `min_increase`
+  higher, with non-overlapping 95% Wilson intervals, opens a regression finding.
+  Inconclusive results are left out of both rates.
 
 Findings stay until a person resolves them, typically by saving a regression test made from
 one of the failed traces (`regression_draft`), so the failure is checked before every release.
@@ -449,7 +451,7 @@ def _check_once(db: Session, m: Monitor, trace: Trace, trace_id: str) -> bool:
         ):
             _critical(db, m, trace, r, (c.get("assertion") or {}).get("description"))
     if status in ("passed", "failed"):
-        detect_regression(db, m)
+        detect_regression(db, m, trace.agent_version_id)
     return True
 
 
@@ -485,6 +487,7 @@ def _open(
         f = _live(db, m, kind, key)
         if f is not None:
             f.last_seen_at, f.updated_at, f.evidence = now, now, ev
+            f.title = title[:300]  # a rate in the title follows the evidence
             f.trace_ids = list(dict.fromkeys([*traces, *(f.trace_ids or [])]))[:_TRACE_SAMPLES]
             f.occurrences = (
                 f.occurrences + 1
@@ -584,10 +587,21 @@ def _window(rows: Sequence[Any], labels: dict[UUID, str]) -> dict[str, Any]:
     }
 
 
-def detect_regression(db: Session, m: Monitor) -> dict[str, Any] | None:
-    """Compares the newest window of decided results with the baseline before it. Returns the
-    comparison when it is a regression (and opens or updates the finding), else None."""
-    rows = db.execute(
+_LOOKBACK = 5000  # newest decided results scanned to find the version a new one replaces
+
+
+def _decided_filter(m: Monitor) -> ColumnElement[bool]:
+    return and_(
+        OnlineEvaluation.monitor_id == m.id,
+        OnlineEvaluation.monitor_version == m.version,
+        OnlineEvaluation.status.in_(("passed", "failed")),
+        current_only(),
+    )
+
+
+def _decided(db: Session, m: Monitor, version_id: UUID, limit: int) -> Sequence[Any]:
+    """The newest decided results of one agent version, newest first."""
+    return db.execute(
         select(
             OnlineEvaluation.trace_id,
             OnlineEvaluation.status,
@@ -595,25 +609,69 @@ def detect_regression(db: Session, m: Monitor) -> dict[str, Any] | None:
             OnlineEvaluation.trace_started_at,
             OnlineEvaluation.checks,
         )
-        .where(
-            OnlineEvaluation.monitor_id == m.id,
-            OnlineEvaluation.monitor_version == m.version,
-            OnlineEvaluation.status.in_(("passed", "failed")),
-            current_only(),
-        )
+        .where(_decided_filter(m), OnlineEvaluation.agent_version_id == version_id)
         .order_by(OnlineEvaluation.trace_started_at.desc().nulls_last(), OnlineEvaluation.created_at.desc())
-        .limit(m.window_size + m.baseline_size)
+        .limit(limit)
     ).all()
-    current, baseline = rows[: m.window_size], rows[m.window_size :]
-    if len(current) < m.window_size or len(baseline) < m.window_size:
-        return None  # not enough evidence on one side: no claim either way
-    labels = _version_labels(db, {r.agent_version_id for r in rows if r.agent_version_id})
-    cur, base = _window(current, labels), _window(baseline, labels)
+
+
+def _reference_version(db: Session, m: Monitor, version_id: UUID) -> UUID | None:
+    """The version a newer one is compared with: among the versions seen before it, the one
+    that served last (during a canary, the one it runs next to)."""
+    recent = (
+        select(OnlineEvaluation.agent_version_id, OnlineEvaluation.trace_started_at)
+        .where(_decided_filter(m), OnlineEvaluation.trace_started_at.is_not(None))
+        .order_by(OnlineEvaluation.trace_started_at.desc())
+        .limit(max(_LOOKBACK, 2 * (m.window_size + m.baseline_size)))
+        .subquery()
+    )
+    seen = db.execute(
+        select(
+            recent.c.agent_version_id,
+            func.min(recent.c.trace_started_at).label("first"),
+            func.max(recent.c.trace_started_at).label("last"),
+            func.count().label("n"),
+        )
+        .where(recent.c.agent_version_id.is_not(None))
+        .group_by(recent.c.agent_version_id)
+    ).all()
+    mine = next((r for r in seen if r.agent_version_id == version_id), None)
+    if mine is None:
+        return None
+    older = [r for r in seen if r.agent_version_id != version_id and r.first < mine.first]
+    if not older:
+        return None
+    return max(older, key=lambda r: (r.last, r.n)).agent_version_id
+
+
+def _worse(cur: dict[str, Any], base: dict[str, Any], min_increase: float) -> bool:
     if cur["ci95"] is None or base["ci95"] is None:
-        return None
-    worse = cur["rate"] - base["rate"] >= m.min_increase and cur["ci95"][0] > base["ci95"][1]
-    if not worse:
-        return None
+        return False
+    return bool(cur["rate"] - base["rate"] >= min_increase and cur["ci95"][0] > base["ci95"][1])
+
+
+def detect_regression(db: Session, m: Monitor, version_id: UUID | None) -> list[dict[str, Any]]:
+    """Compares failure rates version by version, so a rollout that mixes two versions in
+    every window cannot hide a worse one. For the agent version of the trace just checked:
+
+    - `version`: its newest `window_size` decided results against the newest `baseline_size`
+      of the version it replaces (`_reference_version`), while both still serve;
+    - `drift`: the same newest results against the `baseline_size` before them of the same
+      version (it got worse with nothing deployed: a dependency, a model behind an alias).
+
+    Each regression opens or updates its own finding. Returns the comparisons that were."""
+    if version_id is None:
+        return []
+    w, b = m.window_size, m.baseline_size
+    rows = _decided(db, m, version_id, w + b)
+    current = rows[:w]
+    if len(current) < w:
+        return []  # not enough evidence for this version: no claim either way
+    ref = _reference_version(db, m, version_id)
+    reference = list(_decided(db, m, ref, b)) if ref else []
+    labels = _version_labels(db, {version_id, *([ref] if ref else [])})
+    me = labels.get(version_id, "unknown")
+    cur = _window(current, labels)
     failing = Counter(
         c.get("control") or c["evaluator"]
         for r in current
@@ -621,25 +679,41 @@ def detect_regression(db: Session, m: Monitor) -> dict[str, Any] | None:
         for c in r.checks
         if c.get("required") and c.get("status") == "FAIL"
     )
-    ev = {
-        "current": cur,
-        "baseline": base,
-        "min_increase": m.min_increase,
-        "failing_checks": dict(failing.most_common()),
-        "monitor_version": m.version,
-    }
     pct = lambda v: f"{v * 100:.0f}%"  # noqa: E731
-    _open(
-        db,
-        m,
-        "failure_rate_regression",
-        "failure_rate",
-        f"{m.name}: failure rate rose from {pct(base['rate'])} to {pct(cur['rate'])}",
-        "high",
-        ev,
-        [r.trace_id for r in current if r.status == "failed"],
-    )
-    return ev
+    found = []
+    for comparison, baseline in (("version", reference), ("drift", list(rows[w:]))):
+        if len(baseline) < w:
+            continue
+        base = _window(baseline, labels)
+        if not _worse(cur, base, m.min_increase):
+            continue
+        ev: dict[str, Any] = {
+            "comparison": comparison,
+            "agent_version": me,
+            "current": cur,
+            "baseline": base,
+            "min_increase": m.min_increase,
+            "failing_checks": dict(failing.most_common()),
+            "monitor_version": m.version,
+        }
+        if comparison == "version":
+            other = labels.get(ref, "unknown") if ref else "unknown"
+            ev["reference_version"] = other
+            title = f"{m.name}: {me} fails {pct(cur['rate'])} of checked traces, {other} {pct(base['rate'])}"
+        else:
+            title = f"{m.name}: failure rate of {me} rose from {pct(base['rate'])} to {pct(cur['rate'])}"
+        _open(
+            db,
+            m,
+            "failure_rate_regression",
+            f"{comparison}:{version_id}",
+            title,
+            "high",
+            ev,
+            [r.trace_id for r in current if r.status == "failed"],
+        )
+        found.append(ev)
+    return found
 
 
 def get_finding(db: Session, p: Principal, finding_id: UUID) -> Finding:

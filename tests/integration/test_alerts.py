@@ -3,6 +3,7 @@
 Receivers are in-process (an HTTP endpoint and an SMTP sink); all data is synthetic.
 """
 
+import contextlib
 import hashlib
 import hmac
 from datetime import UTC, datetime, timedelta
@@ -362,3 +363,68 @@ def test_a_rolled_back_change_sends_no_alert(api, receiver):
             )
             == 0
         )
+
+
+@pytest.mark.parametrize("b_answer", [200, 503])
+def test_a_worker_that_lost_its_delivery_job_does_not_record_its_failure(
+    api,
+    worker,
+    online,  # noqa: F811 - the fixture imported above
+    receiver,
+    secrets_env,
+    monkeypatch,
+    b_answer,
+):
+    """Worker A's lease runs out while it waits on the receiver; worker B takes the job over.
+    A's late answer (a refusal) must not mark the delivery failed: not when B sent it (200),
+    and not while B is still retrying (503), which would stop the retries."""
+    from agentrel_api.core.db import session_scope, utcnow
+    from agentrel_api.modules.alerts import service
+    from agentrel_api.modules.alerts.senders import DeliveryError
+    from agentrel_api.workers import queue
+    from agentrel_api.workers.models import Job
+    from sqlalchemy import update
+
+    ops = _webhook(api, receiver, "ops")
+    api.post(
+        "/alert-rules",
+        {
+            "slug": "crit",
+            "name": "Critical",
+            "channel_id": ops["id"],
+            "events": ["finding.opened"],
+            "min_severity": "critical",
+        },
+    )
+    _monitor(api)
+    receiver.answers = [503, b_answer]  # the first attempt fails, so the delivery waits for a retry
+    _ingest(api, online["2.0.0"], datetime.now(UTC), {"amount": 15000, "approval_id": None})
+    worker.drain()
+    _jobs_due()
+    with session_scope() as s:
+        a = queue.claim(s, "A", 60)
+    assert a is not None and a.kind == "alert.deliver"
+
+    real = service.send
+    calls = []
+
+    def send(kind, config, payload, delivery_id):
+        calls.append(delivery_id)
+        if len(calls) == 1:  # worker A, still waiting on the receiver
+            with session_scope() as s:
+                s.execute(update(Job).where(Job.id == a.id).values(lease_expires_at=utcnow()))
+            with session_scope() as s:
+                b = queue.claim(s, "B", 60)
+            assert b is not None and b.id == a.id
+            with contextlib.suppress(RuntimeError):  # 503: B's job will be retried
+                service.handle_deliver(b)  # B's own attempt
+            raise DeliveryError("receiver answered 400", retryable=False, status=400)
+        return real(kind, config, payload, delivery_id)
+
+    monkeypatch.setattr(service, "send", send)
+    service.handle_deliver(a)
+    (d,) = api.get("/alert-deliveries")["items"]
+    if b_answer == 200:
+        assert d["status"] == "sent", d
+    else:
+        assert d["status"] != "failed" and d["response_status"] == 503, d

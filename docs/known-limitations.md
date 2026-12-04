@@ -156,8 +156,11 @@ Stated plainly so nobody mistakes them for features.
 - A trace counts as complete when every span's parent arrived and every root ended. A child span
   lost under a root that ended leaves no sign of itself, so such a trace looks complete; the
   same test decides `require_complete_traces` for evaluation runs.
-- Failure-rate findings compare count windows per monitor, not per agent version; during a
-  rollout both versions can be in one window (the evidence lists them).
+- Failure-rate findings compare versions by trace counts, not by time or deployment: the
+  version a new one is compared with is the one that served last before it appeared, which is
+  not always the deployment it replaced. The test is the non-overlap of two 95% Wilson
+  intervals, which is conservative: a small rise that matters (a few points on a large
+  volume) can go unreported. There are no SLOs, error budgets or burn-rate alerts.
 - Alerts are at-least-once: a worker that dies after sending but before recording sends the
   same delivery again (receivers deduplicate on `X-AgentRel-Delivery`). There is no digest or
   rate limit per channel, and e-mail needs an SMTP relay set by the operator.

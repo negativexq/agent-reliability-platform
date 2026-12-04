@@ -18,10 +18,11 @@ used `max_attempts`; after that the worker marks them failed and runs their exha
 - Never hold a DB transaction across an agent/HTTP call.
 - Handlers are idempotent: results are keyed `(execution_id, assertion_index)`; execution
   completion is fenced on `attempt`.
-- A handler whose external side effect can outlast its lease (a deployment) records the
-  outcome only while it still holds the job (`queue.holds`, which locks the job row until the
-  write commits). A worker whose lease expired drops its result; the attempt that took over
-  records its own.
+- A handler whose external side effect can outlast its lease records the outcome only while
+  it still holds the job (`queue.holds`, which locks the job row until the write commits). A
+  worker whose lease expired drops its result; the attempt that took over records its own.
+  Deployments do this for every outcome; alert deliveries for failures only, since an alert
+  that went out was sent whichever attempt sent it.
 - At-least-once delivery is assumed; exactly-once *effects* come from idempotent persistence.
 
 ## Rejected

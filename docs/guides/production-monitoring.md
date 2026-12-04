@@ -142,12 +142,23 @@ A monitor opens a finding in two cases:
 | Kind | When |
 |---|---|
 | **Critical check failed** | a required check with severity `critical` fails on any trace (one finding per check) |
-| **Failure rate rose** | the newest `window_size` decided traces (passed or failed) fail at least `min_increase` more often than the `baseline_size` traces before them, **and** the 95% Wilson intervals do not overlap |
+| **Failure rate rose** | compared per agent version (below): the newest `window_size` decided traces (passed or failed) fail at least `min_increase` more often, **and** the 95% Wilson intervals do not overlap |
 
-Inconclusive and errored results count in neither rate. Until there are
-`window_size + baseline_size` decided results, there is no comparison. The evidence shows both
-windows: traces, failures, rate, interval, time range, and the agent versions in each window.
-It also lists which checks failed, so a rise that began with a new version is easy to see.
+Failure rates are compared version by version, each time a trace of a version is checked:
+
+- **A new version against the one it replaces** (`comparison: version`): its newest
+  `window_size` decided traces against the newest `baseline_size` of the version that served
+  last before it appeared. During a canary or a gradual rollout both versions keep serving and
+  are compared side by side. Mixing them in one window would hide a worse version that gets
+  little traffic: 10% of traces failing at 60% move a mixed rate by a few points only.
+- **A version against itself** (`comparison: drift`): its newest `window_size` decided traces
+  against its `baseline_size` before them, for a version that got worse with nothing deployed
+  (a dependency, a model behind an alias).
+
+Each comparison needs at least `window_size` decided traces on both sides; until then there is
+no claim either way. Inconclusive and errored results count in neither rate. The evidence
+shows both sides: traces, failures, rate, interval, time range and versions, and which checks
+failed. A version and a drift regression of the same version are separate findings.
 
 While a finding is live (open or acknowledged), further failures update it, with the count,
 the last-seen time, and the latest 20 trace ids. They do not open new findings. Once it is
