@@ -36,6 +36,18 @@ It masks every span's name, attributes and event attributes and records what it 
 `agentrel.redactions` (a JSON string: OpenTelemetry attributes cannot hold objects), which the
 platform reads like its own markers. Pass `mask=pii_masker([...])` or any text mask to choose.
 
+What the platform masks is the workspace's **personal-data policy** (Settings → Personal data,
+admins; `GET`/`PUT /api/v1/workspace/pii-policy`). The checksum-validated types are always on;
+the policy adds email and phone, which are off by default because they also match addresses and
+numbers that are not personal data, and up to 20 rules of its own: a name and an RE2 regular
+expression (`customer_no` / `CUST-\d{6}` masks `CUST-482913` as `[CUSTOMER_NO]`). RE2 runs in
+linear time, so no rule can stall ingestion; back-references and lookaround are refused when the
+policy is saved, as is a pattern that matches the empty string. The same policy masks traces,
+stored test results and snapshots, security findings and judge prompts. `POST
+/workspace/pii-policy/preview {"policy": …, "text": …}` shows what a policy would mask without
+saving it. A change is audited (`workspace.pii_policy`) and applies from then on: stored data is
+not masked again.
+
 For an exporter that runs next to the agent, create a **telemetry key**: Settings → API keys →
 New API key, *Access: only send traces of <agent>* (or `POST /api/v1/api-keys {"name": …,
 "telemetry_agent": "<slug>"}`, engineer role or higher). It can only call the two ingest

@@ -10,6 +10,7 @@ from collections import defaultdict, deque
 from typing import Any
 from uuid import UUID
 
+from agentrel_guardrails import pii
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
@@ -22,6 +23,7 @@ from agentrel_api.core.auth import (
     generate_key,
     hash_key,
     reader,
+    require,
     telemetry_agent_of,
 )
 from agentrel_api.core.config import get_settings
@@ -31,6 +33,7 @@ from agentrel_api.core.passwords import verify_password
 from agentrel_api.modules.agents.models import Agent
 from agentrel_api.modules.audit.service import record
 from agentrel_api.modules.identity.models import ApiKey, Membership, User, Workspace
+from agentrel_api.modules.tracing import pii_policy
 
 router = APIRouter(tags=["identity"])
 
@@ -324,3 +327,57 @@ def revoke_key(key_id: UUID, p: Principal = Depends(reader), db: Session = Depen
     record(db, p, "api_key.revoke", "api_key", k.id, data={"name": k.name})
     db.commit()
     return {"ok": True}
+
+
+# ------------------------------------------------------------------ personal data policy
+
+
+def _policy_out(stored: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "built_in": sorted(pii.HIGH_CONFIDENCE),
+        "types": list(stored.get("types") or []),
+        "rules": [{"name": r["name"], "pattern": r["pattern"]} for r in stored.get("rules") or []],
+    }
+
+
+@router.get("/workspace/pii-policy")
+def get_pii_policy(p: Principal = Depends(reader), db: Session = Depends(get_db)) -> dict[str, Any]:
+    """What the platform masks before storing data or sending it to a model provider: the
+    built-in identifiers, always, and what this workspace adds."""
+    return _policy_out(pii_policy.stored_policy(db, p.workspace_id))
+
+
+@router.put("/workspace/pii-policy")
+def put_pii_policy(
+    body: pii_policy.PiiPolicyIn, p: Principal = Depends(require("admin")), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    """Replaces the workspace's policy. It applies to data stored and prompts sent from now on;
+    what was stored before is not masked again."""
+    ws = db.get(Workspace, p.workspace_id)
+    if ws is None:
+        raise NotFound("workspace not found")
+    ws.pii_policy = body.model_dump()
+    record(
+        db,
+        p,
+        "workspace.pii_policy",
+        "workspace",
+        ws.id,
+        data={"types": body.types, "rules": [r.name for r in body.rules]},
+    )
+    db.commit()
+    return _policy_out(ws.pii_policy)
+
+
+class PolicyPreview(BaseModel):
+    policy: pii_policy.PiiPolicyIn
+    text: str = Field(max_length=10_000)
+
+
+@router.post("/workspace/pii-policy/preview")
+def preview_pii_policy(body: PolicyPreview, p: Principal = Depends(reader)) -> dict[str, Any]:
+    """What a policy would mask in a sample text, without saving it. The response holds only the
+    masked text and masked previews."""
+    policy = pii_policy.compile_policy(body.policy.model_dump())
+    masked, matches = pii.mask(body.text, policy.types, policy.rules)
+    return {"masked": masked, "matches": [{"type": m.type, "preview": m.preview} for m in matches]}

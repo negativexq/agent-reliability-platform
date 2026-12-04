@@ -35,6 +35,8 @@ from agentrel_api.modules.judges.runner import JudgeSnapshot, JudgeTask, run_jud
 from agentrel_api.modules.judges.schema import JudgeDefinition
 from agentrel_api.modules.llm.models import ModelProvider
 from agentrel_api.modules.llm.providers import ProviderSpec
+from agentrel_api.modules.tracing import pii_policy
+from agentrel_api.modules.tracing.pii_policy import PiiPolicy
 from agentrel_api.workers import queue
 from agentrel_api.workers.queue import ClaimedJob
 
@@ -132,7 +134,10 @@ def _providers(db: Session, ws: UUID) -> dict[str, ProviderSpec]:
 
 
 def snapshot(
-    db: Session, jv: JudgeVersion, provider_specs: dict[str, ProviderSpec] | None = None
+    db: Session,
+    jv: JudgeVersion,
+    provider_specs: dict[str, ProviderSpec] | None = None,
+    pii: PiiPolicy | None = None,
 ) -> JudgeSnapshot:
     judge = db.get(Judge, jv.judge_id)
     assert judge is not None
@@ -144,6 +149,7 @@ def snapshot(
         digest=jv.digest,
         definition=jv.definition,
         provider=specs.get(jv.definition["provider"]),
+        pii=pii if pii is not None else pii_policy.load(db, jv.workspace_id),
     )
 
 
@@ -164,12 +170,13 @@ def pin_judges(db: Session, ws: UUID) -> dict[str, Any]:
 
 def llm_services(db: Session, ws: UUID, run_config: dict[str, Any]) -> LlmServices:
     specs = _providers(db, ws)
+    policy = pii_policy.load(db, ws)
     pins = (run_config or {}).get("llm") or {}
     judges: dict[str, JudgeSnapshot] = {}
     for slug, vid in (pins.get("judges") or {}).items():
         jv = db.get(JudgeVersion, UUID(vid))
         if jv is not None:
-            judges[slug] = snapshot(db, jv, specs)
+            judges[slug] = snapshot(db, jv, specs, policy)
     return LlmServices(
         judges=judges,
         default_judge=pins.get("default_judge"),

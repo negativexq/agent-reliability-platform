@@ -9,8 +9,9 @@ addresses and free-form identifiers are not detected.
 """
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from typing import Protocol
 
 PII_TYPES = ("credit_card", "tr_national_id", "iban", "email", "phone")
 HIGH_CONFIDENCE = frozenset({"credit_card", "tr_national_id", "iban"})
@@ -21,6 +22,18 @@ _IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b
 _EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,24}\b")
 _PHONE = re.compile(r"(?<!\d)(?:\+90[ -]?|0)?5\d{2}[ -]?\d{3}[ -]?\d{2}[ -]?\d{2}(?!\d)")
 MAX_SCAN_CHARS = 200_000
+
+
+class _Match(Protocol):
+    def start(self) -> int: ...
+    def end(self) -> int: ...
+    def group(self, n: int = 0) -> str: ...
+
+
+class Finder(Protocol):
+    """A compiled pattern (`re` or RE2): what a custom rule needs."""
+
+    def finditer(self, text: str) -> Iterable[_Match]: ...
 
 
 @dataclass(frozen=True)
@@ -77,18 +90,22 @@ def _preview(kind: str, raw: str) -> str:
     return "*" * len(digits)
 
 
-def detect(text: str, types: Sequence[str] | None = None) -> list[PiiMatch]:
-    """All PII matches in `text` (non-overlapping, ordered by position)."""
+def detect(
+    text: str, types: Sequence[str] | None = None, extra: Sequence[tuple[str, Finder]] = ()
+) -> list[PiiMatch]:
+    """All PII matches in `text` (non-overlapping, ordered by position). `extra` adds custom
+    rules, `(name, compiled pattern)`, checked after the built-in types; a custom match's
+    preview is its tag, `[NAME]`, since its format says nothing about what may be shown."""
     if not text:
         return []
     text = text[:MAX_SCAN_CHARS]
     wanted = set(types or PII_TYPES)
     found: list[PiiMatch] = []
 
-    def add(kind: str, m: re.Match[str]) -> None:
-        if any(not (m.end() <= f.start or m.start() >= f.end) for f in found):
+    def add(kind: str, m: _Match, preview: str | None = None) -> None:
+        if m.end() <= m.start() or any(not (m.end() <= f.start or m.start() >= f.end) for f in found):
             return
-        found.append(PiiMatch(kind, m.start(), m.end(), _preview(kind, m.group(0))))
+        found.append(PiiMatch(kind, m.start(), m.end(), preview or _preview(kind, m.group(0))))
 
     if "iban" in wanted:
         for m in _IBAN.finditer(text):
@@ -109,12 +126,17 @@ def detect(text: str, types: Sequence[str] | None = None) -> list[PiiMatch]:
     if "phone" in wanted:
         for m in _PHONE.finditer(text):
             add("phone", m)
+    for name, finder in extra:
+        for m in finder.finditer(text):
+            add(name, m, f"[{name.upper()}]")
     return sorted(found, key=lambda f: f.start)
 
 
-def mask(text: str, types: Sequence[str] | None = None) -> tuple[str, list[PiiMatch]]:
+def mask(
+    text: str, types: Sequence[str] | None = None, extra: Sequence[tuple[str, Finder]] = ()
+) -> tuple[str, list[PiiMatch]]:
     """Replaces every detected value with its masked preview. Returns (masked text, matches)."""
-    matches = detect(text, types)
+    matches = detect(text, types, extra)
     if not matches:
         return text, []
     out, pos = [], 0

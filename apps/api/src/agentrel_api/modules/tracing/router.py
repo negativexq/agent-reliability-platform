@@ -20,7 +20,7 @@ from agentrel_api.core.pagination import page
 from agentrel_api.modules.agents.models import Agent, AgentVersion
 from agentrel_api.modules.evaluations.models import EvaluationResult, ScenarioExecution
 from agentrel_api.modules.monitoring import service as monitoring
-from agentrel_api.modules.tracing import metrics, sessions, usage
+from agentrel_api.modules.tracing import metrics, pii_policy, sessions, usage
 from agentrel_api.modules.tracing import span_cursor as span_cursor_lib
 from agentrel_api.modules.tracing.models import Span, Trace, TraceSession
 from agentrel_api.modules.tracing.normalize import (
@@ -254,7 +254,8 @@ def _store(
 @router.post("/traces/ingest", status_code=202)
 def ingest_native(body: NativeIngest, db: Session = Depends(get_db), p: Principal = Depends(ingester)):
     try:
-        spans = [normalize_span(s) for s in body.spans]
+        policy = pii_policy.load(db, p.workspace_id)
+        spans = [normalize_span(s, policy=policy) for s in body.spans]
     except (SpanFormatError, ValueError) as exc:
         raise ValidationFailed(f"invalid span: {exc}") from exc
     return _store(db, p, spans, body.agent_version_id)
@@ -314,9 +315,12 @@ def ingest_otlp(
     """OTLP/HTTP trace export, protobuf (what OpenTelemetry SDK exporters send by default) or
     JSON, optionally gzipped. `/otlp/v1/traces` is the same endpoint at the path exporters
     derive from `OTEL_EXPORTER_OTLP_ENDPOINT=<api>/api/v1/otlp`."""
+    policy = pii_policy.load(db, p.workspace_id)
     try:
         spans = (
-            from_otlp_protobuf(body.data) if body.protobuf else from_otlp_json(json.loads(body.data or b"{}"))
+            from_otlp_protobuf(body.data, policy=policy)
+            if body.protobuf
+            else from_otlp_json(json.loads(body.data or b"{}"), policy=policy)
         )
     except (SpanFormatError, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise ValidationFailed(f"invalid OTLP payload: {exc}") from exc

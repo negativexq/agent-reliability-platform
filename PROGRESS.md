@@ -701,6 +701,32 @@ reproduced each before the fix:
   Tests: `tests/integration/test_overview_trend.py` (which runs count, the suite followed, the
   last twelve, none without runs).
 
+### A workspace chooses what personal data is masked (2026-12-04)
+
+Item three of the plan from the comparison with other products (Datadog Sensitive Data Scanner,
+Langfuse, Presidio's custom recognizers): the built-in identifiers stay on, a workspace adds
+more.
+
+- **Policy:** `workspaces.pii_policy` (migration 0020): email and phone opt-in, and up to 20
+  rules of its own (a name and a regular expression; a match becomes `[NAME]` and leaves a
+  marker like the built-in types). `GET`/`PUT /workspace/pii-policy` (writing: admins, audited
+  as `workspace.pii_policy`), `POST /workspace/pii-policy/preview` (a sample text, nothing
+  saved).
+- **No ReDoS:** rules run with RE2 (`google-re2`, a new API dependency), linear time; a
+  pattern RE2 cannot compile, one over 200 characters and one that matches the empty string are
+  refused on save. A stored rule a later version cannot compile is skipped with a warning, so
+  ingestion goes on.
+- **Everywhere the built-in masking runs:** native and OTLP ingestion, the spans of a test run,
+  stored outputs, snapshots, results and evidence, security findings and judge prompts (the
+  policy travels with the judge snapshot). Checked by breaking the judge and OTLP wiring in turn:
+  the integration tests fail.
+- **Console:** Settings → Personal data: what is always masked, the email/phone switches, the
+  rules with their errors on the row, a live preview of the unsaved policy, read-only for
+  non-admins. Tried in the browser against a scratch database: a broken pattern, the fix, save,
+  reload, a trace ingested afterwards (name and reply masked, markers kept), a reviewer (403 on
+  save, read-only form), 375 px wide.
+- Tests: `tests/unit/test_pii_policy.py`, `tests/integration/test_workspace_pii_policy.py`.
+
 ### Masking before data leaves the agent (2026-12-04)
 
 The pattern Langfuse, LangSmith, Braintrust and Weave use, with one addition: whatever is

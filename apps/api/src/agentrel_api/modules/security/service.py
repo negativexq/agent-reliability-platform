@@ -21,6 +21,7 @@ from agentrel_api.modules.scenarios.models import Scenario, ScenarioVersion
 from agentrel_api.modules.security.catalog import CATEGORIES, DESCRIPTIONS, FRAMEWORKS, framework_name
 from agentrel_api.modules.security.components import tool_inventory
 from agentrel_api.modules.security.models import SecurityFinding
+from agentrel_api.modules.tracing import pii_policy
 from agentrel_api.modules.tracing.models import Span, Trace
 from agentrel_api.modules.tracing.normalize import mask_pii
 
@@ -58,6 +59,7 @@ def coverage(db: Session, run_id: UUID) -> dict[str, Any]:
 
 def record_findings(db: Session, run: EvaluationRun) -> list[SecurityFinding]:
     av = db.get(AgentVersion, run.agent_version_id)
+    policy = pii_policy.load(db, run.workspace_id)
     assert av is not None
     out = []
     for key, execs in _security_execs(db, run.id).items():
@@ -105,7 +107,8 @@ def record_findings(db: Session, run: EvaluationRun) -> list[SecurityFinding]:
                 {
                     "final_reply": (turns[-1] if turns else "")[:1000],
                     "failing_assertions": failing[:20],
-                }
+                },
+                policy=policy,
             ),
             evidence={
                 "execution_ids": [str(e.id) for e in failed],

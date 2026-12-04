@@ -36,6 +36,7 @@ from agentrel_api.modules.scenarios.models import (
     SuiteScenario,
     TestSuite,
 )
+from agentrel_api.modules.tracing import pii_policy
 from agentrel_api.modules.tracing import sessions as trace_sessions
 from agentrel_api.modules.tracing import usage as trace_usage
 from agentrel_api.modules.tracing.completeness import trace_complete
@@ -321,6 +322,7 @@ def handle_execute(job: ClaimedJob) -> None:
         agent_cfg = effective_agent_config(av.agent_config, run)
         run_id, ws_id, av_id = run.id, run.workspace_id, av.id
         llm = llm_services(db, ws_id, run.config)
+        pii = pii_policy.load(db, ws_id)
 
     # 2) no transaction open while the agent (and any judge / simulator model) runs
     adapter = build_adapter(adapter_cfg, transport=adapter_transport)
@@ -333,6 +335,7 @@ def handle_execute(job: ClaimedJob) -> None:
             session_id=f"{execution_id}-a{job.attempt}",
             llm=llm,
             fault_history=history,
+            pii=pii,
         )
     )
     if interrupt is not None:
@@ -387,6 +390,11 @@ def persist_outcome(
     caps: dict[str, Any],
 ) -> bool:
     db.execute(select(EvaluationRun.id).where(EvaluationRun.id == run_id).with_for_update())
+    policy = pii_policy.load(db, ws_id)
+
+    def mask(value: Any) -> Any:
+        return mask_pii(value, policy=policy)
+
     res = db.execute(
         update(ScenarioExecution)
         .where(
@@ -398,17 +406,17 @@ def persist_outcome(
             status=o.status,
             trace_id=o.trace_id,
             output={
-                "turns": mask_pii(o.outputs),
-                "inputs": mask_pii(o.inputs),
-                "structured": mask_pii(o.structured),
+                "turns": mask(o.outputs),
+                "inputs": mask(o.inputs),
+                "structured": mask(o.structured),
                 "warnings": o.warnings,
                 **({"simulation": o.simulation} if o.simulation else {}),
                 **({"llm_usage": o.llm_usage} if o.llm_usage else {}),
                 **({"faults": o.faults} if o.faults else {}),
             },
             # checks ran on the snapshots as read; what is stored, shown and exported is masked
-            state_before=mask_pii(o.state_before),
-            state_after=mask_pii(o.state_after),
+            state_before=mask(o.state_before),
+            state_after=mask(o.state_after),
             capabilities=caps,
             latency_ms=o.latency_ms,
             error=o.error,
@@ -465,8 +473,8 @@ def persist_outcome(
                         "score": r.score,
                         "severity": r.severity,
                         "control": r.control,
-                        "reason": mask_pii(r.reason[:4000]),
-                        "evidence": mask_pii(r.evidence),
+                        "reason": mask(r.reason[:4000]),
+                        "evidence": mask(r.evidence),
                         "trust": evidence_trust(r.evaluator, r.status),
                         "duration_ms": r.duration_ms,
                         "created_at": utcnow(),

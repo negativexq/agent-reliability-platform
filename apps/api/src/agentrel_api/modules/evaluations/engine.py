@@ -5,6 +5,7 @@ touches the database, so the worker can call it without holding a transaction.
 """
 
 import asyncio
+import functools
 import secrets
 import time
 from dataclasses import dataclass, field
@@ -32,6 +33,7 @@ from agentrel_api.modules.integrations.base import (
 from agentrel_api.modules.integrations.http_adapter import AgentFaultInjector, HttpAgentAdapter
 from agentrel_api.modules.scenarios.schema import Assertion
 from agentrel_api.modules.tracing.normalize import SpanFormatError, normalize_span, to_eval_dict
+from agentrel_api.modules.tracing.pii_policy import DEFAULT_POLICY, PiiPolicy
 
 
 @dataclass
@@ -68,6 +70,8 @@ def _platform_span(
     end: datetime,
     status: str,
     attrs: dict[str, Any],
+    *,
+    policy: PiiPolicy = DEFAULT_POLICY,
 ) -> dict[str, Any]:
     return normalize_span(
         {
@@ -80,7 +84,8 @@ def _platform_span(
             "start_time": start.isoformat(),
             "end_time": end.isoformat(),
             "attributes": {"agentrel.source": "platform", **attrs},
-        }
+        },
+        policy=policy,
     )
 
 
@@ -154,7 +159,11 @@ async def execute_case(
     session_id: str,
     llm: LlmServices | None = None,
     fault_history: list[dict[str, Any]] | None = None,
+    pii: PiiPolicy = DEFAULT_POLICY,
 ) -> ExecutionOutcome:
+    """Runs one case. `pii` is the workspace's personal-data policy: spans are masked with it as
+    they are recorded (the checks read the unmasked replies and snapshots in memory)."""
+    platform_span = functools.partial(_platform_span, policy=pii)
     trace_id = secrets.token_hex(16)
     root_id = secrets.token_hex(8)
     caps = adapter.capabilities.as_dict()
@@ -173,7 +182,7 @@ async def execute_case(
         # refund service was never down) would count as real, even critical, findings.
         reasons = "; ".join(f"{r['target']}/{r['type']}: {r['reason']}" for r in faults.report["rejected"])
         out.spans.append(
-            _platform_span(
+            platform_span(
                 trace_id,
                 root_id,
                 None,
@@ -217,7 +226,7 @@ async def execute_case(
         except AdapterError as exc:
             status, attrs["error"] = "error", str(exc)
             out.spans.append(
-                _platform_span(
+                platform_span(
                     trace_id, turn_span, root_id, f"agent.turn[{i}]", "agent", t0, _now(), status, attrs
                 )
             )
@@ -230,14 +239,14 @@ async def execute_case(
         if reply_marks:  # the agent masked its reply before sending it: what it held
             attrs["agentrel.reply_redactions"] = reply_marks
         out.spans.append(
-            _platform_span(
+            platform_span(
                 trace_id, turn_span, root_id, f"agent.turn[{i}]", "agent", t0, _now(), status, attrs
             )
         )
         turn_spans = []
         for raw in resp.spans:
             try:
-                span = normalize_span(raw, default_trace_id=trace_id)
+                span = normalize_span(raw, default_trace_id=trace_id, policy=pii)
             except (SpanFormatError, ValueError) as exc:
                 out.warnings.append(f"dropped malformed span: {exc}")
                 continue
@@ -253,7 +262,7 @@ async def execute_case(
         if simulator is None:
             return
         out.spans.append(
-            _platform_span(
+            platform_span(
                 trace_id,
                 secrets.token_hex(8),
                 root_id,
@@ -349,7 +358,7 @@ async def execute_case(
     out.latency_ms = sum(out.turn_latencies_ms) if out.turn_latencies_ms else None
     out.spans.insert(
         0,
-        _platform_span(
+        platform_span(
             trace_id,
             root_id,
             None,

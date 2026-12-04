@@ -20,8 +20,9 @@ SIMULATION_ONLY = {"simulation_termination"}
 # Added by the platform when the case was built; the scenario schema re-adds them where needed.
 AUTO_DESCRIPTIONS = {"chaos: faults were injected", "simulation.allowed_tools"}
 _SLUG_BAD = re.compile(r"[^a-z0-9\-_.]+")
-# How tracing.normalize.mask_pii marks masked values: "[TC_KIMLIK]"-style tags or "****1234" previews.
-_MASKED = re.compile(r"\[[A-Z_]{3,}\]|\*{4}")
+# How tracing.normalize.mask_pii marks masked values: "[TR_NATIONAL_ID]"-style tags (a workspace
+# rule's too: "[CUSTOMER_NO]") or "****1234" previews.
+_MASKED = re.compile(r"\[[A-Z][A-Z0-9_]{2,}\]|\*{4}")
 
 
 def _slug(case_key: str, execution_id: str) -> str:

@@ -74,9 +74,10 @@ Stated plainly so nobody mistakes them for features.
   security scenarios are hand-written and the demo agent is a deterministic planner, so they
   show the evaluation machinery, not the robustness of a real LLM agent.
 - **PII detection is regex + checksum** (card/Luhn, TR id check digits, IBAN mod-97, email,
-  phone). It does not detect names, addresses or free-text identifiers (no Presidio). Email
-  and phone are pattern-only and not masked in traces automatically (only high-confidence
-  types are).
+  phone). It does not detect names, addresses or free-text identifiers (no Presidio). Only the
+  checksum-validated types are masked by default; a workspace turns on email and phone, and adds
+  its own RE2 rules, under Settings → Personal data. A policy change applies to data stored
+  from then on: what was stored before is not masked again.
 - **Injection detection is a pattern heuristic** (Turkish + English); trivially evaded by
   paraphrase. It is a signal, never the boundary.
 - **The enforcement boundary exists in the demo backend only.** The platform does not proxy

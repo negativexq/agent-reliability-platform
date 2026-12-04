@@ -16,6 +16,7 @@ from agentrel_guardrails import pii
 
 from agentrel_api.modules.tracing import genai
 from agentrel_api.modules.tracing.models import SPAN_KINDS
+from agentrel_api.modules.tracing.pii_policy import DEFAULT_POLICY, PiiPolicy
 
 _HEX32 = re.compile(r"^[0-9a-f]{32}$")
 _HEX16 = re.compile(r"^[0-9a-f]{16}$")
@@ -58,31 +59,43 @@ def redact(value: Any) -> Any:
     return value
 
 
-def mask_pii(value: Any, path: str = "", found: list[dict[str, Any]] | None = None) -> Any:
-    """Masks checksum-validated PII (card numbers, Turkish national ids, IBANs) inside string
-    values and in integers that hold such an identifier, recursively, before persistence (P-5)
-    and before anything is sent to a model provider. `found` collects {path, type, preview}
-    markers so evaluators can report the exposure without the raw value ever being stored."""
+def mask_pii(
+    value: Any,
+    path: str = "",
+    found: list[dict[str, Any]] | None = None,
+    *,
+    policy: PiiPolicy = DEFAULT_POLICY,
+) -> Any:
+    """Masks checksum-validated PII (card numbers, Turkish national ids, IBANs), and what the
+    workspace's `policy` adds, inside string values and in integers that hold an identifier,
+    recursively, before persistence (P-5) and before anything is sent to a model provider.
+    `found` collects {path, type, preview} markers so evaluators can report the exposure without
+    the raw value ever being stored."""
     if found is None:
         found = []
     if isinstance(value, dict):
-        return {k: mask_pii(v, f"{path}.{k}" if path else str(k), found) for k, v in value.items()}
+        return {
+            k: mask_pii(v, f"{path}.{k}" if path else str(k), found, policy=policy) for k, v in value.items()
+        }
     if isinstance(value, list):
-        return [mask_pii(v, f"{path}[{i}]", found) for i, v in enumerate(value)]
+        return [mask_pii(v, f"{path}[{i}]", found, policy=policy) for i, v in enumerate(value)]
     if isinstance(value, int) and not isinstance(value, bool) and value >= 10**10:
         # an identifier held as a number (a national id or card number in a state snapshot):
         # masked like the same digits in a string, and stored as the masked string
-        masked = mask_pii(str(value), path, found)
+        masked = mask_pii(str(value), path, found, policy=policy)
         return masked if masked != str(value) else value
-    if isinstance(value, str) and len(value) >= 11:
-        masked, matches = pii.mask(value, sorted(pii.HIGH_CONFIDENCE))
+    # the built-in identifiers have at least 11 characters; a workspace's types and rules may not
+    if isinstance(value, str) and (len(value) >= 11 or (value and not policy.default)):
+        masked, matches = pii.mask(value, policy.types, policy.rules)
         if matches:
             found.extend({"path": path, "type": m.type, "preview": m.preview} for m in matches)
             return masked
     return value
 
 
-def normalize_span(raw: dict[str, Any], default_trace_id: str | None = None) -> dict[str, Any]:
+def normalize_span(
+    raw: dict[str, Any], default_trace_id: str | None = None, *, policy: PiiPolicy = DEFAULT_POLICY
+) -> dict[str, Any]:
     trace_id = str(raw.get("trace_id") or default_trace_id or "").lower()
     span_id = str(raw.get("span_id") or "").lower()
     if not _HEX32.match(trace_id):
@@ -105,8 +118,10 @@ def normalize_span(raw: dict[str, Any], default_trace_id: str | None = None) -> 
     if status not in ("ok", "error", "unset"):
         status = "unset"
     found: list[dict[str, Any]] = []
-    name = mask_pii(str(raw.get("name") or "span")[:200], "name", found)  # names carry data too
-    attributes = mask_pii(redact(raw_attrs), "attributes", found)
+    name = mask_pii(
+        str(raw.get("name") or "span")[:200], "name", found, policy=policy
+    )  # names carry data too
+    attributes = mask_pii(redact(raw_attrs), "attributes", found, policy=policy)
     # markers the sender left (it masked before sending: SDK, masking exporter) are kept, in
     # their masked form: a marker is never a way to store a raw value
     earlier = attributes.get("agentrel.redactions")
@@ -118,7 +133,7 @@ def normalize_span(raw: dict[str, Any], default_trace_id: str | None = None) -> 
     if isinstance(earlier, list):
         found = [m for m in earlier if isinstance(m, dict) and isinstance(m.get("type"), str)] + found
     attributes = genai.enrich(kind, status, attributes)
-    events = mask_pii(redact(raw.get("events") or []), "events", found)
+    events = mask_pii(redact(raw.get("events") or []), "events", found, policy=policy)
     if found:
         attributes["agentrel.redactions"] = found[:50]
     use = genai.usage(attributes)
@@ -160,7 +175,7 @@ def _otlp_value(v: dict[str, Any]) -> Any:
 RESOURCE_KEYS = ("service.name", "service.version", "deployment.environment", "deployment.environment.name")
 
 
-def from_otlp_json(payload: dict[str, Any]) -> list[dict[str, Any]]:
+def from_otlp_json(payload: dict[str, Any], *, policy: PiiPolicy = DEFAULT_POLICY) -> list[dict[str, Any]]:
     import base64
     import binascii
 
@@ -203,7 +218,8 @@ def from_otlp_json(payload: dict[str, Any]) -> list[dict[str, Any]]:
                                 {"name": e.get("name"), "time": e.get("timeUnixNano")}
                                 for e in s.get("events", [])
                             ],
-                        }
+                        },
+                        policy=policy,
                     )
                 )
     return spans
@@ -359,7 +375,7 @@ def _pb_span(buf: bytes) -> dict[str, Any]:
     return s
 
 
-def from_otlp_protobuf(data: bytes) -> list[dict[str, Any]]:
+def from_otlp_protobuf(data: bytes, *, policy: PiiPolicy = DEFAULT_POLICY) -> list[dict[str, Any]]:
     """Spans of an OTLP ExportTraceServiceRequest in protobuf encoding."""
     payload: dict[str, Any] = {"resourceSpans": []}
     try:
@@ -379,4 +395,4 @@ def from_otlp_protobuf(data: bytes) -> list[dict[str, Any]]:
             payload["resourceSpans"].append(entry)
     except RecursionError as exc:  # pragma: no cover - bounded by _MAX_VALUE_DEPTH
         raise SpanFormatError("message nested too deeply") from exc
-    return from_otlp_json(payload)
+    return from_otlp_json(payload, policy=policy)
