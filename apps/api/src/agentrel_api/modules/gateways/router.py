@@ -39,6 +39,7 @@ from agentrel_api.modules.gateways.models import (
     GatewayCheckpoint,
     GatewayKey,
     ToolReceipt,
+    UpstreamKey,
 )
 from agentrel_api.modules.identity.models import ApiKey
 
@@ -66,6 +67,14 @@ class GatewayIn(BaseModel):
     agent: str = Field(description="slug or id of the agent whose tool calls go through it")
     description: str = Field(default="", max_length=500)
     keys: list[KeyIn] = Field(min_length=1, max_length=10)
+
+
+class UpstreamKeyIn(BaseModel):
+    key_id: str = Field(pattern=r"^[A-Za-z0-9._:/-]{1,128}$")
+    public_key: str = Field(description="base64 of the raw 32-byte Ed25519 public key")
+    tools: list[str] = Field(
+        default_factory=list, max_length=200, description="the routes it serves; empty means any"
+    )
 
 
 class RevokeIn(BaseModel):
@@ -193,7 +202,25 @@ def _gateway_out(db: Session, g: Gateway, agent_slug: str | None = None) -> dict
         "created_by": g.created_by,
         "created_at": g.created_at,
         "keys": [_key_out(k) for k in keys],
+        "upstream_keys": [
+            _upstream_key_out(k)
+            for k in db.scalars(
+                select(UpstreamKey).where(UpstreamKey.gateway_ref == g.id).order_by(UpstreamKey.created_at)
+            )
+        ],
         "chain": _chain(db, g),
+    }
+
+
+def _upstream_key_out(k: UpstreamKey) -> dict[str, Any]:
+    return {
+        "id": k.id,
+        "key_id": k.key_id,
+        "public_key": k.public_key,
+        "tools": k.tools,
+        "created_by": k.created_by,
+        "created_at": k.created_at,
+        "revoked_at": k.revoked_at,
     }
 
 
@@ -283,6 +310,52 @@ def add_key(
     return _key_out(k)
 
 
+@router.post("/gateways/{gateway_id}/upstream-keys", status_code=201)
+def add_upstream_key(
+    gateway_id: UUID, body: UpstreamKeyIn, p: Principal = Depends(admin), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    """An upstream that signs its own responses (receiver attestation, ADR-0021 §2)."""
+    g = _gateway(db, p, gateway_id)
+    try:
+        rc.load_public_key(body.public_key)
+    except rc.ReceiptError as exc:
+        raise ValidationFailed(f"key '{body.key_id}': {exc}") from exc
+    taken = db.scalar(
+        select(UpstreamKey.id).where(UpstreamKey.gateway_ref == g.id, UpstreamKey.key_id == body.key_id)
+    )
+    if taken:
+        raise Conflict(f"upstream key id '{body.key_id}' is already registered for this gateway")
+    k = UpstreamKey(
+        workspace_id=g.workspace_id,
+        gateway_ref=g.id,
+        key_id=body.key_id,
+        public_key=body.public_key,
+        tools=sorted(set(body.tools)),
+        created_by=p.email,
+    )
+    db.add(k)
+    db.flush()
+    record(db, p, "gateway.upstream_key_add", "gateway", g.id, data={"key_id": k.key_id, "tools": k.tools})
+    db.commit()
+    return _upstream_key_out(k)
+
+
+@router.post("/gateways/{gateway_id}/upstream-keys/{key_ref}/revoke")
+def revoke_upstream_key(
+    gateway_id: UUID, key_ref: UUID, p: Principal = Depends(admin), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    """Attestations by a revoked upstream key no longer verify on receipts that arrive later."""
+    g = _gateway(db, p, gateway_id)
+    k = db.get(UpstreamKey, key_ref)
+    if k is None or k.gateway_ref != g.id:
+        raise NotFound("upstream key not found")
+    if k.revoked_at is None:
+        k.revoked_at = utcnow()
+        record(db, p, "gateway.upstream_key_revoke", "gateway", g.id, data={"key_id": k.key_id})
+    db.commit()
+    return _upstream_key_out(k)
+
+
 @router.post("/gateways/{gateway_id}/keys/{key_ref}/revoke")
 def revoke_key(
     gateway_id: UUID,
@@ -357,6 +430,7 @@ def list_receipts(
                 "execution_id": x.execution_id,
                 "trace_id": x.trace_id,
                 "tool_call_id": x.tool_call_id,
+                "attestation": x.attestation,
                 "payload": x.payload,
                 "envelope": x.envelope,
             }
@@ -410,6 +484,16 @@ def _check_receipt(db: Session, g: Gateway, agent: Agent, model: rc.CallReceipt 
                 raise _Reject("unknown_version", f"version '{vid}' is not a version of '{agent.slug}'")
 
 
+def _upstream_keys(db: Session, g: Gateway, tool: str) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for k in db.scalars(
+        select(UpstreamKey).where(UpstreamKey.gateway_ref == g.id, UpstreamKey.revoked_at.is_(None))
+    ):
+        if not k.tools or tool in k.tools:
+            out[k.key_id] = rc.load_public_key(k.public_key)
+    return out
+
+
 def _store_receipt(db: Session, g: Gateway, opened: rc.Opened, envelope: dict, now: datetime) -> str:
     m = opened.model
     assert isinstance(m, rc.CallReceipt | rc.CloseReceipt)
@@ -436,6 +520,11 @@ def _store_receipt(db: Session, g: Gateway, opened: rc.Opened, envelope: dict, n
             ("conflict", m.seq, {"stored": stored, "received": opened.digest}),
         )
     ctx = m.context
+    attestation = None
+    if isinstance(m, rc.CallReceipt) and m.upstream.attestation:
+        attestation = rc.verify_attestation(
+            m.upstream.attestation, m.upstream.result_digest, _upstream_keys(db, g, m.tool)
+        )
     db.add(
         ToolReceipt(
             workspace_id=g.workspace_id,
@@ -454,6 +543,7 @@ def _store_receipt(db: Session, g: Gateway, opened: rc.Opened, envelope: dict, n
             execution_id=ctx.execution_id,
             trace_id=ctx.trace_id,
             tool_call_id=ctx.tool_call_id,
+            attestation=attestation,
             envelope=envelope,
             payload=opened.payload,
         )

@@ -2,11 +2,12 @@
 
 import asyncio
 import logging
+import time
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy import func, select, tuple_, update
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects.postgresql import distinct_on, insert
 from sqlalchemy.orm import Session
 
 from agentrel_api.core.auth import Principal
@@ -19,8 +20,8 @@ from agentrel_api.modules.audit.service import record
 from agentrel_api.modules.datasets.models import Dataset, DatasetItem, DatasetVersion
 from agentrel_api.modules.deployments.service import retarget_adapter_config, target_still_serving
 from agentrel_api.modules.evaluations.cases import apply_faults, case_from_item, case_from_scenario
-from agentrel_api.modules.evaluations.engine import ExecutionOutcome, execute_case
-from agentrel_api.modules.evaluations.evaluators.registry import evidence_trust
+from agentrel_api.modules.evaluations.engine import ExecutionOutcome, derive_status, execute_case
+from agentrel_api.modules.evaluations.evaluators.registry import RECEIPT_CHECKS, evidence_trust
 from agentrel_api.modules.evaluations.metrics import aggregate
 from agentrel_api.modules.evaluations.models import (
     EXEC_TERMINAL,
@@ -28,6 +29,8 @@ from agentrel_api.modules.evaluations.models import (
     EvaluationRun,
     ScenarioExecution,
 )
+from agentrel_api.modules.evaluations.receipts import match_receipts
+from agentrel_api.modules.gateways.models import Gateway, ToolReceipt
 from agentrel_api.modules.integrations.http_adapter import build_adapter
 from agentrel_api.modules.judges.service import llm_services, pin_judges
 from agentrel_api.modules.scenarios.models import (
@@ -321,6 +324,7 @@ def handle_execute(job: ClaimedJob) -> None:
         case, adapter_cfg = ex.case_snapshot, retarget_adapter_config(av.adapter_config, target)
         agent_cfg = effective_agent_config(av.agent_config, run)
         run_id, ws_id, av_id = run.id, run.workspace_id, av.id
+        gateway = declared_gateway(av.guardrail_config)
         llm = llm_services(db, ws_id, run.config)
         pii = pii_policy.load(db, ws_id)
 
@@ -342,6 +346,8 @@ def handle_execute(job: ClaimedJob) -> None:
         # Simulated crash: the agent already ran (in this attempt's own sandbox), nothing is
         # persisted, the job lease is released by the failure and the queue retries it.
         raise WorkerInterruption(f"injected worker_interruption (fault #{interrupt}, attempt {job.attempt})")
+    if gateway and outcome.status != "error":
+        add_receipt_evidence(outcome, case, ws_id, gateway)
 
     # 3) short transaction: persist idempotently, fenced on attempt
     with session_scope() as db:
@@ -350,6 +356,82 @@ def handle_execute(job: ClaimedJob) -> None:
         )
         if persisted:
             _maybe_finalize(db, run_id, ws_id)
+
+
+def declared_gateway(guardrail_config: dict[str, Any] | None) -> str | None:
+    """The tool gateway an agent version declares its tool calls go through (ADR-0021)."""
+    gw = ((guardrail_config or {}).get("enforcement") or {}).get("gateway")
+    return gw if isinstance(gw, str) and gw else None
+
+
+def _receipts_for(ws_id: UUID, gateway: str, trace_id: str) -> tuple[list[dict[str, Any]], set[str]] | None:
+    with session_scope() as db:
+        g = db.scalar(select(Gateway).where(Gateway.workspace_id == ws_id, Gateway.name == gateway))
+        if g is None:
+            return None
+        rows = db.scalars(
+            select(ToolReceipt)
+            .where(ToolReceipt.gateway_ref == g.id, ToolReceipt.trace_id == trace_id)
+            .order_by(ToolReceipt.seq)
+        ).all()
+        receipts = [
+            {"seq": r.seq, "kind": r.kind, "payload": r.payload, "attestation": r.attestation} for r in rows
+        ]
+        # what the gateway last signed about each tool: enforced at the upstream or not
+        latest = db.execute(
+            select(ToolReceipt.tool, ToolReceipt.mode, ToolReceipt.payload["enforced"].as_boolean())
+            .where(ToolReceipt.gateway_ref == g.id, ToolReceipt.kind == "call")
+            .order_by(ToolReceipt.tool, ToolReceipt.seq.desc())
+            .ext(distinct_on(ToolReceipt.tool))
+        ).all()
+        enforced = {t for t, mode, flag in latest if t and flag and mode == "enforce"}
+        return receipts, enforced
+
+
+def add_receipt_evidence(outcome: ExecutionOutcome, case: dict[str, Any], ws_id: UUID, gateway: str) -> None:
+    """Matches the gateway's receipts for this execution's trace to its tool spans (ADR-0021 §6),
+    waiting up to `receipt_wait_s` for the closing receipt, and adds the `trace_receipt_match`
+    result. Without coverage the checks keep reading the agent's spans as `self_reported`."""
+    deadline = time.monotonic() + get_settings().receipt_wait_s
+    while True:
+        got = _receipts_for(ws_id, gateway, outcome.trace_id)
+        receipts, enforced = got if got is not None else ([], set())
+        ev = match_receipts(
+            outcome.trace_id,
+            outcome.spans,
+            outcome.tool_digests,
+            receipts,
+            gateway=gateway,
+            known_enforced=enforced,
+        )
+        if got is None or ev.covered or time.monotonic() >= deadline:
+            break
+        time.sleep(0.25)
+    if got is None:
+        res = ev.result()
+        res.status, res.score = "INCONCLUSIVE", None
+        res.reason = (
+            f"the version declares tool gateway '{gateway}', which is not registered in this workspace"
+        )
+    else:
+        res = ev.result()
+    outcome.receipts = ev
+    assertions = case.get("assertions") or []
+    for i, r in enumerate(outcome.results[: len(assertions)]):
+        if ev.matched and r.evaluator in RECEIPT_CHECKS:
+            tool = (assertions[i] or {}).get("tool") if isinstance(assertions[i], dict) else None
+            r.evidence = {
+                **r.evidence,
+                "receipt_gateway": {"name": gateway, "enforced": bool(tool and tool in ev.enforced_tools)},
+            }
+    # the match rules out a call around the gateway only for tools whose upstream refuses one
+    called = {x["tool"] for x in ev.rows if x.get("tool")}
+    res.evidence["receipt_gateway"] = {
+        "name": gateway,
+        "enforced": bool(called) and called <= ev.enforced_tools,
+    }
+    outcome.results.append(res)
+    outcome.status = derive_status(outcome.results)
 
 
 def effective_agent_config(agent_config: dict[str, Any], run: EvaluationRun) -> dict[str, Any]:
@@ -413,6 +495,7 @@ def persist_outcome(
                 **({"simulation": o.simulation} if o.simulation else {}),
                 **({"llm_usage": o.llm_usage} if o.llm_usage else {}),
                 **({"faults": o.faults} if o.faults else {}),
+                **({"receipts": o.receipts.summary()} if o.receipts is not None else {}),
             },
             # checks ran on the snapshots as read; what is stored, shown and exported is masked
             state_before=mask(o.state_before),
@@ -475,7 +558,9 @@ def persist_outcome(
                         "control": r.control,
                         "reason": mask(r.reason[:4000]),
                         "evidence": mask(r.evidence),
-                        "trust": evidence_trust(r.evaluator, r.status),
+                        "trust": evidence_trust(
+                            r.evaluator, r.status, receipts=o.receipts, span_id=r.evidence.get("span_id")
+                        ),
                         "duration_ms": r.duration_ms,
                         "created_at": utcnow(),
                     }

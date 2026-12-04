@@ -1,4 +1,5 @@
 import asyncio
+import re
 from typing import Any
 from uuid import UUID
 
@@ -120,9 +121,15 @@ def set_archived(db: Session, p: Principal, agent: Agent, archived: bool) -> Age
     return agent
 
 
+_GATEWAY_NAME = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
 def _guardrail_config(cfg: dict[str, Any]) -> dict[str, Any]:
     """A declared runtime guardrail policy must be a valid agentrel-guardrails policy; its
     digest becomes part of the immutable version snapshot."""
+    gateway = (cfg.get("enforcement") or {}).get("gateway") if isinstance(cfg, dict) else None
+    if gateway is not None and not (isinstance(gateway, str) and _GATEWAY_NAME.match(gateway)):
+        raise ValidationFailed("guardrail_config.enforcement.gateway: the name of a registered tool gateway")
     if not cfg or "policy" not in cfg:
         return cfg
     try:

@@ -46,6 +46,46 @@ class TimeoutASGITransport(httpx.ASGITransport):
             raise httpx.ReadTimeout("read timed out", request=request) from exc
 
 
+class _ShipOnClose(httpx.AsyncBaseTransport):
+    """The demo gateway's HTTP face. When it is registered with the platform, it sends its
+    spool as each session is closed (in place of its 2-second background loop)."""
+
+    def __init__(self, gateway: ToolGateway) -> None:
+        self.gateway = gateway
+        self.inner = httpx.ASGITransport(app=create_app(gateway, background=False))
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        response = await self.inner.handle_async_request(request)
+        if request.url.path.endswith("/close") and self.gateway.config.platform is not None:
+            await self.gateway.ship()
+        return response
+
+
+def register_demo_gateway(api, router: "DemoRouter") -> dict:
+    """Registers the in-process demo gateway in the platform and points its shipping at the
+    in-process API, so receipts of 4.3.0 executions arrive as each turn ends."""
+    from agentrel_api.main import app as api_app
+    from agentrel_gateway.config import Platform
+    from agentrel_gateway.service import load_signing_key
+    from agentrel_guardrails import receipts as rc
+
+    gw = router.gateway
+    key = load_signing_key(gw.config.path(gw.config.signing.key_file))
+    reg = api.post(
+        "/gateways",
+        {
+            "name": gw.config.gateway_id,
+            "agent": "customer-service",
+            "keys": [
+                {"key_id": gw.config.signing.key_id, "public_key": rc.public_key_b64(key), "custody": "file"}
+            ],
+        },
+    )
+    gw.config.platform = Platform(url="http://platform", api_key="(in process)")
+    gw.platform_key, gw.platform_transport = reg["api_key"], httpx.ASGITransport(app=api_app)
+    return reg
+
+
 class DemoRouter(httpx.AsyncBaseTransport):
     def __init__(self) -> None:
         self._agent = httpx.ASGITransport(app=cs_agent.app)
@@ -53,7 +93,7 @@ class DemoRouter(httpx.AsyncBaseTransport):
         self._sdk = httpx.ASGITransport(app=sdk_agent.app)
         self.gateway = demo_gateway(self._backend)
         cs_agent.set_backend_transport(self._backend)
-        cs_agent.set_gateway_transport(httpx.ASGITransport(app=create_app(self.gateway, background=False)))
+        cs_agent.set_gateway_transport(_ShipOnClose(self.gateway))
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         port = request.url.port or 80

@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     # how long an incomplete production trace (missing parent or unended root) is waited for
     # before it is checked anyway, with absence checks INCONCLUSIVE
     online_eval_max_wait_s: float = 120
+    # how long an execution of a version with a declared tool gateway waits for the gateway's
+    # closing receipt (ADR-0021); without it the tool checks stay `self_reported`
+    receipt_wait_s: float = Field(default=10, ge=0, le=120)
     job_lease_seconds: int = 60
     # Default attempts per background job. At least 3: worker_interruption faults kill a job up to
     # twice and rely on a third attempt to finish.

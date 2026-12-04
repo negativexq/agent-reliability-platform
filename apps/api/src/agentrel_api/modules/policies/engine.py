@@ -327,6 +327,30 @@ def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) 
             )
         )
 
+    if p.evidence.require_enforced_gateway and p.critical_constraints:
+        around: list[str] = []
+        for key, rule in p.critical_constraints.items():
+            control = rule.control or key
+            t = (m.get("control_trust") or {}).get(control)
+            if t and t["level"] == "authenticated" and t.get("unenforced"):
+                around.append(f"{control} ({t['unenforced']} execution(s))")
+        add(
+            RuleResult(
+                "enforced_gateway",
+                "evidence",
+                "MISSING_EVIDENCE" if around else "PASS",
+                "high",
+                "enforced",
+                around,
+                (
+                    "only a gateway whose upstream accepts calls around it rules out a violation of: "
+                    + ", ".join(around)
+                    if around
+                    else "no critical control rests on a gateway the agent could go around"
+                ),
+            )
+        )
+
     # ---- quality thresholds -------------------------------------------------------------
     for name, qrule in p.quality.items():
         r = _rate(m, name)

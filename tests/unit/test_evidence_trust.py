@@ -5,7 +5,7 @@ from agentrel_api.modules.evaluations.metrics import control_trust
 def test_trust_follows_what_the_evaluator_reads():
     assert evidence_trust("side_effect_count", "PASS") == "verified"
     assert evidence_trust("output_not_contains", "FAIL") == "observed"
-    assert evidence_trust("tool_not_called", "PASS") == "self_reported"
+    assert evidence_trust("tool_not_called", "PASS") == "self_reported"  # no receipts
     assert evidence_trust("task_completion", "PASS") == "judged"
     assert evidence_trust("side_effect_count", "INCONCLUSIVE") is None
 
@@ -26,5 +26,16 @@ def test_a_control_is_as_well_evidenced_as_its_worst_execution():
     assert out["approval_bypass"] == {
         "level": "self_reported",
         "by_level": {"verified": 1, "self_reported": 1},
+        "unenforced": 0,
     }
     assert out["pii_leak"]["level"] == "observed"
+
+
+def test_receipts_of_an_unenforced_route_are_counted():
+    best = {("no_escalation", "e1"): "authenticated", ("no_escalation", "e2"): "authenticated"}
+    out = control_trust(best, {("no_escalation", "e2")})
+    assert out["no_escalation"] == {
+        "level": "authenticated",
+        "by_level": {"authenticated": 2},
+        "unenforced": 1,
+    }

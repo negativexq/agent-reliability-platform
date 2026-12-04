@@ -257,6 +257,32 @@ def load_public_key(text: str) -> Ed25519PublicKey:
     return Ed25519PublicKey.from_public_bytes(raw)
 
 
+ATTESTATION_STATES = ("verified", "bad_signature", "unknown_key", "malformed")
+
+
+def verify_attestation(
+    attestation: Mapping[str, Any] | None, result_digest: str | None, keys: Mapping[str, Ed25519PublicKey]
+) -> str | None:
+    """An upstream's signature over what it did (ADR-0021 §2): Ed25519 over the ASCII result
+    digest `sha256:<hex>`. None when there is no attestation; otherwise one of
+    ATTESTATION_STATES. `keys` are the upstream keys registered for the receipt's tool."""
+    if not attestation:
+        return None
+    key_id, sig = attestation.get("key_id"), attestation.get("sig")
+    if not isinstance(key_id, str) or not isinstance(sig, str) or not result_digest:
+        return "malformed"
+    key = keys.get(key_id)
+    if key is None:
+        return "unknown_key"
+    try:
+        key.verify(_b64decode(sig, "attestation signature", "malformed"), result_digest.encode())
+    except ReceiptError:
+        return "malformed"
+    except InvalidSignature:
+        return "bad_signature"
+    return "verified"
+
+
 def pae(payload_type: str, payload: bytes) -> bytes:
     """DSSE pre-authentication encoding: what is actually signed."""
     t = payload_type.encode()

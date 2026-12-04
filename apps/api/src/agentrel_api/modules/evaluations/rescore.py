@@ -7,7 +7,8 @@ is a preview, so an edited check can be tried before anyone runs the agent again
 
 Only deterministic checks are re-run. LLM judges are not re-asked (cost, non-determinism) and
 latency cannot be re-measured offline: their recorded results are kept as they were and listed as
-carried over, so the re-scored status stays comparable with the stored one.
+carried over, so the re-scored status stays comparable with the stored one. So is the match of the
+trace against a tool gateway's receipts (ADR-0021): it is not a check of the scenario.
 """
 
 from collections import Counter, defaultdict
@@ -22,7 +23,7 @@ from agentrel_api.modules.evaluations.cases import apply_faults, case_from_scena
 from agentrel_api.modules.evaluations.engine import derive_status
 from agentrel_api.modules.evaluations.evaluators.base import EvaluationResult as Result
 from agentrel_api.modules.evaluations.evaluators.base import Status
-from agentrel_api.modules.evaluations.evaluators.registry import is_semantic
+from agentrel_api.modules.evaluations.evaluators.registry import RECEIPT_MATCH, is_semantic
 from agentrel_api.modules.evaluations.models import EvaluationResult, ScenarioExecution
 from agentrel_api.modules.scenarios.models import Scenario, ScenarioVersion
 from agentrel_api.modules.scenarios.schema import Assertion
@@ -137,7 +138,7 @@ def rescore(db: Session, workspace_id: UUID, run_id: UUID, source: Source) -> di
                 r.required,
             )
             for r in stored[ex.id]
-            if is_semantic(r.evaluator) or r.evaluator == "latency_threshold"
+            if is_semantic(r.evaluator) or r.evaluator in ("latency_threshold", RECEIPT_MATCH)
         ]
         carried.update(r.evaluator for r in kept)
         after = derive_status([*results, *kept])

@@ -90,8 +90,12 @@ class EvidenceRules(_Strict):
     require_complete_traces: bool = True
     require_state_verification: bool = False
     # The weakest evidence that may rule out a critical violation (ADR-0018): `observed` refuses
-    # controls that only agent-reported spans vouch for, `verified` needs the system of record.
-    min_critical_trust: Literal["self_reported", "observed", "verified"] | None = None
+    # controls that only agent-reported spans vouch for, `authenticated` needs a tool gateway's
+    # signed receipts (ADR-0021) or better, `verified` needs the system of record.
+    min_critical_trust: Literal["self_reported", "observed", "authenticated", "verified"] | None = None
+    # A critical control that only receipts vouch for counts only if the gateway's upstream
+    # refuses calls without its token (`enforced`); otherwise the agent could have gone around it.
+    require_enforced_gateway: bool = False
 
 
 class JudgeRules(_Strict):

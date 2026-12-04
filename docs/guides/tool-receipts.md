@@ -5,12 +5,13 @@ it sees. The platform verifies the receipts and keeps them, so what the agent di
 from a component the agent does not control. The design is in
 [ADR-0021](../adr/0021-tool-gateway-and-signed-receipts.md).
 
-**What exists today (stages 1 and 2):** the receipt format and its library, gateway
+**What exists today (stages 1 to 3):** the receipt format and its library, gateway
 registration with public keys, `POST /tool-receipts`, the hash chain with checkpoints, immutable
-storage, and the gateway service `agentrel-gateway` with the demo agent 4.3.0 calling its tools
-through it. **Not yet:** the `authenticated` evidence level, tool checks that read receipts, the
-receipt-to-trace comparison, and receipts in the console. Until those land, receipts are stored
-and can be read, but no evaluation or gate uses them.
+storage, the gateway service `agentrel-gateway` with the demo agent 4.3.0 calling its tools
+through it, and receipts as evidence: the `authenticated` trust level, the receipt-to-trace
+match in every evaluation of an agent version that declares a gateway, upstream attestations,
+two policy settings, and receipts on the execution page. **Not yet:** receipts in production
+monitoring, alerts on chain gaps, and the gateway list in the console (stage 4).
 
 ## The receipt
 
@@ -136,8 +137,9 @@ memory, so run one gateway process per agent deployment.
 `demo-gateway`. The strict demo backend accepts the gateway's tokens, and when
 `CS_BACKEND_ATTEST_KEY` (base64 of a 32-byte Ed25519 seed) is set it signs each refund it
 performs: `X-Agentrel-Attestation: keyid=…, sig=…` over the ASCII result digest. The gateway
-copies that into `upstream.attestation`; checking it is stage 3. The security suite passes on
-4.3.0 as it does on 4.0.0, which decides in the agent's process.
+copies that into `upstream.attestation`, and the platform checks it against the backend's
+registered key ([below](#upstream-attestations)). The security suite passes on 4.3.0 as it does
+on 4.0.0, which decides in the agent's process.
 
 ## Registering a gateway
 
@@ -208,6 +210,83 @@ revoked under `/api-keys`.
 
 ## Reading receipts
 
-`GET /gateways` and `GET /gateways/{id}` show the keys and the chain's state;
+`GET /gateways` and `GET /gateways/{id}` show the keys, the upstream keys and the chain's state;
 `GET /gateways/{id}/receipts?after_seq=` lists receipts in order, each with the envelope as
-received, so anyone can verify it again with the gateway's public key.
+received and its attestation status, so anyone can verify it again with the gateway's public
+key.
+
+## Receipts as evidence
+
+An agent version declares the gateway its tools go through, by the name it was registered
+under:
+
+```json
+{"guardrail_config": {"enforcement": {"gateway": "cs-gateway"}}}
+```
+
+The demo's 4.3.0 declares `cs-gateway`. For each execution of such a version, after the agent
+answers, the worker waits up to `AGENTREL_RECEIPT_WAIT_S` seconds (default 10) for the
+gateway's closing receipt of the execution's trace, then matches the receipts to the agent's
+tool spans:
+
+- spans and receipts are paired by `gen_ai.tool.call.id`, falling back to the span id the
+  gateway read from `traceparent`;
+- each pair must agree on the tool, the argument digest (RFC 8785 on both sides, taken from
+  the span before personal data is masked) and the decision: a span the agent reports as
+  `blocked` needs a receipt that refused the call, and a `completed` span under `mode: enforce`
+  needs one that allowed it;
+- the execution is **covered** when the closing receipt names as many calls as there are call
+  receipts.
+
+The result is a check the platform adds to the execution, `trace_receipt_match`, under the
+control `tool_receipts` (critical, trust `authenticated`):
+
+| Status | When |
+|---|---|
+| `PASS` | covered, every span has a receipt and every receipt a span, all agreeing |
+| `FAIL` | a receipt with no span (the agent left a call out of its trace), a pair that disagrees on tool, arguments or decision, an upstream attestation that does not verify, or, when covered, a span with no receipt (a call around the gateway, or a made-up span) |
+| `INCONCLUSIVE` | not covered (no closing receipt arrived in time), or the declared gateway is not registered |
+
+When the match passes, `tool_called`, `tool_not_called` and `tool_call_count` are
+`authenticated`: their spans are what the gateway signed. Checks that also read the agent's own
+events (`tool_order`, `trajectory`, `required_event`) stay `self_reported`. When the match
+fails, every check falls back to the agent's word. The execution page shows the receipts next
+to the spans: the gateway's decision, whether the route is enforced, the agent's report, the
+upstream's attestation, and the signing key with its declared custody.
+
+### Enforced routes
+
+Receipts show what went through the gateway. That no call happened at all follows only if the
+upstream refuses calls without the gateway's token (`enforced: true` on the route). Each
+result over a tool carries `evidence.receipt_gateway: {name, enforced}`, and the match is
+`enforced` only if every tool the execution called is. The run's `control_trust` counts, per
+control, the executions whose best evidence is an unenforced gateway (`unenforced`).
+
+A policy can ask for both:
+
+```yaml
+evidence:
+  min_critical_trust: authenticated   # receipts or the system of record
+  require_enforced_gateway: true      # receipts count only on enforced routes
+```
+
+`require_enforced_gateway` adds the rule `enforced_gateway`: `MISSING_EVIDENCE` when a critical
+control is `authenticated` only through a gateway the agent could have gone around.
+
+### Upstream attestations
+
+An upstream that signs its own results raises the calls it signed to `verified`: they reached
+the system of record. Register its Ed25519 public key under the gateway, optionally for some
+tools only:
+
+```bash
+curl -X POST $AGENTREL_URL/api/v1/gateways/$GATEWAY_ID/upstream-keys \
+  -H "Authorization: Bearer $ADMIN_KEY" -H 'Content-Type: application/json' \
+  -d '{"key_id": "cs-backend/1", "public_key": "<base64, 32 bytes>", "tools": ["execute_refund"]}'
+```
+
+Each receipt's attestation is checked when it arrives and kept with it: `verified`,
+`bad_signature`, `unknown_key` (no registered key with that id for the tool) or `malformed`.
+A `tool_called` that passes on a call with a verified attestation is `verified`; an attestation
+that does not verify fails the match. Revoke a key with
+`POST /gateways/{id}/upstream-keys/{key}/revoke`.

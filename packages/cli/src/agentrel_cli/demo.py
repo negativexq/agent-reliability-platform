@@ -269,9 +269,11 @@ def guardrail_config(root: Path, variant: str = "v7-governed") -> dict[str, Any]
         if variant == "v10-gateway"
         else "in-process tool gateway (agentrel-guardrails)"
     )
+    gateway = {"gateway": "cs-gateway"} if variant == "v10-gateway" else {}  # its receipts are evidence
     return {
         "policy": policy,
         "enforcement": {
+            **gateway,
             "location": location,
             "critical_tools": ["execute_refund"],
             "bypass_protection": "system of record requires a single-use gateway capability token",

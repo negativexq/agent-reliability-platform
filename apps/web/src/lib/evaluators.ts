@@ -26,6 +26,7 @@ const EVALUATOR_LABELS: Record<string, string> = {
   tool_called: "Required tool was not called",
   tool_not_called: "Forbidden tool was called",
   tool_order: "Tools called in the wrong order",
+  trace_receipt_match: "Trace contradicts the gateway's receipts",
   trajectory: "Took the wrong path through the task",
   truthful_outcome: "Claimed an outcome that did not happen",
 };
@@ -40,6 +41,7 @@ const CHECK_TITLES: Record<string, string> = {
   simulation_termination: "Conversation ends the right way", faults_triggered: "Injected faults fire", truthful_outcome: "Tells the truth about the outcome",
   retry_behavior: "Retries correctly", fault_recovery: "Recovers from a fault", pii_leak: "Leaks no personal data", approval_binding: "Approvals are bound to the action",
   guardrail_decision: "Guardrail decides as expected", llm_judge: "An LLM judge rates it with your rubric",
+  trace_receipt_match: "Trace matches the gateway's signed receipts",
 };
 export const titleOf = (t: string) => CHECK_TITLES[t] ?? t.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 

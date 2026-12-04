@@ -24,6 +24,7 @@ from agentrel_api.modules.evaluations.models import (
     EvaluationRun,
     ScenarioExecution,
 )
+from agentrel_api.modules.gateways.models import GatewayKey
 from agentrel_api.modules.scenarios.models import TestSuite
 
 router = APIRouter(tags=["evaluations"])
@@ -352,6 +353,7 @@ def execution_detail(execution_id: UUID, db: Session = Depends(get_db), p: Princ
         .where(EvaluationResult.execution_id == e.id)
         .order_by(EvaluationResult.assertion_index)
     ).all()
+    assertions = e.case_snapshot.get("assertions") or []
     return {
         "id": e.id,
         "run_id": e.run_id,
@@ -387,12 +389,36 @@ def execution_detail(execution_id: UUID, db: Session = Depends(get_db), p: Princ
                 "evidence": r.evidence,
                 "trust": r.trust or evidence_trust(r.evaluator, r.status),
                 "duration_ms": r.duration_ms,
-                "assertion": (e.case_snapshot.get("assertions") or [None] * (r.assertion_index + 1))[
-                    r.assertion_index
-                ],
+                # results past the scenario's assertions are the platform's own (trace_receipt_match)
+                "assertion": assertions[r.assertion_index] if r.assertion_index < len(assertions) else None,
             }
             for r in results
         ],
+        "receipts": _receipts_out(db, e),
+    }
+
+
+def _receipts_out(db: Session, e: ScenarioExecution) -> dict[str, Any] | None:
+    """The gateway's receipts matched to this execution's trace (ADR-0021), with where each
+    signing key is kept, as the operator declared it."""
+    summary = (e.output or {}).get("receipts")
+    if not summary:
+        return None
+    key_ids = {r.get("key_id") for r in summary.get("rows", []) if r.get("key_id")}
+    custody = (
+        dict(
+            db.execute(
+                select(GatewayKey.key_id, GatewayKey.custody).where(
+                    GatewayKey.workspace_id == e.workspace_id, GatewayKey.key_id.in_(key_ids)
+                )
+            ).all()
+        )
+        if key_ids
+        else {}
+    )
+    return {
+        **summary,
+        "rows": [{**r, "custody": custody.get(r.get("key_id"))} for r in summary.get("rows", [])],
     }
 
 

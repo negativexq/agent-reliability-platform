@@ -17,6 +17,7 @@ from agentrel_api.modules.chaos.faults import FaultSpec, parse_faults, target_ki
 from agentrel_api.modules.evaluations.evaluators.base import EvaluationContext, EvaluationResult
 from agentrel_api.modules.evaluations.evaluators.registry import EVALUATORS, run_assertion
 from agentrel_api.modules.evaluations.evaluators.semantic import LlmServices, run_semantic
+from agentrel_api.modules.evaluations.receipts import span_digest
 from agentrel_api.modules.evaluations.simulation import (
     LlmUser,
     RuleBasedUser,
@@ -54,6 +55,10 @@ class ExecutionOutcome:
     simulation: dict[str, Any] | None = None
     llm_usage: dict[str, Any] | None = None
     faults: dict[str, Any] | None = None  # rules, injection log, rejected targets (Chaos Lab)
+    # argument digests of tool spans as the agent sent them, before masking (ADR-0021 §6);
+    # matched against a gateway's receipts, never stored
+    tool_digests: dict[str, str | None] = field(default_factory=dict)
+    receipts: Any = None  # ReceiptEvidence, when the version declares a tool gateway
 
 
 def _now() -> datetime:
@@ -245,6 +250,10 @@ async def execute_case(
         )
         turn_spans = []
         for raw in resp.spans:
+            attrs_raw = raw.get("attributes") if isinstance(raw, dict) else None
+            if isinstance(attrs_raw, dict) and "tool.arguments" in attrs_raw:
+                sid = str(raw.get("span_id") or "").lower()
+                out.tool_digests[sid] = span_digest(attrs_raw["tool.arguments"])
             try:
                 span = normalize_span(raw, default_trace_id=trace_id, policy=pii)
             except (SpanFormatError, ValueError) as exc:

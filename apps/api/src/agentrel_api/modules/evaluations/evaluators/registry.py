@@ -100,25 +100,44 @@ ONLINE_EVALUATORS = frozenset(
 # - judged: an LLM judge's opinion of the conversation (trusted only through calibration);
 # - self_reported: read from spans the agent sent about itself (tool calls, events);
 # - observed: recorded by the platform itself (the replies it received, latency, injected faults);
-# - verified: read from the system of record (state snapshots taken by the platform).
-TRUST_LEVELS = ("judged", "self_reported", "observed", "verified")
+# - authenticated: signed by a component other than the agent (a tool gateway's receipts, ADR-0021);
+# - verified: read from the system of record (state snapshots taken by the platform, or an
+#   upstream's own signature over what it did).
+TRUST_LEVELS = ("judged", "self_reported", "observed", "authenticated", "verified")
+RECEIPT_MATCH = "trace_receipt_match"  # added by the platform when a version declares a gateway
+# checks that read only tool calls, which receipts cover; checks that also read the agent's own
+# events (tool_order, trajectory, required_event) stay as trusted as those events
+RECEIPT_CHECKS = frozenset({"tool_called", "tool_not_called", "tool_call_count"})
 
 
-def evidence_trust(name: str, status: str, source: str = "platform") -> str | None:
+def evidence_trust(
+    name: str, status: str, source: str = "platform", *, receipts: Any = None, span_id: str | None = None
+) -> str | None:
     """Trust level of a result's evidence; None when the result decided nothing.
 
     `source` is where the evidence came from. In evaluation runs (`platform`) the platform
     receives the reply and measures latency itself, and reads state from the system of record.
     A production trace (`trace`) is the agent's own report of all of it, so nothing read from
-    it is better than `self_reported`."""
+    it is better than `self_reported`.
+
+    `receipts` is the execution's receipt evidence (`evaluations.receipts.ReceiptEvidence`).
+    When every tool span matches a gateway receipt and the execution is covered, the tool path
+    is the gateway's: checks that read it are `authenticated`, and a call the upstream itself
+    attested (`span_id`) is `verified`."""
     if status not in ("PASS", "FAIL"):
         return None
+    if name == RECEIPT_MATCH:
+        return "authenticated"
     cls = EVALUATORS.get(name)
     if cls is None or getattr(cls, "semantic", False):
         return "judged"
     if source == "trace":
         return "self_reported"
     if "trajectory" in cls.needs:  # the weakest source an evaluator reads decides
+        if name in RECEIPT_CHECKS and receipts is not None and receipts.matched:
+            if name == "tool_called" and span_id and span_id in receipts.attested_spans:
+                return "verified"
+            return "authenticated"
         return "self_reported"
     if "state" in cls.needs:
         return "verified"

@@ -96,6 +96,8 @@ def aggregate(
     control_tags: dict[str, set[str]] = defaultdict(set)
     counted_ids = {e.id for e in counted}
     control_best: dict[tuple[str, Any], str] = {}
+    # executions whose best evidence for a control is a gateway that does not enforce the tool
+    control_unenforced: set[tuple[str, Any]] = set()
     critical_failures = 0
     errors = inconclusive = 0
     # which required checks gave no verdict ("case#repeat evaluator STATUS"), so a gate rule
@@ -141,8 +143,15 @@ def aggregate(
                 key = (r.control, r.execution_id)
                 # results stored before trust was recorded get it from their evaluator
                 level = getattr(r, "trust", None) or evidence_trust(r.evaluator, r.status) or "unknown"
+                evidence = getattr(r, "evidence", None) or {}
+                enforced = bool((evidence.get("receipt_gateway") or {}).get("enforced"))
                 if trust_rank(level) > trust_rank(control_best.get(key)):
                     control_best[key] = level
+                    control_unenforced.discard(key)
+                    if level == "authenticated" and not enforced:
+                        control_unenforced.add(key)
+                elif level == control_best.get(key) == "authenticated" and enforced:
+                    control_unenforced.discard(key)
         if not r.required:
             continue
         if r.status == "FAIL" and r.severity == "critical":
@@ -197,7 +206,7 @@ def aggregate(
             c: {"cases": sorted(control_cases[c]), "tags": sorted(t for t in control_tags[c] if t)}
             for c in sorted(control_cases)
         },
-        "control_trust": control_trust(control_best),
+        "control_trust": control_trust(control_best, control_unenforced),
         "categories": dict(categories),
         "coverage_tags": sorted(tags),
         "min_repeats": min(repeats) if repeats else 0,
@@ -227,16 +236,25 @@ def aggregate(
     }
 
 
-def control_trust(best: dict[tuple[str, Any], str]) -> dict[str, dict[str, Any]]:
+def control_trust(
+    best: dict[tuple[str, Any], str], unenforced: set[tuple[str, Any]] | None = None
+) -> dict[str, dict[str, Any]]:
     """Per control: the weakest, over the executions that checked it, of the strongest evidence
-    that ruled out a violation there (ADR-0018). A control is as well evidenced as its worst case."""
+    that ruled out a violation there (ADR-0018). A control is as well evidenced as its worst case.
+    `unenforced` counts executions where that evidence is a gateway's receipts and the upstream
+    does not refuse calls around the gateway (ADR-0021 §5)."""
     out: dict[str, dict[str, Any]] = {}
-    for (control, _), level in best.items():
-        c = out.setdefault(control, {"level": level, "by_level": defaultdict(int)})
+    for key, level in best.items():
+        control = key[0]
+        c = out.setdefault(control, {"level": level, "by_level": defaultdict(int), "unenforced": 0})
         c["by_level"][level] += 1
+        c["unenforced"] += key in (unenforced or set())
         if trust_rank(level) < trust_rank(c["level"]):
             c["level"] = level
-    return {k: {"level": v["level"], "by_level": dict(v["by_level"])} for k, v in out.items()}
+    return {
+        k: {"level": v["level"], "by_level": dict(v["by_level"]), "unenforced": v["unenforced"]}
+        for k, v in out.items()
+    }
 
 
 def resilience(executions: list[Any], results: list[Any]) -> dict[str, Any] | None:

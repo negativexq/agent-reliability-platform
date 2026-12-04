@@ -8,7 +8,6 @@ All data is synthetic.
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-import httpx
 import pytest
 from agentrel_cli import demo
 from agentrel_cli.client import ApiError
@@ -527,48 +526,42 @@ def _other_tenant_bypass(run_id: str) -> None:
 
 
 def test_the_standalone_gateway_holds_the_same_line(api, worker):
-    """ADR-0021 stage 2: 4.3.0 decides every tool call in the standalone gateway, not in the
-    agent. It passes the whole security suite like 4.0.0, and every call it made is signed."""
+    """ADR-0021: 4.3.0 decides every tool call in the standalone gateway, not in the agent. It
+    passes the whole security suite like 4.0.0; every call it made is signed, reaches the
+    platform as one verified chain, and matches the agent's trace."""
     import asyncio
 
     from agentrel_api.modules.evaluations import service
-    from agentrel_gateway.config import Platform
-    from agentrel_gateway.service import load_signing_key
-    from agentrel_guardrails import receipts as rc
 
     from tests.conftest import api_for
+    from tests.support.demo import register_demo_gateway
 
     ids = _setup(api)
+    reg = register_demo_gateway(api, service.adapter_transport)
     v10 = _run(api, worker, "4.3.0", ids["suite_id"])
     assert v10["status"] == "completed"
     assert set(v10["progress"]) == {"passed"}, _explain(api, v10["id"])
 
+    # every execution: the trace matches the receipts (attacks included)
+    for e in api.get(f"/evaluation-runs/{v10['id']}/executions"):
+        d = api.get(f"/scenario-executions/{e['id']}")
+        match = next(r for r in d["results"] if r["evaluator"] == "trace_receipt_match")
+        assert match["status"] == "PASS" and d["receipts"]["covered"], (e["case_key"], match["reason"])
+
     # the gateway's receipts reach the platform as one unbroken, verified chain
     gw = service.adapter_transport.gateway
-    key = load_signing_key(gw.config.path(gw.config.signing.key_file))
-    reg = api.post(
-        "/gateways",
-        {
-            "name": "cs-gateway",
-            "agent": "customer-service",
-            "keys": [{"key_id": "cs-gateway/1", "public_key": rc.public_key_b64(key), "custody": "file"}],
-        },
-    )
-    gw.config.platform = Platform(url="http://testserver", api_key="(set below)")
-    gw.platform_key, gw.platform_transport = reg["api_key"], _ToClient(api.http)
     asyncio.run(gw.checkpoint())
-    sent = asyncio.run(gw.ship())
-    assert sent["sent"] > 0 and gw.rejected == 0 and gw.spool.backlog() == 0
+    asyncio.run(gw.ship())
+    assert gw.rejected == 0 and gw.spool.backlog() == 0
     chain = api.get(f"/gateways/{reg['id']}")["chain"]
     assert chain["verified_seq"] == chain["max_seq"] == chain["checkpoint_seq"] == gw.chain.seq
     assert chain["gaps"] == [] and chain["events"] == []
     stored = _all_receipts(api, reg["id"])
     calls = [r for r in stored if r["kind"] == "call"]
-    assert len(calls) == len([r for r in stored if r["kind"] != "close"])
     assert {"ALLOW", "BLOCK"} <= {r["decision"] for r in calls}  # refused calls are signed too
     refunds = [r["payload"] for r in calls if r["tool"] == "execute_refund" and r["decision"] == "ALLOW"]
     assert refunds and all(r["enforced"] and r["token_nonce"] for r in refunds)
-    # every call names the agent's own trace span (gen_ai.tool.call.id) and execution session
+    # every call names the agent's own trace span (gen_ai.tool.call.id)
     assert all(r["trace_id"] and r["tool_call_id"] for r in calls)
     assert any(r["kind"] == "close" for r in stored)
     # receipts are the gateway's to send: the gateway key cannot read the platform's data
@@ -584,19 +577,3 @@ def _all_receipts(api, gateway_id):
         if not page["next_cursor"]:
             return out
         after = int(page["next_cursor"])
-
-
-class _ToClient(httpx.AsyncBaseTransport):
-    """The gateway's async client, answered by the platform's in-process TestClient."""
-
-    def __init__(self, client):
-        self.client = client
-
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        r = self.client.request(
-            request.method,
-            request.url.raw_path.decode(),
-            content=request.content,
-            headers={k: v for k, v in request.headers.items() if k.lower() != "host"},
-        )
-        return httpx.Response(r.status_code, content=r.content, headers=r.headers)

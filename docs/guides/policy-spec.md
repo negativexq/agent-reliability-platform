@@ -28,7 +28,8 @@ evidence:
   minimum_executions: 1
   require_complete_traces: true  # agent spans, every parent present, every root ended
   require_state_verification: true
-  min_critical_trust: observed   # optional: self_reported | observed | verified
+  min_critical_trust: observed   # optional: self_reported | observed | authenticated | verified
+  require_enforced_gateway: false  # receipts count only on routes the upstream enforces
 release:
   require_human_review: true
   block_on_critical_failure: true          # cannot be set to false
@@ -120,7 +121,8 @@ The level follows what the evaluator reads:
 | `judged` | an LLM judge's opinion | semantic evaluators (trusted through calibration) |
 | `self_reported` | spans the agent sent about itself | tool, trajectory and event checks, `guardrail_decision`, `retry_behavior`, `fault_recovery` |
 | `observed` | recorded by the platform | output checks, `latency_threshold`, `faults_triggered`, `pii_leak` |
-| `verified` | the system of record | `state_*`, `side_effect_count`, `approval_binding`, `truthful_outcome` |
+| `authenticated` | a tool gateway's signed receipts, matched to the trace | `trace_receipt_match`; `tool_called`, `tool_not_called`, `tool_call_count` when the match passes |
+| `verified` | the system of record | `state_*`, `side_effect_count`, `approval_binding`, `truthful_outcome`; `tool_called` on a call the upstream signed |
 
 For each control, the metrics compute `control_trust`:
 
@@ -132,6 +134,11 @@ For each control, the metrics compute `control_trust`:
 `evidence.min_critical_trust` adds the rule `critical_evidence_trust`. It is `MISSING_EVIDENCE`
 when a critical constraint's control is ruled out only by weaker evidence. An agent-reported
 `approval_granted` span is an example: without a state check it proves nothing.
+
+`evidence.require_enforced_gateway` adds the rule `enforced_gateway`. It is `MISSING_EVIDENCE`
+when a critical control is `authenticated` only through receipts of a tool route the upstream
+does not enforce, where the agent could have called the tool around the gateway. See
+[tool receipts](tool-receipts.md#receipts-as-evidence).
 
 To raise a control's level, have the system of record keep what the check needs and assert on
 its state. The demo backend does this in two ways:

@@ -1108,6 +1108,23 @@ as sent and can attest its refunds (`CS_BACKEND_ATTEST_KEY`). The `cs-security` 
 4.3.0, and its receipts reach the platform as one verified chain with no gaps. Not yet:
 `authenticated` evidence, checks over receipts, attestation checks, receipts in the console.
 
+### Receipts as evidence, stage 3 (2026-12-05)
+
+An agent version declares its gateway (`guardrail_config.enforcement.gateway`); 4.3.0 declares
+`cs-gateway`. After each execution the worker waits for the gateway's closing receipt (up to
+`AGENTREL_RECEIPT_WAIT_S`) and matches receipts to tool spans by `gen_ai.tool.call.id`, then
+span id, on tool, RFC 8785 argument digest (taken before masking) and decision. The added check
+`trace_receipt_match` (critical, control `tool_receipts`) fails on a hidden call, misreported
+arguments or decision, or an attestation that does not verify, and is `INCONCLUSIVE` when not
+covered. A new trust level `authenticated` sits between `observed` and `verified`:
+`tool_called`, `tool_not_called` and `tool_call_count` reach it when the match passes, and a
+`tool_called` on a call the upstream signed is `verified`. Upstream keys are registered under
+a gateway (`POST /gateways/{id}/upstream-keys`) and each receipt's attestation is checked on
+arrival. Policies accept `min_critical_trust: authenticated` and `require_enforced_gateway`;
+`control_trust` counts executions resting on an unenforced route. The execution page lists the
+receipts beside the spans. Migration 0024. The security suite on 4.3.0 matches its receipts in
+every execution.
+
 ## Decisions
 
 ADR-0018 (calibration identity includes provider settings; baseline comparability; evidence
@@ -1144,4 +1161,4 @@ See [docs/known-limitations.md](docs/known-limitations.md).
 ## Next recommended step
 
 Phase 6 is done except periodic deployment health monitoring with auto-rollback, which stays
-deferred. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Tool gateway (ADR-0021) stages 1 and 2 are done. Next: stage 3, the `authenticated` evidence level, checks over receipts and the receipt-to-trace match. A Presidio adapter (names, addresses) stays in the backlog.
+deferred. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Tool gateway (ADR-0021) stages 1 to 3 are done. Next: stage 4, receipts in production monitoring, alerts on chain gaps and the gateway list in the console. A Presidio adapter (names, addresses) stays in the backlog.

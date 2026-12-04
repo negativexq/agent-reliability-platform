@@ -1,6 +1,6 @@
 # ADR-0021: A tool gateway that signs a receipt for every tool call
 
-**Status:** accepted; stages 1 and 2 built (2026-12-05) · **Date:** 2026-12-04
+**Status:** accepted; stages 1 to 3 built (2026-12-05) · **Date:** 2026-12-04
 
 ## Context
 
@@ -261,6 +261,27 @@ receipts contradicting it.
    rotation in the console, and alerts on chain gaps and missing checkpoints.
 5. **MCP:** `tools/call` over streamable HTTP through the same gateway, with the gateway as the
    OAuth client of the MCP servers behind it.
+
+### As built in stage 3
+
+Three choices differ from §5 and §6 above:
+
+- **Checks keep reading spans; a match raises their trust.** Rather than a second code path
+  over receipts, the checks read the spans as before, and when every span matches a signed
+  receipt (same tool, argument digest and decision) and the execution is covered, their result
+  is `authenticated`. The two are the same facts once they match. Only `tool_called`,
+  `tool_not_called` and `tool_call_count` are raised: `tool_order` and `trajectory` also read
+  the agent's events, and `approval_binding` is already `verified`.
+- **The match is a pass/fail check, `trace_receipt_match`** (not `trace_receipt_mismatch`),
+  under the critical control `tool_receipts`, so a policy can require it. It is
+  `INCONCLUSIVE` while an execution is not covered. A receipt without a span, a disagreeing
+  pair and an attestation that does not verify fail it even then; a span without a receipt
+  fails it only when covered, since a receipt may still be on its way.
+- **`verified` from attestations is per call:** a `tool_called` that passes on a call whose
+  upstream attestation verifies. Upstream keys are registered under the gateway, optionally
+  for a list of tools.
+
+Production traces are matched in stage 4, with the monitors.
 
 ## Rejected
 

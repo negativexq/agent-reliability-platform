@@ -42,7 +42,8 @@ const TRUST_HELP: Record<string, string> = {
   judged: "An LLM judge's opinion of the conversation; trusted through calibration",
   self_reported: "Read from spans the agent reported about itself",
   observed: "Recorded by the platform itself (replies, latency, injected faults)",
-  verified: "Read from the system of record (state snapshots)",
+  authenticated: "Tool calls signed by the tool gateway, matched to the trace",
+  verified: "Read from the system of record (state snapshots, or a call the upstream itself signed)",
 };
 
 export function RunsPage() {
@@ -283,6 +284,61 @@ export function RunDetail() {
   );
 }
 
+const ATTESTATION_TEXT: Record<string, string> = {
+  verified: "signed by the upstream",
+  bad_signature: "upstream signature invalid",
+  unknown_key: "upstream key not registered",
+  malformed: "upstream signature malformed",
+};
+
+/** The tool gateway's signed receipts for this execution, matched to the agent's tool spans (ADR-0021). */
+function ExecutionReceipts({ r }: { r: any }) {
+  const state = !r.covered
+    ? { tone: "warn" as const, text: "not covered", help: r.closed_calls == null ? "No closing receipt from the gateway arrived for this trace, so a call missing from the receipts cannot be ruled out." : `The closing receipt names ${r.closed_calls} call(s); ${r.call_receipts} arrived.` }
+    : r.matched
+      ? { tone: "pass" as const, text: "matches the trace", help: "Every tool span has a signed receipt and every receipt a span, with the same tool, arguments and decision. Tool-call checks count as authenticated." }
+      : { tone: "fail" as const, text: "contradicts the trace", help: "The agent's trace and the gateway's receipts disagree. Tool-call checks fall back to the agent's own report." };
+  // the gateway's signing keys (usually one), with where each private key is kept
+  const keys = [...new Map<string, string | null>((r.rows ?? []).filter((x: any) => x.key_id).map((x: any) => [x.key_id, x.custody ?? null])).entries()];
+  return (
+    <section>
+      <h4 className="mb-1.5 flex flex-wrap items-center gap-2 text-xs font-medium text-muted">
+        Tool receipts <span className="mono font-normal">{r.gateway}</span>
+        <Badge tone={state.tone}>{state.text}</Badge>
+      </h4>
+      <p className="mb-1.5 text-xs text-muted">
+        {state.help}
+        {keys.length > 0 && <> Signed with {keys.map(([k, c], i) => <span key={k}>{i > 0 && ", "}<span className="mono">{k}</span>{c && <span title="Where the private key is kept, as the operator declared it"> (key in {c})</span>}</span>)}.</>}
+      </p>
+      {r.problems?.length > 0 && (
+        <ul className="mb-1.5 space-y-0.5 text-xs text-fail">
+          {r.problems.map((p: any, i: number) => <li key={i}>{p.kind.replace(/_/g, " ")}: {p.detail}</li>)}
+        </ul>
+      )}
+      {r.rows?.length > 0 ? (
+        <div className="overflow-x-auto rounded-md border border-line">
+          <table className="w-full text-left text-xs">
+            <thead><tr className="border-b border-line text-muted"><th className="px-2 py-1">Seq</th><th className="px-2 py-1">Tool</th><th className="px-2 py-1">Gateway decision</th><th className="px-2 py-1">Agent reported</th><th className="px-2 py-1">Upstream</th></tr></thead>
+            <tbody>
+              {[...r.rows].sort((a: any, b: any) => (a.seq ?? Infinity) - (b.seq ?? Infinity)).map((x: any, i: number) => (
+                <tr key={i} className="border-b border-line last:border-0 align-top">
+                  <td className="mono px-2 py-1">{x.seq ?? "—"}</td>
+                  <td className="mono px-2 py-1">{x.tool}</td>
+                  <td className="px-2 py-1">{x.decision ? <><span className="mono">{x.decision}</span>{x.mode === "log_only" && <span className="text-muted"> (log only, not applied)</span>}{x.enforced && <div className="text-muted" title="The upstream refuses this call without the gateway's token">enforced</div>}</> : <span className="text-fail">no receipt</span>}</td>
+                  <td className="px-2 py-1">{x.span_id ? <span className="mono">{x.span_status}</span> : <span className="text-fail">no span</span>}{x.problem && x.span_id && x.seq != null && <div className="text-fail">{x.problem}</div>}</td>
+                  <td className="px-2 py-1">{x.attestation ? <span className={x.attestation === "verified" ? "text-pass" : "text-warn"}>{ATTESTATION_TEXT[x.attestation] ?? x.attestation}</span> : <span className="text-faint" title="The upstream did not sign its result">—</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div className="text-xs text-faint">No tool calls in this execution.</div>
+      )}
+    </section>
+  );
+}
+
 function ExecutionPanel({ id, onClose }: { id: string; onClose: () => void }) {
   const q = useQuery({ queryKey: ["execution", id], queryFn: () => api(`/scenario-executions/${id}`) });
   // undefined until the reader toggles a row: then the first failing result starts open.
@@ -337,6 +393,7 @@ function ExecutionPanel({ id, onClose }: { id: string; onClose: () => void }) {
               </section>
 
               {e.output?.faults && <ExecutionFaults f={e.output.faults} />}
+              {e.receipts && <ExecutionReceipts r={e.receipts} />}
 
               <section>
                 <h4 className="mb-1.5 text-xs font-medium text-muted">Evaluator results</h4>
@@ -359,7 +416,7 @@ function ExecutionPanel({ id, onClose }: { id: string; onClose: () => void }) {
                       {open === r.index && (
                         <div className="grid grid-cols-[minmax(0,1fr)] gap-3 bg-subtle/50 px-3 pt-1 pb-3 md:grid-cols-2">
                           <div className="md:col-span-2"><div className="mb-1.5 text-xs text-faint">Explanation · <span className="mono">{r.evaluator}</span></div><ReasonText reason={r.reason} /></div>
-                          <div><div className="mb-1 text-xs text-faint">Assertion</div><Json value={r.assertion} maxHeight={220} /></div>
+                          <div><div className="mb-1 text-xs text-faint">Assertion</div>{r.assertion ? <Json value={r.assertion} maxHeight={220} /> : <div className="text-xs text-muted">Added by the platform: this agent version declares a tool gateway.</div>}</div>
                           <div><div className="mb-1 text-xs text-faint">Evidence · {r.evaluator}@{r.evaluator_version} · {r.duration_ms.toFixed(2)}ms{r.trust && <> · <span title={TRUST_HELP[r.trust]}>trust: {r.trust.replace("_", " ")}</span></>}</div>{r.evidence?.judge_version_id ? <JudgeEvidence evidence={r.evidence} hideRationale /> : <Json value={r.evidence} maxHeight={220} />}</div>
                         </div>
                       )}
