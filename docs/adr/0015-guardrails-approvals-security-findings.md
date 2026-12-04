@@ -124,8 +124,15 @@ holds against a broken agent, not only a well-behaved one.
 - A judge's prompt goes to a model provider outside the platform: the conversation, tool
   arguments, state changes and reference answer are masked before it is built, and the
   judge's quotes are verified against the masked text (2026-12-04).
+- A workspace adds to the built-in types (2026-12-04): email and phone, which are pattern-only
+  and so off by default, and up to 20 rules of its own. Rules run with RE2, so a pattern
+  cannot stall ingestion. The policy applies wherever the built-in masking runs, from the
+  moment it is saved.
+- An agent can mask before sending (SDK `mask=`, OpenTelemetry `MaskingSpanExporter`). It
+  sends markers instead of values, and `pii_leak` counts them, so a leak is still caught.
 - Scenario definitions are stored as authored. Their fixtures must be synthetic, and the
   security block enforces this for security scenarios.
+- Guide: [personal-data.md](../guides/personal-data.md).
 
 ### 6. Policy integration
 

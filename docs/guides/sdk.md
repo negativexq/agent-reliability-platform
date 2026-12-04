@@ -79,7 +79,8 @@ app = create_app(MyAgent(), mask=pii_masker())
 ```
 
 Agents instrumented with OpenTelemetry mask their production spans the same way, before export:
-see [production monitoring](production-monitoring.md#personal-data).
+see [production monitoring](production-monitoring.md#personal-data). What the platform masks
+on its side, and the workspace policy: [personal-data.md](personal-data.md).
 
 ## Registering
 

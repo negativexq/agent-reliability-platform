@@ -45,7 +45,7 @@ linear time, so no rule can stall ingestion; back-references and lookaround are 
 policy is saved, as is a pattern that matches the empty string. The same policy masks traces,
 stored test results and snapshots, security findings and judge prompts. `POST
 /workspace/pii-policy/preview {"policy": …, "text": …}` shows what a policy would mask without
-saving it. A change is audited (`workspace.pii_policy`) and applies from then on: stored data is
+saving it ([personal-data.md](personal-data.md)). A change is audited (`workspace.pii_policy`) and applies from then on: stored data is
 not masked again.
 
 For an exporter that runs next to the agent, create a **telemetry key**: Settings → API keys →

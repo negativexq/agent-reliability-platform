@@ -50,6 +50,10 @@ Future = documented, not exposed in UI until built.
 - [x] Security scenarios (13 categories, `cs-security`), `pii_leak`, `approval_binding`, `guardrail_decision`
 - [x] Immutable security findings with derived retest status, framework mapping, audit events
 - [x] PII masking of spans, outputs and evidence before storage
+- [x] PII masking of state snapshots and judge prompts; masked leaks still fail `pii_leak` online
+- [x] Masking in the agent: SDK `mask=`, OpenTelemetry `MaskingSpanExporter`
+- [x] Workspace personal-data policy: email, phone, custom RE2 rules
+- [ ] Retention period and deletion API for traces and executions
 - [x] Business approvals API (four-eyes, expiry, single-use, audited) + UI
 - [x] Policy `security:` rules, risk-based templates; Security / Guardrails / Approvals UI
 - [ ] Promptfoo adapter (optional), Presidio PII adapter

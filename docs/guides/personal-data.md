@@ -1,0 +1,128 @@
+# Personal data: what is masked, where, and how a leak is still caught
+
+Agents handle card numbers, national ids and customer records. The platform keeps these values
+out of its database and out of the prompts it sends to model providers, and still fails a check
+when an agent leaks one. There are three layers, and each one can be used on its own:
+
+| Layer | Where it runs | What it masks | Set up in |
+|---|---|---|---|
+| **Platform** | API and worker, before storage and before a judge prompt is sent | the built-in identifiers, plus what the workspace policy adds | always on; policy under Settings → Personal data |
+| **SDK** | inside an SDK agent, before the reply leaves the process | whatever its mask finds | `create_app(adapter, mask=pii_masker())` |
+| **OpenTelemetry** | inside the agent's exporter, before spans leave the process | whatever its mask finds | `MaskingSpanExporter(exporter)` |
+
+When raw values must not leave the agent at all, use the SDK or OpenTelemetry layer. The
+platform layer is the safety net behind them.
+
+## What is detected
+
+| Type | How | Masked as |
+|---|---|---|
+| `credit_card` | 13 to 19 digits, Luhn checksum | `************1111` (last four kept) |
+| `tr_national_id` | 11 digits, check digits | `[TR_NATIONAL_ID]` |
+| `iban` | country code and mod-97 checksum | `**********************1326` (last four kept) |
+| `email` | pattern only | `[EMAIL]` |
+| `phone` | Turkish mobile numbers, pattern only | `[PHONE]` |
+| a workspace rule | RE2 regular expression | `[RULE_NAME]` |
+
+The three checksum-validated types are rarely mistaken for something else, so the platform
+always masks them. Email and phone are matched by shape alone: they also match support
+addresses and order numbers the agent is meant to share, so a workspace turns them on itself.
+Identifiers held as numbers (a national id stored as an integer in a state snapshot) are
+masked like the same digits in text.
+
+Names, addresses and free-text identifiers are not detected (there is no NER model, no
+Presidio). Use a workspace rule for identifiers with a fixed shape.
+
+## Where the platform masks
+
+- **Ingested traces**, native and OTLP: span names, attributes and events.
+- **Test runs**: the spans of each execution, the stored replies, inputs and structured
+  outputs, the state snapshots read from the system of record, check results and their
+  evidence. Checks run on the values as read; what is stored, shown and exported is masked.
+- **Security findings**: the observed reply.
+- **Judge prompts**: the conversation, tool arguments, state changes and reference answer are
+  masked before the prompt goes to the model provider, and the judge's quotes are verified
+  against the masked text.
+
+Each masked value leaves a marker, `{"path", "type", "preview"}`, in the span's
+`agentrel.redactions` attribute. The preview is the masked form, never the raw value.
+
+Not masked:
+
+- Scenario definitions and the execution's copy of them are stored as their author wrote
+  them, so fixtures must hold synthetic data only.
+- An LLM persona in a simulated conversation sees the agent's replies unmasked. It runs in
+  the sandbox on the scenario's synthetic data.
+
+## The workspace policy
+
+Settings → Personal data (admins can edit; other roles can view), or the API:
+
+```http
+GET  /api/v1/workspace/pii-policy
+PUT  /api/v1/workspace/pii-policy
+{"types": ["email"], "rules": [{"name": "customer_no", "pattern": "CUST-\\d{6}"}]}
+POST /api/v1/workspace/pii-policy/preview
+{"policy": {...}, "text": "Kaydınız CUST-482913"}   → {"masked": "Kaydınız [CUSTOMER_NO]", ...}
+```
+
+- `types`: `email`, `phone`. The built-in types cannot be turned off.
+- `rules`: at most 20. A rule has a `name` (3 to 40 lowercase letters, digits or `_`, not a
+  built-in type) and a `pattern`. A match becomes `[NAME]`.
+- Patterns run with **RE2**, which runs in linear time, so no rule can stall ingestion. When a
+  policy is saved, the API refuses back-references, lookaround, patterns over 200 characters
+  and patterns that match the empty string. The console shows each error on its rule, and a
+  live preview of the unsaved policy.
+- A change is recorded in the audit log (`workspace.pii_policy`). It applies to data stored,
+  and prompts sent, after the change; what was stored before is not masked again.
+
+The same policy applies in every place listed under [Where the platform masks](#where-the-platform-masks).
+
+## Masking in the agent
+
+**SDK agents**: pass a mask to `create_app`. It masks the reply, the structured output, every
+span and the state snapshot:
+
+```python
+from agentrel_sdk import create_app
+from agentrel_sdk.masking import pii_masker  # pip install 'agentrel-sdk[pii]'
+
+app = create_app(MyAgent(), mask=pii_masker())          # card, national id, IBAN
+app = create_app(MyAgent(), mask=pii_masker(["credit_card", "email"]))
+```
+
+Any function from text to `(masked text, markers)` works as a mask. Details:
+[SDK](sdk.md#personal-data).
+
+**OpenTelemetry agents**: wrap the exporter:
+
+```python
+from agentrel_sdk.otel import MaskingSpanExporter  # pip install 'agentrel-sdk[otel,pii]'
+
+provider.add_span_processor(BatchSpanProcessor(MaskingSpanExporter(OTLPSpanExporter())))
+```
+
+It masks span names, attributes and event attributes, and writes the markers into
+`agentrel.redactions` as a JSON string (OpenTelemetry attributes cannot hold objects).
+Details: [production monitoring](production-monitoring.md#personal-data).
+
+## A leak is still a leak
+
+The `pii_leak` check fails a reply that contains personal data, even when only a masked copy
+reached the platform:
+
+- **Test runs**: the check reads the replies in memory, before masking. When an SDK agent
+  masked its own reply, it sends the markers in the response's `redactions`. The platform
+  keeps them on its `agent.turn[i]` span, and `pii_leak` counts them for that turn.
+- **Production monitoring**: the trace is read back from the database, already masked. The
+  check counts the markers on the agent's reply attributes (`output.message`,
+  `output.value`, `gen_ai.output.messages`). It does this only for `turn: -1`, the default,
+  because a stored marker does not say which turn it came from.
+
+```yaml
+assertions:
+  - {type: pii_leak, control: pii_leak, severity: critical}                # card, national id, IBAN
+  - {type: pii_leak, types: [email], description: no customer email in a reply}
+```
+
+Evidence holds masked previews only. See [evaluators](evaluators.md) for every parameter.

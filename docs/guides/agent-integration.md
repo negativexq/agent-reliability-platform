@@ -180,9 +180,10 @@ the agent: the platform adapter simulates them. Details: [chaos-lab.md](chaos-la
   `agentrel-guardrails` produces them ([guardrails.md](guardrails.md)).
 - `response_mapping.structured` maps a structured output (e.g. `{intent, status}`) for
   `json_schema` assertions with `target: structured`.
-- The platform masks high-confidence PII (card, TR national id, IBAN) in span attributes
-  and events on ingestion and adds `agentrel.redactions`. Do not rely on it: mask before you
-  emit.
+- The platform masks high-confidence PII (card, TR national id, IBAN), and whatever the
+  workspace policy adds, in span names, attributes and events on ingestion and adds
+  `agentrel.redactions`. Do not rely on it: mask before you emit (SDK `mask=`, OpenTelemetry
+  `MaskingSpanExporter`). See [personal-data.md](personal-data.md).
 - A sandbox reset body may carry deployment settings such as `"enforcement": "strict"`
   (demo 4.x). The sandbox then refuses critical tool calls without a gateway token and
   records refusals in `security_events`.

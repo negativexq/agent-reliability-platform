@@ -726,6 +726,11 @@ more.
   reload, a trace ingested afterwards (name and reply masked, markers kept), a reviewer (403 on
   save, read-only form), 375 px wide.
 - Tests: `tests/unit/test_pii_policy.py`, `tests/integration/test_workspace_pii_policy.py`.
+- Docs: one guide for all three layers, [personal-data.md](docs/guides/personal-data.md), linked
+  from the README (feature reference), the ADR, the threat model (T16) and the SDK, integration,
+  evaluator and monitoring guides. All three items were also checked together in the browser on a
+  scratch stack: a masked snapshot, a masked SDK reply failing `pii_leak` on turn 1 only, OTLP
+  spans masked by the exporter, and a workspace rule, each with its online check failing.
 
 ### Masking before data leaves the agent (2026-12-04)
 

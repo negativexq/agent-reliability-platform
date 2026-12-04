@@ -57,7 +57,9 @@ what a trace did, without leaving the editor. [Connect in one command →](#ask-
 | 🔭 **Keeps watching after release** | Monitors check production traces as they arrive, open findings when a critical rule fails or the failure rate rises, and alert your on-call through webhooks, Slack or e-mail. A failed trace becomes a regression test draft in one click; you add the fixture it needs (production data is never copied) and review it before it joins a suite. |
 
 Evidence is immutable: agent versions, runs and decisions can't be edited after the fact, and
-PostgreSQL triggers enforce it. Everything works from the web console, the REST API, the
+PostgreSQL triggers enforce it. Card numbers, national ids and IBANs, plus anything else your
+workspace adds, are masked before traces and results are stored or a prompt is sent to a model
+provider. A reply that leaked one of them still fails its check. Everything works from the web console, the REST API, the
 `agentrel` CLI and the MCP server, and results never depend on a paid LLM.
 
 ## A tour of the console
@@ -149,7 +151,8 @@ logged with its result.
 ### Traces
 
 Every evaluation and production trace as a waterfall: agent turns, planner steps, tool calls
-and their arguments, with the evaluator results for that trace beside it.
+and their arguments, with the evaluator results for that trace beside it. Personal data is
+already masked when it arrives, and each span lists what was masked and where.
 
 ![A trace waterfall of a high-value refund conversation with tool calls and the evaluator results](docs/screenshots/trace.png)
 
@@ -354,6 +357,7 @@ blocked and refused promotion, or the job fails. See the [CI/CD guide](docs/guid
 | **Chaos Lab** | Timeouts, HTTP errors, slow and partial responses in the agent, worker or any dependency | [Chaos Lab](docs/guides/chaos-lab.md) |
 | **Mutation Lab** | Behavioural and trace mutants that measure the strength of a suite | [Mutation Lab](docs/guides/mutation-lab.md) |
 | **Security** | Adversarial suites across OWASP-style agent risks, findings per category | [Security testing](docs/guides/security-testing.md) |
+| **Personal data** | Masking before storage and before judge prompts, a workspace policy (email, phone, your own RE2 rules), masking inside the agent (SDK, OpenTelemetry exporter), and `pii_leak` that still catches a masked leak | [Personal data](docs/guides/personal-data.md) |
 | **Guardrails** | `agentrel-guardrails`, a deterministic runtime engine for input, tool and output controls with single-use capability tokens | [Guardrails](docs/guides/guardrails.md) |
 | **Business approvals** | Approvals bound to the exact action and amount | [Approvals](docs/guides/approvals.md) |
 | **Policies** | Versioned YAML: quality bars, must-never-happen rules, latency and cost, regressions, security, judge and test-strength requirements | [Policy spec](docs/guides/policy-spec.md) |
@@ -373,7 +377,7 @@ Design notes: [architecture](docs/architecture/overview.md), [decision records](
 apps/api              FastAPI app and worker (PostgreSQL job queue)
 apps/web              React 19 + TypeScript + Vite + Tailwind console
 packages/cli          agentrel CLI for CI/CD (JUnit output, gate exit codes)
-packages/sdk          agentrel-sdk: expose a Python agent to the platform
+packages/sdk          agentrel-sdk: expose a Python agent to the platform (masking, OTel exporter)
 packages/guardrails   agentrel-guardrails: deterministic runtime guardrail engine
 examples/             demo agents and their sandbox backends
 scenarios/ policies/ datasets/ mutations/   declarative content
