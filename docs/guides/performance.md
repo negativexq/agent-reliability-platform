@@ -27,7 +27,7 @@ benchmark.
 | Queue wait per execution (created → started) | p95 5.4 s with 1 worker, 3.8 s with 4 |
 | Release gate (`POST /releases/{id}/evaluate`) | p50 21 ms, p95 33 ms over 50 calls (one run of 15 executions) |
 | A worker killed mid-run (SIGKILL, 1 of 2) | the run still completed, in 61 s instead of about 6 s. The 4 executions the killed worker held ran again once their 60 s lease expired; no result was lost or doubled |
-| One workspace's backlog against another's run | workspace B's 15-execution run: 1.1 s on an idle queue, 8.1 s behind workspace A's 300 executions (7.4× slower) |
+| One workspace's backlog against another's run | workspace B's 15-execution run: 1.1 s on an idle queue, 8.1 s behind workspace A's 300 executions (7.4× slower). Fixed: with fair claims (below), 1.4 s alone and 1.1 s behind the same backlog |
 
 ## What the numbers say
 
@@ -40,12 +40,31 @@ benchmark.
   downstream of the queue. The demo agent and its backend each run as one process, and the
   backend keeps its state in memory, so it cannot be scaled out for this test. The queue's own
   ceiling was not reached and is not measured here.
-- **There is no fairness between workspaces.** Jobs are claimed by priority, then by
-  `run_after`, whatever their workspace. A large run queued first delays every later run in
-  every workspace until it drains. [known-limitations.md](../known-limitations.md) records this.
+- **There was no fairness between workspaces; now there is.** Jobs were claimed by priority,
+  then by `run_after`, whatever their workspace, so a large run queued first delayed every
+  later run in every workspace until it drained. Now, at the same priority, the workspace with
+  the fewest jobs running goes next ([ADR-0002](../adr/0002-postgres-jobs.md)). After the
+  change, on a fresh database: runs of 150 executions took 6.6 / 5.3 / 5.0 s with 1 / 2 / 4
+  workers. That is about the same as before, within the run-to-run spread of single runs.
 - **Crash recovery is bounded by the lease.** A killed worker's jobs wait out
   `job_lease_seconds` (60 s) and then run again. A shorter lease recovers sooner but needs
   heartbeats more often ([ADR-0002](../adr/0002-postgres-jobs.md)).
+
+## Claiming from a long backlog
+
+`claim` used to sort every runnable job on each call. With the expired-lease condition in the
+same `OR`, PostgreSQL could use no index. It now claims lost jobs in a query of their own and
+reads queued jobs through partial indexes. Time per claim, measured on one connection over 200
+claims (p50):
+
+| Queued jobs | Before | After |
+|---|---|---|
+| 1,000 in 3 workspaces | 4 ms | 8 ms (three more small queries) |
+| 50,000 in 3 workspaces | 68 ms | 15 ms |
+| 50,000 in 1,000 workspaces | 68 ms | 19 ms |
+
+The fair order groups due jobs by workspace on each claim. With tens of thousands of
+workspaces that each have queued jobs, this grows (124 ms for 50,000 workspaces of one job each).
 
 ## Not measured
 

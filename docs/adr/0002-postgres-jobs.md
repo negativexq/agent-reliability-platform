@@ -9,6 +9,14 @@ backoff, dedupe keys and cancellation. Jobs whose lease expired are reclaimable 
 used `max_attempts`; after that the worker marks them failed and runs their exhaustion handler
 (a worker that is killed never reports the failure itself, so the limit is enforced on reclaim).
 
+Claim order: a lost job (lease expired, attempts left) first, since it was already started.
+Then queued jobs by priority, and fairly between workspaces at that priority: the workspace
+with the fewest jobs running now goes next, and on a tie the one whose job has waited longest.
+Inside a workspace, jobs keep their order. Without this, a large run queued first held up every
+later run in every workspace until it drained: a 15-execution run took 7.4× longer behind
+another workspace's 300 executions. Partial indexes on queued jobs (migration 0022) keep a long
+backlog from being sorted on every claim.
+
 ## Why
 - Job creation commits atomically with the business row (no dual-write problem).
 - No extra infrastructure (Redis/RabbitMQ/Kafka) for a local-first, on-prem product.

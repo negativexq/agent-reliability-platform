@@ -83,17 +83,20 @@ def wait_http(url: str, timeout: float = 30) -> None:
 class Procs:
     """Every process the script starts, so all of them stop on the way out."""
 
-    def __init__(self, env: dict[str, str]):
-        self.env = env
+    def __init__(self, env: dict[str, str], logs: Path | None = None):
+        self.env, self.logs = env, logs
         self.items: list[subprocess.Popen] = []
 
     def start(self, args: list[str], **env: str) -> subprocess.Popen:
+        out: Any = subprocess.DEVNULL
+        if self.logs:
+            out = open(self.logs / f"{len(self.items)}-{args[2].split('.')[-1].split(':')[0]}.log", "w")  # noqa: SIM115
         p = subprocess.Popen(  # noqa: S603 - our own interpreter and fixed module names
             args,
             cwd=ROOT,
             env={**self.env, **env},
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stdout=out,
+            stderr=subprocess.STDOUT if self.logs else subprocess.DEVNULL,
             start_new_session=True,
         )
         self.items.append(p)
@@ -142,7 +145,9 @@ class Bench:
         }
         for k in ("AGENTREL_BOOTSTRAP_ADMIN_KEY", "AGENTREL_BOOTSTRAP_REVIEWER_KEY"):
             os.environ[k] = env[k]  # seed() in this process creates the same keys
-        self.procs = Procs(env)
+        if args.logs:
+            args.logs.mkdir(parents=True, exist_ok=True)
+        self.procs = Procs(env, args.logs)
 
     # ------------------------------------------------------------------ setup
     def setup(self) -> None:
@@ -174,6 +179,10 @@ class Bench:
         from agentrel_cli import demo
 
         demo.setup(api, ROOT, self.agent_url, self.backend_url, log=lambda *_: None)
+        v1 = api.agent_version("customer-service", "1.0.0")
+        if not str(v1["adapter_config"].get("endpoint", "")).startswith(self.agent_url):
+            # versions are immutable: an earlier run's versions still call that run's ports
+            sys.exit("this database was used by an earlier run: drop it, create it again and migrate")
         return {v: api.agent_version("customer-service", v)["id"] for v in ("1.0.0", "2.0.0")}
 
     def sql(self, q: str, **params: Any) -> list[Any]:
@@ -344,13 +353,20 @@ class Bench:
         wall = time.monotonic() - r["start"]
         waits = self.sql(
             """SELECT extract(epoch FROM (started_at - created_at)) * 1000,
-                      extract(epoch FROM (finished_at - started_at)) * 1000, attempt
+                      extract(epoch FROM (finished_at - started_at)) * 1000, attempt, status
                FROM scenario_executions WHERE run_id = :id""",
             id=r["id"],
         )
         n = len(waits)
+        statuses: dict[str, int] = {}
+        for w in waits:
+            statuses[w[3]] = statuses.get(w[3], 0) + 1
+        if statuses.get("error"):
+            # a run completes even when every execution errored: the numbers would be meaningless
+            print(f"  warning: {statuses['error']} of {n} executions errored", file=sys.stderr)
         return {
             "status": run["status"],
+            "statuses": statuses,
             "executions": n,
             "wall_s": round(wall, 1),
             "executions_per_s": round(n / wall, 1),
@@ -507,6 +523,7 @@ def main() -> None:
     ap.add_argument("--flood-repeat", type=int, default=20)
     ap.add_argument("--gate-calls", type=int, default=50)
     ap.add_argument("--json", type=Path, help="write the report here")
+    ap.add_argument("--logs", type=Path, help="write each process's output to this directory")
     args = ap.parse_args()
     args.worker_counts = [int(x) for x in args.worker_counts.split(",")]
 

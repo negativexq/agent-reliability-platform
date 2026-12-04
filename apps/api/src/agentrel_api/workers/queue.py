@@ -10,7 +10,7 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import or_, select, text, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -60,22 +60,81 @@ def enqueue(
     db.execute(stmt)
 
 
-def claim(db: Session, worker_id: str, lease_seconds: int) -> ClaimedJob | None:
-    """Claims one runnable job: queued & due, or running with an expired lease (crash recovery).
-    A lost job that has used all its attempts is not claimed again: `reap_exhausted` ends it."""
-    now = utcnow()
-    job = db.execute(
+# How many workspaces to try, fairest first, before falling back to the global order (their
+# jobs may all be locked by workers claiming at the same moment).
+_FAIR_CANDIDATES = 4
+
+
+def _lost(now):  # type: ignore[no-untyped-def]
+    """Running jobs whose worker stopped renewing the lease and that have attempts left."""
+    return (Job.status == "running") & (Job.lease_expires_at < now) & (Job.attempts < Job.max_attempts)
+
+
+def _same_workspace(ws: UUID | None):  # type: ignore[no-untyped-def]
+    return Job.workspace_id.is_(None) if ws is None else Job.workspace_id == ws
+
+
+def _pick(db: Session, *where: Any) -> Job | None:
+    return db.execute(
         select(Job)
-        .where(
-            or_(
-                (Job.status == "queued") & (Job.run_after <= now),
-                (Job.status == "running") & (Job.lease_expires_at < now) & (Job.attempts < Job.max_attempts),
-            )
-        )
+        .where(Job.status == "queued", *where)
         .order_by(Job.priority, Job.run_after)
         .limit(1)
         .with_for_update(skip_locked=True)
     ).scalar_one_or_none()
+
+
+def claim(db: Session, worker_id: str, lease_seconds: int) -> ClaimedJob | None:
+    """Claims one runnable job: queued & due, or running with an expired lease (crash recovery).
+    A lost job that has used all its attempts is not claimed again: `reap_exhausted` ends it.
+
+    A lost job goes first: it was already started, and there are few of them. Then queued jobs
+    by priority. Among workspaces with due jobs at the best priority, the one with the fewest
+    jobs running now goes next, and on a tie the one whose job has waited longest; inside a
+    workspace, jobs keep their order. So one workspace's backlog shares the workers with
+    another workspace's run instead of making it wait until the backlog drains. The queued
+    lookups read the partial indexes on queued jobs, so a long backlog is not sorted per claim.
+    """
+    now = utcnow()
+    job = db.execute(
+        select(Job)
+        .where(_lost(now))
+        .order_by(Job.lease_expires_at)
+        .limit(1)
+        .with_for_update(skip_locked=True)
+    ).scalar_one_or_none()
+    if job is None:
+        due = (Job.status == "queued") & (Job.run_after <= now)
+        best = db.scalar(select(Job.priority).where(due).order_by(Job.priority).limit(1))
+        if best is not None:
+            running = (
+                select(Job.workspace_id, func.count().label("n"))
+                .where(Job.status == "running", Job.lease_expires_at >= now)
+                .group_by(Job.workspace_id)
+                .subquery()
+            )
+            waiting = (
+                select(Job.workspace_id, func.min(Job.run_after).label("since"))
+                .where(due, Job.priority == best)
+                .group_by(Job.workspace_id)
+                .subquery()
+            )
+            candidates = (
+                db.execute(
+                    select(waiting.c.workspace_id)
+                    .outerjoin(running, running.c.workspace_id.is_not_distinct_from(waiting.c.workspace_id))
+                    .order_by(func.coalesce(running.c.n, 0), waiting.c.since)
+                    .limit(_FAIR_CANDIDATES)
+                )
+                .scalars()
+                .all()
+            )
+            for ws in candidates:
+                job = _pick(db, Job.run_after <= now, Job.priority == best, _same_workspace(ws))
+                if job is not None:
+                    break
+        if job is None:
+            job = _pick(db, Job.run_after <= now)
     if job is None:
         db.commit()
         return None

@@ -2,6 +2,7 @@
 
 import threading
 from datetime import timedelta
+from uuid import uuid4
 
 import pytest
 from agentrel_api.core.db import session_scope, utcnow
@@ -130,3 +131,43 @@ def test_the_worker_runs_the_exhaustion_handler_of_a_lost_job(db, monkeypatch):
     _expire()
     assert runner.Worker(worker_id="rescuer").run_once() is False  # nothing left to run
     assert [x[0] for x in seen] == [j.id] and "lease expired" in seen[0][1]
+
+
+def _claims(n: int) -> list:
+    out = []
+    for i in range(n):
+        with session_scope() as s:
+            j = queue.claim(s, f"slot{i}", 60)  # held: each claim keeps a slot busy
+        assert j is not None
+        out.append(j)
+    return out
+
+
+def _ws_of(jobs) -> list:
+    with session_scope() as s:
+        ws = dict(s.execute(select(Job.id, Job.workspace_id).where(Job.id.in_([j.id for j in jobs]))).all())
+    return [ws[j.id] for j in jobs]
+
+
+def test_a_backlog_in_one_workspace_does_not_hold_up_another(db):
+    a, b = uuid4(), uuid4()
+    _enqueue(50, workspace_id=a)  # queued first
+    _enqueue(3, workspace_id=b)
+    order = _ws_of(_claims(6))
+    # the workspace with fewer running jobs goes next; on a tie, the one waiting longer
+    assert order == [a, b, a, b, a, b]
+
+
+def test_priority_still_comes_before_fairness(db):
+    a, b = uuid4(), uuid4()
+    _enqueue(3, workspace_id=a, priority=10)
+    _enqueue(2, workspace_id=b, priority=100)
+    assert _ws_of(_claims(5)) == [a, a, a, b, b]
+
+
+def test_jobs_of_one_workspace_keep_their_order(db):
+    a = uuid4()
+    with session_scope() as s:
+        for i in range(5):
+            queue.enqueue(s, "noop", {"i": i}, workspace_id=a, delay_s=-10 + i)
+    assert [j.payload["i"] for j in _claims(5)] == [0, 1, 2, 3, 4]

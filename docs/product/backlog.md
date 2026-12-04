@@ -93,8 +93,8 @@ Sessions/SSO, rate limits, retention, load tests, backup/restore, on-prem guide.
 - [x] Measure the pipeline: ingestion, monitor lag, storage per trace, run throughput, gate
       latency, crash recovery and fairness between workspaces
       ([performance](../guides/performance.md))
-- [ ] Fairness between workspaces when claiming jobs: a 300-execution run in one workspace made
-      a 15-execution run in another 7.4× slower
+- [x] Fairness between workspaces when claiming jobs: a 300-execution run in one workspace made
+      a 15-execution run in another 7.4× slower; now 1.1 s against 1.4 s alone
 - [ ] Find what limits run throughput above 4 worker slots (needs a demo agent that scales out)
 - [x] pass^k and an interval over scenarios (cluster bootstrap) for task success, both usable in
       policies; category lower bounds enforced

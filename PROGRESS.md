@@ -701,6 +701,26 @@ reproduced each before the fix:
   Tests: `tests/integration/test_overview_trend.py` (which runs count, the suite followed, the
   last twelve, none without runs).
 
+### Fair job claims between workspaces (2026-12-04)
+
+The pipeline measurement showed one workspace's backlog holding up every other workspace: a
+15-execution run took 8.1 s behind another workspace's 300 executions, against 1.1 s alone.
+
+- **Claim order:** a lost job (expired lease, attempts left) first. Then queued jobs by
+  priority, and at the same priority, the workspace with the fewest running jobs goes next, the
+  one waiting longest on a tie. Inside a workspace, jobs keep their order. If the fairest
+  workspaces' jobs are all locked by concurrent claimers, the global order is the fallback.
+- **Index:** `claim` used to sort every runnable job, because the `OR` with expired leases
+  ruled out an index. Migration 0022 adds partial indexes on queued jobs. With 50,000 queued
+  jobs a claim takes 15 ms instead of 68 ms; with 1,000 queued it takes 8 ms instead of 4.
+- **Measured again on a fresh database:** the same 15-execution run took 1.1 s behind the
+  300-execution backlog and 1.4 s alone. Run throughput was about unchanged.
+- **The measurement script** now refuses a database an earlier run used. Its demo versions
+  keep calling that run's ports, so every execution errored while the run still showed
+  `completed`. It also reports execution statuses and warns about errors.
+- **Tests:** `tests/integration/test_queue.py` covers the workspace order, priority before
+  fairness, and order inside a workspace.
+
 ### Statistics that count scenarios, not repeats (2026-12-04)
 
 From the same review: repeats of one scenario are not independent, yet every interval was a
