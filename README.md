@@ -366,6 +366,7 @@ blocked and refused promotion, or the job fails. See the [CI/CD guide](docs/guid
 | **Framework agents** | OTLP/HTTP protobuf or JSON ingest, OpenTelemetry GenAI and OpenInference spans, telemetry keys, a Collector config | [Agents built on frameworks](docs/guides/framework-integration.md) |
 | **MCP server** | Traces, findings, monitors, release gates and comparisons for coding agents, with recorded data marked untrusted | [MCP](docs/guides/mcp.md) |
 | **CI/CD** | `agentrel` CLI with JUnit output and gate exit codes | [CI/CD](docs/guides/ci-cd.md) |
+| **Performance** | Measured ingestion, monitor lag, storage per trace, run throughput, gate latency, crash recovery and workspace fairness | [Pipeline performance](docs/guides/performance.md) |
 
 Design notes: [architecture](docs/architecture/overview.md), [decision records](docs/adr),
 [threat model](docs/security/threat-model.md), [specification](SPEC.md) and

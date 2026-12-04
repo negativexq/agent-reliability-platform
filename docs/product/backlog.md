@@ -90,3 +90,9 @@ Sessions/SSO, rate limits, retention, load tests, backup/restore, on-prem guide.
 - [x] Browser end-to-end tests for release approval, promotion, regression drafts and
       workspace isolation
 - [x] Fence the alert delivery status on the job attempt, as deployments are
+- [x] Measure the pipeline: ingestion, monitor lag, storage per trace, run throughput, gate
+      latency, crash recovery and fairness between workspaces
+      ([performance](../guides/performance.md))
+- [ ] Fairness between workspaces when claiming jobs: a 300-execution run in one workspace made
+      a 15-execution run in another 7.4× slower
+- [ ] Find what limits run throughput above 4 worker slots (needs a demo agent that scales out)

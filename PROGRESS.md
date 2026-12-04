@@ -1,6 +1,6 @@
 # PROGRESS
 
-_Last updated: 2026-12-03_
+_Last updated: 2026-12-04_
 
 ## Current phase
 
@@ -701,6 +701,26 @@ reproduced each before the fix:
   Tests: `tests/integration/test_overview_trend.py` (which runs count, the suite followed, the
   last twelve, none without runs).
 
+### Pipeline performance measured (2026-12-04)
+
+From the same review: the console's read endpoints had load tests, but nothing measured the
+pipeline. `scripts/perf/pipeline.py` starts its own API, workers and demo agent against a
+throwaway `_perf` database and measures each stage. One run on an Apple M2 (8 cores, 16 GB,
+PostgreSQL 17.12) gave these numbers. The full table is in `docs/guides/performance.md`.
+
+- **Ingestion:** 2,000 spans/s with no monitor, 720 spans/s while 2 workers check every trace.
+- **Monitor:** 70 checks/s, so at 100% sampling the lag grew to a p95 of 37 s.
+- **Storage:** about 5 kB per 6-span trace with indexes.
+- **Runs:** 150 executions in 6.3 s on 1 worker and 4.5 s on 4. The single-process demo agent
+  limits this, not the queue.
+- **Gate:** p95 33 ms.
+- **Crash recovery:** a SIGKILLed worker's 4 executions ran again after the 60 s lease. Results
+  match a clean run (620 rows, no duplicates).
+- **Fairness:** another workspace's 15-execution run took 7.4× longer behind a 300-execution
+  backlog.
+
+The fairness gap and the monitor's ceiling are now in known-limitations and the backlog.
+
 ### The console is tested in a browser (2026-12-04)
 
 From the same review: the console had type checking and a production build in CI, but no test
@@ -1041,4 +1061,4 @@ See [docs/known-limitations.md](docs/known-limitations.md).
 ## Next recommended step
 
 Phase 6 is done except periodic deployment health monitoring with auto-rollback, which stays
-deferred. Phase 7: trace retention and deletion are done. A Presidio adapter (names, addresses) stays in the backlog.
+deferred. Phase 7: trace retention and deletion and the pipeline measurement are done. A Presidio adapter (names, addresses) stays in the backlog.

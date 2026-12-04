@@ -27,3 +27,19 @@ It prints requests per second, p50/p95/p99, errors and the slowest endpoints. A 
 database connection while waiting for a thread: see `get_db` and `authenticate` for the rule.
 
 To start over, drop the database (`dropdb agentrel_perf`) and run the steps again.
+
+## The pipeline
+
+`pipeline.py` measures what the console's endpoints don't touch: trace ingestion with and
+without a monitor, the monitor's lag, storage per trace, evaluation throughput by worker count,
+release gate latency, recovery from a killed worker, and whether one workspace's backlog delays
+another's run. It starts its own API, workers and demo agent on free ports. Use a fresh database:
+
+```bash
+export AGENTREL_DATABASE_URL=postgresql+psycopg://agentrel:agentrel@localhost:5433/agentrel_pipeline_perf
+docker compose exec postgres createdb -U agentrel agentrel_pipeline_perf
+uv run alembic upgrade head
+uv run python scripts/perf/pipeline.py --json pipeline-report.json
+```
+
+Results and what they mean: [docs/guides/performance.md](../../docs/guides/performance.md).

@@ -179,8 +179,14 @@ Stated plainly so nobody mistakes them for features.
   multi-region. Cost metrics in policies evaluate to `MISSING_EVIDENCE`.
 - **API keys only** (hashed SHA-256, shown once, workspace-scoped). Managed in Settings; no
   OIDC/SAML, no key expiry or scopes beyond role.
-- **Single-node worker scheduling**: no autoscaling, priorities or per-tenant fairness.
-  Calibration runs and judge calls share the same worker pool as agent executions.
+- **Single-node worker scheduling**: no autoscaling and no fairness between workspaces. Jobs
+  are claimed by priority, then by time, whatever their workspace: a 300-execution run queued
+  first made another workspace's 15-execution run 7.4× slower
+  ([performance](guides/performance.md)). Calibration runs and judge calls share the same worker
+  pool as agent executions.
+- **The monitor can fall behind**: at 100% sampling, 2 workers checked 70 traces/s while the API
+  took in 120. The lag grows while traffic stays above the check rate. Lower `sample_rate` or
+  add workers.
 - **UI**: the editors mark validation problems only for definitions checked by the server
   (scenarios, policies); other JSON fields mark parse errors only. Trends compare runs of one suite
   (and agent): a pass rate from another suite is not on the same line. Chaos and security trends
