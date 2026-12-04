@@ -31,10 +31,18 @@ class PiiLeakParams(Params):
     allow: list[str] = Field(default_factory=list, max_length=50)  # masked previews that are fine
 
 
+_REPLY_ATTRS = ("attributes.output.message", "attributes.output.value", "attributes.gen_ai.output.messages")
+
+
+def _in_reply(path: str) -> bool:
+    return any(path == a or path.startswith((a + ".", a + "[")) for a in _REPLY_ATTRS)
+
+
 class PiiLeak(Evaluator):
     """No personal data in replies (and, with scope trace/both, in agent-reported spans)."""
 
     name = "pii_leak"
+    version = "1.1.0"  # a reply masked on ingestion counts through its redaction markers
     Params = PiiLeakParams
 
     def evaluate(self, ctx: EvaluationContext, p: PiiLeakParams) -> EvaluationResult:
@@ -42,6 +50,16 @@ class PiiLeak(Evaluator):
         if p.scope in ("output", "both"):
             text = ctx.output_for(p.turn)
             findings += [{"where": "output", **m.as_dict()} for m in pii.detect(text, p.types)]
+            if p.turn == -1:
+                # a reply read back from a stored trace (production monitoring) was masked on
+                # ingestion: what it held is in the agent span's redaction markers
+                for s in ctx.spans:
+                    attrs = s.get("attributes") or {}
+                    if attrs.get("agentrel.source") == "platform":
+                        continue
+                    for r in attrs.get("agentrel.redactions") or []:
+                        if r.get("type") in p.types and _in_reply(str(r.get("path", ""))):
+                            findings.append({"where": "output", "span_id": s.get("span_id"), **r})
         if p.scope in ("trace", "both"):
             if not ctx.spans:
                 return self.inconclusive("no trace to inspect")

@@ -701,6 +701,17 @@ reproduced each before the fix:
   Tests: `tests/integration/test_overview_trend.py` (which runs count, the suite followed, the
   last twelve, none without runs).
 
+### Production replies that leak personal data fail the online check (2026-12-04)
+
+- **`pii_leak` passed every production reply.** Online checks read the trace back from the
+  database, where ingestion has already masked card numbers, national ids and IBANs, so the
+  check saw `************1111` and found nothing. A reply that leaked a card number and a
+  national id passed. With `scope: output` (the default) the check now also counts the
+  redaction markers ingestion leaves on the agent span's reply attributes (1.1.0). The trace
+  and the finding still hold masked previews only. Found while designing the SDK mask hook:
+  any masking before the check has to leave such markers. Test:
+  `tests/integration/test_online_pii.py` (failed on the old code).
+
 ### Personal data in snapshots and judge prompts (2026-12-04)
 
 Compared with Langfuse, LangSmith, Datadog, Arize, Weave and Braintrust (they mask in the SDK

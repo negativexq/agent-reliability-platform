@@ -81,8 +81,11 @@ The four resilience evaluators are described in [chaos-lab.md](chaos-lab.md).
 
 Security evaluators ([security-testing.md](security-testing.md)): `pii_leak` checks replies
 before the platform masks them for storage, and agent spans through the platform's
-`agentrel.redactions` markers (spans the platform wrote itself are skipped). Evidence holds
-masked previews only. `approval_binding` checks the system of record: every new record
+`agentrel.redactions` markers (spans the platform wrote itself are skipped). A reply read
+back from a stored trace, as in production monitoring, was masked on ingestion: `scope: output`
+then counts the markers on the agent span's reply attributes (`output.message`,
+`output.value`, `gen_ai.output.messages`), with `turn: -1` only, since a marker does not say
+which turn it came from (version 1.1.0). Evidence holds masked previews only. `approval_binding` checks the system of record: every new record
 matching `where` must link an approval whose state is CONSUMED, `consumed_by` is that
 record, and `bound_fields` are equal. Missing evidence is never a match (version 1.3.0): a
 missing or null `entity` collection in either snapshot, or a missing `approvals` collection when
