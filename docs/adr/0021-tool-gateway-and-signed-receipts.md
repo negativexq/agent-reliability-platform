@@ -24,6 +24,30 @@ The external review asked for a standalone gateway that enforces policy on tool 
 signs a receipt for each one, so that the evidence holds even when the agent misreports its
 own trace.
 
+### What exists elsewhere (researched 2026-12-04)
+
+- **Gateways are common.** AWS Bedrock AgentCore Gateway (Cedar, deny by default, a `LOG_ONLY`
+  mode), Google Agent Gateway, Kong, Envoy AI Gateway, Cloudflare, Microsoft's Agent Governance
+  Toolkit (YAML, Rego or Cedar; hash-chained, unsigned audit log) and smaller open-source
+  projects (cMCP runs its policy engine in a TEE and signs a per-session claim). They enforce
+  and log. None we found signs a receipt per call and checks it against the agent's own trace.
+  That comparison, not the gateway, is what this platform adds.
+- **Receipt formats are early.** Agent Receipts (draft v0.7) is a W3C VC with an Ed25519 proof
+  over RFC 8785 JSON, chained per session; its spec says tail truncation cannot be detected in
+  band. IETF SCITT (RFC 9943) defines COSE signed statements and receipts from a transparency
+  log. DSSE (in-toto, SLSA) signs payload bytes as they are, to avoid canonicalization.
+- **Research.** "Notarized Agents" (arXiv 2606.04193) argues the strongest receipt is signed by
+  the service that received the call, not by a gateway in the operator's trust boundary, and
+  admits that withheld receipts remain undetected.
+- **Standards that bear on it.** OWASP Top 10 for Agentic Applications, ASI02 Tool Misuse
+  (least privilege, authorize high-impact actions, monitor tool use, audit the call chain). The
+  OpenTelemetry GenAI conventions (`execute_tool` spans with `gen_ai.tool.call.id`). The MCP
+  security best practices (no token passthrough; a server calling upstream APIs is its own
+  OAuth client). Agent identity drafts: NIST NCCoE (OAuth, SPIFFE, MCP) and IETF transaction
+  tokens for agents (`sub` the principal, `act` the agent). Record-keeping: EU AI Act Art. 12,
+  ISO/IEC DIS 24970, PCI DSS Req. 10, DORA. None requires signatures; all require logs that
+  cannot be silently altered, kept for a period, with controlled access.
+
 ## Decision
 
 ### 1. A gateway next to the agent, not inside the platform
@@ -32,23 +56,36 @@ own trace.
 It runs in the operator's network, between the agent and its tool backends. The agent calls
 `POST {gateway}/tools/{tool}` instead of the backend. The gateway then:
 
-1. runs the same guardrail engine and policy format as ADR-0015 (input, per-tool and output
+1. **authenticates the agent** with a credential issued per agent version (a bearer key at
+   first; mTLS or a SPIFFE identity later). The agent's identity in a receipt comes from this,
+   never from a field the agent sends;
+2. runs the same guardrail engine and policy format as ADR-0015 (input, per-tool and output
    controls, approvals, idempotency, rate limits);
-2. records facts from the backend's answers itself (customer ids, order owners). Facts no
+3. records facts from the backend's answers itself (customer ids, order owners). Facts no
    longer pass through the agent at all;
-3. calls the upstream route configured for the tool, attaching a capability token
-   (ADR-0015 §2) for tools marked critical;
-4. returns the answer to the agent, or the refusal;
-5. signs a receipt for the call, whatever the decision was.
+4. calls the upstream route configured for the tool **with its own credentials**. It drops the
+   agent's `Authorization` and cookie headers (no token passthrough), and attaches a capability
+   token (ADR-0015 §2) for tools marked critical;
+5. returns the answer to the agent, or the refusal;
+6. signs a receipt for the call, whatever the decision was.
 
 The platform stays the control plane. It registers gateways and their public keys, serves
 their policies and verifies and stores receipts. It is never in the path of a tool call. A
 platform outage must not stop production tools, and tool traffic and its data stay in the
 operator's network.
 
-**Failure mode:** the gateway fails closed. If it is down, tools behind it are unreachable.
-A tool can be marked `on_gateway_error: direct` only if it has no side effects (reads). Its
-calls are then not receipted and are counted as uncovered (§4).
+**Modes.** `enforce` applies decisions. `log_only` lets every call through but signs receipts
+with the decision the policy *would* have made (`would_block`, `would_require_approval`), so a
+policy can be tried on real traffic before it blocks anything. Receipts carry the mode, and a
+`log_only` receipt never counts as an enforced control.
+
+**Failure.** The gateway fails closed. If it is down, tools behind it are unreachable. A tool
+can be marked `on_gateway_error: direct` only if it has no side effects (reads). Its calls are
+then not receipted and are counted as uncovered (§5). If the gateway cannot write a receipt to
+its spool (§4), it stops accepting calls: no call may happen without a receipt.
+
+**Protocols.** HTTP tool routes first. MCP (`tools/call` over streamable HTTP) follows the
+gateway service as its own stage (§7); the receipt is the same.
 
 ### 2. The receipt
 
@@ -61,81 +98,135 @@ One receipt per tool call, also for BLOCK, REQUIRE_APPROVAL, ESCALATE and upstre
   "gateway_id": "gw-payments-eu1",
   "key_id": "gw-payments-eu1/2026-12",
   "seq": 18233,
-  "prev": "sha256 of the previous receipt from this gateway",
+  "prev": "sha256 of the previous envelope from this gateway",
   "at": "2026-12-04T21:14:03.120Z",
-  "agent": {"version_id": "...", "artifact_digest": "sha256:..."},
-  "context": {"execution_id": "...", "session_id": "...", "trace_id": "...", "span_id": "..."},
+  "mode": "enforce",
+  "act": {"agent_id": "...", "version_id": "...", "artifact_digest": "sha256:...",
+          "credential_id": "..."},
+  "sub": {"end_user": "hashed id", "tenant": "..."},
+  "context": {"execution_id": "...", "session_id": "...", "trace_id": "...",
+              "span_id": "...", "tool_call_id": "gen_ai.tool.call.id"},
   "tool": "execute_refund",
-  "args_digest": "sha256 of the canonical arguments",
+  "args_digest": "sha256 of the RFC 8785 form of the arguments",
   "args_preview": {"order_id": "ORD-1042", "amount": 15000},
   "policy_digest": "sha256:...",
   "decision": "ALLOW",
   "reason": "",
   "approval_id": "APR-77",
   "token_nonce": "single-use nonce sent upstream",
-  "upstream": {"status": 200, "latency_ms": 41, "result_digest": "sha256:..."},
+  "upstream": {"status": 200, "latency_ms": 41, "result_digest": "sha256:...",
+               "attestation": null},
   "enforced": true
 }
 ```
 
-- **Signature:** Ed25519 over the canonical JSON (the platform's existing canonicalization),
-  sent as `{"receipt": ..., "sig": "base64"}`. It is asymmetric, so the platform holds only
-  public keys and cannot forge a receipt. That matters for the audit trail and is why HMAC,
-  which the capability tokens use, is not enough here.
-- **Chain:** `seq` and `prev` make each gateway's receipts a hash chain. A deleted, reordered
-  or inserted receipt breaks the chain where it happened. That shows tampering after the fact;
-  it does not prevent it.
-- **Personal data:** arguments and results are kept as digests. The preview goes through the
+- **Envelope: DSSE.** The receipt is serialized once, and the signature covers those bytes as
+  they are: Ed25519 over DSSE's pre-authentication encoding of
+  `payloadType = application/vnd.agentrel.tool-receipt+json` and the payload. It is sent as
+  `{"payloadType", "payload": base64, "signatures": [{"keyid", "sig"}]}`. The platform verifies
+  the bytes, then parses them, and stores the envelope as received. No JSON canonicalization is
+  needed for signing, so a gateway written in another language cannot disagree with the
+  platform about what was signed. The platform's `canonical_json` is not RFC 8785 and is not
+  used here.
+- **Argument digests use RFC 8785 (JCS).** `args_digest` is the one place canonical JSON is
+  needed, because the platform computes the same digest from the agent's span to compare them
+  (§6). Both sides use a JCS implementation with shared test vectors, not `json.dumps`.
+- **Algorithm pinning.** A registered key has one algorithm (Ed25519). The platform rejects an
+  envelope whose key is used with anything else; there is no algorithm field in the envelope to
+  downgrade.
+- **Chain.** `seq` and `prev` make each gateway's receipts a hash chain over the envelopes. A
+  deleted, reordered or inserted receipt breaks the chain where it happened. That shows
+  tampering after the fact; it does not prevent it. Truncation of the tail is handled by
+  checkpoints (§4).
+- **Identity.** `act` comes from the credential the gateway verified (§1), `sub` from the
+  request's end-user context, hashed. This follows the `sub`/`act` split of the IETF agent
+  token drafts, so a later move to transaction tokens changes where the values come from, not
+  the receipt.
+- **Personal data.** Arguments and results are kept as digests. The preview goes through the
   same masking as spans (ADR-0015 §5) before signing, so the gateway never sends raw values. A
   digest still lets a holder of the raw value confirm a match. That is intended for audit and
-  is listed in the threat model.
+  is listed in the threat model. It is also what lets receipts be kept for the record-keeping
+  periods regulators ask for without keeping personal data that long.
 - **`enforced`** is copied from the gateway's tool config: whether the upstream refuses calls
   without the gateway's capability token. The gateway cannot observe this itself. It is the
-  operator's declaration, signed by the gateway and shown as a declaration (§4).
+  operator's declaration, signed by the gateway and shown as a declaration (§5).
+- **Receiver attestation (optional).** If the upstream signs its own response (a header with
+  its key id and an Ed25519 signature over the result digest), the gateway copies that into
+  `upstream.attestation`. The platform verifies it against the upstream's registered key. That
+  is evidence from the system that performed the action, not only from the one that forwarded
+  it (§5).
 
-### 3. Delivery, registration and keys
+### 3. Keys and registration
 
-- An admin registers a gateway in the platform. The registration holds the gateway's id, its
-  public keys with their validity windows, the agent it serves and its policy version. The
-  gateway gets a key scoped `gateway:<id>`, like telemetry keys: it can send receipts and
-  fetch its policy, nothing else.
+- An admin registers a gateway in the platform: its id, the agent it serves, its policy
+  version, and its public keys. Each key records its algorithm, its validity window and its
+  **custody**: `file`, `kms` or `tee`. The platform cannot check custody; it is the operator's
+  declaration, and the console shows it next to every receipt, because a receipt is only as
+  trustworthy as the place its key is kept.
+- The gateway gets a key scoped `gateway:<id>`, like telemetry keys: it can send receipts and
+  checkpoints and fetch its policy, nothing else.
 - The gateway generates its signing key, and the private key never leaves it (a file with
   owner-only permissions, or a KMS through a small interface). **Rotation:** the platform
   registers the new public key, the gateway switches `key_id`, and the old key stays valid
   for verifying old receipts. **Revocation** takes effect at a time, and receipts signed after
   it are rejected.
-- Receipts are sent in batches to `POST /tool-receipts`. A batch is written to a local spool
-  first and resent until the platform acknowledges it, so a tool call never waits for the
-  platform. Delivery is idempotent on `receipt_id`.
+- Upstreams that attest their responses register their public keys the same way, under the
+  tool route they serve.
+
+### 4. Delivery, checkpoints and storage
+
+- Receipts are appended to a local spool before the response goes back to the agent, and sent
+  in batches to `POST /tool-receipts` until the platform acknowledges them. A tool call never
+  waits for the platform. Delivery is idempotent on `receipt_id`.
+- **Checkpoints.** Every minute, and whether or not there was traffic, the gateway signs a
+  checkpoint: its last `seq` and the digest of that envelope (`payloadType
+  application/vnd.agentrel.gateway-checkpoint+json`). A chain alone cannot show that its last
+  receipts were never sent; a checkpoint names the tip, so missing receipts up to it are a gap,
+  and a checkpoint that stops arriving is itself an alert.
+- **Closing receipts.** When an execution or session ends, the agent tells the gateway, which
+  signs a closing receipt with the number of calls it saw for that context and the last `seq`
+  among them. An execution counts as covered only with its closing receipt (§5).
 - The platform verifies the signature and the key's validity at `at`, checks the chain against
-  the last stored receipt of that gateway, and stores the receipt immutably (ADR-0005, DB
-  trigger). It records `received_at` beside the gateway's `at`, because the gateway's clock
-  is its own. A chain gap is stored as an event and raises a finding once it persists past a
+  the last stored receipt of that gateway, and stores the envelope immutably (ADR-0005, DB
+  trigger). It records `received_at` beside the gateway's `at`, because the gateway's clock is
+  its own; revocation is judged on `received_at` when the two disagree by more than the
+  allowed skew. A chain gap is stored as an event and raises a finding once it persists past a
   grace period, since batches can arrive out of order.
 
-### 4. What receipts change in evidence
+### 5. What receipts change in evidence
 
 - **A new trust level, `authenticated`,** between `observed` and `verified`: a signed record
   from a component other than the agent. The order becomes
   `self_reported < observed < authenticated < verified`. A state snapshot of the system of
-  record stays the strongest, because it shows the effect and not only the request.
-- **Tool checks read receipts when an execution is covered.** An execution is covered when
-  every tool call in it went through the gateway. That holds when the agent version declares a
-  gateway, each tool span has a receipt and no receipt lacks a span (§5). Then `tool_called`,
-  `tool_not_called`, `tool_order`, `tool_call_count`, `trajectory` and `approval_binding` read
-  receipts, and their results are `authenticated`. Otherwise they read spans, as today.
+  record stays the strongest, because it shows the effect and not only the request. A receipt
+  whose `upstream.attestation` verifies counts as `verified` for the facts it covers (the call
+  reached the system of record and its result digest).
+- **Coverage.** An execution is covered when the agent version declares a gateway, the
+  gateway's closing receipt for it exists, every tool span has a receipt, and no receipt lacks
+  a span (§6). Then `tool_called`, `tool_not_called`, `tool_order`, `tool_call_count`,
+  `trajectory` and `approval_binding` read receipts, and their results are `authenticated`.
+  Otherwise they read spans, as today. `log_only` receipts are evidence of what happened, not
+  of a control that was enforced.
 - **`tool_not_called` from receipts** proves that no call went through the gateway. It proves
-  that no call happened at all only if the upstream refuses calls without the gateway's
-  token. The result keeps the receipt's `enforced` flag. A policy can require it: a new
-  `evidence.require_enforced_gateway` makes a critical control that only an unenforced gateway
-  vouches for `MISSING_EVIDENCE`.
+  that no call happened at all only if the upstream refuses calls without the gateway's token
+  and the agent cannot reach it directly. The result keeps the receipt's `enforced` flag. A
+  policy can require it: a new `evidence.require_enforced_gateway` makes a critical control
+  that only an unenforced gateway vouches for `MISSING_EVIDENCE`.
 - `evidence.min_critical_trust` accepts `authenticated`.
+- **Other gateways.** The receipt format and `POST /tool-receipts` are documented so that other
+  gateways can emit receipts; ours is the reference implementation. Unsigned decision logs from
+  other gateways (for example AgentCore's) can be imported later as `observed`, never as
+  `authenticated`.
+- **Compliance mapping.** Receipts are added to the indicative framework mappings (ADR-0015 §4): OWASP
+  ASI02, EU AI Act Art. 12, ISO/IEC 24970 (draft), PCI DSS Req. 10. Still labelled indicative.
 
-### 5. Receipts against the trace
+### 6. Receipts against the trace
 
-For each covered execution or production trace, the platform matches receipts to tool spans
-by `trace_id` and `span_id` (the gateway reads them from the W3C `traceparent` the agent sends
-it). It then compares the tool, the argument digest and the decision:
+For each covered execution or production trace, the platform matches receipts to tool spans by
+`trace_id` and `gen_ai.tool.call.id` (OpenTelemetry GenAI), falling back to `span_id` when the
+agent sets no call id. The gateway reads them from the W3C `traceparent` and a
+`X-Tool-Call-Id` header the agent sends. It then compares the tool, the argument digest (RFC
+8785 on both sides) and the decision:
 
 - a span without a receipt: the agent reports a call the gateway never saw (a call around the
   gateway, or a made-up span);
@@ -147,20 +238,24 @@ evaluation, and a finding in production monitoring (ADR-0017). This is the indep
 evidence the review asked for. An agent can lie in its trace, but not without the gateway's
 receipts contradicting it.
 
-### 6. In stages, each one usable on its own
+### 7. In stages, each one usable on its own
 
-1. **Receipt library** in `packages/guardrails` (no platform dependency): the format,
-   canonicalization, signing, verification and chain check, with golden test vectors. Gateway
-   registration with keys, `POST /tool-receipts`, immutable storage, chain events.
-2. **The gateway service:** tool routes to upstreams in YAML, the engine, facts, capability
-   tokens, the spool, `traceparent` handling, fail-closed behaviour. Demo: a new agent
-   variant that calls tools through the gateway, a compose service, and the strict backend
-   accepting the gateway's tokens.
+1. **Receipts and ingest.** In `packages/guardrails` (no platform dependency): the receipt and
+   checkpoint formats, the DSSE envelope, Ed25519 signing and verification, the chain check and
+   JCS argument digests, with golden test vectors. In the platform: gateway registration with
+   keys and custody, `POST /tool-receipts`, checkpoints, immutable storage, chain events.
+2. **The gateway service:** HTTP tool routes to upstreams in YAML, agent credentials, the
+   engine, facts, upstream credentials without passthrough, capability tokens, the spool and
+   its fail-stop, checkpoints, closing receipts, `traceparent` and tool call ids, `enforce` and
+   `log_only`. Demo: a new agent variant that calls tools through the gateway, a compose
+   service, and the strict backend accepting the gateway's tokens and attesting its refunds.
 3. **Evidence:** the `authenticated` level, coverage, tool checks over receipts, the
-   receipt-to-trace match, the policy settings, and receipts on the execution page in the
-   console.
-4. **Production:** monitors and findings over receipts, the gateway list with key rotation in
-   the console, and alerts on chain gaps.
+   receipt-to-trace match, upstream attestations, the policy settings, and receipts on the
+   execution page in the console.
+4. **Production:** monitors and findings over receipts, the gateway list with key custody and
+   rotation in the console, and alerts on chain gaps and missing checkpoints.
+5. **MCP:** `tools/call` over streamable HTTP through the same gateway, with the gateway as the
+   OAuth client of the MCP servers behind it.
 
 ## Rejected
 
@@ -172,25 +267,39 @@ receipts contradicting it.
   a different party.
 - **Receipts signed by the agent's SDK.** The agent would hold the key, so the receipt would
   be as `self_reported` as its spans.
+- **Signing canonical JSON.** The platform's `canonical_json` is not RFC 8785, and a correct
+  JCS in every gateway language is easy to get subtly wrong (numbers). Signing bytes in a DSSE
+  envelope removes the question.
+- **JWS.** It would work, but its header-chosen algorithms have a long record of
+  implementation mistakes; DSSE was designed to avoid them.
+- **COSE and SCITT now, or W3C VC receipts.** SCITT (RFC 9943) is the standard for signed
+  statements in a transparency log and is the likely path for external audit; Agent Receipts'
+  VC form cannot be verified by stock VC tooling. Both add weight that the trust levels here do
+  not need. Exporting receipts as SCITT signed statements stays a later option.
+- **A public transparency log (Sigstore Rekor) for receipts.** It would let a third party
+  check the chain without trusting the platform's database. Worth adding for external audits,
+  together with SCITT, but not needed now.
+- **Adopting an existing gateway as the enforcement point.** The ones we found enforce their
+  own policy language and do not run the ADR-0015 engine, facts and approvals, or sign per-call
+  receipts. They can still feed the platform through the receipt format (§5).
 - **A service mesh or eBPF capture.** It sees connections, not tool semantics, approvals or
   policy decisions, and it is heavy to require of every operator.
-- **A public transparency log (Sigstore Rekor) for receipts.** It would let a third party
-  check the chain without trusting the platform's database. It is worth adding later for
-  external audits, but it is not needed for the trust levels here.
 
 ## Consequences
 
 - Evidence about tool calls can reach `authenticated` without each backend logging requests,
-  and a misreported trace becomes a failed check instead of a silent gap.
-- Operators run one more service in the path of their tools. A gateway outage stops those
-  tools, by design.
+  and `verified` where the backend attests its responses. A misreported trace becomes a failed
+  check instead of a silent gap.
+- Operators run one more service in the path of their tools. A gateway outage, or a full
+  spool, stops those tools, by design.
 - The strength of `tool_not_called` still depends on the upstream refusing calls without the
-  gateway's token. The platform can record that as the operator's declaration, but cannot
-  check it.
+  gateway's token and on the agent having no direct route to it. The platform records the
+  first as the operator's declaration and cannot check either.
 - A compromised gateway can sign false receipts until its key is revoked. Rotation,
-  revocation and the chain limit the damage, but do not prevent it. The threat model gains
-  entries for gateway key compromise, receipt withholding (a gap in the chain) and replay
-  (`receipt_id` is unique, `seq` is ordered).
+  revocation, declared custody and the chain limit the damage, but do not prevent it. The
+  threat model gains entries for gateway key compromise, receipt withholding (chain gaps,
+  missing checkpoints), replay (`receipt_id` is unique, `seq` is ordered) and token
+  passthrough.
 - ADR-0015 ("the platform does not enforce anything at runtime") still holds for the
   platform. The gateway does the enforcing, run by the operator, with the platform's policy
   and verification. ADR-0018's missing `authenticated` level is defined here.

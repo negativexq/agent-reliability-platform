@@ -1072,11 +1072,15 @@ then fixed. Tests: `tests/unit/test_evidence_semantics.py`, `tests/integration/t
 ### Tool gateway designed (2026-12-04)
 
 [ADR-0021](docs/adr/0021-tool-gateway-and-signed-receipts.md) (proposed): an operator-run
-gateway between the agent and its tools runs the guardrail policy, sends capability tokens
-upstream and signs an Ed25519 receipt per call, chained per gateway. The platform registers
-gateway keys, verifies and stores receipts, adds an `authenticated` trust level, reads tool
-checks from receipts when an execution is covered and flags receipts that contradict the
-trace. Four stages; nothing built yet. OIDC/SSO is not planned.
+gateway between the agent and its tools authenticates the agent, runs the guardrail policy
+(`enforce` or `log_only`), calls upstreams with its own credentials and signs a receipt per
+call: a DSSE envelope with Ed25519, chained per gateway, with signed checkpoints and closing
+receipts so withheld receipts show. The platform registers gateway keys with their custody,
+verifies and stores receipts, adds an `authenticated` trust level, reads tool checks from
+receipts when an execution is covered and flags receipts that contradict the trace (matched on
+`gen_ai.tool.call.id`). Upstreams may attest their own responses. Revised after a review of
+existing gateways, receipt formats and standards (OWASP ASI02, OTel GenAI, MCP auth, SCITT,
+DSSE, EU AI Act Art. 12). Five stages, MCP last; nothing built yet. OIDC/SSO is not planned.
 
 ## Decisions
 

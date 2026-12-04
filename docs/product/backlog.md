@@ -87,8 +87,8 @@ Sessions/SSO, rate limits, retention, load tests, backup/restore, on-prem guide.
 - [ ] Browser sessions instead of an API key in `localStorage` (HttpOnly cookie, short-lived
       session). OIDC/SSO is not planned (decided 2026-12-04)
 - [ ] Tool gateway with signed receipts ([ADR-0021](../adr/0021-tool-gateway-and-signed-receipts.md)):
-      receipt library and ingest, the gateway service, `authenticated` evidence and the
-      receipt-to-trace match, then monitors and key rotation
+      receipts and ingest, the gateway service, `authenticated` evidence and the
+      receipt-to-trace match, monitors and key rotation, then MCP
 - [ ] A TypeScript API client generated from the OpenAPI schema (today `api<T = any>`)
 - [x] Browser end-to-end tests for release approval, promotion, regression drafts and
       workspace isolation
