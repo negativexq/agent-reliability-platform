@@ -50,9 +50,31 @@ services:
     command: uvicorn cs_demo.agent:app --host 0.0.0.0 --port 8100
     environment:
       CS_BACKEND_URL: http://demo-backend:8101
+      CS_TOOL_GATEWAY_URL: http://demo-gateway:8300
       CS_GATEWAY_TOKEN_KEY: ${CS_GATEWAY_TOKEN_KEY:?run make setup to generate it}
+      CS_GATEWAY_AGENT_KEY: ${CS_GATEWAY_AGENT_KEY:-}
     ports: ["8100:8100"]
+    profiles: [full]
+
+  # The demo's tool gateway (ADR-0021) for agent version 4.3.0. Its signing key and spool live
+  # in the gwstate volume; `docker compose run --rm demo-gateway agentrel-gateway pubkey
+  # --key-file /state/gateway.key` prints the public key to register in the platform.
+  demo-gateway:
+    build: { context: ., dockerfile: infra/python.Dockerfile }
+    command: >-
+      sh -c "test -f /state/gateway.key || agentrel-gateway keygen --out /state/gateway.key;
+      exec agentrel-gateway serve --config examples/customer-service/gateway/gateway.yaml
+      --host 0.0.0.0 --port 8300 --key-file /state/gateway.key --spool-dir /state/spool
+      --upstream backend=http://demo-backend:8101
+      $${AGENTREL_GATEWAY_KEY:+--platform http://api:8000}"
+    environment:
+      CS_GATEWAY_TOKEN_KEY: ${CS_GATEWAY_TOKEN_KEY:?run make setup to generate it}
+      CS_GATEWAY_AGENT_KEY: ${CS_GATEWAY_AGENT_KEY:-}
+      AGENTREL_GATEWAY_KEY: ${AGENTREL_GATEWAY_KEY:-}
+    volumes: [gwstate:/state]
+    ports: ["8300:8300"]
     profiles: [full]
 
 volumes:
   pgdata:
+  gwstate:

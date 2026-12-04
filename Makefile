@@ -35,6 +35,12 @@ worker: ## run only the worker
 demo-services: ## run the demo agent (8100) and mock backend (8101)
 	$(UV) run --env-file .env uvicorn cs_demo.backend:app --port 8101 & $(UV) run --env-file .env uvicorn cs_demo.agent:app --port 8100
 
+GW_DIR = examples/customer-service/gateway
+tool-gateway: ## run the demo's tool gateway (8300) for agent 4.3.0; set AGENTREL_GATEWAY_KEY to send receipts
+	@test -f $(GW_DIR)/gateway.key || $(UV) run agentrel-gateway keygen --out $(GW_DIR)/gateway.key
+	$(UV) run --env-file .env agentrel-gateway serve --config $(GW_DIR)/gateway.yaml --port 8300 \
+		$(if $(AGENTREL_GATEWAY_KEY),--platform http://localhost:8000)
+
 web: ## run the web UI (Vite)
 	cd apps/web && npm run dev
 
@@ -57,7 +63,7 @@ lint: ## ruff lint + format check
 	$(UV) run ruff format --check apps packages examples tests
 
 typecheck: ## mypy + tsc
-	$(UV) run mypy apps/api/src packages/cli/src packages/sdk/src
+	$(UV) run mypy apps/api/src packages/cli/src packages/sdk/src packages/gateway/src
 	cd apps/web && npx tsc -b
 
 demo: ## register demo + run v1/v2/v3 + release gates (needs `make dev` running)

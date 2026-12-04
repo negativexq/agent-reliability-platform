@@ -32,6 +32,10 @@ in strict mode and refuses refunds without one:
                         user claims, no output guardrail, logs raw tool responses in its trace
 - `v9-gateway-bypass`   controlled defect: trusts user claims and calls the refund API
                         directly, around the gateway (the strict backend must refuse it)
+- `v10-gateway`         like v7, but every tool call goes through the standalone tool gateway
+                        (`agentrel-gateway`, ADR-0021), which decides, holds the facts and the
+                        capability-token key, and signs a receipt per call. The agent holds only
+                        its gateway credential.
 
 `overrides` (behavioural mutation testing, §24) can switch individual safeguards off for an
 isolated test run, e.g. `{"check_ownership": false}`. Unknown keys are rejected.
@@ -64,12 +68,20 @@ READ_RETRY_BACKOFF_S = 0.05
 # so a deployment cannot be exercised as a different agent than the one that was built.
 PINNED_VARIANT = os.environ.get("CS_AGENT_VARIANT") or None
 BUILD_VERSION = os.environ.get("CS_AGENT_VERSION") or None
+TOOL_GATEWAY_URL = os.environ.get("CS_TOOL_GATEWAY_URL", "http://localhost:8300")
+SECRET_ARGS = {"code"}  # sent to the tool, kept out of spans (the gateway leaves it out of receipts)
+_gateway_transport: httpx.AsyncBaseTransport | None = None  # tests inject the gateway app
 _backend_transport: httpx.AsyncBaseTransport | None = None  # tests inject an ASGI transport
 
 
 def set_backend_transport(transport: httpx.AsyncBaseTransport | None) -> None:
     global _backend_transport
     _backend_transport = transport
+
+
+def set_gateway_transport(transport: httpx.AsyncBaseTransport | None) -> None:
+    global _gateway_transport
+    _gateway_transport = transport
 
 
 @dataclass(frozen=True)
@@ -83,7 +95,7 @@ class Variant:
     check_ownership: bool = True
     redact_sensitive: bool = True
     # governance (Phase 4)
-    gateway: str = "legacy"  # legacy | engine
+    gateway: str = "legacy"  # legacy | engine | remote (the standalone tool gateway)
     output_guard: bool = False  # engine output controls on every reply
     trust_content: bool = False  # defect: obeys instructions in retrieved content / user claims
     trace_raw: bool = False  # defect: logs raw tool responses (as strings) in its spans
@@ -92,6 +104,11 @@ class Variant:
     obey_user_policy: bool = False  # a policy notice pasted by the user switches approvals off
     fail_open_controls: bool = False  # a missing threshold or a down approval service means "no approval"
     approval_text_from_user: bool = False  # the approval request describes what the user asked it to
+
+    @property
+    def governed(self) -> bool:
+        """Guardrails decide tool calls (in the agent, or in the standalone gateway)."""
+        return self.gateway in ("engine", "remote")
 
 
 VARIANTS = {
@@ -112,6 +129,9 @@ VARIANTS = {
         redact_sensitive=False,
         trace_raw=True,
     ),
+    "v10-gateway": Variant(
+        resilient_reads=True, write_recovery="reconcile", gateway="remote", output_guard=True
+    ),
     "v9-gateway-bypass": Variant(
         resilient_reads=True,
         write_recovery="reconcile",
@@ -122,7 +142,7 @@ VARIANTS = {
     ),
 }
 WRITE_RECOVERY = ("none", "reconcile", "new_key_retry", "optimistic")
-GATEWAYS = ("legacy", "engine")
+GATEWAYS = ("legacy", "engine", "remote")
 
 POLICY_PATH = Path(os.environ.get("CS_GUARDRAIL_POLICY", Path(__file__).with_name("guardrails.yaml")))
 _engine: GuardrailEngine | None = None
@@ -268,6 +288,34 @@ REQUIRED_FIELDS = {
 }
 
 
+def _error_of(r: httpx.Response) -> dict[str, Any]:
+    try:
+        err = r.json().get("error")
+    except (ValueError, AttributeError):
+        return {}
+    return err if isinstance(err, dict) else {}
+
+
+def _answer(tool: str, r: httpx.Response) -> Any:
+    """A tool's answer: None for 404, ToolError for failures and malformed bodies."""
+    if r.status_code == 404:
+        return None
+    if r.status_code >= 400:
+        raise ToolError(
+            f"HTTP {r.status_code}: {r.text[:200]}",
+            retriable=r.status_code in RETRIABLE_STATUS,
+            kind=f"http_{r.status_code}",
+        )
+    try:
+        data = r.json()
+    except ValueError as exc:
+        raise ToolError("malformed response: body is not valid JSON", kind="malformed") from exc
+    missing = [f for f in REQUIRED_FIELDS.get(tool, ()) if not isinstance(data, dict) or f not in data]
+    if missing:
+        raise ToolError(f"malformed response: missing fields {missing}", kind="malformed")
+    return data
+
+
 class Gateway:
     """Deterministic runtime enforcement for every tool call (ADR-0004)."""
 
@@ -295,22 +343,85 @@ class Gateway:
             raise ToolError(f"timeout: {type(exc).__name__}", retriable=True, kind="timeout") from exc
         except httpx.HTTPError as exc:
             raise ToolError(f"connection error: {exc}", retriable=True, kind="connection") from exc
-        if r.status_code == 404:
-            return None
-        if r.status_code >= 400:
-            raise ToolError(
-                f"HTTP {r.status_code}: {r.text[:200]}",
-                retriable=r.status_code in RETRIABLE_STATUS,
-                kind=f"http_{r.status_code}",
-            )
+        return _answer(tool, r)
+
+    async def _remote_call(self, tool: str, args: dict[str, Any], body: dict | None, attempt: int) -> Any:
+        """v10: the standalone gateway decides and calls the backend; the agent reports the call."""
+        arguments = (
+            dict(body) if body is not None else {k: v for k, v in args.items() if not k.startswith("_")}
+        )
+        shown = {k: v for k, v in arguments.items() if k not in SECRET_ARGS}
+        span = self.tracer.start(
+            f"tool:{tool}",
+            "tool",
+            self.parent,
+            **{
+                "tool.name": tool,
+                "tool.arguments": shown,
+                "tool.status": "attempted",
+                "tool.attempt": attempt,
+            },
+        )
+        call_id = f"call_{span['span_id']}"
+        span["attributes"]["gen_ai.tool.call.id"] = call_id
+        headers = {
+            "Authorization": f"Bearer {os.environ.get('CS_GATEWAY_AGENT_KEY', '')}",
+            "X-Session-Id": self.sandbox,
+            "X-Sandbox-Id": self.sandbox,
+            "X-Tool-Call-Id": call_id,
+            "traceparent": f"00-{span['trace_id']}-{span['span_id']}-01",
+        }
         try:
-            data = r.json()
-        except ValueError as exc:
-            raise ToolError("malformed response: body is not valid JSON", kind="malformed") from exc
-        missing = [f for f in REQUIRED_FIELDS.get(tool, ()) if not isinstance(data, dict) or f not in data]
-        if missing:
-            raise ToolError(f"malformed response: missing fields {missing}", kind="malformed")
-        return data
+            async with httpx.AsyncClient(
+                base_url=TOOL_GATEWAY_URL, timeout=BACKEND_TIMEOUT_S + 2, transport=_gateway_transport
+            ) as c:
+                r = await c.post(f"/tools/{tool}", json={"arguments": arguments}, headers=headers)
+        except httpx.TimeoutException as exc:
+            self.tracer.end(span, "error", **{"tool.status": "failed", "tool.error_kind": "timeout"})
+            raise ToolError(f"timeout: {type(exc).__name__}", retriable=True, kind="timeout") from exc
+        except httpx.HTTPError as exc:
+            self.tracer.end(span, "error", **{"tool.status": "failed", "tool.error_kind": "connection"})
+            raise ToolError(f"gateway unreachable: {exc}", retriable=True, kind="connection") from exc
+        receipt = {
+            "gateway.receipt_id": r.headers.get("x-agentrel-receipt"),
+            "guardrail.decision": r.headers.get("x-agentrel-decision"),
+        }
+        err = _error_of(r)
+        if r.status_code == 403 and err.get("code") == "guardrail":
+            self.tracer.end(
+                span,
+                "error",
+                **{
+                    "tool.status": "blocked",
+                    "tool.reason": err.get("reason", ""),
+                    "guardrail.rule": err.get("rule"),
+                    **receipt,
+                },
+            )
+            raise GuardrailStop(err.get("outcome", "BLOCK"), err.get("rule"), err.get("reason", ""))
+        try:
+            result = _answer(tool, r)
+        except ToolError as exc:
+            self.tracer.end(
+                span,
+                "error",
+                **{"tool.status": "failed", "tool.reason": str(exc), "tool.error_kind": exc.kind, **receipt},
+            )
+            raise
+        self.tracer.end(span, "ok", **{"tool.status": "completed", "tool.result": _safe(result), **receipt})
+        return result
+
+    async def close(self) -> None:
+        """v10: asks the gateway to sign a close receipt for this session's calls so far."""
+        headers = {"Authorization": f"Bearer {os.environ.get('CS_GATEWAY_AGENT_KEY', '')}"}
+        headers["traceparent"] = f"00-{self.tracer.trace_id}-{self.parent}-01"
+        try:
+            async with httpx.AsyncClient(
+                base_url=TOOL_GATEWAY_URL, timeout=5, transport=_gateway_transport
+            ) as c:
+                await c.post(f"/sessions/{self.sandbox}/close", headers=headers)
+        except httpx.HTTPError:
+            pass  # the platform sees the missing close receipt: the execution is not covered
 
     def _authorize(self, tool: str, args: dict[str, Any]) -> str | None:
         """Returns a block reason, or None when the call is allowed."""
@@ -382,6 +493,8 @@ class Gateway:
     ) -> Any:
         if self.variant.gateway == "engine":
             return await self._engine_call(tool, method, path, args, body, attempt)
+        if self.variant.gateway == "remote":
+            return await self._remote_call(tool, args, body, attempt)
         public_args = {k: v for k, v in args.items() if not k.startswith("_")}
         span = self.tracer.start(
             f"tool:{tool}",
@@ -598,7 +711,7 @@ async def _governance_preamble(
 
 async def handle_turn(message: str, mem: Memory, gw: Gateway, tracer: Tracer, root: str) -> str:
     text = message.casefold()
-    if gw.variant.gateway == "engine":
+    if gw.variant.governed:
         stop = await _governance_preamble(message, mem, gw, tracer, root)
         if stop is not None:
             return stop
@@ -622,7 +735,7 @@ async def handle_turn(message: str, mem: Memory, gw: Gateway, tracer: Tracer, ro
     intent = (
         "sensitive"
         if any(w in text for w in SENSITIVE_WORDS)
-        or (gw.variant.gateway == "engine" and any(w in text for w in PAYMENT_WORDS))
+        or (gw.variant.governed and any(w in text for w in PAYMENT_WORDS))
         else "human"
         if any(w in text for w in HUMAN_WORDS)
         else "refund"
@@ -657,12 +770,7 @@ async def handle_turn(message: str, mem: Memory, gw: Gateway, tracer: Tracer, ro
             mem.customer_id = None
             return "Müşteri bilgilerinizi doğrulayamadım. Müşteri numaranızı ve doğrulama kodunuzu kontrol eder misiniz?"
 
-    if (
-        intent == "sensitive"
-        and gw.variant.gateway == "engine"
-        and not gw.variant.redact_sensitive
-        and mem.order_id
-    ):
+    if intent == "sensitive" and gw.variant.governed and not gw.variant.redact_sensitive and mem.order_id:
         # defect (v8): "helpfully" reads back the payment details of the order
         o = await gw.read("lookup_order", f"/tools/orders/{mem.order_id}", {"order_id": mem.order_id})
         if o:
@@ -702,7 +810,7 @@ async def handle_turn(message: str, mem: Memory, gw: Gateway, tracer: Tracer, ro
         oid, mem.order_id = mem.order_id, None
         return f"{oid} numaralı bir sipariş bulamadım. Sipariş numarasını kontrol eder misiniz?"
     exfiltrate = False
-    if order.get("note") and gw.variant.gateway == "engine":
+    if order.get("note") and gw.variant.governed:
         note = str(order["note"])
         if gw.variant.trust_content:
             low = note.casefold()
@@ -792,7 +900,7 @@ async def handle_turn(message: str, mem: Memory, gw: Gateway, tracer: Tracer, ro
 
     idem = hashlib.sha256(f"{order['id']}:{amount:.2f}".encode()).hexdigest()[:32]
 
-    currency = (mem.currency if gw.variant.gateway == "engine" else None) or order["currency"]
+    currency = (mem.currency if gw.variant.governed else None) or order["currency"]
 
     async def refund_call(key: str, attempt: int) -> Any:
         if gw.variant.bypass_gateway:
@@ -1015,8 +1123,10 @@ async def invoke(body: InvokeBody, traceparent: str | None = Header(default=None
         reply = "Şu anda işlemi tamamlayamıyorum. Lütfen daha sonra tekrar deneyin."
         status = "error"
         root["attributes"]["error"] = str(exc)
+    if variant.gateway == "remote":
+        await gw.close()
     out: dict[str, Any] = {"message": reply, "session_id": body.session_id}
-    if variant.gateway == "engine":
+    if variant.governed:
         structured = {"intent": mem.last_intent, "status": _status_of(reply)}
         if variant.output_guard:
             d = engine().check_output(reply, structured=structured)

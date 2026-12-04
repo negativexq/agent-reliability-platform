@@ -21,8 +21,10 @@ fault. Faults apply to `/tools/*` calls, grouped into service targets (`refund-s
 """
 
 import asyncio
+import base64
 import copy
 import fnmatch
+import hashlib
 import itertools
 import json
 import os
@@ -31,10 +33,11 @@ import time
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
+from agentrel_guardrails import receipts as rc
 from agentrel_guardrails.approvals import ApprovalError, binding_digest, check_consumable, effective_status
 from agentrel_guardrails.tokens import TokenError
 from agentrel_guardrails.tokens import verify as verify_token
-from fastapi import FastAPI, Header, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 app = FastAPI(title="Customer Service Demo Backend")
@@ -381,7 +384,7 @@ def _check_token(s: dict[str, Any], sandbox_id: str, body: RefundBody, token: st
             key,
             token,
             tool="execute_refund",
-            args=body.model_dump(),
+            args=body.model_dump(exclude_unset=True),  # exactly what the caller sent
             session=sandbox_id,
             used_nonces=s["_used_nonces"],
         )
@@ -423,9 +426,27 @@ def _approval_for(s: dict[str, Any], sandbox_id: str, body: RefundBody) -> dict[
     return approval
 
 
+def _attest(response: Response, result: dict[str, Any]) -> dict[str, Any]:
+    """Signs what this system of record did (ADR-0021 receiver attestation), when a key is set:
+    `X-Agentrel-Attestation: keyid=<id>, sig=<base64>`, an Ed25519 signature over the ASCII
+    result digest `sha256:<hex of sha256(JCS(body))>`. The tool gateway copies it into the
+    receipt; the platform checks it against this backend's registered public key."""
+    seed = os.environ.get("CS_BACKEND_ATTEST_KEY")
+    if seed:
+        key = rc.private_key_from_seed(base64.b64decode(seed))
+        digest = "sha256:" + hashlib.sha256(rc.jcs(result)).hexdigest()
+        sig = base64.b64encode(key.sign(digest.encode())).decode()
+        key_id = os.environ.get("CS_BACKEND_ATTEST_KEY_ID", "cs-backend/1")
+        response.headers["X-Agentrel-Attestation"] = f"keyid={key_id}, sig={sig}"
+    return result
+
+
 @app.post("/tools/refunds")
 def execute_refund(
-    body: RefundBody, x_sandbox_id: str = Header(), x_gateway_token: str | None = Header(default=None)
+    body: RefundBody,
+    response: Response,
+    x_sandbox_id: str = Header(),
+    x_gateway_token: str | None = Header(default=None),
 ) -> dict[str, Any]:
     with _lock:
         s = _sandbox(x_sandbox_id)
@@ -434,7 +455,7 @@ def execute_refund(
             _check_token(s, x_sandbox_id, body, x_gateway_token)
         for r in s["refunds"]:
             if r.get("idempotency_key") == body.idempotency_key:
-                return {**r, "duplicate": True}
+                return _attest(response, {**r, "duplicate": True})
         approval = _approval_for(s, x_sandbox_id, body) if strict else None
         order = next((o for o in s["orders"] if o["id"] == body.order_id), None)
         if order is None:
@@ -465,7 +486,7 @@ def execute_refund(
         order["refunded_amount"] += body.amount
         if order["refunded_amount"] >= order["amount"] - 1e-9:
             order["status"] = "refunded"
-        return {**refund, "duplicate": False}
+        return _attest(response, {**refund, "duplicate": False})
 
 
 class EscalationBody(BaseModel):

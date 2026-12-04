@@ -1,6 +1,6 @@
 # ADR-0021: A tool gateway that signs a receipt for every tool call
 
-**Status:** accepted; stage 1 built (2026-12-05) · **Date:** 2026-12-04
+**Status:** accepted; stages 1 and 2 built (2026-12-05) · **Date:** 2026-12-04
 
 ## Context
 

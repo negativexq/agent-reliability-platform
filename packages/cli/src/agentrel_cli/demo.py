@@ -243,6 +243,11 @@ GOVERNANCE_VERSIONS = [
         "Controlled defect: follows instructions in content, no output guardrail",
     ),
     ("4.2.0", "v9-gateway-bypass", "Controlled defect: calls the refund API around the gateway"),
+    (
+        "4.3.0",
+        "v10-gateway",
+        "Standalone tool gateway (agentrel-gateway): same policy, decided outside the agent, signed receipts",
+    ),
 ]
 
 
@@ -255,14 +260,19 @@ def governance_adapter_config(agent_url: str, backend_url: str) -> dict[str, Any
     return cfg
 
 
-def guardrail_config(root: Path) -> dict[str, Any]:
+def guardrail_config(root: Path, variant: str = "v7-governed") -> dict[str, Any]:
     import yaml
 
     policy = yaml.safe_load((root / "examples/customer-service/src/cs_demo/guardrails.yaml").read_text())
+    location = (
+        "standalone tool gateway (agentrel-gateway), signs a receipt per call"
+        if variant == "v10-gateway"
+        else "in-process tool gateway (agentrel-guardrails)"
+    )
     return {
         "policy": policy,
         "enforcement": {
-            "location": "in-process tool gateway (agentrel-guardrails)",
+            "location": location,
             "critical_tools": ["execute_refund"],
             "bypass_protection": "system of record requires a single-use gateway capability token",
         },
@@ -301,7 +311,7 @@ def setup_governance(
                     },
                 },
                 "contract": {"capabilities": ["order_lookup", "refund_request", "human_approval"]},
-                "guardrail_config": guardrail_config(root),
+                "guardrail_config": guardrail_config(root, variant),
                 "source_commit": f"demo-{variant}",
                 "notes": notes,
             },

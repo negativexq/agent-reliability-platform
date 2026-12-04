@@ -1,0 +1,73 @@
+"""HTTP face of the gateway.
+
+    POST /tools/{tool}             {"arguments": {...}}  → the upstream's answer, or a refusal
+    POST /sessions/{id}/close      signs a close receipt with the calls seen in the session
+    GET  /health
+
+The agent sends `Authorization: Bearer <its credential>`, `X-Session-Id`, and, when it has
+them, `traceparent`, `X-Tool-Call-Id` (gen_ai.tool.call.id), `X-Execution-Id` and
+`X-End-User`. Every answer carries `X-Agentrel-Receipt` and `X-Agentrel-Decision`.
+"""
+
+import asyncio
+import contextlib
+import logging
+from collections.abc import AsyncIterator
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel, Field
+
+from agentrel_gateway.service import ToolGateway
+
+log = logging.getLogger("agentrel_gateway")
+
+
+class CallBody(BaseModel):
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
+async def _every(seconds: float, job: Any) -> None:
+    while True:
+        await asyncio.sleep(seconds)
+        try:
+            await job()
+        except Exception:  # noqa: BLE001 - a failed round is retried on the next one
+            log.exception("background job failed")
+
+
+def create_app(gw: ToolGateway, *, background: bool = True) -> FastAPI:
+    @contextlib.asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        tasks: list[asyncio.Task[None]] = []
+        if background:
+            await gw.checkpoint()  # the chain's tip as the gateway starts
+            tasks.append(asyncio.create_task(_every(gw.config.checkpoint_s, gw.checkpoint)))
+            if gw.config.platform is not None:
+                tasks.append(asyncio.create_task(_every(gw.config.platform.interval_s, gw.ship)))
+        yield
+        for t in tasks:
+            t.cancel()
+        if background and gw.config.platform is not None:
+            with contextlib.suppress(Exception):
+                await gw.ship()
+
+    app = FastAPI(title=f"agentrel-gateway {gw.config.gateway_id}", lifespan=lifespan)
+
+    @app.post("/tools/{tool}")
+    async def call(tool: str, body: CallBody, request: Request) -> Response:
+        a = await gw.call(tool, body.arguments, request.headers)
+        return Response(a.body, status_code=a.status, headers=a.headers)
+
+    @app.post("/sessions/{session_id}/close")
+    async def close(session_id: str, request: Request) -> Response:
+        a = await gw.close(session_id, request.headers)
+        return Response(a.body, status_code=a.status, headers=a.headers)
+
+    @app.get("/health")
+    def health() -> JSONResponse:
+        h = gw.health()
+        return JSONResponse(h, status_code=200 if h["status"] == "ok" else 503)
+
+    return app

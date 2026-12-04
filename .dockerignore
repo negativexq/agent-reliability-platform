@@ -5,3 +5,5 @@ artifacts
 .env
 **/__pycache__
 .git
+examples/customer-service/gateway/gateway.key
+examples/customer-service/gateway/spool

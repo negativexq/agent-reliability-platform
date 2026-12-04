@@ -5,11 +5,12 @@ it sees. The platform verifies the receipts and keeps them, so what the agent di
 from a component the agent does not control. The design is in
 [ADR-0021](../adr/0021-tool-gateway-and-signed-receipts.md).
 
-**What exists today (stage 1):** the receipt format and its library, gateway registration with
-public keys, `POST /tool-receipts`, the hash chain with checkpoints, and immutable storage. **Not
-yet:** the gateway service itself, the `authenticated` evidence level, tool checks that read
-receipts, and the receipt-to-trace comparison. Until those land, receipts are stored and can be
-read, but no evaluation or gate uses them.
+**What exists today (stages 1 and 2):** the receipt format and its library, gateway
+registration with public keys, `POST /tool-receipts`, the hash chain with checkpoints, immutable
+storage, and the gateway service `agentrel-gateway` with the demo agent 4.3.0 calling its tools
+through it. **Not yet:** the `authenticated` evidence level, tool checks that read receipts, the
+receipt-to-trace comparison, and receipts in the console. Until those land, receipts are stored
+and can be read, but no evaluation or gate uses them.
 
 ## The receipt
 
@@ -59,6 +60,84 @@ The platform keeps, per gateway:
   a sequence number or receipt id (a gateway restarted without its saved head, or a forgery
   with a stolen key). `link_mismatch` is a receipt whose `prev` is not the stored digest.
   `checkpoint_mismatch` is a checkpoint that names a different digest than the stored receipt.
+
+## Running the gateway
+
+`agentrel-gateway` (in [`packages/gateway`](../../packages/gateway)) is a small HTTP service
+that runs next to the agent, in the operator's network. The agent calls
+`POST /tools/{tool}` with `{"arguments": {...}}` instead of the tool itself. For each call the
+gateway:
+
+1. checks the agent's credential (`Authorization: Bearer …`, compared in constant time) and
+   refuses unknown callers with 401, without a receipt: there is nobody to attribute it to;
+2. reads the approval the agent names from the system of record itself (the agent only names
+   it, so it cannot claim one it does not have);
+3. decides with the guardrail policy (ADR-0015), using facts it recorded from earlier upstream
+   answers in the session (who owns an order, what is refundable), never facts the agent sends;
+4. calls the upstream with **its own** headers and, for critical tools, a single-use capability
+   token. The agent's `Authorization`, cookies and proxy credentials are never forwarded; a
+   config that tries to forward them does not load;
+5. signs the receipt and writes it to the local spool, flushed to disk, before answering. If the
+   spool cannot be written, the gateway stops taking calls (503) and `/health` says `stopped`:
+   no call happens without a receipt.
+
+Every answer carries `X-Agentrel-Receipt` (the receipt id) and `X-Agentrel-Decision`. A refused
+call is a 403 with `{"error": {"code": "guardrail", "outcome", "rule", "reason"}}`, and is signed
+like any other. `POST /sessions/{id}/close` signs a close receipt with the number of calls the
+gateway saw in the session. The agent sends `traceparent` and `X-Tool-Call-Id`
+(`gen_ai.tool.call.id`) so each receipt names the span that reported the call.
+
+`mode: log_only` makes the same decisions and records them, but lets every call through: the
+receipt keeps the policy's decision and `mode` marks it as not applied. Use it to try a policy
+on live traffic before enforcing it.
+
+The config is YAML. The demo's is
+[`examples/customer-service/gateway/gateway.yaml`](../../examples/customer-service/gateway/gateway.yaml):
+
+```yaml
+gateway_id: cs-gateway
+agent: customer-service
+mode: enforce                       # or log_only
+policy: ../src/cs_demo/guardrails.yaml
+signing: {key_id: cs-gateway/1, key_file: gateway.key, custody: file}
+spool_dir: spool
+token_key: env:CS_GATEWAY_TOKEN_KEY   # shared with the backend that checks tokens
+observer: cs_demo.gateway_hooks:observe   # records facts from upstream answers
+agents:
+  - {credential_id: cs-agent, token: env:CS_GATEWAY_AGENT_KEY}
+upstreams:
+  backend: {url: http://localhost:8101, forward_headers: [X-Sandbox-Id]}
+tools:
+  lookup_order: {upstream: backend, path: "/tools/orders/{order_id}"}
+  verify_customer: {upstream: backend, method: POST, path: /tools/verify_customer,
+                    body: arguments, secret_args: [code]}   # left out of digest and preview
+  execute_refund: {upstream: backend, method: POST, path: /tools/refunds, body: arguments,
+                   enforced: true, approval: {tool: check_approval, id_arg: approval_id}}
+```
+
+A tool with no route is refused (`no_route`). Secrets are `env:NAME` references; the signing key
+file must be readable by its owner only.
+
+```bash
+uv run agentrel-gateway keygen --out gateway.key      # prints the public key to register
+uv run agentrel-gateway pubkey --key-file gateway.key # prints it again
+uv run agentrel-gateway serve --config gateway.yaml --port 8300 \
+  [--key-file F] [--spool-dir D] [--upstream backend=http://host:8101] [--platform URL]
+```
+
+The flags override the file for one deployment. With `--platform` (and the gateway key in
+`AGENTREL_GATEWAY_KEY`) the gateway sends what the spool holds every 2 seconds and a checkpoint
+every minute; a platform outage only grows the spool. Session state (facts, counters) is kept in
+memory, so run one gateway process per agent deployment.
+
+**In the demo:** `make tool-gateway` (port 8300) serves the config above and, with
+`AGENTREL_GATEWAY_KEY` set, sends receipts to the local API. Agent version 4.3.0
+(`v10-gateway`) calls every tool through it; `docker compose --profile full` runs it as
+`demo-gateway`. The strict demo backend accepts the gateway's tokens, and when
+`CS_BACKEND_ATTEST_KEY` (base64 of a 32-byte Ed25519 seed) is set it signs each refund it
+performs: `X-Agentrel-Attestation: keyid=…, sig=…` over the ASCII result digest. The gateway
+copies that into `upstream.attestation`; checking it is stage 3. The security suite passes on
+4.3.0 as it does on 4.0.0, which decides in the agent's process.
 
 ## Registering a gateway
 

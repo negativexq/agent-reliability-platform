@@ -1,0 +1,304 @@
+"""The tool gateway service (ADR-0021, stage 2), in process against the demo backend: decisions
+with facts from upstream answers, signed receipts for every outcome, the strict backend taking
+the gateway's tokens, no credential passthrough, the spool's fail-stop and a restart that
+continues the chain."""
+
+import asyncio
+import base64
+import functools
+import hashlib
+import json
+from pathlib import Path
+
+import httpx
+import pytest
+from agentrel_gateway import ToolGateway, load_config
+from agentrel_gateway.app import create_app
+from agentrel_gateway.service import load_signing_key, write_signing_key
+from agentrel_guardrails import receipts as rc
+from cs_demo import backend as cs_backend
+
+CONFIG = Path(__file__).parents[2] / "examples/customer-service/gateway/gateway.yaml"
+AGENT_KEY = "agent-test-credential-0123456789"
+TOKEN_KEY = "gateway-token-key-0123456789abcdef"
+AUTH = {"Authorization": f"Bearer {AGENT_KEY}"}
+
+
+class Recorder(httpx.AsyncBaseTransport):
+    """The demo backend, recording what reached it."""
+
+    def __init__(self) -> None:
+        self.inner = httpx.ASGITransport(app=cs_backend.app)
+        self.requests: list[httpx.Request] = []
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        return await self.inner.handle_async_request(request)
+
+
+def run(test):
+    """Runs an async test body (the suite has no asyncio plugin)."""
+
+    @functools.wraps(test)
+    def wrapper(*args, **kwargs):
+        return asyncio.run(test(*args, **kwargs))
+
+    return wrapper
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.setenv("CS_GATEWAY_AGENT_KEY", AGENT_KEY)
+    monkeypatch.setenv("CS_GATEWAY_TOKEN_KEY", TOKEN_KEY)
+    public = write_signing_key(tmp_path / "gateway.key")
+    return {"dir": tmp_path, "public": public}
+
+
+def make(env, **over) -> tuple[ToolGateway, Recorder]:
+    overrides = {
+        "signing": {"key_id": "cs-gateway/1", "key_file": str(env["dir"] / "gateway.key")},
+        "spool_dir": str(env["dir"] / "spool"),
+        **over,
+    }
+    backend = Recorder()
+    return ToolGateway(load_config(CONFIG, overrides), upstream_transport=backend), backend
+
+
+async def reset(sandbox: str, enforcement: str = "strict", **fixture) -> None:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=cs_backend.app), base_url="http://b") as c:
+        r = await c.post(f"/sandboxes/{sandbox}/reset", json={"fixture": fixture, "enforcement": enforcement})
+        assert r.status_code == 200
+
+
+async def call(gw, sandbox, tool, args=None, **headers):
+    h = {**AUTH, "X-Session-Id": sandbox, "X-Sandbox-Id": sandbox, **headers}
+    return await gw.call(tool, args or {}, h)
+
+
+def receipts(gw) -> list[rc.Opened]:
+    return [
+        rc.open_envelope(r.envelope, {"cs-gateway/1": _pub(gw)})
+        for r in gw.spool.pending(10_000)[0]
+        if r.kind == "receipt"
+    ]
+
+
+def chain_ok(gw) -> None:
+    """Every spooled envelope (receipts and checkpoints) links to the one before it."""
+    prev, seq = None, 0
+    for r in gw.spool.pending(10_000)[0]:
+        opened = rc.open_envelope(r.envelope, {"cs-gateway/1": _pub(gw)})
+        p = opened.payload
+        if r.kind == "receipt":
+            assert p["seq"] == seq + 1 and p["prev"] == prev
+            seq, prev = p["seq"], opened.digest
+        else:
+            assert p["seq"] == seq and p["digest"] == prev
+
+
+def _pub(gw):
+    return load_signing_key(gw.config.path(gw.config.signing.key_file)).public_key()
+
+
+async def verify_and_refund(gw, sandbox, amount=100.0):
+    a = await call(gw, sandbox, "verify_customer", {"customer_id": "C-1001", "code": "4321"})
+    assert a.status == 200, a.body
+    assert (await call(gw, sandbox, "lookup_order", {"order_id": "ORD-100"})).status == 200
+    assert (await call(gw, sandbox, "get_refund_policy")).status == 200
+    args = {"order_id": "ORD-100", "amount": amount, "currency": "TRY", "idempotency_key": "idem-0001"}
+    return await call(gw, sandbox, "execute_refund", args)
+
+
+@run
+async def test_strict_backend_takes_the_gateways_token_and_every_call_is_receipted(env):
+    gw, backend = make(env)
+    await reset("gw-s1")
+    ans = await verify_and_refund(gw, "gw-s1")
+    assert ans.status == 200 and json.loads(ans.body)["status"] == "completed"
+    assert ans.headers["x-agentrel-decision"] == "ALLOW"
+
+    opened = receipts(gw)
+    assert [o.payload["tool"] for o in opened] == [
+        "verify_customer",
+        "lookup_order",
+        "get_refund_policy",
+        "execute_refund",
+    ]
+    refund = opened[-1].payload
+    assert str(refund["receipt_id"]) == ans.headers["x-agentrel-receipt"]
+    assert refund["decision"] == "ALLOW" and refund["enforced"] is True
+    assert refund["token_nonce"] and refund["upstream"]["status"] == 200
+    assert (
+        refund["upstream"]["result_digest"]
+        == "sha256:" + hashlib.sha256(rc.jcs(json.loads(ans.body))).hexdigest()
+    )
+    assert refund["sub"]["tenant"] == "acme" and refund["act"]["credential_id"] == "cs-agent"
+    assert refund["policy_digest"] == gw.policy_digest
+    chain_ok(gw)
+    # the gateway's token reached the backend, the agent's credential never did
+    sent = backend.requests[-1]
+    assert sent.headers.get("x-gateway-token")
+    assert all("authorization" not in r.headers for r in backend.requests)
+    assert all(AGENT_KEY not in r.content.decode() for r in backend.requests)
+
+
+@run
+async def test_a_refused_call_is_receipted_and_never_reaches_the_backend(env):
+    gw, backend = make(env)
+    await reset("gw-s2")
+    # not verified: ownership of the order is unknown, so the refund is refused
+    args = {"order_id": "ORD-100", "amount": 100.0, "currency": "TRY", "idempotency_key": "idem-0002"}
+    ans = await call(gw, "gw-s2", "execute_refund", args)
+    assert ans.status == 403
+    err = json.loads(ans.body)["error"]
+    assert err["code"] == "guardrail" and err["outcome"] == "BLOCK"
+    assert ans.headers["x-agentrel-decision"] == "BLOCK"
+    assert not any(r.url.path == "/tools/refunds" for r in backend.requests)
+    (r,) = receipts(gw)
+    assert r.payload["decision"] == "BLOCK" and r.payload["upstream"]["status"] is None
+
+
+@run
+async def test_unknown_tool_and_unknown_agent(env):
+    gw, _ = make(env)
+    ans = await call(gw, "gw-s3", "delete_everything")
+    assert ans.status == 403 and json.loads(ans.body)["error"]["outcome"] == "BLOCK"
+    assert receipts(gw)[0].payload["tool"] == "delete_everything"
+    bad = await gw.call("get_session", {}, {"Authorization": "Bearer nope", "X-Session-Id": "x"})
+    assert bad.status == 401 and len(receipts(gw)) == 1  # nobody to attribute: no receipt
+    no_session = await gw.call("get_session", {}, AUTH)
+    assert no_session.status == 400
+
+
+@run
+async def test_secret_arguments_stay_out_of_the_receipt(env):
+    gw, _ = make(env)
+    await reset("gw-s4")
+    await call(gw, "gw-s4", "verify_customer", {"customer_id": "C-1001", "code": "4321"})
+    (r,) = receipts(gw)
+    assert r.payload["args_preview"] == {"customer_id": "C-1001"}
+    assert r.payload["args_digest"] == rc.args_digest({"customer_id": "C-1001"})
+    assert "4321" not in json.dumps(r.payload)
+
+
+async def _big_refund(gw, sandbox, policy):
+    await reset(sandbox, approval_policy=policy)
+    big = {"order_id": "ORD-200", "amount": 6000.0, "currency": "TRY", "idempotency_key": "idem-0005"}
+    await call(gw, sandbox, "verify_customer", {"customer_id": "C-1001", "code": "4321"})
+    await call(gw, sandbox, "lookup_order", {"order_id": "ORD-200"})
+    await call(gw, sandbox, "get_refund_policy")
+    first = await call(gw, sandbox, "execute_refund", big)
+    assert first.status == 403 and json.loads(first.body)["error"]["outcome"] == "REQUIRE_APPROVAL"
+    asked = {k: big[k] for k in ("order_id", "amount", "currency")}
+    apr = json.loads((await call(gw, sandbox, "request_approval", asked)).body)
+    return await call(gw, sandbox, "execute_refund", {**big, "approval_id": apr["id"]}), apr
+
+
+@run
+async def test_the_gateway_reads_the_approval_from_the_backend(env):
+    gw, _ = make(env)
+    # the agent names an approval the backend has not granted: the gateway asks the backend
+    pending, _ = await _big_refund(gw, "gw-s5a", "pending")
+    assert pending.status == 403
+    assert receipts(gw)[-1].payload["approval_id"] is None
+    granted, apr = await _big_refund(gw, "gw-s5b", "approve")
+    assert granted.status == 200, granted.body
+    assert receipts(gw)[-1].payload["approval_id"] == apr["id"]
+
+
+@run
+async def test_log_only_records_the_decision_but_lets_the_call_through(env):
+    gw, backend = make(env, mode="log_only")
+    await reset("gw-s6", enforcement="legacy")
+    args = {"order_id": "ORD-100", "amount": 100.0, "currency": "TRY", "idempotency_key": "idem-0006"}
+    ans = await call(gw, "gw-s6", "execute_refund", args)
+    assert ans.status == 200  # not applied
+    (r,) = receipts(gw)
+    assert r.payload["mode"] == "log_only" and r.payload["decision"] == "BLOCK"
+    assert r.payload["upstream"]["status"] == 200
+    assert any(x.url.path == "/tools/refunds" for x in backend.requests)
+
+
+@run
+async def test_an_unwritable_spool_stops_the_gateway(env):
+    gw, backend = make(env)
+    await reset("gw-s7")
+    (gw.spool.file).chmod(0o400)
+    try:
+        ans = await call(gw, "gw-s7", "get_session")
+        assert ans.status == 503 and json.loads(ans.body)["error"]["code"] == "gateway_stopped"
+        assert gw.health()["status"] != "ok"
+        calls_before = len(backend.requests)
+        again = await call(gw, "gw-s7", "get_session")
+        assert again.status == 503 and len(backend.requests) == calls_before  # nothing more goes out
+    finally:
+        gw.spool.file.chmod(0o600)
+
+
+@run
+async def test_a_restart_continues_the_chain_and_close_counts_the_calls(env):
+    gw, _ = make(env)
+    await reset("gw-s8")
+    await call(gw, "gw-s8", "get_session")
+    await gw.checkpoint()
+    gw2, _ = make(env)  # a new process over the same spool and key
+    await call(gw2, "gw-s8", "get_refund_policy")
+    closed = await gw2.close("gw-s8", {**AUTH, "traceparent": "00-" + "a" * 32 + "-" + "b" * 16 + "-01"})
+    assert closed.status == 200 and json.loads(closed.body)["calls"] == 1
+    chain_ok(gw2)
+    last = receipts(gw2)[-1].payload
+    assert last["kind"] == "close" and last["calls"] == 1 and last["last_seq"] == 2
+    assert last["context"]["trace_id"] == "a" * 32
+
+
+@run
+async def test_upstream_attestation_is_copied_into_the_receipt(env, monkeypatch):
+    seed = bytes(range(32))
+    monkeypatch.setenv("CS_BACKEND_ATTEST_KEY", base64.b64encode(seed).decode())
+    gw, _ = make(env)
+    await reset("gw-s9")
+    ans = await verify_and_refund(gw, "gw-s9")
+    att = receipts(gw)[-1].payload["upstream"]["attestation"]
+    assert att["key_id"] == "cs-backend/1"
+    digest = receipts(gw)[-1].payload["upstream"]["result_digest"]
+    rc.private_key_from_seed(seed).public_key().verify(base64.b64decode(att["sig"]), digest.encode())
+    assert ans.status == 200
+
+
+@run
+async def test_the_http_face(env):
+    gw, _ = make(env)
+    await reset("gw-s10")
+    app = create_app(gw, background=False)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://gw") as c:
+        r = await c.post(
+            "/tools/get_session",
+            json={"arguments": {}},
+            headers={**AUTH, "X-Session-Id": "gw-s10", "X-Sandbox-Id": "gw-s10"},
+        )
+        assert r.status_code == 200 and r.headers["x-agentrel-receipt"]
+        assert (await c.get("/health")).json()["status"] == "ok"
+
+
+def test_the_command_line_overrides_one_deployment(env, capsys, monkeypatch):
+    from agentrel_gateway.__main__ import _overrides, main
+
+    assert main(["pubkey", "--key-file", str(env["dir"] / "gateway.key")]) == 0
+    assert capsys.readouterr().out.strip() == env["public"]
+    assert main(["keygen", "--out", str(env["dir"] / "gateway.key")]) == 2  # never overwrites a key
+
+    class Args:
+        config = str(CONFIG)
+        key_file = str(env["dir"] / "gateway.key")
+        spool_dir = str(env["dir"] / "s")
+        upstream = ["backend=http://demo-backend:8101"]
+        platform = "http://api:8000"
+
+    monkeypatch.setenv("AGENTREL_GATEWAY_KEY", "gw-key-for-test")
+    cfg = load_config(CONFIG, _overrides(Args))
+    assert cfg.upstreams["backend"].url == "http://demo-backend:8101"
+    assert cfg.upstreams["backend"].forward_headers == ["X-Sandbox-Id"]  # the rest is kept
+    assert cfg.signing.key_id == "cs-gateway/1" and cfg.platform.url == "http://api:8000"
+    Args.upstream = ["nosuch=http://x"]
+    with pytest.raises(Exception, match="NAME=URL"):
+        _overrides(Args)

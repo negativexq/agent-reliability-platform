@@ -18,6 +18,8 @@ os.environ["AGENTREL_ALLOWED_AGENT_HOSTS"] = "localhost,127.0.0.1"
 os.environ["AGENTREL_LOG_LEVEL"] = "WARNING"
 # Shared key of the demo tool gateway and the strict demo backend (test-only value).
 os.environ["CS_GATEWAY_TOKEN_KEY"] = "test-gateway-token-key-0000000000"
+# The demo agent's credential at the standalone tool gateway, ADR-0021 (test-only value).
+os.environ["CS_GATEWAY_AGENT_KEY"] = "test-gateway-agent-key-0000000000"
 
 import pytest  # noqa: E402
 from sqlalchemy import create_engine, text  # noqa: E402

@@ -1,4 +1,5 @@
-"""Adds a random CS_GATEWAY_TOKEN_KEY to .env if it is missing or empty (demo only).
+"""Adds a random CS_GATEWAY_TOKEN_KEY to .env if it is missing or empty (demo only), and
+CS_GATEWAY_AGENT_KEY, the demo agent's credential at the standalone tool gateway (ADR-0021).
 
 The deployment worker resolves `secret:CS_GATEWAY_TOKEN_KEY` (infra/deploy-targets.yaml) from
 AGENTREL_SECRET_CS_GATEWAY_TOKEN_KEY, the platform's convention for secret references, so the
@@ -32,6 +33,9 @@ if not key:
     changed = True
 if not _value("AGENTREL_SECRET_CS_GATEWAY_TOKEN_KEY"):
     _set("AGENTREL_SECRET_CS_GATEWAY_TOKEN_KEY", key)
+    changed = True
+if not _value("CS_GATEWAY_AGENT_KEY"):
+    _set("CS_GATEWAY_AGENT_KEY", secrets.token_hex(24))
     changed = True
 if changed:
     env.write_text(text)

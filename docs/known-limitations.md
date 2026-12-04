@@ -18,10 +18,14 @@ Stated plainly so nobody mistakes them for features.
 - **Evidence trust has no `authenticated` level.** Tool calls are known from the agent's own
   spans (`self_reported`) unless the system of record keeps them: the demo backend logs tool
   requests and the verified identity on refunds, so the demo's critical controls reach
-  `verified`. A real backend has to do the same. Signed tool receipts can now be registered,
-  verified and stored ([tool receipts](guides/tool-receipts.md)), but there is no gateway service
-  yet, no `authenticated` level, and no check reads receipts
-  ([ADR-0021](adr/0021-tool-gateway-and-signed-receipts.md), stages 2 and 3).
+  `verified`. A real backend has to do the same. The tool gateway (`agentrel-gateway`) now
+  signs a receipt for every call and the platform verifies and stores them
+  ([tool receipts](guides/tool-receipts.md)), but there is no `authenticated` level yet and no
+  check reads receipts ([ADR-0021](adr/0021-tool-gateway-and-signed-receipts.md), stage 3).
+- **The tool gateway keeps session state in memory.** Facts, identity and rate-limit counters
+  live in the gateway process: a restart forgets them (calls are then decided as in a new
+  session), and two processes behind one load balancer would each count separately. Run one
+  process per agent deployment. The chain itself survives restarts through the spool.
 - **Receipt chains detect, they do not prevent.** A stolen gateway key signs valid receipts until
   it is revoked; a gateway that stops sending shows only as missing checkpoints, and nothing
   alerts on that yet (ADR-0021 stage 4). Receipts are kept for good: they hold digests and a

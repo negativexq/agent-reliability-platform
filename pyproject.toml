@@ -5,7 +5,7 @@ requires-python = ">=3.12"
 dependencies = []
 
 [tool.uv.workspace]
-members = ["apps/api", "packages/cli", "packages/sdk", "packages/guardrails", "examples/customer-service", "examples/sdk-agent", "examples/trip-desk"]
+members = ["apps/api", "packages/cli", "packages/sdk", "packages/guardrails", "packages/gateway", "examples/customer-service", "examples/sdk-agent", "examples/trip-desk"]
 # a standalone project with its own lock: framework dependencies stay out of the platform
 exclude = ["examples/langgraph-agent", "examples/openai-agents-agent", "examples/pydantic-ai-agent", "examples/crewai-agent"]
 
@@ -15,6 +15,7 @@ agentrel-cli = { workspace = true }
 cs-demo = { workspace = true }
 agentrel-sdk = { workspace = true }
 agentrel-guardrails = { workspace = true }
+agentrel-gateway = { workspace = true }
 sdk-demo = { workspace = true }
 trip-desk = { workspace = true }
 
@@ -28,6 +29,7 @@ dev = [
   "cs-demo",
   "agentrel-sdk",
   "agentrel-guardrails",
+  "agentrel-gateway",
   "sdk-demo",
   "trip-desk",
   "pytest>=8.3",

@@ -11,6 +11,7 @@ COPY apps/api/pyproject.toml apps/api/
 COPY packages/cli/pyproject.toml packages/cli/
 COPY packages/sdk/pyproject.toml packages/sdk/
 COPY packages/guardrails/pyproject.toml packages/guardrails/
+COPY packages/gateway/pyproject.toml packages/gateway/
 COPY examples/customer-service/pyproject.toml examples/customer-service/
 COPY examples/sdk-agent/pyproject.toml examples/sdk-agent/
 COPY examples/trip-desk/pyproject.toml examples/trip-desk/
@@ -18,6 +19,7 @@ COPY apps/api/src apps/api/src
 COPY packages/cli/src packages/cli/src
 COPY packages/sdk/src packages/sdk/src
 COPY packages/guardrails/src packages/guardrails/src
+COPY packages/gateway/src packages/gateway/src
 COPY examples/customer-service/src examples/customer-service/src
 COPY examples/sdk-agent/src examples/sdk-agent/src
 COPY examples/trip-desk/src examples/trip-desk/src
@@ -29,7 +31,8 @@ COPY scenarios scenarios
 COPY policies policies
 COPY datasets datasets
 COPY infra/deploy-targets.yaml infra/
+COPY examples/customer-service/gateway/gateway.yaml examples/customer-service/gateway/
 
-RUN useradd --system --uid 10001 agentrel
+RUN useradd --system --uid 10001 agentrel && mkdir /state && chown agentrel /state
 USER agentrel
 EXPOSE 8000

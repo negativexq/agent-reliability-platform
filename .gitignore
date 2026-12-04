@@ -9,3 +9,6 @@ apps/web/dist/
 artifacts/
 .env
 *.tsbuildinfo
+# the demo tool gateway's signing key and receipt spool (ADR-0021)
+examples/customer-service/gateway/gateway.key
+examples/customer-service/gateway/spool/

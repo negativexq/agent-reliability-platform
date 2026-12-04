@@ -1,8 +1,13 @@
 """Routes httpx requests to the in-process demo apps by port (no sockets needed)."""
 
 import asyncio
+import tempfile
+from pathlib import Path
 
 import httpx
+from agentrel_gateway import ToolGateway, load_config
+from agentrel_gateway.app import create_app
+from agentrel_gateway.service import write_signing_key
 from cs_demo import agent as cs_agent
 from cs_demo import backend as cs_backend
 from sdk_demo import agent as sdk_agent
@@ -10,6 +15,21 @@ from sdk_demo import agent as sdk_agent
 AGENT_URL = "http://localhost:8100"
 BACKEND_URL = "http://localhost:8101"
 SDK_URL = "http://localhost:8200"
+GATEWAY_CONFIG = Path(__file__).parents[2] / "examples/customer-service/gateway/gateway.yaml"
+
+
+def demo_gateway(backend: httpx.AsyncBaseTransport) -> ToolGateway:
+    """The demo's standalone tool gateway (ADR-0021) with a fresh key and spool."""
+    tmp = Path(tempfile.mkdtemp(prefix="agentrel-gw-"))
+    write_signing_key(tmp / "gateway.key")
+    cfg = load_config(
+        GATEWAY_CONFIG,
+        {
+            "signing": {"key_id": "cs-gateway/1", "key_file": str(tmp / "gateway.key")},
+            "spool_dir": str(tmp / "spool"),
+        },
+    )
+    return ToolGateway(cfg, upstream_transport=backend)
 
 
 class TimeoutASGITransport(httpx.ASGITransport):
@@ -31,7 +51,9 @@ class DemoRouter(httpx.AsyncBaseTransport):
         self._agent = httpx.ASGITransport(app=cs_agent.app)
         self._backend = TimeoutASGITransport(app=cs_backend.app)
         self._sdk = httpx.ASGITransport(app=sdk_agent.app)
+        self.gateway = demo_gateway(self._backend)
         cs_agent.set_backend_transport(self._backend)
+        cs_agent.set_gateway_transport(httpx.ASGITransport(app=create_app(self.gateway, background=False)))
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         port = request.url.port or 80

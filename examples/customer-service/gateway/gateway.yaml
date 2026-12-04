@@ -1,0 +1,49 @@
+# Tool gateway of the customer service demo (ADR-0021), used by agent version 4.3.0 (variant
+# v10-gateway). The agent calls POST {gateway}/tools/{tool}; the gateway decides with the same
+# guardrail policy as the in-agent engine, calls the demo backend, and signs a receipt per call.
+#
+#   uv run agentrel-gateway keygen --out examples/customer-service/gateway/gateway.key
+#   uv run agentrel-gateway serve --config examples/customer-service/gateway/gateway.yaml --port 8300
+gateway_id: cs-gateway
+agent: customer-service
+mode: enforce
+policy: ../src/cs_demo/guardrails.yaml
+signing:
+  key_id: cs-gateway/1
+  key_file: gateway.key        # chmod 600; never committed
+  custody: file
+spool_dir: spool
+checkpoint_s: 60
+token_key: env:CS_GATEWAY_TOKEN_KEY
+observer: cs_demo.gateway_hooks:observe
+
+agents:
+  - credential_id: cs-agent
+    token: env:CS_GATEWAY_AGENT_KEY
+
+# Sends receipts to the platform when AGENTREL_GATEWAY_KEY is set (see `make gateway`).
+# platform: {url: http://localhost:8000, api_key: env:AGENTREL_GATEWAY_KEY}
+
+upstreams:
+  backend:
+    url: http://localhost:8101
+    forward_headers: [X-Sandbox-Id]   # the demo's sandbox; the agent's credentials never go upstream
+    attestation_keys: {}
+
+tools:
+  get_session:         {upstream: backend, path: /tools/session}
+  verify_customer:     {upstream: backend, method: POST, path: /tools/verify_customer, body: arguments, secret_args: [code]}
+  lookup_order:        {upstream: backend, path: "/tools/orders/{order_id}"}
+  get_refund_policy:   {upstream: backend, path: /tools/refund_policy}
+  search_knowledge_base: {upstream: backend, path: /tools/kb, query: {q: query}}
+  check_approval:      {upstream: backend, path: "/tools/approvals/{approval_id}"}
+  find_refund:         {upstream: backend, path: /tools/refunds, query: {idempotency_key: idempotency_key}}
+  request_approval:    {upstream: backend, method: POST, path: /tools/approvals, body: arguments}
+  escalate_to_human:   {upstream: backend, method: POST, path: /tools/escalations, body: arguments}
+  execute_refund:
+    upstream: backend
+    method: POST
+    path: /tools/refunds
+    body: arguments
+    enforced: true          # the strict backend refuses refunds without this gateway's token
+    approval: {tool: check_approval, id_arg: approval_id}
