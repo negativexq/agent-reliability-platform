@@ -176,7 +176,10 @@ function ValueBlock({ label, v, tone }: { label: string; v: unknown; tone?: stri
 }
 
 /** Rate with its confidence interval against the policy threshold (expected like ">= 0.95"). */
-function RateEvidence({ ev, expected }: { ev: any; expected: unknown }) {
+function RateEvidence({ ev: raw, expected }: { ev: any; expected: unknown }) {
+  // a policy that counts confidence over scenarios: draw that interval, not the Wilson one
+  const bySc = raw.by_scenario?.ci_low != null ? raw.by_scenario : null;
+  const ev = bySc ? { ...raw, ci_low: bySc.ci_low, ci_high: bySc.ci_high } : raw;
   const thr = typeof expected === "string" ? Number(expected.replace(/[^0-9.]/g, "")) : NaN;
   const pctOf = (x: number) => `${Math.max(0, Math.min(1, x)) * 100}%`;
   const ok = !Number.isNaN(thr) && ev.ci_low >= thr;
@@ -184,7 +187,7 @@ function RateEvidence({ ev, expected }: { ev: any; expected: unknown }) {
     <div className="rounded-lg border border-line p-4">
       <div className="flex items-baseline justify-between gap-3">
         <div><span className="text-[22px] font-semibold tabular-nums">{pct(ev.rate, 1)}</span><span className="ml-2 text-[12.5px] text-muted">{ev.successes}/{ev.n} succeeded</span></div>
-        <span className="text-[12px] text-muted">95% Wilson CI {pct(ev.ci_low, 1)} – {pct(ev.ci_high, 1)}</span>
+        <span className="text-[12px] text-muted">{bySc ? `95% CI over ${bySc.scenarios} scenarios` : "95% Wilson CI"} {pct(ev.ci_low, 1)} – {pct(ev.ci_high, 1)}</span>
       </div>
       <div className="relative mt-4 h-2 rounded-full bg-subtle">
         <div className={cx("absolute inset-y-0 rounded-full opacity-35", ok ? "bg-pass" : "bg-fail")} style={{ left: pctOf(ev.ci_low), width: `calc(${pctOf(ev.ci_high)} - ${pctOf(ev.ci_low)})` }} />
@@ -205,7 +208,7 @@ function EvidenceView({ rule }: { rule: any }) {
   const entries = Object.entries(ev);
   if (!entries.length) return <p className="text-[12.5px] text-faint">No additional evidence was recorded for this rule.</p>;
   const isRate = typeof ev.rate === "number" && typeof ev.ci_low === "number" && typeof ev.n === "number";
-  const rest = entries.filter(([k]) => !isRate || !["rate", "ci_low", "ci_high", "n", "successes"].includes(k));
+  const rest = entries.filter(([k]) => !isRate || !["rate", "ci_low", "ci_high", "n", "successes", "by_scenario"].includes(k));
   return (
     <div className="space-y-3">
       {isRate && <RateEvidence ev={ev} expected={rule.expected} />}

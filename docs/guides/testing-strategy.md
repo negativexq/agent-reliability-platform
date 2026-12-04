@@ -2,7 +2,7 @@
 
 | Layer | Location | Needs | What it proves |
 |---|---|---|---|
-| Unit | `tests/unit` | nothing | evaluators, policy engine and gate precedence, canonical digests, templating, SSRF guard, Wilson intervals, the demo agent's behavior (v1 passes all 15 scenarios; v2 fails exactly the approval scenarios) |
+| Unit | `tests/unit` | nothing | evaluators, policy engine and gate precedence, canonical digests, templating, SSRF guard, Wilson intervals, pass^k and the scenario bootstrap, the demo agent's behavior (v1 passes all 15 scenarios; v2 fails exactly the approval scenarios) |
 | Integration | `tests/integration` | PostgreSQL | job queue (claim/lease/heartbeat/retry/fencing/cancel), auth and roles, workspace isolation, immutability triggers, request limits, structured errors |
 | End-to-end | `tests/e2e` | PostgreSQL | the full release story through the real API + worker + demo agent via ASGI transport: register → run → BLOCK → fix → REVIEW → approve → PASS; cancellation; crash recovery; unreachable agent → INCONCLUSIVE; dataset runs; CLI exit codes |
 | Browser | `tests/browser` | PostgreSQL, Node, the `browser` group and Chromium | the console in Chromium against the real API: sign-in and sign-out (the key is revoked), the release creator cannot approve, a reviewer approves and promotes to staging, a production failure becomes a regression test in a suite, another workspace sees nothing even with a direct link |

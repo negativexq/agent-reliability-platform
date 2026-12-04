@@ -33,7 +33,7 @@ export const BLANK_POLICY: Policy = {
   evidence: { minimum_repeats: 3, require_complete_traces: true },
 };
 
-const ORDER = ["id", "name", "description", "risk_level", "required_suites", "quality", "category_success_rate", "critical_constraints", "performance", "regression", "evidence", "judges", "mutation", "security", "release"];
+const ORDER = ["id", "name", "description", "risk_level", "required_suites", "quality", "consistency", "category_success_rate", "critical_constraints", "performance", "regression", "evidence", "judges", "mutation", "security", "release"];
 const DEFAULTS = {
   regression: { require_baseline: false },
   evidence: { minimum_repeats: 1, minimum_executions: 1, require_complete_traces: true, require_state_verification: false },
@@ -135,9 +135,22 @@ export function PolicyForm({ value, onChange, isNew }: { value: Policy; onChange
               </Select>
               <PercentInput aria-label="Minimum" value={r.min} onChange={(min) => setRule({ ...r, min: min ?? 0 })} />
               <PercentInput aria-label="Minimum with confidence" placeholder="with confidence (optional)" value={r.lower_bound_min} onChange={(lower_bound_min) => setRule({ ...r, lower_bound_min })} />
+              {k === "task_success_rate" && r.lower_bound_min != null && (
+                <Select className="sm:col-start-3" aria-label="Confidence counted over" value={r.interval ?? "wilson"} onChange={(e) => setRule({ ...r, interval: e.target.value === "wilson" ? undefined : e.target.value })}>
+                  <option value="wilson">over executions</option>
+                  <option value="scenario_bootstrap">over scenarios</option>
+                </Select>
+              )}
             </>
           )} />
-        <p className="text-[12px] text-faint">The optional second value is the lowest the pass rate may plausibly be (Wilson lower bound), which guards against small samples.</p>
+        <p className="text-[12px] text-faint">The optional second value is the lowest the pass rate may plausibly be, which guards against small samples. Over executions it is the Wilson lower bound, which treats every repeat as independent. Over scenarios it resamples whole scenarios, so a scenario that fails on every repeat counts as one failure, not ten.</p>
+        <Field label="Passes every try" hint="optional: pass^k, the chance that k tries of a scenario all pass">
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Unit unit="tries in a row"><NumberInput aria-label="Tries in a row" value={value.consistency?.k ?? null} min={2} max={20} step={1} placeholder="off" className="pr-28" onChange={(k) => set({ consistency: k == null ? undefined : { min: value.consistency?.min ?? 0.9, k } })} /></Unit>
+            <PercentInput aria-label="Minimum chance of passing every try" placeholder="at least" value={value.consistency?.min ?? null} onChange={(min) => value.consistency && set({ consistency: { ...value.consistency, min: min ?? 0 } })} />
+          </div>
+        </Field>
+        <p className="text-[12px] text-faint">A 93% pass rate can hide scenarios that fail one try in three. With 3 tries in a row at 90%, every scenario must have at least 3 verdicts, so repeats per scenario must be at least 3.</p>
         <Field label="Per scenario category" hint="optional">
           <MapRows value={value.category_success_rate} onChange={(category_success_rate) => set({ category_success_rate })} addLabel="Add a category bar" empty="No per-category bar."
             add={() => [scenarioCats.find((c) => !(c in (value.category_success_rate ?? {}))) ?? "", { min: 0.9 }]}

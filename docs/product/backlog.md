@@ -96,3 +96,6 @@ Sessions/SSO, rate limits, retention, load tests, backup/restore, on-prem guide.
 - [ ] Fairness between workspaces when claiming jobs: a 300-execution run in one workspace made
       a 15-execution run in another 7.4× slower
 - [ ] Find what limits run throughput above 4 worker slots (needs a demo agent that scales out)
+- [x] pass^k and an interval over scenarios (cluster bootstrap) for task success, both usable in
+      policies; category lower bounds enforced
+- [ ] Intervals over scenarios for the other rates and for experiment comparisons

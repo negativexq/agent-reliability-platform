@@ -51,6 +51,18 @@ class _Strict(BaseModel):
 class MinRule(_Strict):
     min: float = Field(ge=0, le=1)
     lower_bound_min: float | None = Field(default=None, ge=0, le=1)
+    # Where the lower bound comes from. `wilson` treats every execution as independent, which
+    # repeats of one scenario are not; `scenario_bootstrap` resamples scenarios (task success
+    # only). Explicit, so the meaning of a stored policy version never changes.
+    interval: Literal["wilson", "scenario_bootstrap"] = "wilson"
+
+
+class ConsistencyRule(_Strict):
+    """pass^k: the chance that k tries of a scenario all pass, averaged over scenarios. Every
+    scenario needs at least k verdicts, so k cannot exceed `evidence.minimum_repeats`."""
+
+    k: int = Field(ge=2, le=20)
+    min: float = Field(ge=0, le=1)
 
 
 class MaxRule(_Strict):
@@ -137,6 +149,7 @@ class PolicyDefinition(_Strict):
     risk_level: RiskLevel
     required_suites: list[str] = Field(default_factory=list)
     quality: dict[str, MinRule] = Field(default_factory=dict)
+    consistency: ConsistencyRule | None = None
     category_success_rate: dict[str, MinRule] = Field(default_factory=dict)
     critical_constraints: dict[str, ConstraintRule] = Field(default_factory=dict)
     performance: dict[str, MaxRule] = Field(default_factory=dict)
@@ -152,6 +165,17 @@ class PolicyDefinition(_Strict):
         unknown = set(self.quality) - QUALITY_METRICS - FUTURE_METRICS
         if unknown:
             raise ValueError(f"unknown quality metrics: {sorted(unknown)}")
+        bootstrapped = [k for k, r in self.quality.items() if r.interval == "scenario_bootstrap"]
+        bootstrapped += [
+            f"category {k}" for k, r in self.category_success_rate.items() if r.interval != "wilson"
+        ]
+        if wrong := [k for k in bootstrapped if k != "task_success_rate"]:
+            raise ValueError(f"interval scenario_bootstrap applies to task_success_rate only, not {wrong}")
+        if self.consistency and self.consistency.k > self.evidence.minimum_repeats:
+            raise ValueError(
+                f"consistency k={self.consistency.k} needs k verdicts per scenario: raise "
+                f"evidence.minimum_repeats (now {self.evidence.minimum_repeats}) to at least k"
+            )
         unknown = set(self.performance) - PERFORMANCE_METRICS
         if unknown:
             raise ValueError(f"unknown performance metrics: {sorted(unknown)}")

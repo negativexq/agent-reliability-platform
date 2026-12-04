@@ -859,6 +859,8 @@ async def get_run(ctx: Context, run_id: str, groups: int = 5) -> str:
             "total_executions": r.get("total_executions"),
             "progress": r.get("progress"),
             "task_success": summary.get("task_success"),
+            "task_success_by_scenario": summary.get("task_success_by_scenario"),
+            "pass_k": summary.get("pass_k"),
             "critical_failures": r.get("critical_failures"),
             "error": clip(r.get("error"), 500),
             "created_at": r.get("created_at"),

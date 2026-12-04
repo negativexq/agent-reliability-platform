@@ -701,6 +701,30 @@ reproduced each before the fix:
   Tests: `tests/integration/test_overview_trend.py` (which runs count, the suite followed, the
   last twelve, none without runs).
 
+### Statistics that count scenarios, not repeats (2026-12-04)
+
+From the same review: repeats of one scenario are not independent, yet every interval was a
+Wilson interval over executions. Two measures now account for that:
+
+- **Interval over scenarios:** run metrics carry `task_success_by_scenario`, a 95% interval
+  from 2,000 scenario resamples with a fixed seed. It is never narrower than the Wilson
+  interval. A policy opts in per rule with `interval: scenario_bootstrap` (task success only).
+  The default stays `wilson`, so saved policy versions keep their meaning. On the demo's
+  defective 2.0.0 (33/45), the lower bound is 53% over scenarios against 59% from Wilson.
+- **pass^k:** run metrics carry pass^k for k up to the repeats, i.e. the chance that k tries of
+  a scenario all pass, averaged over scenarios. A policy can require it with
+  `consistency: {k, min}`. A scenario with fewer than k verdicts makes the rule
+  `MISSING_EVIDENCE`, and k cannot exceed `evidence.minimum_repeats`.
+- **Fixed in passing:** `category_success_rate` accepted `lower_bound_min` but never enforced
+  it. It now uses Wilson.
+- **Console:** the run page shows the interval over scenarios and a "Passes all k tries"
+  figure. The release rule draws the interval the policy used. The policy form has a field for
+  pass^k and a choice between counting confidence over executions or over scenarios. MCP run
+  summaries include both measures.
+- **Tests:** `tests/unit/test_statistics.py` (known values, determinism, never narrower than
+  Wilson, gate rules, validation, the category bound) and
+  `tests/integration/test_statistics_gate.py` (a real run, then a release that reads both).
+
 ### Pipeline performance measured (2026-12-04)
 
 From the same review: the console's read endpoints had load tests, but nothing measured the
@@ -1061,4 +1085,4 @@ See [docs/known-limitations.md](docs/known-limitations.md).
 ## Next recommended step
 
 Phase 6 is done except periodic deployment health monitoring with auto-rollback, which stays
-deferred. Phase 7: trace retention and deletion and the pipeline measurement are done. A Presidio adapter (names, addresses) stays in the backlog.
+deferred. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. A Presidio adapter (names, addresses) stays in the backlog.

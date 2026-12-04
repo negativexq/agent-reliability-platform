@@ -119,7 +119,12 @@ Stated plainly so nobody mistakes them for features.
 - Agent cost is known only when the agent's spans report tokens (OpenTelemetry GenAI or
   OpenInference) and its model has a price under Model providers, or report a cost
   themselves; otherwise it is `unknown`. Spans stored before this was added carry no usage.
-- Repeated executions are not independent samples; Wilson intervals are approximations.
+- Repeated executions are not independent samples. Wilson intervals over executions are
+  approximations. Task success also has an interval over scenarios (a scenario bootstrap) that
+  a policy can choose, but the other rates, the experiment comparison ("within noise" when
+  Wilson intervals overlap) and the monitor's failure rate still use Wilson.
+- pass^k averages over the scenarios in the evaluated runs: a suite of easy scenarios gives a
+  high pass^k. It says how consistent the agent is on these scenarios, not on other inputs.
 
 ## Release engineering (Phase 5)
 

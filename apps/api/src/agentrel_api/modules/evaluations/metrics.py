@@ -6,7 +6,7 @@ from typing import Any, Protocol
 from agentrel_api.modules.evaluations.evaluators.registry import evidence_trust, trust_rank
 from agentrel_api.modules.evaluations.evaluators.semantic import SEMANTIC_NAMES
 from agentrel_api.modules.evaluations.models import EXEC_TERMINAL
-from agentrel_api.modules.evaluations.stats import percentile, rate_summary
+from agentrel_api.modules.evaluations.stats import pass_hat_k, percentile, rate_summary, scenario_rate_summary
 
 TOOL_EVALUATORS = {"tool_called", "tool_not_called", "tool_call_count", "tool_order", "trajectory"}
 
@@ -67,11 +67,16 @@ def aggregate(
                 "severity": e.severity,
                 "n": 0,
                 "passed": 0,
+                "conclusive": 0,  # executions with a verdict (passed or failed)
+                "conclusive_passed": 0,
                 "statuses": defaultdict(int),
             },
         )
         c["n"] += 1
         c["passed"] += e.status == "passed"
+        if e.status in ("passed", "failed"):
+            c["conclusive"] += 1
+            c["conclusive_passed"] += e.status == "passed"
         c["statuses"][e.status] += 1
         categories[e.category]["total"] += 1
         categories[e.category]["passed"] += e.status == "passed"
@@ -161,11 +166,20 @@ def aggregate(
             schema_pass += r.status == "PASS"
 
     repeats = [c["n"] for c in per_case.values()]
+    verdicts = [(c["conclusive_passed"], c["conclusive"]) for c in per_case.values()]
+    most = max((n for _, n in verdicts), default=0)
     return {
         "total": len(executions),
         "terminal": sum(1 for e in executions if e.status in EXEC_TERMINAL),
         "by_status": dict(by_status),
         "task_success": rate_summary(passed, len(conclusive)),
+        # the same rate with an interval over scenarios, and pass^k for k up to the most verdicts
+        # a scenario has (each k over the scenarios with at least k verdicts)
+        "task_success_by_scenario": scenario_rate_summary(verdicts),
+        "pass_k": [
+            {"k": k, "value": pass_hat_k(verdicts, k), "scenarios": sum(1 for _, n in verdicts if n >= k)}
+            for k in range(1, min(most, 10) + 1)
+        ],
         "latency": {
             "n": len(latencies),
             "p50": percentile(latencies, 50),

@@ -90,8 +90,9 @@ staging and production. The decision records the exact artifact digest it approv
 ### Evaluation runs, live
 
 Executions stream in as the run progresses, with the failure reason for each one. When the run
-finishes, the summary shows task success with its confidence interval, critical failures,
-latency and the evidence collected.
+finishes, the summary shows task success with a confidence interval over scenarios, how often
+every scenario passes all its tries (pass^k), critical failures, latency and the evidence
+collected.
 
 <img src="docs/screenshots/live-run.gif" alt="An evaluation run filling in live: executions arrive, failures appear with their reasons, then the summary shows 73.3% task success and 36 critical failures" width="100%">
 

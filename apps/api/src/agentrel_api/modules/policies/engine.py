@@ -4,6 +4,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
 from agentrel_api.modules.evaluations.evaluators.registry import trust_rank
+from agentrel_api.modules.evaluations.stats import pass_hat_k, wilson_interval
 from agentrel_api.modules.policies.schema import (
     FUTURE_METRICS,
     RISK_RANK,
@@ -56,6 +57,40 @@ def _rate(metrics: dict[str, Any], name: str) -> dict[str, Any] | None:
     if name == "recovery_rate":
         return (metrics.get("resilience") or {}).get("recovery_rate")
     return (metrics.get("semantic") or {}).get(name)
+
+
+def _consistency(m: dict[str, Any], k: int, minimum: float) -> RuleResult:
+    """pass^k over the scenarios of the evaluated runs. A scenario with fewer than k verdicts
+    cannot show it passes k times in a row, so it makes the rule MISSING_EVIDENCE."""
+    rule, expected = "consistency", f"pass^{k} >= {minimum}"
+    cases = m.get("per_case") or []
+    if not cases or any("conclusive" not in c for c in cases):
+        why = "no scenarios" if not cases else "the evaluated runs predate verdict counts; re-run them"
+        return RuleResult(rule, "quality", "MISSING_EVIDENCE", "high", expected, None, why)
+    short = sorted(c["case_key"].removeprefix("scenario:") for c in cases if c["conclusive"] < k)
+    value = pass_hat_k([(c["conclusive_passed"], c["conclusive"]) for c in cases], k)
+    evidence = {"k": k, "scenarios": len(cases), "short": short[:50]}
+    if short:
+        return RuleResult(
+            rule,
+            "quality",
+            "MISSING_EVIDENCE",
+            "high",
+            expected,
+            value,
+            f"fewer than {k} verdicts in {len(short)} scenario(s): " + ", ".join(short[:10]),
+            evidence,
+        )
+    assert value is not None
+    flaky = sorted(
+        c["case_key"].removeprefix("scenario:") for c in cases if 0 < c["conclusive_passed"] < c["conclusive"]
+    )
+    expl = f"pass^{k} = {value:.3f} over {len(cases)} scenarios"
+    if flaky:
+        expl += "; passed some tries but not all: " + ", ".join(flaky[:10])
+    return RuleResult(
+        rule, "quality", "PASS" if value >= minimum else "FAIL", "high", expected, value, expl, evidence
+    )
 
 
 def _coverage_gap(
@@ -313,10 +348,46 @@ def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) 
             f"{r['successes']}/{r['n']} = {r['rate']:.3f} (95% Wilson CI "
             f"{r['ci_low']:.3f}–{r['ci_high']:.3f})"
         )
-        if status == "PASS" and qrule.lower_bound_min is not None and r["ci_low"] < qrule.lower_bound_min:
+        evidence = r
+        if qrule.interval == "scenario_bootstrap":
+            s = m.get("task_success_by_scenario")
+            if not s:
+                add(
+                    RuleResult(
+                        name,
+                        "quality",
+                        "MISSING_EVIDENCE",
+                        "high",
+                        f">= {qrule.min}",
+                        r["rate"],
+                        "the evaluated runs predate the interval over scenarios; re-run them",
+                    )
+                )
+                continue
+            evidence = {**r, "by_scenario": s}
+            if s["ci_low"] is None:
+                lower, expl = (
+                    None,
+                    expl + "; no interval over scenarios: fewer than two scenarios had verdicts",
+                )
+            else:
+                lower = s["ci_low"]
+                expl += (
+                    f"; 95% interval over {s['scenarios']} scenarios (bootstrap) "
+                    f"{s['ci_low']:.3f}–{s['ci_high']:.3f}"
+                )
+        else:
+            lower = r["ci_low"]
+        if (
+            status == "PASS"
+            and qrule.lower_bound_min is not None
+            and (lower is None or lower < qrule.lower_bound_min)
+        ):
             status = "INCONCLUSIVE"
             expl += f"; lower bound below {qrule.lower_bound_min}: insufficient evidence"
-        add(RuleResult(name, "quality", status, "high", f">= {qrule.min}", r["rate"], expl, r))
+        add(RuleResult(name, "quality", status, "high", f">= {qrule.min}", r["rate"], expl, evidence))
+    if p.consistency:
+        add(_consistency(m, p.consistency.k, p.consistency.min))
     for cat, crule in p.category_success_rate.items():
         c = m["categories"].get(cat)
         if not c:
@@ -333,6 +404,21 @@ def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) 
             )
             continue
         rate = c["passed"] / c["total"]
+        lo = (wilson_interval(c["passed"], c["total"]) or (0.0, 0.0))[0]
+        if rate >= crule.min and crule.lower_bound_min is not None and lo < crule.lower_bound_min:
+            add(
+                RuleResult(
+                    f"category:{cat}",
+                    "quality",
+                    "INCONCLUSIVE",
+                    "high",
+                    f">= {crule.min}",
+                    rate,
+                    f"{c['passed']}/{c['total']} passed; 95% Wilson lower bound {lo:.3f} below "
+                    f"{crule.lower_bound_min}: insufficient evidence",
+                )
+            )
+            continue
         add(
             RuleResult(
                 f"category:{cat}",

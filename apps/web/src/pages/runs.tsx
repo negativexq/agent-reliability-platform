@@ -130,6 +130,10 @@ export function RunDetail() {
       {(r: any) => {
         const s = r.summary ?? {};
         const ts = s.task_success ?? {};
+        const bySc = s.task_success_by_scenario?.ci_low != null ? s.task_success_by_scenario : null;
+        const passK: any[] = (s.pass_k ?? []).filter((p: any) => p.k > 1 && p.value != null);
+        // the largest k that every scenario with a verdict reaches
+        const kAll = passK.filter((p) => p.scenarios === s.pass_k[0].scenarios).at(-1);
         const rows = (execs.data ?? []).filter((e: any) => (filter === "all" ? true : filter === "issues" ? e.status !== "passed" : e.status === filter));
         return (
           <>
@@ -164,13 +168,20 @@ export function RunDetail() {
             {r.mode === "chaos" && (
               <div className="mb-3 text-xs text-muted">Chaos run: in every scenario, {(r.config?.faults ?? []).map(faultText).join("; ")}</div>
             )}
-            <div className="mb-3 grid grid-cols-2 gap-3 md:grid-cols-5">
+            <div className={cx("mb-3 grid grid-cols-2 gap-3", kAll ? "md:grid-cols-3 xl:grid-cols-6" : "md:grid-cols-5")}>
               <Stat label="Task success (conclusive)" value={pct(ts.rate ?? r.pass_rate)}
                 hint={cancelled && r.total_executions
                   ? `${ts.successes ?? 0}/${ts.n ?? 0} · cancelled, ${ts.n ?? 0} of ${r.total_executions} concluded`
-                  : ts.n ? `${ts.successes}/${ts.n} · 95% CI ${pct(ts.ci_low, 0)}–${pct(ts.ci_high, 0)}` : active ? "running…" : undefined}
+                  : ts.n ? (bySc
+                    ? `${ts.successes}/${ts.n} · 95% CI ${pct(bySc.ci_low, 0)}–${pct(bySc.ci_high, 0)} over ${bySc.scenarios} scenarios`
+                    : `${ts.successes}/${ts.n} · 95% CI ${pct(ts.ci_low, 0)}–${pct(ts.ci_high, 0)}`) : active ? "running…" : undefined}
                 // A cancelled run's rate covers only the executions that finished: never shown as a green pass.
                 tone={cancelled ? undefined : ts.rate === 1 ? "pass" : ts.rate != null && ts.rate < 0.95 ? "fail" : undefined} />
+              {kAll && !cancelled && (
+                <Stat label={`Passes all ${kAll.k} tries`} value={pct(kAll.value)}
+                  hint={`pass^${kAll.k} over ${kAll.scenarios} scenarios · ` + passK.filter((p) => p.k < kAll.k).map((p) => `pass^${p.k} ${pct(p.value, 0)}`).join(" · ")}
+                  tone={kAll.value === 1 ? "pass" : kAll.value < 0.9 ? "fail" : undefined} />
+              )}
               <Stat label="Critical failures" value={s.critical_failures ?? "—"} tone={s.critical_failures ? "fail" : s.critical_failures === 0 ? "pass" : undefined} hint="cannot be averaged away" />
               <Stat label="Executions" value={`${r.total_executions}`} hint={Object.entries(r.progress).map(([k, v]) => `${v} ${k}`).join(" · ")} />
               <Stat label="Latency p50" value={ms(s.latency?.p50)} hint={`max ${ms(s.latency?.max)} · ${s.latency?.p95 == null ? "p95 needs ≥20 samples" : `p95 ${ms(s.latency.p95)}`}`} />
@@ -245,12 +256,12 @@ export function RunDetail() {
                 <DataTable<any> data={s.per_case ?? []} empty={active ? "Available when the run finishes" : "No data"} columns={[
                   { header: "Scenario", accessorKey: "name", cell: ({ row }) => <div className="min-w-0"><div className="truncate" title={row.original.name}>{row.original.name}</div><div className="truncate text-[11.5px] text-faint"><span className="mono">{row.original.case_key}</span>{row.original.category ? ` · ${row.original.category}` : ""}</div></div> },
                   { header: "Severity", accessorKey: "severity", meta: { width: "8rem" }, cell: (c) => <Status value={c.getValue()} slot="md" /> },
-                  { header: "Samples", accessorKey: "n", meta: { width: "6rem" } },
+                  { header: "Samples", accessorKey: "n", meta: { width: "6rem" }, cell: ({ row }) => <span className="tabular-nums" title={row.original.conclusive != null ? `${row.original.conclusive} with a verdict` : undefined}>{row.original.n}</span> },
                   { header: "Observed pass rate", accessorKey: "rate", meta: { width: "10.5rem" }, cell: (c) => <span className={cx("tabular-nums", c.getValue() === 1 ? "text-pass" : "text-fail")}>{pct(c.getValue())}</span> },
                   { header: "95% Wilson CI", id: "ci", meta: { width: "9.5rem" }, cell: ({ row }) => <span className="whitespace-nowrap tabular-nums text-muted">{pct(row.original.ci_low, 0)} – {pct(row.original.ci_high, 0)}</span> },
                   { header: "Statuses", accessorKey: "statuses", meta: { width: "12rem" }, cell: (c) => <span className="mono block truncate text-muted">{Object.entries(c.getValue() ?? {}).map(([k, v]) => `${k}:${v}`).join(" ")}</span> },
                 ]} />
-                <p className="border-t border-line px-3 py-2 text-xs text-faint">Repeated runs may be correlated (same fixture, same model); intervals approximate uncertainty and zero observed failures does not prove zero risk.</p>
+                <p className="border-t border-line px-3 py-2 text-xs text-faint">Repeats of a scenario are correlated (same fixture, same model), so a per-scenario Wilson interval is an approximation; the run's interval over scenarios counts each scenario once. Zero observed failures does not prove zero risk.</p>
               </Panel>
             )}
             {tab === "controls" && (
