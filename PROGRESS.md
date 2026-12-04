@@ -957,4 +957,4 @@ See [docs/known-limitations.md](docs/known-limitations.md).
 ## Next recommended step
 
 Phase 6 is done except periodic deployment health monitoring with auto-rollback, which stays
-deferred. Phase 7: trace retention and deletion are done; next, a Presidio adapter.
+deferred. Phase 7: trace retention and deletion are done. A Presidio adapter (names, addresses) stays in the backlog.
