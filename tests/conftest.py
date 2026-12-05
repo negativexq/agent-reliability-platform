@@ -20,6 +20,8 @@ os.environ["AGENTREL_LOG_LEVEL"] = "WARNING"
 os.environ["CS_GATEWAY_TOKEN_KEY"] = "test-gateway-token-key-0000000000"
 # The demo agent's credential at the standalone tool gateway, ADR-0021 (test-only value).
 os.environ["CS_GATEWAY_AGENT_KEY"] = "test-gateway-agent-key-0000000000"
+# The demo gateway's client secret at the demo helpdesk MCP server (test-only value).
+os.environ["CS_HELPDESK_CLIENT_SECRET"] = "test-helpdesk-client-secret-00000"
 
 import pytest  # noqa: E402
 from sqlalchemy import create_engine, text  # noqa: E402

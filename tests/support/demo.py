@@ -5,6 +5,7 @@ import tempfile
 from pathlib import Path
 
 import httpx
+import httpx2
 from agentrel_gateway import ToolGateway, load_config
 from agentrel_gateway.app import create_app
 from agentrel_gateway.service import write_signing_key
@@ -29,7 +30,10 @@ def demo_gateway(backend: httpx.AsyncBaseTransport) -> ToolGateway:
             "spool_dir": str(tmp / "spool"),
         },
     )
-    return ToolGateway(cfg, upstream_transport=backend)
+    # the helpdesk MCP server is part of the backend app
+    return ToolGateway(
+        cfg, upstream_transport=backend, mcp_transport=httpx2.ASGITransport(app=cs_backend.app)
+    )
 
 
 class TimeoutASGITransport(httpx.ASGITransport):

@@ -5,14 +5,15 @@ it sees. The platform verifies the receipts and keeps them, so what the agent di
 from a component the agent does not control. The design is in
 [ADR-0021](../adr/0021-tool-gateway-and-signed-receipts.md).
 
-**What exists today (stages 1 to 4):** the receipt format and its library, gateway
+**What exists today (stages 1 to 5):** the receipt format and its library, gateway
 registration with public keys, `POST /tool-receipts`, the hash chain with checkpoints, immutable
 storage, the gateway service `agentrel-gateway` with the demo agent 4.3.0 calling its tools
 through it, and receipts as evidence: the `authenticated` trust level, the receipt-to-trace
 match in every evaluation of an agent version that declares a gateway, upstream attestations,
 two policy settings, receipts on the execution page, production traces matched by the
-monitors, findings and alerts on chain events, gaps and missing checkpoints, and the gateway
-list in the console. **Not yet:** MCP `tools/call` through the gateway (stage 5).
+monitors, findings and alerts on chain events, gaps and missing checkpoints, the gateway
+list in the console, and tools of MCP servers called through the gateway, which is their OAuth
+client ([over MCP](#over-mcp)).
 
 ## The receipt
 
@@ -132,10 +133,66 @@ The flags override the file for one deployment. With `--platform` (and the gatew
 every minute; a platform outage only grows the spool. Session state (facts, counters) is kept in
 memory, so run one gateway process per agent deployment.
 
+## Over MCP
+
+Tools of MCP servers go through the gateway like HTTP routes. List each server and the tools
+the agent may use:
+
+```yaml
+mcp_servers:
+  helpdesk:
+    url: https://helpdesk.example/mcp
+    auth:                                   # the gateway's own OAuth client
+      issuer: https://auth.example          # tokens are only requested from this server
+      client_id: cs-gateway
+      client_secret: env:HELPDESK_SECRET    # or private_key_file: key.pem (signed JWT, ES256)
+      scope: helpdesk:read
+    forward_headers: [X-Sandbox-Id]
+    tools:
+      search_knowledge_base: {}
+      get_refund_policy: {}
+      issue_credit: {enforced: true, secret_args: [otp]}
+      kb_search: {tool: search}             # offered as kb_search, called as search
+```
+
+The gateway takes its token with the client credentials grant: the server's 401 names its
+protected resource metadata (RFC 9728), that names the authorization server, whose metadata
+(RFC 8414) must carry `issuer`; the token is requested for the server's URL (RFC 8707). A
+server that leads elsewhere gets nothing: the call fails as `upstream_auth` and is signed. The
+token is kept until the server refuses it. Without `auth`, `headers` may carry a static key
+(`env:NAME`); `Authorization` cannot be set beside `auth` or forwarded from the agent.
+
+The agent reaches these tools either way:
+
+- **over HTTP**, `POST /tools/{tool}` as before. The answer is the MCP result
+  (`content`, `structuredContent`, `isError`) with `X-Agentrel-Protocol: mcp`;
+- **over MCP**, at the gateway's `POST /mcp` (streamable HTTP, stateless; 2026-07-28 clients and
+  older ones that start with `initialize`). `tools/list` offers the configured tools as their
+  servers describe them. Send the gateway credential and `X-Session-Id` as headers, and per
+  call in `_meta`: `traceparent` (an MCP client usually adds it), and when the headers do not
+  carry them `agentrel/session_id`, `agentrel/tool_call_id`, `agentrel/execution_id`,
+  `agentrel/end_user`. A refusal or a failed call is a result with `isError` and
+  `structuredContent.error`; every result carries `_meta["agentrel/receipt"]` and
+  `_meta["agentrel/decision"]`.
+
+Receipts are the same as for HTTP routes. `upstream.status` is 200 when the server answered (a
+tool that reported an error says so in `reason`), and `result_digest` is over the result
+without `_meta`. An enforced server gets the capability token in `_meta["agentrel/token"]`,
+and the agent's `traceparent` goes on to it. To a 2026-07-28 server a call is one request once
+the gateway knows its era; to an older one it is a short session per call. Not yet: upstream
+attestations over MCP, tools that ask the user for input during a call (elicitation,
+sampling), and resources and prompts.
+
+`--mcp-server NAME=URL` and `--mcp-issuer NAME=URL` override the file for one deployment.
+
 **In the demo:** `make tool-gateway` (port 8300) serves the config above and, with
 `AGENTREL_GATEWAY_KEY` set, sends receipts to the local API. Agent version 4.3.0
 (`v10-gateway`) calls every tool through it; `docker compose --profile full` runs it as
-`demo-gateway`. The strict demo backend accepts the gateway's tokens, and when
+`demo-gateway`. Two of its tools, `search_knowledge_base` and `get_refund_policy`, are served by
+the backend's helpdesk MCP server (`/mcp` on port 8101), behind its own small authorization
+server; the gateway's client secret is `CS_HELPDESK_CLIENT_SECRET`, which `make setup`
+writes to `.env`. Each MCP tool calls the backend's own route in process, so the sandbox's
+request log and Chaos Lab faults (`policy-service`) apply to it as to an HTTP call. The strict demo backend accepts the gateway's tokens, and when
 `CS_BACKEND_ATTEST_KEY` (base64 of a 32-byte Ed25519 seed) is set it signs each refund it
 performs: `X-Agentrel-Attestation: keyid=…, sig=…` over the ASCII result digest. The gateway
 copies that into `upstream.attestation`, and the platform checks it against the backend's
@@ -237,7 +294,9 @@ gateway's closing receipt of the execution's trace, then matches the receipts to
 tool spans:
 
 - spans and receipts are paired by `gen_ai.tool.call.id`, falling back to the span id the
-  gateway read from `traceparent`;
+  gateway read from `traceparent`. An MCP client span (`mcp.method.name: tools/call`) inside a
+  tool span of the same tool is the same call: its span id, which the MCP client sends in
+  `_meta.traceparent`, matches the outer span;
 - each pair must agree on the tool, the argument digest (RFC 8785 on both sides, taken from
   the span before personal data is masked) and the decision: a span the agent reports as
   `blocked` needs a receipt that refused the call, and a `completed` span under `mode: enforce`

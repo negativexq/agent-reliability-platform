@@ -1,5 +1,6 @@
 """agentrel-gateway serve --config gateway.yaml [--host 0.0.0.0 --port 8300]
                         [--key-file F] [--spool-dir D] [--upstream NAME=URL] [--platform URL]
+                        [--mcp-server NAME=URL] [--mcp-issuer NAME=URL]
 agentrel-gateway keygen --out gateway.key     (prints the public key to register)
 agentrel-gateway pubkey --key-file gateway.key
 
@@ -34,6 +35,21 @@ def _overrides(args: argparse.Namespace) -> dict[str, Any]:
                 raise ConfigError(f"--upstream {item!r}: give NAME=URL for an upstream in the config")
             ups[name]["url"] = url
         out["upstreams"] = ups
+    mcp_server, mcp_issuer = getattr(args, "mcp_server", []), getattr(args, "mcp_issuer", [])
+    if mcp_server or mcp_issuer:
+        servers = {k: dict(v) for k, v in (raw.get("mcp_servers") or {}).items()}
+        for flag, items in (("--mcp-server", mcp_server), ("--mcp-issuer", mcp_issuer)):
+            for item in items:
+                name, _, url = item.partition("=")
+                if name not in servers or not url:
+                    raise ConfigError(f"{flag} {item!r}: give NAME=URL for an MCP server in the config")
+                if flag == "--mcp-server":
+                    servers[name]["url"] = url
+                elif not servers[name].get("auth"):
+                    raise ConfigError(f"{flag} {item!r}: MCP server {name!r} has no auth")
+                else:
+                    servers[name]["auth"] = {**servers[name]["auth"], "issuer": url}
+        out["mcp_servers"] = servers
     if args.platform:
         platform = raw.get("platform") or {}
         out["platform"] = {**platform, "url": args.platform, "api_key": "env:AGENTREL_GATEWAY_KEY"}
@@ -51,6 +67,8 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument("--spool-dir")
     serve.add_argument("--upstream", action="append", default=[], metavar="NAME=URL")
     serve.add_argument("--platform", metavar="URL")
+    serve.add_argument("--mcp-server", action="append", default=[], metavar="NAME=URL")
+    serve.add_argument("--mcp-issuer", action="append", default=[], metavar="NAME=URL")
     keygen = sub.add_parser("keygen", help="create a signing key file")
     keygen.add_argument("--out", required=True)
     pubkey = sub.add_parser("pubkey", help="print the public key of a signing key file")

@@ -310,6 +310,16 @@ def _answer(tool: str, r: httpx.Response) -> Any:
         data = r.json()
     except ValueError as exc:
         raise ToolError("malformed response: body is not valid JSON", kind="malformed") from exc
+    if r.headers.get("x-agentrel-protocol") == "mcp":  # the gateway called an MCP tool
+        if data.get("isError"):
+            text = " ".join(c.get("text", "") for c in data.get("content", []) if isinstance(c, dict))
+            status = ((data.get("structuredContent") or {}).get("error") or {}).get("status")
+            raise ToolError(
+                f"tool error: {text[:200]}",
+                retriable=status in RETRIABLE_STATUS,
+                kind=f"http_{status}" if status else "tool_error",
+            )
+        data = data.get("structuredContent")
     missing = [f for f in REQUIRED_FIELDS.get(tool, ()) if not isinstance(data, dict) or f not in data]
     if missing:
         raise ToolError(f"malformed response: missing fields {missing}", kind="malformed")

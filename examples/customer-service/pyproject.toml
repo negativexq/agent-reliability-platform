@@ -3,7 +3,7 @@ name = "cs-demo"
 version = "0.1.0"
 description = "Deterministic customer service demo agent and mock business backend"
 requires-python = ">=3.12"
-dependencies = ["fastapi>=0.115", "uvicorn[standard]>=0.32", "httpx>=0.28", "pydantic>=2.9", "agentrel-guardrails", "pyyaml>=6.0"]
+dependencies = ["fastapi>=0.115", "uvicorn[standard]>=0.32", "httpx>=0.28", "pydantic>=2.9", "agentrel-guardrails", "pyyaml>=6.0", "mcp>=2.3"]
 
 [build-system]
 requires = ["hatchling"]

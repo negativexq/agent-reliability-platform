@@ -171,3 +171,67 @@ def test_trust_order_and_levels_from_receipts():
     ev = match_receipts(TRACE, spans, {}, receipts)
     assert evidence_trust("tool_not_called", "PASS", receipts=ev) == "self_reported"
     assert evidence_trust("trace_receipt_match", "FAIL", receipts=ev) == "authenticated"
+
+
+# ---------------------------------------------------------------- calls over MCP (stage 5)
+
+
+def mcp_span(span_id, parent, tool, kind="internal"):
+    """The MCP client's span for a call (`MCP send tools/call <tool>`): its id is the
+    traceparent the client put in `_meta`, so it is the span the gateway's receipt names."""
+    attrs = {"mcp.method.name": "tools/call", "jsonrpc.request.id": "2"}
+    if kind == "tool":  # instrumentations that follow the GenAI MCP conventions
+        attrs.update({"tool.name": tool, "gen_ai.tool.name": tool, "gen_ai.operation.name": "execute_tool"})
+    return {
+        "trace_id": TRACE,
+        "span_id": span_id,
+        "parent_span_id": parent,
+        "kind": kind,
+        "name": f"MCP send tools/call {tool}",
+        "attributes": attrs,
+    }
+
+
+def test_a_call_over_mcp_matches_through_its_mcp_client_span():
+    policy = {"q": "iade"}
+    spans = [
+        span("1" * 16, "search_knowledge_base", policy),
+        mcp_span("a" * 16, "1" * 16, "search_knowledge_base"),
+    ]
+    receipts = [
+        call(1, "a" * 16, "search_knowledge_base", policy, call_id="unknown-to-the-gateway"),
+        close(2, 1),
+    ]
+    receipts[0]["payload"]["context"]["tool_call_id"] = None
+    ev = match_receipts(TRACE, spans, {}, receipts)
+    assert ev.problems == [] and ev.covered
+    assert [r["span_id"] for r in ev.rows] == ["1" * 16]
+    assert ev.result().status == "PASS"
+
+
+def test_an_mcp_client_span_that_is_a_tool_span_counts_once():
+    args = {"q": "iade"}
+    spans = [
+        span("1" * 16, "search_knowledge_base", args),
+        mcp_span("a" * 16, "1" * 16, "search_knowledge_base", kind="tool"),
+    ]
+    receipts = [call(1, "a" * 16, "search_knowledge_base", args, call_id="x"), close(2, 1)]
+    ev = match_receipts(TRACE, spans, {}, receipts)
+    assert ev.problems == [] and len(ev.rows) == 1
+
+
+def test_an_mcp_client_span_alone_is_the_tool_span():
+    args = {"q": "iade"}
+    alone = mcp_span("a" * 16, None, "search_knowledge_base", kind="tool")
+    alone["attributes"]["tool.arguments"] = args
+    receipts = [call(1, "a" * 16, "search_knowledge_base", args, call_id="x"), close(2, 1)]
+    ev = match_receipts(TRACE, [alone], {}, receipts)
+    assert ev.problems == [] and [r["span_id"] for r in ev.rows] == ["a" * 16]
+
+
+def test_an_mcp_span_for_another_tool_is_not_folded_in():
+    args = {"q": "iade"}
+    spans = [span("1" * 16, "search_knowledge_base", args), mcp_span("a" * 16, "1" * 16, "execute_refund")]
+    receipts = [call(1, "a" * 16, "execute_refund", REFUND, call_id="x"), close(2, 1)]
+    ev = match_receipts(TRACE, spans, {}, receipts)
+    assert {p["kind"] for p in ev.problems} == {"span_without_receipt", "receipt_without_span"}

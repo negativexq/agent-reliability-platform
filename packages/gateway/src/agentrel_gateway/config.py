@@ -55,8 +55,7 @@ class Upstream(_Strict):
 
     @model_validator(mode="after")
     def _no_credentials_forwarded(self) -> "Upstream":
-        banned = {"authorization", "cookie", "proxy-authorization"}
-        if any(h.lower() in banned for h in self.forward_headers):
+        if any(h.lower() in _BANNED_FORWARD for h in self.forward_headers):
             raise ValueError("the agent's credentials are never forwarded upstream (no token passthrough)")
         return self
 
@@ -79,6 +78,65 @@ class Route(_Strict):
     # the upstream refuses calls without this gateway's capability token (the operator's declaration)
     enforced: bool = False
     approval: ApprovalLookup | None = None
+
+
+_BANNED_FORWARD = {"authorization", "cookie", "proxy-authorization"}
+
+
+class McpAuth(_Strict):
+    """The gateway's own client at the MCP server's authorization server: the client credentials
+    grant (MCP extension io.modelcontextprotocol/oauth-client-credentials), with a client secret
+    or a signed JWT assertion (RFC 7523). The server and its authorization server are found
+    through RFC 9728 and RFC 8414 metadata; tokens are requested for the server's URL
+    (RFC 8707) and only from `issuer`, so the credentials never go to another server."""
+
+    issuer: str
+    client_id: str
+    client_secret: str | None = Field(default=None, description="env:NAME")
+    method: Literal["client_secret_basic", "client_secret_post"] = "client_secret_basic"
+    private_key_file: str | None = Field(default=None, description="PEM key for private_key_jwt")
+    algorithm: Literal["ES256", "RS256", "EdDSA"] = "ES256"
+    scope: str | None = None
+
+    @model_validator(mode="after")
+    def _one_way(self) -> "McpAuth":
+        if (self.client_secret is None) == (self.private_key_file is None):
+            raise ValueError("give client_secret or private_key_file, not both")
+        if not self.issuer.startswith(("https://", "http://")):
+            raise ValueError("issuer is the authorization server's issuer URL")
+        return self
+
+
+class McpTool(_Strict):
+    tool: str | None = None  # the server's name for it, when the agent knows it by another
+    secret_args: list[str] = []
+    enforced: bool = False  # the server refuses calls without this gateway's capability token
+    approval: ApprovalLookup | None = None
+
+
+class McpServer(_Strict):
+    """An MCP server behind the gateway, over streamable HTTP. Only the tools listed here are
+    offered to the agent; the gateway authenticates as itself, never as the agent."""
+
+    url: str
+    auth: McpAuth | None = None
+    headers: dict[str, str] = {}  # values may be env:NAME, e.g. a static API key instead of OAuth
+    forward_headers: list[str] = []
+    timeout_s: float = Field(default=30, gt=0, le=300)
+    tools: dict[Name, McpTool] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _checks(self) -> "McpServer":
+        if any(h.lower() in _BANNED_FORWARD for h in self.forward_headers):
+            raise ValueError("the agent's credentials are never forwarded upstream (no token passthrough)")
+        if self.auth and any(h.lower() == "authorization" for h in self.headers):
+            raise ValueError(
+                "with auth the gateway sends its own access token: drop the Authorization header"
+            )
+        return self
+
+    def upstream_name(self, exposed: str) -> str:
+        return self.tools[exposed].tool or exposed
 
 
 class Platform(_Strict):
@@ -106,8 +164,9 @@ class GatewayConfig(_Strict):
     token_header: str = "X-Gateway-Token"
     platform: Platform | None = None
     agents: list[AgentCredential] = Field(min_length=1)
-    upstreams: dict[str, Upstream]
-    tools: dict[str, Route]
+    upstreams: dict[str, Upstream] = {}
+    tools: dict[str, Route] = {}
+    mcp_servers: dict[Name, McpServer] = {}
     # Python hook `module:function(tool, args, result, session)` that records facts and the
     # caller's identity from upstream answers (ADR-0015: facts come from the system of record)
     observer: str | None = None
@@ -122,6 +181,16 @@ class GatewayConfig(_Strict):
                 raise ValueError(f"tool {name!r}: approval lookup {r.approval.tool!r} is not a route")
         if len({a.credential_id for a in self.agents}) != len(self.agents):
             raise ValueError("credential ids must be different")
+        seen = set(self.tools)
+        for server_name, server in self.mcp_servers.items():
+            for name, t in server.tools.items():
+                if name in seen:
+                    raise ValueError(f"tool {name!r} of MCP server {server_name!r} is already a tool")
+                seen.add(name)
+                if t.approval and t.approval.tool not in self.tools:
+                    raise ValueError(f"tool {name!r}: approval lookup {t.approval.tool!r} is not a route")
+        if not seen:
+            raise ValueError("configure at least one tool (tools or mcp_servers)")
         return self
 
     def path(self, value: str) -> Path:

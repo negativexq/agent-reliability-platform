@@ -42,6 +42,7 @@ services:
     command: uvicorn cs_demo.backend:app --host 0.0.0.0 --port 8101
     environment:
       CS_GATEWAY_TOKEN_KEY: ${CS_GATEWAY_TOKEN_KEY:?run make setup to generate it}
+      CS_HELPDESK_CLIENT_SECRET: ${CS_HELPDESK_CLIENT_SECRET:?run make setup to generate it}
     ports: ["8101:8101"]
     profiles: [full]
 
@@ -66,10 +67,12 @@ services:
       exec agentrel-gateway serve --config examples/customer-service/gateway/gateway.yaml
       --host 0.0.0.0 --port 8300 --key-file /state/gateway.key --spool-dir /state/spool
       --upstream backend=http://demo-backend:8101
+      --mcp-server helpdesk=http://demo-backend:8101/mcp --mcp-issuer helpdesk=http://demo-backend:8101
       $${AGENTREL_GATEWAY_KEY:+--platform http://api:8000}"
     environment:
       CS_GATEWAY_TOKEN_KEY: ${CS_GATEWAY_TOKEN_KEY:?run make setup to generate it}
       CS_GATEWAY_AGENT_KEY: ${CS_GATEWAY_AGENT_KEY:-}
+      CS_HELPDESK_CLIENT_SECRET: ${CS_HELPDESK_CLIENT_SECRET:?run make setup to generate it}
       AGENTREL_GATEWAY_KEY: ${AGENTREL_GATEWAY_KEY:-}
     volumes: [gwstate:/state]
     ports: ["8300:8300"]

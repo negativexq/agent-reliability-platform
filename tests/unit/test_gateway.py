@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 
 import httpx
+import httpx2
 import pytest
 from agentrel_gateway import ToolGateway, load_config
 from agentrel_gateway.app import create_app
@@ -61,7 +62,9 @@ def make(env, **over) -> tuple[ToolGateway, Recorder]:
         **over,
     }
     backend = Recorder()
-    return ToolGateway(load_config(CONFIG, overrides), upstream_transport=backend), backend
+    helpdesk = httpx2.ASGITransport(app=cs_backend.app)  # the backend's MCP server (stage 5)
+    gw = ToolGateway(load_config(CONFIG, overrides), upstream_transport=backend, mcp_transport=helpdesk)
+    return gw, backend
 
 
 async def reset(sandbox: str, enforcement: str = "strict", **fixture) -> None:

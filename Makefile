@@ -38,6 +38,7 @@ demo-services: ## run the demo agent (8100) and mock backend (8101)
 GW_DIR = examples/customer-service/gateway
 tool-gateway: ## run the demo's tool gateway (8300) for agent 4.3.0; set AGENTREL_GATEWAY_KEY to send receipts
 	@test -f $(GW_DIR)/gateway.key || $(UV) run agentrel-gateway keygen --out $(GW_DIR)/gateway.key
+	@python3 scripts/ensure_gateway_key.py
 	$(UV) run --env-file .env agentrel-gateway serve --config $(GW_DIR)/gateway.yaml --port 8300 \
 		$(if $(AGENTREL_GATEWAY_KEY),--platform http://localhost:8000)
 

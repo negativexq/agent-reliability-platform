@@ -40,7 +40,10 @@ from agentrel_guardrails.tokens import verify as verify_token
 from fastapi import FastAPI, Header, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
+from cs_demo import helpdesk_mcp
+
 app = FastAPI(title="Customer Service Demo Backend")
+helpdesk_mcp.mount(app)  # the helpdesk as an MCP server behind OAuth (ADR-0021 stage 5)
 
 _lock = threading.Lock()
 _sandboxes: dict[str, dict[str, Any]] = {}

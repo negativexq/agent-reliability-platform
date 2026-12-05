@@ -89,6 +89,7 @@ jobs:
             echo "AGENTREL_API_KEY=$key"
             echo "CS_GATEWAY_TOKEN_KEY=$gw"
             echo "AGENTREL_SECRET_CS_GATEWAY_TOKEN_KEY=$gw"
+            echo "CS_HELPDESK_CLIENT_SECRET=$gw"
           } >> "$GITHUB_ENV"
       - name: Build platform and demo agent images
         run: |

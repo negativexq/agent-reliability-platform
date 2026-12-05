@@ -1,12 +1,14 @@
 """HTTP face of the gateway.
 
     POST /tools/{tool}             {"arguments": {...}}  → the upstream's answer, or a refusal
+    POST /mcp                      the same calls over MCP (streamable HTTP; mcp_server.py)
     POST /sessions/{id}/close      signs a close receipt with the calls seen in the session
     GET  /health
 
 The agent sends `Authorization: Bearer <its credential>`, `X-Session-Id`, and, when it has
 them, `traceparent`, `X-Tool-Call-Id` (gen_ai.tool.call.id), `X-Execution-Id` and
-`X-End-User`. Every answer carries `X-Agentrel-Receipt` and `X-Agentrel-Decision`.
+`X-End-User`. Every answer carries `X-Agentrel-Receipt` and `X-Agentrel-Decision`; the answer
+of an MCP tool is its MCP result (`X-Agentrel-Protocol: mcp`).
 """
 
 import asyncio
@@ -18,7 +20,9 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
+from starlette.routing import Route
 
+from agentrel_gateway.mcp_server import Endpoint
 from agentrel_gateway.service import ToolGateway
 
 log = logging.getLogger("agentrel_gateway")
@@ -64,6 +68,8 @@ def create_app(gw: ToolGateway, *, background: bool = True) -> FastAPI:
     async def close(session_id: str, request: Request) -> Response:
         a = await gw.close(session_id, request.headers)
         return Response(a.body, status_code=a.status, headers=a.headers)
+
+    app.router.routes.append(Route("/mcp", Endpoint(gw), methods=["GET", "POST", "DELETE"]))
 
     @app.get("/health")
     def health() -> JSONResponse:

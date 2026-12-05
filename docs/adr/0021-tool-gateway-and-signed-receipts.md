@@ -1,6 +1,6 @@
 # ADR-0021: A tool gateway that signs a receipt for every tool call
 
-**Status:** accepted; stages 1 to 4 built (2026-12-05) · **Date:** 2026-12-04
+**Status:** accepted; stages 1 to 5 built (2026-12-05) · **Date:** 2026-12-04
 
 ## Context
 
@@ -85,7 +85,7 @@ then not receipted and are counted as uncovered (§5). If the gateway cannot wri
 its spool (§4), it stops accepting calls: no call may happen without a receipt.
 
 **Protocols.** HTTP tool routes first. MCP (`tools/call` over streamable HTTP) follows the
-gateway service as its own stage (§7); the receipt is the same.
+gateway service as its own stage (§7); the receipt is the same. Built in stage 5 (below).
 
 ### 2. The receipt
 
@@ -309,6 +309,43 @@ Production traces are matched in stage 4, with the monitors.
 - **The console lists gateways** with their health (`ok`, `gaps`, `silent`, `broken`), the
   chain, findings, receipts, signing keys with declared custody, upstream keys, and
   registration, key rotation and revocation for admins.
+
+### As built in stage 5
+
+Checked against MCP 2026-07-28 and the MCP SDK for Python 2.3.
+
+- **Tools of MCP servers are tools of the gateway.** `mcp_servers` names each server, its URL
+  and the tools the agent may use (an allowlist, with `secret_args`, `enforced` and `approval`
+  as for HTTP routes). A tool name is unique across routes and servers. The agent calls them
+  over HTTP (`POST /tools/{tool}`, answered with the MCP result and `X-Agentrel-Protocol: mcp`)
+  or over MCP: the gateway serves `POST /mcp`, streamable HTTP, stateless, both protocol eras.
+  Both go through one path, so decision, fail-stop and receipt are as for HTTP routes; a
+  refusal or failed call over MCP is a result with `isError`, and every result carries
+  `_meta["agentrel/receipt"]` and `_meta["agentrel/decision"]`.
+- **The gateway is the OAuth client of each server, in its own name.** Client credentials
+  (extension `io.modelcontextprotocol/oauth-client-credentials`) with a secret or a signed JWT
+  assertion; discovery through the server's protected resource metadata (RFC 9728) and the
+  authorization server's metadata (RFC 8414), tokens requested for the server's URL
+  (RFC 8707) and only from the configured issuer, so the credentials go nowhere else. The token
+  is kept until it expires or the server refuses it, then taken again. The agent's credential
+  is never sent (no token passthrough), and `Authorization` cannot be forwarded or set beside
+  `auth`.
+- **Receipts are unchanged.** Trace context comes from `_meta.traceparent` (SEP-414), else the
+  header; session, tool call id, execution and end user from `_meta["agentrel/…"]` keys or the
+  HTTP headers. `upstream.status` is 200 when the server answered (whether the tool failed is
+  in the result, and the reason says so); `result_digest` is over the result without `_meta`.
+  The capability token for an enforced server goes in `_meta["agentrel/token"]`, and the
+  agent's `traceparent` goes on to the server.
+- **Matching knows MCP client spans.** An agent calling over MCP traces the call twice: its
+  framework's tool span and the MCP client's span (`mcp.method.name: tools/call`) inside it,
+  whose id the client puts in `_meta.traceparent`. The match treats the two as one call.
+- **One request per call to a 2026-07-28 server.** The first call finds out the server's era
+  (`server/discover`, else `initialize`); later calls skip the probe. The gateway does not
+  validate results against the tool's output schema (the agent's client does), so it does
+  not list tools per call.
+- **Not in this stage:** attestations over MCP (no agreed place in a result yet), tools that
+  ask the user for input during a call (elicitation, sampling), OAuth for the agent's own
+  credential at the gateway, and resources and prompts.
 
 ## Rejected
 

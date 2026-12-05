@@ -1189,7 +1189,34 @@ See [docs/known-limitations.md](docs/known-limitations.md).
 - Registry push/pull, image signatures and SBOM; Kubernetes/Compose adapters; canary;
   migration compatibility metadata
 
+### MCP through the gateway, stage 5 (2026-12-05)
+
+`mcp_servers` in the gateway config: MCP servers over streamable HTTP and the tools the agent
+may use from each. The gateway is their OAuth client with the client credentials grant
+(extension `io.modelcontextprotocol/oauth-client-credentials`, secret or signed JWT),
+discovering through RFC 9728 and RFC 8414, requesting tokens for the server's URL (RFC 8707)
+and only from the configured issuer; the token is kept until refused. The agent calls these
+tools over `POST /tools/{tool}` (answer: the MCP result, `X-Agentrel-Protocol: mcp`) or over
+the gateway's own `POST /mcp` (stateless, 2026-07-28 and `initialize` clients). One path signs
+both; refusals and failures over MCP are `isError` results, and results carry the receipt id
+and decision in `_meta`. Context comes from `_meta.traceparent` and `agentrel/*` keys. A
+2026-07-28 server gets one request per call once its era is known. Receipts are unchanged; the
+platform's match folds an MCP client span (`mcp.method.name: tools/call`) into the tool span
+around it. The demo backend serves `search_knowledge_base` and `get_refund_policy` over MCP
+behind a small authorization server (`CS_HELPDESK_CLIENT_SECRET`), and 4.3.0 reaches them
+through the gateway.
+
+Tried with real processes (backend and gateway on their own ports): both MCP eras list and call
+through `/mcp`, refusals and unknown tools come back signed, the HTTP face answers with the MCP
+result, the agent's key is refused by the MCP server, one token serves every call, and after
+the authorization server restarts the gateway takes a new one on the 401. All receipts verified
+from the spool. One fix came out of it: the server's own `io.modelcontextprotocol/*` stamps are
+dropped from results, so the agent sees the gateway's. The full suite caught a second: the security scenario
+that drops the approval threshold from the policy service had no effect once that tool moved
+to MCP, so the helpdesk tools now call the backend's own routes in process, where the
+sandbox's faults and request log apply.
+
 ## Next recommended step
 
 Phase 6 is done except periodic deployment health monitoring with auto-rollback, which stays
-deferred. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Tool gateway (ADR-0021) stages 1 to 3 are done. Next: stage 4, receipts in production monitoring, alerts on chain gaps and the gateway list in the console. A Presidio adapter (names, addresses) stays in the backlog.
+deferred. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Tool gateway (ADR-0021) stages 1 to 5 are done. Later for it: attestations and elicitation over MCP. A Presidio adapter (names, addresses) stays in the backlog.

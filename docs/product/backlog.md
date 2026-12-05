@@ -89,7 +89,8 @@ Sessions/SSO, rate limits, retention, load tests, backup/restore, on-prem guide.
 - [ ] Tool gateway with signed receipts ([ADR-0021](../adr/0021-tool-gateway-and-signed-receipts.md)):
       receipts and ingest, the gateway service, `authenticated` evidence and the
       receipt-to-trace match, monitors and alerts over receipts, the gateway list in the
-      console (all done, [tool receipts](../guides/tool-receipts.md)); next: MCP
+      console, MCP tool calls with the gateway as OAuth client (all done,
+      [tool receipts](../guides/tool-receipts.md)); later: attestations over MCP, elicitation
 - [ ] A TypeScript API client generated from the OpenAPI schema (today `api<T = any>`)
 - [x] Browser end-to-end tests for release approval, promotion, regression drafts and
       workspace isolation

@@ -1,6 +1,8 @@
 """The tool gateway (ADR-0021): between an agent and its tools, it authenticates the agent,
 decides each call with the guardrail policy, calls the upstream with its own credentials, and
-signs a receipt for every call, whatever the decision.
+signs a receipt for every call, whatever the decision. A tool is an HTTP route or a tool of an
+MCP server (`mcp_servers`); the agent may call either over HTTP (`POST /tools/{tool}`) or MCP
+(`/mcp`), and both go through `invoke`.
 
 Order of a call: authenticate → read the approval from the system of record (if the tool has
 one) → decide → call upstream (unless refused in `enforce` mode) → record facts from the
@@ -29,6 +31,8 @@ from urllib.parse import quote
 from uuid import uuid4
 
 import httpx
+import httpx2
+import mcp_types as types
 from agentrel_guardrails import (
     ExecutionContext,
     GuardrailEngine,
@@ -41,7 +45,8 @@ from agentrel_guardrails import receipts as rc
 from agentrel_guardrails.tokens import issue as issue_token
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from agentrel_gateway.config import GatewayConfig, Route, resolve
+from agentrel_gateway.config import ApprovalLookup, GatewayConfig, McpTool, Route, resolve
+from agentrel_gateway.mcp_client import McpUpstream, UpstreamError
 from agentrel_gateway.spool import Record, Spool, SpoolError
 
 log = logging.getLogger("agentrel_gateway")
@@ -50,6 +55,20 @@ _PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
 ATTESTATION_HEADER = "X-Agentrel-Attestation"
 PREVIEW_CHARS = 200
 PREVIEW_PII = ["credit_card", "tr_national_id", "iban", "email", "phone"]
+# `_meta` keys of an MCP call, beside `traceparent` (SEP-414); each has a header for HTTP calls
+META_SESSION = "agentrel/session_id"
+META_TOOL_CALL = "agentrel/tool_call_id"
+META_EXECUTION = "agentrel/execution_id"
+META_END_USER = "agentrel/end_user"
+META_TOKEN = "agentrel/token"  # to an enforced MCP server: the gateway's capability token
+META_RECEIPT = "agentrel/receipt"  # on the answer to the agent
+META_DECISION = "agentrel/decision"
+_UPSTREAM_ERRORS = {
+    "timeout": (504, "upstream_timeout", "upstream timeout"),
+    "unreachable": (502, "upstream_unreachable", "upstream unreachable"),
+    "auth": (502, "upstream_auth", "upstream authorization failed"),
+    "protocol": (502, "upstream_protocol", "upstream protocol error"),
+}
 
 
 class KeyFileError(ValueError):
@@ -110,6 +129,61 @@ def _error(status: int, code: str, message: str) -> Answer:
     return _json_body(status, {"error": {"code": code, "message": message}})
 
 
+@dataclass
+class Outcome:
+    """What became of one call, before it is put into HTTP or MCP terms. Exactly one of
+    `error` (the gateway's own: status, code, message), `refusal` (the guardrail's), `answer`
+    (an HTTP route's) or `result` (an MCP tool's) is set."""
+
+    decision: str | None = None
+    receipt_id: str | None = None
+    error: tuple[int, str, str] | None = None
+    refusal: dict[str, Any] | None = None
+    answer: Answer | None = None
+    result: types.CallToolResult | None = None
+
+    def http(self) -> Answer:
+        if self.error is not None:
+            a = _error(*self.error)
+        elif self.refusal is not None:
+            a = _json_body(403, {"error": self.refusal})
+        elif self.answer is not None:
+            a = self.answer
+        else:
+            assert self.result is not None  # an MCP tool's result, as MCP gives it
+            a = _json_body(200, result_json(self.result), **{"x-agentrel-protocol": "mcp"})
+        if self.receipt_id:
+            a.headers.update(
+                {"x-agentrel-receipt": self.receipt_id, "x-agentrel-decision": str(self.decision)}
+            )
+        return a
+
+
+def result_json(result: types.CallToolResult) -> dict[str, Any]:
+    return result.model_dump(mode="json", by_alias=True, exclude_none=True)
+
+
+def _result_digest(result: types.CallToolResult) -> str:
+    """Of the result as the server sent it, without `_meta` (which carries no result)."""
+    body = {k: v for k, v in result_json(result).items() if k != "_meta"}
+    return "sha256:" + hashlib.sha256(rc.jcs(body)).hexdigest()
+
+
+def _result_payload(result: types.CallToolResult) -> Any:
+    """What the observer reads from an MCP result: its structured content, else its JSON text."""
+    import json
+
+    if result.structured_content is not None:
+        return result.structured_content
+    for c in result.content:
+        if isinstance(c, types.TextContent):
+            try:
+                return json.loads(c.text)
+            except ValueError:
+                return None
+    return None
+
+
 STOPPED = "receipts cannot be written"
 
 
@@ -151,6 +225,7 @@ class ToolGateway:
         *,
         upstream_transport: httpx.AsyncBaseTransport | None = None,
         platform_transport: httpx.AsyncBaseTransport | None = None,
+        mcp_transport: httpx2.AsyncBaseTransport | None = None,
     ):
         self.config = config
         self.upstream_transport, self.platform_transport = upstream_transport, platform_transport
@@ -165,6 +240,16 @@ class ToolGateway:
             name: {h: resolve(v) for h, v in u.headers.items()} for name, u in config.upstreams.items()
         }
         self.platform_key = resolve(config.platform.api_key) if config.platform else None
+        self.mcp = {
+            name: McpUpstream(name, server, config.path, mcp_transport)
+            for name, server in config.mcp_servers.items()
+        }
+        # each MCP tool the agent may call: its server and options
+        self.mcp_tools: dict[str, tuple[McpUpstream, McpTool]] = {
+            tool: (self.mcp[name], opts)
+            for name, server in config.mcp_servers.items()
+            for tool, opts in server.tools.items()
+        }
         self.observer = _load_observer(config.observer)
         self.spool = Spool(config.path(config.spool_dir))
         seq, prev = self.spool.head()
@@ -192,16 +277,19 @@ class ToolGateway:
             self.sessions[sid] = Session(sid)
         return self.sessions[sid]
 
-    def _context(self, headers: Mapping[str, str], session: Session) -> dict[str, Any]:
+    def _context(
+        self, headers: Mapping[str, str], session: Session, meta: Mapping[str, Any] | None = None
+    ) -> dict[str, Any]:
+        meta = meta or {}
         trace_id = span_id = None
-        if m := _TRACEPARENT.match(headers.get("traceparent", "")):
+        if m := _TRACEPARENT.match(_text(meta.get("traceparent")) or headers.get("traceparent", "")):
             trace_id, span_id = m.group(1), m.group(2)
         return {
-            "execution_id": headers.get("x-execution-id") or None,
+            "execution_id": _text(meta.get(META_EXECUTION)) or headers.get("x-execution-id") or None,
             "session_id": session.id,
             "trace_id": trace_id,
             "span_id": span_id,
-            "tool_call_id": headers.get("x-tool-call-id") or None,
+            "tool_call_id": _text(meta.get(META_TOOL_CALL)) or headers.get("x-tool-call-id") or None,
         }
 
     def _act(self, cred: Any) -> dict[str, Any]:
@@ -212,8 +300,10 @@ class ToolGateway:
             "credential_id": cred.credential_id,
         }
 
-    def _sub(self, headers: Mapping[str, str], session: Session) -> dict[str, Any]:
-        user = headers.get("x-end-user")
+    def _sub(
+        self, headers: Mapping[str, str], session: Session, meta: Mapping[str, Any] | None = None
+    ) -> dict[str, Any]:
+        user = _text((meta or {}).get(META_END_USER)) or headers.get("x-end-user")
         return {
             "end_user": "sha256:" + hashlib.sha256(user.encode()).hexdigest() if user else None,
             "tenant": session.tenant,
@@ -250,15 +340,15 @@ class ToolGateway:
         async with httpx.AsyncClient(timeout=up.timeout_s, transport=self.upstream_transport) as c:
             return await c.request(method, url, params=params, headers=out, json=body)
 
-    async def _approval(self, route: Route, args: Mapping[str, Any], headers: Mapping[str, str]) -> Any:
+    async def _approval(
+        self, spec: ApprovalLookup | None, args: Mapping[str, Any], headers: Mapping[str, str]
+    ) -> Any:
         """The approval as the system of record holds it. The agent only names it."""
-        if route.approval is None or not args.get(route.approval.id_arg):
+        if spec is None or not args.get(spec.id_arg):
             return None
-        lookup = self.config.tools[route.approval.tool]
+        lookup = self.config.tools[spec.tool]
         try:
-            r = await self._upstream(
-                lookup, {route.approval.id_arg: args[route.approval.id_arg]}, headers, None
-            )
+            r = await self._upstream(lookup, {spec.id_arg: args[spec.id_arg]}, headers, None)
         except (httpx.HTTPError, KeyError):
             return None
         if r.status_code != 200:
@@ -312,19 +402,33 @@ class ToolGateway:
     # ------------------------------------------------------------------ a tool call
 
     async def call(self, tool: str, arguments: dict[str, Any], headers: Mapping[str, str]) -> Answer:
+        """A call over HTTP (`POST /tools/{tool}`)."""
+        return (await self.invoke(tool, arguments, headers)).http()
+
+    async def invoke(
+        self,
+        tool: str,
+        arguments: dict[str, Any],
+        headers: Mapping[str, str],
+        meta: Mapping[str, Any] | None = None,
+    ) -> Outcome:
+        """One call, from the agent's headers (and an MCP call's `_meta`) to a signed receipt."""
         headers = {k.lower(): v for k, v in headers.items()}
+        meta = meta or {}
         cred = self._credential(headers)
         if cred is None:
-            return _error(401, "unauthenticated", "unknown agent credential")
+            return Outcome(error=(401, "unauthenticated", "unknown agent credential"))
         if self.broken:
-            return _error(503, "gateway_stopped", STOPPED)
-        sid = headers.get("x-session-id")
+            return Outcome(error=(503, "gateway_stopped", STOPPED))
+        sid = _text(meta.get(META_SESSION)) or headers.get("x-session-id")
         if not sid:
-            return _error(400, "session_required", "send X-Session-Id")
+            return Outcome(error=(400, "session_required", "send X-Session-Id"))
         session = self._session(sid)
         route = self.config.tools.get(tool)
-        secret = route.secret_args if route else []
-        approval = await self._approval(route, arguments, headers) if route else None
+        mcp = self.mcp_tools.get(tool)
+        spec: Route | McpTool | None = route or (mcp[1] if mcp else None)
+        secret = spec.secret_args if spec else []
+        approval = await self._approval(spec.approval, arguments, headers) if spec else None
         ctx = ExecutionContext(
             session=sid,
             tenant=session.tenant or "unknown",
@@ -335,14 +439,15 @@ class ToolGateway:
         )
         decision = self.engine.check_tool(tool, arguments, ctx, session.guard)
         outcome, rule, reason = decision.outcome, decision.rule, decision.reason
-        if route is None and outcome == "ALLOW":
+        if spec is None and outcome == "ALLOW":
             outcome, rule, reason = "BLOCK", "no_route", f"no upstream route for {tool!r}"
         enforce = self.config.mode == "enforce"
+        context = self._context(headers, session, meta)
         receipt: dict[str, Any] = {
             "mode": self.config.mode,
             "act": self._act(cred),
-            "sub": self._sub(headers, session),
-            "context": self._context(headers, session),
+            "sub": self._sub(headers, session, meta),
+            "context": context,
             "tool": tool,
             "args_digest": rc.args_digest({k: v for k, v in arguments.items() if k not in secret}),
             "args_preview": _preview(arguments, secret),
@@ -352,9 +457,9 @@ class ToolGateway:
             "approval_id": approval.get("id") if approval and outcome == "ALLOW" else None,
             "token_nonce": None,
             "upstream": {"status": None, "latency_ms": None, "result_digest": None, "attestation": None},
-            "enforced": bool(route and route.enforced),
+            "enforced": bool(spec and spec.enforced),
         }
-        refused = outcome != "ALLOW" and (enforce or route is None)
+        refused = outcome != "ALLOW" and (enforce or spec is None)
         token = decision.token
         if (
             token is None
@@ -368,56 +473,97 @@ class ToolGateway:
         if token:
             receipt["token_nonce"] = _token_nonce(token)
         if refused:
-            try:
-                rid = await self._sign(receipt, session)
-            except SpoolError:
-                return _error(503, "gateway_stopped", STOPPED)
-            return _json_body(
-                403,
-                {
-                    "error": {
-                        "code": "guardrail",
-                        "outcome": outcome,
-                        "rule": rule,
-                        "reason": reason,
-                        "approval_request": decision.approval_request,
-                    }
-                },
-                **{"x-agentrel-receipt": rid, "x-agentrel-decision": outcome},
+            done = Outcome(
+                refusal={
+                    "code": "guardrail",
+                    "outcome": outcome,
+                    "rule": rule,
+                    "reason": reason,
+                    "approval_request": decision.approval_request,
+                }
             )
-        assert route is not None
+        elif route is not None:
+            done = await self._call_route(route, tool, arguments, headers, token, receipt, session)
+        else:
+            assert mcp is not None
+            done = await self._call_mcp(mcp[0], tool, arguments, headers, token, context, receipt, session)
+        try:
+            done.receipt_id = await self._sign(receipt, session)
+        except SpoolError:
+            return Outcome(error=(503, "gateway_stopped", STOPPED))
+        done.decision = receipt["decision"]
+        return done
+
+    async def _call_route(
+        self,
+        route: Route,
+        tool: str,
+        arguments: dict[str, Any],
+        headers: Mapping[str, str],
+        token: str | None,
+        receipt: dict[str, Any],
+        session: Session,
+    ) -> Outcome:
         started = time.monotonic()
-        answer: Answer
         try:
             r = await self._upstream(route, arguments, headers, token)
         except KeyError as exc:
             receipt["decision"], receipt["reason"] = "BLOCK", f"argument_missing: {exc.args[0]}"
-            answer = _error(400, "argument_missing", f"{exc.args[0]} is required")
+            return Outcome(error=(400, "argument_missing", f"{exc.args[0]} is required"))
         except httpx.TimeoutException:
             receipt["reason"] = "upstream timeout"
-            answer = _error(504, "upstream_timeout", "the tool did not answer")
+            return Outcome(error=(504, "upstream_timeout", "the tool did not answer"))
         except httpx.HTTPError as exc:
             receipt["reason"] = f"upstream unreachable: {type(exc).__name__}"
-            answer = _error(502, "upstream_unreachable", "the tool is unreachable")
-        else:
-            content = r.content
-            receipt["upstream"] = {
-                "status": r.status_code,
-                "latency_ms": int((time.monotonic() - started) * 1000),
-                "result_digest": _digest_of_body(content),
-                "attestation": _attestation(r.headers.get(ATTESTATION_HEADER)),
-            }
-            if r.is_success and self.observer is not None:
-                with contextlib.suppress(ValueError):
-                    self.observer(tool, arguments, r.json(), session)
-            kind = r.headers.get("content-type", "application/json")
-            answer = Answer(r.status_code, content, {"content-type": kind})
+            return Outcome(error=(502, "upstream_unreachable", "the tool is unreachable"))
+        content = r.content
+        receipt["upstream"] = {
+            "status": r.status_code,
+            "latency_ms": int((time.monotonic() - started) * 1000),
+            "result_digest": _digest_of_body(content),
+            "attestation": _attestation(r.headers.get(ATTESTATION_HEADER)),
+        }
+        if r.is_success and self.observer is not None:
+            with contextlib.suppress(ValueError):
+                self.observer(tool, arguments, r.json(), session)
+        kind = r.headers.get("content-type", "application/json")
+        return Outcome(answer=Answer(r.status_code, content, {"content-type": kind}))
+
+    async def _call_mcp(
+        self,
+        upstream: McpUpstream,
+        tool: str,
+        arguments: dict[str, Any],
+        headers: Mapping[str, str],
+        token: str | None,
+        context: dict[str, Any],
+        receipt: dict[str, Any],
+        session: Session,
+    ) -> Outcome:
+        meta: dict[str, Any] = {}
+        if context["trace_id"]:  # the agent's trace goes on to the server's spans (SEP-414)
+            meta["traceparent"] = f"00-{context['trace_id']}-{context['span_id']}-01"
+        if token:
+            meta[META_TOKEN] = token
+        started = time.monotonic()
         try:
-            rid = await self._sign(receipt, session)
-        except SpoolError:
-            return _error(503, "gateway_stopped", STOPPED)
-        answer.headers.update({"x-agentrel-receipt": rid, "x-agentrel-decision": receipt["decision"]})
-        return answer
+            result = await upstream.call(tool, arguments, meta, headers)
+        except UpstreamError as exc:
+            status, code, why = _UPSTREAM_ERRORS[exc.kind]
+            receipt["reason"] = f"{why}: {exc.message}"[:1000]
+            return Outcome(error=(status, code, exc.message))
+        # 200: the MCP server answered; whether the tool succeeded is in the result
+        receipt["upstream"] = {
+            "status": 200,
+            "latency_ms": int((time.monotonic() - started) * 1000),
+            "result_digest": _result_digest(result),
+            "attestation": None,
+        }
+        if result.is_error:
+            receipt["reason"] = f"{receipt['reason']}; the tool reported an error"[:1000]
+        elif self.observer is not None and (payload := _result_payload(result)) is not None:
+            self.observer(tool, arguments, payload, session)
+        return Outcome(result=result)
 
     async def close(self, sid: str, headers: Mapping[str, str]) -> Answer:
         headers = {k.lower(): v for k, v in headers.items()}
@@ -477,6 +623,11 @@ class ToolGateway:
             "backlog_bytes": self.spool.backlog(),
             "rejected": self.rejected,
         }
+
+
+def _text(value: Any) -> str | None:
+    """A `_meta` value the gateway reads: a non-empty string of reasonable size, else nothing."""
+    return value if isinstance(value, str) and 0 < len(value) <= 256 else None
 
 
 def _token_nonce(token: str) -> str | None:

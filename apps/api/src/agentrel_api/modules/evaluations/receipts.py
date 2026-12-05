@@ -130,6 +130,36 @@ class ReceiptEvidence:
         }
 
 
+def _mcp_tool(s: dict[str, Any]) -> str | None:
+    """The tool an MCP client span calls, from its attributes or its name (`... tools/call X`)."""
+    attrs = s.get("attributes") or {}
+    named = attrs.get("tool.name") or attrs.get("gen_ai.tool.name")
+    if named:
+        return str(named)
+    name = str(s.get("name") or "")
+    return name.rsplit(" ", 1)[-1] if "tools/call " in name else None
+
+
+def _mcp_client_spans(spans: list[dict[str, Any]]) -> dict[str, list[str]]:
+    """Tool span id: the MCP client spans under it that send its call (`mcp.method.name`
+    `tools/call`, same tool). An agent calling over MCP traces the call twice, its framework's
+    tool span and the MCP client's span inside it, and the client puts its own span in
+    `_meta.traceparent`, so that is the span the gateway's receipt names. Both are one call."""
+    by_id = {str(s.get("span_id")): s for s in spans}
+    out: dict[str, list[str]] = {}
+    for s in spans:
+        if (s.get("attributes") or {}).get("mcp.method.name") != "tools/call":
+            continue
+        parent = by_id.get(str(s.get("parent_span_id")))
+        if parent is None or parent.get("kind") != "tool":
+            continue
+        tool, parent_tool = _mcp_tool(s), (parent.get("attributes") or {}).get("tool.name")
+        if tool is not None and parent_tool is not None and tool != str(parent_tool):
+            continue
+        out.setdefault(str(parent["span_id"]), []).append(str(s["span_id"]))
+    return out
+
+
 def match_receipts(
     trace_id: str | None,
     spans: list[dict[str, Any]],
@@ -167,8 +197,11 @@ def match_receipts(
     def problem(kind: str, detail: str, **where: Any) -> None:
         ev.problems.append({"kind": kind, "detail": detail, **where})
 
+    mcp_children = _mcp_client_spans(spans)
+    folded = {child for children in mcp_children.values() for child in children}
     tool_spans = sorted(
-        (s for s in spans if s.get("kind") == "tool"), key=lambda s: str(s.get("start_time") or "")
+        (s for s in spans if s.get("kind") == "tool" and str(s.get("span_id")) not in folded),
+        key=lambda s: str(s.get("start_time") or ""),
     )
     for s in tool_spans:
         attrs = s.get("attributes") or {}
@@ -176,8 +209,10 @@ def match_receipts(
         status = str(attrs.get("tool.status", "completed"))
         call_id = attrs.get("gen_ai.tool.call.id")
         r = by_call_id.get(str(call_id)) if call_id else None
-        if r is None or r["seq"] in used:
-            r = by_span_id.get(sid)
+        for named in (sid, *mcp_children.get(sid, ())):
+            if r is not None and r["seq"] not in used:
+                break
+            r = by_span_id.get(named)
         if r is None or r["seq"] in used:
             ev.rows.append(
                 {"span_id": sid, "tool": tool, "span_status": status, "seq": None, "problem": "no receipt"}

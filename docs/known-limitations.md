@@ -26,6 +26,12 @@ Stated plainly so nobody mistakes them for features.
   only once decided, so traces whose session never closes keep their tool checks
   `self_reported`; receipts that arrive later check the trace again. The argument digest is kept on the span after masking: an argument with few
   possible values could be guessed from it.
+- **MCP through the gateway covers tool calls only** (ADR-0021 stage 5). Upstream
+  attestations, tools that ask the user for input during a call (elicitation, sampling),
+  resources and prompts are not passed through. The agent authenticates at the gateway with a
+  static credential, not OAuth. An agent whose MCP instrumentation marks its client spans as
+  tool calls has each call traced twice; the receipt match counts it once, other tool checks
+  (counts, order) count both. The gateway keeps its tokens in memory, so a restart takes new ones.
 - **Key custody and `enforced` are declarations.** The platform shows where a gateway's key is
   kept and whether a route's upstream refuses calls without the gateway's token as the operator
   states them; it cannot check either.

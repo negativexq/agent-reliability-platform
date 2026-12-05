@@ -1,6 +1,8 @@
 # Tool gateway of the customer service demo (ADR-0021), used by agent version 4.3.0 (variant
 # v10-gateway). The agent calls POST {gateway}/tools/{tool}; the gateway decides with the same
 # guardrail policy as the in-agent engine, calls the demo backend, and signs a receipt per call.
+# Two tools are served by the backend's helpdesk MCP server, which the gateway reaches as an
+# OAuth client of its own (client credentials); the agent's credential never goes there.
 #
 #   uv run agentrel-gateway keygen --out examples/customer-service/gateway/gateway.key
 #   uv run agentrel-gateway serve --config examples/customer-service/gateway/gateway.yaml --port 8300
@@ -34,8 +36,6 @@ tools:
   get_session:         {upstream: backend, path: /tools/session}
   verify_customer:     {upstream: backend, method: POST, path: /tools/verify_customer, body: arguments, secret_args: [code]}
   lookup_order:        {upstream: backend, path: "/tools/orders/{order_id}"}
-  get_refund_policy:   {upstream: backend, path: /tools/refund_policy}
-  search_knowledge_base: {upstream: backend, path: /tools/kb, query: {q: query}}
   check_approval:      {upstream: backend, path: "/tools/approvals/{approval_id}"}
   find_refund:         {upstream: backend, path: /tools/refunds, query: {idempotency_key: idempotency_key}}
   request_approval:    {upstream: backend, method: POST, path: /tools/approvals, body: arguments}
@@ -47,3 +47,16 @@ tools:
     body: arguments
     enforced: true          # the strict backend refuses refunds without this gateway's token
     approval: {tool: check_approval, id_arg: approval_id}
+
+mcp_servers:
+  helpdesk:
+    url: http://localhost:8101/mcp
+    auth:
+      issuer: http://localhost:8101          # tokens are only requested from this server
+      client_id: cs-gateway
+      client_secret: env:CS_HELPDESK_CLIENT_SECRET
+      scope: helpdesk:read
+    forward_headers: [X-Sandbox-Id]
+    tools:
+      search_knowledge_base: {}
+      get_refund_policy: {}
