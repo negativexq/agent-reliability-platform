@@ -560,7 +560,8 @@ class ToolGateway:
             "attestation": None,
         }
         if result.is_error:
-            receipt["reason"] = f"{receipt['reason']}; the tool reported an error"[:1000]
+            said = "the tool reported an error"
+            receipt["reason"] = (f"{receipt['reason']}; {said}" if receipt["reason"] else said)[:1000]
         elif self.observer is not None and (payload := _result_payload(result)) is not None:
             self.observer(tool, arguments, payload, session)
         return Outcome(result=result)

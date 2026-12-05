@@ -15,6 +15,8 @@ setup: ## install Python + web dependencies, create .env
 	cd apps/web && npm install
 
 db: ## start PostgreSQL (docker compose)
+	@test -f .env || cp .env.example .env
+	@python3 scripts/ensure_gateway_key.py  # compose requires the demo secrets a newer checkout adds
 	docker compose up -d --wait postgres
 
 migrate: db ## apply database migrations
