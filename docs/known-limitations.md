@@ -24,7 +24,7 @@ Stated plainly so nobody mistakes them for features.
   (`AGENTREL_RECEIPT_WAIT_S`, 10 s) leave the match `INCONCLUSIVE`; a re-score carries the
   match over as recorded and does not fetch receipts again. In production the match counts
   only once decided, so traces whose session never closes keep their tool checks
-  `self_reported`. The argument digest is kept on the span after masking: an argument with few
+  `self_reported`; receipts that arrive later check the trace again. The argument digest is kept on the span after masking: an argument with few
   possible values could be guessed from it.
 - **Key custody and `enforced` are declarations.** The platform shows where a gateway's key is
   kept and whether a route's upstream refuses calls without the gateway's token as the operator

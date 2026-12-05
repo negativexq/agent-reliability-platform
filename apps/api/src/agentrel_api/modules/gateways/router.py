@@ -43,6 +43,7 @@ from agentrel_api.modules.gateways.models import (
     UpstreamKey,
 )
 from agentrel_api.modules.identity.models import ApiKey
+from agentrel_api.modules.monitoring import service as monitoring
 
 router = APIRouter(tags=["tool gateways"])
 admin = require("admin")
@@ -562,6 +563,18 @@ def _store_checkpoint(db: Session, g: Gateway, opened: rc.Opened, envelope: dict
         )
         if stored is not None and stored != m.digest:
             _event(db, g, "checkpoint_mismatch", m.seq, stored=stored, checkpoint=m.digest)
+    if g.checkpoint_at is not None and m.at > g.checkpoint_at and m.seq < (g.checkpoint_seq or 0):
+        # newer but further back: a correct gateway's chain never goes back (its spool keeps it
+        # across restarts), so a second one signs with the same key, or the spool was lost
+        _event(
+            db,
+            g,
+            "checkpoint_mismatch",
+            m.seq,
+            went_back_from=g.checkpoint_seq,
+            **({"checkpoint": m.digest} if m.digest else {}),
+        )
+        return "accepted"  # stored as evidence; it does not move the last checkpoint back
     if g.checkpoint_at is None or m.at >= g.checkpoint_at:
         g.checkpoint_seq, g.checkpoint_at, g.checkpoint_received_at = m.seq, m.at, now
     return "accepted"
@@ -612,6 +625,7 @@ def ingest(
     now = utcnow()
     events_before = _event_count(db, g)
     results: list[dict[str, Any]] = []
+    traces: dict[str, int] = {}  # trace id: newest seq accepted for it in this batch
     for i, envelope in enumerate(body.envelopes):
         out: dict[str, Any] = {"index": i}
         try:
@@ -631,6 +645,8 @@ def ingest(
                     _check_receipt(db, g, agent, m)
                     out["status"] = _store_receipt(db, g, opened, envelope, now)
                     out.update(receipt_id=str(m.receipt_id), seq=m.seq)
+                    if m.context.trace_id:
+                        traces[m.context.trace_id] = max(m.seq, traces.get(m.context.trace_id, 0))
         except rc.ReceiptError as exc:
             out.update(status="rejected", code=exc.code, message=str(exc))
         except _Reject as exc:
@@ -644,6 +660,8 @@ def ingest(
     chain = _chain(db, g)
     events = _event_count(db, g)
     health.queue_after_ingest(db, g, events if events > events_before else 0, chain["gaps"])
+    # traces already checked before their receipts arrived are checked again
+    monitoring.recheck_after_receipts(db, g.workspace_id, traces)
     db.commit()
     return {"results": results, "chain": chain}
 

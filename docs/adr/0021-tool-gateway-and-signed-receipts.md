@@ -297,6 +297,12 @@ Production traces are matched in stage 4, with the monitors.
   after `AGENTREL_CHECKPOINT_MAX_AGE_S`, default 300). They join the agent's incidents and
   alerts. When the condition clears the finding records `cleared_at` and stays open for a
   person to resolve, since a gap that filled or a gateway that came back still needs a look.
+- **Late receipts check the trace again.** Receipts that arrive after a trace was checked
+  queue another check of it, which stores a new revision only if they decide the match. A
+  gateway whose spool drains after an outage still exposes a call hidden from a trace.
+- **A checkpoint that goes back is a chain event** (`checkpoint_mismatch`): newer than the last
+  checkpoint but at a lower sequence number. A correct gateway never sends one, since its spool
+  keeps the chain across restarts; a second instance with the same key does, at its start.
 - **A sweep job, not a check on every request.** `gateway.sweep` runs every five minutes, at
   once when ingest stores a chain event, and once a gap's grace has passed. A gateway that has
   never sent a checkpoint is not flagged as silent: it has not started.

@@ -305,7 +305,10 @@ that does not verify fails the match. Revoke a key with
 `tool.arguments` (or `gen_ai.tool.call.arguments`) before masking and keeps it as
 `agentrel.tool.args_digest`; a value the sender put there is dropped. The match counts toward
 the trace's status only when it is decided: a session whose closing receipt has not arrived is
-`INCONCLUSIVE` and leaves the trace as its other checks say. A hidden or misreported call is a
+`INCONCLUSIVE` and leaves the trace as its other checks say. Receipts that arrive after the
+trace was checked (the gateway ships in batches, or its spool drains after an outage) queue
+another check of it: when they decide the match, a new revision of the check is stored, so a
+call hidden from a trace is still found once its receipt arrives. A hidden or misreported call is a
 critical failure and opens a finding of the monitor, and its regression draft says the match
 failed. When the match passes, the tool checks are `authenticated`.
 
@@ -314,7 +317,7 @@ like a monitor's:
 
 | Kind | Severity | When |
 |---|---|---|
-| `chain_event` | critical | at once, on a second receipt for a sequence number, a broken link, or a checkpoint that disagrees with a stored receipt |
+| `chain_event` | critical | at once, on a second receipt for a sequence number, a broken link, a checkpoint that disagrees with a stored receipt, or a checkpoint that goes back: newer than the last one but at a lower sequence number (a second gateway signing with the same key, or a lost spool). It is kept but does not move the last checkpoint back |
 | `receipt_gap` | high | receipts missing for longer than `AGENTREL_RECEIPT_GAP_GRACE_S` (default 300) since a later receipt or a checkpoint showed them missing |
 | `checkpoint_missing` | high | no checkpoint for `AGENTREL_CHECKPOINT_MAX_AGE_S` (default 300) from a gateway that has sent them before |
 

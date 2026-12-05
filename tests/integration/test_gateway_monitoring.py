@@ -305,3 +305,71 @@ def test_the_periodic_sweep_is_scheduled(prod):
     with get_engine().connect() as c:
         n = c.execute(text("SELECT count(*) FROM jobs WHERE kind = 'gateway.sweep'")).scalar()
     assert n == 1
+
+
+def test_receipts_that_arrive_after_the_check_decide_the_match(prod, worker):
+    """A gateway ships in batches, so a trace is often checked before its receipts arrive. The
+    match is then undecided; when the receipts come, the trace is checked again and a hidden
+    call opens its finding. Receipts sent again change nothing."""
+    api = prod["api"]
+    sent = {}
+    gw_post = prod["gw"].post
+
+    def hold(path, body):  # the gateway's batch is late: keep it until the trace was checked
+        sent[path] = body
+        return {"results": [{"status": "accepted"} for _ in body["envelopes"]]}
+
+    prod["gw"].post = hold
+    tid = _production(prod, hide={"execute_refund"})
+    prod["gw"].post = gw_post
+    worker.drain()
+    e, checks = _check(api, tid)
+    assert checks["trace_receipt_match"]["status"] == "INCONCLUSIVE" and e["status"] == "passed"
+    assert e["revision"] == 1 and api.get("/findings")["items"] == []
+
+    gw_post("/tool-receipts", sent["/tool-receipts"])
+    worker.drain()
+    e, checks = _check(api, tid)
+    assert e["revision"] == 2 and e["status"] == "failed"
+    assert checks["trace_receipt_match"]["status"] == "FAIL"
+    (f,) = api.get("/findings")["items"]
+    assert f["key"] == "tool_receipts" and f["trace_ids"] == [tid]
+
+    # the same batch again: refused as duplicates, no new revision, no second finding
+    gw_post("/tool-receipts", sent["/tool-receipts"])
+    worker.drain()
+    e, _ = _check(api, tid)
+    assert e["revision"] == 2 and len(api.get("/findings")["items"]) == 1
+
+
+def test_a_trace_whose_receipts_never_come_stays_undecided(prod, worker):
+    """Receipts of other traces do not make the platform look at this one again."""
+    api = prod["api"]
+    gw_post = prod["gw"].post
+    prod["gw"].post = lambda path, body: {"results": [{"status": "accepted"} for _ in body["envelopes"]]}
+    tid = _production(prod)
+    prod["gw"].post = gw_post
+    worker.drain()
+    _production(prod)
+    worker.drain()
+    e, checks = _check(api, tid)
+    assert e["revision"] == 1 and checks["trace_receipt_match"]["status"] == "INCONCLUSIVE"
+
+
+def test_a_checkpoint_that_goes_back_is_a_chain_event(prod, worker):
+    """A second gateway with the same key starts its own chain: its first checkpoint names a
+    lower sequence number than the one already checkpointed. A correct gateway never goes back
+    (its spool keeps the chain across restarts), so this is recorded and alerted, and the
+    gateway's last checkpoint stays where it was."""
+    api, gw = prod["api"], prod["gw"]
+    _production(prod)
+    gw.post("/tool-receipts", {"envelopes": [prod["chain"].checkpoint()]})
+    top = prod["chain"].seq
+    clone = rc.ReceiptChain("cs-gateway", "cs-gateway/1", prod["key"])
+    gw.post("/tool-receipts", {"envelopes": [clone.checkpoint()]})
+    worker.drain()
+    g = api.get(f"/gateways/{prod['reg']['id']}")
+    assert g["chain"]["checkpoint_seq"] == top
+    (f,) = [f for f in api.get("/findings")["items"] if f["gateway"]]
+    assert f["kind"] == "chain_event" and f["key"] == "checkpoint_mismatch" and f["severity"] == "critical"
+    assert g["health"]["status"] == "broken"

@@ -54,6 +54,7 @@ from agentrel_api.modules.evaluations.evaluators.base import EvaluationResult
 from agentrel_api.modules.evaluations.evaluators.registry import (
     EVALUATORS,
     ONLINE_EVALUATORS,
+    RECEIPT_MATCH,
     evidence_trust,
     run_assertion,
 )
@@ -237,9 +238,15 @@ def sampled(monitor_id: UUID, trace_id: str, rate: float) -> bool:
     return h / 2**64 < rate
 
 
-def schedule(db: Session, workspace_id: UUID, traces: list[tuple[str, UUID | None]]) -> int:
+def schedule(
+    db: Session,
+    workspace_id: UUID,
+    traces: list[tuple[str, UUID | None]],
+    receipts: dict[str, int] | None = None,
+) -> int:
     """Queues a check of each trace for every enabled monitor of its agent that samples it.
-    Runs inside the ingest transaction; a trace re-sent later is not queued twice."""
+    Runs inside the ingest transaction; a trace re-sent later is not queued twice. With
+    `receipts` (trace id: newest receipt seq) the check is for receipts that just arrived."""
     versions = {v for _, v in traces if v}
     if not versions:
         return 0
@@ -271,18 +278,43 @@ def schedule(db: Session, workspace_id: UUID, traces: list[tuple[str, UUID | Non
             if version and agent_of.get(version) == m.agent_id and sampled(m.id, trace_id, m.sample_rate):
                 # one job per state of the trace: a batch with new spans queues a fresh check
                 # (a new revision if the trace was already checked); a re-sent batch does not
-                n = span_counts.get(trace_id, 0)
+                state = f"r{receipts[trace_id]}" if receipts else f"n{span_counts.get(trace_id, 0)}"
                 queue.enqueue(
                     db,
                     JOB_KIND,
                     {"monitor_id": str(m.id), "trace_id": trace_id},
                     workspace_id=workspace_id,
-                    dedupe_key=f"online:{m.id}:{trace_id}:n{n}",
+                    dedupe_key=f"online:{m.id}:{trace_id}:{state}",
                     delay_s=settle,
                     priority=150,  # behind evaluation runs, which a person is waiting for
                 )
                 queued += 1
     return queued
+
+
+def recheck_after_receipts(db: Session, workspace_id: UUID, traces: dict[str, int]) -> int:
+    """A gateway ships its receipts in batches, so a trace is often checked before they arrive
+    and its receipt match is undecided. Queues another check of each stored trace the receipts
+    name (trace id: newest seq, so a batch counts once); `_check_once` stores a revision only
+    if the receipts now decide the match. Runs inside the receipt ingest transaction."""
+    if not traces:
+        return 0
+    rows = db.execute(
+        select(Trace.trace_id, Trace.agent_version_id).where(
+            Trace.workspace_id == workspace_id, Trace.trace_id.in_(list(traces))
+        )
+    ).all()
+    return schedule(db, workspace_id, [(t, v) for t, v in rows], receipts=traces) if rows else 0
+
+
+def _newly_decided(latest: OnlineEvaluation, receipts: ReceiptEvidence | None) -> bool:
+    """The receipt match was undecided at the last check, and the receipts now decide it."""
+    if receipts is None:
+        return False
+    before = next((c for c in latest.checks or [] if c.get("evaluator") == RECEIPT_MATCH), None)
+    if before is None or before.get("status") in ("PASS", "FAIL"):
+        return False
+    return _receipt_result(receipts).status in ("PASS", "FAIL")
 
 
 def current_only() -> ColumnElement[bool]:
@@ -434,7 +466,8 @@ def _check_once(db: Session, m: Monitor, trace: Trace, trace_id: str) -> bool:
         .order_by(OnlineEvaluation.revision.desc())
         .limit(1)
     )
-    if latest is not None and latest.span_count >= len(spans):
+    receipts = receipt_evidence(db, trace, spans)
+    if latest is not None and latest.span_count >= len(spans) and not _newly_decided(latest, receipts):
         return True  # nothing new since the last check (or a duplicate delivery)
     complete, why = trace_complete(spans)
     if not complete:
@@ -452,9 +485,7 @@ def _check_once(db: Session, m: Monitor, trace: Trace, trace_id: str) -> bool:
                 priority=150,
             )
             return True
-    status, checks, results = check_trace(
-        m, trace, spans, "" if complete else why, receipt_evidence(db, trace, spans)
-    )
+    status, checks, results = check_trace(m, trace, spans, "" if complete else why, receipts)
     inserted = db.execute(
         insert(OnlineEvaluation)
         .values(

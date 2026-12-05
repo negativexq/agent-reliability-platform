@@ -3,9 +3,9 @@
 What the chain shows becomes findings of the gateway, handled like a monitor's (incidents,
 alerts, a person resolves them):
 
-- `chain_event`: a second receipt for a sequence number, a broken link or a checkpoint that
-  disagrees with a stored receipt. A correct gateway never sends one, so it is critical and
-  opens at once (ingest queues a sweep).
+- `chain_event`: a second receipt for a sequence number, a broken link, or a checkpoint that
+  disagrees with a stored receipt or goes back in the chain. A correct gateway never sends
+  one, so it is critical and opens at once (ingest queues a sweep).
 - `receipt_gap`: receipts missing from the chain once the gap is older than
   `receipt_gap_grace_s`, since batches can arrive out of order.
 - `checkpoint_missing`: a gateway that has sent checkpoints and sends none for
@@ -40,7 +40,7 @@ MAX_GAPS = 50
 EVENT_TITLES = {
     "conflict": "Two different receipts for one sequence number",
     "link_mismatch": "A receipt does not link to the one before it",
-    "checkpoint_mismatch": "A checkpoint disagrees with a stored receipt",
+    "checkpoint_mismatch": "A checkpoint disagrees with the stored chain",
 }
 
 

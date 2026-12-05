@@ -18,7 +18,7 @@ const HEALTH: Record<string, { tone: "pass" | "warn" | "fail" | "neutral"; label
   ok: { tone: "pass", label: "healthy", help: "Every receipt up to the last one is present and linked, and checkpoints arrive." },
   gaps: { tone: "warn", label: "receipts missing", help: "Some receipts have not arrived yet. A gap older than its grace period opens a finding." },
   silent: { tone: "warn", label: "silent", help: "The gateway stopped sending checkpoints: it may be down, or its receipts are not reaching the platform." },
-  broken: { tone: "fail", label: "chain broken", help: "The chain holds something a correct gateway never sends: two receipts for one sequence number, a broken link, or a checkpoint that disagrees. Treat the key as compromised until explained." },
+  broken: { tone: "fail", label: "chain broken", help: "The chain holds something a correct gateway never sends: two receipts for one sequence number, a broken link, or a checkpoint that disagrees or goes back. Treat the key as compromised until explained." },
 };
 const CUSTODY: Record<string, string> = { file: "key file on the gateway host", kms: "a key management service", tee: "a trusted execution environment" };
 const B64_32 = /^[A-Za-z0-9+/]{43}=$/;
@@ -65,11 +65,18 @@ export function GatewaysPage() {
   );
 }
 
+// says why "Add" stays disabled, once something was typed
+function Invalid({ value, ok, children }: { value: string; ok: boolean; children: string }) {
+  return value && !ok ? <p className="mt-1.5 text-[12px] text-fail" role="alert">{children}</p> : null;
+}
+const BAD_KEY_ID = "Letters, digits and . _ : / - only, up to 128 characters.";
+const BAD_PUBLIC_KEY = "Not a public key: expected 44 base64 characters ending in =, as agentrel-gateway pubkey prints.";
+
 function KeyFields({ v, set }: { v: { key_id: string; public_key: string; custody: string }; set: (v: any) => void }) {
   return (
     <>
-      <Field label="Key id" hint="named in each receipt, e.g. gw-pay/2026-12"><Input value={v.key_id} onChange={(e) => set({ ...v, key_id: e.target.value })} placeholder="gw-pay/2026-12" /></Field>
-      <Field label="Public key" hint="base64 of the 32-byte Ed25519 key: agentrel-gateway pubkey"><Input className="mono" value={v.public_key} onChange={(e) => set({ ...v, public_key: e.target.value.trim() })} placeholder="base64, 44 characters" /></Field>
+      <Field label="Key id" hint="named in each receipt, e.g. gw-pay/2026-12"><Input value={v.key_id} onChange={(e) => set({ ...v, key_id: e.target.value })} placeholder="gw-pay/2026-12" aria-invalid={!!v.key_id && !KEY_ID.test(v.key_id)} /><Invalid value={v.key_id} ok={KEY_ID.test(v.key_id)}>{BAD_KEY_ID}</Invalid></Field>
+      <Field label="Public key" hint="base64 of the 32-byte Ed25519 key: agentrel-gateway pubkey"><Input className="mono" value={v.public_key} onChange={(e) => set({ ...v, public_key: e.target.value.trim() })} placeholder="base64, 44 characters" aria-invalid={!!v.public_key && !B64_32.test(v.public_key)} /><Invalid value={v.public_key} ok={B64_32.test(v.public_key)}>{BAD_PUBLIC_KEY}</Invalid></Field>
       <Field label="Where the private key is kept" hint="your declaration; shown next to every receipt">
         <Select value={v.custody} onChange={(e) => set({ ...v, custody: e.target.value })}>
           {Object.entries(CUSTODY).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
@@ -253,8 +260,8 @@ function AddUpstreamDialog({ gatewayId, onClose, onDone }: { gatewayId: string; 
   return (
     <Dialog open onClose={onClose} title="Add an upstream key">
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (ok) add.mutate(); }}>
-        <Field label="Key id" hint="as the upstream names it in X-Agentrel-Attestation"><Input autoFocus value={v.key_id} onChange={(e) => setV({ ...v, key_id: e.target.value })} placeholder="payments/1" /></Field>
-        <Field label="Public key" hint="base64 of the 32-byte Ed25519 key"><Input className="mono" value={v.public_key} onChange={(e) => setV({ ...v, public_key: e.target.value.trim() })} /></Field>
+        <Field label="Key id" hint="as the upstream names it in X-Agentrel-Attestation"><Input autoFocus value={v.key_id} onChange={(e) => setV({ ...v, key_id: e.target.value })} placeholder="payments/1" aria-invalid={!!v.key_id && !KEY_ID.test(v.key_id)} /><Invalid value={v.key_id} ok={KEY_ID.test(v.key_id)}>{BAD_KEY_ID}</Invalid></Field>
+        <Field label="Public key" hint="base64 of the 32-byte Ed25519 key"><Input className="mono" value={v.public_key} onChange={(e) => setV({ ...v, public_key: e.target.value.trim() })} placeholder="base64, 44 characters" aria-invalid={!!v.public_key && !B64_32.test(v.public_key)} /><Invalid value={v.public_key} ok={B64_32.test(v.public_key)}>{BAD_PUBLIC_KEY.replace(", as agentrel-gateway pubkey prints", "")}</Invalid></Field>
         <Field label="Tools" hint="comma separated; empty means any tool of this gateway"><Input value={v.tools} onChange={(e) => setV({ ...v, tools: e.target.value })} placeholder="execute_refund" /></Field>
         {add.error && <ErrorState error={add.error} />}
         <div className="flex justify-end gap-2"><Button type="button" onClick={onClose}>Cancel</Button><Button type="submit" variant="primary" disabled={!ok || add.isPending}>{add.isPending ? "Adding…" : "Add key"}</Button></div>

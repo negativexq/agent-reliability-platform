@@ -1139,6 +1139,16 @@ incidents and alerts, and `GET /findings?gateway=` filters by gateway. Console: 
 gateways** list with health, and a page per gateway with the chain, findings, receipts, signing
 keys with custody and upstream keys; admins register gateways and rotate and revoke keys there.
 
+Tried end to end with the real gateway process in front of the demo backend, agent 4.3.0 and a
+throwaway platform: an honest turn is `authenticated`, a trace hiding its refund fails the
+match and opens the critical finding, a second gateway with the same key opens `chain_event`
+at once, stopped gateways open `checkpoint_missing` at the next sweep and clear when they come
+back. Two fixes came out of it: receipts that arrive after a trace was checked (a gateway
+offline, then draining its spool) now queue another check, which stores a new revision when
+they decide the match; and a checkpoint that goes back (the second gateway's first one) is a
+`checkpoint_mismatch` event instead of moving the last checkpoint back to 0. The upstream key
+dialog says why a key id or public key is refused.
+
 ## Decisions
 
 ADR-0018 (calibration identity includes provider settings; baseline comparability; evidence
