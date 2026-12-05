@@ -54,10 +54,14 @@ def test_resolving_an_incident_while_the_worker_opens_a_finding_does_not_deadloc
             with session_scope() as db:
                 mon = db.get(Monitor, m["id"])
                 trace = "e" * 32
-                service._open(db, mon, "critical_violation", "approval_bypass", "x", "critical", {}, [trace])
+                service.open_finding(
+                    db, mon, "critical_violation", "approval_bypass", "x", "critical", {}, [trace]
+                )
                 worker_has_finding.set()
                 person_has_incident.wait(3)  # with one lock order the person cannot get it yet
-                service._open(db, mon, "failure_rate_regression", "failure_rate", "rate rose", "high", {}, [])
+                service.open_finding(
+                    db, mon, "failure_rate_regression", "failure_rate", "rate rose", "high", {}, []
+                )
         except BaseException as e:  # noqa: BLE001
             errors.append(("worker", e))
 

@@ -1,6 +1,6 @@
 # ADR-0021: A tool gateway that signs a receipt for every tool call
 
-**Status:** accepted; stages 1 to 3 built (2026-12-05) · **Date:** 2026-12-04
+**Status:** accepted; stages 1 to 4 built (2026-12-05) · **Date:** 2026-12-04
 
 ## Context
 
@@ -282,6 +282,27 @@ Three choices differ from §5 and §6 above:
   for a list of tools.
 
 Production traces are matched in stage 4, with the monitors.
+
+### As built in stage 4
+
+- **Production traces are matched by the monitors.** A monitor checking a trace of a version
+  that declares a gateway adds `trace_receipt_match`, with the digests ingest took before
+  masking (the attribute `agentrel.tool.args_digest`, set by the platform only; a value the
+  sender put there is dropped). It counts toward the trace's status only when decided (`PASS`
+  or `FAIL`): production sessions close late, and an undecided match must not take traces out
+  of the failure rates. A critical failure opens a finding like any critical check.
+- **The gateway is a source of findings beside the monitors.** A finding belongs to a monitor
+  or to a gateway, never both. Three kinds: `chain_event` (critical, at once), `receipt_gap`
+  (high, after `AGENTREL_RECEIPT_GAP_GRACE_S`, default 300) and `checkpoint_missing` (high,
+  after `AGENTREL_CHECKPOINT_MAX_AGE_S`, default 300). They join the agent's incidents and
+  alerts. When the condition clears the finding records `cleared_at` and stays open for a
+  person to resolve, since a gap that filled or a gateway that came back still needs a look.
+- **A sweep job, not a check on every request.** `gateway.sweep` runs every five minutes, at
+  once when ingest stores a chain event, and once a gap's grace has passed. A gateway that has
+  never sent a checkpoint is not flagged as silent: it has not started.
+- **The console lists gateways** with their health (`ok`, `gaps`, `silent`, `broken`), the
+  chain, findings, receipts, signing keys with declared custody, upstream keys, and
+  registration, key rotation and revocation for admins.
 
 ## Rejected
 

@@ -1,0 +1,266 @@
+"""Watching a tool gateway's receipt chain (ADR-0021 §4, stage 4).
+
+What the chain shows becomes findings of the gateway, handled like a monitor's (incidents,
+alerts, a person resolves them):
+
+- `chain_event`: a second receipt for a sequence number, a broken link or a checkpoint that
+  disagrees with a stored receipt. A correct gateway never sends one, so it is critical and
+  opens at once (ingest queues a sweep).
+- `receipt_gap`: receipts missing from the chain once the gap is older than
+  `receipt_gap_grace_s`, since batches can arrive out of order.
+- `checkpoint_missing`: a gateway that has sent checkpoints and sends none for
+  `checkpoint_max_age_s`. A gateway that never sent one has not started; nothing is missed.
+
+When the condition clears (the receipts arrive, checkpoints resume) the finding records
+`cleared_at` and stays for a person to resolve. The periodic sweep runs every few minutes.
+"""
+
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import func, select, text
+from sqlalchemy.orm import Session
+
+from agentrel_api.core.config import get_settings
+from agentrel_api.core.db import session_scope, utcnow
+from agentrel_api.modules.gateways.models import (
+    CHAIN_EVENTS,
+    ChainEvent,
+    Gateway,
+    GatewayCheckpoint,
+    ToolReceipt,
+)
+from agentrel_api.modules.monitoring.models import Finding
+from agentrel_api.workers import queue
+from agentrel_api.workers.queue import ClaimedJob
+
+JOB_KIND = "gateway.sweep"
+MAX_GAPS = 50
+EVENT_TITLES = {
+    "conflict": "Two different receipts for one sequence number",
+    "link_mismatch": "A receipt does not link to the one before it",
+    "checkpoint_mismatch": "A checkpoint disagrees with a stored receipt",
+}
+
+
+def gaps(db: Session, g: Gateway) -> list[dict[str, int]]:
+    """Missing sequence numbers up to the highest one known (received, or named by a checkpoint)."""
+    top = max(g.max_seq, g.checkpoint_seq or 0)
+    if top <= g.verified_seq:
+        return []
+    rows = db.execute(
+        text(
+            """
+            WITH s AS (
+                SELECT seq FROM tool_receipts WHERE gateway_ref = :g AND seq > :v
+                UNION ALL SELECT :v UNION ALL SELECT :top + 1
+            ), w AS (SELECT seq, lead(seq) OVER (ORDER BY seq) AS nxt FROM s)
+            SELECT seq + 1 AS from_seq, nxt - 1 AS to_seq FROM w
+            WHERE nxt > seq + 1 ORDER BY seq LIMIT :n
+            """
+        ),
+        {"g": g.id, "v": g.verified_seq, "top": top, "n": MAX_GAPS},
+    ).all()
+    return [{"from_seq": a, "to_seq": b} for a, b in rows]
+
+
+def _live(db: Session, g: Gateway) -> list[Finding]:
+    return list(db.scalars(select(Finding).where(Finding.gateway_id == g.id, Finding.status != "resolved")))
+
+
+def health(db: Session, g: Gateway, live: list[Finding] | None = None) -> dict[str, Any]:
+    """`broken` (a chain event not resolved), `silent` (checkpoints stopped), `gaps` (receipts
+    missing now) or `ok`, and how many of its findings are not resolved."""
+    live = _live(db, g) if live is None else live
+    uncleared = {f.kind for f in live if not (f.evidence or {}).get("cleared_at")}
+    if "chain_event" in uncleared:
+        status = "broken"
+    elif "checkpoint_missing" in uncleared:
+        status = "silent"
+    elif gaps(db, g):
+        status = "gaps"
+    else:
+        status = "ok"
+    return {"status": status, "live_findings": len(live)}
+
+
+def _open(
+    db: Session, g: Gateway, kind: str, key: str, title: str, severity: str, ev: dict[str, Any], n: int
+):
+    from agentrel_api.modules.monitoring.service import open_finding
+
+    open_finding(db, g, kind, key, f"{title} (gateway {g.name})", severity, ev, [], occurrences=n)
+
+
+def _clear(db: Session, g: Gateway, kind: str, key: str, now: datetime) -> None:
+    from agentrel_api.modules.monitoring.service import live_finding
+
+    f = live_finding(db, g, kind, key)
+    if f is not None and not (f.evidence or {}).get("cleared_at"):
+        f.evidence = {**(f.evidence or {}), "cleared_at": now.isoformat()}
+        f.updated_at = now
+
+
+def _events(db: Session, g: Gateway) -> None:
+    from agentrel_api.modules.monitoring.service import live_finding
+
+    for kind in CHAIN_EVENTS:
+        total = db.scalar(
+            select(func.count())
+            .select_from(ChainEvent)
+            .where(ChainEvent.gateway_ref == g.id, ChainEvent.kind == kind)
+        )
+        if not total:
+            continue
+        newest = db.scalar(
+            select(Finding)
+            .where(Finding.gateway_id == g.id, Finding.kind == "chain_event", Finding.key == kind)
+            .order_by(Finding.first_seen_at.desc())
+            .limit(1)
+        )
+        new = total - int((newest.evidence or {}).get("events_total", 0) if newest else 0)
+        if new <= 0:
+            continue  # each event is counted once, also after its finding was resolved
+        last = db.scalar(
+            select(ChainEvent)
+            .where(ChainEvent.gateway_ref == g.id, ChainEvent.kind == kind)
+            .order_by(ChainEvent.created_at.desc(), ChainEvent.id.desc())
+            .limit(1)
+        )
+        assert last is not None
+        live = live_finding(db, g, "chain_event", kind)
+        _open(
+            db,
+            g,
+            "chain_event",
+            kind,
+            EVENT_TITLES[kind],
+            "critical",
+            {
+                "event": kind,
+                "events_total": total,
+                "last": {"seq": last.seq, "detail": last.detail, "at": last.created_at.isoformat()},
+            },
+            (live.occurrences if live else 0) + new,
+        )
+
+
+def _gaps(db: Session, g: Gateway, now: datetime) -> None:
+    found = gaps(db, g)
+    if not found:
+        _clear(db, g, "receipt_gap", "gaps", now)
+        return
+    first = found[0]
+    # when the platform could first tell: a later receipt, or a checkpoint naming the missing seq
+    since = min(
+        (
+            t
+            for t in (
+                db.scalar(
+                    select(func.min(ToolReceipt.received_at)).where(
+                        ToolReceipt.gateway_ref == g.id, ToolReceipt.seq > first["to_seq"]
+                    )
+                ),
+                db.scalar(
+                    select(func.min(GatewayCheckpoint.received_at)).where(
+                        GatewayCheckpoint.gateway_ref == g.id, GatewayCheckpoint.seq >= first["from_seq"]
+                    )
+                ),
+            )
+            if t is not None
+        ),
+        default=now,
+    )
+    if (now - since).total_seconds() < get_settings().receipt_gap_grace_s:
+        return
+    missing = sum(x["to_seq"] - x["from_seq"] + 1 for x in found)
+    _open(
+        db,
+        g,
+        "receipt_gap",
+        "gaps",
+        f"{missing} receipt(s) never arrived",
+        "high",
+        {"gaps": found, "missing": missing, "since": since.isoformat(), "verified_seq": g.verified_seq},
+        missing,
+    )
+
+
+def _checkpoints(db: Session, g: Gateway, now: datetime) -> None:
+    if g.checkpoint_received_at is None:
+        return  # never sent one: not started, nothing to miss
+    silent = (now - g.checkpoint_received_at).total_seconds()
+    if silent <= get_settings().checkpoint_max_age_s:
+        _clear(db, g, "checkpoint_missing", "checkpoint", now)
+        return
+    _open(
+        db,
+        g,
+        "checkpoint_missing",
+        "checkpoint",
+        "Checkpoints stopped arriving",
+        "high",
+        {
+            "last_checkpoint_received_at": g.checkpoint_received_at.isoformat(),
+            "last_checkpoint_seq": g.checkpoint_seq,
+            "last_received_at": g.last_received_at.isoformat() if g.last_received_at else None,
+            "silent_s": int(silent),
+        },
+        1,
+    )
+
+
+def sweep(now: datetime | None = None, gateway_id: UUID | None = None) -> int:
+    """Checks every gateway (or one); returns how many were checked. One transaction per
+    gateway, under its row lock, so a sweep and an ingest batch do not interleave."""
+    now = now or utcnow()
+    with session_scope() as db:
+        q = select(Gateway.id)
+        if gateway_id is not None:
+            q = q.where(Gateway.id == gateway_id)
+        ids = list(db.scalars(q))
+    for gid in ids:
+        with session_scope() as db:
+            g = db.scalar(select(Gateway).where(Gateway.id == gid).with_for_update())
+            if g is None:
+                continue
+            _events(db, g)
+            _gaps(db, g, now)
+            _checkpoints(db, g, now)
+    return len(ids)
+
+
+def handle_sweep(job: ClaimedJob) -> None:
+    gid = job.payload.get("gateway_id")
+    sweep(gateway_id=UUID(gid) if gid else None)
+
+
+def queue_after_ingest(db: Session, g: Gateway, events: int, found: list[dict[str, int]]) -> None:
+    """Called by ingest: a new chain event is looked at now, a gap once its grace has passed."""
+    if events:
+        queue.enqueue(
+            db,
+            JOB_KIND,
+            {"gateway_id": str(g.id)},
+            workspace_id=g.workspace_id,
+            dedupe_key=f"{JOB_KIND}:{g.id}:e{events}",
+            priority=50,
+        )
+    if found:
+        first = found[0]
+        queue.enqueue(
+            db,
+            JOB_KIND,
+            {"gateway_id": str(g.id)},
+            workspace_id=g.workspace_id,
+            dedupe_key=f"{JOB_KIND}:{g.id}:g{first['from_seq']}-{first['to_seq']}",
+            delay_s=get_settings().receipt_gap_grace_s + 1,
+            priority=50,
+        )
+
+
+def schedule(db: Session, at: datetime) -> None:
+    """The periodic sweep, once per five minutes however many workers ask."""
+    bucket = at - timedelta(minutes=at.minute % 5, seconds=at.second, microseconds=at.microsecond)
+    queue.enqueue(db, JOB_KIND, {}, dedupe_key=f"{JOB_KIND}:{bucket:%Y-%m-%dT%H:%M}")

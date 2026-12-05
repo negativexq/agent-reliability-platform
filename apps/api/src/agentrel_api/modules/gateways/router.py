@@ -17,7 +17,7 @@ from uuid import UUID
 from agentrel_guardrails import receipts as rc
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from agentrel_api.core.auth import (
@@ -33,6 +33,7 @@ from agentrel_api.core.db import get_db, utcnow
 from agentrel_api.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from agentrel_api.modules.agents.models import Agent, AgentVersion
 from agentrel_api.modules.audit.service import record
+from agentrel_api.modules.gateways import health
 from agentrel_api.modules.gateways.models import (
     ChainEvent,
     Gateway,
@@ -49,7 +50,6 @@ admin = require("admin")
 MAX_SKEW = timedelta(minutes=5)  # how far ahead of the platform a gateway's clock may run
 REVOCATION_GRACE = timedelta(hours=1)  # receipts signed before a revocation, still in a spool
 MAX_BATCH = 500
-MAX_GAPS = 50
 
 
 class KeyIn(BaseModel):
@@ -145,27 +145,6 @@ def _key_out(k: GatewayKey) -> dict[str, Any]:
     }
 
 
-def _gaps(db: Session, g: Gateway) -> list[dict[str, int]]:
-    """Missing sequence numbers up to the highest one known (received, or named by a checkpoint)."""
-    top = max(g.max_seq, g.checkpoint_seq or 0)
-    if top <= g.verified_seq:
-        return []
-    rows = db.execute(
-        text(
-            """
-            WITH s AS (
-                SELECT seq FROM tool_receipts WHERE gateway_ref = :g AND seq > :v
-                UNION ALL SELECT :v UNION ALL SELECT :top + 1
-            ), w AS (SELECT seq, lead(seq) OVER (ORDER BY seq) AS nxt FROM s)
-            SELECT seq + 1 AS from_seq, nxt - 1 AS to_seq FROM w
-            WHERE nxt > seq + 1 ORDER BY seq LIMIT :n
-            """
-        ),
-        {"g": g.id, "v": g.verified_seq, "top": top, "n": MAX_GAPS},
-    ).all()
-    return [{"from_seq": a, "to_seq": b} for a, b in rows]
-
-
 def _chain(db: Session, g: Gateway) -> dict[str, Any]:
     events = db.scalars(
         select(ChainEvent)
@@ -180,7 +159,7 @@ def _chain(db: Session, g: Gateway) -> dict[str, Any]:
         "checkpoint_at": g.checkpoint_at,
         "checkpoint_received_at": g.checkpoint_received_at,
         "last_received_at": g.last_received_at,
-        "gaps": _gaps(db, g),
+        "gaps": health.gaps(db, g),
         "events": [
             {"kind": e.kind, "seq": e.seq, "detail": e.detail, "created_at": e.created_at} for e in events
         ],
@@ -209,6 +188,7 @@ def _gateway_out(db: Session, g: Gateway, agent_slug: str | None = None) -> dict
             )
         ],
         "chain": _chain(db, g),
+        "health": health.health(db, g),
     }
 
 
@@ -630,6 +610,7 @@ def ingest(
     keys = {k.key_id: k for k in db.scalars(select(GatewayKey).where(GatewayKey.gateway_ref == g.id))}
     public = {kid: rc.load_public_key(k.public_key) for kid, k in keys.items()}
     now = utcnow()
+    events_before = _event_count(db, g)
     results: list[dict[str, Any]] = []
     for i, envelope in enumerate(body.envelopes):
         out: dict[str, Any] = {"index": i}
@@ -660,5 +641,13 @@ def ingest(
         results.append(out)
     g.last_received_at = now
     _advance(db, g)
+    chain = _chain(db, g)
+    events = _event_count(db, g)
+    health.queue_after_ingest(db, g, events if events > events_before else 0, chain["gaps"])
     db.commit()
-    return {"results": results, "chain": _chain(db, g)}
+    return {"results": results, "chain": chain}
+
+
+def _event_count(db: Session, g: Gateway) -> int:
+    db.flush()
+    return db.scalar(select(func.count()).select_from(ChainEvent).where(ChainEvent.gateway_ref == g.id)) or 0

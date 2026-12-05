@@ -5,13 +5,14 @@ it sees. The platform verifies the receipts and keeps them, so what the agent di
 from a component the agent does not control. The design is in
 [ADR-0021](../adr/0021-tool-gateway-and-signed-receipts.md).
 
-**What exists today (stages 1 to 3):** the receipt format and its library, gateway
+**What exists today (stages 1 to 4):** the receipt format and its library, gateway
 registration with public keys, `POST /tool-receipts`, the hash chain with checkpoints, immutable
 storage, the gateway service `agentrel-gateway` with the demo agent 4.3.0 calling its tools
 through it, and receipts as evidence: the `authenticated` trust level, the receipt-to-trace
 match in every evaluation of an agent version that declares a gateway, upstream attestations,
-two policy settings, and receipts on the execution page. **Not yet:** receipts in production
-monitoring, alerts on chain gaps, and the gateway list in the console (stage 4).
+two policy settings, receipts on the execution page, production traces matched by the
+monitors, findings and alerts on chain events, gaps and missing checkpoints, and the gateway
+list in the console. **Not yet:** MCP `tools/call` through the gateway (stage 5).
 
 ## The receipt
 
@@ -210,7 +211,13 @@ revoked under `/api-keys`.
 
 ## Reading receipts
 
-`GET /gateways` and `GET /gateways/{id}` show the keys, the upstream keys and the chain's state;
+**Tool gateways** in the console (under Security & governance) lists every gateway with its
+health and opens one to its chain, findings, latest receipts and keys. Admins register
+gateways, add and revoke signing keys and upstream keys there; the gateway's API key is shown
+once.
+
+`GET /gateways` and `GET /gateways/{id}` show the keys, the upstream keys, the chain's state
+and `health`;
 `GET /gateways/{id}/receipts?after_seq=` lists receipts in order, each with the envelope as
 received and its attestation status, so anyone can verify it again with the gateway's public
 key.
@@ -290,3 +297,30 @@ Each receipt's attestation is checked when it arrives and kept with it: `verifie
 A `tool_called` that passes on a call with a verified attestation is `verified`; an attestation
 that does not verify fails the match. Revoke a key with
 `POST /gateways/{id}/upstream-keys/{key}/revoke`.
+
+## In production
+
+**Traces.** A monitor checking a production trace of a version that declares a gateway adds
+`trace_receipt_match`, as in an evaluation. Ingest takes the RFC 8785 digest of a tool span's
+`tool.arguments` (or `gen_ai.tool.call.arguments`) before masking and keeps it as
+`agentrel.tool.args_digest`; a value the sender put there is dropped. The match counts toward
+the trace's status only when it is decided: a session whose closing receipt has not arrived is
+`INCONCLUSIVE` and leaves the trace as its other checks say. A hidden or misreported call is a
+critical failure and opens a finding of the monitor, and its regression draft says the match
+failed. When the match passes, the tool checks are `authenticated`.
+
+**The chain.** The gateway itself opens findings, which join the agent's incidents and alerts
+like a monitor's:
+
+| Kind | Severity | When |
+|---|---|---|
+| `chain_event` | critical | at once, on a second receipt for a sequence number, a broken link, or a checkpoint that disagrees with a stored receipt |
+| `receipt_gap` | high | receipts missing for longer than `AGENTREL_RECEIPT_GAP_GRACE_S` (default 300) since a later receipt or a checkpoint showed them missing |
+| `checkpoint_missing` | high | no checkpoint for `AGENTREL_CHECKPOINT_MAX_AGE_S` (default 300) from a gateway that has sent them before |
+
+The job `gateway.sweep` checks every gateway every five minutes, at once when a chain event is
+stored, and when a gap's grace has passed. When the condition clears (the receipts arrive,
+checkpoints resume) the finding records `cleared_at` and stays live until a person resolves
+it. A gateway's `health` is `broken` while a chain event is not cleared, `silent` while
+checkpoints are missing, `gaps` while receipts are missing, otherwise `ok`.
+`GET /findings?gateway=<id>` lists a gateway's findings.

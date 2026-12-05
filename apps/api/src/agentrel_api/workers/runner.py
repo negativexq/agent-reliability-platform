@@ -21,6 +21,7 @@ from agentrel_api.core.logging import configure_logging
 from agentrel_api.modules.alerts import service as alerts
 from agentrel_api.modules.deployments import service as deployments
 from agentrel_api.modules.evaluations import service as evaluations
+from agentrel_api.modules.gateways import health as gateway_health
 from agentrel_api.modules.judges import service as judges
 from agentrel_api.modules.monitoring import service as monitoring
 from agentrel_api.modules.mutations import service as mutations
@@ -49,16 +50,19 @@ HANDLERS: dict[str, Handler] = {
     "online_evaluation.trace": Handler(monitoring.handle_trace),
     "alert.deliver": Handler(alerts.handle_deliver, alerts.on_deliver_exhausted),
     "retention.sweep": Handler(retention.handle_sweep),
+    "gateway.sweep": Handler(gateway_health.handle_sweep),
 }
 SCHEDULE_EVERY_S = 300
 
 
 def schedule_periodic(now: datetime | None = None) -> None:
-    """Queues the periodic jobs: the retention sweep, once per hour. Every worker calls this; the
-    dedupe key makes one job of each hour however many workers there are."""
+    """Queues the periodic jobs: the retention sweep, once per hour, and the tool gateways'
+    chain sweep, once per five minutes. Every worker calls this; the dedupe keys make one job
+    of each period however many workers there are."""
     at = now or utcnow()
     with session_scope() as db:
         queue.enqueue(db, "retention.sweep", {}, dedupe_key=f"retention.sweep:{at:%Y-%m-%dT%H}")
+        gateway_health.schedule(db, at)
 
 
 class Worker:

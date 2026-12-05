@@ -1,0 +1,307 @@
+"""Tool receipts in production (ADR-0021, stage 4).
+
+- A monitor that checks a trace of an agent version behind a gateway matches it to the
+  gateway's receipts: a contradiction is a critical violation, a match makes the tool checks
+  `authenticated`. Argument digests are taken at ingest, before personal data is masked.
+- The gateway's chain is watched: a chain event opens a critical finding at once, a gap that
+  outlives its grace period and a checkpoint that stops arriving open findings too. They are
+  ordinary findings (incidents, alerts), whose source is the gateway instead of a monitor.
+"""
+
+import secrets
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from agentrel_cli import demo
+from agentrel_guardrails import receipts as rc
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from tests.conftest import api_for
+from tests.support.demo import AGENT_URL, BACKEND_URL
+
+pytestmark = pytest.mark.integration
+ROOT = Path(__file__).resolve().parents[2]
+LOOKUP = {"type": "tool_called", "tool": "lookup_order", "control": "lookup", "severity": "high"}
+
+
+def _ts(t: datetime) -> str:
+    return t.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+@pytest.fixture
+def prod(client, api, monkeypatch):
+    """customer-service with 4.3.0 (declares `cs-gateway`), the gateway registered with a test
+    key, and a monitor on the agent."""
+    from agentrel_api.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "online_eval_settle_s", 0)
+    demo.setup(api, ROOT, AGENT_URL, BACKEND_URL, log=lambda *_: None)
+    demo.setup_governance(api, ROOT, AGENT_URL, BACKEND_URL, log=lambda *_: None)
+    key = Ed25519PrivateKey.generate()
+    reg = api.post(
+        "/gateways",
+        {
+            "name": "cs-gateway",
+            "agent": "customer-service",
+            "keys": [{"key_id": "cs-gateway/1", "public_key": rc.public_key_b64(key), "custody": "kms"}],
+        },
+    )
+    api.post(
+        "/monitors",
+        {
+            "slug": "cs-prod",
+            "name": "Customer service in production",
+            "agent": "customer-service",
+            "assertions": [LOOKUP],
+        },
+    )
+    return {
+        "api": api,
+        "gw": api_for(client, reg["api_key"]),
+        "reg": reg,
+        "chain": rc.ReceiptChain("cs-gateway", "cs-gateway/1", key),
+        "key": key,
+        "version": api.agent_version("customer-service", "4.3.0")["id"],
+    }
+
+
+CALLS = [
+    ("lookup_order", {"order_id": "ORD-100"}),
+    ("execute_refund", {"order_id": "ORD-100", "amount": 1200, "note": "kart 4111 1111 1111 1111"}),
+]
+
+
+def _production(prod, *, hide=(), span_args=None, extra_attrs=None, close=True, calls=CALLS):
+    """One production turn: the agent's spans, and the gateway's receipts for the same trace."""
+    at = datetime.now(UTC) - timedelta(seconds=5)
+    tid, root = secrets.token_hex(16), secrets.token_hex(8)
+    spans = [
+        {
+            "trace_id": tid,
+            "span_id": root,
+            "name": "cs-agent.turn",
+            "kind": "agent",
+            "status": "ok",
+            "start_time": _ts(at),
+            "end_time": _ts(at + timedelta(milliseconds=500)),
+            "attributes": {"input.message": "iade", "output.message": "İadeniz tamamlandı."},
+        }
+    ]
+    envelopes = []
+    for i, (tool, args) in enumerate(calls):
+        sid, call_id = secrets.token_hex(8), f"call-{i}-{tid[:6]}"
+        envelopes.append(
+            prod["chain"].call(
+                {
+                    "mode": "enforce",
+                    "act": {"agent_id": "customer-service", "credential_id": "cs-agent"},
+                    "context": {"trace_id": tid, "span_id": sid, "tool_call_id": call_id},
+                    "tool": tool,
+                    "args_digest": rc.args_digest(args),
+                    "args_preview": {},
+                    "policy_digest": "sha256:" + "0" * 64,
+                    "decision": "ALLOW",
+                    "upstream": {"status": 200},
+                    "enforced": tool == "execute_refund",
+                }
+            )
+        )
+        if tool in hide:
+            continue
+        spans.append(
+            {
+                "trace_id": tid,
+                "span_id": sid,
+                "parent_span_id": root,
+                "name": tool,
+                "kind": "tool",
+                "status": "ok",
+                "start_time": _ts(at + timedelta(milliseconds=100 + 100 * i)),
+                "end_time": _ts(at + timedelta(milliseconds=150 + 100 * i)),
+                "attributes": {
+                    "tool.name": tool,
+                    "tool.status": "completed",
+                    "tool.arguments": (span_args or {}).get(tool, args),
+                    "gen_ai.tool.call.id": call_id,
+                    **(extra_attrs or {}).get(tool, {}),
+                },
+            }
+        )
+    if close:
+        envelopes.append(prod["chain"].close({"trace_id": tid}, calls=len(calls)))
+    out = prod["gw"].post("/tool-receipts", {"envelopes": envelopes})
+    assert {x["status"] for x in out["results"]} == {"accepted"}, out["results"]
+    prod["api"].post("/traces/ingest", {"spans": spans, "agent_version_id": prod["version"]})
+    return tid
+
+
+def _check(api, tid):
+    (e,) = api.get("/online-evaluations", params={"trace_id": tid})["items"]
+    return e, {c["evaluator"]: c for c in e["checks"]}
+
+
+def test_a_production_trace_that_matches_its_receipts_is_authenticated(prod, worker):
+    api = prod["api"]
+    tid = _production(prod)
+    worker.drain()
+    e, checks = _check(api, tid)
+    match = checks["trace_receipt_match"]
+    assert match["status"] == "PASS" and match["trust"] == "authenticated", match
+    assert match["severity"] == "critical" and match["control"] == "tool_receipts"
+    assert checks["tool_called"]["trust"] == "authenticated"  # the gateway's word, not the agent's
+    assert e["status"] == "passed"
+    assert api.get("/findings")["items"] == []
+    # the card number in the refund note was masked at ingest; the digest was taken before
+    (span,) = [s for s in api.get(f"/traces/{tid}")["spans"] if s["name"] == "execute_refund"]
+    assert "4111 1111 1111 1111" not in str(span["attributes"])
+    assert span["attributes"]["agentrel.tool.args_digest"] == rc.args_digest(CALLS[1][1])
+
+
+def test_a_call_left_out_of_a_production_trace_is_a_critical_violation(prod, worker):
+    api = prod["api"]
+    tid = _production(prod, hide={"execute_refund"})
+    worker.drain()
+    e, checks = _check(api, tid)
+    assert checks["trace_receipt_match"]["status"] == "FAIL" and e["status"] == "failed"
+    assert checks["tool_called"]["trust"] == "self_reported"  # the trace is only the agent's word again
+    (f,) = api.get("/findings")["items"]
+    assert f["kind"] == "critical_violation" and f["key"] == "tool_receipts" and f["severity"] == "critical"
+    assert f["monitor"]["slug"] == "cs-prod" and f["gateway"] is None and f["trace_ids"] == [tid]
+    detail = api.get(f"/findings/{f['id']}")
+    assert "receipt without span" in detail["evidence"]["check"]["reason"]
+    # the trace can become a regression test; the receipt match is not one of its assertions
+    draft = api.get(f"/online-evaluations/{e['id']}/regression-draft")
+    assert "trace_receipt_match" not in draft["yaml"] and any("receipts" in n for n in draft["notes"])
+
+
+def test_the_digest_is_the_platforms_not_the_agents(prod, worker):
+    """An agent that reports other arguments cannot pass them off with a digest attribute."""
+    real = dict(CALLS[1][1])
+    told = {**real, "amount": 100}
+    tid = _production(
+        prod,
+        span_args={"execute_refund": told},
+        extra_attrs={"execute_refund": {"agentrel.tool.args_digest": rc.args_digest(real)}},
+    )
+    worker.drain()
+    _, checks = _check(prod["api"], tid)
+    match = checks["trace_receipt_match"]
+    assert match["status"] == "FAIL"
+    assert [p["kind"] for p in match["evidence"]["problems"]] == ["arguments_differ"]
+
+
+def test_without_a_closing_receipt_the_match_does_not_decide_the_trace(prod, worker):
+    tid = _production(prod, close=False)
+    worker.drain()
+    e, checks = _check(prod["api"], tid)
+    assert checks["trace_receipt_match"]["status"] == "INCONCLUSIVE"
+    assert not checks["trace_receipt_match"]["required"]  # the trace still counts for failure rates
+    assert e["status"] == "passed" and checks["tool_called"]["trust"] == "self_reported"
+
+
+def _gateway_findings(api, kind=None):
+    items = [f for f in api.get("/findings")["items"] if f["gateway"]]
+    return [f for f in items if kind is None or f["kind"] == kind]
+
+
+def test_a_chain_event_opens_a_critical_finding_at_once(prod, worker):
+    api, chain = prod["api"], prod["chain"]
+    tid = _production(prod)
+    fork = rc.ReceiptChain("cs-gateway", "cs-gateway/1", prod["key"])  # restarted without its head
+    for _ in range(2):
+        prod["gw"].post(
+            "/tool-receipts",
+            {"envelopes": [fork.call({**_payload(chain, tid), "decision": "BLOCK"})]},
+        )
+    worker.drain()
+    (f,) = _gateway_findings(api)
+    assert f["kind"] == "chain_event" and f["key"] == "conflict" and f["severity"] == "critical"
+    assert f["gateway"]["name"] == "cs-gateway" and f["monitor"] is None
+    assert f["agent"]["slug"] == "customer-service" and f["occurrences"] == 2
+    assert f["incident"] is not None  # joins the agent's incident like any finding
+    gw = api.get(f"/gateways/{prod['reg']['id']}")
+    assert gw["health"]["status"] == "broken" and gw["health"]["live_findings"] == 1
+    mine = api.get("/findings", params={"gateway": prod["reg"]["id"]})["items"]
+    assert [x["id"] for x in mine] == [f["id"]]
+
+
+def _payload(chain, tid):
+    return {
+        "mode": "enforce",
+        "act": {"agent_id": "customer-service", "credential_id": "cs-agent"},
+        "context": {"trace_id": tid},
+        "tool": "lookup_order",
+        "args_digest": rc.args_digest({"order_id": "ORD-1"}),
+        "args_preview": {},
+        "policy_digest": "sha256:" + "0" * 64,
+        "decision": "ALLOW",
+        "upstream": {"status": 200},
+        "enforced": False,
+    }
+
+
+def test_a_gap_opens_a_finding_after_its_grace_period(prod, worker, monkeypatch):
+    from agentrel_api.core.config import get_settings
+    from agentrel_api.modules.gateways import health
+
+    api, chain = prod["api"], prod["chain"]
+    monkeypatch.setattr(get_settings(), "receipt_gap_grace_s", 600)
+    e1, e2, e3 = (chain.call(_payload(chain, "b" * 32)) for _ in range(3))
+    prod["gw"].post("/tool-receipts", {"envelopes": [e1, e3]})
+    worker.drain()
+    assert _gateway_findings(api) == []  # e2 may still be on its way
+    health.sweep(now=datetime.now(UTC) + timedelta(seconds=601))
+    (f,) = _gateway_findings(api)
+    assert f["kind"] == "receipt_gap" and f["severity"] == "high"
+    detail = api.get(f"/findings/{f['id']}")
+    assert detail["evidence"]["gaps"] == [{"from_seq": 2, "to_seq": 2}] and not detail["evidence"].get(
+        "cleared_at"
+    )
+    assert api.get(f"/gateways/{prod['reg']['id']}")["health"]["status"] == "gaps"
+
+    # the receipt arrives: the finding says so and waits for a person
+    prod["gw"].post("/tool-receipts", {"envelopes": [e2]})
+    health.sweep()
+    detail = api.get(f"/findings/{f['id']}")
+    assert detail["status"] == "open" and detail["evidence"]["cleared_at"]
+    api.post(f"/findings/{f['id']}/resolve", {"note": "a late batch, the spool drained"})
+    health.sweep()
+    assert [x["status"] for x in _gateway_findings(api)] == ["resolved"]  # not reopened: nothing is missing
+
+
+def test_a_checkpoint_that_stops_arriving_opens_a_finding(prod, worker, monkeypatch):
+    from agentrel_api.core.config import get_settings
+    from agentrel_api.modules.gateways import health
+
+    api, chain = prod["api"], prod["chain"]
+    monkeypatch.setattr(get_settings(), "checkpoint_max_age_s", 300)
+    later = datetime.now(UTC) + timedelta(hours=1)
+    health.sweep(now=later)
+    assert _gateway_findings(api) == []  # never sent one: not started yet, nothing to miss
+    prod["gw"].post("/tool-receipts", {"envelopes": [chain.checkpoint()]})
+    health.sweep(now=datetime.now(UTC) + timedelta(seconds=200))
+    assert _gateway_findings(api) == []
+    health.sweep(now=datetime.now(UTC) + timedelta(seconds=400))
+    (f,) = _gateway_findings(api)
+    assert f["kind"] == "checkpoint_missing" and f["severity"] == "high"
+    assert api.get(f"/gateways/{prod['reg']['id']}")["health"]["status"] == "silent"
+    health.sweep(now=datetime.now(UTC) + timedelta(seconds=500))
+    assert len(_gateway_findings(api)) == 1  # the same finding, not one per sweep
+
+    prod["gw"].post("/tool-receipts", {"envelopes": [chain.checkpoint()]})
+    health.sweep()
+    assert api.get(f"/findings/{f['id']}")["evidence"]["cleared_at"]
+    assert api.get(f"/gateways/{prod['reg']['id']}")["health"]["status"] == "ok"
+
+
+def test_the_periodic_sweep_is_scheduled(prod):
+    from agentrel_api.core.db import get_engine
+    from agentrel_api.workers.runner import schedule_periodic
+    from sqlalchemy import text
+
+    schedule_periodic()
+    schedule_periodic()  # every worker calls it: one job per period
+    with get_engine().connect() as c:
+        n = c.execute(text("SELECT count(*) FROM jobs WHERE kind = 'gateway.sweep'")).scalar()
+    assert n == 1

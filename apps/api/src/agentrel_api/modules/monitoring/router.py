@@ -11,6 +11,7 @@ from agentrel_api.core.db import get_db
 from agentrel_api.core.errors import NotFound
 from agentrel_api.core.pagination import page
 from agentrel_api.modules.agents.models import Agent, AgentVersion
+from agentrel_api.modules.gateways.models import Gateway
 from agentrel_api.modules.monitoring import incidents, service, trend
 from agentrel_api.modules.monitoring.models import Finding, Incident, Monitor, OnlineEvaluation
 
@@ -185,6 +186,7 @@ def _finding_out(
     agent: Agent | None,
     evaluations: dict[str, UUID] | None = None,
     incident: Incident | None = None,
+    gateway: Gateway | None = None,
 ) -> dict[str, Any]:
     return {
         "id": f.id,
@@ -194,6 +196,8 @@ def _finding_out(
         "severity": f.severity,
         "status": f.status,
         "monitor": {"id": f.monitor_id, "slug": monitor.slug, "name": monitor.name} if monitor else None,
+        # a tool gateway's receipt chain (ADR-0021) is the source of findings without a monitor
+        "gateway": {"id": f.gateway_id, "name": gateway.name} if gateway else None,
         "agent": {"id": f.agent_id, "slug": agent.slug, "name": agent.name} if agent else None,
         "first_seen_at": f.first_seen_at,
         "last_seen_at": f.last_seen_at,
@@ -215,12 +219,15 @@ def _finding_out(
 def list_findings(
     status: Literal["open", "acknowledged", "resolved", "live"] | None = None,
     agent: str | None = None,
+    gateway: UUID | None = None,
     cursor: str | None = None,
     limit: int = 50,
     db: Session = Depends(get_db),
     p: Principal = Depends(reader),
 ):
     q = select(Finding).where(Finding.workspace_id == p.workspace_id)
+    if gateway:
+        q = q.where(Finding.gateway_id == gateway)
     if status == "live":
         q = q.where(Finding.status != "resolved")
     elif status:
@@ -235,13 +242,15 @@ def list_findings(
     }
     agents = _agents(db, {f.agent_id for f in rows})
     incs = _incidents_of(db, rows)
+    gateways = _gateways(db, rows)
     return {
         "items": [
             _finding_out(
                 f,
-                monitors.get(f.monitor_id),
+                monitors.get(f.monitor_id),  # type: ignore[arg-type]
                 agents.get(f.agent_id),
                 incident=incs.get(f.incident_id),  # type: ignore[arg-type]
+                gateway=gateways.get(f.gateway_id),  # type: ignore[arg-type]
             )
             for f in rows
         ],
@@ -266,13 +275,19 @@ def get_finding(finding_id: UUID, db: Session = Depends(get_db), p: Principal = 
     return _out_one(db, f, evaluations)
 
 
+def _gateways(db: Session, rows: Any) -> dict[UUID, Gateway]:
+    ids = {f.gateway_id for f in rows if f.gateway_id}
+    return {g.id: g for g in db.scalars(select(Gateway).where(Gateway.id.in_(ids)))} if ids else {}
+
+
 def _out_one(db: Session, f: Finding, evaluations: dict[str, UUID] | None = None) -> dict[str, Any]:
     return _finding_out(
         f,
-        db.get(Monitor, f.monitor_id),
+        db.get(Monitor, f.monitor_id) if f.monitor_id else None,
         db.get(Agent, f.agent_id),
         evaluations,
         db.get(Incident, f.incident_id) if f.incident_id else None,
+        db.get(Gateway, f.gateway_id) if f.gateway_id else None,
     )
 
 
@@ -314,9 +329,19 @@ def _incident_full(db: Session, i: Incident) -> dict[str, Any]:
     }
     agent = db.get(Agent, i.agent_id)
     live = sum(f.status != "resolved" for f in findings)
+    gateways = _gateways(db, findings)
     return {
         **incidents.out(i, agent, (len(findings), live)),
-        "findings": [_finding_out(f, monitors.get(f.monitor_id), agent, incident=i) for f in findings],
+        "findings": [
+            _finding_out(
+                f,
+                monitors.get(f.monitor_id),  # type: ignore[arg-type]
+                agent,
+                incident=i,
+                gateway=gateways.get(f.gateway_id),  # type: ignore[arg-type]
+            )
+            for f in findings
+        ],
         "events": incidents.events(db, i),
     }
 

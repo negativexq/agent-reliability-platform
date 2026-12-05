@@ -64,6 +64,7 @@ class ReceiptEvidence:
     problems: list[dict[str, Any]] = field(default_factory=list)
     attested_spans: set[str] = field(default_factory=set)
     enforced_tools: set[str] = field(default_factory=set)
+    registered: bool = True  # False: the declared gateway is not registered in the workspace
 
     @property
     def matched(self) -> bool:

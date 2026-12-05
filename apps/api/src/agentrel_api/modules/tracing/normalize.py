@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from agentrel_guardrails import pii
+from agentrel_guardrails import receipts as rc
 
 from agentrel_api.modules.tracing import genai
 from agentrel_api.modules.tracing.models import SPAN_KINDS
@@ -93,6 +94,27 @@ def mask_pii(
     return value
 
 
+# RFC 8785 digest of a tool span's arguments, computed here before masking, so they can be
+# compared with a tool gateway's receipt (ADR-0021). Set by the platform only: one a sender
+# put there is dropped.
+ARGS_DIGEST = "agentrel.tool.args_digest"
+
+
+def args_digest(raw_attrs: dict[str, Any]) -> str | None:
+    args = raw_attrs.get("tool.arguments", raw_attrs.get("gen_ai.tool.call.arguments"))
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except ValueError:
+            return None
+    if not isinstance(args, dict):
+        return None
+    try:
+        return rc.args_digest(args)
+    except rc.ReceiptError:
+        return None
+
+
 def normalize_span(
     raw: dict[str, Any], default_trace_id: str | None = None, *, policy: PiiPolicy = DEFAULT_POLICY
 ) -> dict[str, Any]:
@@ -133,6 +155,9 @@ def normalize_span(
     if isinstance(earlier, list):
         found = [m for m in earlier if isinstance(m, dict) and isinstance(m.get("type"), str)] + found
     attributes = genai.enrich(kind, status, attributes)
+    attributes.pop(ARGS_DIGEST, None)
+    if kind == "tool" and (digest := args_digest(raw_attrs)):
+        attributes[ARGS_DIGEST] = digest
     events = mask_pii(redact(raw.get("events") or []), "events", found, policy=policy)
     if found:
         attributes["agentrel.redactions"] = found[:50]

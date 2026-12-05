@@ -10,13 +10,31 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from agentrel_api.core.db import Base, CreatedMixin, IdMixin, utcnow
 
-FINDING_KINDS = ("critical_violation", "failure_rate_regression")
+# the last three come from a tool gateway's receipt chain (ADR-0021 stage 4)
+FINDING_KINDS = (
+    "critical_violation",
+    "failure_rate_regression",
+    "chain_event",
+    "receipt_gap",
+    "checkpoint_missing",
+)
 FINDING_STATUSES = ("open", "acknowledged", "resolved")
 INCIDENT_STATUSES = ("open", "acknowledged", "mitigated", "resolved")
 
@@ -87,9 +105,20 @@ class Finding(IdMixin, CreatedMixin, Base):
             unique=True,
             postgresql_where="status <> 'resolved'",
         ),
+        Index(
+            "uq_findings_live_gateway",
+            "gateway_id",
+            "kind",
+            "key",
+            unique=True,
+            postgresql_where="status <> 'resolved' AND gateway_id IS NOT NULL",
+        ),
+        CheckConstraint("(monitor_id IS NULL) <> (gateway_id IS NULL)", name="one_source"),
     )
     workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
-    monitor_id: Mapped[UUID] = mapped_column(ForeignKey("monitors.id", ondelete="CASCADE"))
+    # where it comes from: a monitor's checks of traces, or a tool gateway's receipt chain
+    monitor_id: Mapped[UUID | None] = mapped_column(ForeignKey("monitors.id", ondelete="CASCADE"))
+    gateway_id: Mapped[UUID | None] = mapped_column(ForeignKey("gateways.id", ondelete="CASCADE"), index=True)
     agent_id: Mapped[UUID] = mapped_column(ForeignKey("agents.id", ondelete="CASCADE"))
     kind: Mapped[str] = mapped_column(String(32))
     key: Mapped[str] = mapped_column(

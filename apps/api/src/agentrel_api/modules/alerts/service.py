@@ -412,9 +412,12 @@ def emit(
 
 def finding_payload(db: Session, f: Any) -> dict[str, Any]:
     from agentrel_api.modules.agents.models import Agent
+    from agentrel_api.modules.gateways.models import Gateway
     from agentrel_api.modules.monitoring.models import Monitor
 
-    agent, monitor = db.get(Agent, f.agent_id), db.get(Monitor, f.monitor_id)
+    agent = db.get(Agent, f.agent_id)
+    monitor = db.get(Monitor, f.monitor_id) if f.monitor_id else None
+    gateway = db.get(Gateway, f.gateway_id) if getattr(f, "gateway_id", None) else None
     return {
         "finding": {
             "id": str(f.id),
@@ -431,6 +434,7 @@ def finding_payload(db: Session, f: Any) -> dict[str, Any]:
             "monitor": {"id": str(monitor.id), "slug": monitor.slug, "name": monitor.name}
             if monitor
             else None,
+            "gateway": {"id": str(gateway.id), "name": gateway.name} if gateway else None,
             "resolution": f.resolution,
         },
         "url": f"{get_settings().console_url.rstrip('/')}/findings/{f.id}",

@@ -77,11 +77,12 @@ def lines(payload: dict[str, Any]) -> list[str]:
     if payload.get("incident"):
         return _incident_lines(payload)
     f = payload.get("finding") or {}
-    agent, monitor = f.get("agent") or {}, f.get("monitor") or {}
+    agent, monitor, gateway = f.get("agent") or {}, f.get("monitor") or {}, f.get("gateway") or {}
+    source = f"tool gateway: {gateway.get('name')}" if gateway else f"monitor: {monitor.get('slug')}"
     out = [
         f"{f.get('title', '')}",
         f"Severity: {f.get('severity')} · status: {f.get('status')} · occurrences: {f.get('occurrences')}",
-        f"Agent: {agent.get('slug')} · monitor: {monitor.get('slug')}",
+        f"Agent: {agent.get('slug')} · {source}",
         f"First seen: {f.get('first_seen_at')} · last seen: {f.get('last_seen_at')}",
     ]
     res = f.get("resolution") or {}

@@ -131,13 +131,14 @@ def evidence_trust(
     cls = EVALUATORS.get(name)
     if cls is None or getattr(cls, "semantic", False):
         return "judged"
+    if name in RECEIPT_CHECKS and receipts is not None and receipts.matched:
+        # the tool path is what the gateway signed, in a test run or in production
+        if name == "tool_called" and span_id and span_id in receipts.attested_spans:
+            return "verified"
+        return "authenticated"
     if source == "trace":
         return "self_reported"
     if "trajectory" in cls.needs:  # the weakest source an evaluator reads decides
-        if name in RECEIPT_CHECKS and receipts is not None and receipts.matched:
-            if name == "tool_called" and span_id and span_id in receipts.attested_spans:
-                return "verified"
-            return "authenticated"
         return "self_reported"
     if "state" in cls.needs:
         return "verified"

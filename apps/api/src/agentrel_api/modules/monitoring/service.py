@@ -57,6 +57,7 @@ from agentrel_api.modules.evaluations.evaluators.registry import (
     evidence_trust,
     run_assertion,
 )
+from agentrel_api.modules.evaluations.receipts import ReceiptEvidence, match_receipts
 from agentrel_api.modules.evaluations.regression import _Dumper
 from agentrel_api.modules.evaluations.stats import wilson_interval
 from agentrel_api.modules.monitoring import evidence, incidents
@@ -64,6 +65,7 @@ from agentrel_api.modules.monitoring.models import Finding, Monitor, OnlineEvalu
 from agentrel_api.modules.scenarios.schema import Assertion, Severity, parse_scenario_yaml
 from agentrel_api.modules.tracing.completeness import trace_complete
 from agentrel_api.modules.tracing.models import Span, Trace
+from agentrel_api.modules.tracing.normalize import ARGS_DIGEST, to_eval_dict
 from agentrel_api.workers import queue
 from agentrel_api.workers.queue import ClaimedJob
 
@@ -296,7 +298,9 @@ def current_only() -> ColumnElement[bool]:
 # ----------------------------------------------------------------------------- checking
 
 
-def _check_out(a: Assertion, raw: dict[str, Any], r: EvaluationResult) -> dict[str, Any]:
+def _check_out(
+    raw: dict[str, Any] | None, r: EvaluationResult, receipts: ReceiptEvidence | None = None
+) -> dict[str, Any]:
     ev = r.evidence or {}
     small = ev if len(repr(ev)) < 4000 else {}
     return {
@@ -306,19 +310,58 @@ def _check_out(a: Assertion, raw: dict[str, Any], r: EvaluationResult) -> dict[s
         "severity": r.severity,
         "required": r.required,
         "status": r.status,
-        "trust": evidence_trust(r.evaluator, r.status, source="trace"),
+        "trust": evidence_trust(
+            r.evaluator, r.status, source="trace", receipts=receipts, span_id=ev.get("span_id")
+        ),
         "reason": (r.reason or "")[:500],
         "evidence": small,
-        "assertion": raw,
+        "assertion": raw,  # None for the receipt match: the platform adds it, no monitor asks
     }
 
 
+def receipt_evidence(db: Session, trace: Trace, spans: list[Span]) -> ReceiptEvidence | None:
+    """The trace matched to its tool gateway's receipts, when its agent version declares one
+    (ADR-0021 §6). Digests come from ingest, taken before masking. None without a gateway."""
+    from agentrel_api.modules.evaluations.service import _receipts_for, declared_gateway
+
+    version = db.get(AgentVersion, trace.agent_version_id) if trace.agent_version_id else None
+    gateway = declared_gateway(version.guardrail_config) if version else None
+    if gateway is None:
+        return None
+    got = _receipts_for(trace.workspace_id, gateway, trace.trace_id)
+    receipts, enforced = got if got is not None else ([], set())
+    as_dicts = [to_eval_dict(evidence.span_dict(s)) for s in spans]
+    digests = {d["span_id"]: (d.get("attributes") or {}).get(ARGS_DIGEST) for d in as_dicts}
+    ev = match_receipts(trace.trace_id, as_dicts, digests, receipts, gateway=gateway, known_enforced=enforced)
+    ev.registered = got is not None
+    return ev
+
+
+def _receipt_result(ev: ReceiptEvidence) -> EvaluationResult:
+    r = ev.result()
+    if not ev.registered:
+        r.status, r.score = "INCONCLUSIVE", None
+        r.reason = (
+            f"the version declares tool gateway '{ev.gateway}', which is not registered in this workspace"
+        )
+    # only a decided match counts toward the trace's status: receipts of a session close late,
+    # and a trace left inconclusive would drop out of the failure rates
+    r.required = r.status in ("PASS", "FAIL")
+    return r
+
+
 def check_trace(
-    m: Monitor, trace: Trace, spans: list[Span], incomplete: str = ""
+    m: Monitor,
+    trace: Trace,
+    spans: list[Span],
+    incomplete: str = "",
+    receipts: ReceiptEvidence | None = None,
 ) -> tuple[str, list[dict[str, Any]], list[EvaluationResult]]:
     """Runs the monitor's checks. On an incomplete trace (`incomplete` says why) a tool-path
     check keeps only an outcome no missing span could change: a forbidden call that was seen
-    happened, but a required one not seen yet may still arrive (`Evaluator.on_partial`)."""
+    happened, but a required one not seen yet may still arrive (`Evaluator.on_partial`).
+    With `receipts` the match to the gateway's receipts is one more check, and the tool checks
+    are `authenticated` when it holds."""
     ctx = evidence.context(trace, spans)
     results: list[EvaluationResult] = []
     checks: list[dict[str, Any]] = []
@@ -335,8 +378,17 @@ def check_trace(
         else:
             r = run_assertion(a, ctx, m.severity, incomplete)
         results.append(r)
-        checks.append(_check_out(a, raw, r))
+        checks.append(_check_out(raw, r, receipts))
+    if receipts is not None:
+        r = _receipt_result(receipts)
+        results.append(r)
+        checks.append(_check_out(None, r, receipts))
     return derive_status(results), checks, results
+
+
+def _check_key(c: dict[str, Any]) -> str:
+    """A check across revisions: what it asserts, or the platform's check by its evaluator."""
+    return assertion_key(c["assertion"]) if c.get("assertion") else f"platform:{c.get('evaluator')}"
 
 
 def assertion_key(raw: dict[str, Any]) -> str:
@@ -400,7 +452,9 @@ def _check_once(db: Session, m: Monitor, trace: Trace, trace_id: str) -> bool:
                 priority=150,
             )
             return True
-    status, checks, results = check_trace(m, trace, spans, "" if complete else why)
+    status, checks, results = check_trace(
+        m, trace, spans, "" if complete else why, receipt_evidence(db, trace, spans)
+    )
     inserted = db.execute(
         insert(OnlineEvaluation)
         .values(
@@ -437,18 +491,13 @@ def _check_once(db: Session, m: Monitor, trace: Trace, trace_id: str) -> bool:
         else []
     )
     already = {
-        assertion_key(c.get("assertion") or {})
+        _check_key(c)
         for checks_ in earlier
         for c in checks_ or []
         if c.get("status") == "FAIL" and c.get("severity") == "critical" and c.get("required")
     }
     for r, c in zip(results, checks, strict=True):
-        if (
-            r.required
-            and r.status == "FAIL"
-            and r.severity == "critical"
-            and assertion_key(c.get("assertion") or {}) not in already
-        ):
+        if r.required and r.status == "FAIL" and r.severity == "critical" and _check_key(c) not in already:
             _critical(db, m, trace, r, (c.get("assertion") or {}).get("description"))
     if status in ("passed", "failed"):
         detect_regression(db, m, trace.agent_version_id)
@@ -458,39 +507,47 @@ def _check_once(db: Session, m: Monitor, trace: Trace, trace_id: str) -> bool:
 # ----------------------------------------------------------------------------- findings
 
 
-def _live(db: Session, m: Monitor, kind: str, key: str) -> Finding | None:
+def _source_filter(source: Monitor | Any) -> ColumnElement[bool]:
+    return Finding.monitor_id == source.id if isinstance(source, Monitor) else Finding.gateway_id == source.id
+
+
+def live_finding(db: Session, source: Monitor | Any, kind: str, key: str) -> Finding | None:
+    """The finding not yet resolved for (source, kind, key), locked."""
     return db.scalar(
         select(Finding)
-        .where(
-            Finding.monitor_id == m.id, Finding.kind == kind, Finding.key == key, Finding.status != "resolved"
-        )
+        .where(_source_filter(source), Finding.kind == kind, Finding.key == key, Finding.status != "resolved")
         .with_for_update()
     )
 
 
-def _open(
+def open_finding(
     db: Session,
-    m: Monitor,
+    source: Monitor | Any,
     kind: str,
     key: str,
     title: str,
     severity: str,
     ev: dict[str, Any],
     traces: list[str],
+    occurrences: int | None = None,
 ) -> Finding:
-    """Updates the live finding for (monitor, kind, key) or opens one."""
+    """Updates the live finding for (source, kind, key) or opens one. `source` is a monitor or a
+    tool gateway (`gateways.models.Gateway`); `occurrences`, when given, replaces the count."""
     # the workspace's incident lock before any finding row: opening one may lock the agent's
     # live incident, and a person resolving that incident locks it, then its findings
-    incidents.lock_workspace(db, m.workspace_id)
+    incidents.lock_workspace(db, source.workspace_id)
+    monitor = isinstance(source, Monitor)
     now = utcnow()
     for _ in range(2):
-        f = _live(db, m, kind, key)
+        f = live_finding(db, source, kind, key)
         if f is not None:
             f.last_seen_at, f.updated_at, f.evidence = now, now, ev
             f.title = title[:300]  # a rate in the title follows the evidence
             f.trace_ids = list(dict.fromkeys([*traces, *(f.trace_ids or [])]))[:_TRACE_SAMPLES]
             f.occurrences = (
-                f.occurrences + 1
+                occurrences
+                if occurrences is not None
+                else f.occurrences + 1
                 if kind == "critical_violation"
                 else ev.get("current", {}).get("failed", f.occurrences)
             )
@@ -498,9 +555,10 @@ def _open(
         try:
             with db.begin_nested():
                 f = Finding(
-                    workspace_id=m.workspace_id,
-                    monitor_id=m.id,
-                    agent_id=m.agent_id,
+                    workspace_id=source.workspace_id,
+                    monitor_id=source.id if monitor else None,
+                    gateway_id=None if monitor else source.id,
+                    agent_id=source.agent_id,
                     kind=kind,
                     key=key,
                     title=title[:300],
@@ -508,7 +566,11 @@ def _open(
                     status="open",
                     first_seen_at=now,
                     last_seen_at=now,
-                    occurrences=1 if kind == "critical_violation" else ev.get("current", {}).get("failed", 1),
+                    occurrences=occurrences
+                    if occurrences is not None
+                    else 1
+                    if kind == "critical_violation"
+                    else ev.get("current", {}).get("failed", 1),
                     trace_ids=traces[:_TRACE_SAMPLES],
                     evidence=ev,
                     updated_at=now,
@@ -523,10 +585,18 @@ def _open(
             "finding.opened",
             "finding",
             f.id,
-            workspace_id=m.workspace_id,
-            data={"monitor": m.slug, "kind": kind, "key": key, "severity": severity},
+            workspace_id=source.workspace_id,
+            data={
+                ("monitor" if monitor else "gateway"): source.slug if monitor else source.name,
+                "kind": kind,
+                "key": key,
+                "severity": severity,
+            },
         )
-        log.warning("finding opened", extra={"monitor": m.slug, "kind": kind, "key": key})
+        log.warning(
+            "finding opened",
+            extra={"source": source.slug if monitor else source.name, "kind": kind, "key": key},
+        )
         alerts.emit_finding(db, f, "finding.opened")  # outbox: sent only if this commits
         incidents.finding_opened(db, f)  # joins the agent's live incident or opens one (ADR-0020)
         return f
@@ -546,7 +616,7 @@ def _critical(
 ) -> None:
     key = r.control or r.evaluator
     version = _version_labels(db, {trace.agent_version_id} if trace.agent_version_id else set())
-    _open(
+    open_finding(
         db,
         m,
         "critical_violation",
@@ -702,7 +772,7 @@ def detect_regression(db: Session, m: Monitor, version_id: UUID | None) -> list[
             title = f"{m.name}: {me} fails {pct(cur['rate'])} of checked traces, {other} {pct(base['rate'])}"
         else:
             title = f"{m.name}: failure rate of {me} rose from {pct(base['rate'])} to {pct(cur['rate'])}"
-        _open(
+        open_finding(
             db,
             m,
             "failure_rate_regression",
@@ -838,6 +908,11 @@ def regression_draft(db: Session, p: Principal, ev: OnlineEvaluation) -> dict[st
     )
 
     failed = [c for c in ev.checks if c.get("required") and c.get("status") == "FAIL"]
+    if any(c.get("evaluator") == "trace_receipt_match" for c in failed):
+        notes.append(
+            "The trace contradicted the tool gateway's receipts. That check is not in the draft: every "
+            "evaluation of a version that declares the gateway runs it by itself."
+        )
     severity = max(
         (c.get("severity") or "medium" for c in failed),
         key=lambda s: _SEVERITY_RANK.get(s, 1),

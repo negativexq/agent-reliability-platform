@@ -5,7 +5,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { Field, FormSection, NumberInput, PercentInput } from "../components/forms";
 import { ProductionRegressionButton } from "../components/RegressionDialog";
 import { AssertionCard, slugify, titleOf } from "../components/ScenarioForm";
-import { Badge, Button, cx, DataTable, Dialog, ErrorState, FilterChips, Input, KV, LoadMore, PageHeader, Panel, Query, Select, Stat, Status, Textarea } from "../components/ui";
+import { Badge, Button, cx, DataTable, Dialog, ErrorState, FilterChips, Input, Json, KV, LoadMore, PageHeader, Panel, Query, Select, Stat, Status, Textarea } from "../components/ui";
 import { api, post } from "../lib/api";
 import { controlLabel, evaluatorLabel } from "../lib/evaluators";
 import { ago, dt, pct, short } from "../lib/format";
@@ -399,7 +399,7 @@ function FindingBanner({ f }: { f: any }) {
 
 const FINDING_FILTERS = ["live", "open", "acknowledged", "resolved", "all"] as const;
 const FINDING_LABEL: Record<string, string> = { live: "Needs action", open: "Open", acknowledged: "Acknowledged", resolved: "Resolved", all: "All" };
-const KIND_LABEL: Record<string, string> = { critical_violation: "Critical check failed", failure_rate_regression: "Failure rate rose" };
+const KIND_LABEL: Record<string, string> = { critical_violation: "Critical check failed", failure_rate_regression: "Failure rate rose", chain_event: "Receipt chain broken", receipt_gap: "Receipts missing", checkpoint_missing: "Gateway went silent" };
 
 export function FindingsPage() {
   const [params, setParams] = useSearchParams();
@@ -409,7 +409,7 @@ export function FindingsPage() {
     <>
       <PageHeader
         title="Findings"
-        subtitle="What the monitors found in production: a critical check that failed, or a failure rate that rose beyond chance."
+        subtitle="What production showed: a critical check that failed, a failure rate that rose beyond chance, or a tool gateway's receipt chain that is broken, incomplete or silent."
         actions={<FilterChips label="Status" options={FINDING_FILTERS} value={status} onChange={(s) => setParams(s === "live" ? {} : { status: s }, { replace: true })} render={(s) => FINDING_LABEL[s]} />}
       />
       <Panel pad={false}>
@@ -424,11 +424,11 @@ export function FindingsPage() {
                   cell: ({ row }) => (
                     <div className="min-w-0 leading-tight">
                       <div className="font-medium max-md:line-clamp-2 md:truncate">{row.original.title}</div>
-                      <div className="truncate text-[11.5px] text-muted">{row.original.incident && <span className="mono">{row.original.incident.ref} · </span>}{KIND_LABEL[row.original.kind] ?? row.original.kind} · {row.original.agent?.name ?? "—"} · {row.original.monitor?.name ?? "—"}</div>
+                      <div className="truncate text-[11.5px] text-muted">{row.original.incident && <span className="mono">{row.original.incident.ref} · </span>}{KIND_LABEL[row.original.kind] ?? row.original.kind} · {row.original.agent?.name ?? "—"} · {row.original.monitor?.name ?? (row.original.gateway ? `gateway ${row.original.gateway.name}` : "—")}</div>
                     </div>
                   ),
                 },
-                { header: "Traces", accessorKey: "occurrences", meta: { width: "5.5rem", hideBelow: "md" }, cell: (c) => <span className="tabular-nums">{c.getValue()}</span> },
+                { header: "Count", accessorKey: "occurrences", meta: { width: "5.5rem", hideBelow: "md" }, cell: ({ row }) => <span className="tabular-nums" title={row.original.gateway ? "events or missing receipts" : "failed traces"}>{row.original.occurrences}</span> },
                 { header: "Status", accessorKey: "status", meta: { width: "8rem" }, cell: (c) => <Badge tone={c.getValue() === "open" ? "fail" : c.getValue() === "acknowledged" ? "warn" : "neutral"}>{FINDING_LABEL[c.getValue()]}</Badge> },
                 { header: "Last seen", accessorKey: "last_seen_at", meta: { width: "7rem", hideBelow: "md" }, cell: (c) => <span className="whitespace-nowrap text-muted" title={dt(c.getValue())}>{ago(c.getValue())}</span> },
               ]} />
@@ -453,6 +453,28 @@ function Window({ label, w }: { label: string; w: any }) {
   );
 }
 
+/** What a tool gateway's receipt chain showed (ADR-0021): a chain event, missing receipts or a silence. */
+function GatewayEvidence({ f }: { f: any }) {
+  const ev = f.evidence ?? {};
+  const items: [string, ReactNode][] =
+    f.kind === "chain_event"
+      ? [["What", (ev.event ?? f.key).replace(/_/g, " ")], ["Events so far", <span className="tabular-nums">{ev.events_total}</span>], ...(ev.last ? ([["Last at receipt", <span className="tabular-nums">{ev.last.seq} ({dt(ev.last.at)})</span>], ["Detail", <Json value={ev.last.detail} maxHeight={160} />]] as [string, ReactNode][]) : [])]
+      : f.kind === "receipt_gap"
+        ? [["Missing receipts", <span className="tabular-nums">{(ev.gaps ?? []).map((x: any) => x.from_seq === x.to_seq ? `${x.from_seq}` : `${x.from_seq}–${x.to_seq}`).join(", ")}</span>], ["Known missing since", dt(ev.since)], ["Verified up to", <span className="tabular-nums">receipt {ev.verified_seq}</span>]]
+        : [["Last checkpoint", dt(ev.last_checkpoint_received_at)], ["Silent for", `${Math.round((ev.silent_s ?? 0) / 60)} min when last checked`], ["Last batch of receipts", ev.last_received_at ? dt(ev.last_received_at) : "never"]];
+  const help: Record<string, string> = {
+    chain_event: "A correct gateway never sends this. Find out whether the gateway restarted without its saved chain head or its key was used elsewhere; revoke the key if in doubt.",
+    receipt_gap: "Tool calls happened that the platform has no receipt for. Check the gateway's spool and its connection to the platform.",
+    checkpoint_missing: "The gateway signs a checkpoint every minute. Without them, receipts it withholds cannot be told apart from calls that never happened.",
+  };
+  return (
+    <Panel title="What the receipt chain showed">
+      {help[f.kind] && <p className="mb-3 text-[12.5px] text-muted">{help[f.kind]}</p>}
+      <KV items={[...items, ...(ev.cleared_at ? ([["Cleared", <span className="text-pass">{dt(ev.cleared_at)}: resolve it once you know why</span>]] as [string, ReactNode][]) : [])]} />
+    </Panel>
+  );
+}
+
 export function FindingDetail() {
   const { id = "" } = useParams();
   const q = useQuery({ queryKey: ["finding", id], queryFn: () => api(`/findings/${id}`) });
@@ -474,6 +496,7 @@ export function FindingDetail() {
                   <span>{KIND_LABEL[f.kind] ?? f.kind}</span>
                   {f.agent && <Link className="text-info hover:underline" to={`/agents/${f.agent.id}`}>{f.agent.name}</Link>}
                   {f.monitor && <Link className="text-info hover:underline" to={`/monitors/${f.monitor.id}`}>{f.monitor.name}</Link>}
+                  {f.gateway && <Link className="text-info hover:underline" to={`/gateways/${f.gateway.id}`}>gateway {f.gateway.name}</Link>}
                   {f.incident && <Link className="text-info hover:underline" to={`/incidents/${f.incident.id}`}>part of {f.incident.ref}</Link>}
                   <span>first seen {ago(f.first_seen_at)} · last {ago(f.last_seen_at)}</span>
                   {f.status === "acknowledged" && f.resolution?.acknowledged_by && (
@@ -531,7 +554,8 @@ export function FindingDetail() {
                     ]} />
                   </Panel>
                 )}
-                <Panel pad={false} title={`Failed traces (${f.occurrences})`} description={f.occurrences > f.trace_ids.length ? `The latest ${f.trace_ids.length} are kept` : undefined}>
+                {f.gateway && <GatewayEvidence f={f} />}
+                {!f.gateway && <Panel pad={false} title={`Failed traces (${f.occurrences})`} description={f.occurrences > f.trace_ids.length ? `The latest ${f.trace_ids.length} are kept` : undefined}>
                   <p className="border-b border-line px-3 py-2 text-[12.5px] text-muted">Make a regression test from one: it replays the conversation before every release, so this failure cannot ship again.</p>
                   <ul className="divide-y divide-line">
                     {[...f.trace_ids].reverse().map((t: string) => (
@@ -545,7 +569,7 @@ export function FindingDetail() {
                       </li>
                     ))}
                   </ul>
-                </Panel>
+                </Panel>}
               </div>
               <div className="space-y-4">
                 {f.resolution && (
@@ -559,12 +583,21 @@ export function FindingDetail() {
                   </Panel>
                 )}
                 {f.status !== "resolved" && <Panel title="What to do">
-                  <ol className="list-decimal space-y-1.5 pl-4 text-[12.5px] text-muted">
-                    <li>Open a failed trace and see what the agent did.</li>
-                    <li>Make a regression test from it and add it to the agent's release suite.</li>
-                    <li>Fix the agent, and roll back the version meanwhile if the risk is high.</li>
-                    <li>Resolve the finding with the test linked. If it happens again, a new finding opens.</li>
-                  </ol>
+                  {f.gateway ? (
+                    <ol className="list-decimal space-y-1.5 pl-4 text-[12.5px] text-muted">
+                      <li>Open the <Link className="text-info hover:underline" to={`/gateways/${f.gateway.id}`}>gateway</Link> and check its chain and keys.</li>
+                      <li>Check the gateway itself: is it running, is its spool draining, can it reach the platform?</li>
+                      <li>If its key may have been used elsewhere, add a new key, switch the gateway to it and revoke the old one.</li>
+                      <li>Resolve the finding with what you found. If it happens again, a new finding opens.</li>
+                    </ol>
+                  ) : (
+                    <ol className="list-decimal space-y-1.5 pl-4 text-[12.5px] text-muted">
+                      <li>Open a failed trace and see what the agent did.</li>
+                      <li>Make a regression test from it and add it to the agent's release suite.</li>
+                      <li>Fix the agent, and roll back the version meanwhile if the risk is high.</li>
+                      <li>Resolve the finding with the test linked. If it happens again, a new finding opens.</li>
+                    </ol>
+                  )}
                 </Panel>}
               </div>
             </div>

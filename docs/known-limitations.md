@@ -22,7 +22,10 @@ Stated plainly so nobody mistakes them for features.
   ([tool receipts](guides/tool-receipts.md#receipts-as-evidence)); `tool_order` and
   `trajectory` stay `self_reported`. Receipts that arrive after the worker's wait
   (`AGENTREL_RECEIPT_WAIT_S`, 10 s) leave the match `INCONCLUSIVE`; a re-score carries the
-  match over as recorded and does not fetch receipts again. Production traces are not matched to receipts yet (ADR-0021 stage 4).
+  match over as recorded and does not fetch receipts again. In production the match counts
+  only once decided, so traces whose session never closes keep their tool checks
+  `self_reported`. The argument digest is kept on the span after masking: an argument with few
+  possible values could be guessed from it.
 - **Key custody and `enforced` are declarations.** The platform shows where a gateway's key is
   kept and whether a route's upstream refuses calls without the gateway's token as the operator
   states them; it cannot check either.
@@ -31,8 +34,8 @@ Stated plainly so nobody mistakes them for features.
   session), and two processes behind one load balancer would each count separately. Run one
   process per agent deployment. The chain itself survives restarts through the spool.
 - **Receipt chains detect, they do not prevent.** A stolen gateway key signs valid receipts until
-  it is revoked; a gateway that stops sending shows only as missing checkpoints, and nothing
-  alerts on that yet (ADR-0021 stage 4). Receipts are kept for good: they hold digests and a
+  it is revoked. A gateway that stops sending opens a `checkpoint_missing` finding, but only
+  if it has sent a checkpoint before: one that never started is not flagged. Receipts are kept for good: they hold digests and a
   hashed end-user id, and are not removed by trace retention or erasure.
 - **Ordering, retries, arguments and escalation are still `self_reported`** in the demo
   (`tool_order`, `retry_behavior`, `fault_recovery`, chaos escalation checks). They are not

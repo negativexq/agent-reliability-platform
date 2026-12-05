@@ -227,6 +227,7 @@ def finding_head(f: dict[str, Any]) -> dict[str, Any]:
         "agent": (f.get("agent") or {}).get("slug"),
         "agent_version": (f.get("evidence") or {}).get("agent_version"),
         "monitor": (f.get("monitor") or {}).get("slug"),
+        "gateway": (f.get("gateway") or {}).get("name"),
         "control": check.get("control"),
         "reason": clip(check.get("reason"), 500),
         "occurrences": f.get("occurrences"),

@@ -144,6 +144,10 @@ A monitor opens a finding in two cases:
 | **Critical check failed** | a required check with severity `critical` fails on any trace (one finding per check) |
 | **Failure rate rose** | compared per agent version (below): the newest `window_size` decided traces (passed or failed) fail at least `min_increase` more often, **and** the 95% Wilson intervals do not overlap |
 
+A version that declares a tool gateway also gets the check `trace_receipt_match` on each
+trace, and a tool gateway opens findings of its own on its receipt chain (chain events, gaps,
+missing checkpoints). Both are in [tool receipts](tool-receipts.md#in-production).
+
 Failure rates are compared version by version, each time a trace of a version is checked:
 
 - **A new version against the one it replaces** (`comparison: version`): its newest

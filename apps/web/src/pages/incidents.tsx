@@ -170,7 +170,7 @@ export function IncidentDetail() {
                     empty="No findings. Add the findings this incident is about."
                     columns={[
                       { header: "Severity", accessorKey: "severity", meta: { width: "6.5rem", narrow: "4.25rem" }, cell: (c) => <><Status value={c.getValue()} className="max-md:hidden" /><Status value={c.getValue()} compact className="md:hidden" /></> },
-                      { header: "Finding", accessorKey: "title", cell: ({ row }) => <div className="min-w-0 leading-tight"><div className="truncate font-medium" title={row.original.title}>{row.original.title}</div><div className="truncate text-[11.5px] text-muted">{row.original.monitor?.name ?? "—"} · {row.original.occurrences} {row.original.occurrences === 1 ? "trace" : "traces"} · last {ago(row.original.last_seen_at)}</div></div> },
+                      { header: "Finding", accessorKey: "title", cell: ({ row }) => <div className="min-w-0 leading-tight"><div className="truncate font-medium" title={row.original.title}>{row.original.title}</div><div className="truncate text-[11.5px] text-muted">{row.original.monitor?.name ?? (row.original.gateway ? `gateway ${row.original.gateway.name}` : "—")} · {row.original.occurrences} {row.original.gateway ? "" : row.original.occurrences === 1 ? "trace" : "traces"} · last {ago(row.original.last_seen_at)}</div></div> },
                       { header: "Status", accessorKey: "status", meta: { width: "8.5rem" }, cell: (c) => <StatusBadge status={c.getValue()} /> },
                       ...(live ? [{
                         id: "remove", header: "", meta: { width: "5.5rem" },

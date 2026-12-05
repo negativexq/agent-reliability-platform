@@ -35,7 +35,7 @@ def test_a_worker_that_loses_the_race_with_fewer_spans_still_stores_its_check(
     tid, spans = _trace(datetime.now(UTC), {"amount": 15000, "approval_id": None})
     real, raced = service.check_trace, []
 
-    def check_while_another_worker_commits(mon, trace, sp, incomplete=""):
+    def check_while_another_worker_commits(mon, trace, sp, incomplete="", receipts=None):
         if not raced:
             raced.append(len(sp))
             with session_scope() as other:  # worker A, on its own connection, wins revision 1
@@ -56,7 +56,7 @@ def test_a_worker_that_loses_the_race_with_fewer_spans_still_stores_its_check(
                         created_at=utcnow(),
                     )
                 )
-        return real(mon, trace, sp, incomplete)
+        return real(mon, trace, sp, incomplete, receipts)
 
     monkeypatch.setattr(service, "check_trace", check_while_another_worker_commits)
     api.post("/traces/ingest", {"spans": spans, "agent_version_id": online["2.0.0"]})

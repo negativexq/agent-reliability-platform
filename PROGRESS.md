@@ -1125,6 +1125,20 @@ arrival. Policies accept `min_critical_trust: authenticated` and `require_enforc
 receipts beside the spans. Migration 0024. The security suite on 4.3.0 matches its receipts in
 every execution.
 
+### Receipts in production, stage 4 (2026-12-05)
+
+Ingest keeps the RFC 8785 digest of a tool span's arguments, taken before masking, as
+`agentrel.tool.args_digest` (dropped if the sender set it). Monitors add `trace_receipt_match`
+to traces of versions that declare a gateway; it counts only when decided, and a failure opens
+a critical finding whose regression draft notes it. Findings now come from a monitor or a
+gateway (migration 0025): `chain_event` at once, `receipt_gap` after
+`AGENTREL_RECEIPT_GAP_GRACE_S`, `checkpoint_missing` after `AGENTREL_CHECKPOINT_MAX_AGE_S`,
+checked by the job `gateway.sweep` (every five minutes, on a new chain event, after a gap's
+grace). Cleared conditions record `cleared_at` and stay for a person to resolve. They join
+incidents and alerts, and `GET /findings?gateway=` filters by gateway. Console: **Tool
+gateways** list with health, and a page per gateway with the chain, findings, receipts, signing
+keys with custody and upstream keys; admins register gateways and rotate and revoke keys there.
+
 ## Decisions
 
 ADR-0018 (calibration identity includes provider settings; baseline comparability; evidence
