@@ -107,6 +107,18 @@ function ChannelsTable({ q, isAdmin, onEdit }: { q: any; isAdmin: boolean; onEdi
   );
 }
 
+// A dialog's problems, each under the field it is about: one shows once its field was changed,
+// or all once Add was pressed, so a dialog does not open on an error the user has not made.
+function found(checks: [string, boolean, string][]): [string, string][] {
+  return checks.filter(([, bad]) => bad).map(([k, , msg]) => [k, msg]);
+}
+
+function useTouched(): [Set<string>, (patch: object) => void] {
+  const [touched, setTouched] = useState<Set<string>>(() => new Set());
+  const touch = (patch: object) => setTouched((t) => new Set([...t, ...Object.keys(patch)]));
+  return [touched, touch];
+}
+
 function ChannelDialog({ value, onClose }: { value: any; onClose: () => void }) {
   const editing = !!value.id;
   const cfg = value.config ?? {};
@@ -115,7 +127,8 @@ function ChannelDialog({ value, onClose }: { value: any; onClose: () => void }) 
     url: cfg.url ?? "", signing_secret_ref: cfg.signing_secret_ref ?? "", url_ref: cfg.url_ref ?? "", to: (cfg.to ?? []).join(", "),
   });
   const [slugTouched, setSlugTouched] = useState(editing);
-  const set = (patch: any) => setV((x: any) => ({ ...x, ...patch }));
+  const [touched, touch] = useTouched();
+  const set = (patch: any) => { touch(patch); setV((x: any) => ({ ...x, ...patch })); };
   const invalidate = useInvalidate();
   const config = () =>
     v.kind === "webhook" ? { url: v.url.trim(), ...(v.signing_secret_ref.trim() ? { signing_secret_ref: v.signing_secret_ref.trim() } : {}) }
@@ -134,14 +147,15 @@ function ChannelDialog({ value, onClose }: { value: any; onClose: () => void }) 
   async function del() {
     if (await confirmAction({ title: `Delete ${value.slug}?`, body: "Its rules and its delivery history are deleted with it. To stop alerts for a while, turn it off instead.", confirmLabel: "Delete channel" })) remove.mutate();
   }
-  const problems = [
-    !v.name.trim() && "Give the channel a name.",
-    !SLUG_OK.test(v.slug) && "The ID needs 2–64 lowercase letters, digits or dashes.",
-    v.kind === "webhook" && !/^https?:\/\/\S+$/.test(v.url.trim()) && "Enter the receiver's URL.",
-    v.kind === "webhook" && v.signing_secret_ref.trim() && !REF_OK.test(v.signing_secret_ref.trim()) && "The signing secret must be a reference such as secret:ALERT_HOOK.",
-    v.kind === "slack" && !REF_OK.test(v.url_ref.trim()) && "The Slack webhook must be a reference such as secret:SLACK_OPS.",
-    v.kind === "email" && !v.to.trim() && "Add at least one recipient.",
-  ].filter(Boolean) as string[];
+  const problems = found([
+    ["name", !v.name.trim(), "Give the channel a name."],
+    ["slug", !SLUG_OK.test(v.slug), "The ID needs 2–64 lowercase letters, digits or dashes."],
+    ["url", v.kind === "webhook" && !/^https?:\/\/\S+$/.test(v.url.trim()), "Enter the receiver's URL."],
+    ["signing_secret_ref", v.kind === "webhook" && !!v.signing_secret_ref.trim() && !REF_OK.test(v.signing_secret_ref.trim()), "The signing secret must be a reference such as secret:ALERT_HOOK."],
+    ["url_ref", v.kind === "slack" && !REF_OK.test(v.url_ref.trim()), "The Slack webhook must be a reference such as secret:SLACK_OPS."],
+    ["to", v.kind === "email" && !v.to.trim(), "Add at least one recipient."],
+  ]);
+  const shown = problems.find(([k]) => touched.has(k) || touched.has("*"))?.[1];
   return (
     <Dialog open onClose={onClose} title={editing ? `Edit ${value.slug}` : "Add alert channel"}>
       <div className="space-y-4">
@@ -180,9 +194,9 @@ function ChannelDialog({ value, onClose }: { value: any; onClose: () => void }) 
         {save.error && <ErrorState error={save.error} />}
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line pt-4">
           {editing && <Button variant="danger" className="mr-auto" disabled={remove.isPending} onClick={del}>Delete</Button>}
-          {problems[0] && <p className={cx("text-[12.5px] text-fail", !editing && "mr-auto")}>{problems[0]}</p>}
+          {shown && <p role="alert" className={cx("text-[12.5px] text-fail", !editing && "mr-auto")}>{shown}</p>}
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" disabled={problems.length > 0 || save.isPending} onClick={() => save.mutate()}>{save.isPending ? "Saving…" : editing ? "Save" : "Add channel"}</Button>
+          <Button variant="primary" disabled={save.isPending} onClick={() => (problems.length ? touch({ "*": true }) : save.mutate())}>{save.isPending ? "Saving…" : editing ? "Save" : "Add channel"}</Button>
         </div>
       </div>
     </Dialog>
@@ -229,7 +243,8 @@ function RuleDialog({ value, channels, meta, onClose }: { value: any; channels: 
     agent_ids: value.agent_ids ?? [], enabled: value.enabled ?? true,
   });
   const [slugTouched, setSlugTouched] = useState(editing);
-  const set = (patch: any) => setV((x: any) => ({ ...x, ...patch }));
+  const [touched, touch] = useTouched();
+  const set = (patch: any) => { touch(patch); setV((x: any) => ({ ...x, ...patch })); };
   const toggle = (k: "events" | "agent_ids", id: string, on: boolean) => set({ [k]: on ? [...v[k], id] : v[k].filter((x: string) => x !== id) });
   const invalidate = useInvalidate();
   const save = useMutation({ meta: { success: editing ? "Rule saved" : "Rule added" },
@@ -247,12 +262,13 @@ function RuleDialog({ value, channels, meta, onClose }: { value: any; channels: 
     if (await confirmAction({ title: `Delete rule ${value.name}?`, body: "Events it matched stop going to its channel, unless another rule sends them.", confirmLabel: "Delete rule" })) remove.mutate();
   }
   const agentList: any[] = ((agents.data as any[]) ?? []).filter((a) => !a.archived_at || v.agent_ids.includes(a.id));
-  const problems = [
-    !v.name.trim() && "Give the rule a name.",
-    !SLUG_OK.test(v.slug) && "The ID needs 2–64 lowercase letters, digits or dashes.",
-    !v.channel_id && "Choose a channel.",
-    !v.events.length && "Choose at least one event.",
-  ].filter(Boolean) as string[];
+  const problems = found([
+    ["name", !v.name.trim(), "Give the rule a name."],
+    ["slug", !SLUG_OK.test(v.slug), "The ID needs 2–64 lowercase letters, digits or dashes."],
+    ["channel_id", !v.channel_id, "Choose a channel."],
+    ["events", !v.events.length, "Choose at least one event."],
+  ]);
+  const shown = problems.find(([k]) => touched.has(k) || touched.has("*"))?.[1];
   return (
     <Dialog open onClose={onClose} title={editing ? `Edit ${value.name}` : "Add alert rule"}>
       <div className="space-y-4">
@@ -285,9 +301,9 @@ function RuleDialog({ value, channels, meta, onClose }: { value: any; channels: 
         {save.error && <ErrorState error={save.error} />}
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line pt-4">
           {editing && <Button variant="danger" className="mr-auto" disabled={remove.isPending} onClick={del}>Delete</Button>}
-          {problems[0] && <p className={cx("text-[12.5px] text-fail", !editing && "mr-auto")}>{problems[0]}</p>}
+          {shown && <p role="alert" className={cx("text-[12.5px] text-fail", !editing && "mr-auto")}>{shown}</p>}
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" disabled={problems.length > 0 || save.isPending} onClick={() => save.mutate()}>{save.isPending ? "Saving…" : editing ? "Save" : "Add rule"}</Button>
+          <Button variant="primary" disabled={save.isPending} onClick={() => (problems.length ? touch({ "*": true }) : save.mutate())}>{save.isPending ? "Saving…" : editing ? "Save" : "Add rule"}</Button>
         </div>
       </div>
     </Dialog>
