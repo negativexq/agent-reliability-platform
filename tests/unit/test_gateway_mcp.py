@@ -4,6 +4,7 @@ server and its authorization server: the gateway lists and calls MCP tools for t
 (for the server's URL, only from the configured issuer), never sends the agent's credential,
 signs a receipt for every outcome, and speaks to a 2026-07-28 server in single requests."""
 
+import asyncio
 import json
 
 import httpx
@@ -20,6 +21,7 @@ from cs_demo import backend as cs_backend
 from cs_demo import helpdesk_mcp
 from mcp.client.client import Client
 from mcp.client.streamable_http import streamable_http_client
+from mcp_types import HEADER_MISMATCH
 
 from tests.unit.test_gateway import AGENT_KEY, CONFIG, TOKEN_KEY, Recorder, reset, run
 from tests.unit.test_gateway import receipts as opened
@@ -29,21 +31,56 @@ TRACE, SPAN = "4bf92f3577b34da6a3ce929d0e0e4736", "00f067aa0ba902b7"
 
 
 class Wire(httpx2.AsyncBaseTransport):
-    """The backend (with the helpdesk MCP server), recording every request the gateway sent."""
+    """The backend (with the helpdesk MCP server), recording every request the gateway sent.
+    It can also behave as a server that is down (`fail`), knows only the `initialize` era
+    (`legacy`), is slow (`delay_s`), answers `tools/call` with a JSON-RPC error (`call_error`),
+    or refuses `tools/call` with HEADER_MISMATCH until the caller has listed the tools, as a
+    server does for a tool that mirrors arguments into headers (`mismatch`)."""
 
-    def __init__(self, fail: bool = False) -> None:
+    def __init__(
+        self,
+        fail: bool = False,
+        legacy: bool = False,
+        delay_s: float = 0,
+        call_error: int | None = None,
+        mismatch: bool = False,
+    ) -> None:
         self.inner = httpx2.ASGITransport(app=cs_backend.app)
         self.requests: list[httpx2.Request] = []
         self.bodies: list[dict] = []
-        self.fail = fail
+        self.fail, self.legacy, self.delay_s = fail, legacy, delay_s
+        self.call_error, self.mismatch, self.listed = call_error, mismatch, False
+
+    @staticmethod
+    def _answer(request: httpx2.Request, status: int, payload: dict | str) -> httpx2.Response:
+        body = payload if isinstance(payload, str) else json.dumps(payload)
+        return httpx2.Response(
+            status, content=body.encode(), headers={"content-type": "application/json"}, request=request
+        )
 
     async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(request)
         body = await request.aread()
-        if request.url.path == "/mcp" and body:
-            self.bodies.append(json.loads(body))
+        msg = json.loads(body) if request.url.path == "/mcp" and body else None
+        if msg is not None:
+            self.bodies.append(msg)
         if self.fail:
             raise httpx2.ConnectError("refused", request=request)
+        if self.delay_s:
+            await asyncio.sleep(self.delay_s)
+        is_mcp = msg is not None and request.headers.get("authorization", "").startswith("Bearer ")
+        if is_mcp and self.legacy and request.headers.get("mcp-protocol-version") == "2026-07-28":
+            # a server from before 2026-07-28 does not know the per-request headers
+            return self._answer(request, 400, "Bad Request: missing session")
+        if is_mcp and msg.get("method") == "tools/list":
+            self.listed = True
+        if is_mcp and msg.get("method") == "tools/call":
+            if self.mismatch and not self.listed:
+                error = {"code": HEADER_MISMATCH, "message": "Mcp-Param-Query header missing"}
+                return self._answer(request, 400, {"jsonrpc": "2.0", "id": msg["id"], "error": error})
+            if self.call_error is not None:
+                error = {"code": self.call_error, "message": "the tool broke"}
+                return self._answer(request, 200, {"jsonrpc": "2.0", "id": msg["id"], "error": error})
         return await self.inner.handle_async_request(request)
 
 
@@ -422,3 +459,100 @@ async def test_chaos_faults_of_the_backend_apply_to_its_mcp_tools(env):
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=cs_backend.app), base_url="http://b") as c:
         log = (await c.get("/sandboxes/mcp-s16/faults")).json()["log"]
     assert [e["type"] for e in log] == ["missing_fields", "http_error"]
+
+
+# ---------------------------------------------------------------- the paths a server can take
+
+
+def _helpdesk_auth(**auth) -> dict:
+    raw = yaml.safe_load(CONFIG.read_text())["mcp_servers"]
+    raw["helpdesk"]["auth"] = {k: v for k, v in {**raw["helpdesk"]["auth"], **auth}.items() if v is not None}
+    return raw
+
+
+@run
+async def test_the_gateway_may_prove_itself_with_a_signed_jwt(env, monkeypatch):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    (env["dir"] / "client.pem").write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+        )
+    )
+    public = key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    monkeypatch.setenv("CS_HELPDESK_CLIENT_PUBLIC_KEY", public.decode())
+    monkeypatch.delenv("CS_HELPDESK_CLIENT_SECRET")  # the server takes the assertion only
+    servers = _helpdesk_auth(client_secret=None, private_key_file=str(env["dir"] / "client.pem"))
+    gw, _ = make(env, mcp_servers=servers)
+    await reset("mcp-j1")
+    a = await gw.call("search_knowledge_base", {"query": "iade"}, headers("mcp-j1"))
+    assert a.status == 200, a.body
+    [t] = helpdesk_mcp.token_requests
+    assert t["auth"] == "jwt" and t["resource"] == "http://localhost:8101/mcp"
+    # a key the server does not know gets nothing
+    other = ec.generate_private_key(ec.SECP256R1())
+    (env["dir"] / "client.pem").write_bytes(
+        other.private_bytes(
+            serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+        )
+    )
+    helpdesk_mcp.revoke_all()
+    gw2, _ = make(env, mcp_servers=servers, spool_dir=str(env["dir"] / "spool2"))
+    a = await gw2.call("search_knowledge_base", {"query": "iade"}, headers("mcp-j1"))
+    assert json.loads(a.body)["error"]["code"] == "upstream_auth"
+
+
+@run
+async def test_a_server_from_before_2026_gets_the_initialize_handshake(env):
+    gw, wire = make(env, wire=Wire(legacy=True))
+    await reset("mcp-l1")
+    a = await gw.call("search_knowledge_base", {"query": "iade"}, headers("mcp-l1"))
+    assert a.status == 200, a.body
+    assert gw.mcp["helpdesk"].mode == "legacy"
+    wire.bodies.clear()
+    a = await gw.call("search_knowledge_base", {"query": "iade"}, headers("mcp-l1"))
+    assert a.status == 200
+    # known as legacy: no probe again, one short session per call
+    methods = [b.get("method") for b in wire.bodies]
+    assert methods == ["initialize", "notifications/initialized", "tools/call"]
+    assert [r.decision for r in receipts(gw)] == ["ALLOW", "ALLOW"]
+
+
+@run
+async def test_a_slow_server_is_a_timeout_and_is_signed(env):
+    servers = yaml.safe_load(CONFIG.read_text())["mcp_servers"]
+    servers["helpdesk"]["timeout_s"] = 0.3
+    gw, _ = make(env, mcp_servers=servers, wire=Wire(delay_s=1))
+    a = await gw.call("search_knowledge_base", {"query": "iade"}, headers("mcp-t1"))
+    assert a.status == 504 and json.loads(a.body)["error"]["code"] == "upstream_timeout"
+    [r] = receipts(gw)
+    assert r.reason.startswith("upstream timeout") and r.upstream.status is None
+
+
+@run
+async def test_a_protocol_error_is_signed_and_the_era_is_found_again(env):
+    gw, _ = make(env, wire=Wire(call_error=-32603))
+    await reset("mcp-p1")
+    a = await gw.call("search_knowledge_base", {"query": "iade"}, headers("mcp-p1"))
+    assert a.status == 502 and json.loads(a.body)["error"]["code"] == "upstream_protocol"
+    assert "-32603" in json.loads(a.body)["error"]["message"]
+    [r] = receipts(gw)
+    assert r.reason.startswith("upstream protocol error")
+    assert gw.mcp["helpdesk"].mode == "auto"  # the next call probes the server again
+
+
+@run
+async def test_header_mismatch_falls_back_to_the_full_call(env):
+    gw, wire = make(env, wire=Wire(mismatch=True))
+    await reset("mcp-h1")
+    a = await gw.call("search_knowledge_base", {"query": "iade"}, headers("mcp-h1"))
+    assert a.status == 200, a.body
+    methods = [b.get("method") for b in wire.bodies]
+    # refused, then listed (to learn the mirrored headers) and sent again, which goes through
+    calls = [i for i, m in enumerate(methods) if m == "tools/call"]
+    assert len(calls) >= 2 and "tools/list" in methods[calls[0] : calls[-1]]
+    assert len(receipts(gw)) == 1

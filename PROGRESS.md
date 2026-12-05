@@ -1216,6 +1216,13 @@ that drops the approval threshold from the policy service had no effect once tha
 to MCP, so the helpdesk tools now call the backend's own routes in process, where the
 sandbox's faults and request log apply.
 
+Then the paths no test had reached: the signed JWT assertion (the demo authorization server
+now takes one, against `CS_HELPDESK_CLIENT_PUBLIC_KEY`, once per `jti`, audience its issuer),
+a server that knows only the `initialize` era (the gateway falls back and does not probe
+again), a slow server (signed as a timeout), a JSON-RPC error (signed as a protocol error, and
+the server's era is found again on the next call), and a tool that mirrors arguments into
+headers (refused with HEADER_MISMATCH, then listed and sent again through the SDK's full path).
+
 ## Next recommended step
 
 Phase 6 is done except periodic deployment health monitoring with auto-rollback, which stays

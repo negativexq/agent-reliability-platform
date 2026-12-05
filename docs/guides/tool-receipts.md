@@ -191,7 +191,8 @@ sampling), and resources and prompts.
 `demo-gateway`. Two of its tools, `search_knowledge_base` and `get_refund_policy`, are served by
 the backend's helpdesk MCP server (`/mcp` on port 8101), behind its own small authorization
 server; the gateway's client secret is `CS_HELPDESK_CLIENT_SECRET`, which `make setup`
-writes to `.env`. Each MCP tool calls the backend's own route in process, so the sandbox's
+writes to `.env`. That server also takes a signed JWT assertion instead, checked against the
+PEM public key in `CS_HELPDESK_CLIENT_PUBLIC_KEY`. Each MCP tool calls the backend's own route in process, so the sandbox's
 request log and Chaos Lab faults (`policy-service`) apply to it as to an HTTP call. The strict demo backend accepts the gateway's tokens, and when
 `CS_BACKEND_ATTEST_KEY` (base64 of a 32-byte Ed25519 seed) is set it signs each refund it
 performs: `X-Agentrel-Attestation: keyid=…, sig=…` over the ASCII result digest. The gateway

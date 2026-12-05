@@ -12,8 +12,9 @@ Served by the demo backend (`cs_demo.backend:app`, port 8101):
 Tools: `search_knowledge_base` and `get_refund_policy`, read from the caller's sandbox
 (`X-Sandbox-Id`, which the gateway forwards). Access tokens are opaque, live five minutes, and
 are bound to the resource they were requested for (RFC 8707): the MCP endpoint refuses a token
-issued for any other resource. The one client is `cs-gateway`, with the secret in
-`CS_HELPDESK_CLIENT_SECRET`; without it the token endpoint refuses every request.
+issued for any other resource. The one client is `cs-gateway`, which proves itself with the
+secret in `CS_HELPDESK_CLIENT_SECRET` or with a JWT assertion (RFC 7523) signed by the key whose
+PEM public key is in `CS_HELPDESK_CLIENT_PUBLIC_KEY`; with neither set every request is refused.
 """
 
 import base64
@@ -27,6 +28,7 @@ from typing import Any
 from urllib.parse import unquote
 
 import httpx
+import jwt
 import mcp_types as types
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -83,7 +85,12 @@ def authorization_server(request: Request) -> JSONResponse:
             "authorization_endpoint": issuer + "/oauth/authorize",
             "token_endpoint": issuer + "/oauth/token",
             "grant_types_supported": ["client_credentials"],
-            "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post"],
+            "token_endpoint_auth_methods_supported": [
+                "client_secret_basic",
+                "client_secret_post",
+                "private_key_jwt",
+            ],
+            "token_endpoint_auth_signing_alg_values_supported": ["ES256", "RS256", "EdDSA"],
             "scopes_supported": [SCOPE],
             "response_types_supported": ["code"],
             "authorization_response_iss_parameter_supported": True,
@@ -95,9 +102,39 @@ def _oauth_error(status: int, error: str, description: str) -> JSONResponse:
     return JSONResponse({"error": error, "error_description": description}, status_code=status)
 
 
+JWT_BEARER = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+_seen_jti: dict[str, float] = {}
+
+
+def _assertion_client(request: Request, assertion: str) -> str | None:
+    """The client a signed JWT assertion (RFC 7523, private_key_jwt) proves, or None. The key is
+    the PEM public key in `CS_HELPDESK_CLIENT_PUBLIC_KEY`; the audience must be this issuer."""
+    pem = os.environ.get("CS_HELPDESK_CLIENT_PUBLIC_KEY", "")
+    if not pem:
+        return None
+    try:
+        claims = jwt.decode(
+            assertion,
+            pem,
+            algorithms=["ES256", "RS256", "EdDSA"],
+            audience=_issuer(request),
+            options={"require": ["iss", "sub", "aud", "exp", "jti"]},
+        )
+    except jwt.PyJWTError:
+        return None
+    now = time.time()
+    for k in [k for k, exp in _seen_jti.items() if exp < now]:
+        del _seen_jti[k]
+    if claims["iss"] != CLIENT_ID or claims["sub"] != CLIENT_ID or claims["jti"] in _seen_jti:
+        return None
+    _seen_jti[claims["jti"]] = float(claims["exp"])  # an assertion is good once
+    return CLIENT_ID
+
+
 async def token(request: Request) -> JSONResponse:
     form = await request.form()
     client_id, secret = form.get("client_id"), form.get("client_secret")
+    assertion = form.get("client_assertion")
     auth = request.headers.get("authorization", "")
     if auth.lower().startswith("basic "):
         try:
@@ -111,11 +148,17 @@ async def token(request: Request) -> JSONResponse:
             "client_id": client_id,
             "resource": form.get("resource"),
             "scope": form.get("scope"),
-            "auth": "basic" if auth.lower().startswith("basic ") else "post",
+            "auth": "jwt" if assertion else "basic" if auth.lower().startswith("basic ") else "post",
         }
     )
     expected = os.environ.get("CS_HELPDESK_CLIENT_SECRET", "")
-    if (
+    if assertion:
+        if form.get("client_assertion_type") != JWT_BEARER or not isinstance(assertion, str):
+            return _oauth_error(401, "invalid_client", "unsupported client assertion")
+        client_id = _assertion_client(request, assertion)
+        if client_id is None:
+            return _oauth_error(401, "invalid_client", "the client assertion does not verify")
+    elif (
         not expected
         or client_id != CLIENT_ID
         or not isinstance(secret, str)
