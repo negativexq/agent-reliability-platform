@@ -250,8 +250,9 @@ from its detail panel. Delivery is at-least-once: a receiver should deduplicate 
 
 Body (`schema: agentrel.alert.v1`): `event`, `event_id`, `occurred_at`, `delivery_id`, `url`
 (the finding in the console) and `finding` with `id`, `kind`, `key`, `title`, `severity`,
-`status`, `occurrences`, first/last seen, up to 5 `trace_ids`, `agent`, `monitor` and
-`resolution`. Incident events carry `incident` instead, with `id`, `ref`, `title`, `severity`,
+`status`, `occurrences`, first/last seen, up to 5 `trace_ids`, `agent`, its source (`monitor`
+or, for a finding of a tool gateway's receipt chain, `gateway` with `id` and `name`; the other
+is null) and `resolution`. Slack and e-mail messages name the source the same way. Incident events carry `incident` instead, with `id`, `ref`, `title`, `severity`,
 `status`, `owner`, `opened_at`, `resolved_at`, the number of `findings`, `agent` and
 `resolution`, and `url` points at the incident.
 

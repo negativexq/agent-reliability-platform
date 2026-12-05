@@ -643,11 +643,13 @@ function FindingAction({ f, kind, onClose }: { f: any; kind: "acknowledge" | "re
     <Dialog open onClose={onClose} title={kind === "resolve" ? "Resolve finding" : "Acknowledge finding"}>
       <div className="space-y-3">
         <p className="text-[13px] text-muted">
-          {kind === "resolve"
-            ? "Say what was done. To link the regression test that covers it, make the test from a failed trace and resolve from there. If the failure happens again, a new finding opens."
-            : "Tells the team someone is on it. The finding stays live until it is resolved."}
+          {kind !== "resolve"
+            ? "Tells the team someone is on it. The finding stays live until it is resolved."
+            : f.gateway
+              ? "Say what was found and done, for example which key was rotated. If the chain shows it again, a new finding opens."
+              : "Say what was done. To link the regression test that covers it, make the test from a failed trace and resolve from there. If the failure happens again, a new finding opens."}
         </p>
-        <Textarea value={note} onChange={(e) => setNote(e.target.value)} rows={4} aria-label="Note" placeholder={kind === "resolve" ? "Rolled back to 1.0.0; the fix ships in 2.0.1" : "Looking into it"} />
+        <Textarea value={note} onChange={(e) => setNote(e.target.value)} rows={4} aria-label="Note" placeholder={kind !== "resolve" ? "Looking into it" : f.gateway ? "A second gateway ran with the same key; stopped it and rotated the key" : "Rolled back to 1.0.0; the fix ships in 2.0.1"} />
         {m.error && <ErrorState error={m.error} />}
         <div className="flex justify-end gap-2">
           <Button onClick={onClose}>Cancel</Button>

@@ -1149,6 +1149,13 @@ they decide the match; and a checkpoint that goes back (the second gateway's fir
 `checkpoint_mismatch` event instead of moving the last checkpoint back to 0. The upstream key
 dialog says why a key id or public key is refused.
 
+Alerts tried the same way, with local receivers: webhook (signature checked), Slack and e-mail
+channels set up from the console, each with its test message; gateway and monitor findings
+reached all three once, with `incident.opened` and `finding.resolved` on the webhook, and a
+chain event that came back after it was resolved opened a new finding and alerted again.
+Resolving a gateway finding now asks what was found and done instead of pointing at a failed
+trace.
+
 ## Decisions
 
 ADR-0018 (calibration identity includes provider settings; baseline comparability; evidence
