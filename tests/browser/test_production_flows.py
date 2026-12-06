@@ -4,6 +4,7 @@ workspace sees none of it, even with a direct link."""
 import re
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from agentrel_api.seed import create_key
 from playwright.sync_api import expect
 
@@ -23,17 +24,22 @@ def _failed_production_trace(api, worker, online):  # noqa: F811
     return tid, finding
 
 
+# 640: the dialog does not fit, so bringing "Add to suite" into view scrolls it; that scroll's event
+# arrives after the menu opened and must not close it.
+@pytest.mark.parametrize("height", [900, 640])
 def test_a_failed_production_trace_becomes_a_regression_test_in_a_suite(
     reviewer_page,
     api,
     worker,
     online,  # noqa: F811
+    height,
 ):
     tid, finding = _failed_production_trace(api, worker, online)
     suite = api.by_slug("/test-suites", "cs-regression", "suite")
     before = len(suite["scenarios"])
 
     page = reviewer_page
+    page.set_viewport_size({"width": 1280, "height": height})
     page.goto(f"/findings/{finding['id']}")
     expect(page.get_by_role("heading", name=finding["title"])).to_be_visible()
     page.get_by_role("button", name="Make regression test").first.click()

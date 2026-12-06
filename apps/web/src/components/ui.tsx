@@ -127,10 +127,12 @@ export function Select({ value, onChange, children, className, disabled, id, "ar
   const [active, setActive] = useState(0);
   const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number; width: number; maxHeight: number } | null>(null);
   const typed = useRef({ text: "", at: 0 });
+  const anchor = useRef({ left: 0, top: 0 });
 
   const place = () => {
     const r = ref.current?.getBoundingClientRect();
     if (!r) return;
+    anchor.current = { left: r.left, top: r.top };
     const below = window.innerHeight - r.bottom - 8;
     const above = r.top - 8;
     const up = below < 220 && above > below;
@@ -159,7 +161,13 @@ export function Select({ value, onChange, children, className, disabled, id, "ar
       const t = e.target as Node;
       if (!menu.current?.contains(t) && !ref.current?.contains(t)) setOpen(false);
     };
-    const scroll = (e: Event) => { if (!menu.current?.contains(e.target as Node)) setOpen(false); };
+    // Close only when a scroll moved the button. A scroll's event can arrive just after the menu
+    // opened (bringing the button into view, then clicking it); the menu is placed after that scroll.
+    const scroll = (e: Event) => {
+      if (menu.current?.contains(e.target as Node)) return;
+      const r = ref.current?.getBoundingClientRect();
+      if (!r || Math.abs(r.top - anchor.current.top) > 1 || Math.abs(r.left - anchor.current.left) > 1) setOpen(false);
+    };
     const resize = () => setOpen(false);
     // Capture phase on window: an open menu takes Escape before a surrounding dialog or sheet does.
     const esc = (e: KeyboardEvent) => {
