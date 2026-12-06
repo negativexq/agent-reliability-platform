@@ -5,23 +5,12 @@
 A **modular monolith** with two process types sharing one codebase and one PostgreSQL
 database (ADR-0001, ADR-0002):
 
-```text
- Web UI (React)   CLI (agentrel)   External agents (OTLP/JSON ingest)
-        \              |              /
-         +------ FastAPI  /api/v1 ---+            API process: thin routers,
-                       |                          application services, no long work
-              Application services
-   agents · datasets · scenarios · evaluations · tracing · policies · releases · audit
-                       |
-                  PostgreSQL  <---- jobs table (FOR UPDATE SKIP LOCKED, leases)
-                       |
-                 Worker process(es)
-                       |
-          Reliability engine (per scenario execution)
-     adapter.invoke  ->  trace collection  ->  state snapshot  ->  evaluators
-                       |
-     Agent under test (HTTP)        Sandbox / mock business backend (state endpoints)
-```
+![Architecture: clients talk to one API; the API and the worker share only PostgreSQL; the worker runs each execution against the agent, the tool gateway and the sandbox backend](../diagrams/architecture.svg)
+
+The API and the worker never call each other: the worker claims jobs from the `jobs` table
+and writes the evidence back. Drawn by [`build_diagrams.py`](../diagrams/build_diagrams.py),
+which also draws the [release loop](../diagrams/release-loop.svg) and the
+[tool gateway](../diagrams/tool-gateway.svg).
 
 ## Code layout
 

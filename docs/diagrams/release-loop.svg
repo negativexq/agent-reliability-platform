@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 590" width="1240" height="590" role="img" aria-label="Release loop: an agent version is tested against scenarios in a fresh sandbox; the evidence and a versioned policy give PASS, REVIEW, INCONCLUSIVE or BLOCK; a blocked version goes back to its authors; a passed one is promoted by digest; production traces are checked by monitors, findings raise alerts and become regression test drafts that join a suite">
+<title>Release loop: an agent version is tested against scenarios in a fresh sandbox; the evidence and a versioned policy give PASS, REVIEW, INCONCLUSIVE or BLOCK; a blocked version goes back to its authors; a passed one is promoted by digest; production traces are checked by monitors, findings raise alerts and become regression test drafts that join a suite</title>
+<style>
+  .t { font-family: Geist, ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #12191f; }
+  .m { font-family: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #12191f; }
+  .mut { fill: #535c63; }
+  .flow { stroke-dasharray: 6 8; animation: flow 1.6s linear infinite; }
+  .fast { animation-duration: 0.8s; }
+  .slow { animation-duration: 3.2s; }
+  @keyframes flow { to { stroke-dashoffset: -28; } }
+  .pulse { animation: pulse 2.4s ease-in-out infinite; }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+  @media (prefers-reduced-motion: reduce) { .flow, .pulse { animation: none; } }
+</style>
+<defs>
+  <filter id="sh" x="-10%" y="-10%" width="120%" height="140%"><feDropShadow dx="0" dy="1" stdDeviation="1.6" flood-color="#0f172a" flood-opacity=".07"/></filter>
+  <marker id="ah-brand" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#11425d"/></marker>
+  <marker id="ah-pass" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#007f43"/></marker>
+  <marker id="ah-fail" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#cc272e"/></marker>
+  <marker id="ah-warn" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#a65700"/></marker>
+  <marker id="ah-info" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#006dc3"/></marker>
+  <marker id="ah-violet" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#8460d2"/></marker>
+  <marker id="ah-cyan" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0097ab"/></marker>
+</defs>
+<rect x="0.5" y="0.5" width="1239" height="589" rx="16" fill="#f1f4f6" stroke="#dfe3e6"/>
+<rect x="40" y="100" width="160" height="116" rx="10" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>
+<circle cx="59" cy="124" r="4.5" fill="#11425d"/>
+<text x="71" y="128.5" class="t" font-size="14" font-weight="600" text-anchor="start">Agent version</text>
+<text x="56" y="150" class="t mut" font-size="12" font-weight="400" text-anchor="start">endpoint and</text>
+<text x="56" y="167" class="t mut" font-size="12" font-weight="400" text-anchor="start">artifact digest</text>
+<rect x="240" y="100" width="160" height="116" rx="10" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>
+<circle cx="259" cy="124" r="4.5" fill="#11425d"/>
+<text x="271" y="128.5" class="t" font-size="14" font-weight="600" text-anchor="start">Scenarios</text>
+<text x="256" y="150" class="t mut" font-size="12" font-weight="400" text-anchor="start">fixtures, steps,</text>
+<text x="256" y="167" class="t mut" font-size="12" font-weight="400" text-anchor="start">faults, checks</text>
+<rect x="440" y="100" width="160" height="116" rx="10" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>
+<circle cx="459" cy="124" r="4.5" fill="#11425d" class="pulse"/>
+<text x="471" y="128.5" class="t" font-size="14" font-weight="600" text-anchor="start">Evaluation run</text>
+<text x="456" y="150" class="t mut" font-size="12" font-weight="400" text-anchor="start">fresh sandbox,</text>
+<text x="456" y="167" class="t mut" font-size="12" font-weight="400" text-anchor="start">every case N times</text>
+<rect x="640" y="100" width="160" height="116" rx="10" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>
+<circle cx="659" cy="124" r="4.5" fill="#007f43"/>
+<text x="671" y="128.5" class="t" font-size="14" font-weight="600" text-anchor="start">Evidence</text>
+<text x="656" y="150" class="t mut" font-size="12" font-weight="400" text-anchor="start">reply, tool calls,</text>
+<text x="656" y="167" class="t mut" font-size="12" font-weight="400" text-anchor="start">trace, state diff</text>
+<rect x="840" y="100" width="160" height="116" rx="10" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>
+<circle cx="859" cy="124" r="4.5" fill="#11425d"/>
+<text x="871" y="128.5" class="t" font-size="14" font-weight="600" text-anchor="start">Policy</text>
+<text x="856" y="150" class="t mut" font-size="12" font-weight="400" text-anchor="start">versioned YAML,</text>
+<text x="856" y="167" class="t mut" font-size="12" font-weight="400" text-anchor="start">deterministic</text>
+<rect x="1040" y="90" width="160" height="156" rx="10" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>
+<text x="1056" y="118.5" class="t" font-size="14" font-weight="600" text-anchor="start">Decision</text>
+<circle cx="1062" cy="145" r="4" fill="#007f43"/>
+<text x="1074" y="149" class="m" font-size="12" font-weight="600" text-anchor="start">PASS</text>
+<circle cx="1062" cy="171" r="4" fill="#a65700"/>
+<text x="1074" y="175" class="m" font-size="12" font-weight="600" text-anchor="start">REVIEW</text>
+<circle cx="1062" cy="197" r="4" fill="#cc272e"/>
+<text x="1074" y="201" class="m" font-size="12" font-weight="600" text-anchor="start">INCONCLUSIVE</text>
+<circle cx="1062" cy="223" r="4" fill="#cc272e"/>
+<text x="1074" y="227" class="m" font-size="12" font-weight="600" text-anchor="start">BLOCK</text>
+<path d="M200,158 L240,158" fill="none" stroke="#dfe3e6" stroke-width="4.5" stroke-linecap="round"/>
+<path d="M200,158 L240,158" fill="none" stroke="#11425d" stroke-width="2.5" stroke-linecap="round" class="flow fast" marker-end="url(#ah-brand)"/>
+<path d="M400,158 L440,158" fill="none" stroke="#dfe3e6" stroke-width="4.5" stroke-linecap="round"/>
+<path d="M400,158 L440,158" fill="none" stroke="#11425d" stroke-width="2.5" stroke-linecap="round" class="flow fast" marker-end="url(#ah-brand)"/>
+<path d="M600,158 L640,158" fill="none" stroke="#dfe3e6" stroke-width="4.5" stroke-linecap="round"/>
+<path d="M600,158 L640,158" fill="none" stroke="#11425d" stroke-width="2.5" stroke-linecap="round" class="flow fast" marker-end="url(#ah-brand)"/>
+<path d="M800,158 L840,158" fill="none" stroke="#dfe3e6" stroke-width="4.5" stroke-linecap="round"/>
+<path d="M800,158 L840,158" fill="none" stroke="#11425d" stroke-width="2.5" stroke-linecap="round" class="flow fast" marker-end="url(#ah-brand)"/>
+<path d="M1000,158 L1040,158" fill="none" stroke="#dfe3e6" stroke-width="4.5" stroke-linecap="round"/>
+<path d="M1000,158 L1040,158" fill="none" stroke="#11425d" stroke-width="2.5" stroke-linecap="round" class="flow fast" marker-end="url(#ah-brand)"/>
+<path d="M1120,90 C1120,42 120,42 120,100" fill="none" stroke="#dfe3e6" stroke-width="4" stroke-linecap="round" stroke-dasharray="3 5"/>
+<path d="M1120,90 C1120,42 120,42 120,100" fill="none" stroke="#cc272e" stroke-width="2" stroke-linecap="round" class="flow slow" marker-end="url(#ah-fail)"/>
+<text x="640" y="48" class="m" font-size="11.5" font-weight="400" text-anchor="middle" style="fill:#cc272e">BLOCK: fix it and register a new version</text>
+<rect x="1040" y="340" width="160" height="116" rx="10" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>
+<circle cx="1059" cy="364" r="4.5" fill="#007f43"/>
+<text x="1071" y="368.5" class="t" font-size="14" font-weight="600" text-anchor="start">Promote</text>
+<text x="1056" y="390" class="t mut" font-size="12" font-weight="400" text-anchor="start">the same digest,</text>
+<text x="1056" y="407" class="t mut" font-size="12" font-weight="400" text-anchor="start">dev → staging → prod</text>
+<rect x="840" y="340" width="160" height="116" rx="10" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>
+<circle cx="859" cy="364" r="4.5" fill="#0097ab" class="pulse"/>
+<text x="871" y="368.5" class="t" font-size="14" font-weight="600" text-anchor="start">Production</text>
+<text x="856" y="390" class="t mut" font-size="12" font-weight="400" text-anchor="start">traces from the</text>
+<text x="856" y="407" class="t mut" font-size="12" font-weight="400" text-anchor="start">agents in use</text>
+<rect x="640" y="340" width="160" height="116" rx="10" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>
+<circle cx="659" cy="364" r="4.5" fill="#0097ab"/>
+<text x="671" y="368.5" class="t" font-size="14" font-weight="600" text-anchor="start">Monitors</text>
+<text x="656" y="390" class="t mut" font-size="12" font-weight="400" text-anchor="start">check each trace</text>
+<text x="656" y="407" class="t mut" font-size="12" font-weight="400" text-anchor="start">as it arrives</text>
+<rect x="440" y="340" width="160" height="116" rx="10" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>
+<circle cx="459" cy="364" r="4.5" fill="#cc272e"/>
+<text x="471" y="368.5" class="t" font-size="14" font-weight="600" text-anchor="start">Findings</text>
+<text x="456" y="390" class="t mut" font-size="12" font-weight="400" text-anchor="start">a critical rule failed</text>
+<text x="456" y="407" class="t mut" font-size="12" font-weight="400" text-anchor="start">or the rate rose</text>
+<rect x="240" y="340" width="160" height="116" rx="10" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>
+<circle cx="259" cy="364" r="4.5" fill="#a65700"/>
+<text x="271" y="368.5" class="t" font-size="14" font-weight="600" text-anchor="start">Regression draft</text>
+<text x="256" y="390" class="t mut" font-size="12" font-weight="400" text-anchor="start">you add the fixture,</text>
+<text x="256" y="407" class="t mut" font-size="12" font-weight="400" text-anchor="start">then review it</text>
+<path d="M1040,398 L1000,398" fill="none" stroke="#dfe3e6" stroke-width="4.5" stroke-linecap="round"/>
+<path d="M1040,398 L1000,398" fill="none" stroke="#0097ab" stroke-width="2.5" stroke-linecap="round" class="flow " marker-end="url(#ah-cyan)"/>
+<path d="M840,398 L800,398" fill="none" stroke="#dfe3e6" stroke-width="4.5" stroke-linecap="round"/>
+<path d="M840,398 L800,398" fill="none" stroke="#0097ab" stroke-width="2.5" stroke-linecap="round" class="flow " marker-end="url(#ah-cyan)"/>
+<path d="M640,398 L600,398" fill="none" stroke="#dfe3e6" stroke-width="4.5" stroke-linecap="round"/>
+<path d="M640,398 L600,398" fill="none" stroke="#0097ab" stroke-width="2.5" stroke-linecap="round" class="flow " marker-end="url(#ah-cyan)"/>
+<path d="M440,398 L400,398" fill="none" stroke="#dfe3e6" stroke-width="4.5" stroke-linecap="round"/>
+<path d="M440,398 L400,398" fill="none" stroke="#0097ab" stroke-width="2.5" stroke-linecap="round" class="flow " marker-end="url(#ah-cyan)"/>
+<path d="M1120,246 L1120,340" fill="none" stroke="#dfe3e6" stroke-width="5" stroke-linecap="round"/>
+<path d="M1120,246 L1120,340" fill="none" stroke="#007f43" stroke-width="3" stroke-linecap="round" class="flow fast" marker-end="url(#ah-pass)"/>
+<text x="1130" y="318" class="m" font-size="11.5" font-weight="400" text-anchor="start" style="fill:#007f43">PASS</text>
+<path d="M320,340 L320,216" fill="none" stroke="#dfe3e6" stroke-width="4.5" stroke-linecap="round"/>
+<path d="M320,340 L320,216" fill="none" stroke="#a65700" stroke-width="2.5" stroke-linecap="round" class="flow slow" marker-end="url(#ah-warn)"/>
+<text x="330" y="290" class="m" font-size="11.5" font-weight="400" text-anchor="start" style="fill:#a65700">joins a suite</text>
+<rect x="420" y="500" width="200" height="64" rx="10" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>
+<circle cx="439" cy="524" r="4.5" fill="#cc272e"/>
+<text x="451" y="528.5" class="t" font-size="14" font-weight="600" text-anchor="start">Alerts</text>
+<text x="436" y="550" class="t mut" font-size="12" font-weight="400" text-anchor="start">webhook, Slack, e-mail</text>
+<path d="M520,456 L520,500" fill="none" stroke="#dfe3e6" stroke-width="4" stroke-linecap="round"/>
+<path d="M520,456 L520,500" fill="none" stroke="#cc272e" stroke-width="2" stroke-linecap="round" class="flow " marker-end="url(#ah-fail)"/>
+<text x="40" y="360" class="t mut" font-size="12.5" font-weight="400" text-anchor="start">Every rule links to the</text>
+<text x="40" y="378" class="t mut" font-size="12.5" font-weight="400" text-anchor="start">executions that decided it.</text>
+<text x="40" y="410" class="t mut" font-size="12.5" font-weight="400" text-anchor="start">Production data is never</text>
+<text x="40" y="428" class="t mut" font-size="12.5" font-weight="400" text-anchor="start">copied into a test.</text>
+<text x="640" y="532" class="t mut" font-size="12.5" font-weight="400" text-anchor="start">A protected environment refuses any digest</text>
+<text x="640" y="550" class="t mut" font-size="12.5" font-weight="400" text-anchor="start">that did not pass its gate; rollback restores</text>
+<text x="640" y="568" class="t mut" font-size="12.5" font-weight="400" text-anchor="start">the previous approved one.</text>
+</svg>

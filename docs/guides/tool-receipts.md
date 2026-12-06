@@ -5,6 +5,8 @@ it sees. The platform verifies the receipts and keeps them, so what the agent di
 from a component the agent does not control. The design is in
 [ADR-0021](../adr/0021-tool-gateway-and-signed-receipts.md).
 
+![Tool gateway: the agent calls through the gateway, which decides, calls the HTTP tool or the MCP server in its own name and signs a receipt for every call; the platform verifies the chain and matches each receipt to the agent's tool span](../diagrams/tool-gateway.svg)
+
 **What exists today (stages 1 to 5):** the receipt format and its library, gateway
 registration with public keys, `POST /tool-receipts`, the hash chain with checkpoints, immutable
 storage, the gateway service `agentrel-gateway` with the demo agent 4.3.0 calling its tools

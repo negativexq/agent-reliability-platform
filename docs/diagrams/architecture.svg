@@ -1,0 +1,170 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 760" width="1240" height="760" role="img" aria-label="Architecture: the web console, the CLI, editors and production agents talk to one API; the API and the worker share only PostgreSQL, which holds the job queue and the immutable evidence; for each execution the worker resets the sandbox, invokes the agent, collects its spans, snapshots the state and runs the evaluators; the agent's tool calls go through the tool gateway, which sends signed receipts back to the platform">
+<title>Architecture: the web console, the CLI, editors and production agents talk to one API; the API and the worker share only PostgreSQL, which holds the job queue and the immutable evidence; for each execution the worker resets the sandbox, invokes the agent, collects its spans, snapshots the state and runs the evaluators; the agent's tool calls go through the tool gateway, which sends signed receipts back to the platform</title>
+<style>
+  .t { font-family: Geist, ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #12191f; }
+  .m { font-family: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #12191f; }
+  .mut { fill: #535c63; }
+  .flow { stroke-dasharray: 6 8; animation: flow 1.6s linear infinite; }
+  .fast { animation-duration: 0.8s; }
+  .slow { animation-duration: 3.2s; }
+  @keyframes flow { to { stroke-dashoffset: -28; } }
+  .pulse { animation: pulse 2.4s ease-in-out infinite; }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+  @media (prefers-reduced-motion: reduce) { .flow, .pulse { animation: none; } }
+</style>
+<defs>
+  <filter id="sh" x="-10%" y="-10%" width="120%" height="140%"><feDropShadow dx="0" dy="1" stdDeviation="1.6" flood-color="#0f172a" flood-opacity=".07"/></filter>
+  <marker id="ah-brand" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#11425d"/></marker>
+  <marker id="ah-pass" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#007f43"/></marker>
+  <marker id="ah-fail" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#cc272e"/></marker>
+  <marker id="ah-warn" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#a65700"/></marker>
+  <marker id="ah-info" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#006dc3"/></marker>
+  <marker id="ah-violet" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#8460d2"/></marker>
+  <marker id="ah-cyan" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0097ab"/></marker>
+</defs>
+<rect x="0.5" y="0.5" width="1239" height="759" rx="16" fill="#f1f4f6" stroke="#dfe3e6"/>
+<rect x="40" y="50" width="220" height="80" rx="10" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>
+<circle cx="59" cy="74" r="4.5" fill="#11425d"/>
+<text x="71" y="78.5" class="t" font-size="14" font-weight="600" text-anchor="start">Web console</text>
+<text x="56" y="100" class="t mut" font-size="12" font-weight="400" text-anchor="start">React: runs, releases,</text>
+<text x="56" y="117" class="t mut" font-size="12" font-weight="400" text-anchor="start">findings, gateways</text>
+<rect x="40" y="150" width="220" height="80" rx="10" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>
+<circle cx="59" cy="174" r="4.5" fill="#11425d"/>
+<text x="71" y="178.5" class="t" font-size="14" font-weight="600" text-anchor="start">agentrel CLI</text>
+<text x="56" y="200" class="t mut" font-size="12" font-weight="400" text-anchor="start">tests and gates in CI,</text>
+<text x="56" y="217" class="t mut" font-size="12" font-weight="400" text-anchor="start">deploys and rollbacks</text>
+<rect x="40" y="250" width="220" height="80" rx="10" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>
+<circle cx="59" cy="274" r="4.5" fill="#11425d"/>
+<text x="71" y="278.5" class="t" font-size="14" font-weight="600" text-anchor="start">Editor</text>
+<text x="56" y="300" class="t mut" font-size="12" font-weight="400" text-anchor="start">any MCP client:</text>
+<text x="56" y="317" class="t mut" font-size="12" font-weight="400" text-anchor="start">traces, findings, gates</text>
+<rect x="40" y="400" width="220" height="96" rx="10" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>
+<circle cx="59" cy="424" r="4.5" fill="#0097ab" class="pulse"/>
+<text x="71" y="428.5" class="t" font-size="14" font-weight="600" text-anchor="start">Production agents</text>
+<text x="56" y="450" class="t mut" font-size="12" font-weight="400" text-anchor="start">OTLP or native traces,</text>
+<text x="56" y="467" class="t mut" font-size="12" font-weight="400" text-anchor="start">any framework</text>
+<rect x="320" y="40" width="300" height="236" rx="14" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>
+<circle cx="339" cy="64" r="4.5" fill="#11425d" class="pulse"/>
+<text x="351" y="68.5" class="t" font-size="14" font-weight="600" text-anchor="start">API</text>
+<text x="606" y="68.5" class="m mut" font-size="12" font-weight="400" text-anchor="end">FastAPI /api/v1</text>
+<text x="336" y="92" class="t mut" font-size="12" font-weight="400" text-anchor="start">Thin routers over application services;</text>
+<text x="336" y="109" class="t mut" font-size="12" font-weight="400" text-anchor="start">nothing long-running happens here.</text>
+<rect x="336" y="126" width="268" height="30" rx="7" fill="#eef2f4" stroke="#dfe3e6"/>
+<circle cx="350" cy="141" r="3.5" fill="#11425d"/>
+<text x="361" y="145.5" class="m" font-size="12" font-weight="400" text-anchor="start">agents · scenarios · datasets</text>
+<rect x="336" y="154" width="268" height="30" rx="7" fill="#eef2f4" stroke="#dfe3e6"/>
+<circle cx="350" cy="169" r="3.5" fill="#11425d"/>
+<text x="361" y="173.5" class="m" font-size="12" font-weight="400" text-anchor="start">evaluations · chaos · mutations</text>
+<rect x="336" y="182" width="268" height="30" rx="7" fill="#eef2f4" stroke="#dfe3e6"/>
+<circle cx="350" cy="197" r="3.5" fill="#11425d"/>
+<text x="361" y="201.5" class="m" font-size="12" font-weight="400" text-anchor="start">policies · releases · deployments</text>
+<rect x="336" y="210" width="268" height="30" rx="7" fill="#eef2f4" stroke="#dfe3e6"/>
+<circle cx="350" cy="225" r="3.5" fill="#11425d"/>
+<text x="361" y="229.5" class="m" font-size="12" font-weight="400" text-anchor="start">tracing · monitors · findings</text>
+<rect x="336" y="238" width="268" height="30" rx="7" fill="#eef2f4" stroke="#dfe3e6"/>
+<circle cx="350" cy="253" r="3.5" fill="#11425d"/>
+<text x="361" y="257.5" class="m" font-size="12" font-weight="400" text-anchor="start">gateways · receipts · audit · MCP</text>
+<rect x="320" y="330" width="300" height="304" rx="14" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>
+<circle cx="339" cy="354" r="4.5" fill="#007f43"/>
+<text x="351" y="358.5" class="t" font-size="14" font-weight="600" text-anchor="start">PostgreSQL</text>
+<text x="606" y="358.5" class="t mut" font-size="12" font-weight="400" text-anchor="end">the only shared state</text>
+<rect x="336" y="376" width="268" height="30" rx="7" fill="#eef2f4" stroke="#dfe3e6"/>
+<circle cx="350" cy="391" r="3.5" fill="#11425d"/>
+<text x="361" y="395.5" class="m" font-size="12" font-weight="400" text-anchor="start">jobs</text>
+<text x="594" y="395.5" class="t mut" font-size="11" font-weight="400" text-anchor="end">SKIP LOCKED leases</text>
+<rect x="336" y="414" width="268" height="30" rx="7" fill="#eef2f4" stroke="#dfe3e6"/>
+<circle cx="350" cy="429" r="3.5" fill="#cc272e"/>
+<text x="361" y="433.5" class="m" font-size="12" font-weight="400" text-anchor="start">findings, alerts</text>
+<text x="594" y="433.5" class="t mut" font-size="11" font-weight="400" text-anchor="end">open until resolved</text>
+<rect x="336" y="452" width="268" height="30" rx="7" fill="#eef2f4" stroke="#dfe3e6"/>
+<circle cx="350" cy="467" r="3.5" fill="#007f43"/>
+<text x="361" y="471.5" class="m" font-size="12" font-weight="400" text-anchor="start">evidence</text>
+<text x="594" y="471.5" class="t mut" font-size="11" font-weight="400" text-anchor="end">runs, results, spans</text>
+<rect x="336" y="490" width="268" height="30" rx="7" fill="#eef2f4" stroke="#dfe3e6"/>
+<circle cx="350" cy="505" r="3.5" fill="#007f43"/>
+<text x="361" y="509.5" class="m" font-size="12" font-weight="400" text-anchor="start">decisions</text>
+<text x="594" y="509.5" class="t mut" font-size="11" font-weight="400" text-anchor="end">SHA-256 of evidence</text>
+<rect x="336" y="528" width="268" height="30" rx="7" fill="#eef2f4" stroke="#dfe3e6"/>
+<circle cx="350" cy="543" r="3.5" fill="#8460d2"/>
+<text x="361" y="547.5" class="m" font-size="12" font-weight="400" text-anchor="start">tool_receipts</text>
+<text x="594" y="547.5" class="t mut" font-size="11" font-weight="400" text-anchor="end">hash chain</text>
+<rect x="336" y="566" width="268" height="30" rx="7" fill="#eef2f4" stroke="#dfe3e6"/>
+<circle cx="350" cy="581" r="3.5" fill="#007f43"/>
+<text x="361" y="585.5" class="m" font-size="12" font-weight="400" text-anchor="start">audit_events</text>
+<text x="594" y="585.5" class="t mut" font-size="11" font-weight="400" text-anchor="end">append-only</text>
+<rect x="330" y="446" width="280" height="154" rx="9" fill="none" stroke="#007f43" stroke-dasharray="3 4"/>
+<text x="336" y="619" class="t mut" font-size="12" font-weight="400" text-anchor="start" style="fill:#007f43">Triggers keep these rows immutable.</text>
+<rect x="690" y="330" width="250" height="190" rx="12" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>
+<circle cx="709" cy="354" r="4.5" fill="#11425d" class="pulse"/>
+<text x="721" y="358.5" class="t" font-size="14" font-weight="600" text-anchor="start">Worker</text>
+<text x="926" y="358.5" class="t mut" font-size="12" font-weight="400" text-anchor="end">per execution</text>
+<text x="706" y="386" class="m" font-size="11.5" font-weight="600" text-anchor="start" style="fill:#11425d">1</text>
+<text x="724" y="386" class="t mut" font-size="12" font-weight="400" text-anchor="start">reset the sandbox</text>
+<text x="706" y="407" class="m" font-size="11.5" font-weight="600" text-anchor="start" style="fill:#11425d">2</text>
+<text x="724" y="407" class="t mut" font-size="12" font-weight="400" text-anchor="start">invoke the agent</text>
+<text x="706" y="428" class="m" font-size="11.5" font-weight="600" text-anchor="start" style="fill:#11425d">3</text>
+<text x="724" y="428" class="t mut" font-size="12" font-weight="400" text-anchor="start">collect its spans</text>
+<text x="706" y="449" class="m" font-size="11.5" font-weight="600" text-anchor="start" style="fill:#11425d">4</text>
+<text x="724" y="449" class="t mut" font-size="12" font-weight="400" text-anchor="start">snapshot the state</text>
+<text x="706" y="470" class="m" font-size="11.5" font-weight="600" text-anchor="start" style="fill:#11425d">5</text>
+<text x="724" y="470" class="t mut" font-size="12" font-weight="400" text-anchor="start">run the evaluators</text>
+<text x="706" y="502" class="t mut" font-size="12" font-weight="400" text-anchor="start">also monitors, alerts, deploys</text>
+<rect x="1000" y="50" width="200" height="96" rx="10" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>
+<circle cx="1019" cy="74" r="4.5" fill="#006dc3"/>
+<text x="1031" y="78.5" class="t" font-size="14" font-weight="600" text-anchor="start">Agent under test</text>
+<text x="1016" y="100" class="t mut" font-size="12" font-weight="400" text-anchor="start">your endpoint, HTTP</text>
+<text x="1016" y="117" class="t mut" font-size="12" font-weight="400" text-anchor="start">on a host allowlist</text>
+<rect x="1000" y="190" width="200" height="112" rx="10" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>
+<circle cx="1019" cy="214" r="4.5" fill="#8460d2"/>
+<text x="1031" y="218.5" class="t" font-size="14" font-weight="600" text-anchor="start">Tool gateway</text>
+<text x="1016" y="240" class="t mut" font-size="12" font-weight="400" text-anchor="start">agentrel-gateway:</text>
+<text x="1016" y="257" class="t mut" font-size="12" font-weight="400" text-anchor="start">policy on every call,</text>
+<text x="1016" y="274" class="t mut" font-size="12" font-weight="400" text-anchor="start">a signed receipt</text>
+<rect x="1000" y="350" width="200" height="96" rx="10" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>
+<circle cx="1019" cy="374" r="4.5" fill="#a65700"/>
+<text x="1031" y="378.5" class="t" font-size="14" font-weight="600" text-anchor="start">Sandbox backend</text>
+<text x="1016" y="400" class="t mut" font-size="12" font-weight="400" text-anchor="start">system of record:</text>
+<text x="1016" y="417" class="t mut" font-size="12" font-weight="400" text-anchor="start">reset, state, faults</text>
+<rect x="40" y="660" width="1160" height="76" rx="14" fill="#ffffff" stroke="#dfe3e6"/>
+<text x="62" y="690" class="t" font-size="14" font-weight="600" text-anchor="start">Around the run</text>
+<text x="62" y="710" class="t mut" font-size="12" font-weight="400" text-anchor="start">Results never depend on a paid model.</text>
+<circle cx="330" cy="698" r="4.5" fill="#0097ab"/>
+<text x="342" y="702.5" class="t" font-size="12" font-weight="400" text-anchor="start">LLM judges, optional</text>
+<circle cx="580" cy="698" r="4.5" fill="#cc272e"/>
+<text x="592" y="702.5" class="t" font-size="12" font-weight="400" text-anchor="start">Webhook, Slack, e-mail alerts</text>
+<circle cx="880" cy="698" r="4.5" fill="#007f43"/>
+<text x="892" y="702.5" class="t" font-size="12" font-weight="400" text-anchor="start">Deploy targets by image digest</text>
+<path d="M260,90 C290.0,90 290.0,120.0 320,120.0" fill="none" stroke="#dfe3e6" stroke-width="4" stroke-linecap="round"/>
+<path d="M260,90 C290.0,90 290.0,120.0 320,120.0" fill="none" stroke="#11425d" stroke-width="2" stroke-linecap="round" class="flow " marker-end="url(#ah-brand)"/>
+<path d="M260,190 C290.0,190 290.0,145.0 320,145.0" fill="none" stroke="#dfe3e6" stroke-width="4" stroke-linecap="round"/>
+<path d="M260,190 C290.0,190 290.0,145.0 320,145.0" fill="none" stroke="#11425d" stroke-width="2" stroke-linecap="round" class="flow " marker-end="url(#ah-brand)"/>
+<path d="M260,290 C290.0,290 290.0,170.0 320,170.0" fill="none" stroke="#dfe3e6" stroke-width="4" stroke-linecap="round"/>
+<path d="M260,290 C290.0,290 290.0,170.0 320,170.0" fill="none" stroke="#11425d" stroke-width="2" stroke-linecap="round" class="flow " marker-end="url(#ah-brand)"/>
+<path d="M260,448 C290.0,448 290.0,236 320,236" fill="none" stroke="#dfe3e6" stroke-width="5" stroke-linecap="round"/>
+<path d="M260,448 C290.0,448 290.0,236 320,236" fill="none" stroke="#0097ab" stroke-width="3" stroke-linecap="round" class="flow fast" marker-end="url(#ah-cyan)"/>
+<text x="268" y="472" class="m" font-size="11.5" font-weight="400" text-anchor="start" style="fill:#0097ab">traces</text>
+<path d="M440,276 L440,330" fill="none" stroke="#dfe3e6" stroke-width="5" stroke-linecap="round"/>
+<path d="M440,276 L440,330" fill="none" stroke="#11425d" stroke-width="3" stroke-linecap="round" class="flow " marker-end="url(#ah-brand)"/>
+<path d="M500,330 L500,276" fill="none" stroke="#dfe3e6" stroke-width="5" stroke-linecap="round"/>
+<path d="M500,330 L500,276" fill="none" stroke="#11425d" stroke-width="3" stroke-linecap="round" class="flow " marker-end="url(#ah-brand)"/>
+<path d="M690,400 C655.0,400 655.0,391 620,391" fill="none" stroke="#dfe3e6" stroke-width="5" stroke-linecap="round"/>
+<path d="M690,400 C655.0,400 655.0,391 620,391" fill="none" stroke="#11425d" stroke-width="3" stroke-linecap="round" class="flow slow" marker-end="url(#ah-brand)"/>
+<text x="655" y="382" class="m" font-size="11.5" font-weight="400" text-anchor="middle" style="fill:#11425d">jobs</text>
+<path d="M620,470 C655.0,470 655.0,470 690,470" fill="none" stroke="#dfe3e6" stroke-width="5" stroke-linecap="round"/>
+<path d="M620,470 C655.0,470 655.0,470 690,470" fill="none" stroke="#007f43" stroke-width="3" stroke-linecap="round" class="flow " marker-end="url(#ah-pass)"/>
+<text x="655" y="462" class="m" font-size="11.5" font-weight="400" text-anchor="middle" style="fill:#007f43">evidence</text>
+<path d="M940,360 C970.0,360 970.0,98 1000,98" fill="none" stroke="#dfe3e6" stroke-width="5" stroke-linecap="round"/>
+<path d="M940,360 C970.0,360 970.0,98 1000,98" fill="none" stroke="#006dc3" stroke-width="3" stroke-linecap="round" class="flow fast" marker-end="url(#ah-info)"/>
+<text x="942" y="306" class="m" font-size="11.5" font-weight="400" text-anchor="end" style="fill:#006dc3">invoke</text>
+<path d="M1100,146 L1100,190" fill="none" stroke="#dfe3e6" stroke-width="4.5" stroke-linecap="round"/>
+<path d="M1100,146 L1100,190" fill="none" stroke="#006dc3" stroke-width="2.5" stroke-linecap="round" class="flow fast" marker-end="url(#ah-info)"/>
+<text x="1108" y="172" class="m" font-size="11.5" font-weight="400" text-anchor="start" style="fill:#006dc3">tool calls</text>
+<path d="M1100,302 L1100,350" fill="none" stroke="#dfe3e6" stroke-width="4.5" stroke-linecap="round"/>
+<path d="M1100,302 L1100,350" fill="none" stroke="#006dc3" stroke-width="2.5" stroke-linecap="round" class="flow fast" marker-end="url(#ah-info)"/>
+<path d="M940,470 C970.0,470 970.0,410 1000,410" fill="none" stroke="#dfe3e6" stroke-width="4" stroke-linecap="round" stroke-dasharray="3 5"/>
+<path d="M940,470 C970.0,470 970.0,410 1000,410" fill="none" stroke="#a65700" stroke-width="2" stroke-linecap="round" class="flow slow" marker-end="url(#ah-warn)"/>
+<text x="968" y="470" class="m" font-size="11.5" font-weight="400" text-anchor="start" style="fill:#a65700">state</text>
+<path d="M1000,246 C820,246 760,210 620,210" fill="none" stroke="#dfe3e6" stroke-width="4" stroke-linecap="round"/>
+<path d="M1000,246 C820,246 760,210 620,210" fill="none" stroke="#8460d2" stroke-width="2" stroke-linecap="round" class="flow slow" marker-end="url(#ah-violet)"/>
+<text x="800" y="236" class="m" font-size="11.5" font-weight="400" text-anchor="middle" style="fill:#8460d2">signed receipts</text>
+</svg>

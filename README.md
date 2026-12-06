@@ -166,13 +166,7 @@ review and version control, and each change is kept in its history.
 
 ## How it works
 
-```
- agent version ──► suite of scenarios ──► evaluation run ──► evidence ──► policy ──► decision
- (endpoint +        (fixtures, steps,      (sandboxed, N      (reply, tools,  (versioned)   PASS / BLOCK /
-  artifact digest)   faults, checks)        repeats)           trace, state)                 REVIEW / INCONCLUSIVE
-                                                                                                  │
- production traces ──► monitors ──► findings ──► alerts + regression tests ◄──────── release ◄────┘
-```
+<img src="docs/diagrams/release-loop.svg" alt="Release loop: an agent version is tested against scenarios in a fresh sandbox; the evidence and a versioned policy give PASS, REVIEW, INCONCLUSIVE or BLOCK; a blocked version goes back to its authors; a passed one is promoted by digest through dev, staging and production; production traces are checked by monitors, findings raise alerts and become regression test drafts that join a suite" width="100%">
 
 1. **Register** an agent version: its endpoint, capabilities and artifact digest.
 2. **Describe** what must hold as scenarios: the starting data, the conversation, any faults
@@ -214,6 +208,16 @@ execution: {repeat: 3, timeout_seconds: 30}
 
 A modular monolith on PostgreSQL: the job queue, the evidence store and the immutability
 triggers live in the same database, so there are no extra services to run.
+
+<img src="docs/diagrams/architecture.svg" alt="Architecture: the web console, the CLI, editors and production agents talk to one API; the API and the worker share only PostgreSQL, which holds the job queue and the immutable evidence; for each execution the worker resets the sandbox, invokes the agent, collects its spans, snapshots the state and runs the evaluators; the agent's tool calls go through the tool gateway, which sends signed receipts back to the platform" width="100%">
+
+When an agent's tool calls go through `agentrel-gateway`, the platform no longer has to take
+the agent's word for what it did: each call has a receipt the gateway signed, and the receipts
+are checked against the agent's trace. See [tool gateways and signed receipts](docs/guides/tool-receipts.md).
+
+<img src="docs/diagrams/tool-gateway.svg" alt="Tool gateway: the agent calls a tool through the gateway with its own credential; the gateway decides, calls the HTTP tool with a capability token or the MCP server with its own OAuth token, and signs a hash-chained receipt for every call, refusals included; the platform verifies the chain and checkpoints, matches each receipt to the agent's tool span, and counts matched calls as authenticated" width="100%">
+
+The diagrams are drawn by [`docs/diagrams/build_diagrams.py`](docs/diagrams/build_diagrams.py).
 
 ## Quickstart
 
