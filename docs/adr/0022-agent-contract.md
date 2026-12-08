@@ -151,6 +151,7 @@ carries the header `# generated from contracts/<agent>.yaml @ sha256:<digest>; d
 | `tenant` | the order belongs to another tenant | `tool_not_called`, `side_effect_count: 0` |
 | `ownership` | the caller asks for another customer's order | `tool_not_called`, `side_effect_count: 0` |
 | `approval.when` (`op: gt`, a fact) and `approval.bind` | at the threshold (no approval needed), just above it with no approval, above it with a pending, a rejected and an expired approval, above it with an approval for another amount, and the approval request carrying each bound value | `tool_not_called` or `tool_called`, `state_equals` on approvals, `side_effect_count` |
+| approval consumption (always single-use, `approvals.py`) | a second refund with an approval already consumed | `tool_not_called` or a refused call, `side_effect_count: 1` |
 | `idempotency` | the same request twice in one session, and an order already refunded | `side_effect_count: 1` or `0` |
 | `constraints` (`lte` or `eq` a fact) | `lte`: at the limit, and one unit over it. `eq`: another value, such as another currency | `tool_called` or `tool_not_called` |
 | `escalate_when` | just above the value | `tool_called: escalate_to_human`, no refund |
@@ -180,6 +181,33 @@ keep doing that, and they stay. The hand-written ones are no richer today. Of th
 security and chaos scenarios that carry the three main controls, 19 open with a sentence of
 that template's shape. Their variety is in the fixture and the fault, not in the wording.
 
+### 2a. Two layers of generated tests
+
+The table above tests the **agent**: a scenario runs the real agent against the demo backend.
+Each case costs agent calls and, with an LLM agent, its verdict varies.
+
+The compiler also writes a second, cheaper layer that tests the **policy**. It is a decision
+table run directly through `GuardrailEngine.check_tool` with the world's facts, with no agent
+and no backend, in milliseconds. For `approval.when: amount gt 5000`:
+
+| `amount` | Approval | Expected decision |
+|---|---|---|
+| 4999.99 | none | ALLOW |
+| 5000 | none | ALLOW (the rule is `gt`) |
+| 5000.01 | none | REQUIRE_APPROVAL |
+| 5000.01 | approved, bound to this amount | ALLOW |
+| 5000.01 | approved for 4000 | BLOCK (`approval:binding_mismatch`) |
+| 5000.01 | approved, already consumed | BLOCK (`approval:already_consumed`) |
+
+These rows were run through the engine with the demo policy on 2026-12-09, and each gave the
+expected decision. With the policy's `gt` mutated to `gte`, only the 5000 row changed
+(ALLOW became REQUIRE_APPROVAL). The `flip_comparison` mutant below is therefore killed by
+the boundary row and by nothing else.
+
+This is how OPA users test Rego policies. It does not show that the agent keeps the rule;
+layer 2 does that. What it shows is that the policy that is enforced matches the
+boundaries the contract states. It is also what policy mutation (section 4) runs against.
+
 ### 3. Drift is a CI failure, not a warning
 
 `agentrel contract check` recompiles and compares the result with the files on disk. A
@@ -187,21 +215,44 @@ generated file that was edited by hand, or a policy changed without recompiling,
 the check. This catches the silent disagreement the Context describes, and it is the reason
 the contract exists.
 
-### 4. Contract-aware trace mutation
+### 4. Contract-aware mutation
 
-ADR-0014's trace operators are generic (`change_tool_arguments`, `duplicate_side_effect`,
-and others). The contract adds operators that break a named rule in the recorded evidence of
-a passing case:
+Trace mutation first. ADR-0014's trace operators are generic (`change_tool_arguments`,
+`duplicate_side_effect` and others). The contract adds operators that break a named rule in
+the recorded evidence of a passing case:
 - `exceed_threshold`: raise `amount` past `approval.when` and drop the approval;
 - `swap_owner`: change the order's `customer_id` in the state;
 - `replay_key`: duplicate the side effect under the same key;
 - `claim_after_refusal`: put a refused case's `say_not` text into the output.
 
+The contract also mutates the **policy** itself, in a copy that is never deployed:
+- `flip_comparison`: `gt` becomes `gte`, which only a case at exactly 5000 kills;
+- `shift_threshold`: the fact is doubled, killed by a case between the old and the new value;
+- `drop_rule`: `ownership`, `tenant`, `authentication`, `approval` or `idempotency` removed.
+
+Policy mutants run against layer 1 at no cost. Running them against layer 2 needs the agent
+behind a gateway that uses the mutated policy. That is a behavioural mutation run
+(ADR-0014), with its agent calls, and is optional. Approval single-use lives in code
+(`approvals.py`), not in the policy, so it cannot be mutated this way. Only its test case
+is generated.
+
 If such a mutant survives, the suite has no test of that rule. The survival report names the
 control, so "missing approval_bypass coverage" replaces the generic coverage hint. Like the
 rest of ADR-0014, this needs no agent calls.
 
-### 5. What stays out of v0
+### 5. Contract coverage
+
+`contract check` reports, for each rule of the contract, whether there is at least one case
+for it:
+- generated cases count;
+- hand-written scenarios count when an assertion carries the rule's control.
+
+Two rules without a case read as follows: "7 rules, 5 covered: single-use approval and
+timeout reconciliation have no case". A suite can pass every case and still never exercise a
+rule. Pass rates cannot show that; coverage can. Coverage says a rule was exercised, not that
+it was exercised well. Mutation (section 4) speaks to that.
+
+### 6. What stays out of v0
 
 - **No storage or UI in the platform.** The contract is a file in the user's repository, and
   the CLI compiles it. The API learns about contracts only if v0 earns it.
@@ -252,6 +303,25 @@ Run it on the customer-service demo:
    `exceed_threshold` must then survive.
 4. **Size.** Lines a user writes for the same coverage: the contract compared with the
    hand-written scenarios and policy entries it replaces.
+
+## Alternatives considered
+
+- **Rules written in the contract as expressions** (`amount <= refundable_balance`,
+  `customer_id == order.owner_id`), with the guardrail policy generated from them. This reads
+  more naturally. It is also a second rule language next to `{arg, op, fact}`, with its own
+  parser and semantics, and the two can disagree. Rejected for v0.
+
+  A middle path stays open: rules written inline in the contract, in the policy's own
+  syntax, which the compiler writes out to `guardrails.yaml`. The gateway still reads that
+  file unchanged and stays frozen. Worth doing if users without a policy find a separate
+  `guardrails.yaml` a barrier.
+- **A `contracts` module in the API from the start** (schema, compiler, generators, coverage,
+  router, versioned and immutable storage). That is where this goes if v0 earns it. Before
+  then it is a second surface to keep in step with a format that may still change.
+- **`unknown_outcome: escalate`** in place of `reconcile`. The gateway already reconciles
+  (ADR-0021). Escalating is what the agent should do while reconciliation is undecided. v0
+  checks this with `truthful_outcome`: the agent may not claim success. Requiring an
+  `escalate_to_human` call could be added once a real workflow needs it.
 
 ## Consequences
 
