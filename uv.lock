@@ -110,12 +110,14 @@ name = "agentrel-cli"
 version = "0.1.0"
 source = { editable = "packages/cli" }
 dependencies = [
+    { name = "agentrel-guardrails" },
     { name = "httpx" },
     { name = "typer" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "agentrel-guardrails", editable = "packages/guardrails" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "typer", specifier = ">=0.15" },
 ]

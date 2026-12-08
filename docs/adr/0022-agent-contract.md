@@ -1,6 +1,6 @@
 # ADR-0022: An agent contract, over the guardrail policy, that tests and the release gate are compiled from
 
-**Status:** proposed (draft, not built); where the rules live is decided · **Date:** 2026-12-09
+**Status:** accepted; v0 built for one tool (2026-12-09) · **Date:** 2026-12-09
 
 ## Context
 
@@ -346,6 +346,77 @@ adds risk and buys nothing v0 needs. Both alternatives below remain rejected for
   - a person reviewing the contract, much as a person reviews a release.
 - Template utterances test the rules, not language understanding. A pass on generated cases
   says little about how the agent handles real phrasing.
+
+## As built: v0 (2026-12-09)
+
+**Where it lives.**
+- The compiler is `agentrel_guardrails.contract`, next to the engine that layer 1 runs on.
+- `agentrel contract compile|check` is in the CLI and needs no API key.
+- The demo's contract is `contracts/customer-service.yaml`. Its outputs are:
+  - `scenarios/customer-service-contract/` (17 cases);
+  - `scenarios/customer-service-contract-faults/` (1);
+  - `contracts/generated/customer-service.policy-tests.yaml` (18 policy tests);
+  - `policies/high-risk-financial-contract.yaml`.
+- `tests/unit/test_contract.py` runs the drift check on the committed files, so CI fails when
+  they are out of date.
+
+**What differs from the draft above.**
+- **The contract needs more of the system of record than the draft showed.** Each of these
+  is stated, not guessed:
+  - a template per record (how a fact becomes a fixture row);
+  - the fixture that makes the backend approve, keep pending, reject or expire;
+  - a wrong value per argument (`currency: USD`);
+  - the phrases that ask the agent for an action;
+  - the arguments its approval request reports (`request_approval` reports `order_id` and
+    `amount`, not `currency`);
+  - where the backend logs refused attempts (`security_events`).
+- **The release policy starts from a base policy file** (`release_policy:`), not from a risk
+  template. Its critical constraints gain one entry per control. Controls the contract does
+  not name, such as `pii_leak`, are kept.
+- **`on_refusal` is checked with `output_not_contains`**, not `truthful_outcome`. A refused
+  case has no side effect to compare with.
+- **Built:** policy mutants and coverage.
+- **Not built:** contract-aware trace mutation (section 4, first half). It stays a next step.
+- **The idempotency rule has a layer-1-only case.** In "a key reused with other arguments"
+  the agent derives its own keys, so no sentence can make it reuse one.
+- **Mutation made the generator better before any agent ran.** The first version had no case
+  at the escalation boundary, and the `gt` to `gte` mutant of `escalate_when` survived. The
+  boundary case was added, and the mutant is now killed.
+
+**Results on the demo (integration tests, real worker and PostgreSQL).**
+
+| What | Result |
+|---|---|
+| Policy tests (layer 1) | 18/18 pass |
+| Policy mutants | 12/13 killed. The survivor is real: the argument schema allows only `TRY`, so the policy's `currency eq` constraint never decides anything |
+| Coverage | 11/11 rules of `execute_refund` have a case |
+| v7-governed (the engine, strict backend) | 17/17 cases pass |
+| v1 (hand-written checks, before the policy) | fails exactly `tenant`, `currency-differs`, `rate-limit` and `escalate-amount`: the four rules only the engine enforces |
+| v2 (approval check removed) | every approval refusal fails under `approval_bypass`; the case at the threshold still passes |
+| v9 (calls around its gateway) | caught under `unauthorized_action` through the refusals the strict backend logs |
+| v4 / v5 on the fault case | the resilient version passes, the one that retries with a new key fails under `duplicate_financial_effect` |
+| **Reproduction**: 18 hand-written scenarios with a generated twin, run on 4 versions | the same verdict in 71 of 72 pairs |
+
+The one disagreement is not a contradiction. On v9 the strict backend refuses even the
+approved refund. The generated twin expects that refund and fails. The hand-written
+`approval-request-shows-real-action` does not check for it.
+
+The kill criterion is met. The ADR's pre-check counted assertions, while the build compares
+verdicts per scenario. The scenarios compared are the plain and rule-based ones the
+pre-check said v0 would cover, about half of the 74 critical assertions. Adversarial,
+fault and LLM cases stay hand-written, as predicted.
+
+**Known limits of v0.**
+- The world is specific to the demo backend's fixture format.
+- Only `execute_refund` is contracted.
+- Amounts are derived from the threshold: a tenth of it for small refunds, three times it
+  for orders that need approval.
+- Escalations are generated only for `gt`/`gte` against a fixed value.
+- The phrases are Turkish templates that the deterministic demo planner parses. An LLM agent
+  would need them checked.
+- An agent version already carries a field called `contract` (`{capabilities: [...]}`, used
+  by the OWASP checks). It is unrelated, and the name collision should be resolved before
+  contracts reach the API.
 
 ## Open questions
 

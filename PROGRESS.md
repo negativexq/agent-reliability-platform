@@ -1332,7 +1332,30 @@ span over it is a contradiction); the `outcome_unknown` finding cleared on any r
 (now only on one the chain verifies and none disagrees with). The gateway is frozen after this
 (ADR-0021): further reviews of it fix only what can lose money or let false evidence count.
 
+## Agent contract v0 (2026-12-09)
+
+ADR-0022, built for `execute_refund` of the customer-service demo:
+- `agentrel_guardrails.contract` and `agentrel contract compile|check`;
+- `contracts/customer-service.yaml`, which compiles to 17 scenarios, 1 fault case, 18 policy
+  tests and a release policy;
+- the guide `docs/guides/agent-contracts.md`.
+
+The rules stay in `guardrails.yaml`. Results:
+- the policy tests all pass, 12 of 13 policy mutants are killed, and 11 of 11 rules have a
+  case;
+- the governed agent passes every case, and each version with a planted defect fails under
+  its control;
+- 18 hand-written scenarios with a generated twin give the same verdict in 71 of 72 runs
+  across four versions.
+
+Two findings came out of it:
+- the policy's currency constraint never decides anything, because the argument schema
+  already allows only TRY;
+- v1 does not enforce the tenant, currency, escalation and rate-limit rules.
+
+Contract-aware trace mutation is not built yet.
+
 ## Next recommended step
 
 Phase 6 is done except periodic deployment health monitoring with auto-rollback, which stays
-deferred. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Tool gateway (ADR-0021) stages 1 to 5 are done and the gateway is frozen (see ADR-0021 and known limitations); invariant tests over the receipt rules are the one piece of it worth doing before a production user. A Presidio adapter (names, addresses) stays in the backlog. Proposed next: an agent contract (ADR-0022, draft) compiled into scenarios and the release policy, tried on customer-service first, with a kill criterion.
+deferred. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Tool gateway (ADR-0021) stages 1 to 5 are done and the gateway is frozen (see ADR-0021 and known limitations); invariant tests over the receipt rules are the one piece of it worth doing before a production user. A Presidio adapter (names, addresses) stays in the backlog. Agent contract v0 (ADR-0022) is built for one tool. Next for it: contract-aware trace mutation, then a second tool or agent to test that the format generalizes.

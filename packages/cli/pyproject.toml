@@ -2,7 +2,10 @@
 name = "agentrel-cli"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = ["httpx>=0.28", "typer>=0.15"]
+dependencies = ["httpx>=0.28", "typer>=0.15", "agentrel-guardrails"]
+
+[tool.uv.sources]
+agentrel-guardrails = { workspace = true }
 
 [project.scripts]
 agentrel = "agentrel_cli.main:app"

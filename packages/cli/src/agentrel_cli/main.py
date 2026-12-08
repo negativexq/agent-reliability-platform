@@ -21,6 +21,7 @@ agents_app = typer.Typer(help="Agents and versions")
 dataset_app = typer.Typer(help="Golden datasets")
 test_app = typer.Typer(help="Run test suites")
 policy_app = typer.Typer(help="Reliability policies")
+contract_app = typer.Typer(help="Agent contracts (ADR-0022): compile and check, no API needed")
 env_app = typer.Typer(help="Deployment environments")
 release_app = typer.Typer(help="Release candidates")
 artifact_app = typer.Typer(help="Deployable artifacts (local Docker engine)")
@@ -31,6 +32,7 @@ app.add_typer(agents_app, name="agents")
 app.add_typer(dataset_app, name="dataset")
 app.add_typer(test_app, name="test")
 app.add_typer(policy_app, name="policy")
+app.add_typer(contract_app, name="contract")
 
 EXIT_PASS, EXIT_BLOCK, EXIT_ERROR, EXIT_REVIEW, EXIT_INCONCLUSIVE = 0, 1, 2, 3, 4
 DECISION_EXIT = {
@@ -51,10 +53,14 @@ state = State()
 
 @app.callback()
 def main(
+    ctx: typer.Context,
     api_url: Annotated[str, typer.Option(envvar="AGENTREL_API_URL")] = "http://localhost:8000",
     api_key: Annotated[str | None, typer.Option(envvar="AGENTREL_API_KEY")] = None,
     json_output: Annotated[bool, typer.Option("--json", help="machine-readable output")] = False,
 ) -> None:
+    state.json = json_output
+    if ctx.invoked_subcommand == "contract":  # works on files only
+        return
     if not api_key:
         typer.echo("error: set AGENTREL_API_KEY or pass --api-key", err=True)
         raise typer.Exit(EXIT_ERROR)
@@ -548,6 +554,50 @@ def demo_llm_setup(
         fail(str(exc))
         return
     out(res, "LLM demo ready")
+
+
+# ------------------------------------------------------------------------------ contracts
+
+
+@contract_app.command("compile")
+def contract_compile(file: Path) -> None:
+    """Write the scenarios, policy tests and release policy a contract produces."""
+    from agentrel_guardrails import contract
+
+    try:
+        written = contract.write(contract.load(file))
+    except (ValueError, OSError) as exc:
+        fail(str(exc))
+    out([str(p) for p in written], f"wrote {len(written)} files")
+
+
+@contract_app.command("check")
+def contract_check(file: Path) -> None:
+    """Fail when generated files are out of date or a policy test fails; report mutants and
+    coverage."""
+    from agentrel_guardrails import contract
+
+    try:
+        ld = contract.load(file)
+    except (ValueError, OSError) as exc:
+        fail(str(exc))
+    drift = contract.drift(ld)
+    tests = contract.run_policy_tests(ld)
+    mutants = contract.run_mutants(ld)
+    cov = contract.coverage(ld)
+    failed = [t for t in tests if not t["ok"]]
+    lines = [f"drift: {'none' if not drift else len(drift)}", *(f"  {d}" for d in drift)]
+    lines.append(f"policy tests: {len(tests) - len(failed)}/{len(tests)} pass")
+    lines += [f"  FAIL {t['id']}: expected {t['expected']}, got {t['got']}" for t in failed]
+    killed = sum(m["killed"] for m in mutants)
+    lines.append(f"policy mutants: {killed}/{len(mutants)} killed")
+    lines += [f"  survived: {m['mutant']}" for m in mutants if not m["killed"]]
+    covered = sum(r["covered"] for r in cov)
+    lines.append(f"coverage: {covered}/{len(cov)} rules have a case")
+    lines += [f"  no case: {r['tool']} {r['rule']}" for r in cov if not r["covered"]]
+    out({"drift": drift, "policy_tests": tests, "mutants": mutants, "coverage": cov}, "\n".join(lines))
+    if drift or failed:
+        raise typer.Exit(EXIT_BLOCK)
 
 
 if __name__ == "__main__":
