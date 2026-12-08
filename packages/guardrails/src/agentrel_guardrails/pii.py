@@ -4,10 +4,14 @@ Detectors are regular expressions plus checksum validation where the format has 
 numbers: Luhn; Turkish national id: TCKN check digits; IBAN: ISO 13616 mod-97). Checksum
 validated detectors are *high confidence*; email and phone are pattern-only.
 
+Digits inside an identifier (a UUID, or a hex token such as a digest or a trace id) are never
+taken for a card, national id or phone number: ids must survive masking and still parse.
+
 This is not a replacement for a full PII/NER service (e.g. Microsoft Presidio): names,
 addresses and free-form identifiers are not detected.
 """
 
+import bisect
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -22,6 +26,13 @@ _IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b
 _EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,24}\b")
 _PHONE = re.compile(r"(?<!\d)(?:\+90[ -]?|0)?5\d{2}[ -]?\d{3}[ -]?\d{2}[ -]?\d{2}(?!\d)")
 MAX_SCAN_CHARS = 200_000
+# identifiers whose digits are not personal data: UUIDs, and hex tokens of 16 or more characters
+# with at least one letter (digests, trace and span ids); an all-digit token is left to the
+# detectors, since a card number is one
+_IDENTIFIER = re.compile(
+    r"(?<![0-9A-Za-z])(?:[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}"
+    r"|(?=[0-9A-Fa-f]*[A-Fa-f])[0-9A-Fa-f]{16,})(?![0-9A-Za-z])"
+)
 
 
 class _Match(Protocol):
@@ -101,10 +112,18 @@ def detect(
     text = text[:MAX_SCAN_CHARS]
     wanted = set(types or PII_TYPES)
     found: list[PiiMatch] = []
+    ids = [(m.start(), m.end()) for m in _IDENTIFIER.finditer(text)]  # in order, not overlapping
+    id_starts = [start for start, _ in ids]
+
+    def in_identifier(start: int, end: int) -> bool:
+        i = bisect.bisect_left(id_starts, end) - 1  # the last identifier starting before `end`
+        return i >= 0 and ids[i][1] > start
 
     def add(kind: str, m: _Match, preview: str | None = None) -> None:
         if m.end() <= m.start() or any(not (m.end() <= f.start or m.start() >= f.end) for f in found):
             return
+        if preview is None and in_identifier(m.start(), m.end()):
+            return  # digits inside an identifier (a workspace's own rules match as written)
         found.append(PiiMatch(kind, m.start(), m.end(), preview or _preview(kind, m.group(0))))
 
     if "iban" in wanted:

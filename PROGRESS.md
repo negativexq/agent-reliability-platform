@@ -1,6 +1,6 @@
 # PROGRESS
 
-_Last updated: 2026-12-08_
+_Last updated: 2026-12-09_
 
 ## Current phase
 
@@ -1308,9 +1308,19 @@ signed unknown, the gateway reconciles it as committed, `tool_called execute_ref
 trace whose `lookup_order` span says completed while the tool answered 404 FAILs as *outcome
 differs*, on the trace page too. A gateway stopped, its spool given a torn last line, starts
 again: the fragment is set aside, the chain goes on (start receipt at the same seq), the
-platform verifies it with no gap. Found on the way, not fixed: an integration test failed once
-because a judge version id came back with its middle masked (`6185c*********…`), as if the
-personal-data masker took a run of digits in the UUID for a number to hide.
+platform verifies it with no gap. Found on the way: an integration test failed once because a judge version id came back with
+its middle masked (`6185c*********…`); fixed in the next entry.
+
+## Ids are not personal data (2026-12-09)
+
+The card and phone detectors matched digit runs inside UUIDs and hex digests: about one random
+UUID in 300 (68 in 20,000), a card match across a UUID's groups that passed Luhn, or a
+phone-shaped run in its last group. A masked id no longer parses, which made a release-gate
+integration test fail now and then. Built-in detectors now skip UUIDs and hex tokens (16+
+characters, with a letter); an all-digit token is still a card candidate, and a workspace's own
+rules match as written. Tested on 20,000 random UUIDs and 5,000 digests (no match) and on cards,
+national ids, IBANs, phones and emails next to punctuation (all found). The overlap check is a
+binary search: a text of 5,400 UUIDs scans in 30 ms (827 ms before, from the false matches).
 
 ## Next recommended step
 

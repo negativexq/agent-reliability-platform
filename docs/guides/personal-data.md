@@ -28,7 +28,10 @@ The three checksum-validated types are rarely mistaken for something else, so th
 always masks them. Email and phone are matched by shape alone: they also match support
 addresses and order numbers the agent is meant to share, so a workspace turns them on itself.
 Identifiers held as numbers (a national id stored as an integer in a state snapshot) are
-masked like the same digits in text.
+masked like the same digits in text. Digits inside a UUID or a hex token of 16 characters or
+more with a letter in it (a digest, a trace or span id) are never taken for a card, national id
+or phone number: about one random UUID in 300 holds a run that would pass, and a masked id no
+longer parses. A workspace's own rules still match inside them, as written.
 
 Names, addresses and free-text identifiers are not detected (there is no NER model, no
 Presidio). Use a workspace rule for identifiers with a fixed shape.
