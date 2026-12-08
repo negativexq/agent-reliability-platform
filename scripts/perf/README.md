@@ -42,4 +42,14 @@ uv run alembic upgrade head
 uv run python scripts/perf/pipeline.py --json pipeline-report.json
 ```
 
+## The tool gateway
+
+`gateway.py` measures what a signed receipt costs a tool call: signing, the spool's fsync and
+the intent journal, alone and in whole calls at several concurrency levels, in process against
+a stub upstream. It needs no database:
+
+```bash
+uv run python scripts/perf/gateway.py --dir /path/on/the/spool/disk --json gateway-report.json
+```
+
 Results and what they mean: [docs/guides/performance.md](../../docs/guides/performance.md).

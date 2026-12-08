@@ -66,9 +66,70 @@ claims (p50):
 The fair order groups due jobs by workspace on each claim. With tens of thousands of
 workspaces that each have queued jobs, this grows (124 ms for 50,000 workspaces of one job each).
 
+## The tool gateway
+
+What a signed receipt costs a tool call: `scripts/perf/gateway.py` times signing, the spool
+append and the intent journal one by one, then whole calls through `ToolGateway.call` against a
+stub upstream, at 1, 16 and 64 concurrent calls. It runs in process (no HTTP, no platform) and
+takes about 2 minutes. Measured on 2026-12-08, same machine as above: on macOS (APFS, the
+internal SSD) and on Linux in Docker Desktop (ext4 on the VM's disk). Docker's virtual disk is
+not a production disk, so take the Linux numbers as an order of magnitude. Single runs.
+
+The steps alone, per call (ms):
+
+| Step | Linux p50 / p95 / p99 | macOS p50 / p95 / p99 | macOS, F_FULLFSYNC |
+|---|---|---|---|
+| Sign (validate, canonical JSON, Ed25519) | 0.045 / 0.056 / 0.064 | 0.046 / 0.059 / 0.067 | same |
+| of which Ed25519 | 0.025 / 0.029 / 0.035 | 0.026 / 0.033 / 0.039 | same |
+| Spool append (write + fsync) | 0.39 / 0.60 / 0.81 | 0.056 / 0.080 / 0.11 | 3.0 / 3.9 / 4.1 |
+| Intent open (write + fsync + rename + dir fsync) | 0.81 / 1.18 / 1.32 | 0.18 / 0.23 / 0.25 | 7.0 / 8.9 / 9.9 |
+| Intent done (unlink + dir fsync) | 0.38 / 0.56 / 0.69 | 0.059 / 0.071 / 0.081 | 4.0 / 4.9 / 5.0 |
+
+Whole calls (ms, calls/s). *Allowed* goes upstream, so it writes an intent; *refused* is
+signed and spooled only:
+
+| Upstream | Case | Linux c=1 | Linux c=64 | macOS c=64 | macOS c=64, F_FULLFSYNC |
+|---|---|---|---|---|---|
+| instant | allowed | p50 2.0, p99 2.9 · 486/s | p50 2.0, p99 2.7 · 505/s | p50 0.50, p99 0.69 · 1,924/s | p50 15, p99 25 · 63/s |
+| instant | allowed, fsync off | p50 0.24, p99 0.36 · 4,114/s | p50 0.24, p99 0.35 · 4,057/s | p50 0.47, p99 0.63 · 2,099/s | |
+| instant | refused | p50 0.48, p99 0.83 · 2,027/s | p50 0.47, p99 0.92 · 2,047/s | p50 0.14, p99 0.20 · 6,993/s | |
+| 20 ms | allowed | p50 29, p99 34 · 34/s | p50 115, p99 132 · 552/s | p50 34, p99 51 · 1,795/s | p50 944, p99 996 · 68/s |
+| 20 ms | allowed, fsync off | p50 25, p99 28 · 40/s | p50 22, p99 27 · 2,826/s | p50 32, p99 35 · 1,982/s | |
+
+What the numbers say:
+
+- **Signing is not the cost.** About 0.05 ms per receipt, half of it Ed25519 and half
+  validation and canonical JSON. Turning fsync off leaves a call at 0.24 ms on Linux.
+- **fsync is the cost.** An allowed call makes four (spool, intent file, intent directory twice):
+  about 1.6 of its 2.0 ms on Linux. A refused call makes one, plus a directory flush with
+  nothing to flush. The intent journal costs about twice the spool, since it flushes a file and
+  its directory.
+- **The writes block the event loop, so concurrency does not help.** They are synchronous calls
+  inside async handlers. With an instant upstream, Linux stays at about 500 calls/s from c=1 to
+  c=64. With a 20 ms upstream, calls that should overlap queue behind each other's flushes:
+  p50 115 ms at c=64 instead of 22 ms with fsync off, and throughput stops at the same ~550/s.
+  The chain's lock is never waited on (p99 under 0.01 ms): the loop is the bottleneck, not the lock.
+- **On macOS `os.fsync` is not durable.** It does not flush the drive's cache; the numbers with
+  plain fsync are about the same as with fsync off. A flush that survives power loss
+  (`F_FULLFSYNC`) takes 3 to 7 ms per step, and the gateway then completes about 70 calls/s at
+  any concurrency, with p50 944 ms at c=64 behind a 20 ms upstream. The gateway does not use
+  `F_FULLFSYNC`, so on macOS its spool is not power-loss safe. Production gateways belong on Linux.
+- What would help, not done: moving the writes off the loop (a thread, keeping the spool's
+  order), and group commit (one fsync for the receipts of several concurrent calls). One agent
+  making a few calls per second is far from the ceiling; one gateway serving many agents, or a
+  slow disk, is not.
+
+Reproduce, with the spool on the disk you will deploy on:
+
+```bash
+uv run python scripts/perf/gateway.py --dir /path/on/that/disk --json gateway-report.json
+uv run python scripts/perf/gateway.py --upstream-ms 20 --calls 1500
+```
+
 ## Not measured
 
 - OTLP ingestion (`/v1/traces`): only the native `/traces/ingest` was measured.
+- The gateway over HTTP or MCP, with the platform receiving its spool, on a production disk.
 - A real model behind the agent. Model latency would dominate execution time.
 - Several machines, a managed database, or network latency between them.
 - Retention sweeps over large tables. `scripts/perf/seed.py` can produce the data for that.

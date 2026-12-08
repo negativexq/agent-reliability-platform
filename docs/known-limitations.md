@@ -47,6 +47,14 @@ Stated plainly so nobody mistakes them for features.
   receipt counts it (the session died with the process), so its trace stays undecided; nothing
   reconciles the outcome with the system of record. The journal sits on the gateway's disk,
   beside the spool: a lost disk loses both.
+- **The gateway's disk writes block its event loop.** The spool append and the intent journal
+  (four fsyncs per allowed call) run synchronously, so one process completes at most about one
+  call per fsync round, whatever the concurrency: about 500 calls/s on Linux in Docker, about
+  70/s on macOS with a cache-flushing fsync. Under load the calls queue behind each other's
+  flushes (p50 115 ms at 64 concurrent calls with a 20 ms upstream, against 22 ms without
+  fsync). On macOS `os.fsync` does not flush the drive's cache, so a power loss there can lose
+  receipts the gateway reported as written; run gateways on Linux. See
+  [performance](guides/performance.md#the-tool-gateway).
 - **Attestations need the upstream's cooperation.** Only an upstream that signs the receipt id
   the gateway sends gives `verified`; MCP results carry none yet.
 - **Receipt chains detect, they do not prevent.** A stolen gateway key signs valid receipts until
