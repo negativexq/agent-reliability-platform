@@ -206,6 +206,16 @@ class CloseReceipt(_Chained):
     reason: Literal["crashed"] | None = None
 
 
+class StartReceipt(_Chained):
+    """The gateway process started over an existing chain. A gateway keeps its sessions in
+    memory, so their call counters start again from zero here: a closing receipt after it counts
+    only the calls after it. `recovered`: calls it signed on this start as of unknown outcome."""
+
+    kind: Literal["start"]
+    recovered: int = Field(default=0, ge=0)
+    context: CallContext = CallContext()  # names no execution or trace; never sent
+
+
 class Lookup(_Strict):
     """The gateway's call to the system of record that found out what became of a call."""
 
@@ -243,13 +253,13 @@ class Checkpoint(_Strict):
             raise ValueError("digest is empty exactly for an empty chain (seq 0)")
 
 
-Receipt = Annotated[CallReceipt | CloseReceipt | ReconcileReceipt, Field(discriminator="kind")]
+Receipt = Annotated[CallReceipt | CloseReceipt | ReconcileReceipt | StartReceipt, Field(discriminator="kind")]
 _RECEIPT = TypeAdapter(Receipt)
 
 
 def validate_payload(
     payload_type: str, payload: Any
-) -> CallReceipt | CloseReceipt | ReconcileReceipt | Checkpoint:
+) -> CallReceipt | CloseReceipt | ReconcileReceipt | StartReceipt | Checkpoint:
     try:
         if payload_type == RECEIPT_TYPE:
             return _RECEIPT.validate_python(payload)
@@ -371,7 +381,7 @@ def _no_constants(name: str) -> Any:
 class Opened:
     payload_type: str
     payload: dict[str, Any]
-    model: CallReceipt | CloseReceipt | ReconcileReceipt | Checkpoint
+    model: CallReceipt | CloseReceipt | ReconcileReceipt | StartReceipt | Checkpoint
     key_id: str
     digest: str
     raw: bytes = field(repr=False)
@@ -483,6 +493,11 @@ class ReceiptChain:
         if reason is not None:
             body["reason"] = reason
         return self._append(body, at, receipt_id)
+
+    def start(
+        self, *, recovered: int = 0, at: datetime | None = None, receipt_id: UUID | None = None
+    ) -> dict[str, Any]:
+        return self._append({"kind": "start", "recovered": recovered}, at, receipt_id)
 
     def reconcile(
         self, body: dict[str, Any], *, at: datetime | None = None, receipt_id: UUID | None = None

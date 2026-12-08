@@ -430,9 +430,18 @@ Checked against MCP 2026-07-28 and the MCP SDK for Python 2.3.
   it judges how the agent answered the failure it saw. Making a stop visible rather than leaving a gap follows audit-log practice (a stopped
   CloudTrail trail starts a new digest chain); signing the stop as a receipt is this design's
   own choice.
-- **Not done:** a session with no call in flight when the gateway stopped gets no crashed
-  close, and its later close counts only the calls after the restart, so its trace stays
-  undecided.
+- **Every gateway start after the first signs a `start` receipt** (`recovered`: how many
+  unknown calls it signed on the way up), after recovery and before any call. A session with
+  no call in flight when the gateway stopped gets no crashed close, but its later close counts
+  only the calls after the start, and the platform counts the same way
+  (`trace_receipt_match` 1.4.0: coverage compares the close's count with the calls signed
+  after the latest crashed close or start before it). A trace whose calls straddle a restart
+  is now decided. A new chain (seq 0) signs no start: there is nothing before it to count
+  from. Migration 0027 lets the receipt table hold the kind.
+- **An execution checked before its late receipts arrived says to run it again.** The stored
+  results stay as they were (they are what the checks saw); the late list tells the reader to
+  run the case again with the gateway back, and every row without a receipt reads *no receipt
+  when the checks ran* rather than a contradiction.
 
 ## Rejected
 

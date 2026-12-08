@@ -1269,6 +1269,26 @@ before the gateway was back: the results stayed undecided, and the execution lis
 that came later (the refund *took effect*, the crashed close). Checked in the console, also on
 mobile and in the light theme.
 
+## Sessions counted across a gateway restart; re-run hint (2026-12-08)
+
+Every gateway start after the first signs a `start` receipt (how many unknown calls it
+recovered), so a session's close after a restart is counted from it: `trace_receipt_match`
+1.4.0 compares the close's count with the calls after the latest crashed close or start. A
+trace whose calls straddle a clean restart was left undecided before; now it is decided.
+Migration 0027 adds the kind (the dev database needs `alembic upgrade head`). An execution
+checked before its receipts arrived lists them and says to run the case again; every row
+without a receipt then reads *no receipt when the checks ran*. The gateway page shows *gateway
+started · N call(s) recovered*.
+
+Tried with real processes (throwaway database): a production session of two calls, the gateway
+stopped with SIGTERM and started again, two more calls, then the close (`calls: 2`): the chain
+reads call, call, start, call, call, close, and the monitor's match PASSes counted from the
+start. Leaving a call out of the trace, before or after the restart, FAILs it. The mid-call
+SIGKILL evaluation gives crashed close, start (`recovered: 1`), reconcile, with the same results
+as before. In the console the first try showed completed calls as a red *no receipt* while their
+receipts were in the late list below them; fixed. Truncated receipt labels on the gateway page now
+carry their full text. Checked on desktop and mobile, dark and light.
+
 ## Next recommended step
 
 Phase 6 is done except periodic deployment health monitoring with auto-rollback, which stays

@@ -60,7 +60,7 @@ def test_a_reconciled_call_shows_what_became_of_it(admin_page, client, api):
     expect(the_call).not_to_contain_text("outcome unknown")
 
 
-def test_a_session_closed_after_a_crash_says_so(admin_page, client, api):
+def test_a_crash_and_the_restart_after_it_say_so(admin_page, client, api):
     _agent(api)
     key = Ed25519PrivateKey.generate()
     reg = api.post("/gateways", {"name": "gw-pay", "agent": "pay-agent", "keys": [_key_in(key)]})
@@ -68,13 +68,19 @@ def test_a_session_closed_after_a_crash_says_so(admin_page, client, api):
     envelopes = [
         chain.call(_call(tool="lookup_order")),
         chain.close({"session_id": "s-1", "trace_id": "a" * 32}, calls=1, reason="crashed"),
+        chain.start(recovered=1),
         chain.close({"session_id": "s-2", "trace_id": "b" * 32}, calls=0),
+        chain.start(),
     ]
     out = api_for(client, reg["api_key"]).post("/tool-receipts", {"envelopes": envelopes})
-    assert [x["status"] for x in out["results"]] == ["accepted"] * 3
+    assert [x["status"] for x in out["results"]] == ["accepted"] * 5
 
     page = admin_page
     page.goto(f"/gateways/{reg['id']}")
     rows = page.get_by_role("row")
     expect(rows.filter(has_text="close · after crash")).to_have_count(1)
     expect(rows.filter(has_text="close · 0 call(s)")).to_have_count(1)
+    recovered = rows.filter(has_text="gateway started · 1 call(s) recovered")
+    expect(recovered).to_have_count(1)
+    expect(recovered).to_contain_text("sessions counted again from here")
+    expect(rows.filter(has_text="gateway started").filter(has_not_text="recovered")).to_have_count(1)

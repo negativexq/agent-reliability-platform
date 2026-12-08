@@ -384,7 +384,7 @@ def test_an_evaluation_run_checks_the_tool_path_again_on_reconciled_calls(monkey
     outcome = ExecutionOutcome("failed", TRACE, outputs=["iade edildi"], spans=spans, context=ctx)
     outcome.results = [run_assertion(Assertion.model_validate(a), ctx, "high") for a in case["assertions"]]
     assert [r.status for r in outcome.results] == ["FAIL", "PASS"]
-    monkeypatch.setattr(service, "_receipts_for", lambda *a: (receipts, set(), None))
+    monkeypatch.setattr(service, "_receipts_for", lambda *a: (receipts, set(), None, []))
     monkeypatch.setattr(service.get_settings(), "receipt_wait_s", 0)
     service.add_receipt_evidence(outcome, case, None, "cs-gateway")
     called, contains, match = outcome.results
@@ -432,7 +432,7 @@ def test_after_a_crashed_close_only_the_calls_after_it_are_counted():
     ev = match_receipts(TRACE, spans, {}, [*receipts, close(5, 1)])
     assert ev.covered  # one call since the restart, one counted
     ev = match_receipts(TRACE, spans, {}, [*receipts, close(5, 3)])
-    assert not ev.covered and "after the gateway's crash (seq 3)" in ev.result().reason
+    assert not ev.covered and "after the gateway started again (seq 3)" in ev.result().reason
 
 
 def test_a_failed_call_that_never_reached_the_gateway_is_not_a_contradiction():
@@ -465,3 +465,26 @@ def test_tool_order_reads_a_reconciled_call_as_completed():
     ctx = EvaluationContext(TRACE, [], spans, {"trajectory": True}, reconciled=ev.reconciled)
     r = ToolOrder().evaluate(ctx, p)
     assert r.status == "PASS" and "completes before every" in r.reason
+
+
+def test_a_close_after_a_restart_counts_the_calls_since_the_start():
+    """A deploy restarts the gateway mid-session: the new process's close counts only the calls
+    it signed itself, and its start receipt (which names no trace) tells the platform so."""
+    spans, receipts = two_calls()
+    receipts = [*receipts[:2], close(4, 1)]  # one call before the restart (seq 1), one after
+    receipts[1]["seq"] = 3
+    receipts[1]["payload"]["seq"] = 3
+    ev = match_receipts(TRACE, spans, {}, receipts)
+    assert not ev.covered and "names 1 call(s), 2 receipt(s) arrived" in ev.result().reason
+    ev = match_receipts(TRACE, spans, {}, receipts, starts=[2])
+    assert ev.covered and ev.matched and ev.counted_from == 2
+    assert ev.result().evidence["counted_from_seq"] == 2
+    # a start after the close changes nothing for it
+    assert not match_receipts(TRACE, spans, {}, receipts, starts=[5]).covered
+    # nor does a start before the session's first call, other than counting from it
+    assert match_receipts(TRACE, spans, {}, [*receipts[:2], close(4, 2)], starts=[0]).covered
+    # a session closed after the restart with no call since: every call is before the start
+    ev = match_receipts(
+        TRACE, spans, {}, [receipts[0], call(2, "2" * 16, "execute_refund", REFUND), close(4, 0)], starts=[3]
+    )
+    assert ev.covered

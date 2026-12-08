@@ -297,3 +297,13 @@ def test_a_reconcile_receipt_says_what_became_of_a_call_of_unknown_outcome(gw, a
     assert _statuses(_send(gw, again)) == [("accepted", None)]
     items = {x["seq"]: x for x in api.get(f"/gateways/{gw['reg']['id']}/receipts")["items"]}
     assert items[1]["reconciled"]["outcome"] == "not_committed" and items[1]["reconciled"]["differs"] is True
+
+
+def test_a_start_receipt_is_accepted_and_shown_in_the_chain(gw, api):
+    """A gateway that starts again over its chain says so; the receipt names no trace."""
+    g, chain = gw["reg"], gw["chain"]
+    out = _send(gw, chain.call(_call()), chain.start(recovered=0))
+    assert [x["status"] for x in out["results"]] == ["accepted", "accepted"]
+    items = api.get(f"/gateways/{g['id']}/receipts")["items"]
+    start = next(x for x in items if x["kind"] == "start")
+    assert start["seq"] == 2 and start["trace_id"] is None and start["payload"]["recovered"] == 0

@@ -18,8 +18,9 @@ platform matches the gateway's signed receipts for the execution's trace to thos
   verified (present and linked from seq 1) through the trace's last receipt, so no receipt
   before them is missing or forked;
 - a gateway that stopped with a call of the session in flight closes it when it starts again
-  (`reason: crashed`): every call before that receipt is in the chain. It forgot the session,
-  so a later closing receipt counts only the calls after the crashed close.
+  (`reason: crashed`): every call before that receipt is in the chain. A gateway forgets its
+  sessions whenever its process starts again, and signs a `start` receipt when it does, so a
+  closing receipt counts only the calls after the latest start (or crashed close) before it.
 
 When every call matches and the execution is covered, the spans' tool path is the gateway's, and
 the checks that read it are `authenticated`. Pure: no I/O.
@@ -33,8 +34,8 @@ from agentrel_guardrails import receipts as rc
 from agentrel_api.modules.evaluations.evaluators.base import EvaluationResult, Status
 
 EVALUATOR = "trace_receipt_match"
-VERSION = "1.3.0"  # 1.1: covered only over a verified chain; 1.2: reconcile receipts;
-# 1.3: a session the gateway closed after a crash
+VERSION = "1.4.0"  # 1.1: covered only over a verified chain; 1.2: reconcile receipts;
+# 1.3: a session the gateway closed after a crash; 1.4: closes count from the gateway's start
 CONTROL = "tool_receipts"
 # problems that stand whether or not the execution is covered: a receipt is never made up
 DEFINITE = {
@@ -77,6 +78,7 @@ class ReceiptEvidence:
     calls: int = 0  # call receipts for the trace
     closed_calls: int | None = None  # what the latest closing receipt says
     crashed_seq: int | None = None  # the latest close the gateway signed after a crash
+    counted_from: int | None = None  # the start (or crashed close) the latest close counts from
     last_seq: int | None = None  # the trace's newest receipt
     verified_seq: int | None = None  # the gateway's verified chain head; None: not consulted
     rows: list[dict[str, Any]] = field(default_factory=list)
@@ -120,6 +122,7 @@ class ReceiptEvidence:
             "last_seq": self.last_seq,
             "chain_verified_seq": self.verified_seq,
             **({"closed_after_crash_seq": self.crashed_seq} if self.crashed_seq is not None else {}),
+            **({"counted_from_seq": self.counted_from} if self.counted_from is not None else {}),
             **({"failed_without_receipt": self.unsigned_failed} if self.unsigned_failed else {}),
             "problems": counted[:20],
             **({"reconciled": dict(sorted(self.reconciled.items()))} if self.reconciled else {}),
@@ -144,7 +147,7 @@ class ReceiptEvidence:
                 if self._crash_closed_last
                 else f"not covered: the closing receipt names {self.closed_calls} call(s), "
                 f"{self._after_crash} receipt(s) arrived"
-                + (f" after the gateway's crash (seq {self.crashed_seq})" if self.crashed_seq else "")
+                + (f" after the gateway started again (seq {self.counted_from})" if self.counted_from else "")
                 if self.closed_calls != self._after_crash
                 else f"not covered: the gateway's chain is verified to seq {self.verified_seq}, "
                 f"this trace's receipts go to seq {self.last_seq} (a receipt before them is missing)"
@@ -179,6 +182,7 @@ class ReceiptEvidence:
             "last_seq": self.last_seq,
             "chain_verified_seq": self.verified_seq,
             "closed_after_crash_seq": self.crashed_seq,
+            "counted_from_seq": self.counted_from,
             "problems": self._counted()[:50],
             "rows": self.rows[:500],
             "enforced_tools": sorted(self.enforced_tools),
@@ -224,10 +228,12 @@ def match_receipts(
     gateway: str | None = None,
     known_enforced: set[str] | None = None,
     verified_seq: int | None = None,
+    starts: list[int] | None = None,
 ) -> ReceiptEvidence:
     """`receipts`: the gateway's receipts for the trace, each `{seq, kind, payload,
     attestation}`. `digests`: argument digests of tool spans taken before masking, by span id.
-    `verified_seq`: the gateway's verified chain head; the trace is covered only up to it."""
+    `verified_seq`: the gateway's verified chain head; the trace is covered only up to it.
+    `starts`: seqs of the gateway's `start` receipts among the trace's (they name no trace)."""
     ev = ReceiptEvidence(trace_id, gateway, verified_seq=verified_seq)
     ev.last_seq = max((r["seq"] for r in receipts), default=None)
     calls = sorted((r for r in receipts if r["kind"] == "call"), key=lambda r: r["seq"])
@@ -245,10 +251,13 @@ def match_receipts(
         last = closes[-1]
         crashed = [c["seq"] for c in closes if c["payload"].get("reason") == "crashed"]
         ev.crashed_seq = max(crashed, default=None)
-        after = [c for c in calls if c["seq"] > (ev.crashed_seq or 0)]
+        # the gateway's session counters start from zero at each start and crashed close
+        ev.counted_from = max((s for s in [*crashed, *(starts or ())] if s < last["seq"]), default=None)
+        after = [c for c in calls if c["seq"] > (ev.counted_from or 0)]
         ev._after_crash = len(after)
         ev.closed_calls = int(last["payload"].get("calls") or 0)
         if last["seq"] == ev.crashed_seq:
+            after = [c for c in calls if c["seq"] > last["seq"]]
             # every call before it is in the chain; one after it needs a closing receipt
             ev._crash_closed_last = True
             ev.covered = not after and ev.chain_verified

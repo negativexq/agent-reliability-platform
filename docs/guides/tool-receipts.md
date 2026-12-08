@@ -202,10 +202,12 @@ down) is shown as *never reached the gateway* and does not fail `trace_receipt_m
 
 The restarted gateway also closes each session that had a call in flight (`close` with
 `reason: crashed`, shown as *close · after crash*): every call it made for the session before
-it stopped is in the chain before that receipt. It forgot the session, so if the agent goes on,
-the gateway's next close of the session counts only the calls after the restart, and so does
-the platform. A session with no call in flight when the gateway stopped is not closed this
-way, and its trace stays undecided.
+it stopped is in the chain before that receipt. Every start after the first then signs a
+`start` receipt (*gateway started*, with the number of calls it recovered), whether it stopped
+cleanly or crashed. The gateway forgot its sessions, so if the agent goes on, its next close of
+a session counts only the calls after the start, and the platform counts the same way: a trace
+whose calls straddle a restart still matches. Older gateways sign no start receipt; with them a
+session that had no call in flight when the gateway stopped stays undecided.
 
 The lookup's answer is the system of record's word as the gateway signed it; it is attested
 only where that upstream signs its answers. MCP tools cannot be reconciled yet.
@@ -310,7 +312,7 @@ print(receipts.public_key_b64(key))  # register this
 
 ```python
 chain = receipts.ReceiptChain("gw-pay", "gw-pay/2026-12", key, seq=saved_seq, prev=saved_prev)
-envelope = chain.call({...})          # one per tool call, whatever the decision
+envelope = chain.call({...})  # one per tool call, whatever the decision
 api.post("/tool-receipts", {"envelopes": [envelope, chain.checkpoint()]})
 ```
 

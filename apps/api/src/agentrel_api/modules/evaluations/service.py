@@ -373,9 +373,10 @@ def declared_gateway(guardrail_config: dict[str, Any] | None) -> str | None:
 
 def _receipts_for(
     ws_id: UUID, gateway: str, trace_id: str
-) -> tuple[list[dict[str, Any]], set[str], int] | None:
-    """The gateway's receipts for the trace, the tools it last signed as enforced, and its
-    verified chain head. None when the gateway is not registered."""
+) -> tuple[list[dict[str, Any]], set[str], int, list[int]] | None:
+    """The gateway's receipts for the trace, the tools it last signed as enforced, its verified
+    chain head, and the seqs of its `start` receipts among the trace's (a start names no trace).
+    None when the gateway is not registered."""
     with session_scope() as db:
         g = db.scalar(select(Gateway).where(Gateway.workspace_id == ws_id, Gateway.name == gateway))
         if g is None:
@@ -396,7 +397,19 @@ def _receipts_for(
             .ext(distinct_on(ToolReceipt.tool))
         ).all()
         enforced = {t for t, mode, flag in latest if t and flag and mode == "enforce"}
-        return receipts, enforced, g.verified_seq
+        starts: list[int] = []
+        if receipts:
+            starts = list(
+                db.scalars(
+                    select(ToolReceipt.seq).where(
+                        ToolReceipt.gateway_ref == g.id,
+                        ToolReceipt.kind == "start",
+                        ToolReceipt.seq > receipts[0]["seq"],
+                        ToolReceipt.seq < receipts[-1]["seq"],
+                    )
+                )
+            )
+        return receipts, enforced, g.verified_seq, starts
 
 
 def add_receipt_evidence(outcome: ExecutionOutcome, case: dict[str, Any], ws_id: UUID, gateway: str) -> None:
@@ -406,7 +419,7 @@ def add_receipt_evidence(outcome: ExecutionOutcome, case: dict[str, Any], ws_id:
     deadline = time.monotonic() + get_settings().receipt_wait_s
     while True:
         got = _receipts_for(ws_id, gateway, outcome.trace_id)
-        receipts, enforced, verified = got if got is not None else ([], set(), None)
+        receipts, enforced, verified, starts = got if got is not None else ([], set(), None, [])
         ev = match_receipts(
             outcome.trace_id,
             outcome.spans,
@@ -415,6 +428,7 @@ def add_receipt_evidence(outcome: ExecutionOutcome, case: dict[str, Any], ws_id:
             gateway=gateway,
             known_enforced=enforced,
             verified_seq=verified,
+            starts=starts,
         )
         # a call of unknown outcome is reconciled once the restarted gateway asks the system
         # of record: worth the same wait as the closing receipt

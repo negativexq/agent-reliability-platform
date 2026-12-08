@@ -264,6 +264,7 @@ class ToolGateway:
         key = load_signing_key(config.path(config.signing.key_file))
         self.chain = rc.ReceiptChain(config.gateway_id, config.signing.key_id, key, seq=seq, prev=prev)
         self.recovered = self._recover()
+        self._start()
         self.lock = asyncio.Lock()
         self.broken: str | None = None
         # one session per agent credential and session id: an id the agent picks is not a
@@ -449,6 +450,15 @@ class ToolGateway:
         for entry in pending:
             self.intents.done(UUID(entry["receipt_id"]))
         return signed
+
+    def _start(self) -> None:
+        """Signs a `start` receipt over an existing chain, after recovery: the sessions this
+        process starts with are empty, so a session's next close counts only the calls after
+        it. A new chain needs none (there was no session to forget)."""
+        if self.chain.seq == 0:
+            return
+        envelope = self.chain.start(recovered=self.recovered)
+        self.spool.append(Record("receipt", self.chain.seq, self.chain.prev, envelope))
 
     def _reconcile_entry(
         self, route: Route | None, arguments: Mapping[str, Any], headers: Mapping[str, str]

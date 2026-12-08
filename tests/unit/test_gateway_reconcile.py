@@ -61,7 +61,7 @@ async def test_a_refund_that_took_effect_is_reconciled_as_committed(env):
 
     gw2, backend2 = make(env)
     assert gw2.recovered == 1 and gw2.health()["unresolved"] == 1
-    unknown, closed = (r.payload for r in receipts(gw2)[-2:])
+    unknown, closed, _ = (r.payload for r in receipts(gw2)[-3:])
     assert unknown["upstream"]["unknown"] is True and closed["reason"] == "crashed"
     assert await gw2.reconcile() == {"committed": 1, "not_committed": 0, "undecided": 0}
 
@@ -82,7 +82,7 @@ async def test_a_refund_that_took_effect_is_reconciled_as_committed(env):
     gw3, _ = make(env)  # starting again signs nothing twice
     assert gw3.recovered == 0 and gw3.health()["unresolved"] == 0
     assert await gw3.reconcile() == {"committed": 0, "not_committed": 0, "undecided": 0}
-    assert len(receipts(gw3)) == len(receipts(gw2))
+    assert len(receipts(gw3)) == len(receipts(gw2)) + 1  # its start receipt only
 
 
 @run

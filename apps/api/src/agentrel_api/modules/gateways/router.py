@@ -462,7 +462,10 @@ def _event(db: Session, g: Gateway, kind: str, seq: int, **detail: Any) -> None:
 
 
 def _check_receipt(
-    db: Session, g: Gateway, agent: Agent, model: rc.CallReceipt | rc.CloseReceipt | rc.ReconcileReceipt
+    db: Session,
+    g: Gateway,
+    agent: Agent,
+    model: rc.CallReceipt | rc.CloseReceipt | rc.ReconcileReceipt | rc.StartReceipt,
 ) -> None:
     if isinstance(model, rc.CallReceipt):
         if model.act.agent_id not in (agent.slug, str(agent.id)):
@@ -492,7 +495,7 @@ def _upstream_keys(db: Session, g: Gateway, tool: str) -> dict[str, Any]:
 
 def _store_receipt(db: Session, g: Gateway, opened: rc.Opened, envelope: dict, now: datetime) -> str:
     m = opened.model
-    assert isinstance(m, rc.CallReceipt | rc.CloseReceipt | rc.ReconcileReceipt)
+    assert isinstance(m, rc.CallReceipt | rc.CloseReceipt | rc.ReconcileReceipt | rc.StartReceipt)
     same_id = db.scalar(
         select(ToolReceipt.digest).where(
             ToolReceipt.gateway_ref == g.id, ToolReceipt.receipt_id == m.receipt_id

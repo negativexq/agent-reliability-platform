@@ -379,7 +379,7 @@ def receipt_evidence(db: Session, trace: Trace, spans: list[Span]) -> ReceiptEvi
     if gateway is None:
         return None
     got = _receipts_for(trace.workspace_id, gateway, trace.trace_id)
-    receipts, enforced, verified = got if got is not None else ([], set(), None)
+    receipts, enforced, verified, starts = got if got is not None else ([], set(), None, [])
     as_dicts = [to_eval_dict(evidence.span_dict(s)) for s in spans]
     digests = {d["span_id"]: (d.get("attributes") or {}).get(ARGS_DIGEST) for d in as_dicts}
     ev = match_receipts(
@@ -390,6 +390,7 @@ def receipt_evidence(db: Session, trace: Trace, spans: list[Span]) -> ReceiptEvi
         gateway=gateway,
         known_enforced=enforced,
         verified_seq=verified,
+        starts=starts,
     )
     ev.registered = got is not None
     return ev

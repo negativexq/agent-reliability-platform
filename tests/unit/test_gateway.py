@@ -250,9 +250,20 @@ async def test_a_restart_continues_the_chain_and_close_counts_the_calls(env):
     closed = await gw2.close("gw-s8", {**AUTH, "traceparent": "00-" + "a" * 32 + "-" + "b" * 16 + "-01"})
     assert closed.status == 200 and json.loads(closed.body)["calls"] == 1
     chain_ok(gw2)
+    # the new process forgot the session: it says so, and its close counts the calls after that
+    kinds = [(r.payload["kind"], r.payload["seq"]) for r in receipts(gw2)]
+    assert kinds == [("call", 1), ("start", 2), ("call", 3), ("close", 4)]
+    assert receipts(gw2)[1].payload["recovered"] == 0
     last = receipts(gw2)[-1].payload
-    assert last["kind"] == "close" and last["calls"] == 1 and last["last_seq"] == 2
+    assert last["kind"] == "close" and last["calls"] == 1 and last["last_seq"] == 3
     assert last["context"]["trace_id"] == "a" * 32
+
+
+@run
+async def test_a_new_chain_starts_without_a_start_receipt(env):
+    gw, _ = make(env)
+    gw2, _ = make(env)  # nothing signed yet: no session to forget
+    assert gw2.chain.seq == 0 and receipts(gw2) == []
 
 
 @run
@@ -387,7 +398,8 @@ async def test_a_gateway_killed_after_the_upstream_answered_signs_the_call_when_
 
     gw2, _ = make(env)  # restarted over the same spool
     assert gw2.recovered == 1
-    refund, closed = (r.payload for r in receipts(gw2)[-2:])
+    refund, closed, started = (r.payload for r in receipts(gw2)[-3:])
+    assert started["kind"] == "start" and started["recovered"] == 1
     assert refund["tool"] == "execute_refund" and refund["decision"] == "ALLOW"
     assert refund["upstream"]["unknown"] is True and refund["upstream"]["status"] is None
     assert "outcome unknown" in refund["reason"]
@@ -399,8 +411,9 @@ async def test_a_gateway_killed_after_the_upstream_answered_signs_the_call_when_
     assert closed["last_seq"] == refund["seq"] == closed["seq"] - 1
     chain_ok(gw2)
     assert not list((env["dir"] / "spool" / "intents").iterdir())
-    gw3, _ = make(env)  # starting again signs nothing twice
-    assert gw3.recovered == 0 and len(receipts(gw3)) == 5
+    gw3, _ = make(env)  # starting again signs nothing twice, but that it started
+    assert gw3.recovered == 0 and len(receipts(gw3)) == 7
+    assert receipts(gw3)[-1].payload == {**receipts(gw3)[-1].payload, "kind": "start", "recovered": 0}
 
 
 @run
@@ -430,7 +443,8 @@ async def test_a_stop_during_recovery_closes_the_session_on_the_next_start(env):
     assert gw3.recovered == 0
     kinds = [(r.payload["kind"], r.payload.get("reason")) for r in receipts(gw3)]
     assert kinds[0][0] == "call" and "outcome unknown" in kinds[0][1]
-    assert kinds[1:] == [("close", "crashed"), ("close", "crashed")]
+    # the first start stopped before it removed the intent and signed its start
+    assert kinds[1:] == [("close", "crashed"), ("close", "crashed"), ("start", None)]
     chain_ok(gw3)
 
 
