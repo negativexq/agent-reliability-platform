@@ -419,7 +419,9 @@ class ToolGateway:
     async def _sign(
         self, body: dict[str, Any], session: Session | None = None, receipt_id: UUID | None = None
     ) -> str:
-        """Signs and spools one receipt. Raises SpoolError (and stops the gateway) if it cannot."""
+        """Signs and spools one receipt, flushed to disk before it returns. Raises SpoolError
+        (and stops the gateway) if it cannot. The flush is shared with the calls signed
+        around it and runs off the event loop."""
         async with self.lock:
             if self.broken:
                 raise SpoolError(self.broken)
@@ -432,16 +434,25 @@ class ToolGateway:
             else:
                 envelope = self.chain.call(body, receipt_id=rid)
             try:
-                self.spool.append(Record("receipt", self.chain.seq, self.chain.prev, envelope))
+                offset = self.spool.write(Record("receipt", self.chain.seq, self.chain.prev, envelope))
             except SpoolError as exc:
                 self.chain.seq, self.chain.prev = saved
-                self.broken = str(exc)
-                log.error("spool write failed, refusing all calls: %s", exc)
+                self._stop(exc)
                 raise
             if session is not None:
                 session.calls += 1
                 session.last_seq = self.chain.seq
-            return str(rid)
+        try:
+            await self.spool.flushed(offset)
+        except SpoolError as exc:
+            self._stop(exc)
+            raise
+        return str(rid)
+
+    def _stop(self, exc: SpoolError) -> None:
+        if not self.broken:
+            self.broken = str(exc)
+            log.error("spool write failed, refusing all calls: %s", exc)
 
     async def checkpoint(self) -> None:
         async with self.lock:
@@ -449,10 +460,14 @@ class ToolGateway:
                 return
             envelope = self.chain.checkpoint()
             try:
-                self.spool.append(Record("checkpoint", self.chain.seq, self.chain.prev, envelope))
+                offset = self.spool.write(Record("checkpoint", self.chain.seq, self.chain.prev, envelope))
             except SpoolError as exc:
-                self.broken = str(exc)
-                log.error("spool write failed, refusing all calls: %s", exc)
+                self._stop(exc)
+                return
+        try:
+            await self.spool.flushed(offset)
+        except SpoolError as exc:
+            self._stop(exc)
 
     # ------------------------------------------------------------------ a tool call
 
@@ -540,10 +555,14 @@ class ToolGateway:
             )
         else:
             try:
-                self.intents.open(rid, receipt)  # on disk before the call can have an effect
+                # on disk before the call can have an effect; in a thread, so the loop goes on
+                await asyncio.to_thread(self.intents.open, rid, receipt)
             except SpoolError as exc:
                 self.broken = str(exc)
                 log.error("intent journal write failed, refusing all calls: %s", exc)
+                return Outcome(error=(503, "gateway_stopped", STOPPED))
+            if self.broken:  # stopped while the intent was written: the call does not go out
+                self.intents.done(rid)
                 return Outcome(error=(503, "gateway_stopped", STOPPED))
             if route is not None:
                 done = await self._call_route(route, tool, arguments, headers, token, receipt, session, rid)

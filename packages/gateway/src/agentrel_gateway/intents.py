@@ -39,24 +39,22 @@ class Intents:
             raise SpoolError(f"cannot write the intent journal: {exc}") from exc
 
     def done(self, receipt_id: UUID) -> None:
-        """The call's receipt is in the spool. The removal is flushed with the directory, so a
-        power loss cannot bring the entry back after the spool was compacted. A file left by a
-        crash right here is recognised on restart (its receipt id is in the spool) or removed
-        by the next compaction (`forget`)."""
-        (self.dir / f"{receipt_id}.json").unlink(missing_ok=True)
+        """The call's receipt is in the spool, flushed. The removal is not flushed here: an
+        entry a power loss brings back has its receipt id in the spool, so a restart only
+        removes it, and `forget` flushes every removal before the spool is compacted."""
         try:
-            self._sync()
+            (self.dir / f"{receipt_id}.json").unlink(missing_ok=True)
         except OSError as exc:  # the receipt is safe; a leftover entry is caught as above
-            log.warning("cannot flush the intent journal: %s", exc)
+            log.warning("cannot remove an intent: %s", exc)
 
     def forget(self, receipt_ids: set[str]) -> None:
-        """Before the spool is compacted: removes, durably, entries whose receipt is in it, so
-        none is signed again as of unknown outcome once those receipts leave the spool."""
-        gone = [p for p in self.dir.glob("*.json") if p.stem in receipt_ids]
-        for p in gone:
-            p.unlink(missing_ok=True)
-        if gone:
-            self._sync()
+        """Before the spool is compacted: removes entries whose receipt is in it and flushes the
+        directory, with every earlier removal, so none comes back to be signed again as of
+        unknown outcome once those receipts leave the spool."""
+        for p in self.dir.glob("*.json"):
+            if p.stem in receipt_ids:
+                p.unlink(missing_ok=True)
+        self._sync()
 
     def _sync(self) -> None:
         fd = os.open(self.dir, os.O_RDONLY)

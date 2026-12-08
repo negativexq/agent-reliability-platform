@@ -8,6 +8,7 @@ import base64
 import functools
 import hashlib
 import json
+import time
 from pathlib import Path
 
 import httpx
@@ -454,9 +455,14 @@ async def test_an_intent_left_by_a_crash_is_not_signed_again_after_compaction(en
 
 
 @run
-async def test_removing_an_intent_is_flushed_with_its_directory(env, monkeypatch):
+async def test_intent_removals_are_flushed_before_the_spool_is_compacted(env, monkeypatch):
+    """Removing an intent is not flushed per call (an entry a power loss brings back has its
+    receipt in the spool); compaction flushes the directory first, with every removal, even
+    when it has no entry left to remove."""
     from agentrel_gateway import intents as mod
+    from agentrel_gateway import spool as sp
 
+    monkeypatch.setattr(sp, "COMPACT_AT_BYTES", 1)
     gw, _ = make(env)
     await reset("gw-sync")
     synced = []
@@ -480,5 +486,77 @@ async def test_removing_an_intent_is_flushed_with_its_directory(env, monkeypatch
         await call(gw, "gw-sync", "verify_customer", {"customer_id": "C-1001", "code": "4321"})
     ).status == 200
     dir_fds = [fd for path, fd in opened if path == str(gw.intents.dir)]
-    # once when the intent is written, once when it is removed
-    assert len(dir_fds) == 2 and all(fd in synced for fd in dir_fds)
+    assert len(dir_fds) == 1 and dir_fds[0] in synced  # written; the removal is not flushed
+    assert not list(gw.intents.dir.glob("*.json"))
+    _, offset = gw.spool.pending(100)
+    gw.spool.ack(offset)  # compaction
+    dir_fds = [fd for path, fd in opened if path == str(gw.intents.dir)]
+    assert len(dir_fds) == 2 and dir_fds[1] in synced
+
+
+@run
+async def test_concurrent_calls_share_spool_flushes_and_keep_the_chain(env, monkeypatch):
+    gw, _ = make(env)
+    await reset("gw-group")
+    flushes = []
+    real_flush = gw.spool._fsync
+
+    def slow_flush():
+        flushes.append(1)
+        time.sleep(0.02)  # a disk that takes a while: calls signed meanwhile wait for the next one
+        real_flush()
+
+    monkeypatch.setattr(gw.spool, "_fsync", slow_flush)
+    answers = await asyncio.gather(*(call(gw, "gw-group", "get_session") for _ in range(40)))
+    assert all(a.status == 200 for a in answers)
+    assert len(flushes) < 20  # 40 receipts, far fewer flushes
+    assert len(receipts(gw)) == 40
+    chain_ok(gw)
+    assert gw.spool.durable == gw.spool.size
+
+
+@run
+async def test_the_event_loop_runs_while_the_disk_flushes(env, monkeypatch):
+    import os
+
+    gw, _ = make(env)
+    await reset("gw-loop")
+
+    def slow_fsync(fd):
+        time.sleep(0.1)
+
+    monkeypatch.setattr(os, "fsync", slow_fsync)  # the spool's and the intent journal's
+    ticks = 0
+
+    async def ticker():
+        nonlocal ticks
+        while True:
+            await asyncio.sleep(0.01)
+            ticks += 1
+
+    t = asyncio.create_task(ticker())
+    try:
+        assert (await call(gw, "gw-loop", "get_session")).status == 200  # 3 flushes, ~0.3 s
+    finally:
+        t.cancel()
+    assert ticks >= 10  # a blocking flush would have let it tick at most a few times
+
+
+@run
+async def test_a_failed_flush_stops_the_gateway_and_nothing_unflushed_is_shipped(env, monkeypatch):
+    gw, backend = make(env)
+    await reset("gw-eio")
+
+    def broken_flush():
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(gw.spool, "_fsync", broken_flush)
+    answers = await asyncio.gather(*(call(gw, "gw-eio", "get_session") for _ in range(3)))
+    assert all(a.status == 503 for a in answers)
+    assert len(backend.requests) == 3  # the calls went out; their receipts could not be flushed
+    assert gw.health()["status"] == "stopped"
+    assert gw.spool.pending(100)[0] == []  # written, never flushed: not sent to the platform
+    monkeypatch.undo()  # the disk answers again: the gateway stays stopped all the same
+    sent = len(backend.requests)
+    assert (await call(gw, "gw-eio", "get_session")).status == 503
+    assert len(backend.requests) == sent

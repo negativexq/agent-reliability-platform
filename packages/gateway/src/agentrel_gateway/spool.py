@@ -2,12 +2,18 @@
 agent gets its answer, and sent to the platform from here. A tool call never waits for the
 platform, and nothing signed is lost when the platform or the gateway restarts.
 
+Writes are in chain order (the gateway writes under its lock); flushes are grouped: one fsync,
+in a thread, covers every envelope written before it started, so concurrent calls share it and
+the event loop never waits on the disk (`write`, then `await flushed`). Only flushed envelopes
+are shipped: one the platform has must never be lost here, or the restarted chain would fork.
+
 Files in the spool directory:
 - `spool.jsonl`: one envelope per line, with its kind, seq and digest;
 - `acked`: how many bytes of it the platform has acknowledged;
 - `head.json`: the chain's head, kept when the spool is compacted.
 """
 
+import asyncio
 import base64
 import json
 import os
@@ -43,22 +49,84 @@ class Spool:
             # a crash during compaction, after the spool was emptied and before its
             # acknowledgement was reset: everything it held was acknowledged
             self._write(self.dir / "acked", "0")
+        self._fsync()  # what an earlier process wrote is on disk before any of it is shipped
+        self.size = self.file.stat().st_size  # bytes written
+        self.durable = self.size  # bytes flushed
+        self._flush: asyncio.Future[None] | None = None
+        self.failed: SpoolError | None = None
 
     # ------------------------------------------------------------------ writing
 
-    def append(self, record: Record) -> None:
-        """Durable before it returns; raises SpoolError otherwise."""
-        line = json.dumps(
-            {"kind": record.kind, "seq": record.seq, "digest": record.digest, "envelope": record.envelope},
-            separators=(",", ":"),
+    def write(self, record: Record) -> int:
+        """Writes the record, not yet flushed; returns the offset `flushed` must reach for it.
+        Raises SpoolError."""
+        if self.failed:
+            raise self.failed
+        line = (
+            json.dumps(
+                {
+                    "kind": record.kind,
+                    "seq": record.seq,
+                    "digest": record.digest,
+                    "envelope": record.envelope,
+                },
+                separators=(",", ":"),
+            ).encode()
+            + b"\n"
         )
         try:
-            with self.file.open("a", encoding="utf-8") as f:
-                f.write(line + "\n")
-                f.flush()
-                os.fsync(f.fileno())
+            fd = os.open(self.file, os.O_WRONLY | os.O_APPEND)
+            try:
+                view = memoryview(line)
+                while view:
+                    view = view[os.write(fd, view) :]
+            finally:
+                os.close(fd)
         except OSError as exc:
             raise SpoolError(f"cannot write the spool: {exc}") from exc
+        self.size += len(line)
+        return self.size
+
+    async def flushed(self, offset: int) -> None:
+        """Returns once everything up to `offset` is on disk; raises SpoolError if it cannot be.
+        A failed flush fails every later one too: after fsync reports an error, what it did not
+        write may be dropped while a retry reports success."""
+        while self.durable < offset:
+            if self.failed:
+                raise self.failed
+            if self._flush is None:
+                self._flush = asyncio.ensure_future(self._run_flush())
+            # shielded: a caller that is cancelled must not cancel the flush the others wait on
+            await asyncio.shield(self._flush)
+
+    async def _run_flush(self) -> None:
+        target = self.size
+        try:
+            await asyncio.to_thread(self._fsync)
+        except OSError as exc:
+            self.failed = SpoolError(f"cannot flush the spool: {exc}")
+            raise self.failed from exc
+        finally:
+            self._flush = None
+        self.durable = max(self.durable, target)
+
+    def append(self, record: Record) -> None:
+        """Written and flushed before it returns, without the event loop (start-up recovery);
+        raises SpoolError otherwise."""
+        offset = self.write(record)
+        try:
+            self._fsync()
+        except OSError as exc:
+            self.failed = SpoolError(f"cannot flush the spool: {exc}")
+            raise self.failed from exc
+        self.durable = max(self.durable, offset)
+
+    def _fsync(self) -> None:
+        fd = os.open(self.file, os.O_WRONLY | os.O_APPEND)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
 
     # ------------------------------------------------------------------ the chain's head
 
@@ -96,11 +164,11 @@ class Spool:
         return int(p.read_text()) if p.exists() else 0
 
     def pending(self, limit: int) -> tuple[list[Record], int]:
-        """Up to `limit` records not yet acknowledged, and the offset after them."""
+        """Up to `limit` flushed records not yet acknowledged, and the offset after them."""
         out: list[Record] = []
         with self.file.open("rb") as f:
             f.seek(self._acked())
-            while len(out) < limit:
+            while len(out) < limit and f.tell() < self.durable:
                 line = f.readline()
                 if not line.endswith(b"\n"):  # end of file, or a line still being written
                     break
@@ -110,7 +178,9 @@ class Spool:
 
     def ack(self, offset: int) -> None:
         self._write(self.dir / "acked", str(offset))
-        if offset >= COMPACT_AT_BYTES and offset == self.file.stat().st_size:
+        # all of it acknowledged, so all of it flushed and no flush running (pending stops at
+        # `durable`, and a running flush means `durable` is behind `size`)
+        if offset >= COMPACT_AT_BYTES and offset == self.size == self.file.stat().st_size:
             self._compact()
 
     def backlog(self) -> int:
@@ -128,6 +198,7 @@ class Spool:
         with self.file.open("r+") as f:
             f.truncate(0)
             os.fsync(f.fileno())
+        self.size = self.durable = 0
         self._write(self.dir / "acked", "0")
 
     def _write(self, path: Path, text: str) -> None:

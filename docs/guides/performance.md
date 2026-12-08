@@ -79,45 +79,51 @@ The steps alone, per call (ms):
 
 | Step | Linux p50 / p95 / p99 | macOS p50 / p95 / p99 | macOS, F_FULLFSYNC |
 |---|---|---|---|
-| Sign (validate, canonical JSON, Ed25519) | 0.045 / 0.056 / 0.064 | 0.046 / 0.059 / 0.067 | same |
-| of which Ed25519 | 0.025 / 0.029 / 0.035 | 0.026 / 0.033 / 0.039 | same |
-| Spool append (write + fsync) | 0.39 / 0.60 / 0.81 | 0.056 / 0.080 / 0.11 | 3.0 / 3.9 / 4.1 |
-| Intent open (write + fsync + rename + dir fsync) | 0.81 / 1.18 / 1.32 | 0.18 / 0.23 / 0.25 | 7.0 / 8.9 / 9.9 |
-| Intent done (unlink + dir fsync) | 0.38 / 0.56 / 0.69 | 0.059 / 0.071 / 0.081 | 4.0 / 4.9 / 5.0 |
+| Sign (validate, canonical JSON, Ed25519) | 0.045 / 0.057 / 0.066 | 0.046 / 0.059 / 0.066 | same |
+| of which Ed25519 | 0.025 / 0.029 / 0.035 | 0.026 / 0.032 / 0.038 | same |
+| Spool append (write + fsync) | 0.38 / 0.57 / 0.65 | 0.049 / 0.069 / 0.090 | 3.0 / 4.0 / 4.1 |
+| Intent open (write + fsync + rename + dir fsync) | 0.78 / 1.17 / 1.41 | 0.17 / 0.23 / 0.25 | 7.0 / 9.0 / 9.2 |
+| Intent done (unlink) | 0.009 / 0.011 / 0.014 | 0.044 / 0.057 / 0.071 | 0.058 / 0.14 / 0.20 |
 
-Whole calls (ms, calls/s). *Allowed* goes upstream, so it writes an intent; *refused* is
-signed and spooled only:
+**The first measurement found the disk writes blocking the event loop**: every fsync ran
+synchronously inside the async handlers, four per allowed call, so concurrent calls queued
+behind each other's flushes. Now the spool's flushes are grouped (one fsync, in a thread,
+covers every receipt written before it started), the intent is written in a thread, and
+removing an intent is no longer flushed per call (compaction flushes the intent directory
+first, with every removal). Before and after, an allowed call (p50 / p99 ms, calls/s):
 
-| Upstream | Case | Linux c=1 | Linux c=64 | macOS c=64 | macOS c=64, F_FULLFSYNC |
+| Where | Upstream | Concurrency | Before | After | fsync off (after) |
 |---|---|---|---|---|---|
-| instant | allowed | p50 2.0, p99 2.9 · 486/s | p50 2.0, p99 2.7 · 505/s | p50 0.50, p99 0.69 · 1,924/s | p50 15, p99 25 · 63/s |
-| instant | allowed, fsync off | p50 0.24, p99 0.36 · 4,114/s | p50 0.24, p99 0.35 · 4,057/s | p50 0.47, p99 0.63 · 2,099/s | |
-| instant | refused | p50 0.48, p99 0.83 · 2,027/s | p50 0.47, p99 0.92 · 2,047/s | p50 0.14, p99 0.20 · 6,993/s | |
-| 20 ms | allowed | p50 29, p99 34 · 34/s | p50 115, p99 132 · 552/s | p50 34, p99 51 · 1,795/s | p50 944, p99 996 · 68/s |
-| 20 ms | allowed, fsync off | p50 25, p99 28 · 40/s | p50 22, p99 27 · 2,826/s | p50 32, p99 35 · 1,982/s | |
+| Linux | instant | 1 | 2.0 / 2.9 · 486/s | 1.6 / 2.4 · 615/s | 0.40 / 0.58 · 2,389/s |
+| Linux | instant | 64 | · 505/s | · 2,200/s | · 2,616/s |
+| Linux | 20 ms | 16 | 30 / 40 · 535/s | 26 / 31 · 605/s | 24 / 30 · 656/s |
+| Linux | 20 ms | 64 | 115 / 132 · 552/s | 33 / 53 · 1,863/s | 28 / 43 · 2,231/s |
+| macOS, F_FULLFSYNC | instant | 64 | · 63/s | · 208/s | |
+| macOS, F_FULLFSYNC | 20 ms | 16 | 233 / 254 · 69/s | 83 / 107 · 195/s | |
+| macOS, F_FULLFSYNC | 20 ms | 64 | 944 / 996 · 68/s | 312 / 453 · 208/s | |
+
+With an instant upstream and more than one call at a time, compare calls/s, not latency: before,
+the calls did not overlap at all (nothing yielded), so each one's wait for the others fell
+outside the time measured; now they overlap and the latency includes it. A refused call (signed
+and spooled, never sent) went from 0.48 to 0.51 ms at c=1 on Linux, the cost of the thread hop,
+and from 2,047 to 9,787 calls/s at c=64.
 
 What the numbers say:
 
 - **Signing is not the cost.** About 0.05 ms per receipt, half of it Ed25519 and half
-  validation and canonical JSON. Turning fsync off leaves a call at 0.24 ms on Linux.
-- **fsync is the cost.** An allowed call makes four (spool, intent file, intent directory twice):
-  about 1.6 of its 2.0 ms on Linux. A refused call makes one, plus a directory flush with
-  nothing to flush. The intent journal costs about twice the spool, since it flushes a file and
-  its directory.
-- **The writes block the event loop, so concurrency does not help.** They are synchronous calls
-  inside async handlers. With an instant upstream, Linux stays at about 500 calls/s from c=1 to
-  c=64. With a 20 ms upstream, calls that should overlap queue behind each other's flushes:
-  p50 115 ms at c=64 instead of 22 ms with fsync off, and throughput stops at the same ~550/s.
-  The chain's lock is never waited on (p99 under 0.01 ms): the loop is the bottleneck, not the lock.
+  validation and canonical JSON. A call with fsync off takes 0.4 ms on Linux.
+- **fsync was the cost, and grouping it removes most of it under load.** At 64 concurrent calls
+  one spool flush covers about 30 receipts (0.037 flushes per call with an instant upstream), and
+  an allowed call with fsync is within about 20% of one without.
+- **The intent is now the larger share.** It is flushed per call (file and directory) before the
+  call goes upstream, in a thread, so calls overlap but each still waits for its own. On a disk
+  where a flush is slow (macOS with `F_FULLFSYNC`: 3 to 7 ms) this bounds the gateway at about
+  200 calls/s. Grouping intents too (one journal file, flushed for several calls) would lift it;
+  not done.
 - **On macOS `os.fsync` is not durable.** It does not flush the drive's cache; the numbers with
-  plain fsync are about the same as with fsync off. A flush that survives power loss
-  (`F_FULLFSYNC`) takes 3 to 7 ms per step, and the gateway then completes about 70 calls/s at
-  any concurrency, with p50 944 ms at c=64 behind a 20 ms upstream. The gateway does not use
-  `F_FULLFSYNC`, so on macOS its spool is not power-loss safe. Production gateways belong on Linux.
-- What would help, not done: moving the writes off the loop (a thread, keeping the spool's
-  order), and group commit (one fsync for the receipts of several concurrent calls). One agent
-  making a few calls per second is far from the ceiling; one gateway serving many agents, or a
-  slow disk, is not.
+  plain fsync are about the same as with fsync off. The gateway does not use `F_FULLFSYNC`, so on
+  macOS its spool is not power-loss safe. Production gateways belong on Linux.
+- The chain's lock is never waited on (p99 under 0.01 ms).
 
 Reproduce, with the spool on the disk you will deploy on:
 

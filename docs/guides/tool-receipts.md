@@ -82,8 +82,9 @@ gateway:
 4. calls the upstream with **its own** headers and, for critical tools, a single-use capability
    token. The agent's `Authorization`, cookies and proxy credentials are never forwarded; a
    config that tries to forward them does not load;
-5. signs the receipt and writes it to the local spool, flushed to disk, before answering. If the
-   spool cannot be written, the gateway stops taking calls (503) and `/health` says `stopped`:
+5. signs the receipt and writes it to the local spool, flushed to disk, before answering.
+   Concurrent calls share one flush, done off the event loop, and only flushed receipts are
+   sent to the platform. If the spool cannot be written or flushed, the gateway stops taking calls (503) and `/health` says `stopped`:
    no call happens without a receipt. A call that goes upstream is first written to the
    **intent journal** (`<spool_dir>/intents`, flushed to disk; if it cannot be written the
    call is refused with 503 and the gateway stops). A gateway killed after the upstream

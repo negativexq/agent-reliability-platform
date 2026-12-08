@@ -8,7 +8,7 @@ Two parts, both in process, with no network and no platform:
 
 1. The steps alone, one at a time on one thread: signing a receipt (validate, canonical JSON,
    Ed25519), appending it to the spool (write + fsync), opening an intent (write + fsync +
-   rename + directory fsync) and closing it (unlink + directory fsync). On macOS `os.fsync`
+   rename + directory fsync) and closing it (unlink). On macOS `os.fsync`
    does not flush the drive's cache; the `F_FULLFSYNC` rows show what a flush that survives
    power loss costs there.
 2. Whole calls through `ToolGateway.call`, as the agent's HTTP handler makes them, against an
@@ -163,7 +163,7 @@ def disk_steps(d: Path, label: str, env: dict[str, Any], body: dict[str, Any], n
     it = iter(rids)
     out[f"intent open (+rename+dir fsync){label}"] = dist(timed(lambda: intents.open(next(it), body), n))
     it = iter(rids)
-    out[f"intent done (unlink+dir fsync){label}"] = dist(timed(lambda: intents.done(next(it)), n))
+    out[f"intent done (unlink){label}"] = dist(timed(lambda: intents.done(next(it)), n))
     return out
 
 
@@ -206,7 +206,25 @@ class Split:
         self._wrap(gw.intents, "open", "intent open")
         self._wrap(gw.intents, "done", "intent done")
         self._wrap(gw.chain, "call", "sign")
-        self._wrap(gw.spool, "append", "spool append")
+        self._wrap(gw.spool, "write", "spool write")
+        flushed = gw.spool.flushed
+
+        async def timed_flushed(offset: int) -> None:
+            t = time.perf_counter()
+            try:
+                await flushed(offset)
+            finally:
+                self.t["spool flush (shared)"].append((time.perf_counter() - t) * 1000)
+
+        gw.spool.flushed = timed_flushed  # type: ignore[method-assign]
+        self.flushes = 0
+        fsync = gw.spool._fsync
+
+        def counted() -> None:
+            self.flushes += 1
+            fsync()
+
+        gw.spool._fsync = counted  # type: ignore[method-assign]
         lock = gw.lock
         split = self
 
@@ -277,12 +295,26 @@ def calls(base: Path, levels: list[int], total: int, delay_ms: float) -> list[di
                 "concurrency": c,
                 "calls_per_s": round(len(lat) / secs),
                 "errors": errors,
+                "spool_flushes_per_call": round(split.flushes / len(lat), 3),
                 "call": dist(lat),
                 "steps": steps_ms,
             }
             out.append(res)
-            print(row(f"c={c:<3} {name}", res["call"], f"{res['calls_per_s']:>6}/s  errors {errors}"))
-            for k in ("sign", "spool append", "intent open", "intent done", "wait for chain lock"):
+            print(
+                row(
+                    f"c={c:<3} {name}",
+                    res["call"],
+                    f"{res['calls_per_s']:>6}/s  err {errors}  flush/call {res['spool_flushes_per_call']}",
+                )
+            )
+            for k in (
+                "sign",
+                "spool write",
+                "spool flush (shared)",
+                "intent open",
+                "intent done",
+                "wait for chain lock",
+            ):
                 if k in steps_ms:
                     print(row(f"        {k}", steps_ms[k]))
     return out
