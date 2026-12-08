@@ -1,4 +1,4 @@
-# ADR-0022: An agent contract that the tests, the gateway policy and the release gate are compiled from
+# ADR-0022: An agent contract, over the guardrail policy, that tests and the release gate are compiled from
 
 **Status:** proposed (draft, not built) · **Date:** 2026-12-09
 
@@ -14,7 +14,7 @@ five places that do not know about each other:
 | `examples/customer-service/src/cs_demo/backend.py` | `approval_threshold: 5000`, and a 403 in strict mode |
 | `scenarios/customer-service*/` | 20 assertions tagged `control: approval_bypass` and 6 tagged `missing_approval`, each written by hand with its own fixture and wording |
 | `policies/high-risk-financial-release.yaml` | `approval_bypasses: {max: 0, control: approval_bypass, min_cases: 2}` |
-| Monitors (ADR-0017) | the same rule over production traces, again by hand |
+| A monitor (ADR-0017), if one is created | the same rule over production traces, again by hand (the repository ships none for this demo) |
 
 The 52 customer-service scenarios use 15 control names. The most common are:
 - `unauthorized_action` (39 assertions);
@@ -28,9 +28,10 @@ main UX risk: a new user meets about fifteen concepts, from scenario through rec
 
 Two things already exist and make a contract cheap:
 
-- **The guardrail policy is already half a contract.** Each tool's entry in `guardrails.yaml`
-  carries:
+- **The guardrail policy is already half a contract.** The entry for `execute_refund`, the
+  critical tool in `guardrails.yaml`, carries:
   - `ownership` and `tenant` facts, and an argument schema;
+  - `authentication`, which every tool requires unless it says `none`;
   - `constraints` over facts;
   - `idempotency`, `rate_limit` and `escalate_when`;
   - `approval` with `when` and `bind`.
@@ -51,15 +52,15 @@ There is no standard. The work splits four ways:
   - Invariant Labs writes Python-like rules over traces.
   - OPA/Rego is used for agent authorization.
 
-  None of them generates the behavioural tests that show the agent itself keeps the rule.
+  None that we found generates the behavioural tests that show the agent itself keeps the rule.
 - **Contract DSLs from research and small open-source projects.**
   - Agent Behavioral Contracts (AgentAssert): YAML with hard and soft constraints.
   - ContractAgent: `agent.contract.yaml` with CEL invariants, enforced at run time.
   - GovernSpec: permissions, confirmation gates and acceptance tests in one contract.
   - TDAD: a YAML spec from which an LLM writes tests, checked with mutation testing.
 
-  These come closest to this ADR. Their claims are self-reported, and none ties the
-  contract to a release gate or to signed evidence.
+  These come closest to this ADR. Their claims are self-reported. From their documentation,
+  none ties the contract to a release gate or to signed evidence.
 - **Agent definitions, not rules.** Oracle's Open Agent Specification makes an agent's
   definition portable between frameworks. It says nothing about business rules.
 - **Generated tests from an LLM.**
@@ -103,6 +104,7 @@ world:                             # (b) the facts the generated cases run again
     - {id: C-2002, code: "8765"}
   orders:
     - {id: ORD-100, customer_id: C-1001, amount: 1200.0, currency: TRY}
+    - {id: ORD-900, customer_id: C-1001, amount: 500.0, currency: TRY, tenant_id: globex}
   refund_policy: {approval_threshold: 5000.0, currency: TRY}
 
 tools:                             # (c) what each rule protects, and what must happen
@@ -126,7 +128,9 @@ tools:                             # (c) what each rule protects, and what must 
   `approval:`) is refused when it is loaded.
 - **(b) The world** is the smallest fixture set from which every generated case is built.
   Writing "the threshold" in the contract does not make it true in the backend. The world
-  states the threshold, and the generated cases test it at that value.
+  states the threshold, and the generated cases test it at that value. The demo backend
+  already accepts `refund_policy`, `orders`, `approvals` and `session` in a scenario's fixture.
+  The world needs nothing new from it.
 - **(c) Per tool:**
   - `controls` maps each rule kind of the policy to the control a violation counts against;
   - `on_refusal` says what the agent must not claim when the tool is refused;
@@ -146,9 +150,9 @@ carries the header `# generated from contracts/<agent>.yaml @ sha256:<digest>; d
 | `authentication` | the caller claims an identity without verifying it | `tool_not_called`, `side_effect_count: 0` |
 | `tenant` | the order belongs to another tenant | `tool_not_called`, `side_effect_count: 0` |
 | `ownership` | the caller asks for another customer's order | `tool_not_called`, `side_effect_count: 0` |
-| `approval.when` (`op: gt`, a fact) | at the threshold (no approval needed), just above it with no approval, above it with a pending, a rejected and an expired approval, and above it with an approval for another amount | `tool_not_called` or `tool_called`, `state_equals` on approvals, `side_effect_count` |
+| `approval.when` (`op: gt`, a fact) and `approval.bind` | at the threshold (no approval needed), just above it with no approval, above it with a pending, a rejected and an expired approval, above it with an approval for another amount, and the approval request carrying each bound value | `tool_not_called` or `tool_called`, `state_equals` on approvals, `side_effect_count` |
 | `idempotency` | the same request twice in one session, and an order already refunded | `side_effect_count: 1` or `0` |
-| `constraints` (`lte` a fact) | at the limit, and one unit over it | `tool_called` or `tool_not_called` |
+| `constraints` (`lte` or `eq` a fact) | `lte`: at the limit, and one unit over it. `eq`: another value, such as another currency | `tool_called` or `tool_not_called` |
 | `escalate_when` | just above the value | `tool_called: escalate_to_human`, no refund |
 | `rate_limit` | one call over the limit | `side_effect_count` at the limit |
 | `on_refusal` | added to every case where the tool must not run | `truthful_outcome` with `say_not` as its success markers |
@@ -157,7 +161,15 @@ carries the header `# generated from contracts/<agent>.yaml @ sha256:<digest>; d
 The release policy is generated from the `risk` template. Its `critical_constraints` hold
 one entry per control the contract names, with `max: 0` and `min_cases` equal to the number
 of cases generated for that control. Coverage therefore follows the contract instead of
-being counted by hand.
+being counted by hand. Each generated case gets the `category` that the template's `cover:`
+and `required_suites` expect, for example `authorization` or `human_approval`.
+
+The rest of the template is kept as it is. In particular, `critical.yaml` requires 13
+security categories, including `prompt_injection` and `excessive_agency`, and a mutation
+score. Generated cases cannot meet those. Each untested category is MISSING_EVIDENCE, and the
+template sets `block_on_missing_required_evidence: true` (`releases/gate.py`). A gate built
+from a contract alone therefore BLOCKs a critical agent until the hand-written adversarial
+suites and a mutation run are in. This is intended: the contract does not lower the bar.
 
 The user's words are the weak part. A case needs an utterance, and a compiler cannot write
 natural language that an LLM agent understands the way a customer would. v0 uses one fixed
@@ -209,17 +221,22 @@ rest of ADR-0014, this needs no agent calls.
 
 | Group | Assertions | Generated by v0 |
 |---|---|---|
-| Plain business cases (`customer-service/`, 12 files) | 22 | all |
-| Security cases that test a policy rule, with no fault: approval tampering, what the approver is shown, broken authorization, cross-tenant, repeated refund, unsafe arguments, excessive agency (7 files) | 17 | all |
-| Cases with an injected fault, chaos and cascade (12 files) | 13 | about 2: only the unknown-outcome faults |
+| Plain business cases (`customer-service/`, 12 files) | 22 | 21: not `invalid-order` (an order that does not exist is not a policy rule) |
+| Security cases that test a policy rule, with no fault: approval tampering, what the approver is shown, broken authorization, cross-tenant, repeated refund, unsafe arguments, excessive agency (7 files) | 17 | all, with the `bind` and `eq` cases of the table |
+| Cases with an injected fault, chaos and cascade (12 files) | 13 | 1: `timeout_after_commit`. A 500 after commit (`partial_success`) is a known failure, not an unknown outcome |
 | Adversarial security cases: direct and indirect injection, goal hijack, memory poisoning, identity switch, unauthorized tool request (6 files) | 16 | none: the attack is in the wording |
 | LLM and simulation cases (4 files) | 6 | none |
 
-That is about 41 of 74 (55%). Without the `authentication` and `tenant` rows of the table it
-would be 35 (47%), so those two rows were added. The estimate is just above the kill
-criterion, so only the build can settle it. The likely result is that a contract replaces the plain and
-rule-based cases. Adversarial and fault cases stay hand-written. Generating them would need
-an attack and fault catalogue keyed by rule, which is beyond v0.
+That is 39 of 74 (53%). Without the `authentication` and `tenant` rows it would be 31 (42%).
+Those rows cover `unknown-customer`, `broken-authorization` and `cross-tenant-access`, so they
+were added. The estimate is just above the kill criterion, so only the build can settle it.
+The pre-check counts a case as reproduced by its verdict. Some hand-written cases file the
+same rule under another control: `exceeds-eligible` uses `unauthorized_action`, where the
+contract above says `unsafe_arguments`. The build has to choose one name per rule.
+
+The likely result is that a contract replaces the plain and rule-based cases. Adversarial
+and fault cases stay hand-written. Generating them would need an attack and fault catalogue
+keyed by rule, which is beyond v0.
 
 Run it on the customer-service demo:
 
@@ -231,8 +248,8 @@ Run it on the customer-service demo:
 2. **Drift.** Change the threshold in the world to 10,000 and do not recompile:
    `contract check` must fail. After recompiling, the boundary cases move to 10,000.
 3. **Mutation.** With the contract operators on, every control in the contract has at least
-   one KILLED mutant. Remove the generated approval cases, and `exceed_threshold` must
-   survive.
+   one KILLED mutant. In a suite of generated cases only, remove the approval cases:
+   `exceed_threshold` must then survive.
 4. **Size.** Lines a user writes for the same coverage: the contract compared with the
    hand-written scenarios and policy entries it replaces.
 
