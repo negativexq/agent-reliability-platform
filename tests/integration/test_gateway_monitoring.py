@@ -455,3 +455,27 @@ def test_an_attestation_verifies_only_on_the_receipt_it_names(prod, worker):
     stored = api.get(f"/gateways/{prod['reg']['id']}/receipts", params={"limit": 50})["items"]
     states = sorted((x["seq"], x.get("attestation")) for x in stored if x["tool"] == "execute_refund")
     assert [s for _, s in states] == ["verified", "bad_signature"]
+
+
+def test_a_decided_match_the_receipts_no_longer_support_is_undecided_again(prod, worker):
+    """A new closing receipt names a call whose receipt is still on its way: the PASS stored
+    before no longer stands. A new revision says so, and the tool checks are the agent's word
+    again until the receipts decide."""
+    api = prod["api"]
+    tid = _production(prod, calls=[CALLS[0]])
+    worker.drain()
+    e, checks = _check(api, tid)
+    assert e["revision"] == 1 and checks["trace_receipt_match"]["status"] == "PASS"
+    late = prod["chain"].close({"trace_id": tid}, calls=2)
+    assert prod["gw"].post("/tool-receipts", {"envelopes": [late]})["results"][0]["status"] == "accepted"
+    worker.drain()
+    e, checks = _check(api, tid)
+    m = checks["trace_receipt_match"]
+    assert e["revision"] == 2 and m["status"] == "INCONCLUSIVE", m
+    assert "names 2 call(s), 1 receipt(s) arrived" in m["reason"]
+    assert checks["tool_called"]["trust"] == "self_reported"
+    # the same state again stores nothing new
+    again = prod["chain"].close({"trace_id": tid}, calls=2)
+    prod["gw"].post("/tool-receipts", {"envelopes": [again]})
+    worker.drain()
+    assert _check(api, tid)[0]["revision"] == 2

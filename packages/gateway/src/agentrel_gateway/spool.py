@@ -11,6 +11,7 @@ Files in the spool directory:
 import base64
 import json
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -31,7 +32,9 @@ class Record:
 
 
 class Spool:
-    def __init__(self, directory: str | Path):
+    def __init__(self, directory: str | Path, before_compact: Callable[[set[str]], None] | None = None):
+        """`before_compact`: called with the receipt ids the spool holds, before it is emptied."""
+        self.before_compact = before_compact
         self.dir = Path(directory)
         self.dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.file = self.dir / "spool.jsonl"
@@ -119,6 +122,8 @@ class Spool:
         or a restart would begin the chain again; a crash after emptying it is repaired when
         the spool is opened."""
         seq, digest = self.head()
+        if self.before_compact is not None:
+            self.before_compact(self.receipt_ids())
         self._write(self.dir / "head.json", json.dumps({"seq": seq, "digest": digest}))
         with self.file.open("r+") as f:
             f.truncate(0)

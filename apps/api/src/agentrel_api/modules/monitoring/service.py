@@ -311,19 +311,21 @@ def recheck_after_receipts(db: Session, workspace_id: UUID, traces: dict[str, in
 
 
 def _receipts_changed(latest: OnlineEvaluation, receipts: ReceiptEvidence | None) -> bool:
-    """The receipts decide the match now, and differently from the last check: it was undecided,
-    or its verdict or the receipts it counted changed (a session that went on after it closed,
-    and whose new call the agent left out of its trace). An undecided match does not replace a
-    decided one: the session's next closing receipt decides it again."""
+    """The receipts say something else about the match than at the last check: they decide it
+    now (it was undecided), decide it differently (its verdict or the receipts it counted
+    changed), or no longer support a decision (a closing receipt names a call whose receipt is
+    still on its way, or new receipts wait behind a gap in the chain). An undecided match that
+    stays undecided stores nothing new, so a session's batches do not each add a revision."""
     if receipts is None:
         return False
     before = next((c for c in latest.checks or [] if c.get("evaluator") == RECEIPT_MATCH), None)
     if before is None:
         return False
     now = _receipt_result(receipts)
-    if now.status not in ("PASS", "FAIL"):
-        return False
-    if before.get("status") not in ("PASS", "FAIL") or before["status"] != now.status:
+    decided = ("PASS", "FAIL")
+    if before.get("status") not in decided:
+        return now.status in decided
+    if now.status != before["status"]:
         return True
     was, ev = before.get("evidence") or {}, now.evidence or {}
     keys = ("call_receipts", "closed_calls", "chain_verified_seq", "problems")

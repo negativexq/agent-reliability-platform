@@ -256,8 +256,8 @@ class ToolGateway:
             for tool, opts in server.tools.items()
         }
         self.observer = _load_observer(config.observer)
-        self.spool = Spool(config.path(config.spool_dir))
         self.intents = Intents(config.path(config.spool_dir))
+        self.spool = Spool(config.path(config.spool_dir), before_compact=self.intents.forget)
         seq, prev = self.spool.head()
         key = load_signing_key(config.path(config.signing.key_file))
         self.chain = rc.ReceiptChain(config.gateway_id, config.signing.key_id, key, seq=seq, prev=prev)

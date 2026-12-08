@@ -183,9 +183,10 @@ One receipt per tool call, also for BLOCK, REQUIRE_APPROVAL, ESCALATE and upstre
   in batches to `POST /tool-receipts` until the platform acknowledges them. A tool call never
   waits for the platform. Delivery is idempotent on `receipt_id`.
 - **Intent journal (revised 2026-12-08).** Before a call goes upstream the gateway writes it,
-  flushed, under its receipt id; the entry is removed once the receipt is in the spool. On
-  start, an entry with no receipt in the spool is signed as a call receipt with
-  `upstream.unknown: true`. A side effect is then never unrecorded, though its result may be.
+  flushed, under its receipt id; the entry is removed, and the removal flushed, once the
+  receipt is in the spool. Compaction first removes any entry whose receipt it is about to
+  empty, so a recorded call is never signed again. On start, an entry with no receipt in the
+  spool is signed as a call receipt with `upstream.unknown: true`. A side effect is then never unrecorded, though its result may be.
   The journal is local, not part of the chain: a lost disk loses it with the spool.
 - **Compaction.** The spool is emptied once the platform acknowledged all of it, after the
   chain head is written durably; a crash in between is repaired when the spool is opened.

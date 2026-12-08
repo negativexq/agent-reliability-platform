@@ -382,8 +382,11 @@ that does not verify fails the match. Revoke a key with
 the trace's status only when it is decided: a session whose closing receipt has not arrived is
 `INCONCLUSIVE` and leaves the trace as its other checks say. Receipts that arrive after the
 trace was checked (the gateway ships in batches, or its spool drains after an outage) queue
-another check of it: when they decide the match, a new revision of the check is stored, so a
-call hidden from a trace is still found once its receipt arrives. A hidden or misreported call is a
+another check of it, and so does a gateway's chain reaching them past a gap. A new revision of
+the check is stored when the receipts decide the match, decide it differently, or no longer
+support a decision stored before (a later closing receipt names a call whose receipt has not
+arrived): then the match is `INCONCLUSIVE` again and the tool checks are `self_reported` until
+the receipts decide. A call hidden from a trace is still found once its receipt arrives. A hidden or misreported call is a
 critical failure and opens a finding of the monitor, and its regression draft says the match
 failed. When the match passes, the tool checks are `authenticated`.
 

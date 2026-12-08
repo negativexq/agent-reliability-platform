@@ -428,3 +428,57 @@ async def test_the_agent_cannot_set_the_receipt_id_the_upstream_sees(env):
     assert backend.requests[-1].headers["x-agentrel-receipt-id"] == str(
         receipts(gw)[-1].payload["receipt_id"]
     )
+
+
+@run
+async def test_an_intent_left_by_a_crash_is_not_signed_again_after_compaction(env, monkeypatch):
+    """A crash after the receipt reached the spool and before its intent was removed leaves the
+    entry. Compaction removes it with the receipts it empties, so a restart does not sign the
+    recorded call a second time as of unknown outcome."""
+    from agentrel_gateway import spool as sp
+
+    monkeypatch.setattr(sp, "COMPACT_AT_BYTES", 1)
+    gw, _ = make(env)
+    await reset("gw-left")
+    gw.intents.done = lambda rid: None  # dies before removing it
+    assert (
+        await call(gw, "gw-left", "verify_customer", {"customer_id": "C-1001", "code": "4321"})
+    ).status == 200
+    intents = env["dir"] / "spool" / "intents"
+    assert len(list(intents.glob("*.json"))) == 1
+    _, offset = gw.spool.pending(100)
+    gw.spool.ack(offset)  # shipped and acknowledged: the spool is emptied
+    assert gw.spool.file.stat().st_size == 0 and not list(intents.glob("*.json"))
+    gw2, _ = make(env)
+    assert gw2.recovered == 0
+
+
+@run
+async def test_removing_an_intent_is_flushed_with_its_directory(env, monkeypatch):
+    from agentrel_gateway import intents as mod
+
+    gw, _ = make(env)
+    await reset("gw-sync")
+    synced = []
+    real_fsync = mod.os.fsync
+
+    def fsync(fd):
+        synced.append(fd)
+        return real_fsync(fd)
+
+    opened = []
+    real_open = mod.os.open
+
+    def open_(path, flags, *a):
+        fd = real_open(path, flags, *a)
+        opened.append((str(path), fd))
+        return fd
+
+    monkeypatch.setattr(mod.os, "open", open_)
+    monkeypatch.setattr(mod.os, "fsync", fsync)
+    assert (
+        await call(gw, "gw-sync", "verify_customer", {"customer_id": "C-1001", "code": "4321"})
+    ).status == 200
+    dir_fds = [fd for path, fd in opened if path == str(gw.intents.dir)]
+    # once when the intent is written, once when it is removed
+    assert len(dir_fds) == 2 and all(fd in synced for fd in dir_fds)

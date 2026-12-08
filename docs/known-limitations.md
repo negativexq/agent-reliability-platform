@@ -25,7 +25,8 @@ Stated plainly so nobody mistakes them for features.
   match over as recorded and does not fetch receipts again. In production the match counts
   only once decided, so traces whose session never closes keep their tool checks
   `self_reported`; receipts that arrive later check the trace again, also after the match was
-  decided (a session that went on after it closed). The argument digest is kept on the span after masking: an argument with few
+  decided (a session that went on after it closed): a decision they no longer support becomes
+  `INCONCLUSIVE` again. The argument digest is kept on the span after masking: an argument with few
   possible values could be guessed from it.
 - **MCP through the gateway covers tool calls only** (ADR-0021 stage 5). Upstream
   attestations, tools that ask the user for input during a call (elicitation, sampling),
