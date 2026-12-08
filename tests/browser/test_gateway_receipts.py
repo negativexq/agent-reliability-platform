@@ -1,5 +1,8 @@
 """A receipt the gateway signed after a crash, for a call it had sent upstream, reads as an
-outcome unknown on the gateway's page, not as an ordinary allowed call."""
+outcome unknown on the gateway's page, not as an ordinary allowed call; once reconciled, as
+what the system of record said became of it."""
+
+from uuid import UUID
 
 from agentrel_guardrails import receipts as rc
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -26,3 +29,32 @@ def test_an_unknown_outcome_is_marked_on_the_gateway_page(admin_page, client, ap
     rows = page.get_by_role("row")
     expect(rows.filter(has_text="execute_refund")).to_contain_text("outcome unknown")
     expect(rows.filter(has_text="lookup_order")).not_to_contain_text("outcome unknown")
+
+
+def test_a_reconciled_call_shows_what_became_of_it(admin_page, client, api):
+    _agent(api)
+    key = Ed25519PrivateKey.generate()
+    reg = api.post("/gateways", {"name": "gw-pay", "agent": "pay-agent", "keys": [_key_in(key)]})
+    chain = rc.ReceiptChain("gw-pay", "gw-pay/1", key)
+    rid = UUID("11111111-2222-4333-8444-555555555555")
+    unknown = {"status": None, "result_digest": None, "attestation": None, "unknown": True}
+    call = chain.call(_call(upstream=unknown), receipt_id=rid)
+    decided = chain.reconcile(
+        {
+            "context": {"trace_id": "a" * 32},
+            "tool": "execute_refund",
+            "reconciles": str(rid),
+            "outcome": "committed",
+            "lookup": {"tool": "find_refund", "status": 200},
+        }
+    )
+    out = api_for(client, reg["api_key"]).post("/tool-receipts", {"envelopes": [call, decided]})
+    assert [x["status"] for x in out["results"]] == ["accepted", "accepted"]
+
+    page = admin_page
+    page.goto(f"/gateways/{reg['id']}")
+    rows = page.get_by_role("row")
+    expect(rows.filter(has_text="reconcile · execute_refund")).to_contain_text("took effect")
+    the_call = rows.filter(has_text="execute_refund").filter(has_text="ALLOW")
+    expect(the_call).to_contain_text("took effect (reconciled)")
+    expect(the_call).not_to_contain_text("outcome unknown")

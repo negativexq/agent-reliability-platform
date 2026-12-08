@@ -1223,6 +1223,29 @@ again), a slow server (signed as a timeout), a JSON-RPC error (signed as a proto
 the server's era is found again on the next call), and a tool that mirrors arguments into
 headers (refused with HEADER_MISMATCH, then listed and sent again through the SDK's full path).
 
+## Tool gateway: cost of receipts and reconciliation (2026-12-08)
+
+`scripts/perf/gateway.py` measures what a signed receipt costs a call: signing about 0.05 ms,
+fsync the rest. The first run found every fsync blocking the event loop; now the spool's flushes
+are grouped and run in a thread, the intent is written in a thread, and its removal is flushed
+at compaction instead of per call. On Linux, an allowed call at 64 concurrent calls behind a
+20 ms upstream went from p50 115 ms (552 calls/s) to 33 ms (1,863/s). Numbers in
+docs/guides/performance.md.
+
+Reconciliation: a route can name a `reconcile` lookup (the demo's refund: `find_refund` by
+idempotency key). A call the gateway signed as of unknown outcome after a crash is looked up at
+start and every `reconcile_s`, and the answer is signed in the chain as a `reconcile` receipt
+(`committed`, or `not_committed` once `settle_s` has passed). The platform shows it beside the
+call on the gateway's page and in an execution's receipts, `trace_receipt_match` 1.2.0 fails on
+two that disagree, and calls no reconcile receipt decides open an `outcome_unknown` finding
+after `AGENTREL_UNKNOWN_OUTCOME_GRACE_S` (900). Migration 0026.
+
+Tried with real processes: a 4.3.0 evaluation whose refund the backend commits and answers late,
+with the gateway SIGKILLed while the refund was in flight. On restart the gateway signed the
+call as of unknown outcome, looked it up and signed `committed`; the platform verified the
+chain, and the console showed *took effect (reconciled)* on the execution and the gateway page.
+An unknown call on a route without a lookup opened the finding.
+
 ## Next recommended step
 
 Phase 6 is done except periodic deployment health monitoring with auto-rollback, which stays

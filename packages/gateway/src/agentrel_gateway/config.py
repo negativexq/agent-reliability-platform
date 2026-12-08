@@ -67,6 +67,21 @@ class ApprovalLookup(_Strict):
     id_arg: str = "approval_id"
 
 
+class Reconcile(_Strict):
+    """How the gateway asks the system of record what became of a call whose answer it never
+    saw (it stopped after sending it). Looked up with another route, by values of the call's
+    own arguments, typically its idempotency key."""
+
+    tool: str  # a configured route that finds the call's effect
+    args: dict[str, str] = Field(min_length=1)  # the lookup's argument -> the call's argument
+    # the field of the lookup's answer that is non-empty exactly when the call took effect; a
+    # 404 answer counts as empty
+    found: str
+    # a call is decided not to have taken effect only this long after it was sent, so an
+    # upstream still working on it is not caught half way
+    settle_s: float = Field(default=60, ge=0)
+
+
 class Route(_Strict):
     upstream: str
     method: Literal["GET", "POST", "PUT", "PATCH", "DELETE"] = "GET"
@@ -78,6 +93,7 @@ class Route(_Strict):
     # the upstream refuses calls without this gateway's capability token (the operator's declaration)
     enforced: bool = False
     approval: ApprovalLookup | None = None
+    reconcile: Reconcile | None = None
 
 
 _BANNED_FORWARD = {"authorization", "cookie", "proxy-authorization"}
@@ -162,6 +178,8 @@ class GatewayConfig(_Strict):
     checkpoint_s: float = Field(default=60, gt=0)
     # a session nobody used for this long is forgotten: its facts, identity and counters
     session_idle_s: float = Field(default=3600, gt=0)
+    # how often calls of unknown outcome are looked up in the system of record (`reconcile`)
+    reconcile_s: float = Field(default=30, gt=0)
     token_key: str | None = Field(default=None, description="env:NAME of the capability token key")
     token_header: str = "X-Gateway-Token"
     platform: Platform | None = None
@@ -181,6 +199,12 @@ class GatewayConfig(_Strict):
                 raise ValueError(f"tool {name!r}: unknown upstream {r.upstream!r}")
             if r.approval and r.approval.tool not in self.tools:
                 raise ValueError(f"tool {name!r}: approval lookup {r.approval.tool!r} is not a route")
+            if r.reconcile:
+                if r.reconcile.tool not in self.tools:
+                    raise ValueError(f"tool {name!r}: reconcile lookup {r.reconcile.tool!r} is not a route")
+                if secret := set(r.reconcile.args.values()) & set(r.secret_args):
+                    # their values would be kept on disk until the call is reconciled
+                    raise ValueError(f"tool {name!r}: reconcile cannot use secret arguments {sorted(secret)}")
         if len({a.credential_id for a in self.agents}) != len(self.agents):
             raise ValueError("credential ids must be different")
         seen = set(self.tools)

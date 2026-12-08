@@ -48,6 +48,10 @@ class Settings(BaseSettings):
     # a gateway that has sent checkpoints and sends none for this long opens a finding; it
     # signs one a minute
     checkpoint_max_age_s: float = Field(default=300, ge=60)
+    # a call signed as of unknown outcome that no reconcile receipt decides for this long opens
+    # a finding: the gateway looks it up in the system of record every `reconcile_s` (30 s)
+    # after `settle_s` (60 s), so a decision normally arrives within minutes
+    unknown_outcome_grace_s: float = Field(default=900, ge=0)
     job_lease_seconds: int = 60
     # Default attempts per background job. At least 3: worker_interruption faults kill a job up to
     # twice and rely on a third attempt to finish.

@@ -399,7 +399,7 @@ function FindingBanner({ f }: { f: any }) {
 
 const FINDING_FILTERS = ["live", "open", "acknowledged", "resolved", "all"] as const;
 const FINDING_LABEL: Record<string, string> = { live: "Needs action", open: "Open", acknowledged: "Acknowledged", resolved: "Resolved", all: "All" };
-const KIND_LABEL: Record<string, string> = { critical_violation: "Critical check failed", failure_rate_regression: "Failure rate rose", chain_event: "Receipt chain broken", receipt_gap: "Receipts missing", checkpoint_missing: "Gateway went silent" };
+const KIND_LABEL: Record<string, string> = { critical_violation: "Critical check failed", failure_rate_regression: "Failure rate rose", chain_event: "Receipt chain broken", receipt_gap: "Receipts missing", checkpoint_missing: "Gateway went silent", outcome_unknown: "Calls of unknown outcome" };
 
 export function FindingsPage() {
   const [params, setParams] = useSearchParams();
@@ -459,6 +459,8 @@ function GatewayEvidence({ f }: { f: any }) {
   const items: [string, ReactNode][] =
     f.kind === "chain_event"
       ? [["What", (ev.event ?? f.key).replace(/_/g, " ")], ["Events so far", <span className="tabular-nums">{ev.events_total}</span>], ...(ev.last ? ([["Last at receipt", <span className="tabular-nums">{ev.last.seq} ({dt(ev.last.at)})</span>], ["Detail", <Json value={ev.last.detail} maxHeight={160} />]] as [string, ReactNode][]) : [])]
+      : f.kind === "outcome_unknown"
+        ? [["Calls", <span className="mono">{(ev.calls ?? []).map((c: any) => `${c.tool} (receipt ${c.seq})`).join(", ")}{(ev.unresolved ?? 0) > (ev.calls ?? []).length ? ` and ${ev.unresolved - ev.calls.length} more` : ""}</span>], ["Not reconciled after", `${Math.round((ev.grace_s ?? 0) / 60)} min`]]
       : f.kind === "receipt_gap"
         ? [["Missing receipts", <span className="tabular-nums">{(ev.gaps ?? []).map((x: any) => x.from_seq === x.to_seq ? `${x.from_seq}` : `${x.from_seq}–${x.to_seq}`).join(", ")}</span>], ["Known missing since", dt(ev.since)], ["Verified up to", <span className="tabular-nums">receipt {ev.verified_seq}</span>]]
         : [["Last checkpoint", dt(ev.last_checkpoint_received_at)], ["Silent for", `${Math.round((ev.silent_s ?? 0) / 60)} min when last checked`], ["Last batch of receipts", ev.last_received_at ? dt(ev.last_received_at) : "never"]];
@@ -466,6 +468,7 @@ function GatewayEvidence({ f }: { f: any }) {
     chain_event: "A correct gateway never sends this. Find out whether the gateway restarted without its saved chain head or its key was used elsewhere; revoke the key if in doubt.",
     receipt_gap: "Tool calls happened that the platform has no receipt for. Check the gateway's spool and its connection to the platform.",
     checkpoint_missing: "The gateway signs a checkpoint every minute. Without them, receipts it withholds cannot be told apart from calls that never happened.",
+    outcome_unknown: "The gateway stopped after sending these calls upstream, so it never saw whether they took effect, and no reconcile receipt has said since. Give their routes a reconcile lookup, check that the gateway reaches the system of record, or check these calls there by hand.",
   };
   return (
     <Panel title="What the receipt chain showed">
@@ -583,7 +586,14 @@ export function FindingDetail() {
                   </Panel>
                 )}
                 {f.status !== "resolved" && <Panel title="What to do">
-                  {f.gateway ? (
+                  {f.gateway && f.kind === "outcome_unknown" ? (
+                    <ol className="list-decimal space-y-1.5 pl-4 text-[12.5px] text-muted">
+                      <li>Look each call up in the system of record (by its arguments on the <Link className="text-info hover:underline" to={`/gateways/${f.gateway.id}`}>gateway</Link>'s receipts) and settle it there if needed.</li>
+                      <li>If the call's route has a reconcile lookup, check that the gateway is running and reaches that system: its <span className="mono">/health</span> shows the calls still unresolved.</li>
+                      <li>Give routes with side effects a reconcile lookup, so the gateway decides such calls itself next time.</li>
+                      <li>Resolve the finding with what you found. A reconcile receipt that arrives later clears it.</li>
+                    </ol>
+                  ) : f.gateway ? (
                     <ol className="list-decimal space-y-1.5 pl-4 text-[12.5px] text-muted">
                       <li>Open the <Link className="text-info hover:underline" to={`/gateways/${f.gateway.id}`}>gateway</Link> and check its chain and keys.</li>
                       <li>Check the gateway itself: is it running, is its spool draining, can it reach the platform?</li>

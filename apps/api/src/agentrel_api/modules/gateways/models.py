@@ -15,6 +15,7 @@ from sqlalchemy import (
     Integer,
     String,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
@@ -88,9 +89,21 @@ class ToolReceipt(IdMixin, Base):
         CheckConstraint(f"attestation IS NULL OR attestation IN {ATTESTATION}", name="attestation_valid"),
         UniqueConstraint("gateway_ref", "seq"),
         UniqueConstraint("gateway_ref", "receipt_id"),
-        CheckConstraint("kind IN ('call', 'close')", name="kind_valid"),
+        CheckConstraint("kind IN ('call', 'close', 'reconcile')", name="kind_valid"),
         Index("ix_tool_receipts_execution", "workspace_id", "execution_id"),
         Index("ix_tool_receipts_trace", "workspace_id", "trace_id"),
+        Index(
+            "ix_tool_receipts_reconciles",
+            "gateway_ref",
+            text("(payload ->> 'reconciles')"),
+            postgresql_where=text("kind = 'reconcile'"),
+        ),
+        Index(
+            "ix_tool_receipts_unknown",
+            "gateway_ref",
+            "seq",
+            postgresql_where=text("kind = 'call' AND (payload -> 'upstream' ->> 'unknown') = 'true'"),
+        ),
     )
     workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
     gateway_ref: Mapped[UUID] = mapped_column(ForeignKey("gateways.id", ondelete="CASCADE"))
@@ -99,7 +112,7 @@ class ToolReceipt(IdMixin, Base):
     prev: Mapped[str | None] = mapped_column(String(71))
     digest: Mapped[str] = mapped_column(String(71))
     key_id: Mapped[str] = mapped_column(String(128))
-    kind: Mapped[str] = mapped_column(String(8))
+    kind: Mapped[str] = mapped_column(String(16))  # call | close | reconcile
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # the gateway's clock
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     mode: Mapped[str | None] = mapped_column(String(16))

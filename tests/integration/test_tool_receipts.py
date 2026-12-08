@@ -3,6 +3,7 @@ the gateway-scoped key, `POST /tool-receipts`, the chain and checkpoints, revoca
 immutable storage. The gateway side is simulated with the receipt library itself."""
 
 from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
 import pytest
 from agentrel_cli.client import ApiError
@@ -271,3 +272,28 @@ def test_batch_limits(gw):
     with pytest.raises(ApiError) as e:
         _send(gw, *([{"payload": "x"}] * 501))
     assert e.value.status == 422
+
+
+def test_a_reconcile_receipt_says_what_became_of_a_call_of_unknown_outcome(gw, api):
+    """A gateway that stopped mid-call signs the call as of unknown outcome when it restarts,
+    then what the system of record told it, as a reconcile receipt (ADR-0021 §4)."""
+    chain, rid = gw["chain"], "11111111-2222-4333-8444-555555555555"
+    unknown = chain.call(_call(upstream={"status": None, "unknown": True}), receipt_id=UUID(rid))
+    ctx = {"execution_id": "exec-1", "trace_id": "a" * 32, "tool_call_id": "call-1"}
+    lookup = {"tool": "find_refund", "status": 200, "result_digest": "sha256:" + "1" * 64}
+    said = {"context": ctx, "tool": "execute_refund", "reconciles": rid, "lookup": lookup}
+    decided = chain.reconcile({**said, "outcome": "committed"})
+    out = _send(gw, unknown, decided)
+    assert _statuses(out) == [("accepted", None), ("accepted", None)]
+    assert out["chain"]["verified_seq"] == 2
+    items = {x["seq"]: x for x in api.get(f"/gateways/{gw['reg']['id']}/receipts")["items"]}
+    assert items[1]["reconciled"] == {"outcome": "committed", "seq": 2, "attestation": None, "differs": False}
+    assert items[2]["kind"] == "reconcile" and items[2]["tool"] == "execute_refund"
+    assert items[2]["trace_id"] == "a" * 32 and items[2]["decision"] is None
+    assert items[2]["reconciled"] is None
+
+    # a second one that says otherwise is kept, and shown as a disagreement
+    again = chain.reconcile({**said, "outcome": "not_committed"})
+    assert _statuses(_send(gw, again)) == [("accepted", None)]
+    items = {x["seq"]: x for x in api.get(f"/gateways/{gw['reg']['id']}/receipts")["items"]}
+    assert items[1]["reconciled"]["outcome"] == "not_committed" and items[1]["reconciled"]["differs"] is True

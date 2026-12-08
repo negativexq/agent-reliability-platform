@@ -39,8 +39,10 @@ A receipt payload (`kind: "call"`) holds the gateway and key ids, its place in t
 from the credential the gateway checked) and for whom (`sub`), the trace context including
 `tool_call_id` (`gen_ai.tool.call.id`), the tool, `args_digest`, a masked `args_preview`, the
 policy digest, the decision, the upstream's status and result digest, and `enforced`.
-`kind: "close"` ends an execution and says how many calls the gateway saw for it. The schema is
-`CallReceipt` / `CloseReceipt` in
+`kind: "close"` ends an execution and says how many calls the gateway saw for it.
+`kind: "reconcile"` says what became of a call of unknown outcome (see
+[Reconciliation](#reconciliation)). The schema is `CallReceipt` / `CloseReceipt` /
+`ReconcileReceipt` in
 [`receipts.py`](../../packages/guardrails/src/agentrel_guardrails/receipts.py).
 
 `args_digest` is `sha256:` of the arguments in [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785)
@@ -91,7 +93,9 @@ gateway:
    answered and before it signed finds the call there when it starts again and signs a receipt
    for it with `upstream.unknown: true`: the call happened, its result is not on record. The
    console marks such a receipt *outcome unknown* on the gateway's page and in an execution's
-   receipts, so it does not read as an ordinary allowed call.
+   receipts, so it does not read as an ordinary allowed call. If the route has a `reconcile`
+   lookup, the gateway then asks the system of record what became of it
+   ([Reconciliation](#reconciliation)).
 
 Every answer carries `X-Agentrel-Receipt` (the receipt id) and `X-Agentrel-Decision`. A refused
 call is a 403 with `{"error": {"code": "guardrail", "outcome", "rule", "reason"}}`, and is signed
@@ -125,8 +129,11 @@ tools:
   lookup_order: {upstream: backend, path: "/tools/orders/{order_id}"}
   verify_customer: {upstream: backend, method: POST, path: /tools/verify_customer,
                     body: arguments, secret_args: [code]}   # left out of digest and preview
+  find_refund: {upstream: backend, path: /tools/refunds, query: {idempotency_key: idempotency_key}}
   execute_refund: {upstream: backend, method: POST, path: /tools/refunds, body: arguments,
-                   enforced: true, approval: {tool: check_approval, id_arg: approval_id}}
+                   enforced: true, approval: {tool: check_approval, id_arg: approval_id},
+                   reconcile: {tool: find_refund, args: {idempotency_key: idempotency_key},
+                               found: refunds}}
 ```
 
 A tool with no route is refused (`no_route`). Secrets are `env:NAME` references; the signing key
@@ -143,6 +150,48 @@ The flags override the file for one deployment. With `--platform` (and the gatew
 `AGENTREL_GATEWAY_KEY`) the gateway sends what the spool holds every 2 seconds and a checkpoint
 every minute; a platform outage only grows the spool. Session state (facts, counters) is kept in
 memory, so run one gateway process per agent deployment.
+
+## Reconciliation
+
+A call signed as of unknown outcome happened, but nobody knows whether it took effect: the
+gateway stopped before the upstream's answer reached it. For a route with `reconcile`, the
+gateway asks the system of record:
+
+```yaml
+execute_refund:
+  ...
+  reconcile:
+    tool: find_refund                       # another route, the lookup
+    args: {idempotency_key: idempotency_key}  # the lookup's argument: the call's argument
+    found: refunds                          # non-empty in the lookup's answer = it took effect
+    settle_s: 60                            # default
+```
+
+- The intent of such a call also keeps the lookup's argument values and the headers the
+  lookup's upstream gets from the agent's call (`forward_headers`, never credentials). A
+  `secret_args` argument cannot be a lookup argument: its value would sit on disk.
+- When the gateway signs the call as of unknown outcome on restart, it first lists it in
+  `<spool_dir>/unresolved`. It looks the listed calls up at start and every `reconcile_s` (30
+  seconds), with its own credentials.
+- If the lookup finds the effect (`found` is non-empty), it signs a **reconcile receipt** with
+  `outcome: committed`. If it does not (empty, or a 404), it signs `not_committed`, but only
+  once `settle_s` has passed since the call was sent, so an upstream still working on it is
+  not caught half way. A lookup that fails or answers otherwise is tried again next round.
+- The reconcile receipt is a receipt in the chain: `reconciles` (the call's receipt id), the
+  call's `tool` and `context`, `outcome`, and `lookup` (its tool, status, result digest and,
+  if the upstream signs its answers, attestation over the reconcile receipt's id). It is not a
+  call: closing receipts do not count it.
+- `/health` reports how many calls are `unresolved`.
+
+The platform shows the outcome beside the call: *took effect (reconciled)* or *no effect
+(reconciled)* on the gateway's receipts (the API adds `reconciled` to the call) and in an
+execution's receipt table, which reads it when the page is opened. Two reconcile receipts for
+one call that disagree fail `trace_receipt_match` (`reconciliations_differ`). A call no reconcile
+receipt decides opens an `outcome_unknown` finding ([In production](#in-production)).
+
+The lookup's answer is the system of record's word as the gateway signed it; it is attested
+only where that upstream signs its answers. The call's session still has no closing receipt
+that counts it, so its trace stays undecided. MCP tools cannot be reconciled yet.
 
 ## Over MCP
 
@@ -401,9 +450,10 @@ like a monitor's:
 | `chain_event` | critical | at once, on a second receipt for a sequence number, a broken link, a checkpoint that disagrees with a stored receipt, or a checkpoint that goes back: newer than the last one but at a lower sequence number (a second gateway signing with the same key, or a lost spool). It is kept but does not move the last checkpoint back |
 | `receipt_gap` | high | receipts missing for longer than `AGENTREL_RECEIPT_GAP_GRACE_S` (default 300) since a later receipt or a checkpoint showed them missing |
 | `checkpoint_missing` | high | no checkpoint for `AGENTREL_CHECKPOINT_MAX_AGE_S` (default 300) from a gateway that has sent them before |
+| `outcome_unknown` | high | calls of unknown outcome that no reconcile receipt decides `AGENTREL_UNKNOWN_OUTCOME_GRACE_S` (default 900) after they arrived: their route has no `reconcile` lookup, the lookup keeps failing, or the gateway lost its disk. Check them in the system of record |
 
 The job `gateway.sweep` checks every gateway every five minutes, at once when a chain event is
-stored, and when a gap's grace has passed. When the condition clears (the receipts arrive,
+stored, when a gap's grace has passed, and when a call of unknown outcome is overdue. When the condition clears (the receipts arrive,
 checkpoints resume) the finding records `cleared_at` and stays live until a person resolves
 it. A gateway's `health` is `broken` while a chain event is not cleared, `silent` while
 checkpoints are missing, `gaps` while receipts are missing, otherwise `ok`.

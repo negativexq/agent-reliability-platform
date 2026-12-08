@@ -42,6 +42,7 @@ from agentrel_api.modules.gateways.models import (
     ToolReceipt,
     UpstreamKey,
 )
+from agentrel_api.modules.gateways.reconcile import reconciliations
 from agentrel_api.modules.identity.models import ApiKey
 from agentrel_api.modules.monitoring import service as monitoring
 
@@ -394,6 +395,8 @@ def list_receipts(
     ).all()
     more = len(rows) > limit
     rows = rows[:limit]
+    unknown = [str(x.receipt_id) for x in rows if x.kind == "call" and _outcome_unknown(x.payload)]
+    decided = reconciliations(db, [g.id], unknown)
     return {
         "items": [
             {
@@ -414,11 +417,21 @@ def list_receipts(
                 "attestation": x.attestation,
                 "payload": x.payload,
                 "envelope": x.envelope,
+                # a call of unknown outcome: what the system of record said became of it
+                "reconciled": _reconciled_out(decided.get(str(x.receipt_id))),
             }
             for x in rows
         ],
         "next_cursor": str(rows[-1].seq) if more else None,
     }
+
+
+def _outcome_unknown(payload: dict[str, Any]) -> bool:
+    return bool((payload.get("upstream") or {}).get("unknown"))
+
+
+def _reconciled_out(r: dict[str, Any] | None) -> dict[str, Any] | None:
+    return None if r is None else {k: r[k] for k in ("outcome", "seq", "attestation", "differs")}
 
 
 # ------------------------------------------------------------------ ingest
@@ -448,7 +461,9 @@ def _event(db: Session, g: Gateway, kind: str, seq: int, **detail: Any) -> None:
     db.add(ChainEvent(workspace_id=g.workspace_id, gateway_ref=g.id, kind=kind, seq=seq, detail=detail))
 
 
-def _check_receipt(db: Session, g: Gateway, agent: Agent, model: rc.CallReceipt | rc.CloseReceipt) -> None:
+def _check_receipt(
+    db: Session, g: Gateway, agent: Agent, model: rc.CallReceipt | rc.CloseReceipt | rc.ReconcileReceipt
+) -> None:
     if isinstance(model, rc.CallReceipt):
         if model.act.agent_id not in (agent.slug, str(agent.id)):
             raise _Reject("wrong_agent", f"gateway '{g.name}' serves agent '{agent.slug}'")
@@ -477,7 +492,7 @@ def _upstream_keys(db: Session, g: Gateway, tool: str) -> dict[str, Any]:
 
 def _store_receipt(db: Session, g: Gateway, opened: rc.Opened, envelope: dict, now: datetime) -> str:
     m = opened.model
-    assert isinstance(m, rc.CallReceipt | rc.CloseReceipt)
+    assert isinstance(m, rc.CallReceipt | rc.CloseReceipt | rc.ReconcileReceipt)
     same_id = db.scalar(
         select(ToolReceipt.digest).where(
             ToolReceipt.gateway_ref == g.id, ToolReceipt.receipt_id == m.receipt_id
@@ -505,6 +520,11 @@ def _store_receipt(db: Session, g: Gateway, opened: rc.Opened, envelope: dict, n
     if isinstance(m, rc.CallReceipt) and m.upstream.attestation:
         attestation = rc.verify_attestation(
             m.upstream.attestation, m.upstream.result_digest, _upstream_keys(db, g, m.tool), m.receipt_id
+        )
+    elif isinstance(m, rc.ReconcileReceipt) and m.lookup.attestation:
+        # the lookup's upstream signs over its answer and this receipt's id
+        attestation = rc.verify_attestation(
+            m.lookup.attestation, m.lookup.result_digest, _upstream_keys(db, g, m.lookup.tool), m.receipt_id
         )
     db.add(
         ToolReceipt(
@@ -627,6 +647,7 @@ def ingest(
     verified_before = g.verified_seq
     results: list[dict[str, Any]] = []
     traces: dict[str, int] = {}  # trace id: newest seq accepted for it in this batch
+    unknown = 0  # calls of unknown outcome accepted in this batch
     for i, envelope in enumerate(body.envelopes):
         out: dict[str, Any] = {"index": i}
         try:
@@ -646,6 +667,8 @@ def ingest(
                     _check_receipt(db, g, agent, m)
                     out["status"] = _store_receipt(db, g, opened, envelope, now)
                     out.update(receipt_id=str(m.receipt_id), seq=m.seq)
+                    if isinstance(m, rc.CallReceipt) and m.upstream.unknown and out["status"] == "accepted":
+                        unknown += 1
                     if m.context.trace_id:
                         traces[m.context.trace_id] = max(m.seq, traces.get(m.context.trace_id, 0))
         except rc.ReceiptError as exc:
@@ -674,7 +697,7 @@ def ingest(
                 traces[tid] = max(top, traces.get(tid, 0))
     chain = _chain(db, g)
     events = _event_count(db, g)
-    health.queue_after_ingest(db, g, events if events > events_before else 0, chain["gaps"])
+    health.queue_after_ingest(db, g, events if events > events_before else 0, chain["gaps"], unknown)
     # traces already checked before their receipts arrived are checked again
     monitoring.recheck_after_receipts(db, g.workspace_id, traces, chain=g.verified_seq)
     db.commit()

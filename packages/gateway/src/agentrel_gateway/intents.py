@@ -4,12 +4,17 @@ between finds the call here when it starts again and signs a receipt for it whos
 unknown, so a side effect never goes unrecorded.
 
 One file per call in flight, `intents/<receipt id>.json`, holding the receipt as it was before
-the upstream answered.
+the upstream answered, when it was sent, and, for a route with `reconcile`, what the lookup
+needs (the arguments it looks up by and the headers forwarded upstream).
+
+A call signed as of unknown outcome whose route can be reconciled moves to `unresolved/`
+(`Unresolved`) until the system of record says what became of it.
 """
 
 import json
 import logging
 import os
+import time
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -24,17 +29,18 @@ class Intents:
         self.dir = Path(spool_dir) / "intents"
         self.dir.mkdir(parents=True, exist_ok=True, mode=0o700)
 
-    def open(self, receipt_id: UUID, receipt: dict[str, Any]) -> None:
+    def open(
+        self, receipt_id: UUID, receipt: dict[str, Any], reconcile: dict[str, Any] | None = None
+    ) -> None:
         """Durable before it returns; raises SpoolError otherwise (the call must not go out)."""
-        path = self.dir / f"{receipt_id}.json"
-        tmp = path.with_suffix(".tmp")
+        entry = {
+            "receipt_id": str(receipt_id),
+            "receipt": receipt,
+            "sent_at": time.time(),
+            "reconcile": reconcile,
+        }
         try:
-            with tmp.open("w", encoding="utf-8") as f:
-                f.write(json.dumps({"receipt_id": str(receipt_id), "receipt": receipt}))
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(tmp, path)
-            self._sync()
+            _write_durably(self.dir, f"{receipt_id}.json", entry)
         except OSError as exc:
             raise SpoolError(f"cannot write the intent journal: {exc}") from exc
 
@@ -57,15 +63,59 @@ class Intents:
         self._sync()
 
     def _sync(self) -> None:
-        fd = os.open(self.dir, os.O_RDONLY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+        _sync_dir(self.dir)
 
-    def pending(self) -> list[tuple[UUID, dict[str, Any]]]:
-        out = []
-        for path in sorted(self.dir.glob("*.json")):
-            data = json.loads(path.read_text(encoding="utf-8"))
-            out.append((UUID(data["receipt_id"]), data["receipt"]))
-        return out
+    def pending(self) -> list[dict[str, Any]]:
+        """The entries, each `{receipt_id, receipt, sent_at, reconcile}` (an entry written by an
+        older gateway has only the first two)."""
+        return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(self.dir.glob("*.json"))]
+
+
+class Unresolved:
+    """Calls signed as of unknown outcome that the gateway still has to look up in the system of
+    record, one file each, `unresolved/<receipt id>.json`: the call's tool, context, when it was
+    sent, and the lookup's arguments and headers. Written before the unknown receipt is signed,
+    removed once the reconcile receipt is in the spool."""
+
+    def __init__(self, spool_dir: str | Path):
+        self.dir = Path(spool_dir) / "unresolved"
+        self.dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+
+    def add(self, receipt_id: str, entry: dict[str, Any]) -> None:
+        """Durable before it returns; raises SpoolError otherwise."""
+        try:
+            _write_durably(self.dir, f"{receipt_id}.json", {"receipt_id": receipt_id, **entry})
+        except OSError as exc:
+            raise SpoolError(f"cannot write the list of unresolved calls: {exc}") from exc
+
+    def remove(self, receipt_id: str) -> None:
+        """Flushed: an entry brought back by a power loss would be reconciled a second time."""
+        (self.dir / f"{receipt_id}.json").unlink(missing_ok=True)
+        _sync_dir(self.dir)
+
+    def all(self) -> list[dict[str, Any]]:
+        return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(self.dir.glob("*.json"))]
+
+    def count(self) -> int:
+        return sum(1 for _ in self.dir.glob("*.json"))
+
+
+def _write_durably(directory: Path, name: str, data: dict[str, Any]) -> None:
+    """Written to a temporary file, flushed, renamed, and the rename flushed with the directory,
+    so a crash leaves the old file or the new one, never half of one."""
+    path = directory / name
+    tmp = path.with_suffix(".tmp")
+    with tmp.open("w", encoding="utf-8") as f:
+        f.write(json.dumps(data))
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+    _sync_dir(directory)
+
+
+def _sync_dir(directory: Path) -> None:
+    fd = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)

@@ -44,10 +44,15 @@ async def _every(seconds: float, job: Any) -> None:
 def create_app(gw: ToolGateway, *, background: bool = True) -> FastAPI:
     @contextlib.asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        tasks: list[asyncio.Task[None]] = []
+        tasks: list[asyncio.Task[Any]] = []
         if background:
             await gw.checkpoint()  # the chain's tip as the gateway starts
             tasks.append(asyncio.create_task(_every(gw.config.checkpoint_s, gw.checkpoint)))
+            # calls of unknown outcome: looked up now (a restart is when they appear), then
+            # again each round until the system of record decides them
+            if gw.unresolved.count():
+                tasks.append(asyncio.create_task(gw.reconcile()))
+            tasks.append(asyncio.create_task(_every(gw.config.reconcile_s, gw.reconcile)))
             if gw.config.platform is not None:
                 tasks.append(asyncio.create_task(_every(gw.config.platform.interval_s, gw.ship)))
         yield

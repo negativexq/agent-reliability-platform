@@ -3,6 +3,7 @@ import { PlusIcon as Plus } from "@phosphor-icons/react";
 import { useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Field } from "../components/forms";
+import { ReconcileOutcome, UnknownOutcome } from "../components/UnknownOutcome";
 import { Badge, Button, confirmAction, DataTable, Dialog, ErrorState, Input, KV, Mono, PageHeader, Panel, Query, Select, Status } from "../components/ui";
 import { api, post } from "../lib/api";
 import { ago, dt } from "../lib/format";
@@ -124,7 +125,7 @@ function RegisterDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-const KIND_LABEL: Record<string, string> = { chain_event: "Receipt chain broken", receipt_gap: "Receipts missing", checkpoint_missing: "Gateway went silent" };
+const KIND_LABEL: Record<string, string> = { chain_event: "Receipt chain broken", receipt_gap: "Receipts missing", checkpoint_missing: "Gateway went silent", outcome_unknown: "Calls of unknown outcome" };
 
 export function GatewayDetail() {
   const { id = "" } = useParams();
@@ -184,8 +185,8 @@ export function GatewayDetail() {
                       <DataTable data={[...d.items].reverse()} dense pageSize={false} empty="No receipts yet."
                         columns={[
                           { header: "Seq", accessorKey: "seq", meta: { width: "4rem" }, cell: (x) => <span className="mono tabular-nums">{x.getValue()}</span> },
-                          { header: "Receipt", id: "r", cell: ({ row }) => <div className="min-w-0 leading-tight"><div className="mono truncate">{row.original.kind === "close" ? `close · ${row.original.payload?.calls ?? 0} call(s)` : row.original.tool}</div><div className="mono truncate text-[11.5px] text-faint">{row.original.trace_id ? <Link className="hover:underline" to={`/traces/${row.original.trace_id}`}>trace {row.original.trace_id.slice(0, 12)}</Link> : "no trace"}</div></div> },
-                          { header: "Decision", accessorKey: "decision", meta: { width: "8rem" }, cell: ({ row }) => row.original.kind === "close" ? <span className="text-faint">—</span> : <div className="leading-tight"><span className="mono">{row.original.decision}{row.original.mode === "log_only" && <span className="text-muted"> (log only)</span>}</span>{row.original.payload?.upstream?.unknown && <div className="text-[11.5px] text-warn" title="The gateway stopped after sending this call upstream and signed the receipt when it started again: whether the call took effect is not known. Check the system of record.">outcome unknown</div>}</div> },
+                          { header: "Receipt", id: "r", cell: ({ row }) => <div className="min-w-0 leading-tight"><div className="mono truncate">{row.original.kind === "close" ? `close · ${row.original.payload?.calls ?? 0} call(s)` : row.original.kind === "reconcile" ? `reconcile · ${row.original.tool}` : row.original.tool}</div><div className="mono truncate text-[11.5px] text-faint">{row.original.trace_id ? <Link className="hover:underline" to={`/traces/${row.original.trace_id}`}>trace {row.original.trace_id.slice(0, 12)}</Link> : "no trace"}</div></div> },
+                          { header: "Decision", accessorKey: "decision", meta: { width: "8rem" }, cell: ({ row }) => row.original.kind === "close" ? <span className="text-faint">—</span> : row.original.kind === "reconcile" ? <ReconcileOutcome outcome={row.original.payload?.outcome} /> : <div className="leading-tight"><span className="mono">{row.original.decision}{row.original.mode === "log_only" && <span className="text-muted"> (log only)</span>}</span>{row.original.payload?.upstream?.unknown && <div className="text-[11.5px]"><UnknownOutcome reconciled={row.original.reconciled?.outcome} /></div>}</div> },
                           { header: "Signed", accessorKey: "at", meta: { width: "7rem", hideBelow: "md" }, cell: (x) => <span className="text-muted" title={dt(x.getValue())}>{ago(x.getValue())}</span> },
                         ]} />
                     )}

@@ -42,11 +42,13 @@ Stated plainly so nobody mistakes them for features.
   `session_idle_s` without a call: a restart forgets them (calls are then decided as in a new
   session), and two processes behind one load balancer would each count separately. Run one
   process per agent deployment. The chain itself survives restarts through the spool.
-- **A call whose gateway died mid-call is recorded with an unknown outcome.** The intent
-  journal makes the restarted gateway sign it (`upstream.unknown: true`), but no closing
-  receipt counts it (the session died with the process), so its trace stays undecided; nothing
-  reconciles the outcome with the system of record. The journal sits on the gateway's disk,
-  beside the spool: a lost disk loses both.
+- **A call whose gateway died mid-call is reconciled only if its route says how.** The intent
+  journal makes the restarted gateway sign it (`upstream.unknown: true`); a route with a
+  `reconcile` lookup then has the gateway ask the system of record and sign the answer, but a
+  route without one stays unknown (an `outcome_unknown` finding asks a person to check), MCP
+  tools have no lookup yet, and the answer is attested only where the upstream signs it. No
+  closing receipt counts the call (the session died with the process), so its trace stays
+  undecided. The journal sits on the gateway's disk, beside the spool: a lost disk loses both.
 - **Each allowed gateway call flushes its own intent.** The spool's flushes are shared between
   concurrent calls, but an intent is written and flushed per call (in a thread) before the
   call goes upstream, so a disk with slow flushes still bounds throughput: about 200 calls/s

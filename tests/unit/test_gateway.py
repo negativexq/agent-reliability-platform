@@ -406,7 +406,7 @@ async def test_a_call_whose_intent_cannot_be_written_never_goes_out(env, monkeyp
     gw, backend = make(env)
     await reset("gw-nointent")
 
-    def cannot(self, rid, receipt):
+    def cannot(self, rid, receipt, reconcile=None):
         raise SpoolError("disk full")
 
     monkeypatch.setattr(Intents, "open", cannot)

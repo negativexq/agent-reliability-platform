@@ -256,3 +256,41 @@ def test_a_receipt_signed_after_a_crash_says_its_outcome_is_unknown():
     # also when the trace has no span for it
     rows = {r["tool"]: r for r in match_receipts(TRACE, spans[:1], {}, receipts).rows}
     assert rows["execute_refund"]["problem"] == "no span" and rows["execute_refund"]["unknown"] is True
+
+
+def reconcile(seq, receipt_id, outcome):
+    payload = {
+        "kind": "reconcile",
+        "seq": seq,
+        "reconciles": receipt_id,
+        "outcome": outcome,
+        "tool": "execute_refund",
+    }
+    return {"seq": seq, "kind": "reconcile", "payload": payload, "attestation": None}
+
+
+def test_a_reconcile_receipt_says_what_became_of_a_call_of_unknown_outcome():
+    spans, receipts = two_calls()
+    receipts[1]["payload"].update(receipt_id="r-2", upstream={"unknown": True})
+    ev = match_receipts(TRACE, spans, {}, receipts)
+    assert {r["tool"]: r["reconciled"] for r in ev.rows}["execute_refund"] is None  # not yet
+    ev = match_receipts(TRACE, spans, {}, [*receipts, reconcile(4, "r-2", "committed")])
+    rows = {r["tool"]: r for r in ev.rows}
+    assert rows["execute_refund"]["reconciled"] == "committed"
+    assert ev.calls == 2 and not ev.problems  # a reconcile receipt is not a call
+    # without a span too
+    ev = match_receipts(TRACE, spans[:1], {}, [*receipts, reconcile(4, "r-2", "not_committed")])
+    assert {r["tool"]: r for r in ev.rows}["execute_refund"]["reconciled"] == "not_committed"
+
+
+def test_reconcile_receipts_that_disagree_are_a_contradiction():
+    spans, receipts = two_calls()
+    receipts[1]["payload"].update(receipt_id="r-2", upstream={"unknown": True})
+    both = [*receipts, reconcile(4, "r-2", "committed"), reconcile(5, "r-2", "not_committed")]
+    ev = match_receipts(TRACE, spans, {}, both)
+    assert [p["kind"] for p in ev.problems] == ["reconciliations_differ"]
+    assert ev.result().status == "FAIL"
+    # a reconcile receipt naming a call that was not of unknown outcome changes nothing
+    receipts[1]["payload"]["upstream"] = {"unknown": False}
+    ev = match_receipts(TRACE, spans, {}, [*receipts, reconcile(4, "r-2", "committed")])
+    assert {r["tool"]: r for r in ev.rows}["execute_refund"]["reconciled"] is None

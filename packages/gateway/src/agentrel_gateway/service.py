@@ -46,7 +46,7 @@ from agentrel_guardrails.tokens import issue as issue_token
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from agentrel_gateway.config import ApprovalLookup, GatewayConfig, McpTool, Route, resolve
-from agentrel_gateway.intents import Intents
+from agentrel_gateway.intents import Intents, Unresolved
 from agentrel_gateway.mcp_client import McpUpstream, UpstreamError
 from agentrel_gateway.spool import Record, Spool, SpoolError
 
@@ -257,6 +257,8 @@ class ToolGateway:
         }
         self.observer = _load_observer(config.observer)
         self.intents = Intents(config.path(config.spool_dir))
+        self.unresolved = Unresolved(config.path(config.spool_dir))
+        self._reconciling = asyncio.Lock()
         self.spool = Spool(config.path(config.spool_dir), before_compact=self.intents.forget)
         seq, prev = self.spool.head()
         key = load_signing_key(config.path(config.signing.key_file))
@@ -388,15 +390,30 @@ class ToolGateway:
     def _recover(self) -> int:
         """Signs a receipt for each call the intent journal holds without one in the spool: the
         gateway stopped after sending it upstream and before it could sign the answer. The
-        receipt says the outcome is unknown. Raises SpoolError if it cannot (the gateway does
-        not start: those calls would stay unrecorded)."""
+        receipt says the outcome is unknown; a call whose route can be reconciled is listed
+        first (`Unresolved`), to be looked up in the system of record. Raises SpoolError if it
+        cannot (the gateway does not start: those calls would stay unrecorded)."""
         pending = self.intents.pending()
         if not pending:
             return 0
         have = self.spool.receipt_ids()
         signed = 0
-        for rid, body in pending:
+        for entry in pending:
+            rid, body = UUID(entry["receipt_id"]), entry["receipt"]
             if str(rid) not in have:
+                route = self.config.tools.get(str(body.get("tool")))
+                lookup = entry.get("reconcile")
+                if lookup and route is not None and route.reconcile is not None:
+                    self.unresolved.add(
+                        str(rid),
+                        {
+                            "tool": body["tool"],
+                            "context": body["context"],
+                            "sent_at": entry.get("sent_at"),
+                            "args": lookup["args"],
+                            "headers": lookup.get("headers") or {},
+                        },
+                    )
                 said = "outcome unknown: the gateway stopped after sending the call upstream"
                 body = {
                     **body,
@@ -416,6 +433,88 @@ class ToolGateway:
             self.intents.done(rid)
         return signed
 
+    def _reconcile_entry(
+        self, route: Route | None, arguments: Mapping[str, Any], headers: Mapping[str, str]
+    ) -> dict[str, Any] | None:
+        """What a later lookup of this call needs, kept with its intent: the lookup's arguments
+        and the headers its upstream gets from the agent's call (never credentials)."""
+        if route is None or route.reconcile is None:
+            return None
+        spec = route.reconcile
+        lookup = self.config.tools[spec.tool]
+        forwarded = self.config.upstreams[lookup.upstream].forward_headers
+        return {
+            "args": {param: arguments.get(arg) for param, arg in spec.args.items()},
+            "headers": {h.lower(): headers[h.lower()] for h in forwarded if h.lower() in headers},
+        }
+
+    async def reconcile(self) -> dict[str, int]:
+        """Looks up each call of unknown outcome in the system of record, with its route's
+        `reconcile` lookup, and signs a reconcile receipt for each it can decide: `committed`
+        when the lookup finds its effect, `not_committed` when it does not and the call was sent
+        at least `settle_s` ago. Undecided calls (lookup failed, not settled) are tried again
+        next round."""
+        out = {"committed": 0, "not_committed": 0, "undecided": 0}
+        if self.broken or self._reconciling.locked():
+            return out
+        async with self._reconciling:
+            for entry in await asyncio.to_thread(self.unresolved.all):
+                decided = await self._look_up(entry)
+                if decided is None:
+                    out["undecided"] += 1
+                    continue
+                outcome, lookup, rid = decided
+                body = {
+                    "kind": "reconcile",
+                    "context": entry["context"],
+                    "tool": entry["tool"],
+                    "reconciles": entry["receipt_id"],
+                    "outcome": outcome,
+                    "lookup": lookup,
+                }
+                try:
+                    await self._sign(body, None, rid)
+                except SpoolError:
+                    return out
+                await asyncio.to_thread(self.unresolved.remove, entry["receipt_id"])
+                out[outcome] += 1
+                log.warning("call %s reconciled: %s", entry["receipt_id"], outcome)
+        return out
+
+    async def _look_up(self, entry: dict[str, Any]) -> tuple[str, dict[str, Any], UUID] | None:
+        route = self.config.tools.get(str(entry.get("tool")))
+        spec = route.reconcile if route else None
+        if spec is None:
+            log.warning("cannot reconcile call %s: its route has no reconcile lookup", entry["receipt_id"])
+            return None
+        rid = uuid4()  # the reconcile receipt's: an attesting upstream signs over it
+        try:
+            r = await self._upstream(self.config.tools[spec.tool], entry["args"], entry["headers"], None, rid)
+        except (httpx.HTTPError, KeyError) as exc:
+            log.warning("reconcile lookup for call %s failed: %s", entry["receipt_id"], type(exc).__name__)
+            return None
+        if r.status_code == 404:
+            found = False
+        elif r.is_success:
+            try:
+                data = r.json()
+            except ValueError:
+                return None
+            if not isinstance(data, dict):
+                return None
+            found = bool(data.get(spec.found))
+        else:
+            return None
+        if not found and time.time() - float(entry.get("sent_at") or 0) < spec.settle_s:
+            return None  # the upstream may still be working on it
+        lookup = {
+            "tool": spec.tool,
+            "status": r.status_code,
+            "result_digest": _digest_of_body(r.content),
+            "attestation": _attestation(r.headers.get(ATTESTATION_HEADER)),
+        }
+        return ("committed" if found else "not_committed"), lookup, rid
+
     async def _sign(
         self, body: dict[str, Any], session: Session | None = None, receipt_id: UUID | None = None
     ) -> str:
@@ -430,6 +529,10 @@ class ToolGateway:
             if body.get("kind") == "close":
                 envelope = self.chain.close(
                     body["context"], calls=body["calls"], last_seq=body.get("last_seq"), receipt_id=rid
+                )
+            elif body.get("kind") == "reconcile":
+                envelope = self.chain.reconcile(
+                    {k: v for k, v in body.items() if k != "kind"}, receipt_id=rid
                 )
             else:
                 envelope = self.chain.call(body, receipt_id=rid)
@@ -556,7 +659,8 @@ class ToolGateway:
         else:
             try:
                 # on disk before the call can have an effect; in a thread, so the loop goes on
-                await asyncio.to_thread(self.intents.open, rid, receipt)
+                lookup = self._reconcile_entry(route, arguments, headers)
+                await asyncio.to_thread(self.intents.open, rid, receipt, lookup)
             except SpoolError as exc:
                 self.broken = str(exc)
                 log.error("intent journal write failed, refusing all calls: %s", exc)
@@ -709,6 +813,7 @@ class ToolGateway:
             "mode": self.config.mode,
             "seq": self.chain.seq,
             "backlog_bytes": self.spool.backlog(),
+            "unresolved": self.unresolved.count(),
             "rejected": self.rejected,
         }
 

@@ -183,11 +183,24 @@ One receipt per tool call, also for BLOCK, REQUIRE_APPROVAL, ESCALATE and upstre
   in batches to `POST /tool-receipts` until the platform acknowledges them. A tool call never
   waits for the platform. Delivery is idempotent on `receipt_id`.
 - **Intent journal (revised 2026-12-08).** Before a call goes upstream the gateway writes it,
-  flushed, under its receipt id; the entry is removed, and the removal flushed, once the
-  receipt is in the spool. Compaction first removes any entry whose receipt it is about to
-  empty, so a recorded call is never signed again. On start, an entry with no receipt in the
-  spool is signed as a call receipt with `upstream.unknown: true`. A side effect is then never unrecorded, though its result may be.
-  The journal is local, not part of the chain: a lost disk loses it with the spool.
+  flushed, under its receipt id; the entry is removed once the receipt is in the spool (the
+  removal is flushed with the directory before the next compaction, not per call). Compaction
+  first removes any entry whose receipt it is about to empty, so a recorded call is never
+  signed again. On start, an entry with no receipt in the spool is signed as a call receipt
+  with `upstream.unknown: true`. A side effect is then never unrecorded, though its result may
+  be. The journal is local, not part of the chain: a lost disk loses it with the spool.
+- **Reconciliation (added 2026-12-08).** A route may name a `reconcile` lookup: another route
+  that finds the call's effect in the system of record by values of its arguments (the demo's
+  refund is found by its idempotency key). The intent then also keeps those values and the
+  headers forwarded upstream. A call signed as of unknown outcome is listed, before it is
+  signed, as unresolved; the gateway looks it up at start and every `reconcile_s`, and signs
+  what it learns as a **reconcile receipt** in the chain (`kind: reconcile`, naming the call's
+  receipt id in `reconciles`, its tool and context, `outcome` `committed` or `not_committed`,
+  and the lookup's status, result digest and attestation). `committed` is signed as soon as
+  the lookup finds the effect; `not_committed` only `settle_s` after the call was sent, so an
+  upstream still working on it is not caught half way. A failed lookup is tried again next
+  round. The gateway queries with its own credentials, so the platform still never calls an
+  upstream.
 - **Compaction.** The spool is emptied once the platform acknowledged all of it, after the
   chain head is written durably; a crash in between is repaired when the spool is opened.
 - **Checkpoints.** Every minute, and whether or not there was traffic, the gateway signs a
@@ -308,7 +321,8 @@ Production traces are matched in stage 4, with the monitors.
 - **The gateway is a source of findings beside the monitors.** A finding belongs to a monitor
   or to a gateway, never both. Three kinds: `chain_event` (critical, at once), `receipt_gap`
   (high, after `AGENTREL_RECEIPT_GAP_GRACE_S`, default 300) and `checkpoint_missing` (high,
-  after `AGENTREL_CHECKPOINT_MAX_AGE_S`, default 300). They join the agent's incidents and
+  after `AGENTREL_CHECKPOINT_MAX_AGE_S`, default 300); a fourth, `outcome_unknown`, came with
+  reconciliation (below). They join the agent's incidents and
   alerts. When the condition clears the finding records `cleared_at` and stays open for a
   person to resolve, since a gap that filled or a gateway that came back still needs a look.
 - **Late receipts check the trace again.** Receipts that arrive after a trace was checked
@@ -360,6 +374,27 @@ Checked against MCP 2026-07-28 and the MCP SDK for Python 2.3.
 - **Not in this stage:** attestations over MCP (no agreed place in a result yet), tools that
   ask the user for input during a call (elicitation, sampling), OAuth for the agent's own
   credential at the gateway, and resources and prompts.
+
+### As built: reconciliation (2026-12-08)
+
+- **A reconcile receipt is a link in the chain**, signed like any receipt, so it cannot be
+  dropped or rewritten unnoticed. It does not count as a call: closing receipts and coverage
+  are unchanged. Copying the call's context lets the platform find it with the trace.
+- **The platform shows the outcome where the unknown call is shown**: on the gateway's
+  receipts (`reconciled` beside the call), in an execution's receipt table (read when the page
+  is opened, since the reconcile receipt usually arrives after the execution was evaluated),
+  and in `trace_receipt_match` 1.2.0. Two reconcile receipts for one call that disagree are a
+  contradiction (`reconciliations_differ`, counted like a receipt without a span). An
+  attestation on the lookup is verified with the lookup tool's upstream keys, over the
+  reconcile receipt's id.
+- **`outcome_unknown` findings** (high): calls of unknown outcome that no reconcile receipt
+  decides `AGENTREL_UNKNOWN_OUTCOME_GRACE_S` (default 900) after they arrived, because their
+  route has no lookup, the lookup keeps failing, or the gateway's disk was lost. They clear
+  when a reconcile receipt arrives.
+- **Not done:** a call whose session died still has no closing receipt that counts it, so its
+  trace stays undecided; a lookup's answer is trusted as the system of record's word, signed by
+  the gateway, and attested only where that upstream signs its answers; MCP tools cannot be
+  reconciled yet (lookups are HTTP routes).
 
 ## Rejected
 

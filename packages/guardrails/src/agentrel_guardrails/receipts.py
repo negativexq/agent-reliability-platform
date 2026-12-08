@@ -200,6 +200,28 @@ class CloseReceipt(_Chained):
     last_seq: int | None = Field(default=None, ge=1)
 
 
+class Lookup(_Strict):
+    """The gateway's call to the system of record that found out what became of a call."""
+
+    tool: Annotated[str, Field(min_length=1, max_length=128)]
+    status: int | None = None
+    result_digest: Digest | None = None
+    attestation: dict[str, Any] | None = None  # the upstream's signature over its answer
+
+
+class ReconcileReceipt(_Chained):
+    """What became of a call whose answer the gateway never saw (`upstream.unknown`), as the
+    system of record told the gateway afterwards. `reconciles` is that call's receipt id;
+    `context` and `tool` are copied from it, so the platform finds it with the trace."""
+
+    kind: Literal["reconcile"]
+    context: CallContext
+    tool: Annotated[str, Field(min_length=1, max_length=128)]
+    reconciles: UUID
+    outcome: Literal["committed", "not_committed"]
+    lookup: Lookup
+
+
 class Checkpoint(_Strict):
     """The chain's tip at a moment, signed even when there was no traffic."""
 
@@ -215,11 +237,13 @@ class Checkpoint(_Strict):
             raise ValueError("digest is empty exactly for an empty chain (seq 0)")
 
 
-Receipt = Annotated[CallReceipt | CloseReceipt, Field(discriminator="kind")]
+Receipt = Annotated[CallReceipt | CloseReceipt | ReconcileReceipt, Field(discriminator="kind")]
 _RECEIPT = TypeAdapter(Receipt)
 
 
-def validate_payload(payload_type: str, payload: Any) -> CallReceipt | CloseReceipt | Checkpoint:
+def validate_payload(
+    payload_type: str, payload: Any
+) -> CallReceipt | CloseReceipt | ReconcileReceipt | Checkpoint:
     try:
         if payload_type == RECEIPT_TYPE:
             return _RECEIPT.validate_python(payload)
@@ -341,7 +365,7 @@ def _no_constants(name: str) -> Any:
 class Opened:
     payload_type: str
     payload: dict[str, Any]
-    model: CallReceipt | CloseReceipt | Checkpoint
+    model: CallReceipt | CloseReceipt | ReconcileReceipt | Checkpoint
     key_id: str
     digest: str
     raw: bytes = field(repr=False)
@@ -450,6 +474,11 @@ class ReceiptChain:
         last = last_seq if last_seq is not None else (self.seq if calls and self.seq else None)
         body = {"kind": "close", "context": context, "calls": calls, "last_seq": last}
         return self._append(body, at, receipt_id)
+
+    def reconcile(
+        self, body: dict[str, Any], *, at: datetime | None = None, receipt_id: UUID | None = None
+    ) -> dict[str, Any]:
+        return self._append({"kind": "reconcile", **body}, at, receipt_id)
 
     def checkpoint(self, *, at: datetime | None = None) -> dict[str, Any]:
         payload = {

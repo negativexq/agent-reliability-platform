@@ -10,6 +10,9 @@ alerts, a person resolves them):
   `receipt_gap_grace_s`, since batches can arrive out of order.
 - `checkpoint_missing`: a gateway that has sent checkpoints and sends none for
   `checkpoint_max_age_s`. A gateway that never sent one has not started; nothing is missed.
+- `outcome_unknown`: calls the gateway signed as of unknown outcome (it stopped mid-call) that
+  no reconcile receipt has decided `unknown_outcome_grace_s` after they arrived: whether they
+  took effect has to be checked by hand in the system of record.
 
 When the condition clears (the receipts arrive, checkpoints resume) the finding records
 `cleared_at` and stays for a person to resolve. The periodic sweep runs every few minutes.
@@ -19,8 +22,8 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select, text
-from sqlalchemy.orm import Session
+from sqlalchemy import String, cast, exists, func, select, text
+from sqlalchemy.orm import Session, aliased
 
 from agentrel_api.core.config import get_settings
 from agentrel_api.core.db import session_scope, utcnow
@@ -211,6 +214,57 @@ def _checkpoints(db: Session, g: Gateway, now: datetime) -> None:
     )
 
 
+def unreconciled(db: Session, g: Gateway) -> list[Any]:
+    """Call receipts of unknown outcome that no reconcile receipt decides, oldest first."""
+    rec = aliased(ToolReceipt)
+    return list(
+        db.execute(
+            select(ToolReceipt.seq, ToolReceipt.tool, ToolReceipt.receipt_id, ToolReceipt.received_at)
+            .where(
+                ToolReceipt.gateway_ref == g.id,
+                ToolReceipt.kind == "call",
+                ToolReceipt.payload["upstream"]["unknown"].astext == "true",
+                ~exists().where(
+                    rec.gateway_ref == g.id,
+                    rec.kind == "reconcile",
+                    rec.payload["reconciles"].astext == cast(ToolReceipt.receipt_id, String),
+                ),
+            )
+            .order_by(ToolReceipt.seq)
+        ).all()
+    )
+
+
+def _unknown(db: Session, g: Gateway, now: datetime) -> None:
+    grace = get_settings().unknown_outcome_grace_s
+    old = [r for r in unreconciled(db, g) if (now - r.received_at).total_seconds() >= grace]
+    if not old:
+        _clear(db, g, "outcome_unknown", "unknown", now)
+        return
+    _open(
+        db,
+        g,
+        "outcome_unknown",
+        "unknown",
+        f"{len(old)} call(s) of unknown outcome not reconciled",
+        "high",
+        {
+            "calls": [
+                {
+                    "seq": r.seq,
+                    "tool": r.tool,
+                    "receipt_id": str(r.receipt_id),
+                    "received_at": r.received_at.isoformat(),
+                }
+                for r in old[:20]
+            ],
+            "unresolved": len(old),
+            "grace_s": grace,
+        },
+        len(old),
+    )
+
+
 def sweep(now: datetime | None = None, gateway_id: UUID | None = None) -> int:
     """Checks every gateway (or one); returns how many were checked. One transaction per
     gateway, under its row lock, so a sweep and an ingest batch do not interleave."""
@@ -228,6 +282,7 @@ def sweep(now: datetime | None = None, gateway_id: UUID | None = None) -> int:
             _events(db, g)
             _gaps(db, g, now)
             _checkpoints(db, g, now)
+            _unknown(db, g, now)
     return len(ids)
 
 
@@ -236,8 +291,12 @@ def handle_sweep(job: ClaimedJob) -> None:
     sweep(gateway_id=UUID(gid) if gid else None)
 
 
-def queue_after_ingest(db: Session, g: Gateway, events: int, found: list[dict[str, int]]) -> None:
-    """Called by ingest: a new chain event is looked at now, a gap once its grace has passed."""
+def queue_after_ingest(
+    db: Session, g: Gateway, events: int, found: list[dict[str, int]], unknown: int = 0
+) -> None:
+    """Called by ingest: a new chain event is looked at now, a gap once its grace has passed, a
+    call of unknown outcome once its reconciliation is overdue; a reconcile receipt clears it
+    at the next sweep."""
     if events:
         queue.enqueue(
             db,
@@ -256,6 +315,16 @@ def queue_after_ingest(db: Session, g: Gateway, events: int, found: list[dict[st
             workspace_id=g.workspace_id,
             dedupe_key=f"{JOB_KIND}:{g.id}:g{first['from_seq']}-{first['to_seq']}",
             delay_s=get_settings().receipt_gap_grace_s + 1,
+            priority=50,
+        )
+    if unknown:
+        queue.enqueue(
+            db,
+            JOB_KIND,
+            {"gateway_id": str(g.id)},
+            workspace_id=g.workspace_id,
+            dedupe_key=f"{JOB_KIND}:{g.id}:u{g.max_seq}",
+            delay_s=get_settings().unknown_outcome_grace_s + 1,
             priority=50,
         )
 

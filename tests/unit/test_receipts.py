@@ -323,3 +323,21 @@ def test_golden_vectors_verify_with_plain_ed25519_and_sha256():
         assert json.loads(payload)["prev"] == prev
         prev = digest
     assert json.loads(base64.b64decode(golden["checkpoint"]["envelope"]["payload"]))["digest"] == prev
+
+
+def test_a_reconcile_receipt_names_the_call_and_one_of_two_outcomes():
+    key = r.private_key_from_seed(bytes(32))
+    chain = r.ReceiptChain("gw", "gw/1", key)
+    body = {
+        "context": {"trace_id": "a" * 32},
+        "tool": "execute_refund",
+        "reconciles": "11111111-2222-4333-8444-555555555555",
+        "outcome": "committed",
+        "lookup": {"tool": "find_refund", "status": 200, "result_digest": "sha256:" + "0" * 64},
+    }
+    opened = r.open_envelope(chain.reconcile(body), {"gw/1": key.public_key()})
+    assert isinstance(opened.model, r.ReconcileReceipt) and opened.model.outcome == "committed"
+    for bad in ({"outcome": "maybe"}, {"reconciles": "not-a-uuid"}, {"lookup": {}}):
+        with pytest.raises(r.ReceiptError, match="invalid|outcome|reconciles|lookup"):
+            chain.reconcile({**body, **bad})
+    assert chain.seq == 1  # nothing invalid is signed or counted

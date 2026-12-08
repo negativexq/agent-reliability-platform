@@ -24,7 +24,8 @@ from agentrel_api.modules.evaluations.models import (
     EvaluationRun,
     ScenarioExecution,
 )
-from agentrel_api.modules.gateways.models import GatewayKey
+from agentrel_api.modules.gateways.models import Gateway, GatewayKey
+from agentrel_api.modules.gateways.reconcile import reconciliations
 from agentrel_api.modules.scenarios.models import TestSuite
 
 router = APIRouter(tags=["evaluations"])
@@ -416,10 +417,24 @@ def _receipts_out(db: Session, e: ScenarioExecution) -> dict[str, Any] | None:
         if key_ids
         else {}
     )
-    return {
-        **summary,
-        "rows": [{**r, "custody": custody.get(r.get("key_id"))} for r in summary.get("rows", [])],
-    }
+    # a call of unknown outcome is often reconciled after the execution was evaluated: what the
+    # system of record said is read now, not from the stored summary
+    unknown = [r.get("receipt_id") for r in summary.get("rows", []) if r.get("unknown")]
+    decided: dict[str, dict[str, Any]] = {}
+    if unknown and summary.get("gateway"):
+        refs = db.scalars(
+            select(Gateway.id).where(
+                Gateway.workspace_id == e.workspace_id, Gateway.name == summary["gateway"]
+            )
+        ).all()
+        decided = reconciliations(db, refs, [str(x) for x in unknown if x])
+    rows = []
+    for r in summary.get("rows", []):
+        row = {**r, "custody": custody.get(r.get("key_id"))}
+        if r.get("unknown") and (d := decided.get(str(r.get("receipt_id")))):
+            row["reconciled"] = d["outcome"]
+        rows.append(row)
+    return {**summary, "rows": rows}
 
 
 def _resilience_brief(r: dict[str, Any] | None) -> dict[str, Any] | None:

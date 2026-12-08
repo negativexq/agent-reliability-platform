@@ -11,6 +11,7 @@
 import secrets
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 from agentrel_cli import demo
@@ -479,3 +480,36 @@ def test_a_decided_match_the_receipts_no_longer_support_is_undecided_again(prod,
     prod["gw"].post("/tool-receipts", {"envelopes": [again]})
     worker.drain()
     assert _check(api, tid)[0]["revision"] == 2
+
+
+def test_a_call_of_unknown_outcome_opens_a_finding_until_it_is_reconciled(prod, worker, monkeypatch):
+    from agentrel_api.core.config import get_settings
+    from agentrel_api.modules.gateways import health
+
+    api, chain = prod["api"], prod["chain"]
+    monkeypatch.setattr(get_settings(), "unknown_outcome_grace_s", 600)
+    rid = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+    unknown = {**_payload(chain, "c" * 32), "tool": "execute_refund", "upstream": {"unknown": True}}
+    prod["gw"].post("/tool-receipts", {"envelopes": [chain.call(unknown, receipt_id=UUID(rid))]})
+    worker.drain()
+    health.sweep(now=datetime.now(UTC) + timedelta(seconds=300))
+    assert _gateway_findings(api) == []  # the gateway is still looking it up
+    health.sweep(now=datetime.now(UTC) + timedelta(seconds=601))
+    (f,) = _gateway_findings(api)
+    assert f["kind"] == "outcome_unknown" and f["severity"] == "high"
+    detail = api.get(f"/findings/{f['id']}")
+    assert [c["tool"] for c in detail["evidence"]["calls"]] == ["execute_refund"]
+    assert detail["evidence"]["calls"][0]["receipt_id"] == rid
+
+    decided = chain.reconcile(
+        {
+            "context": {"trace_id": "c" * 32},
+            "tool": "execute_refund",
+            "reconciles": rid,
+            "outcome": "committed",
+            "lookup": {"tool": "find_refund", "status": 200},
+        }
+    )
+    prod["gw"].post("/tool-receipts", {"envelopes": [decided]})
+    health.sweep(now=datetime.now(UTC) + timedelta(seconds=700))
+    assert api.get(f"/findings/{f['id']}")["evidence"]["cleared_at"]

@@ -8,6 +8,9 @@ platform matches the gateway's signed receipts for the execution's trace to thos
 - per pair: the tool, the argument digest (RFC 8785 on both sides, from the arguments as the
   agent sent them, before masking) and the decision must agree;
 - a receipt without a span: the agent left a real call out of its trace;
+- a call of unknown outcome (the gateway stopped mid-call and signed it on restart) shows the
+  outcome its `reconcile` receipt names, once the system of record decided it; two that
+  disagree are a contradiction;
 - a span without a receipt: the agent reports a call the gateway never saw. That needs the
   execution to be **covered**: the gateway's latest closing receipt for the trace names as many
   calls as there are call receipts, so none is still on its way, and the gateway's chain is
@@ -26,7 +29,7 @@ from agentrel_guardrails import receipts as rc
 from agentrel_api.modules.evaluations.evaluators.base import EvaluationResult, Status
 
 EVALUATOR = "trace_receipt_match"
-VERSION = "1.1.0"  # 1.1: covered only over a verified chain
+VERSION = "1.2.0"  # 1.1: covered only over a verified chain; 1.2: reconcile receipts
 CONTROL = "tool_receipts"
 # problems that stand whether or not the execution is covered: a receipt is never made up
 DEFINITE = {
@@ -35,6 +38,7 @@ DEFINITE = {
     "arguments_differ",
     "decision_differs",
     "attestation_invalid",
+    "reconciliations_differ",
 }
 REFUSED = {"BLOCK", "REQUIRE_APPROVAL", "ESCALATE"}
 
@@ -197,6 +201,11 @@ def match_receipts(
     ev = ReceiptEvidence(trace_id, gateway, verified_seq=verified_seq)
     ev.last_seq = max((r["seq"] for r in receipts), default=None)
     calls = sorted((r for r in receipts if r["kind"] == "call"), key=lambda r: r["seq"])
+    # call receipt id: the outcomes its reconcile receipts name, oldest first
+    reconciled: dict[str, list[str]] = {}
+    for x in sorted((r for r in receipts if r["kind"] == "reconcile"), key=lambda r: r["seq"]):
+        said = reconciled.setdefault(str(x["payload"].get("reconciles")), [])
+        said.append(str(x["payload"].get("outcome")))
     closes = sorted((r for r in receipts if r["kind"] == "close"), key=lambda r: r["seq"])
     ev.calls = len(calls)
     if closes:
@@ -220,6 +229,19 @@ def match_receipts(
 
     def problem(kind: str, detail: str, **where: Any) -> None:
         ev.problems.append({"kind": kind, "detail": detail, **where})
+
+    def outcome(p: dict[str, Any]) -> str | None:
+        """What the system of record said became of a call of unknown outcome (None: not yet)."""
+        said = reconciled.get(str(p.get("receipt_id"))) if _outcome_unknown(p) else None
+        if not said:
+            return None
+        if len(set(said)) > 1:
+            problem(
+                "reconciliations_differ",
+                f"{p.get('tool')}: the gateway's reconcile receipts disagree ({', '.join(said)})",
+                tool=p.get("tool"),
+            )
+        return said[-1]
 
     mcp_children = _mcp_client_spans(spans)
     folded = {child for children in mcp_children.values() for child in children}
@@ -256,6 +278,7 @@ def match_receipts(
             "enforced": bool(p.get("enforced")),
             "attestation": r.get("attestation"),
             "unknown": _outcome_unknown(p),
+            "reconciled": outcome(p),
             "key_id": p.get("key_id"),
             "problem": None,
         }
@@ -295,6 +318,7 @@ def match_receipts(
                     "enforced": bool(p.get("enforced")),
                     "attestation": r.get("attestation"),
                     "unknown": _outcome_unknown(p),
+                    "reconciled": outcome(p),
                     "key_id": p.get("key_id"),
                     "problem": "no span",
                 }
