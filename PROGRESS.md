@@ -1287,7 +1287,9 @@ start. Leaving a call out of the trace, before or after the restart, FAILs it. T
 SIGKILL evaluation gives crashed close, start (`recovered: 1`), reconcile, with the same results
 as before. In the console the first try showed completed calls as a red *no receipt* while their
 receipts were in the late list below them; fixed. Truncated receipt labels on the gateway page now
-carry their full text. Checked on desktop and mobile, dark and light.
+carry their full text. Checked on desktop and mobile, dark and light. A browser test runs an
+evaluation with the gateway holding its receipts back, then ships them: it fails without the
+label fix.
 
 ## Next recommended step
 

@@ -84,3 +84,45 @@ def test_a_crash_and_the_restart_after_it_say_so(admin_page, client, api):
     expect(recovered).to_have_count(1)
     expect(recovered).to_contain_text("sessions counted again from here")
     expect(rows.filter(has_text="gateway started").filter(has_not_text="recovered")).to_have_count(1)
+
+
+def test_late_receipts_say_to_run_the_case_again(admin_page, api, worker, monkeypatch):
+    """The checks ran before the gateway shipped the execution's receipts: the execution page
+    first shows the calls without receipts, then, once they arrive, lists them, says the results
+    did not see them, and no longer shows the calls as missing from the receipts."""
+    import asyncio
+    import threading
+
+    from agentrel_api.core.config import get_settings
+    from agentrel_api.modules.evaluations import service
+
+    from tests.integration.test_receipt_evidence import _run, _setup
+    from tests.support.demo import register_demo_gateway
+
+    monkeypatch.setattr(get_settings(), "receipt_wait_s", 0.3)
+    router = service.adapter_transport
+    suite = _setup(api)
+    register_demo_gateway(api, router)
+    platform = router.gateway.config.platform
+    router.gateway.config.platform = None  # the gateway is not sending yet
+    run, d = _run(api, worker, suite["id"])
+
+    page = admin_page
+    page.goto(f"/runs/{run['id']}?execution={d['id']}")
+    table = page.get_by_role("table").filter(has_text="Gateway decision")
+    lookup = table.get_by_role("row").filter(has_text="lookup_order")
+    expect(lookup).to_contain_text("no receipt")
+    expect(lookup).not_to_contain_text("when the checks ran")
+    expect(page.get_by_text("Arrived after the checks ran", exact=False)).to_have_count(0)
+
+    router.gateway.config.platform = platform
+    shipping = threading.Thread(target=lambda: asyncio.run(router.gateway.ship()))  # off Playwright's loop
+    shipping.start()
+    shipping.join(30)
+    page.reload()
+    expect(lookup).to_contain_text("no receipt when the checks ran")
+    late = page.get_by_text("Arrived after the checks ran", exact=False)
+    expect(late).to_contain_text("run this case again")
+    box = late.locator("..")
+    expect(box).to_contain_text("execute_refund")
+    expect(box).to_contain_text("lookup_order")
