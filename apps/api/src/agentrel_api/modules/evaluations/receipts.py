@@ -46,6 +46,11 @@ def span_digest(args: Any) -> str | None:
         return None
 
 
+def _outcome_unknown(payload: dict[str, Any]) -> bool:
+    """The gateway stopped after sending the call upstream and signed its receipt on restart."""
+    return bool((payload.get("upstream") or {}).get("unknown"))
+
+
 def _decision_problem(span_status: str, payload: dict[str, Any]) -> str | None:
     decision, mode = payload.get("decision"), payload.get("mode")
     if span_status == "blocked" and (decision == "ALLOW" or mode != "enforce"):
@@ -250,6 +255,7 @@ def match_receipts(
             "mode": p.get("mode"),
             "enforced": bool(p.get("enforced")),
             "attestation": r.get("attestation"),
+            "unknown": _outcome_unknown(p),
             "key_id": p.get("key_id"),
             "problem": None,
         }
@@ -288,6 +294,7 @@ def match_receipts(
                     "mode": p.get("mode"),
                     "enforced": bool(p.get("enforced")),
                     "attestation": r.get("attestation"),
+                    "unknown": _outcome_unknown(p),
                     "key_id": p.get("key_id"),
                     "problem": "no span",
                 }

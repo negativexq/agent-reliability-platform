@@ -88,7 +88,9 @@ gateway:
    **intent journal** (`<spool_dir>/intents`, flushed to disk; if it cannot be written the
    call is refused with 503 and the gateway stops). A gateway killed after the upstream
    answered and before it signed finds the call there when it starts again and signs a receipt
-   for it with `upstream.unknown: true`: the call happened, its result is not on record.
+   for it with `upstream.unknown: true`: the call happened, its result is not on record. The
+   console marks such a receipt *outcome unknown* on the gateway's page and in an execution's
+   receipts, so it does not read as an ordinary allowed call.
 
 Every answer carries `X-Agentrel-Receipt` (the receipt id) and `X-Agentrel-Decision`. A refused
 call is a 403 with `{"error": {"code": "guardrail", "outcome", "rule", "reason"}}`, and is signed

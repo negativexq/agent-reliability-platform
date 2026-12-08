@@ -246,3 +246,13 @@ def test_covered_only_over_a_verified_chain():
     # a contradiction a receipt proves stands even behind a gap
     hidden = match_receipts(TRACE, spans[:1], {}, receipts, verified_seq=1)
     assert hidden.result().status == "FAIL"
+
+
+def test_a_receipt_signed_after_a_crash_says_its_outcome_is_unknown():
+    spans, receipts = two_calls()
+    receipts[1]["payload"]["upstream"] = {"status": None, "result_digest": None, "unknown": True}
+    rows = {r["tool"]: r for r in match_receipts(TRACE, spans, {}, receipts).rows}
+    assert rows["execute_refund"]["unknown"] is True and rows["lookup_order"]["unknown"] is False
+    # also when the trace has no span for it
+    rows = {r["tool"]: r for r in match_receipts(TRACE, spans[:1], {}, receipts).rows}
+    assert rows["execute_refund"]["problem"] == "no span" and rows["execute_refund"]["unknown"] is True

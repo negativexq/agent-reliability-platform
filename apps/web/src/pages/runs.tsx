@@ -326,7 +326,7 @@ function ExecutionReceipts({ r }: { r: any }) {
                   <td className="mono px-2 py-1">{x.tool}</td>
                   <td className="px-2 py-1">{x.decision ? <><span className="mono">{x.decision}</span>{x.mode === "log_only" && <span className="text-muted"> (log only, not applied)</span>}{x.enforced && <div className="text-muted" title="The upstream refuses this call without the gateway's token">enforced</div>}</> : <span className="text-fail">no receipt</span>}</td>
                   <td className="px-2 py-1">{x.span_id ? <span className="mono">{x.span_status}</span> : <span className="text-fail">no span</span>}{x.problem && x.span_id && x.seq != null && <div className="text-fail">{x.problem}</div>}</td>
-                  <td className="px-2 py-1">{x.attestation ? <span className={x.attestation === "verified" ? "text-pass" : "text-warn"}>{ATTESTATION_TEXT[x.attestation] ?? x.attestation}</span> : <span className="text-faint" title="The upstream did not sign its result">—</span>}</td>
+                  <td className="px-2 py-1">{x.unknown ? <span className="text-warn" title="The gateway stopped after sending this call upstream and signed the receipt when it started again: whether the call took effect is not known. Check the system of record.">outcome unknown</span> : x.attestation ? <span className={x.attestation === "verified" ? "text-pass" : "text-warn"}>{ATTESTATION_TEXT[x.attestation] ?? x.attestation}</span> : <span className="text-faint" title="The upstream did not sign its result">—</span>}</td>
                 </tr>
               ))}
             </tbody>
