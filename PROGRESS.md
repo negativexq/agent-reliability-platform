@@ -1335,4 +1335,4 @@ span over it is a contradiction); the `outcome_unknown` finding cleared on any r
 ## Next recommended step
 
 Phase 6 is done except periodic deployment health monitoring with auto-rollback, which stays
-deferred. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Tool gateway (ADR-0021) stages 1 to 5 are done and the gateway is frozen (see ADR-0021 and known limitations); invariant tests over the receipt rules are the one piece of it worth doing before a production user. A Presidio adapter (names, addresses) stays in the backlog.
+deferred. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Tool gateway (ADR-0021) stages 1 to 5 are done and the gateway is frozen (see ADR-0021 and known limitations); invariant tests over the receipt rules are the one piece of it worth doing before a production user. A Presidio adapter (names, addresses) stays in the backlog. Proposed next: an agent contract (ADR-0022, draft) compiled into scenarios and the release policy, tried on customer-service first, with a kill criterion.

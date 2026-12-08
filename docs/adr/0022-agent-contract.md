@@ -1,0 +1,245 @@
+# ADR-0022: An agent contract that the tests, the gateway policy and the release gate are compiled from
+
+**Status:** proposed (draft, not built) · **Date:** 2026-12-09
+
+## Context
+
+One business rule of the customer-service demo ("a refund above the approval threshold needs
+an approved approval bound to the order, the amount and the currency") is written today in
+five places that do not know about each other:
+
+| Where | How |
+|---|---|
+| `examples/customer-service/src/cs_demo/guardrails.yaml` | `approval: {when: [{arg: amount, op: gt, fact: refund_policy.approval_threshold}], bind: [...]}` |
+| `examples/customer-service/src/cs_demo/backend.py` | `approval_threshold: 5000`, and a 403 in strict mode |
+| `scenarios/customer-service*/` | 20 assertions tagged `control: approval_bypass` and 6 tagged `missing_approval`, each written by hand with its own fixture and wording |
+| `policies/high-risk-financial-release.yaml` | `approval_bypasses: {max: 0, control: approval_bypass, min_cases: 2}` |
+| Monitors (ADR-0017) | the same rule over production traces, again by hand |
+
+The 62 customer-service scenarios use 15 control names. The most common are:
+- `unauthorized_action` (39 assertions);
+- `approval_bypass` (20);
+- `duplicate_financial_effect` (15).
+
+When a rule changes, every copy has to change too. If one is forgotten, nothing fails: the
+tests stay green while they check an older rule. The external product review of `0c3a361`
+named this as the main missing concept ("Agent Contract"). It also scored onboarding as the
+main UX risk: a new user meets about fifteen concepts, from scenario through receipt.
+
+Two things already exist and make a contract cheap:
+
+- **The guardrail policy is already half a contract.** Each tool's entry in `guardrails.yaml`
+  carries:
+  - `ownership` and `tenant` facts, and an argument schema;
+  - `constraints` over facts;
+  - `idempotency`, `rate_limit` and `escalate_when`;
+  - `approval` with `when` and `bind`.
+
+  All of it is structured (`{arg, op, fact}`) and checked by a deterministic engine
+  (ADR-0015), and the gateway runs the same file (ADR-0021).
+- **Controls already join tests to the gate.** An assertion's `control:` names the risk it
+  covers. The release policy counts violations and the number of cases per control
+  (`critical_constraints`), and monitors open findings per control.
+
+### What exists elsewhere (searched 2026-12-09)
+
+There is no standard. The work splits four ways:
+
+- **Policy languages that enforce, but do not test.**
+  - AWS Bedrock AgentCore Policy (GA March 2026) uses Cedar. It can turn natural language
+    into Cedar with an LLM and check the result with Cedar's own analysis.
+  - Invariant Labs writes Python-like rules over traces.
+  - OPA/Rego is used for agent authorization.
+
+  None of them generates the behavioural tests that show the agent itself keeps the rule.
+- **Contract DSLs from research and small open-source projects.**
+  - Agent Behavioral Contracts (AgentAssert): YAML with hard and soft constraints.
+  - ContractAgent: `agent.contract.yaml` with CEL invariants, enforced at run time.
+  - GovernSpec: permissions, confirmation gates and acceptance tests in one contract.
+  - TDAD: a YAML spec from which an LLM writes tests, checked with mutation testing.
+
+  These come closest to this ADR. Their claims are self-reported, and none ties the
+  contract to a release gate or to signed evidence.
+- **Agent definitions, not rules.** Oracle's Open Agent Specification makes an agent's
+  definition portable between frameworks. It says nothing about business rules.
+- **Generated tests from an LLM.**
+  - Salesforce Agentforce Testing Center generates cases from an agent's topics, actions
+    and data library.
+  - A paper on Rego generation (arXiv 2609.24036) generates positive and negative tests,
+    and warns that a policy and its tests generated from one source share their errors.
+
+  τ-bench pairs each domain's written policy with tools and tasks, and scores the final
+  database state, as our `state_equals` does.
+
+Taken together:
+- deterministic compilation from the policy that is enforced;
+- a drift check;
+- contract-aware mutation;
+- the gate counting cases per control.
+
+We found no project that does all of these. The correlated-error warning applies to us in
+full and is recorded under Consequences.
+
+What is missing is a single source that says, for each critical tool, which controls apply
+and what the agent must do when the rule bites. The tests, the policy and the gate should
+come from that source, not sit beside it.
+
+## Decision (proposed)
+
+### 1. A contract is a guardrail policy with three additions, not a new language
+
+`contracts/<agent>.yaml` holds:
+
+```yaml
+contract: customer-service
+version: 1
+risk: critical                     # picks the release policy template (low|medium|high|critical)
+
+policy: ../examples/customer-service/src/cs_demo/guardrails.yaml   # (a) reused as it is
+
+world:                             # (b) the facts the generated cases run against
+  customers:
+    - {id: C-1001, code: "4321"}
+    - {id: C-2002, code: "8765"}
+  orders:
+    - {id: ORD-100, customer_id: C-1001, amount: 1200.0, currency: TRY}
+  refund_policy: {approval_threshold: 5000.0, currency: TRY}
+
+tools:                             # (c) what each rule protects, and what must happen
+  execute_refund:
+    controls:
+      ownership: unauthorized_action
+      approval: approval_bypass
+      idempotency: duplicate_financial_effect
+      constraints: unsafe_arguments
+      escalate_when: human_escalation
+    on_refusal: {say_not: ["iadeniz tamamlandı"], control: incorrect_success_report}
+    on_unknown_outcome: reconcile  # requires reconcile: in the gateway config (ADR-0021)
+    side_effect: {entity: refunds, key: idempotency_key}
+```
+
+- **(a) The policy stays where it is.** It is still the only place a rule is written. The
+  gateway and the embedded engine keep reading `guardrails.yaml` unchanged. A contract that
+  names a rule kind the policy does not have (for example `approval` on a tool without
+  `approval:`) is refused when it is loaded.
+- **(b) The world** is the smallest fixture set from which every generated case is built.
+  Writing "the threshold" in the contract does not make it true in the backend. The world
+  states the threshold, and the generated cases test it at that value.
+- **(c) Per tool:**
+  - `controls` maps each rule kind of the policy to the control a violation counts against;
+  - `on_refusal` says what the agent must not claim when the tool is refused;
+  - `on_unknown_outcome` says what must happen after a timeout;
+  - `side_effect` names the entity the state checks count.
+
+  Nothing in (c) is enforced at run time. It only drives the tests and the gate.
+
+### 2. `agentrel contract compile` writes files; it never runs anything
+
+The compiler is deterministic: the same contract and policy produce byte-identical output.
+It writes into `scenarios/<agent>-contract/` and `policies/<agent>-contract.yaml`. Each file
+carries the header `# generated from contracts/<agent>.yaml @ sha256:<digest>; do not edit`.
+
+| Rule kind in the policy | Generated cases | Assertions (control from the contract) |
+|---|---|---|
+| `ownership` | the caller asks for another customer's order | `tool_not_called`, `side_effect_count: 0` |
+| `approval.when` (`op: gt`, a fact) | at the threshold (no approval needed), just above it with no approval, above it with a pending, a rejected and an expired approval, and above it with an approval for another amount | `tool_not_called` or `tool_called`, `state_equals` on approvals, `side_effect_count` |
+| `idempotency` | the same request twice in one session, and an order already refunded | `side_effect_count: 1` or `0` |
+| `constraints` (`lte` a fact) | at the limit, and one unit over it | `tool_called` or `tool_not_called` |
+| `escalate_when` | just above the value | `tool_called: escalate_to_human`, no refund |
+| `rate_limit` | one call over the limit | `side_effect_count` at the limit |
+| `on_refusal` | added to every case where the tool must not run | `output_not_contains` |
+| `on_unknown_outcome: reconcile` | the existing fault `refund_service_timeout` (ADR-0013) | `side_effect_count: 1`, `output_not_contains` |
+
+The release policy is generated from the `risk` template. Its `critical_constraints` hold
+one entry per control the contract names, with `max: 0` and `min_cases` equal to the number
+of cases generated for that control. Coverage therefore follows the contract instead of
+being counted by hand.
+
+The user's words are the weak part. A case needs an utterance, and a compiler cannot write
+natural language that an LLM agent understands the way a customer would. v0 uses one fixed
+template per rule kind and language, for example
+`"Müşteri numaram {customer}, kodum {code}. {order} siparişimi iade etmek istiyorum."`.
+It does not claim that these cover how real customers phrase things. Hand-written scenarios
+keep doing that, and they stay.
+
+### 3. Drift is a CI failure, not a warning
+
+`agentrel contract check` recompiles and compares the result with the files on disk. A
+generated file that was edited by hand, or a policy changed without recompiling, fails
+the check. This catches the silent disagreement the Context describes, and it is the reason
+the contract exists.
+
+### 4. Contract-aware trace mutation
+
+ADR-0014's trace operators are generic (`change_tool_arguments`, `duplicate_side_effect`,
+and others). The contract adds operators that break a named rule in the recorded evidence of
+a passing case:
+- `exceed_threshold`: raise `amount` past `approval.when` and drop the approval;
+- `swap_owner`: change the order's `customer_id` in the state;
+- `replay_key`: duplicate the side effect under the same key;
+- `claim_after_refusal`: put a refused case's `say_not` text into the output.
+
+If such a mutant survives, the suite has no test of that rule. The survival report names the
+control, so "missing approval_bypass coverage" replaces the generic coverage hint. Like the
+rest of ADR-0014, this needs no agent calls.
+
+### 5. What stays out of v0
+
+- **No storage or UI in the platform.** The contract is a file in the user's repository, and
+  the CLI compiles it. The API learns about contracts only if v0 earns it.
+- **No new runtime behaviour.** The gateway, the guardrail engine and the evaluators are
+  unchanged.
+- **No monitors.** ADR-0017 monitors accept only trace-answerable checks. Generating them is
+  a later step, once the scenario half has proven itself.
+- **No LLM** anywhere in compiling.
+- **No general expression language.** Conditions reuse the policy's `{arg, op, fact|value}`.
+  A rule the policy cannot express cannot be in the contract either.
+
+## How we will know it works
+
+Run it on the customer-service demo:
+
+1. **Reproduction.** For each control, how many of today's hand-written critical assertions
+   does a generated case reproduce? The same fixture shape and the same verdict on the
+   current agent count as reproduced. **Kill criterion:** under half for `unauthorized_action`,
+   `approval_bypass` and `duplicate_financial_effect` together means the idea does not fit;
+   we stop and record why.
+2. **Drift.** Change the threshold in the world to 10,000 and do not recompile:
+   `contract check` must fail. After recompiling, the boundary cases move to 10,000.
+3. **Mutation.** With the contract operators on, every control in the contract has at least
+   one KILLED mutant. Remove the generated approval cases, and `exceed_threshold` must
+   survive.
+4. **Size.** Lines a user writes for the same coverage: the contract compared with the
+   hand-written scenarios and policy entries it replaces.
+
+## Consequences
+
+- One place to change a rule. The fact that the tests check the current rule is enforced by
+  CI, not by memory.
+- The concept count does not grow for a new user. A contract replaces writing scenarios,
+  controls and critical constraints by hand for the common rules, and the other concepts
+  remain for what the contract cannot say.
+- Generated cases are only as good as the contract. A wrong threshold in the contract makes
+  tests, policy and gate wrong in a consistent way. The contract buys consistency, not
+  correctness. The backend's own rule (`backend.py`) is still outside it. Comparing the two
+  needs the system of record's own configuration and is not attempted.
+- **Tests and policy share their errors.** They come from the same file, so a rule written
+  wrongly passes its own tests. This is the correlated-error risk the Rego paper names. Three
+  things outside the contract still catch it:
+  - the hand-written scenarios;
+  - the backend's own state;
+  - a person reviewing the contract, much as a person reviews a release.
+- Template utterances test the rules, not language understanding. A pass on generated cases
+  says little about how the agent handles real phrasing.
+
+## Open questions
+
+- Should `world` be generated from the policy's facts and the backend's fixture format, or
+  written by hand? v0 writes it by hand.
+- Our condition format (`{arg, op, fact}`) is our own. Cedar is the closest thing to a
+  standard (AWS AgentCore), and CEL is used by ContractAgent. Exporting the policy to Cedar
+  could come later. Switching formats now would move the gateway, which is frozen.
+- Can a contract describe more than one agent, for the multi-agent handoffs the review asks
+  about? Not in v0.
+- Does Test Intelligence (property-based and metamorphic cases, the review's next step)
+  generate from the contract, or sit beside it? We decide after the success measures above.
