@@ -504,7 +504,7 @@ def _store_receipt(db: Session, g: Gateway, opened: rc.Opened, envelope: dict, n
     attestation = None
     if isinstance(m, rc.CallReceipt) and m.upstream.attestation:
         attestation = rc.verify_attestation(
-            m.upstream.attestation, m.upstream.result_digest, _upstream_keys(db, g, m.tool)
+            m.upstream.attestation, m.upstream.result_digest, _upstream_keys(db, g, m.tool), m.receipt_id
         )
     db.add(
         ToolReceipt(
@@ -624,6 +624,7 @@ def ingest(
     public = {kid: rc.load_public_key(k.public_key) for kid, k in keys.items()}
     now = utcnow()
     events_before = _event_count(db, g)
+    verified_before = g.verified_seq
     results: list[dict[str, Any]] = []
     traces: dict[str, int] = {}  # trace id: newest seq accepted for it in this batch
     for i, envelope in enumerate(body.envelopes):
@@ -657,11 +658,25 @@ def ingest(
         results.append(out)
     g.last_received_at = now
     _advance(db, g)
+    if g.verified_seq > verified_before:
+        # receipts that were waiting behind a gap are verified now: their traces are covered
+        for tid, top in db.execute(
+            select(ToolReceipt.trace_id, func.max(ToolReceipt.seq))
+            .where(
+                ToolReceipt.gateway_ref == g.id,
+                ToolReceipt.seq > verified_before,
+                ToolReceipt.seq <= g.verified_seq,
+                ToolReceipt.trace_id.is_not(None),
+            )
+            .group_by(ToolReceipt.trace_id)
+        ).all():
+            if tid:
+                traces[tid] = max(top, traces.get(tid, 0))
     chain = _chain(db, g)
     events = _event_count(db, g)
     health.queue_after_ingest(db, g, events if events > events_before else 0, chain["gaps"])
     # traces already checked before their receipts arrived are checked again
-    monitoring.recheck_after_receipts(db, g.workspace_id, traces)
+    monitoring.recheck_after_receipts(db, g.workspace_id, traces, chain=g.verified_seq)
     db.commit()
     return {"results": results, "chain": chain}
 

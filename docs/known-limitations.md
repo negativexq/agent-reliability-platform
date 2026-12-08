@@ -41,18 +41,13 @@ Stated plainly so nobody mistakes them for features.
   `session_idle_s` without a call: a restart forgets them (calls are then decided as in a new
   session), and two processes behind one load balancer would each count separately. Run one
   process per agent deployment. The chain itself survives restarts through the spool.
-- **A receipt is signed after the upstream answered.** A gateway killed between the upstream's
-  answer and the spool write leaves that call without a receipt (the side effect happened).
-  Its session never closes, so the receipt match stays undecided instead of passing; there is
-  no write-ahead intent record that would let the platform report the call as of unknown
-  outcome.
-- **Receipt evidence does not wait for the chain.** A trace's receipts count as `authenticated`
-  once each signature verifies and the closing receipt's count matches, even while the
-  gateway's chain has an unresolved gap before them (the gap opens its own finding). No policy
-  setting requires a verified chain yet.
-- **An upstream attestation signs the result digest only.** It is not bound to the call (its
-  arguments or token nonce), so it would also verify on another receipt with a byte-identical
-  result.
+- **A call whose gateway died mid-call is recorded with an unknown outcome.** The intent
+  journal makes the restarted gateway sign it (`upstream.unknown: true`), but no closing
+  receipt counts it (the session died with the process), so its trace stays undecided; nothing
+  reconciles the outcome with the system of record. The journal sits on the gateway's disk,
+  beside the spool: a lost disk loses both.
+- **Attestations need the upstream's cooperation.** Only an upstream that signs the receipt id
+  the gateway sends gives `verified`; MCP results carry none yet.
 - **Receipt chains detect, they do not prevent.** A stolen gateway key signs valid receipts until
   it is revoked. A gateway that stops sending opens a `checkpoint_missing` finding, but only
   if it has sent a checkpoint before: one that never started is not flagged. Receipts are kept for good: they hold digests and a

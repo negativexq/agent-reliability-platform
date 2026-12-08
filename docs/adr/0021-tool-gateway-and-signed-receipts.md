@@ -82,9 +82,10 @@ policy can be tried on real traffic before it blocks anything. Receipts carry th
 **Failure.** The gateway fails closed. If it is down, tools behind it are unreachable. A tool
 can be marked `on_gateway_error: direct` only if it has no side effects (reads). Its calls are
 then not receipted and are counted as uncovered (§5). If the gateway cannot write a receipt to
-its spool (§4), it stops accepting calls: no call may happen without a receipt. (As built, the
-receipt is signed after the upstream answers: a crash between the two leaves that call without
-one, and its session unclosed. A write-ahead intent record would close the window.)
+its spool (§4), it stops accepting calls: no call may happen without a receipt. The receipt
+is signed after the upstream answers, so the call is first written to a local intent journal;
+a gateway killed in between signs a receipt for it when it restarts, with the outcome unknown
+(revised 2026-12-08, §4).
 
 **Protocols.** HTTP tool routes first. MCP (`tools/call` over streamable HTTP) follows the
 gateway service as its own stage (§7); the receipt is the same. Built in stage 5 (below).
@@ -153,7 +154,8 @@ One receipt per tool call, also for BLOCK, REQUIRE_APPROVAL, ESCALATE and upstre
   without the gateway's capability token. The gateway cannot observe this itself. It is the
   operator's declaration, signed by the gateway and shown as a declaration (§5).
 - **Receiver attestation (optional).** If the upstream signs its own response (a header with
-  its key id and an Ed25519 signature over the result digest), the gateway copies that into
+  its key id and an Ed25519 signature over the RFC 8785 JSON of the receipt id the gateway
+  sent with the call and the result digest), the gateway copies that into
   `upstream.attestation`. The platform verifies it against the upstream's registered key. That
   is evidence from the system that performed the action, not only from the one that forwarded
   it (§5).
@@ -180,6 +182,13 @@ One receipt per tool call, also for BLOCK, REQUIRE_APPROVAL, ESCALATE and upstre
 - Receipts are appended to a local spool before the response goes back to the agent, and sent
   in batches to `POST /tool-receipts` until the platform acknowledges them. A tool call never
   waits for the platform. Delivery is idempotent on `receipt_id`.
+- **Intent journal (revised 2026-12-08).** Before a call goes upstream the gateway writes it,
+  flushed, under its receipt id; the entry is removed once the receipt is in the spool. On
+  start, an entry with no receipt in the spool is signed as a call receipt with
+  `upstream.unknown: true`. A side effect is then never unrecorded, though its result may be.
+  The journal is local, not part of the chain: a lost disk loses it with the spool.
+- **Compaction.** The spool is emptied once the platform acknowledged all of it, after the
+  chain head is written durably; a crash in between is repaired when the spool is opened.
 - **Checkpoints.** Every minute, and whether or not there was traffic, the gateway signs a
   checkpoint: its last `seq` and the digest of that envelope (`payloadType
   application/vnd.agentrel.gateway-checkpoint+json`). A chain alone cannot show that its last
@@ -187,7 +196,9 @@ One receipt per tool call, also for BLOCK, REQUIRE_APPROVAL, ESCALATE and upstre
   and a checkpoint that stops arriving is itself an alert.
 - **Closing receipts.** When an execution or session ends, the agent tells the gateway, which
   signs a closing receipt with the number of calls it saw for that context and the last `seq`
-  among them. An execution counts as covered only with its closing receipt (§5).
+  among them. An execution counts as covered only with its closing receipt (§5), and only
+  once the chain is verified through its receipts: a receipt that verifies alone, behind a
+  missing one, is not yet evidence the chain vouches for (revised 2026-12-08).
 - The platform verifies the signature and the key's validity at `at`, checks the chain against
   the last stored receipt of that gateway, and stores the envelope immutably (ADR-0005, DB
   trigger). It records `received_at` beside the gateway's `at`, because the gateway's clock is

@@ -235,3 +235,14 @@ def test_an_mcp_span_for_another_tool_is_not_folded_in():
     receipts = [call(1, "a" * 16, "execute_refund", REFUND, call_id="x"), close(2, 1)]
     ev = match_receipts(TRACE, spans, {}, receipts)
     assert {p["kind"] for p in ev.problems} == {"span_without_receipt", "receipt_without_span"}
+
+
+def test_covered_only_over_a_verified_chain():
+    spans, receipts = two_calls()
+    behind = match_receipts(TRACE, spans, {}, receipts, verified_seq=1)
+    assert not behind.covered and behind.result().status == "INCONCLUSIVE"
+    assert "verified to seq 1" in behind.result().reason
+    assert match_receipts(TRACE, spans, {}, receipts, verified_seq=3).result().status == "PASS"
+    # a contradiction a receipt proves stands even behind a gap
+    hidden = match_receipts(TRACE, spans[:1], {}, receipts, verified_seq=1)
+    assert hidden.result().status == "FAIL"

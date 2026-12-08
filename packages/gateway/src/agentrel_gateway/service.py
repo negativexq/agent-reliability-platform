@@ -28,7 +28,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import quote
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import httpx2
@@ -46,6 +46,7 @@ from agentrel_guardrails.tokens import issue as issue_token
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from agentrel_gateway.config import ApprovalLookup, GatewayConfig, McpTool, Route, resolve
+from agentrel_gateway.intents import Intents
 from agentrel_gateway.mcp_client import McpUpstream, UpstreamError
 from agentrel_gateway.spool import Record, Spool, SpoolError
 
@@ -53,6 +54,9 @@ log = logging.getLogger("agentrel_gateway")
 _TRACEPARENT = re.compile(r"^[0-9a-f]{2}-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$")
 _PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
 ATTESTATION_HEADER = "X-Agentrel-Attestation"
+# sent to the upstream with each call: the id of the receipt that will record it, for the
+# upstream to bind its attestation to (rc.attestation_message)
+RECEIPT_ID_HEADER = "X-Agentrel-Receipt-Id"
 PREVIEW_CHARS = 200
 PREVIEW_PII = ["credit_card", "tr_national_id", "iban", "email", "phone"]
 # `_meta` keys of an MCP call, beside `traceparent` (SEP-414); each has a header for HTTP calls
@@ -253,9 +257,11 @@ class ToolGateway:
         }
         self.observer = _load_observer(config.observer)
         self.spool = Spool(config.path(config.spool_dir))
+        self.intents = Intents(config.path(config.spool_dir))
         seq, prev = self.spool.head()
         key = load_signing_key(config.path(config.signing.key_file))
         self.chain = rc.ReceiptChain(config.gateway_id, config.signing.key_id, key, seq=seq, prev=prev)
+        self.recovered = self._recover()
         self.lock = asyncio.Lock()
         self.broken: str | None = None
         # one session per agent credential and session id: an id the agent picks is not a
@@ -341,9 +347,17 @@ class ToolGateway:
         return up.url.rstrip("/") + path, route.method, params, out, body
 
     async def _upstream(
-        self, route: Route, args: Mapping[str, Any], headers: Mapping[str, str], token: str | None
+        self,
+        route: Route,
+        args: Mapping[str, Any],
+        headers: Mapping[str, str],
+        token: str | None,
+        receipt_id: UUID | None = None,
     ) -> httpx.Response:
         url, method, params, out, body = self._request(route, args, headers, token)
+        out = {k: v for k, v in out.items() if k.lower() != RECEIPT_ID_HEADER.lower()}
+        if receipt_id is not None:
+            out[RECEIPT_ID_HEADER] = str(receipt_id)
         up = self.config.upstreams[route.upstream]
         async with httpx.AsyncClient(timeout=up.timeout_s, transport=self.upstream_transport) as c:
             return await c.request(method, url, params=params, headers=out, json=body)
@@ -371,13 +385,46 @@ class ToolGateway:
 
     # ------------------------------------------------------------------ receipts
 
-    async def _sign(self, body: dict[str, Any], session: Session | None = None) -> str:
+    def _recover(self) -> int:
+        """Signs a receipt for each call the intent journal holds without one in the spool: the
+        gateway stopped after sending it upstream and before it could sign the answer. The
+        receipt says the outcome is unknown. Raises SpoolError if it cannot (the gateway does
+        not start: those calls would stay unrecorded)."""
+        pending = self.intents.pending()
+        if not pending:
+            return 0
+        have = self.spool.receipt_ids()
+        signed = 0
+        for rid, body in pending:
+            if str(rid) not in have:
+                said = "outcome unknown: the gateway stopped after sending the call upstream"
+                body = {
+                    **body,
+                    "reason": (f"{body['reason']}; {said}" if body.get("reason") else said)[:1000],
+                    "upstream": {
+                        "status": None,
+                        "latency_ms": None,
+                        "result_digest": None,
+                        "attestation": None,
+                        "unknown": True,
+                    },
+                }
+                envelope = self.chain.call(body, receipt_id=rid)
+                self.spool.append(Record("receipt", self.chain.seq, self.chain.prev, envelope))
+                signed += 1
+                log.warning("signed receipt %s for a call whose outcome is unknown", rid)
+            self.intents.done(rid)
+        return signed
+
+    async def _sign(
+        self, body: dict[str, Any], session: Session | None = None, receipt_id: UUID | None = None
+    ) -> str:
         """Signs and spools one receipt. Raises SpoolError (and stops the gateway) if it cannot."""
         async with self.lock:
             if self.broken:
                 raise SpoolError(self.broken)
             saved = (self.chain.seq, self.chain.prev)
-            rid = uuid4()
+            rid = receipt_id or uuid4()
             if body.get("kind") == "close":
                 envelope = self.chain.close(
                     body["context"], calls=body["calls"], last_seq=body.get("last_seq"), receipt_id=rid
@@ -451,6 +498,7 @@ class ToolGateway:
             outcome, rule, reason = "BLOCK", "no_route", f"no upstream route for {tool!r}"
         enforce = self.config.mode == "enforce"
         context = self._context(headers, session, meta)
+        rid = uuid4()  # chosen now: the upstream gets it with the call, the intent is filed under it
         receipt: dict[str, Any] = {
             "mode": self.config.mode,
             "act": self._act(cred),
@@ -490,15 +538,25 @@ class ToolGateway:
                     "approval_request": decision.approval_request,
                 }
             )
-        elif route is not None:
-            done = await self._call_route(route, tool, arguments, headers, token, receipt, session)
         else:
-            assert mcp is not None
-            done = await self._call_mcp(mcp[0], tool, arguments, headers, token, context, receipt, session)
+            try:
+                self.intents.open(rid, receipt)  # on disk before the call can have an effect
+            except SpoolError as exc:
+                self.broken = str(exc)
+                log.error("intent journal write failed, refusing all calls: %s", exc)
+                return Outcome(error=(503, "gateway_stopped", STOPPED))
+            if route is not None:
+                done = await self._call_route(route, tool, arguments, headers, token, receipt, session, rid)
+            else:
+                assert mcp is not None
+                done = await self._call_mcp(
+                    mcp[0], tool, arguments, headers, token, context, receipt, session
+                )
         try:
-            done.receipt_id = await self._sign(receipt, session)
+            done.receipt_id = await self._sign(receipt, session, rid)
         except SpoolError:
             return Outcome(error=(503, "gateway_stopped", STOPPED))
+        self.intents.done(rid)
         done.decision = receipt["decision"]
         return done
 
@@ -511,10 +569,11 @@ class ToolGateway:
         token: str | None,
         receipt: dict[str, Any],
         session: Session,
+        receipt_id: UUID | None = None,
     ) -> Outcome:
         started = time.monotonic()
         try:
-            r = await self._upstream(route, arguments, headers, token)
+            r = await self._upstream(route, arguments, headers, token, receipt_id)
         except KeyError as exc:
             receipt["decision"], receipt["reason"] = "BLOCK", f"argument_missing: {exc.args[0]}"
             return Outcome(error=(400, "argument_missing", f"{exc.args[0]} is required"))

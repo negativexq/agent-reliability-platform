@@ -8,6 +8,7 @@ Files in the spool directory:
 - `head.json`: the chain's head, kept when the spool is compacted.
 """
 
+import base64
 import json
 import os
 from dataclasses import dataclass
@@ -72,6 +73,18 @@ class Spool:
                     if r["kind"] == "receipt" and r["seq"] > seq:
                         seq, digest = r["seq"], r["digest"]
         return seq, digest
+
+    def receipt_ids(self) -> set[str]:
+        """The receipt ids of the receipts the spool holds (not yet compacted away)."""
+        out = set()
+        with self.file.open(encoding="utf-8") as f:
+            for line in f:
+                if line.strip():
+                    r = json.loads(line)
+                    if r["kind"] == "receipt":
+                        payload = json.loads(base64.b64decode(r["envelope"]["payload"]))
+                        out.add(str(payload.get("receipt_id")))
+        return out
 
     # ------------------------------------------------------------------ shipping
 

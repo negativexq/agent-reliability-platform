@@ -154,6 +154,9 @@ class Upstream(_Strict):
     latency_ms: int | None = Field(default=None, ge=0)
     result_digest: Digest | None = None
     attestation: dict[str, Any] | None = None  # the upstream's own signature, if it gives one
+    # the gateway sent the call and stopped before it saw the answer: signed after a restart
+    # from its intent journal, so the call is on record though its result is not
+    unknown: bool = False
 
 
 class _Chained(_Strict):
@@ -260,22 +263,36 @@ def load_public_key(text: str) -> Ed25519PublicKey:
 ATTESTATION_STATES = ("verified", "bad_signature", "unknown_key", "malformed")
 
 
+def attestation_message(receipt_id: Any, result_digest: str) -> bytes:
+    """What an upstream signs (ADR-0021 §2): the receipt id the gateway sent with the call
+    (`X-Agentrel-Receipt-Id`) and the digest of its answer, as RFC 8785 JSON. The receipt id
+    binds the signature to one call: it does not verify on another receipt with the same
+    answer."""
+    return jcs({"receipt_id": str(receipt_id), "result_digest": result_digest})
+
+
 def verify_attestation(
-    attestation: Mapping[str, Any] | None, result_digest: str | None, keys: Mapping[str, Ed25519PublicKey]
+    attestation: Mapping[str, Any] | None,
+    result_digest: str | None,
+    keys: Mapping[str, Ed25519PublicKey],
+    receipt_id: Any,
 ) -> str | None:
-    """An upstream's signature over what it did (ADR-0021 §2): Ed25519 over the ASCII result
-    digest `sha256:<hex>`. None when there is no attestation; otherwise one of
-    ATTESTATION_STATES. `keys` are the upstream keys registered for the receipt's tool."""
+    """An upstream's signature over what it did: Ed25519 over `attestation_message`. None when
+    there is no attestation; otherwise one of ATTESTATION_STATES. `keys` are the upstream keys
+    registered for the receipt's tool."""
     if not attestation:
         return None
     key_id, sig = attestation.get("key_id"), attestation.get("sig")
-    if not isinstance(key_id, str) or not isinstance(sig, str) or not result_digest:
+    if not isinstance(key_id, str) or not isinstance(sig, str) or not result_digest or not receipt_id:
         return "malformed"
     key = keys.get(key_id)
     if key is None:
         return "unknown_key"
     try:
-        key.verify(_b64decode(sig, "attestation signature", "malformed"), result_digest.encode())
+        key.verify(
+            _b64decode(sig, "attestation signature", "malformed"),
+            attestation_message(receipt_id, result_digest),
+        )
     except ReceiptError:
         return "malformed"
     except InvalidSignature:

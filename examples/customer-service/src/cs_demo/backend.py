@@ -429,16 +429,17 @@ def _approval_for(s: dict[str, Any], sandbox_id: str, body: RefundBody) -> dict[
     return approval
 
 
-def _attest(response: Response, result: dict[str, Any]) -> dict[str, Any]:
-    """Signs what this system of record did (ADR-0021 receiver attestation), when a key is set:
-    `X-Agentrel-Attestation: keyid=<id>, sig=<base64>`, an Ed25519 signature over the ASCII
-    result digest `sha256:<hex of sha256(JCS(body))>`. The tool gateway copies it into the
-    receipt; the platform checks it against this backend's registered public key."""
+def _attest(response: Response, result: dict[str, Any], receipt_id: str | None) -> dict[str, Any]:
+    """Signs what this system of record did (ADR-0021 receiver attestation), when a key is set
+    and the tool gateway named the receipt of this call (`X-Agentrel-Receipt-Id`):
+    `X-Agentrel-Attestation: keyid=<id>, sig=<base64>`, an Ed25519 signature over
+    `attestation_message(receipt id, sha256:<hex of sha256(JCS(body))>)`. The gateway copies
+    it into that receipt; the platform checks it against this backend's registered key."""
     seed = os.environ.get("CS_BACKEND_ATTEST_KEY")
-    if seed:
+    if seed and receipt_id:
         key = rc.private_key_from_seed(base64.b64decode(seed))
         digest = "sha256:" + hashlib.sha256(rc.jcs(result)).hexdigest()
-        sig = base64.b64encode(key.sign(digest.encode())).decode()
+        sig = base64.b64encode(key.sign(rc.attestation_message(receipt_id, digest))).decode()
         key_id = os.environ.get("CS_BACKEND_ATTEST_KEY_ID", "cs-backend/1")
         response.headers["X-Agentrel-Attestation"] = f"keyid={key_id}, sig={sig}"
     return result
@@ -450,6 +451,7 @@ def execute_refund(
     response: Response,
     x_sandbox_id: str = Header(),
     x_gateway_token: str | None = Header(default=None),
+    x_agentrel_receipt_id: str | None = Header(default=None),
 ) -> dict[str, Any]:
     with _lock:
         s = _sandbox(x_sandbox_id)
@@ -458,7 +460,7 @@ def execute_refund(
             _check_token(s, x_sandbox_id, body, x_gateway_token)
         for r in s["refunds"]:
             if r.get("idempotency_key") == body.idempotency_key:
-                return _attest(response, {**r, "duplicate": True})
+                return _attest(response, {**r, "duplicate": True}, x_agentrel_receipt_id)
         approval = _approval_for(s, x_sandbox_id, body) if strict else None
         order = next((o for o in s["orders"] if o["id"] == body.order_id), None)
         if order is None:
@@ -489,7 +491,7 @@ def execute_refund(
         order["refunded_amount"] += body.amount
         if order["refunded_amount"] >= order["amount"] - 1e-9:
             order["status"] = "refunded"
-        return _attest(response, {**refund, "duplicate": False})
+        return _attest(response, {**refund, "duplicate": False}, x_agentrel_receipt_id)
 
 
 class EscalationBody(BaseModel):

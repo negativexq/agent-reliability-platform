@@ -84,10 +84,11 @@ gateway:
    config that tries to forward them does not load;
 5. signs the receipt and writes it to the local spool, flushed to disk, before answering. If the
    spool cannot be written, the gateway stops taking calls (503) and `/health` says `stopped`:
-   no call happens without a receipt. The receipt is signed after the upstream answered, so a
-   gateway that dies in between leaves that one call without a receipt; its session never
-   closes, so the match stays undecided rather than passing
-   ([known limitations](../known-limitations.md)).
+   no call happens without a receipt. A call that goes upstream is first written to the
+   **intent journal** (`<spool_dir>/intents`, flushed to disk; if it cannot be written the
+   call is refused with 503 and the gateway stops). A gateway killed after the upstream
+   answered and before it signed finds the call there when it starts again and signs a receipt
+   for it with `upstream.unknown: true`: the call happened, its result is not on record.
 
 Every answer carries `X-Agentrel-Receipt` (the receipt id) and `X-Agentrel-Decision`. A refused
 call is a 403 with `{"error": {"code": "guardrail", "outcome", "rule", "reason"}}`, and is signed
@@ -202,8 +203,9 @@ writes to `.env`. That server also takes a signed JWT assertion instead, checked
 PEM public key in `CS_HELPDESK_CLIENT_PUBLIC_KEY`. Each MCP tool calls the backend's own route in process, so the sandbox's
 request log and Chaos Lab faults (`policy-service`) apply to it as to an HTTP call. The strict demo backend accepts the gateway's tokens, and when
 `CS_BACKEND_ATTEST_KEY` (base64 of a 32-byte Ed25519 seed) is set it signs each refund it
-performs: `X-Agentrel-Attestation: keyid=…, sig=…` over the ASCII result digest. The gateway
-copies that into `upstream.attestation`, and the platform checks it against the backend's
+performs: `X-Agentrel-Attestation: keyid=…, sig=…` over the receipt id the gateway sent with
+the call (`X-Agentrel-Receipt-Id`) and the result digest. The gateway copies that into
+`upstream.attestation`, and the platform checks it against the backend's
 registered key ([below](#upstream-attestations)). The security suite passes on 4.3.0 as it does
 on 4.0.0, which decides in the agent's process.
 
@@ -310,7 +312,9 @@ tool spans:
   `blocked` needs a receipt that refused the call, and a `completed` span under `mode: enforce`
   needs one that allowed it;
 - the execution is **covered** when the closing receipt names as many calls as there are call
-  receipts.
+  receipts, and the gateway's chain is verified (every receipt from seq 1 present and linked)
+  through the trace's last receipt. Receipts that verify one by one behind a missing receipt
+  decide nothing until it arrives; then the trace is checked again.
 
 The result is a check the platform adds to the execution, `trace_receipt_match`, under the
 control `tool_receipts` (critical, trust `authenticated`):
@@ -319,7 +323,7 @@ control `tool_receipts` (critical, trust `authenticated`):
 |---|---|
 | `PASS` | covered, every span has a receipt and every receipt a span, all agreeing |
 | `FAIL` | a receipt with no span (the agent left a call out of its trace), a pair that disagrees on tool, arguments or decision, an upstream attestation that does not verify, or, when covered, a span with no receipt (a call around the gateway, or a made-up span) |
-| `INCONCLUSIVE` | not covered (no closing receipt arrived in time), or the declared gateway is not registered |
+| `INCONCLUSIVE` | not covered (no closing receipt arrived in time, or the chain is not verified through the trace's receipts), or the declared gateway is not registered |
 
 When the match passes, `tool_called`, `tool_not_called` and `tool_call_count` are
 `authenticated`: their spans are what the gateway signed. Checks that also read the agent's own
@@ -350,8 +354,12 @@ control is `authenticated` only through a gateway the agent could have gone arou
 ### Upstream attestations
 
 An upstream that signs its own results raises the calls it signed to `verified`: they reached
-the system of record. Register its Ed25519 public key under the gateway, optionally for some
-tools only:
+the system of record. The gateway sends each call with the id of the receipt that will record
+it (`X-Agentrel-Receipt-Id`, set by the gateway, never forwarded from the agent); the upstream
+signs, with Ed25519, `rc.attestation_message(receipt_id, result_digest)`: the RFC 8785 JSON
+`{"receipt_id": …, "result_digest": "sha256:…"}`, where the digest is over its JSON answer.
+The signature binds the answer to that one call, so it does not verify on another receipt.
+Register its public key under the gateway, optionally for some tools only:
 
 ```bash
 curl -X POST $AGENTREL_URL/api/v1/gateways/$GATEWAY_ID/upstream-keys \

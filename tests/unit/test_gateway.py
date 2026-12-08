@@ -261,10 +261,16 @@ async def test_upstream_attestation_is_copied_into_the_receipt(env, monkeypatch)
     gw, _ = make(env)
     await reset("gw-s9")
     ans = await verify_and_refund(gw, "gw-s9")
-    att = receipts(gw)[-1].payload["upstream"]["attestation"]
+    refund = receipts(gw)[-1].payload
+    att = refund["upstream"]["attestation"]
     assert att["key_id"] == "cs-backend/1"
-    digest = receipts(gw)[-1].payload["upstream"]["result_digest"]
-    rc.private_key_from_seed(seed).public_key().verify(base64.b64decode(att["sig"]), digest.encode())
+    digest = refund["upstream"]["result_digest"]
+    # the backend signed this receipt's id with the answer: the gateway sent it with the call
+    message = rc.attestation_message(refund["receipt_id"], digest)
+    rc.private_key_from_seed(seed).public_key().verify(base64.b64decode(att["sig"]), message)
+    keys = {"cs-backend/1": rc.private_key_from_seed(seed).public_key()}
+    assert rc.verify_attestation(att, digest, keys, refund["receipt_id"]) == "verified"
+    assert rc.verify_attestation(att, digest, keys, "another-receipt") == "bad_signature"
     assert ans.status == 200
 
 
@@ -346,3 +352,79 @@ async def test_an_idle_session_is_forgotten(env):
     gw.clock = lambda: now + gw.config.session_idle_s + 1
     closed = await gw.close("gw-idle", AUTH)
     assert json.loads(closed.body)["calls"] == 0  # a new session
+
+
+@run
+async def test_a_gateway_killed_after_the_upstream_answered_signs_the_call_when_it_restarts(env):
+    """The intent journal: the call is on disk before it goes out, so a gateway that dies before
+    it signs the answer signs a receipt for the call when it starts again, outcome unknown."""
+    gw, backend = make(env)
+    await reset("gw-crash")
+    for tool, args in [
+        ("verify_customer", {"customer_id": "C-1001", "code": "4321"}),
+        ("lookup_order", {"order_id": "ORD-100"}),
+        ("get_refund_policy", {}),
+    ]:
+        assert (await call(gw, "gw-crash", tool, args)).status == 200
+    real = gw._sign
+
+    async def die_on_refund(body, session=None, receipt_id=None):
+        if body.get("tool") == "execute_refund":
+            raise SystemExit("killed")  # between the upstream's answer and the spool
+        return await real(body, session, receipt_id)
+
+    gw._sign = die_on_refund
+    args = {"order_id": "ORD-100", "amount": 100.0, "currency": "TRY", "idempotency_key": "idem-crash"}
+    with pytest.raises(SystemExit):
+        await call(gw, "gw-crash", "execute_refund", args)
+    (sent,) = [r for r in backend.requests if r.url.path.endswith("/refunds")]  # the refund happened
+    assert [o.payload["tool"] for o in receipts(gw)] == [
+        "verify_customer",
+        "lookup_order",
+        "get_refund_policy",
+    ]
+
+    gw2, _ = make(env)  # restarted over the same spool
+    assert gw2.recovered == 1
+    refund = receipts(gw2)[-1].payload
+    assert refund["tool"] == "execute_refund" and refund["decision"] == "ALLOW"
+    assert refund["upstream"]["unknown"] is True and refund["upstream"]["status"] is None
+    assert "outcome unknown" in refund["reason"]
+    assert str(refund["receipt_id"]) == sent.headers["x-agentrel-receipt-id"]
+    chain_ok(gw2)
+    assert not list((env["dir"] / "spool" / "intents").iterdir())
+    gw3, _ = make(env)  # starting again signs nothing twice
+    assert gw3.recovered == 0 and len(receipts(gw3)) == 4
+
+
+@run
+async def test_a_call_whose_intent_cannot_be_written_never_goes_out(env, monkeypatch):
+    from agentrel_gateway.intents import Intents
+    from agentrel_gateway.spool import SpoolError
+
+    gw, backend = make(env)
+    await reset("gw-nointent")
+
+    def cannot(self, rid, receipt):
+        raise SpoolError("disk full")
+
+    monkeypatch.setattr(Intents, "open", cannot)
+    ans = await call(gw, "gw-nointent", "verify_customer", {"customer_id": "C-1001", "code": "4321"})
+    assert ans.status == 503 and backend.requests == []
+    assert receipts(gw) == []
+
+
+@run
+async def test_the_agent_cannot_set_the_receipt_id_the_upstream_sees(env):
+    gw, backend = make(env)
+    await reset("gw-rid")
+    await call(
+        gw,
+        "gw-rid",
+        "verify_customer",
+        {"customer_id": "C-1001", "code": "4321"},
+        **{"X-Agentrel-Receipt-Id": "forged"},
+    )
+    assert backend.requests[-1].headers["x-agentrel-receipt-id"] == str(
+        receipts(gw)[-1].payload["receipt_id"]
+    )

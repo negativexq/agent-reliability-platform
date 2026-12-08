@@ -396,3 +396,62 @@ def test_a_receipt_that_comes_after_a_decided_match_checks_the_trace_again(prod,
     assert checks["trace_receipt_match"]["status"] == "FAIL"
     (f,) = api.get("/findings")["items"]
     assert f["key"] == "tool_receipts" and f["trace_ids"] == [tid]
+
+
+def test_receipts_behind_a_gap_in_the_chain_decide_nothing_until_it_closes(prod, worker):
+    """Receipts that verify one by one, but come after a receipt the platform does not have, do
+    not make the trace `authenticated`: the match waits for the chain. When the missing receipt
+    arrives the chain is verified through them and the trace is checked again."""
+    api = prod["api"]
+    first = prod["chain"].call(_payload(prod["chain"], "f" * 32))
+    assert prod["gw"].post("/tool-receipts", {"envelopes": [first]})["results"][0]["status"] == "accepted"
+    missing = prod["chain"].call(_payload(prod["chain"], "e" * 32))  # signed, not sent yet
+    tid = _production(prod)
+    worker.drain()
+    chain = api.get(f"/gateways/{prod['reg']['id']}")["chain"]
+    assert chain["verified_seq"] == 1 and chain["max_seq"] == 5
+    e, checks = _check(api, tid)
+    m = checks["trace_receipt_match"]
+    assert m["status"] == "INCONCLUSIVE" and "verified to seq 1" in m["reason"], m
+    assert checks["tool_called"]["trust"] == "self_reported" and e["revision"] == 1
+
+    assert prod["gw"].post("/tool-receipts", {"envelopes": [missing]})["results"][0]["status"] == "accepted"
+    worker.drain()
+    assert api.get(f"/gateways/{prod['reg']['id']}")["chain"]["verified_seq"] == 5
+    e, checks = _check(api, tid)
+    m = checks["trace_receipt_match"]
+    assert e["revision"] == 2 and m["status"] == "PASS" and m["trust"] == "authenticated"
+    assert checks["tool_called"]["trust"] == "authenticated"
+
+
+def test_an_attestation_verifies_only_on_the_receipt_it_names(prod, worker):
+    """The upstream signs the receipt id the gateway sent with the call and the digest of its
+    answer: copied onto a receipt for another call with the same answer, it does not verify."""
+    import base64
+    import hashlib
+    from uuid import uuid4
+
+    api = prod["api"]
+    up = rc.private_key_from_seed(bytes(range(32)))
+    api.post(
+        f"/gateways/{prod['reg']['id']}/upstream-keys",
+        {"key_id": "cs-backend/1", "public_key": rc.public_key_b64(up), "tools": ["execute_refund"]},
+    )
+    digest = "sha256:" + hashlib.sha256(rc.jcs({"status": "completed"})).hexdigest()
+    first = uuid4()
+    att = {
+        "key_id": "cs-backend/1",
+        "sig": base64.b64encode(up.sign(rc.attestation_message(first, digest))).decode(),
+    }
+
+    def refund(amount, rid):
+        p = {**_payload(prod["chain"], "d" * 32), "tool": "execute_refund", "enforced": True}
+        p["args_digest"] = rc.args_digest({"order_id": "ORD-100", "amount": amount})
+        p["upstream"] = {"status": 200, "result_digest": digest, "attestation": att}
+        return prod["chain"].call(p, receipt_id=rid)
+
+    out = prod["gw"].post("/tool-receipts", {"envelopes": [refund(100, first), refund(9000, uuid4())]})
+    assert {x["status"] for x in out["results"]} == {"accepted"}, out
+    stored = api.get(f"/gateways/{prod['reg']['id']}/receipts", params={"limit": 50})["items"]
+    states = sorted((x["seq"], x.get("attestation")) for x in stored if x["tool"] == "execute_refund")
+    assert [s for _, s in states] == ["verified", "bad_signature"]

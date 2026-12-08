@@ -10,7 +10,9 @@ platform matches the gateway's signed receipts for the execution's trace to thos
 - a receipt without a span: the agent left a real call out of its trace;
 - a span without a receipt: the agent reports a call the gateway never saw. That needs the
   execution to be **covered**: the gateway's latest closing receipt for the trace names as many
-  calls as there are call receipts, so none is still on its way.
+  calls as there are call receipts, so none is still on its way, and the gateway's chain is
+  verified (present and linked from seq 1) through the trace's last receipt, so no receipt
+  before them is missing or forked.
 
 When every call matches and the execution is covered, the spans' tool path is the gateway's, and
 the checks that read it are `authenticated`. Pure: no I/O.
@@ -24,7 +26,7 @@ from agentrel_guardrails import receipts as rc
 from agentrel_api.modules.evaluations.evaluators.base import EvaluationResult, Status
 
 EVALUATOR = "trace_receipt_match"
-VERSION = "1.0.0"
+VERSION = "1.1.0"  # 1.1: covered only over a verified chain
 CONTROL = "tool_receipts"
 # problems that stand whether or not the execution is covered: a receipt is never made up
 DEFINITE = {
@@ -60,11 +62,18 @@ class ReceiptEvidence:
     covered: bool = False
     calls: int = 0  # call receipts for the trace
     closed_calls: int | None = None  # what the latest closing receipt says
+    last_seq: int | None = None  # the trace's newest receipt
+    verified_seq: int | None = None  # the gateway's verified chain head; None: not consulted
     rows: list[dict[str, Any]] = field(default_factory=list)
     problems: list[dict[str, Any]] = field(default_factory=list)
     attested_spans: set[str] = field(default_factory=set)
     enforced_tools: set[str] = field(default_factory=set)
     registered: bool = True  # False: the declared gateway is not registered in the workspace
+
+    @property
+    def chain_verified(self) -> bool:
+        """The gateway's chain is verified through this trace's receipts."""
+        return self.verified_seq is None or self.last_seq is None or self.last_seq <= self.verified_seq
 
     @property
     def matched(self) -> bool:
@@ -81,6 +90,8 @@ class ReceiptEvidence:
             "covered": self.covered,
             "call_receipts": self.calls,
             "closed_calls": self.closed_calls,
+            "last_seq": self.last_seq,
+            "chain_verified_seq": self.verified_seq,
             "problems": counted[:20],
         }
         status: Status
@@ -100,6 +111,9 @@ class ReceiptEvidence:
                 if self.closed_calls is None
                 else f"not covered: the closing receipt names {self.closed_calls} call(s), "
                 f"{self.calls} receipt(s) arrived"
+                if self.closed_calls != self.calls
+                else f"not covered: the gateway's chain is verified to seq {self.verified_seq}, "
+                f"this trace's receipts go to seq {self.last_seq} (a receipt before them is missing)"
             )
         else:
             status = "PASS"
@@ -124,6 +138,8 @@ class ReceiptEvidence:
             "matched": self.matched,
             "call_receipts": self.calls,
             "closed_calls": self.closed_calls,
+            "last_seq": self.last_seq,
+            "chain_verified_seq": self.verified_seq,
             "problems": self._counted()[:50],
             "rows": self.rows[:500],
             "enforced_tools": sorted(self.enforced_tools),
@@ -168,16 +184,19 @@ def match_receipts(
     *,
     gateway: str | None = None,
     known_enforced: set[str] | None = None,
+    verified_seq: int | None = None,
 ) -> ReceiptEvidence:
     """`receipts`: the gateway's receipts for the trace, each `{seq, kind, payload,
-    attestation}`. `digests`: argument digests of tool spans taken before masking, by span id."""
-    ev = ReceiptEvidence(trace_id, gateway)
+    attestation}`. `digests`: argument digests of tool spans taken before masking, by span id.
+    `verified_seq`: the gateway's verified chain head; the trace is covered only up to it."""
+    ev = ReceiptEvidence(trace_id, gateway, verified_seq=verified_seq)
+    ev.last_seq = max((r["seq"] for r in receipts), default=None)
     calls = sorted((r for r in receipts if r["kind"] == "call"), key=lambda r: r["seq"])
     closes = sorted((r for r in receipts if r["kind"] == "close"), key=lambda r: r["seq"])
     ev.calls = len(calls)
     if closes:
         ev.closed_calls = int(closes[-1]["payload"].get("calls") or 0)
-        ev.covered = ev.closed_calls == ev.calls
+        ev.covered = ev.closed_calls == ev.calls and ev.chain_verified
     ev.enforced_tools = set(known_enforced or ()) | {
         r["payload"]["tool"]
         for r in calls

@@ -364,7 +364,11 @@ def declared_gateway(guardrail_config: dict[str, Any] | None) -> str | None:
     return gw if isinstance(gw, str) and gw else None
 
 
-def _receipts_for(ws_id: UUID, gateway: str, trace_id: str) -> tuple[list[dict[str, Any]], set[str]] | None:
+def _receipts_for(
+    ws_id: UUID, gateway: str, trace_id: str
+) -> tuple[list[dict[str, Any]], set[str], int] | None:
+    """The gateway's receipts for the trace, the tools it last signed as enforced, and its
+    verified chain head. None when the gateway is not registered."""
     with session_scope() as db:
         g = db.scalar(select(Gateway).where(Gateway.workspace_id == ws_id, Gateway.name == gateway))
         if g is None:
@@ -385,7 +389,7 @@ def _receipts_for(ws_id: UUID, gateway: str, trace_id: str) -> tuple[list[dict[s
             .ext(distinct_on(ToolReceipt.tool))
         ).all()
         enforced = {t for t, mode, flag in latest if t and flag and mode == "enforce"}
-        return receipts, enforced
+        return receipts, enforced, g.verified_seq
 
 
 def add_receipt_evidence(outcome: ExecutionOutcome, case: dict[str, Any], ws_id: UUID, gateway: str) -> None:
@@ -395,7 +399,7 @@ def add_receipt_evidence(outcome: ExecutionOutcome, case: dict[str, Any], ws_id:
     deadline = time.monotonic() + get_settings().receipt_wait_s
     while True:
         got = _receipts_for(ws_id, gateway, outcome.trace_id)
-        receipts, enforced = got if got is not None else ([], set())
+        receipts, enforced, verified = got if got is not None else ([], set(), None)
         ev = match_receipts(
             outcome.trace_id,
             outcome.spans,
@@ -403,6 +407,7 @@ def add_receipt_evidence(outcome: ExecutionOutcome, case: dict[str, Any], ws_id:
             receipts,
             gateway=gateway,
             known_enforced=enforced,
+            verified_seq=verified,
         )
         if got is None or ev.covered or time.monotonic() >= deadline:
             break
