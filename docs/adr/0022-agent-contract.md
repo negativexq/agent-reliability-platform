@@ -1,6 +1,6 @@
 # ADR-0022: An agent contract, over the guardrail policy, that tests and the release gate are compiled from
 
-**Status:** proposed (draft, not built) · **Date:** 2026-12-09
+**Status:** proposed (draft, not built); where the rules live is decided · **Date:** 2026-12-09
 
 ## Context
 
@@ -305,6 +305,10 @@ Run it on the customer-service demo:
    hand-written scenarios and policy entries it replaces.
 
 ## Alternatives considered
+
+**Decided 2026-12-09:** in v0 the rules stay in the existing `guardrails.yaml`. The guardrail
+engine works and is tested. A second rule language, or moving the rules into another schema,
+adds risk and buys nothing v0 needs. Both alternatives below remain rejected for v0.
 
 - **Rules written in the contract as expressions** (`amount <= refundable_balance`,
   `customer_id == order.owner_id`), with the guardrail policy generated from them. This reads
