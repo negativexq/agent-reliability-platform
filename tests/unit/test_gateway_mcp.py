@@ -460,6 +460,7 @@ async def test_chaos_faults_of_the_backend_apply_to_its_mcp_tools(env):
     # the server answered, so the receipt says so; that the tool failed is its reason
     r = receipts(gw)[-1]
     assert r.upstream.status == 200 and r.reason == "the tool reported an error"
+    assert r.upstream.tool_error is True  # the protocol succeeded, the call did not
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=cs_backend.app), base_url="http://b") as c:
         log = (await c.get("/sandboxes/mcp-s16/faults")).json()["log"]
     assert [e["type"] for e in log] == ["missing_fields", "http_error"]

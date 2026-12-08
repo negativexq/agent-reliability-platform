@@ -154,9 +154,12 @@ class Upstream(_Strict):
     latency_ms: int | None = Field(default=None, ge=0)
     result_digest: Digest | None = None
     attestation: dict[str, Any] | None = None  # the upstream's own signature, if it gives one
-    # the gateway sent the call and stopped before it saw the answer: signed after a restart
-    # from its intent journal, so the call is on record though its result is not
+    # the gateway sent the call and saw no answer (a timeout, or it stopped mid-call): the call
+    # is on record though its result is not
     unknown: bool = False
+    # the server answered and the tool reported a failure (an MCP result with isError): the
+    # protocol succeeded, the call did not
+    tool_error: bool = False
 
 
 class _Chained(_Strict):

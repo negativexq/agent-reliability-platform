@@ -205,7 +205,11 @@ answer). An evaluation run waits for the decision as long as for the closing rec
 results, and the execution's receipt table marks it *after the checks ran* and lists the
 trace's receipts that arrived after the checks. A production monitor checks the trace again
 when it arrives. A call the agent reports as failed for which the gateway signed nothing (it was
-down) is shown as *never reached the gateway* and does not fail `trace_receipt_match`.
+down) is shown as *never reached the gateway* and does not fail `trace_receipt_match`. A call
+the agent reports completed but whose answer the gateway never saw keeps the match undecided
+until the system of record says: a success the gateway did not see is not taken on the
+agent's word. An MCP result with `isError` is signed with `upstream.tool_error: true`, so a
+span reporting it completed is a contradiction.
 
 The restarted gateway also closes each session that had a call in flight (`close` with
 `reason: crashed`, shown as *close · after crash*): every call it made for the session before

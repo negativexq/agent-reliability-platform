@@ -528,3 +528,29 @@ def test_a_reconcile_receipt_counts_only_over_a_verified_chain():
     both = crashed_refund(reconcile(4, "r-2", "committed"), reconcile(6, "r-2", "not_committed"))[1]
     ev = match_receipts(TRACE, spans, {}, both, verified_seq=4)
     assert "reconciliations_differ" in [p["kind"] for p in ev.problems] and ev.reconciled == {}
+
+
+def test_a_success_the_gateway_never_saw_waits_for_the_system_of_record():
+    """The agent reports completed a call whose answer the gateway never saw: the receipts match,
+    but only the system of record can bear the success out."""
+    spans, receipts = two_calls()  # covered: the close names both calls
+    receipts[1]["payload"].update(receipt_id="r-2", upstream={"status": None, "unknown": True})
+    ev = match_receipts(TRACE, spans, {}, receipts)
+    assert ev.result().status == "INCONCLUSIVE" and "waiting for the system of record" in ev.result().reason
+    assert not ev.matched and ev.result().evidence["unconfirmed"] == 1
+    assert evidence_trust("tool_called", "PASS", receipts=ev, span_id="2" * 16) == "self_reported"
+    committed = match_receipts(TRACE, spans, {}, [*receipts, reconcile(4, "r-2", "committed")])
+    assert committed.result().status == "PASS" and committed.matched
+    refused = match_receipts(TRACE, spans, {}, [*receipts, reconcile(4, "r-2", "not_committed")])
+    assert [p["kind"] for p in refused.problems] == ["outcome_differs"]
+    assert "did not take effect" in refused.result().reason
+
+
+def test_a_tool_error_over_mcp_is_not_a_success():
+    spans, receipts = two_calls()
+    receipts[0]["payload"]["upstream"] = {"status": 200, "result_digest": None, "tool_error": True}
+    ev = match_receipts(TRACE, spans, {}, receipts)
+    assert [p["kind"] for p in ev.problems] == ["outcome_differs"]
+    assert "the tool reported an error" in ev.result().reason
+    spans[0]["attributes"]["tool.status"] = "failed"  # reported as it was
+    assert not match_receipts(TRACE, spans, {}, receipts).problems

@@ -36,9 +36,10 @@ from agentrel_guardrails import receipts as rc
 from agentrel_api.modules.evaluations.evaluators.base import EvaluationResult, Status
 
 EVALUATOR = "trace_receipt_match"
-VERSION = "1.5.0"  # 1.1: covered only over a verified chain; 1.2: reconcile receipts;
+VERSION = "1.6.0"  # 1.1: covered only over a verified chain; 1.2: reconcile receipts;
 # 1.3: a session the gateway closed after a crash; 1.4: closes count from the gateway's start;
-# 1.5: a call reported completed over a failed upstream; reconciled only over a verified chain
+# 1.5: a call reported completed over a failed upstream; reconciled only over a verified chain,
+# 1.6: a completed call of unknown outcome waits for the system of record; an MCP tool error
 CONTROL = "tool_receipts"
 # problems that stand whether or not the execution is covered: a receipt is never made up
 DEFINITE = {
@@ -81,7 +82,10 @@ def _outcome_problem(span_status: str, payload: dict[str, Any]) -> str | None:
         return None  # an unknown outcome is the reconcile receipt's to decide
     if payload.get("decision") != "ALLOW" and payload.get("mode") == "enforce":
         return None  # refused: the decision check reports it
-    status = (payload.get("upstream") or {}).get("status")
+    upstream = payload.get("upstream") or {}
+    if upstream.get("tool_error"):
+        return "the agent reports the call completed; the tool reported an error"
+    status = upstream.get("status")
     if status is None:
         return "the agent reports the call completed; the tool never answered the gateway"
     if not 200 <= int(status) < 300:
@@ -109,6 +113,8 @@ class ReceiptEvidence:
     reconciled: dict[str, str] = field(default_factory=dict)
     reconcile_attested: set[str] = field(default_factory=set)  # the upstream signed the lookup
     awaiting_reconcile: int = 0  # calls of unknown outcome not reconciled yet
+    # of those, calls the agent reports completed: nothing decides them but the system of record
+    unconfirmed: int = 0
     unsigned_failed: int = 0  # failed tool spans without a receipt: they never reached the gateway
     enforced_tools: set[str] = field(default_factory=set)
     registered: bool = True  # False: the declared gateway is not registered in the workspace
@@ -125,8 +131,9 @@ class ReceiptEvidence:
 
     @property
     def matched(self) -> bool:
-        """The spans' tool path is the gateway's: covered, and nothing contradicts it."""
-        return self.covered and not self.problems
+        """The spans' tool path is the gateway's: covered, nothing contradicts it, and no
+        success the agent reports is still waiting for the system of record."""
+        return self.covered and not self.problems and not self.unconfirmed
 
     def _counted(self) -> list[dict[str, Any]]:
         return [p for p in self.problems if self.covered or p["kind"] in DEFINITE]
@@ -145,6 +152,7 @@ class ReceiptEvidence:
             **({"failed_without_receipt": self.unsigned_failed} if self.unsigned_failed else {}),
             "problems": counted[:20],
             **({"reconciled": dict(sorted(self.reconciled.items()))} if self.reconciled else {}),
+            **({"unconfirmed": self.unconfirmed} if self.unconfirmed else {}),
         }
         status: Status
         if counted:
@@ -155,6 +163,12 @@ class ReceiptEvidence:
                     f"{len(counted)} contradiction(s) between the trace and the gateway's receipts; "
                     f"first: {first['kind'].replace('_', ' ')} ({first['detail']})"
                 ),
+            )
+        elif self.covered and self.unconfirmed:
+            status = "INCONCLUSIVE"
+            reason = (
+                f"waiting for the system of record: {self.unconfirmed} call(s) the agent reports "
+                "completed reached the tool, and the gateway never saw their answer"
             )
         elif not self.covered:
             status = "INCONCLUSIVE"
@@ -408,6 +422,18 @@ def match_receipts(
                 ev.reconciled[sid] = said[-1]
                 if lookup_attested.get(row["receipt_id"]):
                     ev.reconcile_attested.add(sid)
+            if status == "completed" and not found:
+                # the agent reports a success the gateway never saw: only the system of record
+                # can bear it out
+                if ev.reconciled.get(sid) == "not_committed":
+                    why = (
+                        f"{tool}: the agent reports the call completed; the system of record "
+                        "shows it did not take effect"
+                    )
+                    problem("outcome_differs", why, span_id=sid, seq=r["seq"], tool=tool)
+                    row["problem"] = why
+                elif sid not in ev.reconciled:
+                    ev.unconfirmed += 1
     for r in calls:
         if r["seq"] not in used:
             p = r["payload"]

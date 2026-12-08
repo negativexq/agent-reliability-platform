@@ -573,3 +573,59 @@ def test_a_refund_the_system_of_record_shows_counts_as_made(prod, worker):
     prod["gw"].post("/tool-receipts", {"envelopes": [decided]})
     worker.drain()
     assert refund_check()[0]["revision"] == 2
+
+
+def test_a_finding_clears_only_on_a_verified_reconciliation_that_agrees(prod, worker, monkeypatch):
+    """A reconcile receipt behind a gap in the chain does not clear the finding (the gap could
+    hide one that disagrees); once the chain is verified through it, it does; a second one that
+    disagrees opens it again."""
+    from agentrel_api.core.config import get_settings
+    from agentrel_api.modules.gateways import health
+
+    api, chain = prod["api"], prod["chain"]
+    monkeypatch.setattr(get_settings(), "unknown_outcome_grace_s", 600)
+    rid = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+    unknown = {**_payload(chain, "c" * 32), "tool": "execute_refund", "upstream": {"unknown": True}}
+    prod["gw"].post("/tool-receipts", {"envelopes": [chain.call(unknown, receipt_id=UUID(rid))]})
+    worker.drain()
+    health.sweep(now=datetime.now(UTC) + timedelta(seconds=601))
+    (f,) = [x for x in _gateway_findings(api) if x["kind"] == "outcome_unknown"]
+
+    held = chain.call({**_payload(chain, "d" * 32), "tool": "lookup_order"})  # held back: a gap
+    decided = chain.reconcile(
+        {
+            "context": {"trace_id": "c" * 32},
+            "tool": "execute_refund",
+            "reconciles": rid,
+            "outcome": "committed",
+            "lookup": {"tool": "find_refund", "status": 200},
+        }
+    )
+    prod["gw"].post("/tool-receipts", {"envelopes": [decided]})
+    health.sweep(now=datetime.now(UTC) + timedelta(seconds=700))
+    cleared = api.get(f"/findings/{f['id']}")["evidence"].get("cleared_at")
+    assert not cleared
+
+    # the missing receipt arrives: the chain is verified through the reconcile receipt
+    prod["gw"].post("/tool-receipts", {"envelopes": [held]})
+    health.sweep(now=datetime.now(UTC) + timedelta(seconds=800))
+    assert api.get(f"/findings/{f['id']}")["evidence"].get("cleared_at")
+
+    # a second reconcile receipt that disagrees opens it again
+    disagree = chain.reconcile(
+        {
+            "context": {"trace_id": "c" * 32},
+            "tool": "execute_refund",
+            "reconciles": rid,
+            "outcome": "not_committed",
+            "lookup": {"tool": "find_refund", "status": 200},
+        }
+    )
+    prod["gw"].post("/tool-receipts", {"envelopes": [disagree]})
+    health.sweep(now=datetime.now(UTC) + timedelta(seconds=900))
+    open_ = [
+        x
+        for x in _gateway_findings(api)
+        if x["kind"] == "outcome_unknown" and not x["evidence"].get("cleared_at")
+    ]
+    assert open_

@@ -1322,7 +1322,17 @@ rules match as written. Tested on 20,000 random UUIDs and 5,000 digests (no matc
 national ids, IBANs, phones and emails next to punctuation (all found). The overlap check is a
 binary search: a text of 5,400 UUIDs scans in 30 ms (827 ms before, from the false matches).
 
+## Last gateway review; the gateway frozen (2026-12-09)
+
+A second outside review (f666bc7) named three gaps, each reproduced with a failing test first:
+a call the agent reports completed over an unknown outcome passed as authenticated before any
+reconciliation (now INCONCLUSIVE until the system of record decides; `trace_receipt_match`
+1.6.0); an MCP tool error was signed as a plain 200 (now `upstream.tool_error`, and a completed
+span over it is a contradiction); the `outcome_unknown` finding cleared on any reconcile receipt
+(now only on one the chain verifies and none disagrees with). The gateway is frozen after this
+(ADR-0021): further reviews of it fix only what can lose money or let false evidence count.
+
 ## Next recommended step
 
 Phase 6 is done except periodic deployment health monitoring with auto-rollback, which stays
-deferred. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Tool gateway (ADR-0021) stages 1 to 5 are done. Later for it: attestations and elicitation over MCP. A Presidio adapter (names, addresses) stays in the backlog.
+deferred. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Tool gateway (ADR-0021) stages 1 to 5 are done and the gateway is frozen (see ADR-0021 and known limitations); invariant tests over the receipt rules are the one piece of it worth doing before a production user. A Presidio adapter (names, addresses) stays in the backlog.

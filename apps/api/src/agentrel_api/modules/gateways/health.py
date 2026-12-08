@@ -215,24 +215,46 @@ def _checkpoints(db: Session, g: Gateway, now: datetime) -> None:
 
 
 def unreconciled(db: Session, g: Gateway) -> list[Any]:
-    """Call receipts of unknown outcome that no reconcile receipt decides, oldest first."""
+    """Call receipts of unknown outcome that no reconcile receipt decides, oldest first. A call
+    is decided once a reconcile receipt for it is on the verified chain (a gap before one could
+    hide another) and none of its reconcile receipts disagree."""
     rec = aliased(ToolReceipt)
-    return list(
-        db.execute(
-            select(ToolReceipt.seq, ToolReceipt.tool, ToolReceipt.receipt_id, ToolReceipt.received_at)
-            .where(
-                ToolReceipt.gateway_ref == g.id,
-                ToolReceipt.kind == "call",
-                ToolReceipt.payload["upstream"]["unknown"].astext == "true",
-                ~exists().where(
-                    rec.gateway_ref == g.id,
-                    rec.kind == "reconcile",
-                    rec.payload["reconciles"].astext == cast(ToolReceipt.receipt_id, String),
-                ),
-            )
-            .order_by(ToolReceipt.seq)
+    calls = db.execute(
+        select(ToolReceipt.seq, ToolReceipt.tool, ToolReceipt.receipt_id, ToolReceipt.received_at)
+        .where(
+            ToolReceipt.gateway_ref == g.id,
+            ToolReceipt.kind == "call",
+            ToolReceipt.payload["upstream"]["unknown"].astext == "true",
+            ~exists().where(
+                rec.gateway_ref == g.id,
+                rec.kind == "reconcile",
+                rec.payload["reconciles"].astext == cast(ToolReceipt.receipt_id, String),
+                rec.seq <= g.verified_seq,
+            ),
+        )
+        .order_by(ToolReceipt.seq)
+    ).all()
+    disputed = {
+        rid
+        for (rid,) in db.execute(
+            select(rec.payload["reconciles"].astext)
+            .where(rec.gateway_ref == g.id, rec.kind == "reconcile")
+            .group_by(text("1"))  # the same expression twice would bind its key twice
+            .having(func.count(func.distinct(rec.payload["outcome"].astext)) > 1)
         ).all()
-    )
+    }
+    if not disputed:
+        return list(calls)
+    # a call decided both ways stays open: a person has to look at the system of record
+    listed = {r.receipt_id for r in calls}
+    more = db.execute(
+        select(ToolReceipt.seq, ToolReceipt.tool, ToolReceipt.receipt_id, ToolReceipt.received_at).where(
+            ToolReceipt.gateway_ref == g.id,
+            ToolReceipt.kind == "call",
+            cast(ToolReceipt.receipt_id, String).in_(disputed),
+        )
+    ).all()
+    return sorted([*calls, *(r for r in more if r.receipt_id not in listed)], key=lambda r: r.seq)
 
 
 def _unknown(db: Session, g: Gateway, now: datetime) -> None:

@@ -461,7 +461,7 @@ An outside review of be39875 named five gaps; each was reproduced with a failing
   reconcile receipt of a call could hold one that disagrees, so the checks wait (the call is
   awaiting reconciliation) until the chain is verified through it; a disagreement that is
   visible counts at once. Monitors check the trace again when the chain advances.
-- **Allowed is not succeeded** (`trace_receipt_match` 1.5.0): a call the agent reports
+- **Allowed is not succeeded** (`trace_receipt_match` 1.5.0, 1.6.0 below): a call the agent reports
   `completed` whose receipt shows the tool answered with an error, or never answered, is an
   `outcome_differs` contradiction, so `tool_called` is no longer authenticated on it. The
   agent sees only what the gateway passes on, so it cannot have seen a success the gateway did
@@ -469,6 +469,29 @@ An outside review of be39875 named five gaps; each was reproduced with a failing
 - **A spool line cut short by a stop mid-write is set aside at start** (`torn-<time>.jsonl`)
   instead of stopping the gateway: it was never flushed whole, so never answered nor shipped,
   and the call's intent signs it again. A bad line anywhere but last still stops the gateway.
+
+### As built: the last review, and a freeze (2026-12-09)
+
+A second outside review (f666bc7) named three more gaps, each reproduced first:
+
+- **A success the gateway never saw waits for the system of record** (`trace_receipt_match`
+  1.6.0). A call the agent reports `completed` whose receipt is of unknown outcome keeps the
+  match INCONCLUSIVE and the tool checks at the agent's word until a reconcile receipt decides
+  it: `committed` lets the match pass, `not_committed` is an `outcome_differs` contradiction.
+- **An MCP tool error is not a success.** The receipt's `upstream.tool_error` marks a result
+  with `isError` (the protocol succeeded, the call did not); a span reporting it completed is an
+  `outcome_differs` contradiction.
+- **The `outcome_unknown` finding clears only on a reconciliation the chain verifies and no
+  other disagrees with**; two that disagree keep it open for a person.
+
+**The gateway is frozen here.** Its guarantees (a receipt for every call, crash and timeout
+recovery, reconciliation, coverage across restarts, contradictions between the trace and the
+receipts) are built and tested with real processes. Reviews now find narrower cases each round
+while the gateway has no production user, so further work on it waits for one: a finding that
+can lose money or let false evidence count is fixed; anything else goes to
+`known-limitations.md`. The next step is general invariant tests (evidence never gains trust from
+missing evidence; allowed is not committed; an uncertain side effect is never dropped) rather
+than more case-by-case fixes.
 
 ## Rejected
 
