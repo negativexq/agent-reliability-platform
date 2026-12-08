@@ -61,8 +61,8 @@ async def test_a_refund_that_took_effect_is_reconciled_as_committed(env):
 
     gw2, backend2 = make(env)
     assert gw2.recovered == 1 and gw2.health()["unresolved"] == 1
-    unknown = receipts(gw2)[-1].payload
-    assert unknown["upstream"]["unknown"] is True
+    unknown, closed = (r.payload for r in receipts(gw2)[-2:])
+    assert unknown["upstream"]["unknown"] is True and closed["reason"] == "crashed"
     assert await gw2.reconcile() == {"committed": 1, "not_committed": 0, "undecided": 0}
 
     (lookup,) = [r for r in backend2.requests if r.url.path == "/tools/refunds" and r.method == "GET"]

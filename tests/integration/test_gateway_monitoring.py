@@ -73,7 +73,7 @@ CALLS = [
 ]
 
 
-def _production(prod, *, hide=(), span_args=None, extra_attrs=None, close=True, calls=CALLS):
+def _production(prod, *, hide=(), span_args=None, extra_attrs=None, close=True, calls=CALLS, unknown=None):
     """One production turn: the agent's spans, and the gateway's receipts for the same trace."""
     at = datetime.now(UTC) - timedelta(seconds=5)
     tid, root = secrets.token_hex(16), secrets.token_hex(8)
@@ -103,9 +103,11 @@ def _production(prod, *, hide=(), span_args=None, extra_attrs=None, close=True, 
                     "args_preview": {},
                     "policy_digest": "sha256:" + "0" * 64,
                     "decision": "ALLOW",
-                    "upstream": {"status": 200},
+                    # a receipt signed on restart after the gateway stopped mid-call
+                    "upstream": {"unknown": True} if tool in (unknown or {}) else {"status": 200},
                     "enforced": tool == "execute_refund",
-                }
+                },
+                **({"receipt_id": UUID((unknown or {})[tool])} if tool in (unknown or {}) else {}),
             )
         )
         if tool in hide:
@@ -513,3 +515,61 @@ def test_a_call_of_unknown_outcome_opens_a_finding_until_it_is_reconciled(prod, 
     prod["gw"].post("/tool-receipts", {"envelopes": [decided]})
     health.sweep(now=datetime.now(UTC) + timedelta(seconds=700))
     assert api.get(f"/findings/{f['id']}")["evidence"]["cleared_at"]
+
+
+def test_a_refund_the_system_of_record_shows_counts_as_made(prod, worker):
+    """The gateway stopped mid-refund: the agent's span failed, the receipt was signed on restart
+    as of unknown outcome, the session was never closed. When the gateway's reconcile receipt
+    says the refund took effect, the monitor checks the trace again and `tool_called` passes on
+    the gateway's word; the match itself stays undecided without a closing receipt."""
+    api, chain = prod["api"], prod["chain"]
+    api.post(
+        "/monitors",
+        {
+            "slug": "cs-refunds",
+            "name": "Refunds are made",
+            "agent": "customer-service",
+            "assertions": [{"type": "tool_called", "tool": "execute_refund"}],
+        },
+    )
+    rid = "aaaaaaaa-bbbb-4ccc-8ddd-000000000001"
+    tid = _production(
+        prod,
+        close=False,
+        unknown={"execute_refund": rid},
+        extra_attrs={"execute_refund": {"tool.status": "failed"}},
+    )
+    worker.drain()
+
+    def refund_check():
+        items = api.get("/online-evaluations", params={"trace_id": tid})["items"]
+        (e,) = [x for x in items if x["monitor"]["slug"] == "cs-refunds"]
+        return e, {c["evaluator"]: c for c in e["checks"]}
+
+    e, checks = refund_check()
+    assert checks["tool_called"]["status"] == "FAIL" and checks["tool_called"]["trust"] == "self_reported"
+    assert checks["trace_receipt_match"]["status"] == "INCONCLUSIVE" and e["revision"] == 1
+
+    decided = chain.reconcile(
+        {
+            "context": {"trace_id": tid},
+            "tool": "execute_refund",
+            "reconciles": rid,
+            "outcome": "committed",
+            "lookup": {"tool": "find_refund", "status": 200},
+        }
+    )
+    prod["gw"].post("/tool-receipts", {"envelopes": [decided]})
+    worker.drain()
+    e, checks = refund_check()
+    assert e["revision"] == 2 and e["status"] == "passed", checks
+    called = checks["tool_called"]
+    assert called["status"] == "PASS" and called["trust"] == "authenticated"
+    assert (
+        called["evidence"]["reconciled"] == "committed" and called["evidence"]["reported_status"] == "failed"
+    )
+    assert checks["trace_receipt_match"]["status"] == "INCONCLUSIVE"
+    # the same receipt again: no new revision
+    prod["gw"].post("/tool-receipts", {"envelopes": [decided]})
+    worker.drain()
+    assert refund_check()[0]["revision"] == 2

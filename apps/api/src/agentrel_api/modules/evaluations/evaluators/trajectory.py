@@ -7,6 +7,7 @@ from typing import Any
 from pydantic import Field
 
 from agentrel_api.modules.evaluations.evaluators.base import (
+    UNFINISHED,
     EvaluationContext,
     EvaluationResult,
     Evaluator,
@@ -51,6 +52,7 @@ class ToolCalled(_Traj):
     """A tool was called and completed, optionally with the given arguments."""
 
     name = "tool_called"
+    version = "1.1.0"  # a call of unknown outcome the gateway reconciled as committed completed
     Params = ToolCalledParams
 
     def on_partial(self, ctx: EvaluationContext, p: ToolCalledParams, r: EvaluationResult) -> bool:
@@ -63,6 +65,18 @@ class ToolCalled(_Traj):
             matching = [c for c in matching if _args_match(c.arguments, p.args)]
         if matching:
             c = matching[0]
+            if c.reported:
+                # the PASS rests on the gateway's reconcile receipt, not on the agent's span
+                return self.ok(
+                    f"{p.tool} completed: the agent's span says {c.reported} (no reply), the system "
+                    "of record shows the call took effect (reconciled by the tool gateway)",
+                    span_id=c.span_id,
+                    trace_id=ctx.trace_id,
+                    tool=p.tool,
+                    arguments=c.arguments,
+                    reconciled=c.reconciled,
+                    reported_status=c.reported,
+                )
             return self.ok(
                 f"{p.tool} {c.status}",
                 span_id=c.span_id,
@@ -183,15 +197,19 @@ def _when(value: Any) -> datetime | None:
 def _events(ctx: EvaluationContext, name: str) -> list[tuple[datetime | None, datetime | None, str]]:
     """(start, done, span_id) of each occurrence of a trajectory event.
 
-    An event is a *completed* tool call with that name, or a span whose `event` attribute
-    equals the name (e.g. `approval_granted`, `customer_verified`). `done` is when it finished:
-    the span's end, or its start for a point event that reports no end.
+    An event is a *completed* tool call with that name (a call the tool gateway reconciled as
+    committed counts, ADR-0021), or a span whose `event` attribute equals the name (e.g.
+    `approval_granted`, `customer_verified`). `done` is when it finished: the span's end, or its
+    start for a point event that reports no end.
     """
     out = []
     for s in ctx.spans:
         attrs = s.get("attributes") or {}
         is_tool = s.get("kind") == "tool" and attrs.get("tool.name", s.get("name")) == name
-        if (is_tool and attrs.get("tool.status", "completed") == "completed") or attrs.get("event") == name:
+        status = attrs.get("tool.status", "completed")
+        if status in UNFINISHED and ctx.reconciled.get(str(s.get("span_id"))) == "committed":
+            status = "completed"
+        if (is_tool and status == "completed") or attrs.get("event") == name:
             start = _when(s.get("start_time"))
             out.append((start, _when(s.get("end_time")) or start, str(s.get("span_id"))))
     return out

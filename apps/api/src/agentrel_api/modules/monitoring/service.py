@@ -315,13 +315,16 @@ def _receipts_changed(latest: OnlineEvaluation, receipts: ReceiptEvidence | None
     now (it was undecided), decide it differently (its verdict or the receipts it counted
     changed), or no longer support a decision (a closing receipt names a call whose receipt is
     still on its way, or new receipts wait behind a gap in the chain). An undecided match that
-    stays undecided stores nothing new, so a session's batches do not each add a revision."""
+    stays undecided stores nothing new, so a session's batches do not each add a revision. A
+    call of unknown outcome the system of record decided since is news too, decided or not."""
     if receipts is None:
         return False
     before = next((c for c in latest.checks or [] if c.get("evaluator") == RECEIPT_MATCH), None)
     if before is None:
         return False
     now = _receipt_result(receipts)
+    if (before.get("evidence") or {}).get("reconciled") != (now.evidence or {}).get("reconciled"):
+        return True  # a call of unknown outcome was decided: the tool checks read it now
     decided = ("PASS", "FAIL")
     if before.get("status") not in decided:
         return now.status in decided
@@ -418,6 +421,8 @@ def check_trace(
     With `receipts` the match to the gateway's receipts is one more check, and the tool checks
     are `authenticated` when it holds."""
     ctx = evidence.context(trace, spans)
+    if receipts is not None:  # calls of unknown outcome, as the system of record decided them
+        ctx.reconciled = receipts.reconciled
     results: list[EvaluationResult] = []
     checks: list[dict[str, Any]] = []
     for raw in m.assertions:

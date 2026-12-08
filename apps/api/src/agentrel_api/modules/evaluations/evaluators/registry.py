@@ -123,7 +123,8 @@ def evidence_trust(
     `receipts` is the execution's receipt evidence (`evaluations.receipts.ReceiptEvidence`).
     When every tool span matches a gateway receipt and the execution is covered, the tool path
     is the gateway's: checks that read it are `authenticated`, and a call the upstream itself
-    attested (`span_id`) is `verified`."""
+    attested (`span_id`) is `verified`. A `tool_called` that passes on a call the gateway
+    reconciled is as trusted as the reconcile receipt, covered or not."""
     if status not in ("PASS", "FAIL"):
         return None
     if name == RECEIPT_MATCH:
@@ -131,6 +132,14 @@ def evidence_trust(
     cls = EVALUATORS.get(name)
     if cls is None or getattr(cls, "semantic", False):
         return "judged"
+    if (
+        name == "tool_called"
+        and receipts is not None
+        and receipts.reconciled.get(span_id or "") == "committed"
+    ):
+        # the call the check found completed only by the gateway's reconcile receipt: what the
+        # system of record said, signed by the gateway, or by the upstream as well
+        return "verified" if span_id in receipts.reconcile_attested else "authenticated"
     if name in RECEIPT_CHECKS and receipts is not None and receipts.matched:
         # the tool path is what the gateway signed, in a test run or in production
         if name == "tool_called" and span_id and span_id in receipts.attested_spans:

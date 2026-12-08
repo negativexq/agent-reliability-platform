@@ -189,9 +189,26 @@ execution's receipt table, which reads it when the page is opened. Two reconcile
 one call that disagree fail `trace_receipt_match` (`reconciliations_differ`). A call no reconcile
 receipt decides opens an `outcome_unknown` finding ([In production](#in-production)).
 
+The checks read the decision too. A call reconciled as *took effect* counts as completed for
+every check of the tool path, though the agent's span says it failed: `tool_called` passes,
+says so in its reason (`reconciled`, `reported_status` in its evidence), and is as trusted as
+the reconcile receipt (`authenticated`, or `verified` when the upstream signed the lookup's
+answer). An evaluation run waits for the decision as long as for the closing receipt
+(`AGENTREL_RECEIPT_WAIT_S`, 10 s by default); one that arrives later does not change the stored
+results, and the execution's receipt table marks it *after the checks ran* and lists the
+trace's receipts that arrived after the checks. A production monitor checks the trace again
+when it arrives. A call the agent reports as failed for which the gateway signed nothing (it was
+down) is shown as *never reached the gateway* and does not fail `trace_receipt_match`.
+
+The restarted gateway also closes each session that had a call in flight (`close` with
+`reason: crashed`, shown as *close · after crash*): every call it made for the session before
+it stopped is in the chain before that receipt. It forgot the session, so if the agent goes on,
+the gateway's next close of the session counts only the calls after the restart, and so does
+the platform. A session with no call in flight when the gateway stopped is not closed this
+way, and its trace stays undecided.
+
 The lookup's answer is the system of record's word as the gateway signed it; it is attested
-only where that upstream signs its answers. The call's session still has no closing receipt
-that counts it, so its trace stays undecided. MCP tools cannot be reconciled yet.
+only where that upstream signs its answers. MCP tools cannot be reconciled yet.
 
 ## Over MCP
 
@@ -374,7 +391,7 @@ control `tool_receipts` (critical, trust `authenticated`):
 | Status | When |
 |---|---|
 | `PASS` | covered, every span has a receipt and every receipt a span, all agreeing |
-| `FAIL` | a receipt with no span (the agent left a call out of its trace), a pair that disagrees on tool, arguments or decision, an upstream attestation that does not verify, or, when covered, a span with no receipt (a call around the gateway, or a made-up span) |
+| `FAIL` | a receipt with no span (the agent left a call out of its trace), a pair that disagrees on tool, arguments or decision, an upstream attestation that does not verify, or, when covered, a span with no receipt (a call around the gateway, or a made-up span; a span reported as failed is not counted: it never reached the gateway) |
 | `INCONCLUSIVE` | not covered (no closing receipt arrived in time, or the chain is not verified through the trace's receipts), or the declared gateway is not registered |
 
 When the match passes, `tool_called`, `tool_not_called` and `tool_call_count` are

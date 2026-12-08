@@ -58,3 +58,23 @@ def test_a_reconciled_call_shows_what_became_of_it(admin_page, client, api):
     the_call = rows.filter(has_text="execute_refund").filter(has_text="ALLOW")
     expect(the_call).to_contain_text("took effect (reconciled)")
     expect(the_call).not_to_contain_text("outcome unknown")
+
+
+def test_a_session_closed_after_a_crash_says_so(admin_page, client, api):
+    _agent(api)
+    key = Ed25519PrivateKey.generate()
+    reg = api.post("/gateways", {"name": "gw-pay", "agent": "pay-agent", "keys": [_key_in(key)]})
+    chain = rc.ReceiptChain("gw-pay", "gw-pay/1", key)
+    envelopes = [
+        chain.call(_call(tool="lookup_order")),
+        chain.close({"session_id": "s-1", "trace_id": "a" * 32}, calls=1, reason="crashed"),
+        chain.close({"session_id": "s-2", "trace_id": "b" * 32}, calls=0),
+    ]
+    out = api_for(client, reg["api_key"]).post("/tool-receipts", {"envelopes": envelopes})
+    assert [x["status"] for x in out["results"]] == ["accepted"] * 3
+
+    page = admin_page
+    page.goto(f"/gateways/{reg['id']}")
+    rows = page.get_by_role("row")
+    expect(rows.filter(has_text="close · after crash")).to_have_count(1)
+    expect(rows.filter(has_text="close · 0 call(s)")).to_have_count(1)

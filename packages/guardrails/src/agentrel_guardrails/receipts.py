@@ -192,12 +192,18 @@ class CallReceipt(_Chained):
 
 
 class CloseReceipt(_Chained):
-    """Ends an execution or session: how many calls the gateway saw for it."""
+    """Ends an execution or session: how many calls the gateway saw for it.
+
+    `reason: crashed` is signed by a gateway restarting after it stopped with a call of the
+    session in flight: every call the gateway made for the session before it stopped is in the
+    chain before this receipt (`calls` counts those that were in flight). A gateway forgets its
+    sessions when it stops, so a later close of the same session counts only the calls after."""
 
     kind: Literal["close"]
     context: CallContext
     calls: int = Field(ge=0)
     last_seq: int | None = Field(default=None, ge=1)
+    reason: Literal["crashed"] | None = None
 
 
 class Lookup(_Strict):
@@ -470,9 +476,12 @@ class ReceiptChain:
         last_seq: int | None = None,
         at: datetime | None = None,
         receipt_id: UUID | None = None,
+        reason: str | None = None,
     ) -> dict[str, Any]:
         last = last_seq if last_seq is not None else (self.seq if calls and self.seq else None)
-        body = {"kind": "close", "context": context, "calls": calls, "last_seq": last}
+        body: dict[str, Any] = {"kind": "close", "context": context, "calls": calls, "last_seq": last}
+        if reason is not None:
+            body["reason"] = reason
         return self._append(body, at, receipt_id)
 
     def reconcile(

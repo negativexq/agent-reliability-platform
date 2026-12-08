@@ -391,10 +391,48 @@ Checked against MCP 2026-07-28 and the MCP SDK for Python 2.3.
   decides `AGENTREL_UNKNOWN_OUTCOME_GRACE_S` (default 900) after they arrived, because their
   route has no lookup, the lookup keeps failing, or the gateway's disk was lost. They clear
   when a reconcile receipt arrives.
-- **Not done:** a call whose session died still has no closing receipt that counts it, so its
-  trace stays undecided; a lookup's answer is trusted as the system of record's word, signed by
-  the gateway, and attested only where that upstream signs its answers; MCP tools cannot be
-  reconciled yet (lookups are HTTP routes).
+- **Not done:** a lookup's answer is trusted as the system of record's word, signed by the
+  gateway, and attested only where that upstream signs its answers; MCP tools cannot be
+  reconciled yet (lookups are HTTP routes). The two items below closed the rest.
+
+### As built: reconciled outcomes in the checks, crashed sessions closed (2026-12-08)
+
+- **The checks read what the system of record said.** A tool span whose call the gateway
+  reconciled as `committed` (the receipt matches the span, and the call's reconcile receipts
+  agree) counts as `completed` for every check that reads the tool path, though the agent's
+  span says `failed` or `attempted`. This follows benchmarks that judge an agent by the state
+  it left (τ-bench compares the final database with the goal) over its own trajectory.
+  `tool_called` 1.1.0 says when a PASS rests on it (`reconciled`, `reported_status`), and its
+  trust is the reconcile receipt's: `authenticated`, or `verified` when the upstream signed the
+  lookup's answer, covered or not. `not_committed` changes no status (the call still reached
+  the upstream). LLM judges are not asked again.
+- **When the decision arrives.** An evaluation run waits for it as for the closing receipt
+  (`AGENTREL_RECEIPT_WAIT_S`), then runs the tool-path checks again with it. Stored results
+  are not rewritten afterwards: a reconciliation that comes later is shown on the execution's
+  receipt table ("after the checks ran"), and receipts of the trace that arrived after the
+  checks (a gateway that came back late ships them all then) are listed under it. A production
+  monitor checks the trace again when the reconcile receipt arrives and stores a revision,
+  decided match or not.
+- **A failed call the gateway never saw is not a contradiction.** While the gateway is down
+  the agent's calls fail to connect and nothing is signed for them. Once the crashed close
+  decides the match, such spans would have counted as calls around the gateway; a span the
+  agent reports as `failed` without a receipt is now listed ("never reached the gateway") and
+  not counted. A forbidden call reported as failed still fails `tool_not_called`, which counts
+  failed calls as reaching the backend; one reported as completed is still a contradiction.
+- **A gateway that stopped with a call of a session in flight closes the session when it
+  starts again** (`close` with `reason: crashed`), after signing the unknown receipts and
+  before removing the intents, so a stop in between closes it again on the next start. It
+  states that every call the gateway made for the session before stopping is in the chain
+  before it. A gateway forgets its sessions when it stops, so a later close of the same
+  session counts only the calls signed after the crashed close; the platform counts the same
+  way (`trace_receipt_match` 1.3.0: after a crashed close, coverage counts the calls after
+  it). `tool_order` reads a reconciled call as completed too; `fault_recovery` does not, since
+  it judges how the agent answered the failure it saw. Making a stop visible rather than leaving a gap follows audit-log practice (a stopped
+  CloudTrail trail starts a new digest chain); signing the stop as a receipt is this design's
+  own choice.
+- **Not done:** a session with no call in flight when the gateway stopped gets no crashed
+  close, and its later close counts only the calls after the restart, so its trace stays
+  undecided.
 
 ## Rejected
 

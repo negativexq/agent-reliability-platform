@@ -24,7 +24,7 @@ from agentrel_api.modules.evaluations.models import (
     EvaluationRun,
     ScenarioExecution,
 )
-from agentrel_api.modules.gateways.models import Gateway, GatewayKey
+from agentrel_api.modules.gateways.models import Gateway, GatewayKey, ToolReceipt
 from agentrel_api.modules.gateways.reconcile import reconciliations
 from agentrel_api.modules.scenarios.models import TestSuite
 
@@ -417,24 +417,65 @@ def _receipts_out(db: Session, e: ScenarioExecution) -> dict[str, Any] | None:
         if key_ids
         else {}
     )
-    # a call of unknown outcome is often reconciled after the execution was evaluated: what the
-    # system of record said is read now, not from the stored summary
-    unknown = [r.get("receipt_id") for r in summary.get("rows", []) if r.get("unknown")]
-    decided: dict[str, dict[str, Any]] = {}
-    if unknown and summary.get("gateway"):
-        refs = db.scalars(
+    refs = (
+        db.scalars(
             select(Gateway.id).where(
                 Gateway.workspace_id == e.workspace_id, Gateway.name == summary["gateway"]
             )
         ).all()
+        if summary.get("gateway")
+        else []
+    )
+    # receipts for the trace that arrived after the checks ran (a gateway that restarted after a
+    # crash signs the call, closes the session and reconciles it later): listed, not matched,
+    # since the stored results did not see them
+    checked_to = summary.get("last_seq") or 0  # the trace's newest receipt when the checks ran
+    late_rows = (
+        db.scalars(
+            select(ToolReceipt)
+            .where(
+                ToolReceipt.gateway_ref.in_(refs),
+                ToolReceipt.trace_id == e.trace_id,
+                ToolReceipt.seq > checked_to,
+            )
+            .order_by(ToolReceipt.seq)
+            .limit(200)
+        ).all()
+        if refs and e.trace_id
+        else []
+    )
+    late: list[dict[str, Any]] = [
+        {
+            "seq": x.seq,
+            "kind": x.kind,
+            "tool": x.payload.get("tool"),
+            "reason": x.payload.get("reason") if x.kind == "close" else None,
+            "unknown": bool((x.payload.get("upstream") or {}).get("unknown")),
+            "receipt_id": str(x.payload.get("receipt_id") or ""),
+            "outcome": x.payload.get("outcome") if x.kind == "reconcile" else None,
+        }
+        for x in late_rows
+        if x.seq > checked_to
+    ]
+    # a call of unknown outcome is often reconciled after the execution was evaluated: what the
+    # system of record said is read now, not from the stored summary
+    unknown = [r.get("receipt_id") for r in summary.get("rows", []) if r.get("unknown")]
+    unknown += [x["receipt_id"] for x in late if x["unknown"]]
+    decided: dict[str, dict[str, Any]] = {}
+    if unknown and refs:
         decided = reconciliations(db, refs, [str(x) for x in unknown if x])
+    for x in late:
+        if x["unknown"] and (d := decided.get(str(x["receipt_id"]))):
+            x["reconciled"] = d["outcome"]
     rows = []
     for r in summary.get("rows", []):
         row = {**r, "custody": custody.get(r.get("key_id"))}
         if r.get("unknown") and (d := decided.get(str(r.get("receipt_id")))):
+            # decided after the checks ran: they read the call as the agent reported it
+            row["reconciled_late"] = r.get("reconciled") is None
             row["reconciled"] = d["outcome"]
         rows.append(row)
-    return {**summary, "rows": rows}
+    return {**summary, "rows": rows, "late": [x for x in late if x["kind"] != "reconcile"]}
 
 
 def _resilience_brief(r: dict[str, Any] | None) -> dict[str, Any] | None:

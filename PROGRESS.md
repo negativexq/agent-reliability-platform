@@ -1,6 +1,6 @@
 # PROGRESS
 
-_Last updated: 2026-12-04_
+_Last updated: 2026-12-08_
 
 ## Current phase
 
@@ -1245,6 +1245,29 @@ with the gateway SIGKILLed while the refund was in flight. On restart the gatewa
 call as of unknown outcome, looked it up and signed `committed`; the platform verified the
 chain, and the console showed *took effect (reconciled)* on the execution and the gateway page.
 An unknown call on a route without a lookup opened the finding.
+
+## Reconciled outcomes in the checks; crashed sessions closed (2026-12-08)
+
+The checks of the tool path read what the system of record said: a call the gateway reconciled
+as `committed` counts as completed though the agent's span failed (`tool_called` 1.1.0 says so,
+trust `authenticated`, `verified` with an attested lookup). Evaluation runs wait for the
+decision as for the closing receipt and run those checks again; production monitors store a
+revision when it arrives; a later one is marked on the execution ("after the checks ran").
+A restarted gateway closes each session that had a call in flight (`close`, `reason:
+crashed`), and `trace_receipt_match` 1.3.0 counts only the calls after it, as the gateway's
+next close does. Sources checked: τ-bench (end-state evaluation), Stripe's guidance on
+indeterminate results, CloudTrail's digest chain after logging stops.
+
+Tried with real processes (throwaway database): a 4.3.0 evaluation whose refund the backend
+commits and answers late, the gateway SIGKILLed with the refund in flight. The first try showed
+that a decided match counted the agent's retries, which failed to connect while the gateway was
+down, as calls around it: a failed span without a receipt is no longer a contradiction, and
+`tool_order` reads the reconciled refund. Then: `trace_receipt_match` PASS (closed after the
+crash), `tool_called execute_refund` PASS `authenticated`; the one failure left is real (the
+agent told the customer it could not confirm the refund). With a 1 s receipt wait the checks ran
+before the gateway was back: the results stayed undecided, and the execution lists the receipts
+that came later (the refund *took effect*, the crashed close). Checked in the console, also on
+mobile and in the light theme.
 
 ## Next recommended step
 

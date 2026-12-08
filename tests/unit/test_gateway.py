@@ -387,15 +387,51 @@ async def test_a_gateway_killed_after_the_upstream_answered_signs_the_call_when_
 
     gw2, _ = make(env)  # restarted over the same spool
     assert gw2.recovered == 1
-    refund = receipts(gw2)[-1].payload
+    refund, closed = (r.payload for r in receipts(gw2)[-2:])
     assert refund["tool"] == "execute_refund" and refund["decision"] == "ALLOW"
     assert refund["upstream"]["unknown"] is True and refund["upstream"]["status"] is None
     assert "outcome unknown" in refund["reason"]
     assert str(refund["receipt_id"]) == sent.headers["x-agentrel-receipt-id"]
+    # the session the gateway forgot is closed: every call it made for it is in the chain
+    assert closed["kind"] == "close" and closed["reason"] == "crashed" and closed["calls"] == 1
+    assert closed["context"]["session_id"] == "gw-crash" and closed["context"]["span_id"] is None
+    assert closed["context"]["trace_id"] == refund["context"]["trace_id"]
+    assert closed["last_seq"] == refund["seq"] == closed["seq"] - 1
     chain_ok(gw2)
     assert not list((env["dir"] / "spool" / "intents").iterdir())
     gw3, _ = make(env)  # starting again signs nothing twice
-    assert gw3.recovered == 0 and len(receipts(gw3)) == 4
+    assert gw3.recovered == 0 and len(receipts(gw3)) == 5
+
+
+@run
+async def test_a_stop_during_recovery_closes_the_session_on_the_next_start(env):
+    """Stopped after signing the unknown receipt and before closing the session: the intent is
+    still there, so the next start closes it (without signing the call again)."""
+    from agentrel_gateway import service as svc
+
+    gw, _ = make(env)
+    await reset("gw-crash2")
+
+    async def die(body, session=None, receipt_id=None):
+        raise SystemExit("killed")
+
+    gw._sign = die
+    with pytest.raises(SystemExit):
+        await call(gw, "gw-crash2", "verify_customer", {"customer_id": "C-1001", "code": "4321"})
+
+    real_done = svc.Intents.done
+    svc.Intents.done = lambda self, rid: (_ for _ in ()).throw(SystemExit("killed"))
+    try:
+        with pytest.raises(SystemExit):
+            make(env)
+    finally:
+        svc.Intents.done = real_done
+    gw3, _ = make(env)
+    assert gw3.recovered == 0
+    kinds = [(r.payload["kind"], r.payload.get("reason")) for r in receipts(gw3)]
+    assert kinds[0][0] == "call" and "outcome unknown" in kinds[0][1]
+    assert kinds[1:] == [("close", "crashed"), ("close", "crashed")]
+    chain_ok(gw3)
 
 
 @run

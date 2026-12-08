@@ -46,9 +46,12 @@ Stated plainly so nobody mistakes them for features.
   journal makes the restarted gateway sign it (`upstream.unknown: true`); a route with a
   `reconcile` lookup then has the gateway ask the system of record and sign the answer, but a
   route without one stays unknown (an `outcome_unknown` finding asks a person to check), MCP
-  tools have no lookup yet, and the answer is attested only where the upstream signs it. No
-  closing receipt counts the call (the session died with the process), so its trace stays
-  undecided. The journal sits on the gateway's disk, beside the spool: a lost disk loses both.
+  tools have no lookup yet, and the answer is attested only where the upstream signs it. The
+  restarted gateway closes a session that had a call in flight; a session that had none when
+  it stopped is not closed, and its later close counts only the calls after the restart, so
+  its trace stays undecided. A reconciliation that arrives after an evaluation run checked
+  the execution does not change the stored results (the execution page says so). The journal
+  sits on the gateway's disk, beside the spool: a lost disk loses both.
 - **Each allowed gateway call flushes its own intent.** The spool's flushes are shared between
   concurrent calls, but an intent is written and flushed per call (in a thread) before the
   call goes upstream, so a disk with slow flushes still bounds throughput: about 200 calls/s

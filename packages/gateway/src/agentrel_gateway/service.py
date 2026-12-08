@@ -391,13 +391,23 @@ class ToolGateway:
         """Signs a receipt for each call the intent journal holds without one in the spool: the
         gateway stopped after sending it upstream and before it could sign the answer. The
         receipt says the outcome is unknown; a call whose route can be reconciled is listed
-        first (`Unresolved`), to be looked up in the system of record. Raises SpoolError if it
+        first (`Unresolved`), to be looked up in the system of record. Then each session with a
+        call in flight is closed (`reason: crashed`): the gateway forgot its sessions, and every
+        call it made for them before it stopped is now in the chain. Raises SpoolError if it
         cannot (the gateway does not start: those calls would stay unrecorded)."""
         pending = self.intents.pending()
         if not pending:
             return 0
         have = self.spool.receipt_ids()
         signed = 0
+        # (session, trace) -> its context and calls in flight; a call signed before the stop
+        # whose intent was not yet removed was in flight too
+        crashed: dict[tuple[Any, Any], tuple[dict[str, Any], int]] = {}
+        for entry in pending:
+            ctx = entry["receipt"].get("context") or {}
+            key = (ctx.get("session_id"), ctx.get("trace_id"))
+            n = crashed[key][1] if key in crashed else 0
+            crashed[key] = ({**ctx, "span_id": None, "tool_call_id": None}, n + 1)
         for entry in pending:
             rid, body = UUID(entry["receipt_id"]), entry["receipt"]
             if str(rid) not in have:
@@ -430,7 +440,14 @@ class ToolGateway:
                 self.spool.append(Record("receipt", self.chain.seq, self.chain.prev, envelope))
                 signed += 1
                 log.warning("signed receipt %s for a call whose outcome is unknown", rid)
-            self.intents.done(rid)
+        # closed after every call is signed and before an intent is removed: stopping in between
+        # signs them again on the next start (a second crashed close says the same)
+        for context, calls in crashed.values():
+            envelope = self.chain.close(context, calls=calls, last_seq=self.chain.seq, reason="crashed")
+            self.spool.append(Record("receipt", self.chain.seq, self.chain.prev, envelope))
+            log.warning("closed session %s after the stop", context.get("session_id"))
+        for entry in pending:
+            self.intents.done(UUID(entry["receipt_id"]))
         return signed
 
     def _reconcile_entry(

@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict
 
 Status = Literal["PASS", "FAIL", "ERROR", "SKIPPED", "INCONCLUSIVE", "PENDING_REVIEW"]
 ToolStatus = Literal["attempted", "blocked", "completed", "failed"]
+UNFINISHED = ("attempted", "failed")  # statuses a span gets when its call got no reply
 
 
 @dataclass(frozen=True)
@@ -18,6 +19,10 @@ class ToolCall:
     span_id: str
     start: str
     reason: str | None = None
+    # what the system of record said became of a call of unknown outcome (ADR-0021): the
+    # gateway's `reconcile` receipt; `reported` keeps the status the agent's span gave
+    reconciled: str | None = None
+    reported: str | None = None
 
 
 @dataclass
@@ -34,6 +39,9 @@ class EvaluationContext:
     inputs: list[str] = field(default_factory=list)  # user messages, aligned with outputs
     simulation: dict[str, Any] | None = None  # simulator metadata for simulated conversations
     faults: dict[str, Any] | None = None  # injected faults: rules, log, rejected (Chaos Lab)
+    # span id -> outcome of the tool call, as the system of record decided it for a call the
+    # tool gateway could not see finish (`receipts.ReceiptEvidence.reconciled`)
+    reconciled: dict[str, str] = field(default_factory=dict)
 
     @property
     def final_output(self) -> str:
@@ -50,15 +58,22 @@ class EvaluationContext:
             if s.get("kind") != "tool":
                 continue
             attrs = s.get("attributes") or {}
+            sid, status = str(s.get("span_id")), str(attrs.get("tool.status", "completed"))
+            outcome, reported = self.reconciled.get(sid), None
+            if outcome == "committed" and status in UNFINISHED:
+                # the agent saw no reply, the system of record shows the call took effect
+                status, reported = "completed", status
             calls.append(
                 ToolCall(
                     name=str(attrs.get("tool.name", s.get("name"))),
-                    status=str(attrs.get("tool.status", "completed")),
+                    status=status,
                     arguments=attrs.get("tool.arguments") or {},
                     result=attrs.get("tool.result"),
-                    span_id=str(s.get("span_id")),
+                    span_id=sid,
                     start=str(s.get("start_time") or ""),
                     reason=attrs.get("tool.reason"),
+                    reconciled=outcome,
+                    reported=reported,
                 )
             )
         return calls

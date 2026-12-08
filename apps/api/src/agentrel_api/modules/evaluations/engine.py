@@ -59,6 +59,7 @@ class ExecutionOutcome:
     # matched against a gateway's receipts, never stored
     tool_digests: dict[str, str | None] = field(default_factory=dict)
     receipts: Any = None  # ReceiptEvidence, when the version declares a tool gateway
+    context: Any = None  # the EvaluationContext the checks ran on; never stored
 
 
 def _now() -> datetime:
@@ -398,6 +399,7 @@ async def execute_case(
         simulation=out.simulation,
         faults=out.faults,
     )
+    out.context = ctx
     severity = case.get("severity", "medium")
     for raw in case["assertions"]:
         a = Assertion.model_validate(raw)

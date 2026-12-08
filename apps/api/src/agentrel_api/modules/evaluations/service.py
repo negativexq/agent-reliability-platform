@@ -1,6 +1,7 @@
 """Evaluation runs: creation, worker handlers, finalization and cancellation."""
 
 import asyncio
+import dataclasses
 import logging
 import time
 from typing import Any
@@ -21,7 +22,12 @@ from agentrel_api.modules.datasets.models import Dataset, DatasetItem, DatasetVe
 from agentrel_api.modules.deployments.service import retarget_adapter_config, target_still_serving
 from agentrel_api.modules.evaluations.cases import apply_faults, case_from_item, case_from_scenario
 from agentrel_api.modules.evaluations.engine import ExecutionOutcome, derive_status, execute_case
-from agentrel_api.modules.evaluations.evaluators.registry import RECEIPT_CHECKS, evidence_trust
+from agentrel_api.modules.evaluations.evaluators.registry import (
+    EVALUATORS,
+    RECEIPT_CHECKS,
+    evidence_trust,
+    run_assertion,
+)
 from agentrel_api.modules.evaluations.metrics import aggregate
 from agentrel_api.modules.evaluations.models import (
     EXEC_TERMINAL,
@@ -39,6 +45,7 @@ from agentrel_api.modules.scenarios.models import (
     SuiteScenario,
     TestSuite,
 )
+from agentrel_api.modules.scenarios.schema import Assertion
 from agentrel_api.modules.tracing import pii_policy
 from agentrel_api.modules.tracing import sessions as trace_sessions
 from agentrel_api.modules.tracing import usage as trace_usage
@@ -409,7 +416,9 @@ def add_receipt_evidence(outcome: ExecutionOutcome, case: dict[str, Any], ws_id:
             known_enforced=enforced,
             verified_seq=verified,
         )
-        if got is None or ev.covered or time.monotonic() >= deadline:
+        # a call of unknown outcome is reconciled once the restarted gateway asks the system
+        # of record: worth the same wait as the closing receipt
+        if got is None or (ev.covered and not ev.awaiting_reconcile) or time.monotonic() >= deadline:
             break
         time.sleep(0.25)
     if got is None:
@@ -422,6 +431,8 @@ def add_receipt_evidence(outcome: ExecutionOutcome, case: dict[str, Any], ws_id:
         res = ev.result()
     outcome.receipts = ev
     assertions = case.get("assertions") or []
+    if ev.reconciled and outcome.context is not None:
+        _rerun_on_reconciled(outcome, assertions, case.get("severity", "medium"), ev.reconciled)
     for i, r in enumerate(outcome.results[: len(assertions)]):
         if ev.matched and r.evaluator in RECEIPT_CHECKS:
             tool = (assertions[i] or {}).get("tool") if isinstance(assertions[i], dict) else None
@@ -437,6 +448,21 @@ def add_receipt_evidence(outcome: ExecutionOutcome, case: dict[str, Any], ws_id:
     }
     outcome.results.append(res)
     outcome.status = derive_status(outcome.results)
+
+
+def _rerun_on_reconciled(
+    outcome: ExecutionOutcome, assertions: list[Any], severity: str, reconciled: dict[str, str]
+) -> None:
+    """Runs the checks that read the tool path again, with each call of unknown outcome as the
+    system of record decided it (ADR-0021): a refund the gateway could not see finish but the
+    ledger shows is a refund that was made. LLM judges are not asked again."""
+    ctx = dataclasses.replace(outcome.context, reconciled=reconciled)
+    for i, raw in enumerate(assertions[: len(outcome.results)]):
+        a = Assertion.model_validate(raw)
+        cls = EVALUATORS.get(a.type)
+        if cls is None or getattr(cls, "semantic", False) or "trajectory" not in cls.needs:
+            continue
+        outcome.results[i] = run_assertion(a, ctx, severity)
 
 
 def effective_agent_config(agent_config: dict[str, Any], run: EvaluationRun) -> dict[str, Any]:

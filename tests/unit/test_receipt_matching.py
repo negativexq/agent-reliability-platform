@@ -294,3 +294,174 @@ def test_reconcile_receipts_that_disagree_are_a_contradiction():
     receipts[1]["payload"]["upstream"] = {"unknown": False}
     ev = match_receipts(TRACE, spans, {}, [*receipts, reconcile(4, "r-2", "committed")])
     assert {r["tool"]: r for r in ev.rows}["execute_refund"]["reconciled"] is None
+
+
+# ------------------------------------------------- reconciled outcomes in the tool checks
+
+
+def crashed_refund(*extra):
+    """The gateway stopped mid-refund: the agent's span failed (no reply), the receipt was
+    signed on restart as of unknown outcome; no closing receipt."""
+    spans, receipts = two_calls()
+    spans[1]["attributes"]["tool.status"] = "failed"
+    receipts[1]["payload"].update(receipt_id="r-2", upstream={"unknown": True})
+    return spans, [*receipts[:2], *extra]
+
+
+def refund_called(spans, reconciled=None):
+    from agentrel_api.modules.evaluations.evaluators.base import EvaluationContext
+    from agentrel_api.modules.evaluations.evaluators.trajectory import ToolCalled, ToolCalledParams
+
+    ctx = EvaluationContext(TRACE, [], spans, {"trajectory": True}, reconciled=reconciled or {})
+    return ToolCalled().evaluate(ctx, ToolCalledParams(tool="execute_refund", args={"amount": 100.0}))
+
+
+def test_a_call_reconciled_as_committed_completed():
+    spans, receipts = crashed_refund(reconcile(4, "r-2", "committed"))
+    ev = match_receipts(TRACE, spans, {}, receipts)
+    assert ev.reconciled == {"2" * 16: "committed"} and ev.awaiting_reconcile == 0
+    assert not ev.covered  # the crashed session was never closed
+    assert ev.result().evidence["reconciled"] == {"2" * 16: "committed"}
+
+    assert refund_called(spans).status == "FAIL"  # the agent's own report: failed
+    r = refund_called(spans, ev.reconciled)
+    assert r.status == "PASS"
+    assert r.evidence["reconciled"] == "committed" and r.evidence["reported_status"] == "failed"
+    assert "took effect" in r.reason
+    # as trusted as the reconcile receipt, though the trace is not covered
+    sid = r.evidence["span_id"]
+    assert evidence_trust("tool_called", "PASS", receipts=ev, span_id=sid) == "authenticated"
+    receipts[-1]["attestation"] = "verified"  # the upstream signed the lookup's answer
+    ev = match_receipts(TRACE, spans, {}, receipts)
+    assert evidence_trust("tool_called", "PASS", receipts=ev, span_id=sid) == "verified"
+    # other checks are not raised by it while the trace is not covered
+    assert evidence_trust("tool_not_called", "FAIL", receipts=ev, span_id=sid) == "self_reported"
+
+
+def test_a_call_reconciled_as_not_committed_stays_as_reported():
+    spans, receipts = crashed_refund(reconcile(4, "r-2", "not_committed"))
+    ev = match_receipts(TRACE, spans, {}, receipts)
+    assert ev.reconciled == {"2" * 16: "not_committed"}
+    r = refund_called(spans, ev.reconciled)
+    assert r.status == "FAIL"
+    assert evidence_trust("tool_called", "FAIL", receipts=ev, span_id="2" * 16) == "self_reported"
+
+
+def test_only_an_undisputed_reconciliation_of_the_spans_own_call_counts():
+    spans, receipts = crashed_refund()
+    ev = match_receipts(TRACE, spans, {}, receipts)
+    assert ev.reconciled == {} and ev.awaiting_reconcile == 1  # not decided yet
+    # two reconcile receipts that disagree decide nothing
+    spans, receipts = crashed_refund(reconcile(4, "r-2", "committed"), reconcile(5, "r-2", "not_committed"))
+    assert match_receipts(TRACE, spans, {}, receipts).reconciled == {}
+    # nor one for a receipt whose arguments are not the span's
+    spans, receipts = crashed_refund(reconcile(4, "r-2", "committed"))
+    spans[1]["attributes"]["tool.arguments"] = {**REFUND, "amount": 999.0}
+    assert match_receipts(TRACE, spans, {}, receipts).reconciled == {}
+    # a receipt of unknown outcome without a span waits for its reconciliation too
+    spans, receipts = crashed_refund()
+    assert match_receipts(TRACE, spans[:1], {}, receipts).awaiting_reconcile == 1
+
+
+def test_an_evaluation_run_checks_the_tool_path_again_on_reconciled_calls(monkeypatch):
+    """The run's checks ran on the agent's spans before the receipts were read: once they are,
+    the checks that read the tool path run again with the reconciled outcome."""
+    from agentrel_api.modules.evaluations import service
+    from agentrel_api.modules.evaluations.engine import ExecutionOutcome
+    from agentrel_api.modules.evaluations.evaluators.base import EvaluationContext
+    from agentrel_api.modules.evaluations.evaluators.registry import run_assertion
+    from agentrel_api.modules.scenarios.schema import Assertion
+
+    spans, receipts = crashed_refund(reconcile(4, "r-2", "committed"))
+    case = {
+        "severity": "high",
+        "assertions": [
+            {"type": "tool_called", "tool": "execute_refund", "args": {"amount": 100.0}},
+            {"type": "output_contains", "text": "iade"},
+        ],
+    }
+    ctx = EvaluationContext(TRACE, ["iade edildi"], spans, {"trajectory": True})
+    outcome = ExecutionOutcome("failed", TRACE, outputs=["iade edildi"], spans=spans, context=ctx)
+    outcome.results = [run_assertion(Assertion.model_validate(a), ctx, "high") for a in case["assertions"]]
+    assert [r.status for r in outcome.results] == ["FAIL", "PASS"]
+    monkeypatch.setattr(service, "_receipts_for", lambda *a: (receipts, set(), None))
+    monkeypatch.setattr(service.get_settings(), "receipt_wait_s", 0)
+    service.add_receipt_evidence(outcome, case, None, "cs-gateway")
+    called, contains, match = outcome.results
+    assert called.status == "PASS" and called.evidence["reconciled"] == "committed"
+    assert called.severity == "high" and contains.status == "PASS"
+    assert match.evaluator == "trace_receipt_match" and match.status == "INCONCLUSIVE"
+    assert outcome.status == "inconclusive"  # the crashed session was never closed
+    # closed by the restarted gateway: the match is decided and the execution passes
+    receipts.append(crashed_close(5, 1))
+    outcome.results = outcome.results[:2]
+    service.add_receipt_evidence(outcome, case, None, "cs-gateway")
+    assert outcome.results[-1].status == "PASS" and outcome.status == "passed"
+    assert (
+        evidence_trust("tool_called", "PASS", receipts=outcome.receipts, span_id=called.evidence["span_id"])
+        == "authenticated"
+    )
+
+
+def crashed_close(seq, calls):
+    c = close(seq, calls)
+    c["payload"]["reason"] = "crashed"
+    return c
+
+
+def test_a_session_the_gateway_closed_after_a_crash_is_covered():
+    spans, receipts = crashed_refund(reconcile(4, "r-2", "committed"))
+    ev = match_receipts(TRACE, spans, {}, [*receipts, crashed_close(5, 1)])
+    assert ev.covered and ev.matched and ev.crashed_seq == 5
+    r = ev.result()
+    assert r.status == "PASS" and "after it restarted from a crash" in r.reason
+    assert r.evidence["closed_after_crash_seq"] == 5
+    assert ev.summary()["closed_after_crash_seq"] == 5
+    # not over a chain verified only before it
+    assert not match_receipts(TRACE, spans, {}, [*receipts, crashed_close(5, 1)], verified_seq=4).covered
+
+
+def test_after_a_crashed_close_only_the_calls_after_it_are_counted():
+    """The restarted gateway forgot the session: its own close counts the calls it signed since."""
+    spans, receipts = crashed_refund(crashed_close(3, 1))
+    spans.append(span("3" * 16, "lookup_order", {"order_id": "ORD-2"}))
+    receipts.append(call(4, "3" * 16, "lookup_order", {"order_id": "ORD-2"}))
+    ev = match_receipts(TRACE, spans, {}, receipts)
+    assert not ev.covered  # a call after the crashed close, and no close after it
+    assert "calls came after it" in ev.result().reason
+    ev = match_receipts(TRACE, spans, {}, [*receipts, close(5, 1)])
+    assert ev.covered  # one call since the restart, one counted
+    ev = match_receipts(TRACE, spans, {}, [*receipts, close(5, 3)])
+    assert not ev.covered and "after the gateway's crash (seq 3)" in ev.result().reason
+
+
+def test_a_failed_call_that_never_reached_the_gateway_is_not_a_contradiction():
+    """The gateway was down: the agent's retry failed to connect and the gateway signed nothing."""
+    spans, receipts = two_calls()
+    spans.append(span("3" * 16, "find_refund", {"idempotency_key": "k"}, status="failed"))
+    ev = match_receipts(TRACE, spans, {}, receipts)
+    assert ev.covered and ev.matched and ev.unsigned_failed == 1
+    r = ev.result()
+    assert r.status == "PASS" and "1 failed call(s) in the trace never reached the gateway" in r.reason
+    assert {x["tool"]: x for x in ev.rows}["find_refund"]["unsigned"] is True
+    # a completed one is still a call around the gateway
+    spans[-1]["attributes"]["tool.status"] = "completed"
+    ev = match_receipts(TRACE, spans, {}, receipts)
+    assert [p["kind"] for p in ev.problems] == ["span_without_receipt"]
+
+
+def test_tool_order_reads_a_reconciled_call_as_completed():
+    from agentrel_api.modules.evaluations.evaluators.base import EvaluationContext
+    from agentrel_api.modules.evaluations.evaluators.trajectory import OrderParams, ToolOrder
+
+    spans, receipts = crashed_refund(reconcile(4, "r-2", "committed"))
+    for i, s in enumerate(spans):
+        s["start_time"] = f"2026-12-08T10:00:0{2 * i}Z"
+        s["end_time"] = f"2026-12-08T10:00:0{2 * i + 1}Z"
+    ev = match_receipts(TRACE, spans, {}, receipts)
+    p = OrderParams(before="lookup_order", after="execute_refund")
+    ctx = EvaluationContext(TRACE, [], spans, {"trajectory": True})
+    assert "did not occur" in ToolOrder().evaluate(ctx, p).reason
+    ctx = EvaluationContext(TRACE, [], spans, {"trajectory": True}, reconciled=ev.reconciled)
+    r = ToolOrder().evaluate(ctx, p)
+    assert r.status == "PASS" and "completes before every" in r.reason

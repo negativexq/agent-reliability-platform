@@ -341,3 +341,16 @@ def test_a_reconcile_receipt_names_the_call_and_one_of_two_outcomes():
         with pytest.raises(r.ReceiptError, match="invalid|outcome|reconciles|lookup"):
             chain.reconcile({**body, **bad})
     assert chain.seq == 1  # nothing invalid is signed or counted
+
+
+def test_a_close_after_a_crash_says_so_and_nothing_else():
+    key = r.private_key_from_seed(bytes(32))
+    chain = r.ReceiptChain("gw", "gw/1", key)
+    keys = {"gw/1": key.public_key()}
+    crashed = r.open_envelope(chain.close({"session_id": "s-1"}, calls=1, reason="crashed"), keys)
+    assert isinstance(crashed.model, r.CloseReceipt) and crashed.model.reason == "crashed"
+    plain = r.open_envelope(chain.close({"session_id": "s-1"}, calls=0), keys)
+    assert plain.model.reason is None and "reason" not in plain.payload  # older receipts unchanged
+    with pytest.raises(r.ReceiptError, match="invalid|reason"):
+        chain.close({"session_id": "s-1"}, calls=0, reason="tired")
+    assert chain.seq == 2

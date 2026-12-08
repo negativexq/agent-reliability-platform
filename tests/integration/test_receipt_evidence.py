@@ -304,3 +304,29 @@ def test_the_declared_gateway_must_be_a_name(api):
             },
         )
     assert e.value.status == 422
+
+
+def test_receipts_that_arrive_after_the_checks_are_listed_on_the_execution(api, worker, router, monkeypatch):
+    """A gateway that comes back late (it restarted after a crash) ships the execution's receipts
+    after its checks ran: the stored results stay as they were, and the execution lists what
+    arrived since, so a reader knows the results did not see it."""
+    import asyncio
+
+    from agentrel_api.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "receipt_wait_s", 0.3)
+    suite = _setup(api)
+    reg = register_demo_gateway(api, router)
+    platform = router.gateway.config.platform
+    router.gateway.config.platform = None  # not sending yet
+    _, d = _run(api, worker, suite["id"])
+    assert _by(d)["trace_receipt_match"]["status"] == "INCONCLUSIVE" and d["receipts"]["late"] == []
+
+    router.gateway.config.platform = platform
+    asyncio.run(router.gateway.ship())
+    d = api.get(f"/scenario-executions/{d['id']}")
+    late = d["receipts"]["late"]
+    assert [x["kind"] for x in late][-1] == "close" and late[-1]["reason"] is None
+    assert {x["tool"] for x in late if x["kind"] == "call"} >= {"lookup_order", "execute_refund"}
+    assert _by(d)["trace_receipt_match"]["status"] == "INCONCLUSIVE"  # stored results unchanged
+    assert reg["id"]

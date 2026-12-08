@@ -294,8 +294,9 @@ const ATTESTATION_TEXT: Record<string, string> = {
 
 /** The tool gateway's signed receipts for this execution, matched to the agent's tool spans (ADR-0021). */
 function ExecutionReceipts({ r }: { r: any }) {
+  const crashed = r.closed_after_crash_seq != null;
   const state = !r.covered
-    ? { tone: "warn" as const, text: "not covered", help: r.closed_calls == null ? "No closing receipt from the gateway arrived for this trace, so a call missing from the receipts cannot be ruled out." : `The closing receipt names ${r.closed_calls} call(s); ${r.call_receipts} arrived.` }
+    ? { tone: "warn" as const, text: "not covered", help: r.closed_calls == null ? "No closing receipt from the gateway arrived for this trace, so a call missing from the receipts cannot be ruled out." : crashed ? `The gateway stopped mid-session and closed it when it restarted (receipt ${r.closed_after_crash_seq}). Calls signed after that need a closing receipt of their own, and the gateway's own close counts only those.` : `The closing receipt names ${r.closed_calls} call(s); ${r.call_receipts} arrived.` }
     : r.matched
       ? { tone: "pass" as const, text: "matches the trace", help: "Every tool span has a signed receipt and every receipt a span, with the same tool, arguments and decision. Tool-call checks count as authenticated." }
       : { tone: "fail" as const, text: "contradicts the trace", help: "The agent's trace and the gateway's receipts disagree. Tool-call checks fall back to the agent's own report." };
@@ -306,6 +307,7 @@ function ExecutionReceipts({ r }: { r: any }) {
       <h4 className="mb-1.5 flex flex-wrap items-center gap-2 text-xs font-medium text-muted">
         Tool receipts <span className="mono font-normal">{r.gateway}</span>
         <Badge tone={state.tone}>{state.text}</Badge>
+        {crashed && r.covered && <span className="font-normal text-muted" title={`The gateway stopped with a call of this session in flight and closed the session when it restarted (receipt ${r.closed_after_crash_seq}): every call it made before stopping is in its chain.`}>closed after a gateway crash</span>}
       </h4>
       <p className="mb-1.5 text-xs text-muted">
         {state.help}
@@ -325,9 +327,9 @@ function ExecutionReceipts({ r }: { r: any }) {
                 <tr key={i} className="border-b border-line last:border-0 align-top">
                   <td className="mono px-2 py-1">{x.seq ?? "—"}</td>
                   <td className="mono px-2 py-1">{x.tool}</td>
-                  <td className="px-2 py-1">{x.decision ? <><span className="mono">{x.decision}</span>{x.mode === "log_only" && <span className="text-muted"> (log only, not applied)</span>}{x.enforced && <div className="text-muted" title="The upstream refuses this call without the gateway's token">enforced</div>}</> : <span className="text-fail">no receipt</span>}</td>
+                  <td className="px-2 py-1">{x.decision ? <><span className="mono">{x.decision}</span>{x.mode === "log_only" && <span className="text-muted"> (log only, not applied)</span>}{x.enforced && <div className="text-muted" title="The upstream refuses this call without the gateway's token">enforced</div>}</> : x.unsigned ? (r.late?.length ? <span className="text-muted" title="The agent reports this call failed and the gateway had signed nothing for it when the checks ran. Receipts arrived later: see below.">no receipt when the checks ran</span> : <span className="text-muted" title="The agent reports this call failed and the gateway signed nothing for it: it never reached the gateway (down or unreachable). Not a contradiction.">no receipt (never reached the gateway)</span>) : <span className="text-fail">no receipt</span>}</td>
                   <td className="px-2 py-1">{x.span_id ? <span className="mono">{x.span_status}</span> : <span className="text-fail">no span</span>}{x.problem && x.span_id && x.seq != null && <div className="text-fail">{x.problem}</div>}</td>
-                  <td className="px-2 py-1">{x.unknown ? <UnknownOutcome reconciled={x.reconciled} /> : x.attestation ? <span className={x.attestation === "verified" ? "text-pass" : "text-warn"}>{ATTESTATION_TEXT[x.attestation] ?? x.attestation}</span> : <span className="text-faint" title="The upstream did not sign its result">—</span>}</td>
+                  <td className="px-2 py-1">{x.unknown ? <><UnknownOutcome reconciled={x.reconciled} />{x.reconciled_late && <div className="text-muted" title="The system of record decided this call after the checks ran, so they read it as the agent reported it. Checks of later runs, and production monitors, read the decision.">after the checks ran</div>}</> : x.attestation ? <span className={x.attestation === "verified" ? "text-pass" : "text-warn"}>{ATTESTATION_TEXT[x.attestation] ?? x.attestation}</span> : <span className="text-faint" title="The upstream did not sign its result">—</span>}</td>
                 </tr>
               ))}
             </tbody>
@@ -335,6 +337,21 @@ function ExecutionReceipts({ r }: { r: any }) {
         </div>
       ) : (
         <div className="text-xs text-faint">No tool calls in this execution.</div>
+      )}
+      {r.late?.length > 0 && (
+        <div className="mt-2 rounded-md border border-line px-2 py-1.5 text-xs">
+          <div className="mb-1 text-muted">Arrived after the checks ran. The results above did not see these receipts; the gateway likely restarted after a crash.</div>
+          <ul className="space-y-0.5">
+            {r.late.map((x: any) => (
+              <li key={x.seq} className="flex flex-wrap items-baseline gap-x-2">
+                <span className="mono text-faint">{x.seq}</span>
+                {x.kind === "close"
+                  ? <span>{x.reason === "crashed" ? "session closed after a gateway crash" : "session closed"}</span>
+                  : <><span className="mono">{x.tool}</span>{x.unknown && <UnknownOutcome reconciled={x.reconciled} />}</>}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </section>
   );
