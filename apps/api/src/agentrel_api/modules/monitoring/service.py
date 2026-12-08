@@ -296,7 +296,8 @@ def recheck_after_receipts(db: Session, workspace_id: UUID, traces: dict[str, in
     """A gateway ships its receipts in batches, so a trace is often checked before they arrive
     and its receipt match is undecided. Queues another check of each stored trace the receipts
     name (trace id: newest seq, so a batch counts once); `_check_once` stores a revision only
-    if the receipts now decide the match. Runs inside the receipt ingest transaction."""
+    if the receipts now decide the match, or decide it differently. Runs inside the receipt
+    ingest transaction."""
     if not traces:
         return 0
     rows = db.execute(
@@ -307,14 +308,23 @@ def recheck_after_receipts(db: Session, workspace_id: UUID, traces: dict[str, in
     return schedule(db, workspace_id, [(t, v) for t, v in rows], receipts=traces) if rows else 0
 
 
-def _newly_decided(latest: OnlineEvaluation, receipts: ReceiptEvidence | None) -> bool:
-    """The receipt match was undecided at the last check, and the receipts now decide it."""
+def _receipts_changed(latest: OnlineEvaluation, receipts: ReceiptEvidence | None) -> bool:
+    """The receipts decide the match now, and differently from the last check: it was undecided,
+    or its verdict or the receipts it counted changed (a session that went on after it closed,
+    and whose new call the agent left out of its trace). An undecided match does not replace a
+    decided one: the session's next closing receipt decides it again."""
     if receipts is None:
         return False
     before = next((c for c in latest.checks or [] if c.get("evaluator") == RECEIPT_MATCH), None)
-    if before is None or before.get("status") in ("PASS", "FAIL"):
+    if before is None:
         return False
-    return _receipt_result(receipts).status in ("PASS", "FAIL")
+    now = _receipt_result(receipts)
+    if now.status not in ("PASS", "FAIL"):
+        return False
+    if before.get("status") not in ("PASS", "FAIL") or before["status"] != now.status:
+        return True
+    was, ev = before.get("evidence") or {}, now.evidence or {}
+    return any(was.get(k) != ev.get(k) for k in ("call_receipts", "closed_calls", "problems"))
 
 
 def current_only() -> ColumnElement[bool]:
@@ -467,7 +477,7 @@ def _check_once(db: Session, m: Monitor, trace: Trace, trace_id: str) -> bool:
         .limit(1)
     )
     receipts = receipt_evidence(db, trace, spans)
-    if latest is not None and latest.span_count >= len(spans) and not _newly_decided(latest, receipts):
+    if latest is not None and latest.span_count >= len(spans) and not _receipts_changed(latest, receipts):
         return True  # nothing new since the last check (or a duplicate delivery)
     complete, why = trace_complete(spans)
     if not complete:

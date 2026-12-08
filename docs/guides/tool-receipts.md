@@ -84,12 +84,17 @@ gateway:
    config that tries to forward them does not load;
 5. signs the receipt and writes it to the local spool, flushed to disk, before answering. If the
    spool cannot be written, the gateway stops taking calls (503) and `/health` says `stopped`:
-   no call happens without a receipt.
+   no call happens without a receipt. The receipt is signed after the upstream answered, so a
+   gateway that dies in between leaves that one call without a receipt; its session never
+   closes, so the match stays undecided rather than passing
+   ([known limitations](../known-limitations.md)).
 
 Every answer carries `X-Agentrel-Receipt` (the receipt id) and `X-Agentrel-Decision`. A refused
 call is a 403 with `{"error": {"code": "guardrail", "outcome", "rule", "reason"}}`, and is signed
 like any other. `POST /sessions/{id}/close` signs a close receipt with the number of calls the
-gateway saw in the session. The agent sends `traceparent` and `X-Tool-Call-Id`
+gateway saw in the session. A session belongs to one agent credential: another credential
+sending the same id has a session of its own. A session idle for `session_idle_s` (3600) is
+forgotten. The agent sends `traceparent` and `X-Tool-Call-Id`
 (`gen_ai.tool.call.id`) so each receipt names the span that reported the call.
 
 `mode: log_only` makes the same decisions and records them, but lets every call through: the

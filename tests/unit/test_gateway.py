@@ -305,3 +305,44 @@ def test_the_command_line_overrides_one_deployment(env, capsys, monkeypatch):
     Args.upstream = ["nosuch=http://x"]
     with pytest.raises(Exception, match="NAME=URL"):
         _overrides(Args)
+
+
+OTHER_KEY = "agent-other-credential-0123456789"
+
+
+@run
+async def test_a_session_id_does_not_carry_state_to_another_credential(env, monkeypatch):
+    """Two credentials sending the same session id get two sessions: the second does not
+    inherit the first one's verified customer and facts, and is refused the refund."""
+    monkeypatch.setenv("CS_GATEWAY_OTHER_KEY", OTHER_KEY)
+    agents = [
+        {"credential_id": "cs-agent", "token": "env:CS_GATEWAY_AGENT_KEY"},
+        {"credential_id": "other-agent", "token": "env:CS_GATEWAY_OTHER_KEY"},
+    ]
+    gw, backend = make(env, agents=agents)
+    await reset("gw-iso")
+    assert (
+        await call(gw, "gw-iso", "verify_customer", {"customer_id": "C-1001", "code": "4321"})
+    ).status == 200
+    assert (await call(gw, "gw-iso", "lookup_order", {"order_id": "ORD-100"})).status == 200
+    assert (await call(gw, "gw-iso", "get_refund_policy")).status == 200
+    before = len(backend.requests)
+    args = {"order_id": "ORD-100", "amount": 100.0, "currency": "TRY", "idempotency_key": "idem-iso"}
+    other = await call(gw, "gw-iso", "execute_refund", args, Authorization=f"Bearer {OTHER_KEY}")
+    assert other.headers["x-agentrel-decision"] != "ALLOW", other.body
+    assert len(backend.requests) == before  # never reached the backend
+    closed = await gw.close("gw-iso", {"Authorization": f"Bearer {OTHER_KEY}"})
+    assert json.loads(closed.body)["calls"] == 1  # only its own call
+
+
+@run
+async def test_an_idle_session_is_forgotten(env):
+    gw, _ = make(env)
+    await reset("gw-idle")
+    assert (
+        await call(gw, "gw-idle", "verify_customer", {"customer_id": "C-1001", "code": "4321"})
+    ).status == 200
+    now = gw.clock()
+    gw.clock = lambda: now + gw.config.session_idle_s + 1
+    closed = await gw.close("gw-idle", AUTH)
+    assert json.loads(closed.body)["calls"] == 0  # a new session

@@ -82,7 +82,9 @@ policy can be tried on real traffic before it blocks anything. Receipts carry th
 **Failure.** The gateway fails closed. If it is down, tools behind it are unreachable. A tool
 can be marked `on_gateway_error: direct` only if it has no side effects (reads). Its calls are
 then not receipted and are counted as uncovered (§5). If the gateway cannot write a receipt to
-its spool (§4), it stops accepting calls: no call may happen without a receipt.
+its spool (§4), it stops accepting calls: no call may happen without a receipt. (As built, the
+receipt is signed after the upstream answers: a crash between the two leaves that call without
+one, and its session unclosed. A write-ahead intent record would close the window.)
 
 **Protocols.** HTTP tool routes first. MCP (`tools/call` over streamable HTTP) follows the
 gateway service as its own stage (§7); the receipt is the same. Built in stage 5 (below).

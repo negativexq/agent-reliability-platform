@@ -292,7 +292,8 @@ async def test_the_http_face_calls_mcp_tools_and_answers_with_the_mcp_result(env
     body = json.loads(a.body)
     assert body["structuredContent"]["approval_threshold"] == 5000.0
     # the observer saw the structured result: the policy is now a fact of the session
-    assert gw.sessions["mcp-s9"].facts.get("refund_policy", {}).get("approval_threshold") == 5000.0
+    facts = gw.sessions[("cs-agent", "mcp-s9")].facts
+    assert facts.get("refund_policy", {}).get("approval_threshold") == 5000.0
 
 
 @run

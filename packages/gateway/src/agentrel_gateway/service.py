@@ -110,6 +110,7 @@ class Session:
     guard: SessionState = field(default_factory=SessionState)
     calls: int = 0
     last_seq: int | None = None
+    used: float = 0.0  # the gateway's clock, at the last call
 
 
 @dataclass
@@ -257,7 +258,10 @@ class ToolGateway:
         self.chain = rc.ReceiptChain(config.gateway_id, config.signing.key_id, key, seq=seq, prev=prev)
         self.lock = asyncio.Lock()
         self.broken: str | None = None
-        self.sessions: dict[str, Session] = {}
+        # one session per agent credential and session id: an id the agent picks is not a
+        # boundary, so another credential sending it starts its own session
+        self.sessions: dict[tuple[str, str], Session] = {}
+        self.clock = time.monotonic
         self.rejected = 0  # envelopes the platform refused (logged, dropped from the spool)
 
     # ------------------------------------------------------------------ the agent
@@ -272,10 +276,14 @@ class ToolGateway:
                 return cred
         return None
 
-    def _session(self, sid: str) -> Session:
-        if sid not in self.sessions:
-            self.sessions[sid] = Session(sid)
-        return self.sessions[sid]
+    def _session(self, cred: Any, sid: str) -> Session:
+        now = self.clock()
+        idle = self.config.session_idle_s
+        for key in [k for k, s in self.sessions.items() if now - s.used > idle]:
+            del self.sessions[key]
+        session = self.sessions.setdefault((cred.credential_id, sid), Session(sid))
+        session.used = now
+        return session
 
     def _context(
         self, headers: Mapping[str, str], session: Session, meta: Mapping[str, Any] | None = None
@@ -423,7 +431,7 @@ class ToolGateway:
         sid = _text(meta.get(META_SESSION)) or headers.get("x-session-id")
         if not sid:
             return Outcome(error=(400, "session_required", "send X-Session-Id"))
-        session = self._session(sid)
+        session = self._session(cred, sid)
         route = self.config.tools.get(tool)
         mcp = self.mcp_tools.get(tool)
         spec: Route | McpTool | None = route or (mcp[1] if mcp else None)
@@ -568,9 +576,10 @@ class ToolGateway:
 
     async def close(self, sid: str, headers: Mapping[str, str]) -> Answer:
         headers = {k.lower(): v for k, v in headers.items()}
-        if self._credential(headers) is None:
+        cred = self._credential(headers)
+        if cred is None:
             return _error(401, "unauthenticated", "unknown agent credential")
-        session = self._session(sid)
+        session = self._session(cred, sid)
         context = self._context(headers, session)
         try:
             rid = await self._sign(

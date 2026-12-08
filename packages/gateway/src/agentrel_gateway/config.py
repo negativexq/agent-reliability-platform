@@ -160,6 +160,8 @@ class GatewayConfig(_Strict):
     signing: Signing
     spool_dir: str
     checkpoint_s: float = Field(default=60, gt=0)
+    # a session nobody used for this long is forgotten: its facts, identity and counters
+    session_idle_s: float = Field(default=3600, gt=0)
     token_key: str | None = Field(default=None, description="env:NAME of the capability token key")
     token_header: str = "X-Gateway-Token"
     platform: Platform | None = None

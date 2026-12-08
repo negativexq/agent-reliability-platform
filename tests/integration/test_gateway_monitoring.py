@@ -373,3 +373,26 @@ def test_a_checkpoint_that_goes_back_is_a_chain_event(prod, worker):
     (f,) = [f for f in api.get("/findings")["items"] if f["gateway"]]
     assert f["kind"] == "chain_event" and f["key"] == "checkpoint_mismatch" and f["severity"] == "critical"
     assert g["health"]["status"] == "broken"
+
+
+def test_a_receipt_that_comes_after_a_decided_match_checks_the_trace_again(prod, worker):
+    """The match was decided (PASS); the same session goes on and the gateway signs a call the
+    agent left out of its trace, then closes again. Same spans, new receipts: a new revision
+    that fails, and the finding opens."""
+    api = prod["api"]
+    tid = _production(prod, calls=[CALLS[0]])
+    worker.drain()
+    e, checks = _check(api, tid)
+    assert e["revision"] == 1 and checks["trace_receipt_match"]["status"] == "PASS"
+
+    hidden = {**_payload(prod["chain"], tid), "tool": "execute_refund"}
+    hidden["args_digest"] = rc.args_digest(CALLS[1][1])
+    late = [prod["chain"].call(hidden), prod["chain"].close({"trace_id": tid}, calls=2)]
+    out = prod["gw"].post("/tool-receipts", {"envelopes": late})
+    assert {x["status"] for x in out["results"]} == {"accepted"}, out["results"]
+    worker.drain()
+    e, checks = _check(api, tid)
+    assert e["revision"] == 2 and e["status"] == "failed"
+    assert checks["trace_receipt_match"]["status"] == "FAIL"
+    (f,) = api.get("/findings")["items"]
+    assert f["key"] == "tool_receipts" and f["trace_ids"] == [tid]

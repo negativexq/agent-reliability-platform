@@ -1,4 +1,4 @@
-# Known limitations (after Phase 4)
+# Known limitations
 
 Stated plainly so nobody mistakes them for features.
 
@@ -24,7 +24,8 @@ Stated plainly so nobody mistakes them for features.
   (`AGENTREL_RECEIPT_WAIT_S`, 10 s) leave the match `INCONCLUSIVE`; a re-score carries the
   match over as recorded and does not fetch receipts again. In production the match counts
   only once decided, so traces whose session never closes keep their tool checks
-  `self_reported`; receipts that arrive later check the trace again. The argument digest is kept on the span after masking: an argument with few
+  `self_reported`; receipts that arrive later check the trace again, also after the match was
+  decided (a session that went on after it closed). The argument digest is kept on the span after masking: an argument with few
   possible values could be guessed from it.
 - **MCP through the gateway covers tool calls only** (ADR-0021 stage 5). Upstream
   attestations, tools that ask the user for input during a call (elicitation, sampling),
@@ -36,9 +37,22 @@ Stated plainly so nobody mistakes them for features.
   kept and whether a route's upstream refuses calls without the gateway's token as the operator
   states them; it cannot check either.
 - **The tool gateway keeps session state in memory.** Facts, identity and rate-limit counters
-  live in the gateway process: a restart forgets them (calls are then decided as in a new
+  live in the gateway process, per agent credential and session id, and are forgotten after
+  `session_idle_s` without a call: a restart forgets them (calls are then decided as in a new
   session), and two processes behind one load balancer would each count separately. Run one
   process per agent deployment. The chain itself survives restarts through the spool.
+- **A receipt is signed after the upstream answered.** A gateway killed between the upstream's
+  answer and the spool write leaves that call without a receipt (the side effect happened).
+  Its session never closes, so the receipt match stays undecided instead of passing; there is
+  no write-ahead intent record that would let the platform report the call as of unknown
+  outcome.
+- **Receipt evidence does not wait for the chain.** A trace's receipts count as `authenticated`
+  once each signature verifies and the closing receipt's count matches, even while the
+  gateway's chain has an unresolved gap before them (the gap opens its own finding). No policy
+  setting requires a verified chain yet.
+- **An upstream attestation signs the result digest only.** It is not bound to the call (its
+  arguments or token nonce), so it would also verify on another receipt with a byte-identical
+  result.
 - **Receipt chains detect, they do not prevent.** A stolen gateway key signs valid receipts until
   it is revoked. A gateway that stops sending opens a `checkpoint_missing` finding, but only
   if it has sent a checkpoint before: one that never started is not flagged. Receipts are kept for good: they hold digests and a
@@ -103,9 +117,10 @@ Stated plainly so nobody mistakes them for features.
   from then on: what was stored before is not masked again.
 - **Injection detection is a pattern heuristic** (Turkish + English); trivially evaded by
   paraphrase. It is a signal, never the boundary.
-- **The enforcement boundary exists in the demo backend only.** The platform does not proxy
-  production tools; real systems must verify capability tokens and consume approvals
-  themselves. The demo token key is a shared HMAC secret in `.env` (no rotation, no KMS).
+- **The platform proxies no tool calls.** Enforcement in front of production tools is the
+  standalone tool gateway (`agentrel-gateway`, ADR-0021), run by the operator; its upstreams
+  must verify its capability tokens and consume approvals themselves (the demo backend does).
+  The demo token key is a shared HMAC secret in `.env` (no rotation, no KMS).
 - **Demo approvals are mocked in the sandbox** (fixture/auto-approve policies); the platform
   `/approvals` API is not wired into the demo agent's flow. Its expiry is evaluated lazily
   (no background job flips states; listing filters by `expires_at`).

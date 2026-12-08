@@ -35,6 +35,10 @@ class Spool:
         self.dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.file = self.dir / "spool.jsonl"
         self.file.touch(mode=0o600, exist_ok=True)
+        if self._acked() > self.file.stat().st_size:
+            # a crash during compaction, after the spool was emptied and before its
+            # acknowledgement was reset: everything it held was acknowledged
+            self._write(self.dir / "acked", "0")
 
     # ------------------------------------------------------------------ writing
 
@@ -89,9 +93,7 @@ class Spool:
             return out, f.tell() if out else self._acked()
 
     def ack(self, offset: int) -> None:
-        tmp = self.dir / "acked.tmp"
-        tmp.write_text(str(offset))
-        os.replace(tmp, self.dir / "acked")
+        self._write(self.dir / "acked", str(offset))
         if offset >= COMPACT_AT_BYTES and offset == self.file.stat().st_size:
             self._compact()
 
@@ -100,9 +102,27 @@ class Spool:
         return self.file.stat().st_size - self._acked()
 
     def _compact(self) -> None:
+        """Empties the spool once all of it is acknowledged. The chain's head is on disk first,
+        or a restart would begin the chain again; a crash after emptying it is repaired when
+        the spool is opened."""
         seq, digest = self.head()
-        tmp = self.dir / "head.tmp"
-        tmp.write_text(json.dumps({"seq": seq, "digest": digest}))
-        os.replace(tmp, self.dir / "head.json")
-        self.file.write_text("")
-        (self.dir / "acked").write_text("0")
+        self._write(self.dir / "head.json", json.dumps({"seq": seq, "digest": digest}))
+        with self.file.open("r+") as f:
+            f.truncate(0)
+            os.fsync(f.fileno())
+        self._write(self.dir / "acked", "0")
+
+    def _write(self, path: Path, text: str) -> None:
+        """Replaces a small file atomically and durably: written, flushed, renamed, and the
+        rename itself flushed with the directory."""
+        tmp = path.with_suffix(".tmp")
+        with tmp.open("w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+        fd = os.open(self.dir, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
