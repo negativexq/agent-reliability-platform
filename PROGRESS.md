@@ -1291,6 +1291,27 @@ carry their full text. Checked on desktop and mobile, dark and light. A browser 
 evaluation with the gateway holding its receipts back, then ships them: it fails without the
 label fix.
 
+## Review fixes: unknown outcomes without a crash, allowed is not succeeded (2026-12-08)
+
+An outside review of be39875 named five gaps; each was first reproduced with a failing test.
+A call sent upstream whose answer never came (read timeout, dropped connection) is now of
+unknown outcome and reconciled without a crash; a connection that never opened is not. A lookup
+answer without its `found` field decides nothing. A reconciled outcome counts only once the
+chain is verified through its reconcile receipt. `trace_receipt_match` 1.5.0: a call the agent
+reports completed over a tool error or no answer is an `outcome_differs` contradiction. A spool
+line cut short by a stop mid-write is set aside at start instead of stopping the gateway.
+
+Tried with real processes (throwaway database): a 4.3.0 evaluation whose refund the backend
+commits and answers after 15 s, past the gateway's 10 s timeout, with no crash: the receipt is
+signed unknown, the gateway reconciles it as committed, `tool_called execute_refund` PASSes
+`authenticated` (the one failure is real: 10.2 s over the 5 s latency limit). A production
+trace whose `lookup_order` span says completed while the tool answered 404 FAILs as *outcome
+differs*, on the trace page too. A gateway stopped, its spool given a torn last line, starts
+again: the fragment is set aside, the chain goes on (start receipt at the same seq), the
+platform verifies it with no gap. Found on the way, not fixed: an integration test failed once
+because a judge version id came back with its middle masked (`6185c*********…`), as if the
+personal-data masker took a run of digits in the UUID for a number to hide.
+
 ## Next recommended step
 
 Phase 6 is done except periodic deployment health monitoring with auto-rollback, which stays

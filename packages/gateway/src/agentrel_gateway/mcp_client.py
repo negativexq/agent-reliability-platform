@@ -91,6 +91,8 @@ def _classify(exc: BaseException) -> UpstreamError:
         return UpstreamError(
             "auth", f"the server refused the gateway's token (HTTP {exc.response.status_code})"
         )
+    if isinstance(exc, httpx2.ConnectTimeout | httpx2.PoolTimeout):  # never connected: not sent
+        return UpstreamError("unreachable", "the MCP server did not accept the connection in time")
     if isinstance(exc, httpx2.TimeoutException | TimeoutError):
         return UpstreamError("timeout", "the MCP server did not answer in time")
     if isinstance(exc, httpx2.HTTPError | OSError):

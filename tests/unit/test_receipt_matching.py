@@ -488,3 +488,43 @@ def test_a_close_after_a_restart_counts_the_calls_since_the_start():
         TRACE, spans, {}, [receipts[0], call(2, "2" * 16, "execute_refund", REFUND), close(4, 0)], starts=[3]
     )
     assert ev.covered
+
+
+# ------------------------------------------------- what the tool answered, and chain gaps
+
+
+def test_a_call_reported_completed_over_a_failed_upstream_is_a_contradiction():
+    """Allowed is not succeeded: the agent saw only what the gateway passed on."""
+
+    def with_upstream(status, span_status="completed", **extra):
+        spans, receipts = two_calls()
+        spans[1]["attributes"]["tool.status"] = span_status
+        receipts[1]["payload"]["upstream"] = {"status": status, "result_digest": None, **extra}
+        return match_receipts(TRACE, spans, {}, receipts)
+
+    ev = with_upstream(500)
+    assert [p["kind"] for p in ev.problems] == ["outcome_differs"]
+    assert ev.result().status == "FAIL" and "answered the gateway 500" in ev.result().reason
+    assert evidence_trust("tool_called", "PASS", receipts=ev, span_id="2" * 16) == "self_reported"
+    assert [p["kind"] for p in with_upstream(None).problems] == ["outcome_differs"]  # no answer
+    assert not with_upstream(201).problems
+    assert not with_upstream(500, "failed").problems  # reported as it was
+    assert not with_upstream(None, unknown=True).problems  # the reconcile receipt decides
+    # behind a gap too: the receipt proves it
+    spans, receipts = two_calls()
+    receipts[1]["payload"]["upstream"] = {"status": 502}
+    assert match_receipts(TRACE, spans, {}, receipts, verified_seq=1).result().status == "FAIL"
+
+
+def test_a_reconcile_receipt_counts_only_over_a_verified_chain():
+    spans, receipts = crashed_refund(reconcile(4, "r-2", "committed"))
+    behind = match_receipts(TRACE, spans, {}, receipts, verified_seq=2)  # seq 3 not verified
+    assert behind.reconciled == {} and behind.awaiting_reconcile == 1
+    assert evidence_trust("tool_called", "PASS", receipts=behind, span_id="2" * 16) == "self_reported"
+    through = match_receipts(TRACE, spans, {}, receipts, verified_seq=4)
+    assert through.reconciled == {"2" * 16: "committed"}
+    assert evidence_trust("tool_called", "PASS", receipts=through, span_id="2" * 16) == "authenticated"
+    # a disagreement shows whether or not the chain is verified through it
+    both = crashed_refund(reconcile(4, "r-2", "committed"), reconcile(6, "r-2", "not_committed"))[1]
+    ev = match_receipts(TRACE, spans, {}, both, verified_seq=4)
+    assert "reconciliations_differ" in [p["kind"] for p in ev.problems] and ev.reconciled == {}

@@ -468,7 +468,7 @@ function GatewayEvidence({ f }: { f: any }) {
     chain_event: "A correct gateway never sends this. Find out whether the gateway restarted without its saved chain head or its key was used elsewhere; revoke the key if in doubt.",
     receipt_gap: "Tool calls happened that the platform has no receipt for. Check the gateway's spool and its connection to the platform.",
     checkpoint_missing: "The gateway signs a checkpoint every minute. Without them, receipts it withholds cannot be told apart from calls that never happened.",
-    outcome_unknown: "The gateway stopped after sending these calls upstream, so it never saw whether they took effect, and no reconcile receipt has said since. Give their routes a reconcile lookup, check that the gateway reaches the system of record, or check these calls there by hand.",
+    outcome_unknown: "The gateway sent these calls upstream and never saw an answer (the tool timed out, or the gateway stopped), so it does not know whether they took effect, and no reconcile receipt has said since. Give their routes a reconcile lookup, check that the gateway reaches the system of record, or check these calls there by hand.",
   };
   return (
     <Panel title="What the receipt chain showed">

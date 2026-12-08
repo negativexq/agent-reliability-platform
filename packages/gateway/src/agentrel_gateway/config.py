@@ -75,7 +75,7 @@ class Reconcile(_Strict):
     tool: str  # a configured route that finds the call's effect
     args: dict[str, str] = Field(min_length=1)  # the lookup's argument -> the call's argument
     # the field of the lookup's answer that is non-empty exactly when the call took effect; a
-    # 404 answer counts as empty
+    # 404 answer counts as empty, an answer without the field decides nothing
     found: str
     # a call is decided not to have taken effect only this long after it was sent, so an
     # upstream still working on it is not caught half way

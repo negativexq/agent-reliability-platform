@@ -443,6 +443,33 @@ Checked against MCP 2026-07-28 and the MCP SDK for Python 2.3.
   run the case again with the gateway back, and every row without a receipt reads *no receipt
   when the checks ran* rather than a contradiction.
 
+### As built: unknown outcomes without a crash, allowed is not succeeded (2026-12-08)
+
+An outside review of be39875 named five gaps; each was reproduced with a failing test first.
+
+- **A call sent upstream whose answer never came is of unknown outcome without a crash.** A
+  read or write timeout, or a connection dropped after the request went out, signs the call
+  with `upstream.unknown: true` and lists it for reconciliation before the receipt is signed,
+  as a restart does. A connection that never opened (connect or pool timeout, refused) is not
+  unknown: the call never left. Over MCP, a timeout after connecting is unknown too (the
+  platform's `outcome_unknown` finding asks a person, MCP having no lookup).
+- **A reconcile lookup whose answer lacks the `found` field decides nothing**: an absent field
+  is not an empty one (an error body, a changed schema). An empty field or a 404 still decides
+  `not_committed` after `settle_s`; the lookup contract has no *pending* state, which
+  `settle_s` stands in for.
+- **A reconciled outcome counts only over a verified chain.** A gap before the newest
+  reconcile receipt of a call could hold one that disagrees, so the checks wait (the call is
+  awaiting reconciliation) until the chain is verified through it; a disagreement that is
+  visible counts at once. Monitors check the trace again when the chain advances.
+- **Allowed is not succeeded** (`trace_receipt_match` 1.5.0): a call the agent reports
+  `completed` whose receipt shows the tool answered with an error, or never answered, is an
+  `outcome_differs` contradiction, so `tool_called` is no longer authenticated on it. The
+  agent sees only what the gateway passes on, so it cannot have seen a success the gateway did
+  not. An unknown outcome is left to its reconcile receipt.
+- **A spool line cut short by a stop mid-write is set aside at start** (`torn-<time>.jsonl`)
+  instead of stopping the gateway: it was never flushed whole, so never answered nor shipped,
+  and the call's intent signs it again. A bad line anywhere but last still stops the gateway.
+
 ## Rejected
 
 - **A proxy hosted by the platform.** It would put the control plane in the path of every

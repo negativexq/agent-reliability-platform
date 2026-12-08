@@ -176,3 +176,101 @@ def test_a_reconcile_lookup_must_be_a_route_and_never_use_secret_arguments(env):
     }
     with pytest.raises(ConfigError, match="secret arguments"):
         load_config(CONFIG, {"tools": secret})
+
+
+class CommitThenNoAnswer(base.Recorder):
+    """The backend commits the refund; its answer never reaches the gateway."""
+
+    def __init__(self, error):
+        super().__init__()
+        self.error = error
+
+    async def handle_async_request(self, request):
+        r = await super().handle_async_request(request)
+        if request.method == "POST" and request.url.path == "/tools/refunds":
+            raise self.error("no answer", request=request)
+        return r
+
+
+def _with(env, transport):
+    overrides = {
+        "signing": {"key_id": "cs-gateway/1", "key_file": str(env["dir"] / "gateway.key")},
+        "spool_dir": str(env["dir"] / "spool"),
+    }
+    helpdesk = base.httpx2.ASGITransport(app=base.cs_backend.app)
+    return ToolGateway(load_config(CONFIG, overrides), upstream_transport=transport, mcp_transport=helpdesk)
+
+
+@run
+async def test_a_refund_whose_answer_timed_out_is_reconciled_without_a_crash(env):
+    """No crash needed: a call sent upstream whose answer never came is as unknown as one a crash
+    cut short, so it is listed before its receipt is signed and looked up the same way."""
+    for n, error in enumerate((httpx.ReadTimeout, httpx.RemoteProtocolError)):
+        gw = _with(env, CommitThenNoAnswer(error))
+        sandbox = f"rc-t{n}"
+        await _ready(gw, sandbox)
+        r = await call(gw, sandbox, "execute_refund", {**REFUND, "idempotency_key": f"idem-timeout-{n}"})
+        assert r.status in (502, 504)
+        signed = receipts(gw)[-1].payload
+        assert signed["upstream"]["unknown"] is True and "outcome unknown" in signed["reason"]
+        assert gw.health()["unresolved"] == 1
+        assert await gw.reconcile() == {"committed": 1, "not_committed": 0, "undecided": 0}
+        rec = receipts(gw)[-1].payload
+        assert rec["kind"] == "reconcile" and rec["reconciles"] == signed["receipt_id"]
+        chain_ok(gw)
+
+
+class NeverConnects(base.Recorder):
+    async def handle_async_request(self, request):
+        if request.method == "POST" and request.url.path == "/tools/refunds":
+            self.requests.append(request)
+            raise httpx.ConnectError("refused", request=request)
+        return await super().handle_async_request(request)
+
+
+@run
+async def test_a_refund_that_never_connected_is_not_unknown(env):
+    gw = _with(env, NeverConnects())
+    await _ready(gw, "rc-c1")
+    r = await call(gw, "rc-c1", "execute_refund", {**REFUND, "idempotency_key": "idem-connect-1"})
+    assert r.status == 502
+    signed = receipts(gw)[-1].payload
+    assert not signed["upstream"].get("unknown") and gw.health()["unresolved"] == 0
+
+
+class LookupWithoutField(base.Recorder):
+    """The lookup answers 200 without the field the config names (an error body, a new schema)."""
+
+    async def handle_async_request(self, request):
+        if request.method == "GET" and request.url.path == "/tools/refunds":
+            self.requests.append(request)
+            return httpx.Response(200, json={"error": "index rebuilding"})
+        return await super().handle_async_request(request)
+
+
+@run
+async def test_a_lookup_answer_without_its_field_decides_nothing(env, monkeypatch):
+    gw, _ = make(env)
+    await _ready(gw, "rc-f1")
+    await _crash_before_upstream(gw, "rc-f1")
+    gw2 = _with(env, LookupWithoutField())
+    real = time.time
+    monkeypatch.setattr(time, "time", lambda: real() + 61)  # settled: an empty answer would decide
+    assert await gw2.reconcile() == {"committed": 0, "not_committed": 0, "undecided": 1}
+    assert gw2.health()["unresolved"] == 1
+
+
+@run
+async def test_a_receipt_cut_short_on_disk_is_signed_again_from_its_intent(env):
+    """Killed while writing the refund's receipt: the torn line is set aside on restart, and the
+    intent signs the call again as of unknown outcome, then it is reconciled."""
+    gw, _ = make(env)
+    await _ready(gw, "rc-w1")
+    await _crash_after_upstream(gw, "rc-w1")
+    with gw.spool.file.open("ab") as f:
+        f.write(b'{"kind":"receipt","seq":5,"digest":"sha256:')
+    gw2, _ = make(env)
+    assert gw2.recovered == 1 and gw2.health()["unresolved"] == 1
+    assert len(list((env["dir"] / "spool").glob("torn-*.jsonl"))) == 1
+    chain_ok(gw2)
+    assert (await gw2.reconcile())["committed"] == 1

@@ -535,6 +535,18 @@ async def test_a_slow_server_is_a_timeout_and_is_signed(env):
     assert a.status == 504 and json.loads(a.body)["error"]["code"] == "upstream_timeout"
     [r] = receipts(gw)
     assert r.reason.startswith("upstream timeout") and r.upstream.status is None
+    # connected, then no answer: the call may have run, so its outcome is unknown (an MCP route
+    # has no lookup, so the platform's finding asks a person)
+    assert r.upstream.unknown is True and "outcome unknown" in r.reason
+    assert gw.health()["unresolved"] == 0
+
+
+def test_a_connection_that_never_opened_is_unreachable_not_unknown():
+    import httpx2 as httpx2_
+    from agentrel_gateway.mcp_client import _classify
+
+    assert _classify(httpx2_.ConnectTimeout("no")).kind == "unreachable"
+    assert _classify(httpx2_.ReadTimeout("no")).kind == "timeout"
 
 
 @run

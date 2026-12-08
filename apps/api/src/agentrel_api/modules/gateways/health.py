@@ -10,9 +10,9 @@ alerts, a person resolves them):
   `receipt_gap_grace_s`, since batches can arrive out of order.
 - `checkpoint_missing`: a gateway that has sent checkpoints and sends none for
   `checkpoint_max_age_s`. A gateway that never sent one has not started; nothing is missed.
-- `outcome_unknown`: calls the gateway signed as of unknown outcome (it stopped mid-call) that
-  no reconcile receipt has decided `unknown_outcome_grace_s` after they arrived: whether they
-  took effect has to be checked by hand in the system of record.
+- `outcome_unknown`: calls the gateway signed as of unknown outcome (no answer after sending:
+  a timeout, or a stop) that no reconcile receipt has decided `unknown_outcome_grace_s` after
+  they arrived: whether they took effect has to be checked by hand in the system of record.
 
 When the condition clears (the receipts arrive, checkpoints resume) the finding records
 `cleared_at` and stays for a person to resolve. The periodic sweep runs every few minutes.

@@ -10,19 +10,24 @@ are shipped: one the platform has must never be lost here, or the restarted chai
 Files in the spool directory:
 - `spool.jsonl`: one envelope per line, with its kind, seq and digest;
 - `acked`: how many bytes of it the platform has acknowledged;
-- `head.json`: the chain's head, kept when the spool is compacted.
+- `head.json`: the chain's head, kept when the spool is compacted;
+- `torn-<time>.jsonl`: a last line cut short by a stop mid-write, set aside when the spool is
+  opened (never flushed whole, so never shipped nor answered; the call's intent signs it again).
 """
 
 import asyncio
 import base64
 import json
+import logging
 import os
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 COMPACT_AT_BYTES = 8 * 1024 * 1024
+log = logging.getLogger("agentrel_gateway")
 
 
 class SpoolError(OSError):
@@ -45,6 +50,7 @@ class Spool:
         self.dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.file = self.dir / "spool.jsonl"
         self.file.touch(mode=0o600, exist_ok=True)
+        self._set_aside_torn_tail()
         if self._acked() > self.file.stat().st_size:
             # a crash during compaction, after the spool was emptied and before its
             # acknowledgement was reset: everything it held was acknowledged
@@ -54,6 +60,31 @@ class Spool:
         self.durable = self.size  # bytes flushed
         self._flush: asyncio.Future[None] | None = None
         self.failed: SpoolError | None = None
+
+    def _set_aside_torn_tail(self) -> None:
+        """A stop in the middle of a write (killed, power lost, disk full) can leave the last
+        line cut short. It was never flushed whole, so no caller got an answer for it and it was
+        never shipped (only whole lines are); the call's intent is still in the journal, so the
+        call is signed again on recovery. The fragment is kept beside the spool for a person to
+        look at, and cut off, so the chain resumes from the last whole receipt. A bad line
+        anywhere else is not repaired: the gateway does not start."""
+        data = self.file.read_bytes()
+        if not data or data.endswith(b"\n"):
+            return
+        cut = data.rfind(b"\n") + 1
+        aside = self.dir / f"torn-{time.time_ns()}.jsonl"
+        fd = os.open(aside, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            os.write(fd, data[cut:])
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        with self.file.open("r+b") as f:
+            f.truncate(cut)
+            os.fsync(f.fileno())
+        log.warning(
+            "spool: set aside %d bytes of a line cut short by a stop, in %s", len(data) - cut, aside.name
+        )
 
     # ------------------------------------------------------------------ writing
 

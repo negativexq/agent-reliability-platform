@@ -58,3 +58,33 @@ def test_a_cancelled_waiter_does_not_cancel_the_shared_flush(tmp_path, monkeypat
         assert s.durable == s.size
 
     asyncio.run(main())
+
+
+def test_a_last_line_cut_short_is_set_aside_and_the_spool_opens(tmp_path):
+    s = Spool(tmp_path)
+    for i in (1, 2):
+        s.append(rec(i))
+    with s.file.open("ab") as f:
+        f.write(b'{"kind":"receipt","seq":3,"dig')  # stopped mid-write
+    s = Spool(tmp_path)
+    assert s.head() == (2, f"sha256:{2:064d}")
+    assert [r.seq for r in s.pending(100)[0]] == [1, 2]
+    [aside] = tmp_path.glob("torn-*.jsonl")
+    assert aside.read_bytes() == b'{"kind":"receipt","seq":3,"dig'
+    s.append(rec(3))  # the chain goes on from the last whole receipt
+    assert [r.seq for r in Spool(tmp_path).pending(100)[0]] == [1, 2, 3]
+
+
+def test_a_bad_line_before_the_last_is_not_repaired(tmp_path):
+    import json
+
+    import pytest
+
+    s = Spool(tmp_path)
+    s.append(rec(1))
+    with s.file.open("ab") as f:
+        f.write(b"not json\n")
+    s.append(rec(2))
+    with pytest.raises(json.JSONDecodeError):
+        Spool(tmp_path).head()
+    assert not list(tmp_path.glob("torn-*.jsonl"))

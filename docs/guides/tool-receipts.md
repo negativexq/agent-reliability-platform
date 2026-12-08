@@ -93,9 +93,13 @@ gateway:
    answered and before it signed finds the call there when it starts again and signs a receipt
    for it with `upstream.unknown: true`: the call happened, its result is not on record. The
    console marks such a receipt *outcome unknown* on the gateway's page and in an execution's
-   receipts, so it does not read as an ordinary allowed call. If the route has a `reconcile`
-   lookup, the gateway then asks the system of record what became of it
-   ([Reconciliation](#reconciliation)).
+   receipts, so it does not read as an ordinary allowed call. A call that times out, or
+   whose connection drops, after it was sent is signed the same way without a restart; one
+   that never connected is not (it never left). If the route has a `reconcile` lookup, the
+   gateway then asks the system of record what became of it
+   ([Reconciliation](#reconciliation)). A last spool line cut short by a stop mid-write is set
+   aside as `torn-<time>.jsonl` when the gateway starts: it was never flushed whole, so never
+   answered nor sent, and the call's intent signs it again.
 
 Every answer carries `X-Agentrel-Receipt` (the receipt id) and `X-Agentrel-Decision`. A refused
 call is a 403 with `{"error": {"code": "guardrail", "outcome", "rule", "reason"}}`, and is signed
@@ -154,7 +158,8 @@ memory, so run one gateway process per agent deployment.
 ## Reconciliation
 
 A call signed as of unknown outcome happened, but nobody knows whether it took effect: the
-gateway stopped before the upstream's answer reached it. For a route with `reconcile`, the
+upstream's answer never reached the gateway (it timed out, the connection dropped, or the
+gateway stopped). For a route with `reconcile`, the
 gateway asks the system of record:
 
 ```yaml
@@ -170,13 +175,15 @@ execute_refund:
 - The intent of such a call also keeps the lookup's argument values and the headers the
   lookup's upstream gets from the agent's call (`forward_headers`, never credentials). A
   `secret_args` argument cannot be a lookup argument: its value would sit on disk.
-- When the gateway signs the call as of unknown outcome on restart, it first lists it in
+- When the gateway signs the call as of unknown outcome, at once or on restart, it first lists it in
   `<spool_dir>/unresolved`. It looks the listed calls up at start and every `reconcile_s` (30
   seconds), with its own credentials.
 - If the lookup finds the effect (`found` is non-empty), it signs a **reconcile receipt** with
   `outcome: committed`. If it does not (empty, or a 404), it signs `not_committed`, but only
   once `settle_s` has passed since the call was sent, so an upstream still working on it is
-  not caught half way. A lookup that fails or answers otherwise is tried again next round.
+  not caught half way: set it past the longest the upstream may take to make an effect
+  visible to the lookup (asynchronous work, replica lag). An answer without the `found` field
+  decides nothing, nor does a lookup that fails or answers otherwise: tried again next round.
 - The reconcile receipt is a receipt in the chain: `reconciles` (the call's receipt id), the
   call's `tool` and `context`, `outcome`, and `lookup` (its tool, status, result digest and,
   if the upstream signs its answers, attestation over the reconcile receipt's id). It is not a

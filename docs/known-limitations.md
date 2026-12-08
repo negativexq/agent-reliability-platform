@@ -42,8 +42,9 @@ Stated plainly so nobody mistakes them for features.
   `session_idle_s` without a call: a restart forgets them (calls are then decided as in a new
   session), and two processes behind one load balancer would each count separately. Run one
   process per agent deployment. The chain itself survives restarts through the spool.
-- **A call whose gateway died mid-call is reconciled only if its route says how.** The intent
-  journal makes the restarted gateway sign it (`upstream.unknown: true`); a route with a
+- **A call of unknown outcome is reconciled only if its route says how.** A timeout or dropped
+  connection after the call was sent signs it so at once; the intent journal makes a
+  restarted gateway do the same for a call a crash cut short (`upstream.unknown: true`). A route with a
   `reconcile` lookup then has the gateway ask the system of record and sign the answer, but a
   route without one stays unknown (an `outcome_unknown` finding asks a person to check), MCP
   tools have no lookup yet, and the answer is attested only where the upstream signs it. The
@@ -51,7 +52,9 @@ Stated plainly so nobody mistakes them for features.
   so a session's later close is counted from there and its trace is decided. A
   reconciliation that arrives after an evaluation run checked the execution does not change
   the stored results: the execution page lists the late receipts and says to run the case
-  again. The journal
+  again. A lookup that cannot see an effect yet (asynchronous work, replica lag) is decided
+  `not_committed` once `settle_s` has passed: the lookup has no way to say *pending*, so
+  `settle_s` must cover it. The journal
   sits on the gateway's disk, beside the spool: a lost disk loses both.
 - **Each allowed gateway call flushes its own intent.** The spool's flushes are shared between
   concurrent calls, but an intent is written and flushed per call (in a thread) before the

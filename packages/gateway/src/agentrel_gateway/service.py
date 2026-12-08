@@ -67,6 +67,21 @@ META_END_USER = "agentrel/end_user"
 META_TOKEN = "agentrel/token"  # to an enforced MCP server: the gateway's capability token
 META_RECEIPT = "agentrel/receipt"  # on the answer to the agent
 META_DECISION = "agentrel/decision"
+
+
+def _unknown(receipt: dict[str, Any], why: str, started: float) -> None:
+    """The call was sent and no answer came back: it may have taken effect upstream."""
+    said = f"{why}; outcome unknown: no answer after the call was sent"
+    receipt["reason"] = said[:1000]
+    receipt["upstream"] = {
+        "status": None,
+        "latency_ms": int((time.monotonic() - started) * 1000),
+        "result_digest": None,
+        "attestation": None,
+        "unknown": True,
+    }
+
+
 _UPSTREAM_ERRORS = {
     "timeout": (504, "upstream_timeout", "upstream timeout"),
     "unreachable": (502, "upstream_unreachable", "upstream unreachable"),
@@ -527,9 +542,14 @@ class ToolGateway:
                 data = r.json()
             except ValueError:
                 return None
-            if not isinstance(data, dict):
+            if not isinstance(data, dict) or spec.found not in data:
+                # not the answer the lookup promises (an error body, another schema): an absent
+                # field is not an empty one, so it decides nothing
+                log.warning(
+                    "reconcile lookup for call %s answered without %r", entry["receipt_id"], spec.found
+                )
                 return None
-            found = bool(data.get(spec.found))
+            found = bool(data[spec.found])
         else:
             return None
         if not found and time.time() - float(entry.get("sent_at") or 0) < spec.settle_s:
@@ -695,6 +715,7 @@ class ToolGateway:
             if self.broken:  # stopped while the intent was written: the call does not go out
                 self.intents.done(rid)
                 return Outcome(error=(503, "gateway_stopped", STOPPED))
+            sent_at = time.time()
             if route is not None:
                 done = await self._call_route(route, tool, arguments, headers, token, receipt, session, rid)
             else:
@@ -702,6 +723,25 @@ class ToolGateway:
                 done = await self._call_mcp(
                     mcp[0], tool, arguments, headers, token, context, receipt, session
                 )
+            if lookup is not None and receipt["upstream"].get("unknown"):
+                # sent, and no answer: looked up in the system of record like a call a crash
+                # cut short; listed before its receipt is signed, as on restart
+                try:
+                    await asyncio.to_thread(
+                        self.unresolved.add,
+                        str(rid),
+                        {
+                            "tool": tool,
+                            "context": receipt["context"],
+                            "sent_at": sent_at,
+                            "args": lookup["args"],
+                            "headers": lookup.get("headers") or {},
+                        },
+                    )
+                except SpoolError as exc:
+                    self.broken = str(exc)
+                    log.error("cannot list a call of unknown outcome, refusing all calls: %s", exc)
+                    return Outcome(error=(503, "gateway_stopped", STOPPED))
         try:
             done.receipt_id = await self._sign(receipt, session, rid)
         except SpoolError:
@@ -727,11 +767,15 @@ class ToolGateway:
         except KeyError as exc:
             receipt["decision"], receipt["reason"] = "BLOCK", f"argument_missing: {exc.args[0]}"
             return Outcome(error=(400, "argument_missing", f"{exc.args[0]} is required"))
+        except (httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ConnectError) as exc:
+            # no connection, so the call was never sent: it had no effect
+            receipt["reason"] = f"upstream unreachable: {type(exc).__name__}"
+            return Outcome(error=(502, "upstream_unreachable", "the tool is unreachable"))
         except httpx.TimeoutException:
-            receipt["reason"] = "upstream timeout"
+            _unknown(receipt, "upstream timeout", started)
             return Outcome(error=(504, "upstream_timeout", "the tool did not answer"))
         except httpx.HTTPError as exc:
-            receipt["reason"] = f"upstream unreachable: {type(exc).__name__}"
+            _unknown(receipt, f"upstream connection lost: {type(exc).__name__}", started)
             return Outcome(error=(502, "upstream_unreachable", "the tool is unreachable"))
         content = r.content
         receipt["upstream"] = {
@@ -767,7 +811,10 @@ class ToolGateway:
             result = await upstream.call(tool, arguments, meta, headers)
         except UpstreamError as exc:
             status, code, why = _UPSTREAM_ERRORS[exc.kind]
-            receipt["reason"] = f"{why}: {exc.message}"[:1000]
+            if exc.kind == "timeout":  # connected, then no answer: the call may have run
+                _unknown(receipt, f"{why}: {exc.message}", started)
+            else:
+                receipt["reason"] = f"{why}: {exc.message}"[:1000]
             return Outcome(error=(status, code, exc.message))
         # 200: the MCP server answered; whether the tool succeeded is in the result
         receipt["upstream"] = {

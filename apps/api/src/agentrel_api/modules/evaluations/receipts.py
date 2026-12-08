@@ -6,10 +6,12 @@ platform matches the gateway's signed receipts for the execution's trace to thos
 - pairs: by `gen_ai.tool.call.id`, falling back to the span id the gateway read from
   `traceparent`;
 - per pair: the tool, the argument digest (RFC 8785 on both sides, from the arguments as the
-  agent sent them, before masking) and the decision must agree;
+  agent sent them, before masking) and the decision must agree, and a call the agent reports
+  completed must have had a successful answer from the tool (allowed is not succeeded);
 - a receipt without a span: the agent left a real call out of its trace;
-- a call of unknown outcome (the gateway stopped mid-call and signed it on restart) shows the
-  outcome its `reconcile` receipt names, once the system of record decided it; two that
+- a call of unknown outcome (sent upstream, no answer: a timeout, or the gateway stopped) shows
+  the outcome its `reconcile` receipt names, once the system of record decided it and the
+  gateway's chain is verified through that receipt; two that
   disagree are a contradiction;
 - a span without a receipt: the agent reports a call the gateway never saw (one it reports as
   failed is not counted: it could not reach the gateway, which is down or unreachable). That needs the
@@ -34,8 +36,9 @@ from agentrel_guardrails import receipts as rc
 from agentrel_api.modules.evaluations.evaluators.base import EvaluationResult, Status
 
 EVALUATOR = "trace_receipt_match"
-VERSION = "1.4.0"  # 1.1: covered only over a verified chain; 1.2: reconcile receipts;
-# 1.3: a session the gateway closed after a crash; 1.4: closes count from the gateway's start
+VERSION = "1.5.0"  # 1.1: covered only over a verified chain; 1.2: reconcile receipts;
+# 1.3: a session the gateway closed after a crash; 1.4: closes count from the gateway's start;
+# 1.5: a call reported completed over a failed upstream; reconciled only over a verified chain
 CONTROL = "tool_receipts"
 # problems that stand whether or not the execution is covered: a receipt is never made up
 DEFINITE = {
@@ -43,6 +46,7 @@ DEFINITE = {
     "tool_differs",
     "arguments_differ",
     "decision_differs",
+    "outcome_differs",
     "attestation_invalid",
     "reconciliations_differ",
 }
@@ -57,7 +61,7 @@ def span_digest(args: Any) -> str | None:
 
 
 def _outcome_unknown(payload: dict[str, Any]) -> bool:
-    """The gateway stopped after sending the call upstream and signed its receipt on restart."""
+    """The gateway sent the call upstream and saw no answer (a timeout, or it stopped mid-call)."""
     return bool((payload.get("upstream") or {}).get("unknown"))
 
 
@@ -68,6 +72,21 @@ def _decision_problem(span_status: str, payload: dict[str, Any]) -> str | None:
     if span_status == "completed" and mode == "enforce" and decision != "ALLOW":
         return f"the agent reports the call completed; the gateway refused it ({decision})"
     return None  # failed / attempted: an upstream error says nothing about the decision
+
+
+def _outcome_problem(span_status: str, payload: dict[str, Any]) -> str | None:
+    """Allowed is not succeeded: a call the agent reports completed must have had a successful
+    answer from the tool, since the agent sees only what the gateway passed on to it."""
+    if span_status != "completed" or "upstream" not in payload or _outcome_unknown(payload):
+        return None  # an unknown outcome is the reconcile receipt's to decide
+    if payload.get("decision") != "ALLOW" and payload.get("mode") == "enforce":
+        return None  # refused: the decision check reports it
+    status = (payload.get("upstream") or {}).get("status")
+    if status is None:
+        return "the agent reports the call completed; the tool never answered the gateway"
+    if not 200 <= int(status) < 300:
+        return f"the agent reports the call completed; the tool answered the gateway {status}"
+    return None
 
 
 @dataclass
@@ -241,10 +260,12 @@ def match_receipts(
     # upstream signed the newest lookup
     reconciled: dict[str, list[str]] = {}
     lookup_attested: dict[str, bool] = {}
+    newest: dict[str, int] = {}  # call receipt id -> seq of its newest reconcile receipt
     for x in sorted((r for r in receipts if r["kind"] == "reconcile"), key=lambda r: r["seq"]):
         rid = str(x["payload"].get("reconciles"))
         reconciled.setdefault(rid, []).append(str(x["payload"].get("outcome")))
         lookup_attested[rid] = x.get("attestation") == "verified"
+        newest[rid] = x["seq"]
     closes = sorted((r for r in receipts if r["kind"] == "close"), key=lambda r: r["seq"])
     ev.calls = len(calls)
     if closes:
@@ -364,6 +385,8 @@ def match_receipts(
                 )
             if why := _decision_problem(status, p):
                 found.append(("decision_differs", f"{tool}: {why}"))
+            if why := _outcome_problem(status, p):
+                found.append(("outcome_differs", f"{tool}: {why}"))
         if r.get("attestation") == "bad_signature":
             found.append(("attestation_invalid", f"{tool}: the upstream's attestation does not verify"))
         elif r.get("attestation") == "verified" and not found:
@@ -375,6 +398,10 @@ def match_receipts(
         if row["unknown"]:
             said = reconciled.get(row["receipt_id"]) or []
             if not said:
+                ev.awaiting_reconcile += 1
+            elif verified_seq is not None and newest[row["receipt_id"]] > verified_seq:
+                # behind a gap in the chain, which could hold a reconcile receipt that disagrees:
+                # the checks wait for the chain to be verified through it
                 ev.awaiting_reconcile += 1
             elif not found and len(set(said)) == 1:
                 # the span is the receipt's call and the system of record decided it once
