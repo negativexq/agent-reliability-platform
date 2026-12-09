@@ -39,7 +39,10 @@ def _drain_with_retries(worker, rounds=6):
         worker.drain()
         with session_scope() as db:
             n = db.execute(
-                text("UPDATE jobs SET run_after = now() WHERE status = 'queued' AND run_after > now()")
+                text(
+                    "UPDATE jobs SET run_after = now() - interval '1 minute'"
+                    " WHERE status = 'queued' AND run_after > now()"
+                )
             ).rowcount
         if not n:
             return

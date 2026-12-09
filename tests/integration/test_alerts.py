@@ -31,11 +31,12 @@ def receiver():
 
 
 def _jobs_due():
-    """Skips the queue's retry backoff."""
+    """Skips the queue's retry backoff. A minute back, because `claim` compares with the
+    worker's clock and the database's may run a little ahead of it."""
     from agentrel_api.core.db import get_engine
 
     with get_engine().begin() as c:
-        c.execute(text("UPDATE jobs SET run_after = now() WHERE status = 'queued'"))
+        c.execute(text("UPDATE jobs SET run_after = now() - interval '1 minute' WHERE status = 'queued'"))
 
 
 def _webhook(api, receiver, slug="ops-hook", **cfg):

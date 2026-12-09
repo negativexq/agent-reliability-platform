@@ -1398,6 +1398,13 @@ A cleanup pass after the full run left no known survivor and no type error:
   examples had 4 more. `make typecheck` and CI never looked there; both now type-check the
   guardrails package and every Python example.
 
+A version keeps the policy it was registered with, so the console showed the 10-tool policy
+of 4.0.0 to 4.2.0. The demo now registers 4.4.0 with the contract v0 policy (11 tools,
+`cancel_order` and `execute_refund` critical); the critical tools listed in its enforcement
+are read from the policy, and its tool inventory declares `cancel_order`. Two `test_alerts`
+cases failed once: a test helper set `run_after` with the database's clock while `claim`
+compares with the worker's. The helpers now set it a minute back.
+
 ## Next recommended step
 
 Phase 6 is done except periodic deployment health monitoring with auto-rollback, which stays

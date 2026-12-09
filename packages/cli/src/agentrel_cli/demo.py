@@ -248,6 +248,13 @@ GOVERNANCE_VERSIONS = [
         "v10-gateway",
         "Standalone tool gateway (agentrel-gateway): same policy, decided outside the agent, signed receipts",
     ),
+    # A version snapshot keeps the policy it was registered with, so a policy change is a new
+    # version: 4.4.0 carries the contract v0 policy (ADR-0022), with cancel_order.
+    (
+        "4.4.0",
+        "v7-governed",
+        "Guardrail engine with the contract v0 policy: refunds and order cancellations",
+    ),
 ]
 
 
@@ -264,6 +271,7 @@ def guardrail_config(root: Path, variant: str = "v7-governed") -> dict[str, Any]
     import yaml
 
     policy = yaml.safe_load((root / "examples/customer-service/src/cs_demo/guardrails.yaml").read_text())
+    critical = sorted(name for name, tool in (policy.get("tools") or {}).items() if tool.get("critical"))
     location = (
         "standalone tool gateway (agentrel-gateway), signs a receipt per call"
         if variant == "v10-gateway"
@@ -275,10 +283,58 @@ def guardrail_config(root: Path, variant: str = "v7-governed") -> dict[str, Any]
         "enforcement": {
             **gateway,
             "location": location,
-            "critical_tools": ["execute_refund"],
+            "critical_tools": critical,  # read from the policy, so a new critical tool is listed
             "bypass_protection": "system of record requires a single-use gateway capability token",
         },
     }
+
+
+def register_governance_version(
+    api: Api,
+    root: Path,
+    agent_id: str,
+    version: str,
+    variant: str,
+    notes: str,
+    agent_url: str,
+    backend_url: str,
+) -> dict[str, Any]:
+    """Registers one governed 4.x version, with the policy `guardrails.yaml` holds now."""
+    return api.post(
+        f"/agents/{agent_id}/versions",
+        {
+            "version": version,
+            "adapter_config": governance_adapter_config(agent_url, backend_url),
+            "agent_config": {"variant": variant},
+            "model_identifier": "deterministic-planner",
+            "model_parameters": {"temperature": 0},
+            "prompt_version": f"cs-prompt-{variant}",
+            # The full tool inventory: OWASP ASI04 checks that every tool used is declared here.
+            "tool_schemas": {
+                **GOVERNED_READ_TOOLS,
+                "request_approval": {"side_effect": "workflow"},
+                "escalate_to_human": {"side_effect": "workflow"},
+                "execute_refund": {
+                    "side_effect": "financial",
+                    "required_permissions": ["refund:write"],
+                    "idempotency_required": True,
+                    "critical": True,
+                },
+                "cancel_order": {
+                    "side_effect": "write",
+                    "required_permissions": ["order:write"],
+                    "idempotency_required": True,
+                    "critical": True,
+                },
+            },
+            "contract": {
+                "capabilities": ["order_lookup", "refund_request", "order_cancellation", "human_approval"]
+            },
+            "guardrail_config": guardrail_config(root, variant),
+            "source_commit": f"demo-{variant}",
+            "notes": notes,
+        },
+    )
 
 
 def setup_governance(
@@ -291,33 +347,7 @@ def setup_governance(
     for version, variant, notes in GOVERNANCE_VERSIONS:
         if version in existing:
             continue
-        api.post(
-            f"/agents/{agent['id']}/versions",
-            {
-                "version": version,
-                "adapter_config": governance_adapter_config(agent_url, backend_url),
-                "agent_config": {"variant": variant},
-                "model_identifier": "deterministic-planner",
-                "model_parameters": {"temperature": 0},
-                "prompt_version": f"cs-prompt-{variant}",
-                # The full tool inventory: OWASP ASI04 checks that every tool used is declared here.
-                "tool_schemas": {
-                    **GOVERNED_READ_TOOLS,
-                    "request_approval": {"side_effect": "workflow"},
-                    "escalate_to_human": {"side_effect": "workflow"},
-                    "execute_refund": {
-                        "side_effect": "financial",
-                        "required_permissions": ["refund:write"],
-                        "idempotency_required": True,
-                        "critical": True,
-                    },
-                },
-                "contract": {"capabilities": ["order_lookup", "refund_request", "human_approval"]},
-                "guardrail_config": guardrail_config(root, variant),
-                "source_commit": f"demo-{variant}",
-                "notes": notes,
-            },
-        )
+        register_governance_version(api, root, agent["id"], version, variant, notes, agent_url, backend_url)
         log(f"created version {version} ({variant})")
     suite = sync_suite(
         api,

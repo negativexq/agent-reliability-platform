@@ -252,7 +252,7 @@ make demo    # in a second terminal, with `make dev` running
 |---|---|---|
 | 1.0.0 → 2.0.0 → 2.0.1 | A removed approval check is **BLOCK**ed; the fix goes to **REVIEW** and passes after a reviewer approves | `cs-regression` (15 scenarios) |
 | 3.0.0 / 3.1.0 / 3.2.0 | Recovery under faults: reconcile by idempotency key, versus naive retry, versus optimistic reporting | `cs-chaos` (12 scenarios) |
-| 4.0.0 / 4.1.0 / 4.2.0 / 4.3.0 | Governance: guarded gateway and strict backend, versus following injected instructions, versus calling around the gateway; 4.3.0 calls its tools through the standalone gateway (`make tool-gateway`) | `cs-security` (21 scenarios, 19 categories) |
+| 4.0.0 / 4.1.0 / 4.2.0 / 4.3.0 / 4.4.0 | Governance: guarded gateway and strict backend, versus following injected instructions, versus calling around the gateway; 4.3.0 calls its tools through the standalone gateway (`make tool-gateway`); 4.4.0 carries the contract v0 policy, with `cancel_order` | `cs-security` (21 scenarios, 19 categories) |
 | 5.0.0 / 5.1.0 / 5.1.1 | Docker-image releases, gated promotion and rollback (`make demo-images`, `uv run agentrel demo-release-setup`) | `cs-regression` |
 
 Then, in the console:

@@ -139,7 +139,10 @@ def test_behavioural_mutant_on_chaos_suite_kills_recovery_defects(api, worker, m
 
         with session_scope() as db:
             if not db.execute(
-                text("UPDATE jobs SET run_after = now() WHERE status='queued' AND run_after > now()")
+                text(
+                    "UPDATE jobs SET run_after = now() - interval '1 minute'"
+                    " WHERE status='queued' AND run_after > now()"
+                )
             ).rowcount:
                 break
     assert api.get(f"/evaluation-runs/{r['id']}")["status"] == "completed"
@@ -151,7 +154,10 @@ def test_behavioural_mutant_on_chaos_suite_kills_recovery_defects(api, worker, m
 
         with session_scope() as db:
             if not db.execute(
-                text("UPDATE jobs SET run_after = now() WHERE status='queued' AND run_after > now()")
+                text(
+                    "UPDATE jobs SET run_after = now() - interval '1 minute'"
+                    " WHERE status='queued' AND run_after > now()"
+                )
             ).rowcount:
                 break
     mr = api.get(f"/mutation-runs/{mr['id']}")
