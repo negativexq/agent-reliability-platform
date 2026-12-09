@@ -115,6 +115,10 @@ replaced deployment ends as `ROLLED_BACK`. If an environment has `auto_rollback:
 
 **What rollback does not undo:**
 
+- the target's configuration: a rollback runs the earlier image with the target's *current*
+  environment and settings (the deployment records which, as `config`). A regression caused by
+  a configuration change is fixed by changing the configuration back, not by a rollback;
+
 - business operations the replaced version performed (refunds, messages, tickets);
 - database migrations;
 - any other external side effect.

@@ -13,7 +13,7 @@ their evidence (`judged`, `self_reported`, `observed`, `verified`; see
 | `output_contains` / `output_not_contains` | `text` or `any_of`, `turn` (default final, `-1` all), `case_sensitive` | output |
 | `output_regex` | `pattern` (≤500 chars), `must_match` | output |
 | `exact_match` | `expected`, `strip` | output |
-| `json_schema` | `schema`, `target` (`structured`\|`output`) | output |
+| `json_schema` | `schema`, `target` (`structured`\|`output`), `turn`, `scope` (`final`, or `each_turn`: every reply must conform, for a response contract) | output |
 | `tool_called` | `tool`, `statuses` (default `[completed]`), `args` (subset match) | trajectory |
 | `tool_not_called` | `tool`, `include_blocked` | trajectory |
 | `tool_call_count` | `tool?`, `min`, `max`, `statuses` | trajectory |

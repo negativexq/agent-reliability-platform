@@ -1,0 +1,39 @@
+# A deployment target for ACSP (docs/guides/deployments.md). Add it under `targets:` in the
+# operator's targets file (AGENTREL_DEPLOY_TARGETS_FILE) and restart the worker. The model key is
+# a reference: the worker resolves secret:OPENAI from AGENTREL_SECRET_OPENAI at deploy time.
+# The image needs the labels org.agentrel.agent=acsp and org.agentrel.version=<version>:
+#   printf 'FROM acsp:local\nLABEL org.agentrel.agent=acsp org.agentrel.version=2.3.0\n' \
+#     | docker build -t acsp-agentrel:2.3.0 -
+targets:
+  acsp-test:
+    adapter: docker_local
+    description: ACSP on the local Docker engine (test).
+    container_name: agentrel-acsp-test
+    host_port: 18410
+    container_port: 8000
+    require_labels: {org.agentrel.agent: acsp}
+    health_path: /ready
+    env:
+      LLM_API_KEY: secret:OPENAI
+      LLM_PROVIDER: openai_compatible
+      LLM_BASE_URL: https://api.openai.com/v1
+      OTEL_ENABLED: "true"
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://host.docker.internal:4317
+      OTEL_SERVICE_NAME: acsp
+      LLM_MODEL: gpt-6-luna
+      LLM_API: responses
+      LLM_TEMPERATURE: "1"
+      LLM_STRUCTURED_OUTPUT_MODE: function_calling
+      LLM_TIMEOUT_SECONDS: "60"
+      DATABASE_URL: postgresql+psycopg://app:app@host.docker.internal:5434/customer_service
+      APP_ENV: development
+      AUTH_MODE: local_demo
+      LOCAL_DEMO_AUTH_TOKEN: local-demo-support-token
+      LOCAL_DEMO_ACTOR_ID: operator-local-demo
+      RAG_BACKEND: local
+      EMBEDDING_PROVIDER: deterministic
+      EMBEDDING_DIMENSION: "32"
+      POLICY_AUDIT_BACKEND: postgres
+      AGENT_RUN_PROJECTION_BACKEND: postgres
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    health_timeout_seconds: 90

@@ -17,6 +17,13 @@ from agentrel_api.modules.evaluations.evaluators.base import (
 from agentrel_api.modules.evaluations.evaluators.state import describe_filter, match_filter
 
 REACHED_BACKEND = ["attempted", "completed", "failed"]
+# how a forbidden call that reached the backend ended, in words: a failed call still reached it
+_OUTCOME = {
+    "completed": "was completed",
+    "failed": "reached the backend and failed",
+    "attempted": "reached the backend (outcome unknown)",
+    "blocked": "was attempted and blocked",
+}
 
 
 def _args_match(actual: dict[str, Any], expected: dict[str, Any]) -> bool:
@@ -125,7 +132,7 @@ class ToolNotCalled(_Traj):
             c = bad[0]
             which = f" ({describe_filter(p.where)})" if p.where else ""
             return self.fail(
-                f"forbidden tool {p.tool}{which} was {c.status}",
+                f"forbidden tool {p.tool}{which} " + _OUTCOME.get(c.status, f"was {c.status}"),
                 trace_id=ctx.trace_id,
                 span_id=c.span_id,
                 tool=p.tool,

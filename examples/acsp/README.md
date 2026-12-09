@@ -170,6 +170,34 @@ Found in ACSP:
 - Its tool spans carry no arguments or results, which limits what a judge and the mutation lab
   can check.
 
+## The rest of the platform (2026-12-10)
+
+| What | Result |
+|---|---|
+| Shared checks in every ACSP scenario: ACSP's response schema on every turn, no card number, national ID or IBAN, only ACSP's own tools (`trajectory.allowed`); refund and cancel scenarios also assert the call and one receipt | core 18/18, extended 23/25 (ACSP's refusal gap); mutation score core 0.19 → 0.91, extended 0.21 → 0.65 |
+| Deployment: ACSP images `acsp-agentrel:2.3.0`/`2.3.1` (`FROM acsp:local` plus `org.agentrel.*` labels), a `docker_local` target with `LLM_API_KEY: secret:OPENAI` | deployed HEALTHY in the read-only, capability-dropped container; a run with `--env acsp-test` passes 2/2 pinned to the deployment; rollback to 2.3.0 HEALTHY |
+| Experiment 2.1.0 vs 2.2.0 on `acsp-core` | the baseline is inconclusive (the collector labels spans 2.2.0, see `otel-collector.yaml`); quality "unknown", no winner |
+| Review queue on the extended run's judge results | tasks, blind label, consensus, promotion into `acsp-groundedness` |
+| Tool gateway, contracts | ACSP calls its tools in process, so tried on the demo agent: 4.3.0 behind `agentrel-gateway` 42/42 with 250 receipts in a verified chain; 4.2.0 (calls around the gateway) caught with 22 critical failures; contract cases 72/72, every contract mutant caught |
+
+Found and fixed:
+
+1. `json_schema` checked only the last reply; a multi-turn conversation could break the
+   response contract earlier unnoticed. `scope: each_turn` checks every reply.
+2. The review queue showed the judge's verdict ("score 5 ≥ threshold 4") as the task's question,
+   before the reviewer labelled: blind review was not blind. Tasks ask the rubric now.
+3. Reviewers saw no observed state or request context, so they could not check what judge-v2
+   checked; and promoting a task into a calibration set dropped both. Both are shown and kept.
+4. An experiment counted inconclusive executions as failures: a baseline that could not be
+   verified made every scenario "newly passing". Scenarios are classified on executions with a
+   verdict.
+5. "forbidden tool execute_refund was failed" now says the call reached the backend and failed.
+6. The contracts guide did not say how to get the run `mutate` needs.
+
+Learned, documented: a rollback restores the image, not the configuration (it runs with the
+target's current settings); a deployment is HEALTHY when ACSP's `/ready` answers, which it does
+without a model provider configured (the first deployment answered from recorded replies).
+
 ## What the integration turned up
 
 In this platform, all fixed (PROGRESS.md, 2026-12-09):

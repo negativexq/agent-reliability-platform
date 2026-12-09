@@ -6,6 +6,7 @@ import {
   Badge, Button, cx, DataTable, Empty, ErrorState, Input, KV, Label, Mono, PageHeader, Panel, Query, Select, Stat, Status,
   Tabs, Textarea,
 Slot, LoadMore,
+  Json,
 } from "../components/ui";
 import { usePaged } from "../lib/paging";
 import { api, post } from "../lib/api";
@@ -101,6 +102,14 @@ export function ReviewTask() {
                     )}
                   </Panel>
                 </div>
+                {(m.request_context || m.observed_state) && (
+                  <Panel title="What the system held (platform-observed)">
+                    <div className="space-y-3">
+                      {m.request_context && <div className="text-xs"><span className="text-muted">Request context, set by the calling application: </span><span className="mono">{JSON.stringify(m.request_context)}</span></div>}
+                      {m.observed_state && <div><div className="mb-1 text-xs text-muted">State after the run: check the facts in the reply against it</div><Json value={m.observed_state} maxHeight={260} /></div>}
+                    </div>
+                  </Panel>
+                )}
               </div>
               <div className="space-y-4">
                 {(canLabel || canAdjudicate) && (

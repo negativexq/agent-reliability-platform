@@ -26,6 +26,18 @@ def get_task(db: Session, p: Principal, task_id: UUID, lock: bool = False) -> An
     return t
 
 
+def criterion_question(ex: ScenarioExecution, r: EvaluationResult) -> str:
+    """What the reviewer is asked: the assertion's rubric, else the criterion's. Never the
+    judge's reason, which carries its verdict and score and would anchor a blind review."""
+    assertions = (ex.case_snapshot or {}).get("assertions") or []
+    a = assertions[r.assertion_index] if 0 <= (r.assertion_index or 0) < len(assertions) else {}
+    rubric = a.get("rubric") if isinstance(a, dict) else None
+    crit = CRITERIA.get(r.evaluator, CRITERIA["custom"])
+    if rubric:
+        return str(rubric)[:500]
+    return f"{crit['title']}: {crit['rubric']}"[:500] if r.evaluator in CRITERIA else ""
+
+
 def _new_task(
     p: Principal,
     ex: ScenarioExecution,
@@ -111,7 +123,9 @@ def bulk_from_run(
         ).all()
         for r, ex in rows:
             crit = r.evaluator if r.evaluator in CRITERIA else "custom"
-            tasks.append(_new_task(p, ex, crit, question or r.reason[:500], required, assignees, r.id))
+            tasks.append(
+                _new_task(p, ex, crit, question or criterion_question(ex, r), required, assignees, r.id)
+            )
     else:
         statuses = {
             "failed": ["failed"],
@@ -228,6 +242,9 @@ def promote(db: Session, p: Principal, task_id: UUID, set_id: UUID) -> dict[str,
         "turns": mat["turns"],
         "tool_calls": mat["tool_calls"],
         "state_changes": mat["state_changes"],
+        # judge-v2 evidence: without it a promoted item calibrates a judge on less than it saw
+        "observed_state": mat["observed_state"],
+        "request_context": mat["request_context"],
         "human_verdict": task.final_verdict,
         "human_score": task.final_score,
         "labeled_by": task.resolved_by,

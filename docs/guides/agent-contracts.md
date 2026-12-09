@@ -47,11 +47,22 @@ the schema, and dropping the currency rule would change nothing.
 
 ## Trace mutation
 
-`mutate` needs the API. Run the generated cases first, then mutate that run:
+`mutate` needs the API and a run of the generated cases (a run of hand-written scenarios has
+no contract case to break, and `mutate` says so). Apply the cases, put them in a suite, run it,
+then mutate that run:
 
 ```bash
-uv run agentrel contract mutate contracts/customer-service.yaml --run <evaluation run id>
+uv run agentrel apply scenarios/customer-service-contract
+# a suite of every generated case (once; PUT /test-suites/{id}/scenarios to refresh it)
+curl -X POST $AGENTREL_API_URL/api/v1/test-suites -H "Authorization: Bearer $AGENTREL_API_KEY" \
+  -H 'Content-Type: application/json' -d "{\"slug\": \"cs-contract\", \"name\": \"Contract cases\",
+  \"scenario_slugs\": $(grep -h '^id:' scenarios/customer-service-contract/*.yaml | awk '{print $2}' | jq -R . | jq -sc .)}"
+uv run agentrel test run --agent customer-service --version 4.3.0 --suite cs-contract
+uv run agentrel contract mutate contracts/customer-service.yaml --run <that run id>
 ```
+
+On the demo (2026-12-10): 72/72 cases pass on 4.3.0, and every mutant is caught by its own
+control.
 
 Each operator breaks one rule of the contract in the recorded evidence of a passing case.
 No agent calls are made:

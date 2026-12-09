@@ -336,3 +336,17 @@ def test_state_changes_empty_list_to_records_has_no_phantom_root():
 
     ch = state_changes({"refunds": []}, {"refunds": [{"id": "RF-1", "amount": 5}]})
     assert ch == [{"path": "refunds[RF-1].amount", "before": None, "after": 5}]
+
+
+def test_an_unverifiable_baseline_is_not_newly_passing():
+    # every baseline execution inconclusive (the version recorded no trajectory): no verdict
+    from agentrel_api.modules.experiments.compare import classify
+
+    base = {"rate": 0.0, "passed": 0, "n": 2, "conclusive": 0, "conclusive_passed": 0}
+    cand = {"rate": 1.0, "passed": 2, "n": 2, "conclusive": 2, "conclusive_passed": 2}
+    assert classify(base, cand) == "inconclusive"
+    # one inconclusive and one passed repeat still decide: the verdicts agree
+    half = {"rate": 0.5, "passed": 1, "n": 2, "conclusive": 1, "conclusive_passed": 1}
+    assert classify(half, cand) == "unchanged"
+    failed = {"rate": 0.0, "passed": 0, "n": 2, "conclusive": 2, "conclusive_passed": 0}
+    assert classify(failed, cand) == "newly_passing"

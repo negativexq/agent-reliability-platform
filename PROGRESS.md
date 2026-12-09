@@ -1461,6 +1461,14 @@ platform's own test runs as production traffic (fixed), and calibrated judge-v2 
 hand-labelled ACSP answers: 100% agreement, against 50% for judge-v1. Details:
 examples/acsp/README.md.
 
+Then the rest of the platform: shared checks in every ACSP scenario (mutation score 0.19 → 0.91
+on core), ACSP deployed, tested and rolled back through a docker_local target, an experiment,
+the review queue, and the tool gateway and contracts on the demo agent. Six faults, fixed:
+json_schema saw only the last reply (`scope: each_turn`); the review queue showed the judge's
+verdict before the reviewer labelled; reviewers and promoted calibration items lacked the
+observed state and request context; experiments called scenarios of an unverifiable baseline
+"newly passing"; a forbidden-tool message; the contracts guide skipped how to run the cases.
+
 Found in ACSP (not changed here): `ProviderRunMetadata` is missing from its checkpoint msgpack
 allowlist, so a conversation answers 500 on the turn after a provider failure.
 

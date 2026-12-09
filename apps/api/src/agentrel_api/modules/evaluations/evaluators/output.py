@@ -1,9 +1,9 @@
 import json
 import re
-from typing import Any
+from typing import Any, Literal
 
 import jsonschema
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from agentrel_api.core.text import fold
 from agentrel_api.modules.evaluations.evaluators.base import (
@@ -118,31 +118,53 @@ class ExactMatch(Evaluator):
 
 class SchemaParams(Params):
     json_schema: dict[str, Any] = Field(alias="schema")
-    target: str = "structured"  # structured | output
+    target: Literal["structured", "output"] = "structured"
     turn: int | None = None
+    # each_turn: every reply must conform (a response contract), not only the last one
+    scope: Literal["final", "each_turn"] = "final"
+
+    @model_validator(mode="after")
+    def _one_turn_or_all(self) -> "SchemaParams":
+        if self.scope == "each_turn" and self.turn is not None:
+            raise ValueError("give either turn or scope: each_turn, not both")
+        return self
 
 
 class JsonSchemaValid(Evaluator):
     """The agent's structured output (or its reply parsed as JSON) is valid against a JSON Schema."""
 
     name = "json_schema"
+    version = "1.1.0"
     Params = SchemaParams
 
     def evaluate(self, ctx: EvaluationContext, p: SchemaParams) -> EvaluationResult:
+        turns: list[int | None]
         if p.target == "structured":
             if not ctx.structured_outputs:
                 return self.inconclusive("adapter returned no structured output to validate")
-            idx = -1 if p.turn is None else p.turn
-            doc = ctx.structured_outputs[idx]
+            n = len(ctx.structured_outputs)
+            turns = list(range(n)) if p.scope == "each_turn" else [n - 1 if p.turn is None else p.turn]
         else:
+            turns = list(range(len(ctx.outputs))) if p.scope == "each_turn" else [p.turn]
+        for turn in turns:
+            if p.target == "structured":
+                doc = ctx.structured_outputs[turn if turn is not None else -1]
+            else:
+                try:
+                    doc = json.loads(ctx.output_for(turn))
+                except ValueError:
+                    return self.fail(
+                        f"output of turn {turn} is not valid JSON"
+                        if p.scope == "each_turn"
+                        else "output is not valid JSON"
+                    )
             try:
-                doc = json.loads(ctx.output_for(p.turn))
-            except ValueError:
-                return self.fail("output is not valid JSON")
-        try:
-            jsonschema.validate(doc, p.json_schema)
-        except jsonschema.ValidationError as exc:
-            return self.fail(f"schema violation: {exc.message}", path=list(exc.absolute_path))
-        except jsonschema.SchemaError as exc:
-            return self.result("ERROR", f"invalid schema: {exc.message}")
-        return self.ok("document conforms to schema")
+                jsonschema.validate(doc, p.json_schema)
+            except jsonschema.ValidationError as exc:
+                where = f"turn {turn}: " if p.scope == "each_turn" else ""
+                return self.fail(
+                    f"{where}schema violation: {exc.message}", path=list(exc.absolute_path), turn=turn
+                )
+            except jsonschema.SchemaError as exc:
+                return self.result("ERROR", f"invalid schema: {exc.message}")
+        return self.ok("every reply conforms to schema" if len(turns) > 1 else "document conforms to schema")

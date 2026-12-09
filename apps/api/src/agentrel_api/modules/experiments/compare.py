@@ -105,10 +105,19 @@ def comparability(base: dict[str, Any], cand: dict[str, Any]) -> tuple[list[str]
     return reasons, only
 
 
+def _verdict_rate(x: dict[str, Any]) -> float | None:
+    """Pass rate over the executions that reached a verdict. An inconclusive execution did not
+    fail: counted as one, a baseline that could not be verified would make every scenario of
+    the candidate "newly passing"."""
+    if "conclusive" not in x:
+        return x.get("rate")
+    return x["conclusive_passed"] / x["conclusive"] if x["conclusive"] else None
+
+
 def classify(b: dict[str, Any] | None, c: dict[str, Any] | None) -> str:
     if b is None or c is None:
         return "incomparable"
-    rb, rc = b.get("rate"), c.get("rate")
+    rb, rc = _verdict_rate(b), _verdict_rate(c)
     if rb is None or rc is None:
         return "inconclusive"
     if rb == 1 and rc < 1:
