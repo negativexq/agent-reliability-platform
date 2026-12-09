@@ -193,7 +193,10 @@ execute_refund:
 The platform shows the outcome beside the call: *took effect (reconciled)* or *no effect
 (reconciled)* on the gateway's receipts (the API adds `reconciled` to the call) and in an
 execution's receipt table, which reads it when the page is opened. Two reconcile receipts for
-one call that disagree fail `trace_receipt_match` (`reconciliations_differ`). A call no reconcile
+one call that disagree fail `trace_receipt_match` (`reconciliations_differ`). The checks take a
+reconcile receipt's outcome only once the gateway's chain is verified through the trace's last
+receipt: a missing receipt anywhere before that could be another reconcile receipt that
+disagrees. A call no reconcile
 receipt decides opens an `outcome_unknown` finding ([In production](#in-production)).
 
 The checks read the decision too. A call reconciled as *took effect* counts as completed for

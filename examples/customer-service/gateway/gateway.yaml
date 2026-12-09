@@ -50,6 +50,12 @@ tools:
     # a refund whose answer the gateway never saw (it stopped mid-call) is looked up by its
     # idempotency key: committed if the backend has it, not committed if not after settle_s
     reconcile: {tool: find_refund, args: {idempotency_key: idempotency_key}, found: refunds}
+  cancel_order:
+    upstream: backend
+    method: POST
+    path: /tools/cancellations
+    body: arguments
+    enforced: true          # the strict backend refuses cancellations without this gateway's token
 
 mcp_servers:
   helpdesk:

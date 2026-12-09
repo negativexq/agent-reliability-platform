@@ -11,8 +11,8 @@ platform matches the gateway's signed receipts for the execution's trace to thos
 - a receipt without a span: the agent left a real call out of its trace;
 - a call of unknown outcome (sent upstream, no answer: a timeout, or the gateway stopped) shows
   the outcome its `reconcile` receipt names, once the system of record decided it and the
-  gateway's chain is verified through that receipt; two that
-  disagree are a contradiction;
+  gateway's chain is verified through the trace's last receipt (a gap after it could hold one
+  that disagrees); two that disagree are a contradiction;
 - a span without a receipt: the agent reports a call the gateway never saw (one it reports as
   failed is not counted: it could not reach the gateway, which is down or unreachable). That needs the
   execution to be **covered**: the gateway's latest closing receipt for the trace names as many
@@ -36,10 +36,11 @@ from agentrel_guardrails import receipts as rc
 from agentrel_api.modules.evaluations.evaluators.base import EvaluationResult, Status
 
 EVALUATOR = "trace_receipt_match"
-VERSION = "1.6.0"  # 1.1: covered only over a verified chain; 1.2: reconcile receipts;
+VERSION = "1.7.0"  # 1.1: covered only over a verified chain; 1.2: reconcile receipts;
 # 1.3: a session the gateway closed after a crash; 1.4: closes count from the gateway's start;
 # 1.5: a call reported completed over a failed upstream; reconciled only over a verified chain,
-# 1.6: a completed call of unknown outcome waits for the system of record; an MCP tool error
+# 1.6: a completed call of unknown outcome waits for the system of record; an MCP tool error;
+# 1.7: a reconciliation counts only over a chain verified through the trace's last receipt
 CONTROL = "tool_receipts"
 # problems that stand whether or not the execution is covered: a receipt is never made up
 DEFINITE = {
@@ -274,12 +275,10 @@ def match_receipts(
     # upstream signed the newest lookup
     reconciled: dict[str, list[str]] = {}
     lookup_attested: dict[str, bool] = {}
-    newest: dict[str, int] = {}  # call receipt id -> seq of its newest reconcile receipt
     for x in sorted((r for r in receipts if r["kind"] == "reconcile"), key=lambda r: r["seq"]):
         rid = str(x["payload"].get("reconciles"))
         reconciled.setdefault(rid, []).append(str(x["payload"].get("outcome")))
         lookup_attested[rid] = x.get("attestation") == "verified"
-        newest[rid] = x["seq"]
     closes = sorted((r for r in receipts if r["kind"] == "close"), key=lambda r: r["seq"])
     ev.calls = len(calls)
     if closes:
@@ -413,9 +412,10 @@ def match_receipts(
             said = reconciled.get(row["receipt_id"]) or []
             if not said:
                 ev.awaiting_reconcile += 1
-            elif verified_seq is not None and newest[row["receipt_id"]] > verified_seq:
-                # behind a gap in the chain, which could hold a reconcile receipt that disagrees:
-                # the checks wait for the chain to be verified through it
+            elif not ev.chain_verified:
+                # a gap in the chain anywhere before the trace's last receipt could hold a
+                # reconcile receipt that disagrees, after this one as well as before it: the
+                # checks wait for the chain to be verified through all of them
                 ev.awaiting_reconcile += 1
             elif not found and len(set(said)) == 1:
                 # the span is the receipt's call and the system of record decided it once

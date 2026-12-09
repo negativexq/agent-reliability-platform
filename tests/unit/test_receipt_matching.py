@@ -554,3 +554,19 @@ def test_a_tool_error_over_mcp_is_not_a_success():
     assert "the tool reported an error" in ev.result().reason
     spans[0]["attributes"]["tool.status"] = "failed"  # reported as it was
     assert not match_receipts(TRACE, spans, {}, receipts).problems
+
+
+def test_a_gap_after_a_reconcile_receipt_holds_it_back():
+    """Found by the invariant tests: the chain verified through a reconcile receipt, but not
+    through a later receipt of the trace. The gap between could hold a reconcile receipt that
+    disagrees, so the reconciliation waits like one behind the gap."""
+    spans, receipts = crashed_refund(
+        reconcile(4, "r-2", "committed"),
+        # seq 5, a reconcile receipt saying not_committed, never reached the platform
+        close(6, 2),
+    )
+    ev = match_receipts(TRACE, spans, {}, receipts, verified_seq=4)
+    assert ev.reconciled == {} and ev.awaiting_reconcile == 1
+    assert evidence_trust("tool_called", "PASS", receipts=ev, span_id="2" * 16) == "self_reported"
+    ev = match_receipts(TRACE, spans, {}, receipts, verified_seq=6)
+    assert ev.reconciled == {"2" * 16: "committed"}

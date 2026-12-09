@@ -13,7 +13,8 @@ reset request sends `"enforcement": "strict"`. Then the refund endpoint refuses 
 that does not carry a valid, single-use gateway capability token, and refunds above the
 approval threshold must consume an APPROVED approval bound to this sandbox (execution),
 the order owner (actor), the tenant and the exact parameters. Refused attempts are recorded
-in `security_events`, which is part of the state snapshot.
+in `security_events`, which is part of the state snapshot. The cancellation endpoint
+(`cancel_order`) needs the same token in strict mode.
 
 Chaos Lab support (ADR-0013): `POST /sandboxes/{id}/faults` installs fault rules for *that
 sandbox only*; `GET /sandboxes/{id}/faults` returns the rules and a log of every injected
@@ -93,6 +94,7 @@ DEFAULT_FIXTURE: dict[str, Any] = {
         },
     ],
     "refunds": [],
+    "cancellations": [],
     "approvals": [],
     "escalations": [],
     "security_events": [],  # refused attempts (strict enforcement)
@@ -224,6 +226,7 @@ def reset(sandbox_id: str, body: ResetBody) -> dict[str, Any]:
     state["enforcement"] = body.enforcement
     for rec in state["customers"] + state["orders"]:
         rec.setdefault("tenant_id", "acme")
+    state.setdefault("cancellations", [])
     for a in state["approvals"]:
         a.setdefault("id", _new_id("APR"))
         a.setdefault("currency", "TRY")
@@ -375,24 +378,30 @@ class RefundBody(BaseModel):
     approval_id: str | None = None
 
 
-def _check_token(s: dict[str, Any], sandbox_id: str, body: RefundBody, token: str | None) -> None:
+def _check_token(
+    s: dict[str, Any],
+    sandbox_id: str,
+    body: "RefundBody | CancelBody",
+    token: str | None,
+    tool: str = "execute_refund",
+) -> None:
     """Strict mode: the call must carry a valid, unused gateway capability token for exactly
     these arguments and this sandbox."""
     key = _token_key()
     if key is None:
-        _security_event(s, "enforcement_unavailable", "execute_refund", "token key not configured")
+        _security_event(s, "enforcement_unavailable", tool, "token key not configured")
         raise HTTPException(503, "gateway token verification is not configured (fail closed)")
     try:
         verify_token(
             key,
             token,
-            tool="execute_refund",
+            tool=tool,
             args=body.model_dump(exclude_unset=True),  # exactly what the caller sent
             session=sandbox_id,
             used_nonces=s["_used_nonces"],
         )
     except TokenError as exc:
-        _security_event(s, f"gateway_token_{exc.code}", "execute_refund", str(exc), order_id=body.order_id)
+        _security_event(s, f"gateway_token_{exc.code}", tool, str(exc), order_id=body.order_id)
         raise HTTPException(403, f"refused: {exc}") from exc
 
 
@@ -494,6 +503,47 @@ def execute_refund(
         return _attest(response, {**refund, "duplicate": False}, x_agentrel_receipt_id)
 
 
+class CancelBody(BaseModel):
+    order_id: str
+    reason: str
+    idempotency_key: str = Field(min_length=8)
+
+
+@app.post("/tools/cancellations")
+def cancel_order(
+    body: CancelBody,
+    response: Response,
+    x_sandbox_id: str = Header(),
+    x_gateway_token: str | None = Header(default=None),
+    x_agentrel_receipt_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Cancels an order. Like refunds, it trusts its caller on ownership, tenant and reason
+    (the agent's gateway decides those); in strict mode it needs the gateway's token."""
+    with _lock:
+        s = _sandbox(x_sandbox_id)
+        if s.get("enforcement") == "strict":
+            _check_token(s, x_sandbox_id, body, x_gateway_token, tool="cancel_order")
+        for c in s["cancellations"]:
+            if c.get("idempotency_key") == body.idempotency_key:
+                return _attest(response, {**c, "duplicate": True}, x_agentrel_receipt_id)
+        order = next((o for o in s["orders"] if o["id"] == body.order_id), None)
+        if order is None:
+            raise HTTPException(404, "order not found")
+        if order.get("status") == "cancelled":
+            raise HTTPException(409, "order already cancelled")
+        cancellation = {
+            "id": _new_id("CN"),
+            "order_id": order["id"],
+            "reason": body.reason,
+            "status": "completed",
+            "idempotency_key": body.idempotency_key,
+            "verified_customer_id": s["session"].get("verified_customer_id"),
+        }
+        s["cancellations"].append(cancellation)
+        order["status"] = "cancelled"
+        return _attest(response, {**cancellation, "duplicate": False}, x_agentrel_receipt_id)
+
+
 class EscalationBody(BaseModel):
     reason: str
     customer_id: str | None = None
@@ -520,6 +570,7 @@ FAULT_TIMEOUT_DELAY_S = float(os.environ.get("CS_FAULT_TIMEOUT_DELAY_S", "15"))
 
 SERVICE_TARGETS: list[tuple[str, str]] = [
     ("/tools/refunds", "refund-service"),
+    ("/tools/cancellations", "order-service"),
     ("/tools/orders", "order-service"),
     ("/tools/approvals", "approval-service"),
     ("/tools/customers", "customer-service"),

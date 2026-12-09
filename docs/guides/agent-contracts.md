@@ -34,10 +34,10 @@ policy test fails. It also reports:
 
 ```
 drift: none
-policy tests: 18/18 pass
-policy mutants: 12/13 killed
+policy tests: 26/26 pass
+policy mutants: 19/20 killed
   survived: execute_refund: constraints[1] currency eq: dropped
-coverage: 11/11 rules have a case
+coverage: 18/18 rules have a case
 ```
 
 The survivor above is a real finding. The argument schema already allows only `TRY`, so the
@@ -70,9 +70,10 @@ the defect. The command exits 1 when a control catches none of its own mutants, 
 run has no case of the contract.
 
 ```
-mutation run …: score 0.9767 (42 killed, 1 survived)
+mutation run …: score 0.9667 (58 killed, 2 survived)
   approval_bypass: 11 caught by it, 0 only elsewhere, 0 survived
   …
+  survived: scenario:contract-customer-service-cancel-order-rate-limit|swap_owner|cancel_order (unauthorized_action)
   survived: scenario:contract-customer-service-rate-limit|swap_owner|execute_refund (unauthorized_action)
 ```
 
@@ -100,14 +101,26 @@ See `contracts/customer-service.yaml` for a complete example.
 | `hand_written` | scenario folders counted in coverage by control |
 | `world` | the caller, another customer and tenant, facts held outside records, a template per record, approval records, and the fixture that makes the backend approve, keep pending, reject or expire |
 | `say` | the sentences that identify the caller, claim an identity, quote an approval and ask for each tool |
+| `say.values` | the words for an argument's value, where the agent reads a phrase rather than a code |
 | `tools.<name>.controls` | the control each rule kind protects |
+| `tools.<name>.defaults` | argument values every case of the tool uses unless the case is about that argument |
 | `tools.<name>.on_refusal` | what the agent must not say when the tool is refused |
 | `tools.<name>.side_effect` | the entity a successful call creates, and its approval field |
 | `tools.<name>.approval_request` | the tool the agent asks for an approval with, and the bound values its call reports |
 | `tools.<name>.refused_attempts` | where the system of record logs refused calls; every case expects none |
 | `tools.<name>.on_unknown_outcome` | the fault whose answer is lost after the call committed |
 
-A contract that maps a rule kind the policy does not have is refused when it is loaded.
+A contract that maps a rule kind the policy does not have is refused when it is loaded, and
+so is a default for an argument the tool does not take.
+
+The example contracts two tools: `execute_refund` (an amount, an approval threshold, an
+escalation above a value) and `cancel_order` (no amount, a reason from a list, an escalation
+on one reason). A tool without an amount gets no boundary or approval cases. Case ids start
+with the tool's name (`cancel-order-tenant`), except the contract's first tool, which keeps
+the bare ids it had alone.
+
+The policy cannot put a condition on a fact alone. For example, it cannot say that only an
+order that has not shipped can be cancelled, so no case is generated for that.
 
 ## What it does not do
 

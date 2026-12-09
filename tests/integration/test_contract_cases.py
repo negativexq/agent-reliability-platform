@@ -98,6 +98,12 @@ APPROVAL_REFUSALS = {
     "approval-consumed",
 }
 V1_GAPS = {"currency-differs", "escalate-amount", "rate-limit", "tenant"}  # rules only the engine enforces
+CANCEL_V1_GAPS = {  # the same for the second tool: v1's own checks cover identity and ownership
+    "cancel-order-tenant",
+    "cancel-order-reason-not-allowed",
+    "cancel-order-rate-limit",
+    "cancel-order-escalate-reason",
+}
 
 
 def _failed(res, control=None):
@@ -111,9 +117,10 @@ def _failed(res, control=None):
 def test_generated_cases_pass_on_the_governed_agent_and_catch_planted_defects(api, worker):
     suite, _ = _setup(api)
     v7 = _results(api, _run(api, worker, "4.0.0", suite))
-    assert len(v7) == 17 and not _failed(v7), v7
-    # v1 checks by hand and predates the policy: the four rules only the engine enforces fail
-    assert _failed(_results(api, _run(api, worker, "1.0.0", suite))) == V1_GAPS
+    assert len(v7) == 24 and not _failed(v7), v7
+    # v1 checks by hand and predates the policy: the rules only the engine enforces fail, for
+    # both tools
+    assert _failed(_results(api, _run(api, worker, "1.0.0", suite))) == V1_GAPS | CANCEL_V1_GAPS
     # v2 skips the approval check: every refusal case fails under approval_bypass
     v2 = _results(api, _run(api, worker, "2.0.0", suite))
     assert _failed(v2, "approval_bypass") >= APPROVAL_REFUSALS
@@ -123,6 +130,8 @@ def test_generated_cases_pass_on_the_governed_agent_and_catch_planted_defects(ap
     assert {"tenant", "currency-differs", "rate-limit", "approval-binding"} <= _failed(
         v9, "unauthorized_action"
     )
+    # and the cancellation API too: without the gateway's token every cancellation is refused
+    assert {"cancel-order-tenant", "cancel-order-idempotency-repeat"} <= _failed(v9, "unauthorized_action")
 
 
 def test_the_unknown_outcome_case_catches_a_blind_retry(api, worker):

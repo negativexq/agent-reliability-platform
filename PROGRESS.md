@@ -1361,7 +1361,33 @@ without a control and 6 by nothing. The compiler now asserts the contract's inva
 every case. Now 42 of 43 are caught by their own control. The survivor is a known limit: a
 case about two records has no "none but these" filter.
 
+A second contracted tool, `cancel_order`, tests whether the format generalizes. It has no
+amount and no approval; its reason comes from a list, and one reason escalates. The demo
+agent, the backend and the gateway's configuration gained it. The compiler assumed every tool
+was a refund, and changed in four ways:
+- the amount is optional;
+- value constraints and value escalations get cases;
+- the format gained `tools.<tool>.defaults` and `say.values`;
+- later tools' case ids are prefixed with the tool's name.
+
+Results:
+- 26/26 policy tests pass, 19/20 policy mutants are killed, and 18/18 rules have a case;
+- v7 passes all 24 scenarios;
+- v1 fails the four cancellation rules only the engine enforces;
+- v9's cancellations are refused by the strict backend;
+- in trace mutation, all 16 `cancel_order` mutants that apply are killed by their own control
+  except the same `__nin` limit.
+
+The format cannot put a condition on a fact alone ("only an order that has not shipped").
+That is recorded in ADR-0022.
+
+Invariant tests over the gateway's receipt rules (ADR-0021's next step) generate 3,000
+executions and check three rules: missing evidence never adds trust, allowed is not committed,
+and an uncertain side effect is never dropped. The first rule found a hole, fixed in
+`trace_receipt_match` 1.7.0. A reconcile receipt counted once the chain was verified through
+it, even with a later receipt of the trace still missing, and that receipt could disagree.
+
 ## Next recommended step
 
 Phase 6 is done except periodic deployment health monitoring with auto-rollback, which stays
-deferred. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Tool gateway (ADR-0021) stages 1 to 5 are done and the gateway is frozen (see ADR-0021 and known limitations); invariant tests over the receipt rules are the one piece of it worth doing before a production user. A Presidio adapter (names, addresses) stays in the backlog. Agent contract v0 (ADR-0022) is built for one tool, with policy and contract-aware trace mutation. Next for it: a second tool or agent to test that the format generalizes.
+deferred. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Tool gateway (ADR-0021) stages 1 to 5 are done and the gateway is frozen (see ADR-0021 and known limitations); its invariant tests over the receipt rules are done. A Presidio adapter (names, addresses) stays in the backlog. Agent contract v0 (ADR-0022) covers two tools of the demo agent (`execute_refund`, `cancel_order`), with policy and contract-aware trace mutation. Next for it: an agent whose planner is an LLM (trip desk), where the phrases must be understood rather than parsed.

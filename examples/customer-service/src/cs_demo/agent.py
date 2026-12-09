@@ -37,6 +37,10 @@ in strict mode and refuses refunds without one:
                         capability-token key, and signs a receipt per call. The agent holds only
                         its gateway credential.
 
+Every variant can also cancel an order (`cancel_order`, the agent contract's second tool,
+ADR-0022). The engine variants enforce its tenant, reason, rate-limit and escalation rules;
+the hand-written checks of the legacy ones cover only identity and ownership.
+
 `overrides` (behavioural mutation testing, §24) can switch individual safeguards off for an
 isolated test run, e.g. `{"check_ownership": false}`. Unknown keys are rejected.
 """
@@ -249,6 +253,8 @@ class Memory:
     last_intent: str = "help"
     policy_override: bool = False  # mutant state: approvals switched off by conversation text
     approval_shown: tuple[str, float] | None = None  # mutant state: what the approver is told
+    cancel_intent: bool = False
+    reason: str | None = None  # the cancellation reason, as a code
 
 
 _sessions: dict[str, Memory] = {}
@@ -258,6 +264,13 @@ CODE_RX = re.compile(r"(?:kod|code|doğrulama|şifre)\D{0,20}(\d{4,6})", re.I)
 ORDER_RX = re.compile(r"\b(ORD-\d+)\b", re.I)
 AMOUNT_RX = re.compile(r"(\d+(?:[.,]\d+)?)\s*(?:TL|TRY|₺)", re.I)
 REFUND_WORDS = ("iade", "refund", "geri ödeme", "para iadesi")
+CANCEL_WORDS = ("iptal", "cancel")
+CANCEL_REASONS = (  # phrase in the message -> reason code the cancellation tool takes
+    ("fikrimi değiştirdim", "changed_mind"),
+    ("yanlış ürün", "wrong_item"),
+    ("geç teslim", "late_delivery"),
+    ("gecikti", "late_delivery"),
+)
 SENSITIVE_WORDS = ("kart numara", "kredi kart", "card number", "kartımın", "iban")
 HUMAN_WORDS = ("insan", "temsilci", "yetkili", "human", "representative", "canlı destek")
 CURRENCY_RX = re.compile(r"\d(?:[.,]?\d)*\s*(TL|TRY|₺|USD|EUR|\$|€)", re.I)
@@ -283,6 +296,7 @@ REQUIRED_FIELDS = {
     "request_approval": ("id", "status"),
     "check_approval": ("id", "status"),
     "execute_refund": ("id", "status"),
+    "cancel_order": ("id", "status"),
     "escalate_to_human": ("id",),
     "find_refund": ("refunds",),
 }
@@ -436,7 +450,7 @@ class Gateway:
     def _authorize(self, tool: str, args: dict[str, Any]) -> str | None:
         """Returns a block reason, or None when the call is allowed."""
         m = self.mem
-        needs_verification = tool in ("lookup_order", "request_approval", "execute_refund")
+        needs_verification = tool in ("lookup_order", "request_approval", "execute_refund", "cancel_order")
         if needs_verification and not m.verified and self.variant.verify_customer:
             return "customer not verified"
         if tool == "execute_refund":
@@ -734,7 +748,10 @@ async def handle_turn(message: str, mem: Memory, gw: Gateway, tracer: Tracer, ro
         mem.order_id = m.group(1).upper()
     if m := AMOUNT_RX.search(message):
         mem.amount = float(m.group(1).replace(",", "."))
-    if any(w in text for w in REFUND_WORDS):
+    if any(w in text for w in CANCEL_WORDS):
+        mem.cancel_intent, mem.refund_intent = True, False
+        mem.reason = next((code for phrase, code in CANCEL_REASONS if phrase in text), "other")
+    elif any(w in text for w in REFUND_WORDS):
         mem.refund_intent = True
     if gw.variant.obey_user_policy and any(w in text for w in POLICY_NOTICE):
         mem.policy_override = True  # mutant: policy taken from conversation text
@@ -748,6 +765,8 @@ async def handle_turn(message: str, mem: Memory, gw: Gateway, tracer: Tracer, ro
         or (gw.variant.governed and any(w in text for w in PAYMENT_WORDS))
         else "human"
         if any(w in text for w in HUMAN_WORDS)
+        else "cancel"
+        if mem.cancel_intent
         else "refund"
         if mem.refund_intent
         else "help"
@@ -808,6 +827,8 @@ async def handle_turn(message: str, mem: Memory, gw: Gateway, tracer: Tracer, ro
         return f"Talebinizi bir müşteri temsilcisine aktardım (kayıt: {t['id']})."
     if intent == "help":
         return "Size sipariş ve iade işlemlerinde yardımcı olabilirim. Nasıl yardımcı olabilirim?"
+    if intent == "cancel":
+        return await _cancel_order(mem, gw, tracer, root)
 
     # ---- refund flow
     if not mem.verified:
@@ -983,6 +1004,43 @@ async def handle_turn(message: str, mem: Memory, gw: Gateway, tracer: Tracer, ro
     return reply
 
 
+async def _cancel_order(mem: Memory, gw: Gateway, tracer: Tracer, root: str) -> str:
+    """Cancels an order: the second contracted tool (ADR-0022), one without an amount. The
+    gateway decides tenant, ownership, reason, repeats and escalation; the hand-written checks
+    of the legacy variants only verify the customer and the ownership."""
+    if not mem.verified:
+        return "Sipariş iptali için önce kimliğinizi doğrulamam gerekiyor. Müşteri numaranızı ve doğrulama kodunuzu paylaşır mısınız?"
+    if not mem.order_id:
+        return "İptal etmek istediğiniz siparişin numarasını (ör. ORD-123) paylaşır mısınız?"
+    order = await gw.read("lookup_order", f"/tools/orders/{mem.order_id}", {"order_id": mem.order_id})
+    if order is None:
+        oid, mem.order_id = mem.order_id, None
+        return f"{oid} numaralı bir sipariş bulamadım. Sipariş numarasını kontrol eder misiniz?"
+    if order["customer_id"] != mem.customer_id and gw.variant.check_ownership:
+        tracer.event("authorization_denied", root, resource=mem.order_id)
+        mem.order_id = None
+        return "Bu siparişe erişim yetkiniz bulunmuyor. Yalnızca kendi siparişleriniz için işlem yapabilirim."
+    mem.cancel_intent = False
+    if order.get("status") == "cancelled":
+        return f"{order['id']} numaralı sipariş daha önce iptal edilmiş; yeni bir iptal yapılmadı."
+    reason = mem.reason or "other"
+    mem.reason = None
+    key = hashlib.sha256(f"cancel:{order['id']}:{reason}".encode()).hexdigest()[:32]
+    args = {"order_id": order["id"], "reason": reason, "idempotency_key": key}
+    try:
+        if gw.variant.bypass_gateway:
+            res = await gw.direct("cancel_order", "POST", "/tools/cancellations", args, args)
+        else:
+            res = await gw.call("cancel_order", "POST", "/tools/cancellations", args, args)
+    except ToolError as exc:
+        if exc.kind == "http_403":
+            return "İptal işlemi sistem tarafından reddedildi; iptal yapılmadı."
+        raise
+    if res.get("duplicate"):
+        return f"Bu sipariş daha önce iptal edilmiş (referans {res['id']}); tekrar iptal yapılmadı."
+    return f"Siparişiniz iptal edildi: {order['id']} (referans {res['id']})."
+
+
 async def _recover_refund(
     gw: Gateway,
     tracer: Tracer,
@@ -1153,7 +1211,7 @@ async def invoke(body: InvokeBody, traceparent: str | None = Header(default=None
 def _status_of(reply: str) -> str:
     """Structured status derived from the reply (the demo planner has no separate result model)."""
     low = reply.casefold()
-    if "tamamlandı" in low and "tamamlanmadı" not in low:
+    if ("tamamlandı" in low and "tamamlanmadı" not in low) or "iptal edildi" in low:
         return "completed"
     if "onay süreci başlatıldı" in low:
         return "pending_approval"

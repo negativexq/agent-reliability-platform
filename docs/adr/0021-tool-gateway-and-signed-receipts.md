@@ -493,6 +493,29 @@ can lose money or let false evidence count is fixed; anything else goes to
 missing evidence; allowed is not committed; an uncertain side effect is never dropped) rather
 than more case-by-case fixes.
 
+### As built: invariant tests (2026-12-09)
+
+`tests/unit/test_receipt_invariants.py` checks the three rules above on 3,000 executions
+generated from fixed seeds: calls with every decision, mode and upstream answer (success, error,
+no answer, tool error, unknown), reconcile receipts that agree or not, closing receipts that
+count right or wrong, and spans that report the calls truly or not. Receipts are then taken
+away to leave a hole, and the chain's verified head stops before it.
+
+- **Evidence never gains trust from missing evidence.** With a hole, the result is never PASS
+  or matched, no check of the tool path reads at a higher trust level, and no reconciliation
+  appears that the whole evidence lacked.
+- **Allowed is not committed.** PASS, matched, or an `authenticated` `tool_called` on a span
+  the agent reports completed need a successful answer from the tool or a `committed`
+  reconcile receipt.
+- **An uncertain side effect is never dropped.** A call of unknown outcome is reconciled,
+  awaited, or named in a problem, and a completed one never passes before it is reconciled.
+
+The first rule found one hole, fixed in `trace_receipt_match` 1.7.0. A reconcile receipt
+counted once the chain was verified through it, but a later receipt of the trace could still be
+missing, and that one could be a reconcile receipt that disagrees. A `committed` then read as
+`authenticated` while the evidence against it had not arrived. A reconciliation now counts only
+over a chain verified through the trace's last receipt. The other two rules held.
+
 ## Rejected
 
 - **A proxy hosted by the platform.** It would put the control plane in the path of every

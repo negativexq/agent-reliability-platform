@@ -430,7 +430,8 @@ def test_guardrail_endpoints_and_policy_templates(api):
     assert "token" not in d  # dry run never issues capability tokens
 
     policies = {p["version"]: p for p in api.get("/guardrails/policies") if p["agent"] == "customer-service"}
-    assert policies["4.0.0"]["critical_tools"] == ["execute_refund"] and not policies["1.0.0"]["declared"]
+    assert policies["4.0.0"]["critical_tools"] == ["cancel_order", "execute_refund"]
+    assert not policies["1.0.0"]["declared"]
 
     t = api.get("/policy-templates", params={"risk_level": "critical"})
     assert [x["risk_level"] for x in t if x["recommended"]] == ["critical"]

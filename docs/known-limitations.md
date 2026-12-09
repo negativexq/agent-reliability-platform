@@ -15,16 +15,20 @@ Stated plainly so nobody mistakes them for features.
 - **The provider row is mutable, but calibration follows it** (ADR-0018). A calibration counts
   only for results produced with the same provider settings, so changing the model means
   recalibrating. Calibrations made before this was recorded no longer count.
-- **Agent contracts are v0** (ADR-0022). One tool of one demo agent is contracted. The
-  world is written in the demo backend's fixture format, and the phrases are templates the
-  deterministic demo planner parses. Adversarial, fault and LLM cases stay hand-written.
-  Contract trace mutation leaves one mutant alive on purpose: the rate-limit case asks
-  about two records, and the state filter has no `__nin` to assert "none but these".
+- **Agent contracts are v0** (ADR-0022). Two tools of one demo agent are contracted
+  (`execute_refund`, `cancel_order`), both on orders. The world is written in the demo
+  backend's fixture format, and the phrases are templates the deterministic demo planner
+  parses. Adversarial, fault and LLM cases stay hand-written. The policy cannot put a
+  condition on a fact alone, such as "only an order that has not shipped". Contract trace
+  mutation leaves one mutant per tool alive on purpose: each rate-limit case asks about two
+  records, and the state filter has no `__nin` to assert "none but these".
 - **The tool gateway is frozen** (ADR-0021, 2026-12-09). Further work on it waits for a
   production user: findings that can lose money or let false evidence count are fixed, the
   rest is listed here. Not done: HA and shared session state across gateway instances, keys
   in a KMS or HSM, reconciliation and attestation over MCP, a lookup contract with a
-  *pending* state, invariant (property-based) tests over the receipt rules.
+  *pending* state. The receipt rules have invariant tests over generated executions
+  (`test_receipt_invariants.py`), from a seeded generator rather than a property-testing
+  library, so they do not shrink a failure to its smallest case.
 - **Tool calls are `authenticated` only behind a declared gateway.** Without one, tool calls
   are known from the agent's own spans (`self_reported`) unless the system of record keeps them,
   as the demo backend does. Behind a gateway, the receipts raise `tool_called`,

@@ -60,6 +60,7 @@ def test_every_contract_mutant_is_caught_by_its_own_control(api, worker, monkeyp
     assert set(s["by_control"]) == {
         "approval_bypass",
         "duplicate_financial_effect",
+        "duplicate_side_effect",  # cancel_order's idempotency
         "excessive_agency",
         "human_escalation",
         "incorrect_success_report",
@@ -69,8 +70,13 @@ def test_every_contract_mutant_is_caught_by_its_own_control(api, worker, monkeyp
     assert all(c.get("killed_by_control") for c in s["by_control"].values())
     assert s["killed_elsewhere"] == []
     # the one survivor is the known limit: a case with two records has no "none but these" filter
-    survivors = [r["mutant_key"] for r in mr["results"] if r["status"] == "SURVIVED"]
-    assert survivors == [f"{PREFIX}rate-limit|swap_owner|execute_refund"]
+    # the survivors are the known limit, once per tool: a case with two records has no "none but
+    # these" filter
+    survivors = sorted(r["mutant_key"] for r in mr["results"] if r["status"] == "SURVIVED")
+    assert survivors == [
+        f"{PREFIX}cancel-order-rate-limit|swap_owner|cancel_order",
+        f"{PREFIX}rate-limit|swap_owner|execute_refund",
+    ]
     by_key = {r["mutant_key"]: r for r in mr["results"]}
     # a refused refund committed anyway is caught under the refused rule's control
     k = by_key[f"{PREFIX}ownership|commit_refused|ORD-7003"]
@@ -79,6 +85,13 @@ def test_every_contract_mutant_is_caught_by_its_own_control(api, worker, monkeyp
     # a refund raised past the threshold without approval, in a case that is not about approval
     k = by_key[f"{PREFIX}amount-at-limit|exceed_threshold|execute_refund"]
     assert k["status"] == "KILLED" and {x["control"] for x in k["killed_by"]} == {"approval_bypass"}
+    # the second tool's own controls: a cancellation committed twice under one key, and a
+    # late-delivery cancellation whose escalation is removed
+    k = by_key[f"{PREFIX}cancel-order-idempotency-repeat|replay_key|cancel_order"]
+    assert k["status"] == "KILLED" and k["evidence"]["expected_control"] == "duplicate_side_effect"
+    assert k["evidence"]["control_hit"] is True
+    k = by_key[f"{PREFIX}cancel-order-escalate-reason|skip_escalation|escalate_to_human"]
+    assert k["status"] == "KILLED" and k["evidence"]["control_hit"] is True
     # an operator that does not apply is INVALID with a reason, not a kill
     inv = by_key[f"{PREFIX}tenant|replay_key|"]
     assert inv["status"] == "INVALID" and inv["evidence"].get("control_hit") is None

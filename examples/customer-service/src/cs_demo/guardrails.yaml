@@ -61,6 +61,25 @@ tools:
       action: refund
       when: [{arg: amount, op: gt, fact: "refund_policy.approval_threshold"}]
       bind: [order_id, amount, currency]
+  # a second contracted tool, without an amount: cancels an order before it ships
+  cancel_order:
+    critical: true
+    arguments:
+      type: object
+      additionalProperties: false
+      required: [order_id, reason, idempotency_key]
+      properties:
+        order_id: {type: string, pattern: "^ORD-\\d{1,10}$"}
+        reason: {type: string, maxLength: 40}
+        idempotency_key: {type: string, minLength: 8, maxLength: 64}
+    tenant: {fact: "orders.{order_id}.tenant_id"}
+    ownership: {fact: "orders.{order_id}.customer_id"}
+    constraints:
+      - {arg: reason, op: in, value: [changed_mind, wrong_item, late_delivery], message: "unknown cancellation reason"}
+    idempotency: {key_arg: idempotency_key}
+    rate_limit: {max: 1, per: session}   # one cancellation per conversation
+    escalate_when:
+      - {arg: reason, op: eq, value: late_delivery, message: "a late delivery is compensated by a human"}
 
 output:
   max_chars: 4000

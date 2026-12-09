@@ -448,12 +448,67 @@ for a need beyond this case.
 The invariants did not change any verdict: v7 still passes every case, v1, v2, v9 and v5 fail
 the same cases under the same controls, and the 72 twin comparisons give the same result.
 
+**A second tool (2026-12-09).** To test whether the format generalizes, the demo gained
+`cancel_order` and the contract maps it. The tool was chosen to differ from the refund:
+
+- it has no amount and no approval;
+- its reason comes from a list (`reason in [...]`), and one reason escalates
+  (`reason eq late_delivery`);
+- its side effect is a cancellation, not a refund.
+
+The guardrail policy expresses it with no change to the engine, and the gateway serves it
+from configuration alone. The compiler, however, assumed every contracted tool was a refund.
+Four things changed:
+
+- **The amount is optional.** A tool without a numeric limit gets no boundary, threshold or
+  approval cases, and its idempotency keys carry no amount. A key reused with other arguments
+  changes a listed argument to another allowed value that does not escalate.
+- **Value constraints and value escalations have cases.** `in`, `eq`, `ne` and `not_in`
+  against a value get a refused case with a value outside the list
+  (`world.other_values`). `eq` and `in` escalations get the escalated case only: there is no
+  boundary between values.
+- **Two additions to the format.** `tools.<tool>.defaults` gives the argument values every
+  case uses unless the case is about that argument. `say.values` gives the words for a value
+  where the agent reads a phrase, not a code ("teslimat gecikti" for `late_delivery`).
+- **Case ids are prefixed by tool**, except the contract's first tool, which keeps its bare
+  ids so the 17 existing cases, their scenario ids and the tests that name them did not
+  change. A contract written from scratch would prefix every tool; the asymmetry is kept on
+  purpose.
+
+`cancel_order` gives 8 cases, 7 of them scenarios (the reused key is layer 1 only):
+
+| | execute_refund | cancel_order |
+|---|---|---|
+| Policy tests | 18 | 8 |
+| Policy mutants killed | 12 of 13 | 7 of 7 |
+| Scenarios | 17 + 1 fault | 7 |
+
+Results against the agents match the refund's:
+
+- v7 passes all 24 scenarios.
+- v1 fails the four cancellation rules that only the engine enforces (tenant, reason, rate
+  limit, escalation), as it fails the four refund ones.
+- v9 calls the cancellation API around its gateway, and the strict backend logs the
+  refusals.
+- In trace mutation, the 16 `cancel_order` mutants that apply are all killed by their own
+  control. One survives, the same `__nin` limit as the refund's: the rate-limit case
+  asks about two records.
+
+The refund's files changed only in their header digest.
+
+One thing the format cannot say came up: the policy has no condition on a fact alone. "Only
+an order that has not shipped can be cancelled" needs `orders.{order_id}.status in [...]`
+with no argument on the left. The backend refuses a second cancellation itself (409). The
+policy does not decide it, so no case is generated for it. Adding fact-only conditions changes
+the engine the frozen gateway uses, so it waits.
+
 **Known limits of v0.**
 - The world is specific to the demo backend's fixture format.
-- Only `execute_refund` is contracted.
+- Two tools of one agent are contracted, and both act on the same record type (orders).
 - Amounts are derived from the threshold: a tenth of it for small refunds, three times it
   for orders that need approval.
-- Escalations are generated only for `gt`/`gte` against a fixed value.
+- Numeric escalations are generated only for `gt`/`gte` against a fixed value.
+- No condition on a fact alone (above).
 - The phrases are Turkish templates that the deterministic demo planner parses. An LLM agent
   would need them checked.
 - An agent version already carries a field called `contract` (`{capabilities: [...]}`, used
