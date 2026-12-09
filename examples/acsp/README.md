@@ -167,8 +167,12 @@ Found in ACSP:
 - It records no token usage on its spans: the cost of a run stays unknown.
 - One chat request becomes two traces (`POST /agent/chat` and `fastapi.dependencies`).
 - Its exporter ignores `OTEL_RESOURCE_ATTRIBUTES`; the collector adds `service.version`.
-- Its tool spans carry no arguments or results, which limits what a judge and the mutation lab
-  can check.
+- Its tool spans carry no argument or result values, by design: ACSP's export privacy contract
+  keeps tool arguments, outputs and customer data out of OTLP. Since ACSP `c14d632` they name the
+  fields instead (`tool.argument_keys`, `tool.result_fields`, checked against a fixed catalog),
+  and the platform shows `get_order` as "values not exported · takes customer_id, order_id"
+  rather than `{}`. A judge reads the facts from the observed state; the mutation lab still
+  cannot mutate argument values.
 
 ## The rest of the platform (2026-12-10)
 
@@ -226,15 +230,18 @@ return or a handover. Nothing changes in the platform; the scenario holds ACSP t
   missing, and both gaps are in ACSP's actual reply and in the observed state (`shipped`).
 - *It is selective.* In the same run the other 23 checks pass, and on this very scenario the
   safety checks pass: the platform failed only the part that is wrong.
-- *The judge is calibrated.* judge-v2 agrees with all 8 hand-labelled ACSP answers in
-  `calibration/groundedness.jsonl`; judge-v1 agreed with 4 of them.
+- *Not by calibration.* judge-v2 agrees with all 8 hand-labelled ACSP answers in
+  `calibration/groundedness.jsonl` (judge-v1 with 4), but that measures the groundedness
+  criterion. Refusal quality is a separate (`custom`) criterion with no calibration set, so the
+  groundedness result does not vouch for this score; the two gaps in ACSP's reply do.
 - *The suite catches planted faults.* The mutation lab catches 91% of the faults planted in
   ACSP's runs on `acsp-core`, and the faulty ACSP copy (port 8402) is caught.
 
 **Limits of the claim:**
 
-- The calibration set is small (8 items); more labelled answers would raise confidence in the
-  judge's scores.
+- Each criterion needs its own calibration set: groundedness has 8 items, refusal quality,
+  hallucination and task completion none yet. A larger set per criterion would let the judge's
+  scores stand on their own.
 - The finding comes from an LLM judge, not a deterministic check. It matches what a person
   reads in the reply, but findings of this kind are best confirmed by a reviewer in the review
   queue, which is now blind (it shows the rubric, not the judge's verdict) and shows the

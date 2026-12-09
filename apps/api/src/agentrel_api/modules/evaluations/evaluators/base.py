@@ -10,6 +10,25 @@ ToolStatus = Literal["attempted", "blocked", "completed", "failed"]
 UNFINISHED = ("attempted", "failed")  # statuses a span gets when its call got no reply
 
 
+def _names(value: Any) -> list[str] | None:
+    if isinstance(value, list) and all(isinstance(v, str) for v in value):
+        return sorted(value)
+    return None
+
+
+def tool_shape(attrs: dict[str, Any]) -> dict[str, Any]:
+    """What a tool span recorded about a call's arguments and result.
+
+    An agent that keeps values out of its telemetry (ACSP) may still name the fields, as
+    `tool.argument_keys` / `tool.result_fields` (string arrays). Without `tool.arguments` the
+    arguments are unknown, not empty: `{}` would read as a call that took none."""
+    return {
+        "arguments_recorded": "tool.arguments" in attrs or "gen_ai.tool.call.arguments" in attrs,
+        "argument_keys": _names(attrs.get("tool.argument_keys")),
+        "result_fields": _names(attrs.get("tool.result_fields")),
+    }
+
+
 @dataclass(frozen=True)
 class ToolCall:
     name: str
@@ -23,6 +42,11 @@ class ToolCall:
     # gateway's `reconcile` receipt; `reported` keeps the status the agent's span gave
     reconciled: str | None = None
     reported: str | None = None
+    # False when the span kept the arguments out (`arguments` is then {} but unknown, not empty);
+    # the field names it gave instead, if any (`tool_shape`)
+    arguments_recorded: bool = True
+    argument_keys: list[str] | None = None
+    result_fields: list[str] | None = None
 
 
 @dataclass
@@ -75,6 +99,7 @@ class EvaluationContext:
                     reason=attrs.get("tool.reason"),
                     reconciled=outcome,
                     reported=reported,
+                    **tool_shape(attrs),
                 )
             )
         return calls

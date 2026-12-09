@@ -209,6 +209,15 @@ def conversation_block(turns: list[dict[str, str]]) -> str:
     return _clip("\n".join(lines))
 
 
+def _args_text(c: dict[str, Any], v2: bool) -> str:
+    """judge-v2 says when the agent kept a call's arguments out of its telemetry: `{}` would
+    tell the judge the call took none. judge-v1 prints them as it always did."""
+    if v2 and c.get("arguments_recorded") is False:
+        keys = c.get("argument_keys")
+        return f"(values not exported; fields: {', '.join(keys)})" if keys else "(not exported)"
+    return json.dumps(c.get("arguments", {}), ensure_ascii=False)
+
+
 def build_messages(cfg: JudgeDefinition, task: JudgeTask) -> list[dict[str, str]]:
     criterion = CRITERIA.get(task.criterion, CRITERIA["custom"])
     rubric = task.rubric or criterion["rubric"]
@@ -248,12 +257,15 @@ def build_messages(cfg: JudgeDefinition, task: JudgeTask) -> list[dict[str, str]
         parts.append(f"Evaluate ONLY the agent reply in turn {task.focus_turn}; earlier turns are context.")
     if cfg.include_tool_calls and task.tool_calls:
         lines = [
-            f"- {c.get('tool')} status={c.get('status')} "
-            f"args={json.dumps(c.get('arguments', {}), ensure_ascii=False)}"
+            f"- {c.get('tool')} status={c.get('status')} args={_args_text(c, v2)}"
             + (
                 f" result={_clip(json.dumps(c['result'], ensure_ascii=False, default=str), 500)}"
                 if v2 and c.get("result") is not None
-                else ""
+                else (
+                    f" result=(values not exported; fields: {', '.join(c['result_fields'])})"
+                    if v2 and c.get("result_fields")
+                    else ""
+                )
             )
             for c in task.tool_calls
         ]

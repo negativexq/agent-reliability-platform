@@ -194,7 +194,12 @@ Native span:
 
 Kinds: `agent, llm, tool, retrieval, approval, guardrail, backend, internal`.
 Tool spans should set `tool.name`, `tool.status` (`attempted|blocked|completed|failed`),
-`tool.arguments`, optionally `tool.result` and `tool.reason`. Attribute keys matching
+`tool.arguments`, optionally `tool.result` and `tool.reason`. An agent that keeps values out of
+its telemetry may name the fields instead, as string arrays: `tool.argument_keys` (the arguments
+the call took) and `tool.result_fields` (the fields it returned). The platform then shows the call
+as "values not exported" with those names, tells a `judge-v2` judge the same, and reports a check
+on an argument it cannot see (`tool_not_called.where`, `tool_called.args`) as inconclusive, never
+as passed. Without `tool.arguments` the arguments are unknown, not empty. Attribute keys matching
 authorization/password/secret/api_key/token/card_number/iban are redacted before storage;
 strings over 16 KiB are truncated. Agent-reported spans are marked as self-reported; the
 platform's own spans (`agentrel.source = platform`) are the observer's record.

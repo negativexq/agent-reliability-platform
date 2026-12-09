@@ -45,7 +45,7 @@ curl -X POST localhost:8000/api/v1/model-providers -H "Authorization: Bearer $KE
 
 | | `judge-v1` | `judge-v2` (default for new judges) |
 |---|---|---|
-| tool calls | name, status, arguments | the same, plus the result the trace reports |
+| tool calls | name, status, arguments | the same, plus the result the trace reports; a call whose values the agent did not export reads "values not exported" with the field names it gave (`tool.argument_keys`, `tool.result_fields`), not `args={}` |
 | system state | the changes the run made | the changes, plus the whole observed state after the run |
 | request context | none | the fields the caller set (`agent_input`, e.g. `customer_id`) |
 

@@ -20,6 +20,7 @@ from agentrel_api.core.config import get_settings
 from agentrel_api.core.db import session_scope, utcnow
 from agentrel_api.core.errors import Conflict, NotFound, ValidationFailed, brief_errors
 from agentrel_api.modules.audit.service import record
+from agentrel_api.modules.evaluations.evaluators.base import tool_shape
 from agentrel_api.modules.evaluations.evaluators.semantic import LlmServices
 from agentrel_api.modules.judges.agreement import judge_agreement
 from agentrel_api.modules.judges.criteria import CRITERIA
@@ -631,6 +632,7 @@ def execution_material(db: Session, ex: Any) -> dict[str, Any]:
                     "status": a.get("tool.status", "completed"),
                     "arguments": a.get("tool.arguments") or {},
                     "result": a.get("tool.result"),
+                    **tool_shape(a),
                 }
             )
     return {

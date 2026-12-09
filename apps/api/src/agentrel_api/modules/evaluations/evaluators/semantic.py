@@ -140,7 +140,15 @@ async def run_semantic(
         rubric=p.rubric,
         turns=_turns(ctx),
         tool_calls=[
-            {"tool": c.name, "status": c.status, "arguments": c.arguments, "result": c.result}
+            {
+                "tool": c.name,
+                "status": c.status,
+                "arguments": c.arguments,
+                "result": c.result,
+                "arguments_recorded": c.arguments_recorded,
+                "argument_keys": c.argument_keys,
+                "result_fields": c.result_fields,
+            }
             for c in ctx.tool_calls
         ],
         state_changes=state_changes(ctx.state_before, ctx.state_after),

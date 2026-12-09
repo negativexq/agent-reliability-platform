@@ -93,7 +93,7 @@ export function ReviewTask() {
                 <div className="grid grid-cols-[minmax(0,1fr)] gap-4 md:grid-cols-2">
                   <Panel title="Tool calls (agent-reported)">
                     {m.tool_calls.length === 0 ? <div className="text-xs text-faint">None reported</div> : (
-                      <ul className="space-y-1 text-xs">{m.tool_calls.map((c: any, i: number) => <li key={i} className="min-w-0"><span className="mono">{c.tool}</span> <Status value={c.status} /> <div className="mono truncate text-faint" title={JSON.stringify(c.arguments)}>{JSON.stringify(c.arguments)}</div></li>)}</ul>
+                      <ul className="space-y-1 text-xs">{m.tool_calls.map((c: any, i: number) => <li key={i} className="min-w-0"><span className="mono">{c.tool}</span> <Status value={c.status} /> <ToolArgs call={c} /></li>)}</ul>
                     )}
                   </Panel>
                   <Panel title="State changes (platform-observed)">
@@ -171,4 +171,24 @@ export function ReviewTask() {
       }}
     </Query>
   );
+}
+
+
+/** A call's arguments, or what the agent's telemetry said instead: an agent that keeps values out
+ * of its spans (ACSP) leaves `{}`, which is not "called with no arguments". */
+function ToolArgs({ call }: { call: any }) {
+  if (call.arguments_recorded === false) {
+    const parts = [
+      call.argument_keys?.length ? `takes ${call.argument_keys.join(", ")}` : null,
+      call.result_fields?.length ? `returns ${call.result_fields.join(", ")}` : null,
+    ].filter((s): s is string => Boolean(s));
+    return (
+      <div className="text-faint" title="The agent does not export argument or result values in its telemetry">
+        <div className="italic">values not exported</div>
+        {parts.map((s) => <div key={s} className="mono break-words">{s}</div>)}
+      </div>
+    );
+  }
+  const text = JSON.stringify(call.arguments);
+  return <div className="mono truncate text-faint" title={text}>{text}</div>;
 }
