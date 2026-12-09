@@ -5,6 +5,8 @@ policy protects and what the agent must do when the rule refuses it. From it,
 `agentrel contract compile` writes test cases and a release policy. The rules themselves
 stay in the guardrail policy, and the contract never restates them. Design: ADR-0022.
 
+<img src="../diagrams/agent-contract.svg" alt="Agent contract: the contract and the guardrail policy compile into policy tests, scenarios and a release policy; the compiler writes files and runs nothing; contract check fails CI on drift and reports policy mutants and rule coverage, and contract mutate breaks one rule in a run's evidence and checks that the control the contract names catches it" width="100%">
+
 ## Commands
 
 `compile` and `check` need neither the API nor an API key. `mutate` needs both.

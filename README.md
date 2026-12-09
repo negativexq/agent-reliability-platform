@@ -217,6 +217,13 @@ are checked against the agent's trace. See [tool gateways and signed receipts](d
 
 <img src="docs/diagrams/tool-gateway.svg" alt="Tool gateway: the agent calls a tool through the gateway with its own credential; the gateway decides, calls the HTTP tool with a capability token or the MCP server with its own OAuth token, and signs a hash-chained receipt for every call, refusals included; the platform verifies the chain and checkpoints, matches each receipt to the agent's tool span, and counts matched calls as authenticated" width="100%">
 
+An agent contract names, for each critical tool, the control each rule of its guardrail policy
+protects. `agentrel contract compile` turns it into policy tests, scenarios and a release
+policy, and mutation checks that each control catches the rule it guards. See
+[agent contracts](docs/guides/agent-contracts.md).
+
+<img src="docs/diagrams/agent-contract.svg" alt="Agent contract: the contract and the guardrail policy compile into policy tests, scenarios and a release policy; the compiler writes files and runs nothing; contract check fails CI on drift and reports policy mutants and rule coverage, and contract mutate breaks one rule in a run's evidence and checks that the control the contract names catches it" width="100%">
+
 The diagrams are drawn by [`docs/diagrams/build_diagrams.py`](docs/diagrams/build_diagrams.py).
 
 ## Quickstart
@@ -365,6 +372,7 @@ blocked and refused promotion, or the job fails. See the [CI/CD guide](docs/guid
 | **Personal data** | Masking before storage and before judge prompts, a workspace policy (email, phone, your own RE2 rules), masking inside the agent (SDK, OpenTelemetry exporter), `pii_leak` that still catches a masked leak, a retention period for production traces and deletion on request | [Personal data](docs/guides/personal-data.md) |
 | **Guardrails** | `agentrel-guardrails`, a deterministic runtime engine for input, tool and output controls with single-use capability tokens | [Guardrails](docs/guides/guardrails.md) |
 | **Tool receipts** | `agentrel-gateway` decides each tool call with the guardrail policy, calls the tool with its own credentials and signs a receipt (DSSE, Ed25519) per call, spooled to disk before the agent gets its answer. The platform verifies the signature and the hash chain, lists gaps and conflicts, and keeps receipts immutable. Each evaluation and each monitored production trace of an agent behind a gateway is matched to its receipts: a trace that hides or misreports a call fails, and tool checks that match become `authenticated` (`verified` where the tool signed its result). Chain conflicts, gaps and missing checkpoints open findings and alerts; the console lists gateways with their health, keys and custody. Tools of MCP servers go through the same gateway, over HTTP or MCP, with the gateway as their OAuth client (client credentials) | [Tool receipts](docs/guides/tool-receipts.md) |
+| **Agent contracts** | Per critical tool, the control each policy rule protects; compiles policy tests, scenarios and a release policy, with policy and trace mutation that check each control catches its rule | [Agent contracts](docs/guides/agent-contracts.md) |
 | **Business approvals** | Approvals bound to the exact action and amount | [Approvals](docs/guides/approvals.md) |
 | **Policies** | Versioned YAML: quality bars, must-never-happen rules, latency and cost, regressions, security, judge and test-strength requirements | [Policy spec](docs/guides/policy-spec.md) |
 | **Releases & environments** | Image-bound artifacts, gated promotion, protected environments and rollback | [Deployments](docs/guides/deployments.md) |

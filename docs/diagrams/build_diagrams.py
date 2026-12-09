@@ -501,11 +501,152 @@ def tool_gateway() -> str:
     )
 
 
+# --- agent contract -----------------------------------------------------------------------------
+
+
+def agent_contract() -> str:
+    b: list[str] = []
+    W, H = 1240, 620
+
+    # What the contract compiles from: the rules stay in the policy.
+    b += node(
+        40,
+        50,
+        240,
+        130,
+        "Agent contract",
+        "contracts/*.yaml: the world,\nthe phrases, and per tool the\ncontrol, side effect and\nhand-over",
+        color=BRAND,
+    )
+    b += node(
+        40,
+        210,
+        240,
+        120,
+        "Guardrail policy",
+        "guardrails.yaml: the rules,\nthe same ones the gateway\nenforces at run time",
+        color=VIOLET,
+    )
+
+    # The compiler.
+    b += [box(350, 50, 380, 280, rx=14)]
+    b += [
+        dot(369, 74, BRAND, pulse=True),
+        text(381, 78.5, "Compile", size=14, weight=600, cls="t"),
+        text(716, 78.5, "agentrel contract compile", cls="m mut", anchor="end"),
+    ]
+    b += steps(
+        366,
+        112,
+        [
+            "take each rule of a contracted tool",
+            "build a record on which it decides",
+            "write a policy test and a scenario",
+            "assert the contract's invariants",
+            "write the release policy",
+        ],
+        BRAND,
+        gap=40,
+    )
+    b += [
+        text(384, 129, "tenant, ownership, limits, rate, escalation"),
+        text(384, 169, "at and just past each boundary"),
+        text(384, 209, "the case says which control catches it"),
+        text(384, 249, "in every case: approval, duplicates"),
+        text(384, 289, "writes files, runs nothing"),
+    ]
+
+    # What it writes.
+    b += node(
+        800,
+        50,
+        400,
+        82,
+        "Policy tests",
+        "the engine on facts: no agent, no backend",
+        color=VIOLET,
+        tag="layer 1",
+    )
+    b += node(
+        800,
+        150,
+        400,
+        82,
+        "Scenarios",
+        "the agent in a sandbox; each assertion names\nthe control that should catch a failure",
+        color=INFO,
+        tag="layer 2",
+    )
+    b += node(
+        800,
+        250,
+        400,
+        82,
+        "Release policy",
+        "the contract's controls, zero critical failures",
+        color=PASS,
+        tag="gate",
+    )
+
+    # What makes the cases worth trusting.
+    b += [box(40, 420, 1160, 170, rx=14)]
+    b += [
+        dot(59, 444, WARN),
+        text(71, 448.5, "Checks", size=14, weight=600, cls="t"),
+        text(1186, 448.5, "contract check in CI, contract mutate on a run", cls="m mut", anchor="end"),
+    ]
+    cards = [
+        ("Policy mutants", "check", "break one rule of the policy;\na policy test must notice", VIOLET),
+        ("Drift", "check", "a generated file that differs\nfrom what the contract writes\nfails CI", BRAND),
+        ("Coverage", "check", "every rule of a contracted\ntool has at least one case", PASS),
+        (
+            "Trace mutation",
+            "mutate",
+            "break one rule in a run's\nrecorded evidence; the control\nthe contract names must catch it",
+            INFO,
+        ),
+    ]
+    for i, (title, cmd, sub, color) in enumerate(cards):
+        x = 60 + i * 285
+        b += [
+            f'<rect x="{x}" y="470" width="265" height="100" rx="9" fill="{SUBTLE}" stroke="{LINE}"/>',
+            dot(x + 16, 492, color, 4),
+            text(x + 28, 496.5, title, size=13, weight=600, cls="t"),
+            text(x + 251, 496.5, cmd, size=11, cls="m mut", anchor="end"),
+        ]
+        b += [text(x + 14, 520 + j * 17, s) for j, s in enumerate(sub.split("\n"))]
+
+    # Edges.
+    b += beam(curve(280, 115, 350, 150), BRAND, 3, speed="fast", arrow="brand")
+    b += beam(curve(280, 270, 350, 230), VIOLET, 3, speed="fast", arrow="violet")
+    b += beam(curve(730, 130, 800, 91), VIOLET, 2.5, arrow="violet")
+    b += beam(curve(730, 190, 800, 191), INFO, 2.5, arrow="info")
+    b += beam(curve(730, 250, 800, 291), PASS, 2.5, arrow="pass")
+    # each beam lands on the panel above the card that uses it
+    b += beam(vcurve(160, 330, 192, 420), VIOLET, 2.5, speed="slow", arrow="violet", dashed=True)
+    b.append(label(196, 380, "copies with one rule broken", VIOLET, anchor="start"))
+    b += beam(vcurve(540, 330, 620, 420), WARN, 2.5, speed="slow", arrow="warn")
+    b.append(label(608, 380, "the files, again", WARN, anchor="start"))
+    b += beam(vcurve(1000, 332, 1047, 420), INFO, 2.5, speed="slow", arrow="info")
+    b.append(label(1046, 380, "a run of an agent version", INFO, anchor="start"))
+
+    return svg(
+        W,
+        H,
+        b,
+        "Agent contract: the contract and the guardrail policy compile into policy tests, scenarios and "
+        "a release policy; the compiler writes files and runs nothing; contract check fails CI on drift "
+        "and reports policy mutants and rule coverage, and contract mutate breaks one rule in a run's "
+        "evidence and checks that the control the contract names catches it",
+    )
+
+
 def main() -> None:
     for name, draw in (
         ("architecture", architecture),
         ("release-loop", release_loop),
         ("tool-gateway", tool_gateway),
+        ("agent-contract", agent_contract),
     ):
         (OUT / f"{name}.svg").write_text(draw())
         print(f"wrote docs/diagrams/{name}.svg")
