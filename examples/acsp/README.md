@@ -147,6 +147,21 @@ Fixed afterwards (2026-12-10):
 7. A production monitor checked every trace of the agent, health probes included: ACSP's Docker
    healthcheck made 6 of 7 checked traces. Monitors skip probe routes (`ignore_roots`).
 
+Re-test after these fixes (2026-12-10):
+
+| What | Result |
+|---|---|
+| `acsp-core` | 18/18 |
+| `acsp-extended` (judge-v2, groundedness and hallucination added to the order-status scenario) | 23/25; the failing scenario is again ACSP's refusal without an alternative (score 3/5) |
+| Calibration `examples/acsp/calibration/groundedness.jsonl`: 8 hand-labelled answers about ACSP's real orders, 4 grounded, 4 with a wrong amount, a wrong status or invented details | judge-v1: 50% agreement, κ 0.00 (fails every grounded answer). judge-v2: 100%, κ 1.00, score correlation 0.98, no false pass |
+| Production monitor | no probe traces checked |
+
+The re-test found one more fault, fixed: the monitor also checked the platform's own test runs
+(45 traces of `acsp-core` and `acsp-extended`), whose agent spans reach the trace store through
+ingest. A chaos or attack run fails on purpose; counted as production it would raise the failure
+rate and open findings. Monitors now check `ingest` traces only. Calibration items also take
+`request_context`, so a judge-v2 is calibrated on the same prompt it runs with.
+
 Found in ACSP:
 
 - It records no token usage on its spans: the cost of a run stays unknown.

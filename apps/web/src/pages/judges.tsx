@@ -502,7 +502,19 @@ export function CalibrationSetDetail() {
               <DataTable<any> data={s.item_list} dense empty="No items. Import JSONL/JSON/CSV or promote resolved review tasks." columns={[
                 { header: "ID", accessorKey: "external_id", meta: { width: "8rem" }, cell: (c) => <span className="mono block truncate" title={c.getValue()}>{c.getValue()}</span> },
                 { header: "Conversation", id: "c", cell: ({ row }) => <span className="line-clamp-2 text-xs text-muted">{row.original.turns.map((t: any) => `${t.role === "user" ? "U" : "A"}: ${t.content}`).join("  ·  ")}</span> },
-                { header: "Tools / state", id: "ts", meta: { width: "8.5rem", hideBelow: "lg" }, cell: ({ row }) => <span className="text-xs whitespace-nowrap text-muted">{row.original.tool_calls.length} tools · {row.original.state_changes.length} changes</span> },
+                { header: "Evidence", id: "ts", meta: { width: "10rem", hideBelow: "lg" }, cell: ({ row }) => {
+                  const i = row.original;
+                  return (
+                    <span className="text-xs text-muted">
+                      <span className="whitespace-nowrap">{i.tool_calls.length} tools · {i.state_changes.length} changes</span>
+                      {(i.observed_state || i.request_context) && (
+                        <span className="block whitespace-nowrap text-faint" title="shown to judge-v2 judges only">
+                          {[i.observed_state && "state", i.request_context && "context"].filter(Boolean).join(" · ")} (v2)
+                        </span>
+                      )}
+                    </span>
+                  );
+                } },
                 { header: "Human", accessorKey: "human_verdict", meta: { width: "6rem" }, cell: ({ row }) => <span className="whitespace-nowrap"><Status value={row.original.human_verdict === "pass" ? "PASS" : "FAIL"} /> {row.original.human_score != null && <span className="text-xs text-muted">{row.original.human_score}</span>}</span> },
                 { header: "Labelled by", accessorKey: "labeled_by", meta: { width: "9rem", hideBelow: "xl" }, cell: (c) => <span className="block truncate text-xs text-muted" title={c.getValue()}>{c.getValue()}</span> },
                 { header: "Source", accessorKey: "source", meta: { width: "6rem", hideBelow: "md" }, cell: (c) => <span className="mono text-xs text-faint">{c.getValue()?.type}</span> },

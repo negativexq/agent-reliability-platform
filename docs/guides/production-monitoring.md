@@ -108,6 +108,9 @@ AGENTREL_API_KEY=... uv run python -m agentrel_api.traffic --environment staging
 - **Sampling** is deterministic: a trace is checked when the hash of `monitor id:trace id` falls
   under `sample_rate`. The same trace always gets the same answer, so a re-sent trace is never
   counted twice.
+- **Only production traffic is checked.** An evaluation run's traces (also the agent spans that
+  reach them through ingest) are not: a chaos or attack run fails on purpose, and counted here it
+  would raise the failure rate and open findings.
 - **Probe traces are skipped.** A trace whose root span name matches a pattern in
   `ignore_roots` (fnmatch: `* /health*`) is not checked. New monitors start with the common
   health, readiness and metrics routes (`* /health`, `* /healthz`, `* /ready`, `* /readyz`,

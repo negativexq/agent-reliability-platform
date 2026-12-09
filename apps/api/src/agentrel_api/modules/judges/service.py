@@ -196,6 +196,7 @@ class CalibrationItemIn(BaseModel):
     tool_calls: list[dict[str, Any]] = Field(default_factory=list)
     state_changes: list[dict[str, Any]] = Field(default_factory=list)
     observed_state: dict[str, Any] | None = None
+    request_context: dict[str, Any] | None = None
     reference: str | None = None
     human_verdict: str = Field(pattern=r"^(pass|fail)$")
     human_score: float | None = None
@@ -327,6 +328,7 @@ def add_items(
                 "tool_calls": item.tool_calls,
                 "state_changes": item.state_changes,
                 "observed_state": item.observed_state,
+                "request_context": item.request_context,
                 "reference": item.reference,
                 "human_verdict": item.human_verdict,
                 "human_score": item.human_score,
@@ -414,6 +416,7 @@ def _item_task(cs: CalibrationSet, item: CalibrationItem) -> JudgeTask:
         tool_calls=item.tool_calls or [],
         state_changes=item.state_changes or [],
         observed_state=item.observed_state,
+        request_context=item.request_context,
         reference=item.reference,
     )
 

@@ -1,4 +1,4 @@
-"""calibration item observed state (judge-v2)
+"""calibration item observed state and request context (judge-v2)
 
 Revision ID: 0029
 Revises: 0028
@@ -19,11 +19,12 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    op.add_column(
-        "calibration_items",
-        sa.Column("observed_state", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
-    )
+    for column in ("observed_state", "request_context"):
+        op.add_column(
+            "calibration_items", sa.Column(column, postgresql.JSONB(astext_type=sa.Text()), nullable=True)
+        )
 
 
 def downgrade() -> None:
+    op.drop_column("calibration_items", "request_context")
     op.drop_column("calibration_items", "observed_state")

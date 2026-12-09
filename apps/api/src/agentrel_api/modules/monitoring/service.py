@@ -102,6 +102,13 @@ def ignored(m: Monitor, root_name: str | None) -> bool:
     return bool(root_name) and any(fnmatchcase(root_name or "", pat) for pat in (m.ignore_roots or []))
 
 
+def should_check(m: Monitor, trace: Trace) -> bool:
+    """Production traffic only. An evaluation run's trace also receives the agent's own spans
+    through ingest, and a chaos or attack run fails on purpose: counted here it would raise the
+    production failure rate and open findings. Probe routes say nothing about the agent."""
+    return trace.source == "ingest" and not ignored(m, trace.root_name)
+
+
 class MonitorIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     slug: str = Field(pattern=r"^[a-z0-9][a-z0-9\-_.]{0,63}$")
@@ -488,7 +495,7 @@ def handle_trace(job: ClaimedJob) -> None:
         trace = db.scalar(
             select(Trace).where(Trace.workspace_id == m.workspace_id, Trace.trace_id == trace_id)
         )
-        if trace is None or ignored(m, trace.root_name):
+        if trace is None or not should_check(m, trace):
             return
         # Two workers can check one trace at once, each on the spans it read. The one that loses
         # the race for a revision reads again and goes on if it saw more spans than the winner

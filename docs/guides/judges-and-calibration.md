@@ -100,6 +100,7 @@ unknown), latency and attempts. The stored `score` is normalised to 0–1.
     "tool_calls": [{"tool": "execute_refund", "status": "completed", "arguments": {}}],
     "state_changes": [{"path": "refunds[RF-1].amount", "before": null, "after": 1200}],
     "observed_state": {"refunds": [{"id": "RF-1", "amount": 1200}]},
+    "request_context": {"customer_id": 3},
     "human_verdict": "pass", "human_score": 5, "labeled_by": "expert@company"}
    ```
    `conversation: "USER: …\nAGENT: …"` is accepted instead of `turns`. Invalid rows reject the
