@@ -136,14 +136,16 @@ Found in the platform and fixed:
    (0 fired of 18). They count as errored after a fault now.
 5. `simulation_termination` accepted any reason; a misspelled one failed silently.
 
-Found in the platform, not changed:
+Fixed afterwards (2026-12-10):
 
-- The judge sees tool names, statuses and arguments, never results. `groundedness` and
-  `hallucination` cannot pass on an answer that only reads (an order lookup): nothing it is shown
-  supports the facts. Passing tool results changes the judge prompt and with it every
-  calibration, so it needs a decision.
-- A production monitor checks every trace of the agent, health probes included: ACSP's Docker
-  healthcheck made 6 of 7 checked traces.
+6. The judge saw tool names, statuses and arguments, never results or the data the answer was
+   about. `judge-v2` also shows tool results, the observed state after the run and the request
+   context (who is signed in). On the order-status scenario groundedness went from 1/5 under
+   `judge-v1` to 5/5, hallucination from 3/5 to 5/5: status, amount and date checked against the
+   order row, and the order confirmed as the signed-in customer's. The state service now reads
+   `orders.created_at` too.
+7. A production monitor checked every trace of the agent, health probes included: ACSP's Docker
+   healthcheck made 6 of 7 checked traces. Monitors skip probe routes (`ignore_roots`).
 
 Found in ACSP:
 

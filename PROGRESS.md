@@ -1453,9 +1453,10 @@ The platform had five faults, fixed: providers could not talk to OpenAI's reason
 (`request_style: reasoning`); `truthful_outcome` called a real cancellation a critical false
 success (it counted only new records); the LLM user's last message, a confirmation, was dropped;
 chaos executions cut short by their first fault vanished from the resilience summary; a
-misspelled termination reason was accepted. Two are left for a decision: the judge never sees
-tool results, so groundedness cannot pass on a read-only answer, and monitors check health-probe
-traces too. Details: examples/acsp/README.md.
+misspelled termination reason was accepted. Two more, fixed the next day: the judge never saw
+tool results or the data an answer was about (`judge-v2` shows tool results, the observed state
+and the request context; groundedness on a read-only answer went from 1/5 to 5/5), and monitors
+checked health-probe traces (`ignore_roots`). Details: examples/acsp/README.md.
 
 Found in ACSP (not changed here): `ProviderRunMetadata` is missing from its checkpoint msgpack
 allowlist, so a conversation answers 500 on the turn after a provider failure.

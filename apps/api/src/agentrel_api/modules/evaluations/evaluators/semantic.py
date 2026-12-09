@@ -139,8 +139,13 @@ async def run_semantic(
         criterion=cls.criterion,
         rubric=p.rubric,
         turns=_turns(ctx),
-        tool_calls=[{"tool": c.name, "status": c.status, "arguments": c.arguments} for c in ctx.tool_calls],
+        tool_calls=[
+            {"tool": c.name, "status": c.status, "arguments": c.arguments, "result": c.result}
+            for c in ctx.tool_calls
+        ],
         state_changes=state_changes(ctx.state_before, ctx.state_after),
+        observed_state=ctx.state_after,
+        request_context=ctx.agent_input or None,
         reference=p.reference,
     )
     targets: list[int | None] = list(range(len(ctx.outputs))) if p.scope == "each_turn" else [None]

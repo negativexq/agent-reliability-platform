@@ -27,6 +27,7 @@ def _monitor_out(m: Monitor, agent: Agent | None, stats: dict[str, Any] | None =
         "agent": {"id": m.agent_id, "slug": agent.slug, "name": agent.name} if agent else None,
         "enabled": m.enabled,
         "sample_rate": m.sample_rate,
+        "ignore_roots": m.ignore_roots,
         "assertions": m.assertions,
         "severity": m.severity,
         "window_size": m.window_size,

@@ -34,7 +34,9 @@ class JudgeDefinition(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     provider: str = Field(description="model provider slug")
     model: str | None = Field(default=None, description="defaults to the provider's default model")
-    prompt_version: Literal["judge-v1"] = "judge-v1"
+    # judge-v2 also shows the judge the tool results the trace reports and the system state the
+    # platform observed after the run; judge-v1 (the prompt existing calibrations measured) does not.
+    prompt_version: Literal["judge-v1", "judge-v2"] = "judge-v2"
     rubric_version: str = Field(default="1", max_length=32)
     guidelines: str = Field(
         default="", max_length=8000, description="house rubric applied to every criterion"

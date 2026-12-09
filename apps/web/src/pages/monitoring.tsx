@@ -71,8 +71,8 @@ export function MonitorsPage() {
 }
 
 type Draft = Record<string, any>;
-const BLANK: Draft = { name: "", slug: "", description: "", agent: "", enabled: true, sample_rate: 1, severity: "high", assertions: [{ type: "tool_not_called" }], window_size: 50, baseline_size: 200, min_increase: 0.1 };
-const EDITABLE = ["name", "description", "enabled", "sample_rate", "severity", "assertions", "window_size", "baseline_size", "min_increase"];
+const BLANK: Draft = { name: "", slug: "", description: "", agent: "", enabled: true, sample_rate: 1, ignore_roots: ["* /health", "* /health/*", "* /healthz", "* /ready", "* /readyz", "* /livez", "* /ping", "* /metrics"], severity: "high", assertions: [{ type: "tool_not_called" }], window_size: 50, baseline_size: 200, min_increase: 0.1 };
+const EDITABLE = ["name", "description", "enabled", "sample_rate", "ignore_roots", "severity", "assertions", "window_size", "baseline_size", "min_increase"];
 
 /** /monitors/new and /monitors/:id/edit */
 export function MonitorEditor() {
@@ -94,9 +94,10 @@ function MonitorForm({ initial, id }: { initial: Draft; id?: string }) {
   const save = useMutation({
     mutationFn: () => {
       const assertions = v.assertions.map((a: any) => Object.fromEntries(Object.entries(a).filter(([, x]) => x !== undefined)));
+      const field = (k: string) => (k === "assertions" ? assertions : k === "ignore_roots" ? (v.ignore_roots ?? []).map((s: string) => s.trim()).filter(Boolean) : v[k]);
       return id
-        ? api(`/monitors/${id}`, { method: "PATCH", json: Object.fromEntries(EDITABLE.map((k) => [k, k === "assertions" ? assertions : v[k]])) })
-        : post("/monitors", { ...Object.fromEntries(EDITABLE.map((k) => [k, k === "assertions" ? assertions : v[k]])), slug: v.slug, agent: v.agent });
+        ? api(`/monitors/${id}`, { method: "PATCH", json: Object.fromEntries(EDITABLE.map((k) => [k, field(k)])) })
+        : post("/monitors", { ...Object.fromEntries(EDITABLE.map((k) => [k, field(k)])), slug: v.slug, agent: v.agent });
     },
     meta: { success: id ? "Monitor saved" : "Monitor created" },
     onSuccess: (m: any) => {
@@ -136,6 +137,9 @@ function MonitorForm({ initial, id }: { initial: Draft; id?: string }) {
               <PercentInput value={v.sample_rate} onChange={(x) => set({ sample_rate: x ?? 1 })} aria-label="Sample rate" />
             </Field>
             <Field label="Description" hint="optional" className="sm:col-span-2"><Input value={v.description} onChange={(e) => set({ description: e.target.value })} /></Field>
+            <Field label="Skip traces named" hint="one pattern per line, * matches anything; health and readiness probes say nothing about the agent" className="sm:col-span-2">
+              <Textarea className="mono" rows={3} value={(v.ignore_roots ?? []).join("\n")} onChange={(e) => set({ ignore_roots: e.target.value.split("\n") })} aria-label="Skip traces named" />
+            </Field>
           </div>
         </FormSection>
         <FormSection title="Checks" description="Each sampled trace must pass these. Only checks a trace alone can answer are offered: what the agent said, which tools it called and with what, events, latency and personal data.">

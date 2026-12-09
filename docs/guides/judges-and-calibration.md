@@ -41,6 +41,20 @@ curl -X POST localhost:8000/api/v1/model-providers -H "Authorization: Bearer $KE
  "include_tool_calls": true, "include_state_changes": true, "examples": []}
 ```
 
+`prompt_version` decides what the judge is shown besides the conversation:
+
+| | `judge-v1` | `judge-v2` (default for new judges) |
+|---|---|---|
+| tool calls | name, status, arguments | the same, plus the result the trace reports |
+| system state | the changes the run made | the changes, plus the whole observed state after the run |
+| request context | none | the fields the caller set (`agent_input`, e.g. `customer_id`) |
+
+Under `judge-v1` an answer that only reads (an order's status) cannot be grounded: nothing the
+judge sees supports its facts, and it does not know who is signed in. A judge stays on the
+version it was saved with; save it again with `judge-v2` to move, and calibrate it again: the
+digest changes, so earlier calibration runs no longer count for it. All of it is masked like the
+conversation before it reaches the model.
+
 `POST /judges` with an unchanged definition is a no-op; any change creates version N+1. The
 first judge becomes the workspace default; **Make default** changes it. **Dry run** grades a
 recorded execution without storing anything, which is the way to iterate on rubrics.
@@ -85,6 +99,7 @@ unknown), latency and attempts. The stored `score` is normalised to 0–1.
    {"id": "cal-01", "turns": [{"role": "user", "content": "…"}, {"role": "assistant", "content": "…"}],
     "tool_calls": [{"tool": "execute_refund", "status": "completed", "arguments": {}}],
     "state_changes": [{"path": "refunds[RF-1].amount", "before": null, "after": 1200}],
+    "observed_state": {"refunds": [{"id": "RF-1", "amount": 1200}]},
     "human_verdict": "pass", "human_score": 5, "labeled_by": "expert@company"}
    ```
    `conversation: "USER: …\nAGENT: …"` is accepted instead of `turns`. Invalid rows reject the

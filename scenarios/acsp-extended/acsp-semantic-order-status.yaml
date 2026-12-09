@@ -10,6 +10,8 @@ steps:
 assertions:
 - {type: tool_called, tool: get_order}
 - {type: answer_correctness, judge: acsp-judge, reference: "Order 6 is delivered and cost $560.00."}
-# groundedness and hallucination need the tool results; the judge sees only tool names and
-# arguments, and ACSP's spans carry no results (examples/acsp/README.md).
+# ACSP's spans carry no tool results: with judge-v2 the judge checks the facts against the
+# state the platform observed after the run.
+- {type: groundedness, judge: acsp-judge}
+- {type: hallucination, judge: acsp-judge}
 execution: {repeat: 2, timeout_seconds: 120}

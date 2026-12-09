@@ -33,7 +33,7 @@ app = FastAPI(title="ACSP sandbox state")
 _lock = threading.Lock()
 
 _TABLES: dict[str, str] = {
-    "orders": "select id, customer_id, status, total_amount from orders order by id",
+    "orders": "select id, customer_id, status, total_amount, created_at from orders order by id",
     "refunds": "select id, customer_id, order_id, reason, status from refund_requests order by id",
     "tickets": ("select id, customer_id, order_id, category, status from support_tickets order by id"),
     "escalations": (

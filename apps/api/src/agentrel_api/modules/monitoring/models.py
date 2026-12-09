@@ -52,6 +52,9 @@ class Monitor(IdMixin, CreatedMixin, Base):
     # Share of the agent's traces that are checked, decided by a hash of the trace id so the
     # same trace is always in or out of the sample.
     sample_rate: Mapped[float] = mapped_column(Float)
+    # Traces whose root span name matches one of these patterns (fnmatch, e.g. "* /health*")
+    # are not checked: health and readiness probes say nothing about the agent.
+    ignore_roots: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default="[]")
     # Scenario-style assertions, limited to checks a trace alone can answer (ONLINE_EVALUATORS).
     assertions: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
     severity: Mapped[str] = mapped_column(String(16), default="high")  # for checks that name none

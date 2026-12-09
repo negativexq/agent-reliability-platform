@@ -422,6 +422,7 @@ async def execute_case(
         turn_latencies_ms=out.turn_latencies_ms,
         fixture=case.get("fixture", {}),
         inputs=out.inputs,
+        agent_input=case.get("agent_input") or {},
         simulation=out.simulation,
         faults=out.faults,
     )

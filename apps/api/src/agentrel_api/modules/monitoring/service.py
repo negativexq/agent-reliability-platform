@@ -32,7 +32,8 @@ import re
 from collections import Counter
 from collections.abc import Sequence
 from datetime import datetime, timedelta
-from typing import Any
+from fnmatch import fnmatchcase
+from typing import Annotated, Any
 from uuid import UUID
 
 import yaml
@@ -82,6 +83,25 @@ _TRACE_SAMPLES = 20
 # ----------------------------------------------------------------------------- definitions
 
 
+# Probe routes a load balancer or orchestrator calls every few seconds: checking them only
+# dilutes a monitor's failure rate. New monitors skip them unless told otherwise.
+DEFAULT_IGNORE_ROOTS = [
+    "* /health",
+    "* /health/*",
+    "* /healthz",
+    "* /ready",
+    "* /readyz",
+    "* /livez",
+    "* /ping",
+    "* /metrics",
+]
+IgnoreRoots = Annotated[list[Annotated[str, Field(min_length=1, max_length=200)]], Field(max_length=50)]
+
+
+def ignored(m: Monitor, root_name: str | None) -> bool:
+    return bool(root_name) and any(fnmatchcase(root_name or "", pat) for pat in (m.ignore_roots or []))
+
+
 class MonitorIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     slug: str = Field(pattern=r"^[a-z0-9][a-z0-9\-_.]{0,63}$")
@@ -90,6 +110,7 @@ class MonitorIn(BaseModel):
     agent: str = Field(min_length=1, description="agent slug or id")
     enabled: bool = True
     sample_rate: float = Field(default=1.0, gt=0, le=1)
+    ignore_roots: IgnoreRoots = Field(default_factory=lambda: list(DEFAULT_IGNORE_ROOTS))
     assertions: list[dict[str, Any]] = Field(min_length=1, max_length=50)
     severity: Severity = "high"
     window_size: int = Field(default=50, ge=10, le=1000)
@@ -108,6 +129,7 @@ class MonitorPatch(BaseModel):
     description: str | None = Field(default=None, max_length=2000)
     enabled: bool | None = None
     sample_rate: float | None = Field(default=None, gt=0, le=1)
+    ignore_roots: IgnoreRoots | None = None
     assertions: list[dict[str, Any]] | None = Field(default=None, min_length=1, max_length=50)
     severity: Severity | None = None
     window_size: int | None = Field(default=None, ge=10, le=1000)
@@ -466,7 +488,7 @@ def handle_trace(job: ClaimedJob) -> None:
         trace = db.scalar(
             select(Trace).where(Trace.workspace_id == m.workspace_id, Trace.trace_id == trace_id)
         )
-        if trace is None:
+        if trace is None or ignored(m, trace.root_name):
             return
         # Two workers can check one trace at once, each on the spans it read. The one that loses
         # the race for a revision reads again and goes on if it saw more spans than the winner

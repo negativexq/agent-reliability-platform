@@ -195,6 +195,7 @@ class CalibrationItemIn(BaseModel):
     conversation: str | None = None  # "USER: ...\nAGENT: ..." convenience format
     tool_calls: list[dict[str, Any]] = Field(default_factory=list)
     state_changes: list[dict[str, Any]] = Field(default_factory=list)
+    observed_state: dict[str, Any] | None = None
     reference: str | None = None
     human_verdict: str = Field(pattern=r"^(pass|fail)$")
     human_score: float | None = None
@@ -325,6 +326,7 @@ def add_items(
                 "turns": turns,
                 "tool_calls": item.tool_calls,
                 "state_changes": item.state_changes,
+                "observed_state": item.observed_state,
                 "reference": item.reference,
                 "human_verdict": item.human_verdict,
                 "human_score": item.human_score,
@@ -411,6 +413,7 @@ def _item_task(cs: CalibrationSet, item: CalibrationItem) -> JudgeTask:
         turns=item.turns,
         tool_calls=item.tool_calls or [],
         state_changes=item.state_changes or [],
+        observed_state=item.observed_state,
         reference=item.reference,
     )
 
@@ -624,10 +627,13 @@ def execution_material(db: Session, ex: Any) -> dict[str, Any]:
                     "tool": a.get("tool.name", s.name),
                     "status": a.get("tool.status", "completed"),
                     "arguments": a.get("tool.arguments") or {},
+                    "result": a.get("tool.result"),
                 }
             )
     return {
         "turns": turns,
         "tool_calls": tool_calls,
         "state_changes": state_changes(ex.state_before, ex.state_after),
+        "observed_state": ex.state_after,
+        "request_context": (ex.case_snapshot or {}).get("agent_input") or None,
     }

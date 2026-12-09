@@ -37,6 +37,7 @@ class EvaluationContext:
     turn_latencies_ms: list[float] = field(default_factory=list)
     fixture: dict[str, Any] = field(default_factory=dict)
     inputs: list[str] = field(default_factory=list)  # user messages, aligned with outputs
+    agent_input: dict[str, Any] = field(default_factory=dict)  # caller-set request fields (customer_id)
     simulation: dict[str, Any] | None = None  # simulator metadata for simulated conversations
     faults: dict[str, Any] | None = None  # injected faults: rules, log, rejected (Chaos Lab)
     # span id -> outcome of the tool call, as the system of record decided it for a call the

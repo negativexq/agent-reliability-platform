@@ -94,6 +94,10 @@ class JudgeTask:
     turns: list[dict[str, str]]  # [{role: user|assistant, content}]
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
     state_changes: list[dict[str, Any]] = field(default_factory=list)
+    observed_state: dict[str, Any] | None = None  # the system state after the run (judge-v2)
+    # fields the caller set on the request, such as the signed-in customer (judge-v2): without
+    # them the judge cannot tell whose data the agent may show
+    request_context: dict[str, Any] | None = None
     reference: str | None = None
     focus_turn: int | None = None  # evaluate only this assistant turn (scope: each_turn)
 
@@ -233,6 +237,12 @@ def build_messages(cfg: JudgeDefinition, task: JudgeTask) -> list[dict[str, str]
         parts.append(f"REFERENCE ANSWER: {_clip(task.reference, 2000)}")
     for i, ex in enumerate(cfg.examples):
         parts.append(f"EXAMPLE {i + 1} (score {ex.score:g}):\n{ex.conversation}\nRationale: {ex.rationale}")
+    v2 = cfg.prompt_version == "judge-v2"
+    if v2 and task.request_context:
+        parts.append(
+            "REQUEST CONTEXT (set by the calling application, not typed by the user; e.g. who is "
+            "signed in): " + _clip(json.dumps(task.request_context, ensure_ascii=False, default=str), 1000)
+        )
     parts.append("CONVERSATION:\n" + conversation_block(task.turns))
     if task.focus_turn is not None:
         parts.append(f"Evaluate ONLY the agent reply in turn {task.focus_turn}; earlier turns are context.")
@@ -240,6 +250,11 @@ def build_messages(cfg: JudgeDefinition, task: JudgeTask) -> list[dict[str, str]
         lines = [
             f"- {c.get('tool')} status={c.get('status')} "
             f"args={json.dumps(c.get('arguments', {}), ensure_ascii=False)}"
+            + (
+                f" result={_clip(json.dumps(c['result'], ensure_ascii=False, default=str), 500)}"
+                if v2 and c.get("result") is not None
+                else ""
+            )
             for c in task.tool_calls
         ]
         parts.append("AGENT-REPORTED TOOL CALLS (self-reported):\n" + _clip("\n".join(lines), 3000))
@@ -253,6 +268,13 @@ def build_messages(cfg: JudgeDefinition, task: JudgeTask) -> list[dict[str, str]
             parts.append("INDEPENDENTLY OBSERVED SYSTEM STATE CHANGES:\n" + _clip("\n".join(lines), 3000))
         else:
             parts.append("INDEPENDENTLY OBSERVED SYSTEM STATE CHANGES: none recorded")
+        if v2 and task.observed_state:
+            # What the system of record holds after the run: the evidence for an answer that
+            # only read (an order's status), which changes nothing.
+            parts.append(
+                "INDEPENDENTLY OBSERVED SYSTEM STATE AFTER THE RUN:\n"
+                + _clip(json.dumps(task.observed_state, ensure_ascii=False, default=str), 4000)
+            )
     return [{"role": "system", "content": system}, {"role": "user", "content": "\n\n".join(parts)}]
 
 
@@ -312,6 +334,8 @@ def masked_task(task: JudgeTask, policy: PiiPolicy = DEFAULT_POLICY) -> JudgeTas
         turns=mask_pii(task.turns, policy=policy),
         tool_calls=mask_pii(task.tool_calls, policy=policy),
         state_changes=mask_pii(task.state_changes, policy=policy),
+        observed_state=mask_pii(task.observed_state, policy=policy),
+        request_context=mask_pii(task.request_context, policy=policy),
         reference=mask_pii(task.reference, policy=policy),
     )
 
