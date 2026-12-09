@@ -34,6 +34,7 @@ STYLE = f"""
   .t {{ font-family: {SANS}; fill: {INK}; }}
   .m {{ font-family: {MONO}; fill: {INK}; }}
   .mut {{ fill: {MUTED}; }}
+  .lbl {{ paint-order: stroke; stroke: {CANVAS}; stroke-width: 5px; stroke-linejoin: round; }}
   .flow {{ stroke-dasharray: 6 8; animation: flow 1.6s linear infinite; }}
   .fast {{ animation-duration: 0.8s; }}
   .slow {{ animation-duration: 3.2s; }}
@@ -157,7 +158,8 @@ def beam(
 
 
 def label(x: float, y: float, s: str, color: str, anchor: str = "middle") -> str:
-    return text(x, y, s, size=11.5, cls="m", anchor=anchor, fill=color)
+    """A beam's label, with a halo of the canvas so a line passing under it cannot cut it."""
+    return text(x, y, s, size=11.5, cls="m lbl", anchor=anchor, fill=color)
 
 
 def curve(x1: float, y1: float, x2: float, y2: float) -> str:
@@ -294,7 +296,7 @@ def architecture() -> str:
     b.append(label(968, 470, "state", WARN, anchor="start"))
     # Receipts back to the platform.
     b += beam("M1000,246 C820,246 760,210 620,210", VIOLET, 2, speed="slow", arrow="violet")
-    b.append(label(800, 236, "signed receipts", VIOLET))
+    b.append(label(800, 258, "signed receipts", VIOLET))
 
     return svg(
         W,
@@ -483,11 +485,11 @@ def tool_gateway() -> str:
     b.append(label(305, 230, "answer", INFO))
     b += beam(curve(730, 140, 800, 106), INFO, 3, speed="fast", arrow="info")
     b += beam(curve(730, 180, 800, 264), PASS, 3, speed="fast", arrow="pass")
-    b.append(label(754, 226, "token", PASS, anchor="end"))
+    b.append(label(774, 190, "token", PASS, anchor="start"))
     b += beam("M535,340 L535,420", VIOLET, 2.5, speed="slow", arrow="violet")
     b.append(label(545, 385, "receipts, checkpoints", VIOLET, anchor="start"))
     b += beam("M155,240 C155,430 220,530 340,530", CYAN, 2.5, speed="slow", arrow="cyan")
-    b.append(label(174, 380, "trace spans", CYAN, anchor="start"))
+    b.append(label(188, 380, "trace spans", CYAN, anchor="start"))
 
     return svg(
         W,
@@ -628,7 +630,7 @@ def agent_contract() -> str:
     b += beam(vcurve(540, 330, 620, 420), WARN, 2.5, speed="slow", arrow="warn")
     b.append(label(608, 380, "the files, again", WARN, anchor="start"))
     b += beam(vcurve(1000, 332, 1047, 420), INFO, 2.5, speed="slow", arrow="info")
-    b.append(label(1046, 380, "a run of an agent version", INFO, anchor="start"))
+    b.append(label(1006, 380, "a run of an agent version", INFO, anchor="end"))
 
     return svg(
         W,
