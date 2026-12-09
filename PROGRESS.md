@@ -1371,7 +1371,8 @@ was a refund, and changed in four ways:
 - later tools' case ids are prefixed with the tool's name.
 
 Results:
-- 26/26 policy tests pass, 19/20 policy mutants are killed, and 18/18 rules have a case;
+- 26/26 policy tests pass, 19/20 policy mutants are killed, and 18/18 rules have a case
+  (20/20 since the currency case was fixed, see below);
 - v7 passes all 24 scenarios;
 - v1 fails the four cancellation rules only the engine enforces;
 - v9's cancellations are refused by the strict backend;
@@ -1386,6 +1387,16 @@ executions and check three rules: missing evidence never adds trust, allowed is 
 and an uncertain side effect is never dropped. The first rule found a hole, fixed in
 `trace_receipt_match` 1.7.0. A reconcile receipt counted once the chain was verified through
 it, even with a later receipt of the trace still missing, and that receipt could disagree.
+
+A cleanup pass after the full run left no known survivor and no type error:
+- the currency survivor was a case gap, not a dead rule. The case sent USD, which the
+  argument schema refuses first; it now keeps the call in TRY and puts USD on the order, so
+  the constraint decides. Policy mutants: 20/20 killed;
+- the state filter gained `__nin`, and a case about two records asserts nothing lands outside
+  them. Contract trace mutation on v7: 60 killed, 0 survived;
+- `pii.py` had 7 mypy errors (its match protocol did not fit `re.Match`), and the demo
+  examples had 4 more. `make typecheck` and CI never looked there; both now type-check the
+  guardrails package and every Python example.
 
 ## Next recommended step
 

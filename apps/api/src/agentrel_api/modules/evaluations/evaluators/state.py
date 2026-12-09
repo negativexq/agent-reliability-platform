@@ -141,6 +141,9 @@ def _term(value: Any, op: str, expected: Any) -> bool | None:
     if op == "in":
         hits = [_same(value, e) for e in expected]
         return True if any(h is True for h in hits) else None if None in hits else False
+    if op == "nin":  # "none but these" turned around: no value of the list
+        hits = [_same(value, e) for e in expected]
+        return False if any(h is True for h in hits) else None if None in hits else True
     if is_null(value):
         return None  # "amount > 5000" of an amount the call left empty is unknown, not false
     a: Any = value
@@ -155,7 +158,7 @@ def _term(value: Any, op: str, expected: Any) -> bool | None:
 
 
 def match_filter(record: dict[str, Any], flt: dict[str, Any] | None) -> bool | None:
-    """Declarative filter: `field`, `field__gt|gte|lt|lte|ne|in|isnull`, terms joined by "and".
+    """Declarative filter: `field`, `field__gt|gte|lt|lte|ne|in|nin|isnull`, terms joined by "and".
 
     Three-valued: True (every term holds), False (some term does not), None (no term fails but
     some cannot be decided). Undecided means the record lacks the field, or holds a value the
@@ -168,7 +171,7 @@ def match_filter(record: dict[str, Any], flt: dict[str, Any] | None) -> bool | N
     unknown = False
     for key, expected in (flt or {}).items():
         field, _, op = key.partition("__")
-        if op not in ("", "eq", "ne", "in", "isnull", *_ORDER):
+        if op not in ("", "eq", "ne", "in", "nin", "isnull", *_ORDER):
             raise ValueError(f"unknown filter operator '{op}'")
         ok = _term(templating.lookup(record, field, _MISSING), op, expected)
         if ok is False:
@@ -191,7 +194,17 @@ def split_matches(
     return hits, unsure
 
 
-_OP_TEXT = {"": "=", "eq": "=", "ne": "≠", "gt": ">", "gte": "≥", "lt": "<", "lte": "≤", "in": "in"}
+_OP_TEXT = {
+    "": "=",
+    "eq": "=",
+    "ne": "≠",
+    "gt": ">",
+    "gte": "≥",
+    "lt": "<",
+    "lte": "≤",
+    "in": "in",
+    "nin": "not in",
+}
 
 
 def describe_filter(flt: dict[str, Any]) -> str:

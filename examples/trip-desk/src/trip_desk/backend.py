@@ -314,7 +314,7 @@ def get_booking(body: Lookup, x_sandbox_id: str = Header()) -> dict[str, Any]:
     with _lock:
         if b["pnr"] not in s["verified"]:
             s["verified"].append(b["pnr"])
-    f = next((f for f in s["flights"] if f["flight"] == b["flight"]), {})
+    f: dict[str, Any] = next((f for f in s["flights"] if f["flight"] == b["flight"]), {})
     out = {k: v for k, v in b.items() if k != "surname"}
     out["flight_details"] = f
     return out

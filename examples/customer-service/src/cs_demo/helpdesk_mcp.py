@@ -24,7 +24,7 @@ import os
 import secrets
 import time
 from collections import deque
-from typing import Any
+from typing import Any, cast
 from urllib.parse import unquote
 
 import httpx
@@ -302,4 +302,6 @@ def mount(app: FastAPI) -> None:
     app.add_api_route("/.well-known/oauth-authorization-server", authorization_server, methods=["GET"])
     app.add_api_route("/oauth/token", token, methods=["POST"])
     app.add_api_route("/oauth/authorize", authorize, methods=["GET"])
-    app.add_route(PATH, endpoint, methods=["GET", "POST", "DELETE"], include_in_schema=False)
+    # Starlette serves a callable that is neither a function nor a method as a raw ASGI app;
+    # its type hints only describe request handlers, hence the cast.
+    app.add_route(PATH, cast(Any, endpoint), methods=["GET", "POST", "DELETE"], include_in_schema=False)

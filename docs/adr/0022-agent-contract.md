@@ -387,7 +387,7 @@ adds risk and buys nothing v0 needs. Both alternatives below remain rejected for
 | What | Result |
 |---|---|
 | Policy tests (layer 1) | 18/18 pass |
-| Policy mutants | 12/13 killed. The survivor is real: the argument schema allows only `TRY`, so the policy's `currency eq` constraint never decides anything |
+| Policy mutants | 12/13 killed. We first read the survivor as a rule that never decides. It was a case gap, fixed later (see *The last survivors* below) |
 | Coverage | 11/11 rules of `execute_refund` have a case |
 | v7-governed (the engine, strict backend) | 17/17 cases pass |
 | v1 (hand-written checks, before the policy) | fails exactly `tenant`, `currency-differs`, `rate-limit` and `escalate-amount`: the four rules only the engine enforces |
@@ -440,10 +440,10 @@ It differs from section 4 in four ways:
 | Killed only by an assertion without that control | 12 | 0 |
 | Survived | 6 | 1 |
 
-The one survivor is a known limit. The rate-limit case asks about two records, and the
-state filter has no "none but these" operator (`__nin`), so nothing asserts that a side
-effect stays on them. Adding the operator changes a filter four evaluators share. It waits
-for a need beyond this case.
+The one survivor was a known limit at the time. The rate-limit case asks about two records,
+and the state filter had no "none but these" operator (`__nin`), so nothing asserted that a
+side effect stays on them. The operator was added later (see *The last survivors* below),
+and the mutant is now killed.
 
 The invariants did not change any verdict: v7 still passes every case, v1, v2, v9 and v5 fail
 the same cases under the same controls, and the 72 twin comparisons give the same result.
@@ -491,8 +491,8 @@ Results against the agents match the refund's:
 - v9 calls the cancellation API around its gateway, and the strict backend logs the
   refusals.
 - In trace mutation, the 16 `cancel_order` mutants that apply are all killed by their own
-  control. One survives, the same `__nin` limit as the refund's: the rate-limit case
-  asks about two records.
+  control. One survived, the same `__nin` limit as the refund's: the rate-limit case
+  asks about two records. It is now killed (below).
 
 The refund's files changed only in their header digest.
 
@@ -514,6 +514,20 @@ the engine the frozen gateway uses, so it waits.
 - An agent version already carries a field called `contract` (`{capabilities: [...]}`, used
   by the OWASP checks). It is unrelated, and the name collision should be resolved before
   contracts reach the API.
+
+### The last survivors: a case gap and a missing operator (2026-12-09)
+
+The `currency-differs` case sent the refund in `USD`. The argument schema allows only `TRY`,
+so the schema refused the call before the currency rule ran, and dropping the rule changed
+nothing. The rule is not dead, though: it refuses a `TRY` refund of an order kept in another
+currency. A case for an `eq` rule against a record now keeps the call's value usual (the
+record default) and puts the other value on the record, falling back to the old form only
+when the schema refuses the usual value too. All 20 policy mutants are now killed.
+
+The same day the state filter gained `__nin` ("none of these"), shared by the four evaluators
+that read `where`. A case about two records asserts `order_id__nin: [both]` under the
+ownership control, so `swap_owner` on the rate-limit cases is killed. Trace mutation on v7
+now leaves no survivor: 60 killed, 0 survived.
 
 ## Open questions
 

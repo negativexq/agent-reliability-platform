@@ -115,6 +115,12 @@ def test_filter_equality_and_membership_are_three_valued():
     assert match_filter({"n": "3"}, {"n__in": [1, 3]}) is True
     assert match_filter({"n": "x"}, {"n__in": [1, 3]}) is None
     assert match_filter({}, {"n__isnull": True}) is True
+    # "none of these": the side effect of a two-record case must stay on its own records
+    assert match_filter({"id": "ORD-1"}, {"id__nin": ["ORD-1", "ORD-2"]}) is False
+    assert match_filter({"id": "ORD-9"}, {"id__nin": ["ORD-1", "ORD-2"]}) is True
+    assert match_filter({"n": "x"}, {"n__nin": [1, 3]}) is None
+    assert match_filter({"n": "3"}, {"n__nin": [1, 3]}) is False
+    assert match_filter({}, {"id__nin": ["ORD-1"]}) is None
     with pytest.raises(ValueError):
         match_filter({"n": 1}, {"n__like": 1})
 

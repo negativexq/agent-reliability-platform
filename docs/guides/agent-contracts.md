@@ -35,13 +35,13 @@ policy test fails. It also reports:
 ```
 drift: none
 policy tests: 26/26 pass
-policy mutants: 19/20 killed
-  survived: execute_refund: constraints[1] currency eq: dropped
+policy mutants: 20/20 killed
 coverage: 18/18 rules have a case
 ```
 
-The survivor above is a real finding. The argument schema already allows only `TRY`, so the
-currency constraint never decides anything.
+A case for an `eq` rule against a record keeps the call's value usual and puts the other value
+on the record. The argument schema allows only `TRY`, so a call in `USD` would be refused by
+the schema, and dropping the currency rule would change nothing.
 
 ## Trace mutation
 
@@ -70,12 +70,13 @@ the defect. The command exits 1 when a control catches none of its own mutants, 
 run has no case of the contract.
 
 ```
-mutation run …: score 0.9667 (58 killed, 2 survived)
+mutation run …: score 1.0 (60 killed, 0 survived)
   approval_bypass: 11 caught by it, 0 only elsewhere, 0 survived
   …
-  survived: scenario:contract-customer-service-cancel-order-rate-limit|swap_owner|cancel_order (unauthorized_action)
-  survived: scenario:contract-customer-service-rate-limit|swap_owner|execute_refund (unauthorized_action)
 ```
+
+A case about one record asserts that nothing lands on another record (`order_id__ne`). A
+case about two, such as the rate limit's, asserts the same with `order_id__nin`.
 
 The contract operators are not offered in the console's mutation dialog. They need the profile
 that only `contract mutate` sends.

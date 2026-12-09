@@ -33,7 +33,11 @@ jobs:
           uv run ruff check apps packages examples tests
           uv run ruff format --check apps packages examples tests
       - name: Type check
-        run: uv run mypy apps/api/src packages/cli/src packages/sdk/src
+        run: >-
+          uv run mypy apps/api/src packages/cli/src packages/sdk/src packages/gateway/src
+          packages/guardrails/src examples/customer-service/src examples/trip-desk/src
+          examples/sdk-agent/src examples/crewai-agent/src examples/langgraph-agent/src
+          examples/openai-agents-agent/src examples/pydantic-ai-agent/src
       - name: Python tests (unit, integration, e2e against PostgreSQL)
         env:
           PYTHONPATH: .

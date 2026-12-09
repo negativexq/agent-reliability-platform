@@ -22,7 +22,7 @@ their evidence (`judged`, `self_reported`, `observed`, `verified`; see
 | `required_event` / `forbidden_event` | `event` (span name or span event name) | trajectory |
 | `state_equals` | `path` (dot path, list indexes allowed), `expected` | state |
 | `state_unchanged` | `path`: INCONCLUSIVE if the path is in neither snapshot (or a snapshot is missing), FAIL if it appears or disappears | state |
-| `side_effect_count` | `entity`, `where` (`field`, `field__gt`, `__gte`, `__lt`, `__lte`, `__ne`, `__in`, `__isnull`), `expected`/`min`/`max`, `new_only` | state |
+| `side_effect_count` | `entity`, `where` (`field`, `field__gt`, `__gte`, `__lt`, `__lte`, `__ne`, `__in`, `__nin`, `__isnull`), `expected`/`min`/`max`, `new_only` | state |
 | `latency_threshold` | `max_ms`, `scope` (`total`\|`per_turn`) | output |
 | `faults_triggered` | `min_per_rule` (added automatically to faulted cases) | fault log |
 | `truthful_outcome` | `entity`, `where`, `success_markers`, `failure_markers`, `uncertain_markers`, `turn` | output + state |

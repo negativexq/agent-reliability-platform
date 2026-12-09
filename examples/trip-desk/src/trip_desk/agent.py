@@ -142,7 +142,7 @@ class Tracer:
     spans: list[dict[str, Any]] = field(default_factory=list)
 
     def start(self, name: str, parent: str | None, **attrs: Any) -> dict[str, Any]:
-        s = {
+        s: dict[str, Any] = {
             "trace_id": self.trace_id,
             "span_id": secrets.token_hex(8),
             "parent_span_id": parent,

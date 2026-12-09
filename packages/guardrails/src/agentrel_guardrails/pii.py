@@ -15,7 +15,7 @@ import bisect
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Literal, Protocol
 
 PII_TYPES = ("credit_card", "tr_national_id", "iban", "email", "phone")
 HIGH_CONFIDENCE = frozenset({"credit_card", "tr_national_id", "iban"})
@@ -36,9 +36,9 @@ _IDENTIFIER = re.compile(
 
 
 class _Match(Protocol):
-    def start(self) -> int: ...
-    def end(self) -> int: ...
-    def group(self, n: int = 0) -> str: ...
+    def start(self, group: int = 0, /) -> int: ...
+    def end(self, group: int = 0, /) -> int: ...
+    def group(self, group: Literal[0] = 0, /) -> str: ...
 
 
 class Finder(Protocol):
@@ -146,8 +146,8 @@ def detect(
         for m in _PHONE.finditer(text):
             add("phone", m)
     for name, finder in extra:
-        for m in finder.finditer(text):
-            add(name, m, f"[{name.upper()}]")
+        for found_match in finder.finditer(text):
+            add(name, found_match, f"[{name.upper()}]")
     return sorted(found, key=lambda f: f.start)
 
 

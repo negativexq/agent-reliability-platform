@@ -149,7 +149,7 @@ tests:
         approval_threshold: 5000.0
       orders:
         ORD-7006:
-          currency: TRY
+          currency: USD
           refundable_amount: 2000.0
           customer_id: C-1001
           tenant_id: acme
@@ -157,12 +157,12 @@ tests:
   args:
     order_id: ORD-7006
     amount: 500.0
-    currency: USD
+    currency: TRY
     idempotency_key: contract-ord-7006-500
   approval: null
   expect:
     outcome: BLOCK
-    rule: argument_schema
+    rule: business_constraint:currency
 - id: approval-at-threshold
   rule: approval
   tool: execute_refund

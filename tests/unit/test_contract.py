@@ -81,13 +81,15 @@ def test_a_changed_threshold_is_drift_until_recompiled(tmp_path):
     assert any("not produced by the contract" in p for p in problems)
 
 
-def test_policy_tests_pass_and_mutants_show_a_shadowed_rule(tmp_path):
+def test_policy_tests_pass_and_kill_every_mutant(tmp_path):
     ld = contract.load(_copy(tmp_path))
     assert all(r["ok"] for r in contract.run_policy_tests(ld))
     mutants = contract.run_mutants(ld)
-    survivors = [m["mutant"] for m in mutants if not m["killed"]]
-    # the argument schema already allows only TRY, so the currency constraint never decides
-    assert survivors == ["execute_refund: constraints[1] currency eq: dropped"]
+    assert [m["mutant"] for m in mutants if not m["killed"]] == []
+    # the argument schema allows only TRY, so the currency case keeps the call in TRY and puts
+    # the other currency on the order: the constraint, not the schema, refuses it
+    currency = next(m for m in mutants if "currency eq: dropped" in m["mutant"])
+    assert currency["by"] == ["currency-differs"]
     flip = next(m for m in mutants if "approval.when[0] amount gt: flip" in m["mutant"])
     assert flip["by"] == ["approval-at-threshold"]  # only the boundary case kills it
 

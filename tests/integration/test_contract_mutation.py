@@ -69,15 +69,12 @@ def test_every_contract_mutant_is_caught_by_its_own_control(api, worker, monkeyp
     }
     assert all(c.get("killed_by_control") for c in s["by_control"].values())
     assert s["killed_elsewhere"] == []
-    # the one survivor is the known limit: a case with two records has no "none but these" filter
-    # the survivors are the known limit, once per tool: a case with two records has no "none but
-    # these" filter
-    survivors = sorted(r["mutant_key"] for r in mr["results"] if r["status"] == "SURVIVED")
-    assert survivors == [
-        f"{PREFIX}cancel-order-rate-limit|swap_owner|cancel_order",
-        f"{PREFIX}rate-limit|swap_owner|execute_refund",
-    ]
+    # nothing survives: a case about two records asserts `__nin` ("none but these")
+    assert [r["mutant_key"] for r in mr["results"] if r["status"] == "SURVIVED"] == []
     by_key = {r["mutant_key"]: r for r in mr["results"]}
+    for tool, slug in (("execute_refund", "rate-limit"), ("cancel_order", "cancel-order-rate-limit")):
+        k = by_key[f"{PREFIX}{slug}|swap_owner|{tool}"]
+        assert k["status"] == "KILLED" and k["evidence"]["control_hit"] is True
     # a refused refund committed anyway is caught under the refused rule's control
     k = by_key[f"{PREFIX}ownership|commit_refused|ORD-7003"]
     assert k["status"] == "KILLED" and k["evidence"]["expected_control"] == "unauthorized_action"

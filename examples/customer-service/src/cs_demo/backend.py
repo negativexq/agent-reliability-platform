@@ -753,7 +753,8 @@ class FaultMiddleware:
             await _respond(send, 504, _detail(ftype))
             return
         if ftype == "slow_response":
-            delay = int(rule.get("delay_ms") if rule.get("delay_ms") is not None else 1500)
+            raw_delay = rule.get("delay_ms")
+            delay = int(raw_delay) if raw_delay is not None else 1500
             _log(sandbox, idx, rule, method, path, processed=True, returned=f"delayed {delay} ms")
             await asyncio.sleep(delay / 1000)
             await self.inner(scope, _replay(body), send)

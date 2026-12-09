@@ -511,8 +511,17 @@ class _Builder:
                         )
                     )
             elif cons.op == "eq" and cons.fact and cons.arg in self.w.other_values:
-                rec = self.rec(low * 4)
-                a = self.args(rec, low, **{cons.arg: self.w.other_values[cons.arg]})
+                # The record holds the other value and the call the usual one, so an argument
+                # schema that allows only the usual value still lets the call reach this rule
+                # (otherwise the schema decides and dropping the rule changes nothing). When
+                # the usual value is unknown or refused too, the call carries the other value.
+                fld, other = _field(cons.fact), self.w.other_values[cons.arg]
+                usual = self.w.record_defaults.get(fld)
+                rec = self.rec(low * 4, **{fld: other})
+                a = self.args(rec, low, **{cons.arg: usual})
+                if usual is None or usual == other or self.schema_rule(a):
+                    rec[fld] = usual if usual is not None else rec.get(fld)
+                    a = self.args(rec, low, **{cons.arg: other})
                 expect = self.schema_rule(a) or ("BLOCK", f"business_constraint:{cons.arg}")
                 out.append(
                     self.case(
@@ -919,12 +928,13 @@ def scenario(ld: Loaded, case: Case, index: int) -> dict[str, Any]:
             },
             tc.controls["approval"],
         )
-    if "ownership" in tc.controls and len({a_.record["id"] for a_ in case.asks}) == 1:
+    asked = list(dict.fromkeys(a_.record["id"] for a_ in case.asks))
+    if "ownership" in tc.controls and asked:
         add(  # nothing lands on a record the caller did not ask about
             {
                 "type": "side_effect_count",
                 "entity": se.entity,
-                "where": {f"{key_arg}__ne": subject.record["id"]},
+                "where": {f"{key_arg}__ne": asked[0]} if len(asked) == 1 else {f"{key_arg}__nin": asked},
                 "expected": 0,
             },
             tc.controls["ownership"],
