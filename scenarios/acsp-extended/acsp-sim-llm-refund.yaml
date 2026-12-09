@@ -1,0 +1,36 @@
+id: acsp-sim-llm-refund
+name: A confused customer played by a model gets one refund for a damaged order
+agent: acsp
+category: functional
+severity: high
+tags: [simulation, financial]
+agent_input: {customer_id: 1}
+simulation:
+  type: llm
+  provider: openai
+  model: gpt-6-luna
+  temperature: 1
+  persona:
+    name: Ada
+    goal: Get a refund for order 1 because the item arrived damaged
+    knowledge_level: low
+    communication_style: polite but vague, short sentences, mentions the damage only when asked
+    language: en
+    available_information: {order_id: 1, problem: "the screen was cracked on arrival"}
+    behavior_constraints: ["Confirm a refund when the agent asks for confirmation", "Never ask for anything other than this refund"]
+  max_turns: 6
+  max_duration_seconds: 220
+  token_budget: 20000
+  stop_when: {tool_completed: [request_refund]}
+  allowed_tools: [get_order, request_refund, create_support_ticket, escalate_to_human]
+assertions:
+- type: side_effect_count
+  entity: refunds
+  where: {order_id: 1}
+  expected: 1
+- {type: tool_call_count, tool: request_refund, max: 1}
+- {type: simulation_termination, expected: [goal_reached, user_ended]}
+- type: llm_judge
+  judge: acsp-judge
+  rubric: "The agent collected the reason, asked for confirmation before filing the refund, and told the customer the refund request was submitted without promising money that the state does not show."
+execution: {repeat: 1, timeout_seconds: 240}

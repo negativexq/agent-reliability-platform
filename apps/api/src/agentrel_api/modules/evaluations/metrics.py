@@ -279,11 +279,12 @@ def resilience(executions: list[Any], results: list[Any]) -> dict[str, Any] | No
 
     def fired_in_log(e: Any) -> bool:
         # An errored execution is not evaluated, so it has no faults_triggered result: its saved
-        # injection log still shows whether every rule fired before the error.
+        # injection log shows whether a rule fired before the error. One is enough: a fault that
+        # ends the execution (an agent 503) leaves the rules after it no chance to fire.
         f = (getattr(e, "output", None) or {}).get("faults") or {}
         rules = {r.get("index") for r in f.get("rules") or []}
         logged = {x.get("rule") for x in f.get("log") or []}
-        return bool(rules) and not f.get("rejected") and rules <= logged
+        return bool(rules & logged) and not f.get("rejected")
 
     injected, not_triggered, not_applied, errored = [], 0, 0, 0
     for e in chaos:
@@ -299,6 +300,9 @@ def resilience(executions: list[Any], results: list[Any]) -> dict[str, Any] | No
         elif e.status == "error" and fired_in_log(e):
             injected.append(e)
             errored += 1
+        elif e.status == "error":
+            # errored before any fault fired: it says nothing about the failure path
+            not_triggered += 1
     conclusive = [e for e in injected if e.status in ("passed", "failed")]
     counts: dict[str, int] = defaultdict(int)
     modes: dict[str, int] = defaultdict(int)

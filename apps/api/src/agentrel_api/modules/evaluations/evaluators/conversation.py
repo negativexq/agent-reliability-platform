@@ -1,5 +1,7 @@
 """Conversation-level evaluators for simulated multi-turn conversations (§17)."""
 
+from typing import Literal
+
 from pydantic import Field
 
 from agentrel_api.modules.evaluations.evaluators.base import (
@@ -9,11 +11,22 @@ from agentrel_api.modules.evaluations.evaluators.base import (
     Params,
 )
 
-SUCCESS_REASONS = ["goal_reached", "user_ended"]
+# Every reason a simulation can end with: a misspelled one would never match, and the check
+# would fail every run without saying why.
+TerminationReason = Literal[
+    "goal_reached",
+    "user_ended",
+    "no_rule_matched",
+    "max_turns",
+    "max_duration",
+    "token_budget",
+    "cost_budget",
+]
+SUCCESS_REASONS: list[TerminationReason] = ["goal_reached", "user_ended"]
 
 
 class TerminationParams(Params):
-    expected: list[str] = Field(default_factory=lambda: list(SUCCESS_REASONS))
+    expected: list[TerminationReason] = Field(default_factory=lambda: list(SUCCESS_REASONS))
     max_turns: int | None = Field(default=None, ge=1)
 
 

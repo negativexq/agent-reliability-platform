@@ -75,6 +75,8 @@ class JudgeSnapshot:
             "model": self.definition.get("model") or p.default_model,
             "structured_output": p.structured_output,
             "reasoning_effort": p.reasoning_effort,
+            # Only when not the default, so the digest of every existing calibration still holds.
+            **({"request_style": p.request_style} if p.request_style != "chat" else {}),
         }
 
     @property

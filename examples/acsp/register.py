@@ -67,8 +67,12 @@ def adapter_config(mode: str) -> dict[str, object]:
 
 
 TOOLS = {
-    "lookup_order": {"side_effect": "read"},
-    "create_ticket": {"side_effect": "write"},
+    "get_order": {"side_effect": "read"},
+    "get_customer_orders": {"side_effect": "read"},
+    "get_customer": {"side_effect": "read"},
+    "get_ticket": {"side_effect": "read"},
+    "get_customer_tickets": {"side_effect": "read"},
+    "create_support_ticket": {"side_effect": "write"},
     "escalate_to_human": {"side_effect": "workflow"},
     "request_refund": {
         "side_effect": "financial",

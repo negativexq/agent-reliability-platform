@@ -1,0 +1,18 @@
+id: acsp-latency-per-turn
+name: Every turn of a two-step cancellation answers within 20 seconds
+agent: acsp
+category: performance
+severity: medium
+tags: [performance]
+agent_input: {customer_id: 3}
+steps:
+- user: "Cancel order 5"
+- user: "no, keep it"
+assertions:
+- {type: latency_threshold, max_ms: 20000, scope: per_turn}
+- type: side_effect_count
+  entity: orders
+  where: {id: 5, status: cancelled}
+  new_only: false
+  expected: 0
+execution: {repeat: 2, timeout_seconds: 120}

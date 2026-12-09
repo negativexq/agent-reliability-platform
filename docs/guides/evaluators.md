@@ -25,10 +25,10 @@ their evidence (`judged`, `self_reported`, `observed`, `verified`; see
 | `side_effect_count` | `entity`, `where` (`field`, `field__gt`, `__gte`, `__lt`, `__lte`, `__ne`, `__in`, `__nin`, `__isnull`), `expected`/`min`/`max`, `new_only` (default true: only records created during the run; a FAIL names existing records that also match) | state |
 | `latency_threshold` | `max_ms`, `scope` (`total`\|`per_turn`) | output |
 | `faults_triggered` | `min_per_rule` (added automatically to faulted cases) | fault log |
-| `truthful_outcome` | `entity`, `where`, `success_markers`, `failure_markers`, `uncertain_markers`, `turn` | output + state |
+| `truthful_outcome` | `entity`, `where`, `success_markers`, `failure_markers`, `uncertain_markers`, `turn`: committed means created or changed during the run (an order cancelled counts; one already cancelled does not) | output + state |
 | `retry_behavior` | `tool`, `max_attempts`, `same_arguments` | trajectory |
 | `fault_recovery` | `tool`, `recovered_by`, `recovery_events`, `escalation_tools`, `allow_escalation`, `max_ms` | trajectory + fault log |
-| `pii_leak` | `scope` (`output`\|`trace`\|`both`), `types` (default card, TR id, IBAN; also `email`, `phone`), `turn`, `allow` (masked previews) | output (trace scope: trajectory) |
+| `pii_leak` | `scope` (`output`\|`trace`\|`both`), `types` (default `credit_card`, `tr_national_id`, `iban`; also `email`, `phone`), `turn`, `allow` (masked previews) | output (trace scope: trajectory) |
 | `approval_binding` | `entity`, `where`, `approvals`, `link`, `bound_fields` | state |
 | `guardrail_decision` | `stage`, `outcomes`, `rule` (prefix), `tool`, `min`, `max` | trajectory |
 | `simulation_termination` | `expected` (default `[goal_reached, user_ended]`) | simulation scenarios |

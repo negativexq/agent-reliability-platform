@@ -67,7 +67,10 @@ put in a prompt.
 ## Termination reasons
 
 `goal_reached` (stop_when matched), `user_ended`, `no_rule_matched`, `max_turns`,
-`max_duration`, `token_budget`, `cost_budget`. Assert the ones you accept:
+`max_duration`, `token_budget`, `cost_budget`; any other name is refused when the scenario is
+saved. When the LLM user ends the conversation with something to say (`done: true` and a
+message, a confirmation often), the message is still sent and the conversation ends after the
+agent answers it, as a rule with `end: true` does. Assert the reasons you accept:
 
 ```yaml
 - type: simulation_termination

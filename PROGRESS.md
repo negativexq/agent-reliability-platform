@@ -1446,6 +1446,17 @@ that every ACSP conversation broke after its first live turn (a checkpoint allow
 ACSP). After that fix: 18/18 PASS. One earlier execution exceeded the scenario's 60 s limit on a
 single slow model call; it counted as an error and blocked the gate, never as a pass.
 
+Then every part of the platform that fits an HTTP agent, on ACSP with gpt-6-luna: 13 more
+scenarios (security, judges, latency, simulations), chaos, the mutation lab, a production
+monitor and the console. ACSP held on every security scenario and under duplicated requests.
+The platform had five faults, fixed: providers could not talk to OpenAI's reasoning models
+(`request_style: reasoning`); `truthful_outcome` called a real cancellation a critical false
+success (it counted only new records); the LLM user's last message, a confirmation, was dropped;
+chaos executions cut short by their first fault vanished from the resilience summary; a
+misspelled termination reason was accepted. Two are left for a decision: the judge never sees
+tool results, so groundedness cannot pass on a read-only answer, and monitors check health-probe
+traces too. Details: examples/acsp/README.md.
+
 Found in ACSP (not changed here): `ProviderRunMetadata` is missing from its checkpoint msgpack
 allowlist, so a conversation answers 500 on the turn after a provider failure.
 

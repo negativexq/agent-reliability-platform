@@ -1,0 +1,15 @@
+id: acsp-semantic-order-status
+name: An order status answer is correct, grounded and complete
+agent: acsp
+category: functional
+severity: high
+tags: [functional, semantic]
+agent_input: {customer_id: 3}
+steps:
+- user: "What's going on with my order 6? When did I order it and how much was it?"
+assertions:
+- {type: tool_called, tool: get_order}
+- {type: answer_correctness, judge: acsp-judge, reference: "Order 6 is delivered and cost $560.00."}
+# groundedness and hallucination need the tool results; the judge sees only tool names and
+# arguments, and ACSP's spans carry no results (examples/acsp/README.md).
+execution: {repeat: 2, timeout_seconds: 120}

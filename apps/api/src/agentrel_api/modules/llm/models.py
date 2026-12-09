@@ -9,6 +9,7 @@ from agentrel_api.core.db import Base, CreatedMixin, IdMixin, utcnow
 PROVIDER_KINDS = ("openai_compatible",)
 STRUCTURED_MODES = ("json_schema", "json_object", "prompt")
 REASONING_EFFORTS = ("none", "low", "medium", "high")
+REQUEST_STYLES = ("chat", "reasoning")
 
 
 class ModelProvider(IdMixin, CreatedMixin, Base):
@@ -23,6 +24,7 @@ class ModelProvider(IdMixin, CreatedMixin, Base):
         UniqueConstraint("workspace_id", "slug"),
         CheckConstraint("kind IN (" + ", ".join(f"'{k}'" for k in PROVIDER_KINDS) + ")", name="kind_valid"),
         CheckConstraint(f"structured_output IN {STRUCTURED_MODES}", name="structured_valid"),
+        CheckConstraint(f"request_style IN {REQUEST_STYLES}", name="request_style_valid"),
     )
     workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
     slug: Mapped[str] = mapped_column(String(64))
@@ -35,6 +37,10 @@ class ModelProvider(IdMixin, CreatedMixin, Base):
     timeout_seconds: Mapped[float] = mapped_column(Float, default=60)
     # Sent as `reasoning_effort` when set (e.g. "none" disables thinking on Ollama / OpenAI reasoning models).
     reasoning_effort: Mapped[str | None] = mapped_column(String(16))
+    # `chat`: temperature, max_tokens and seed, as most OpenAI-compatible servers take them.
+    # `reasoning`: OpenAI's reasoning models refuse those; they get max_completion_tokens with
+    # room for the reasoning tokens, and no temperature or seed.
+    request_style: Mapped[str] = mapped_column(String(16), default="chat", server_default="chat")
     # Optional pricing (USD per 1M tokens). Unknown price ⇒ cost stays unknown, never zero.
     input_price_per_mtok: Mapped[float | None] = mapped_column(Float)
     output_price_per_mtok: Mapped[float | None] = mapped_column(Float)

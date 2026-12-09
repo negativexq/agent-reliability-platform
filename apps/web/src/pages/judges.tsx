@@ -18,7 +18,7 @@ import { useTab } from "../lib/useTab";
 
 // ======================================================================== model providers
 
-const EMPTY_PROVIDER = { slug: "", name: "", base_url: "", default_model: "", api_key_ref: "", structured_output: "json_schema", reasoning_effort: "", timeout_seconds: 60, input_price_per_mtok: "", output_price_per_mtok: "" };
+const EMPTY_PROVIDER = { slug: "", name: "", base_url: "", default_model: "", api_key_ref: "", structured_output: "json_schema", reasoning_effort: "", request_style: "chat", timeout_seconds: 60, input_price_per_mtok: "", output_price_per_mtok: "" };
 
 
 /** 840 → "840 ms", 19399 → "19.4 s" so the value stays short in tight cells. */
@@ -75,7 +75,7 @@ export function ProvidersPage() {
               { header: "Provider", accessorKey: "slug", meta: { width: "10rem" }, cell: ({ row }) => <div className="min-w-0"><div className="mono truncate">{row.original.slug}</div><div className="truncate text-xs text-muted">{row.original.name}</div></div> },
               { header: "Endpoint", accessorKey: "base_url", cell: ({ row }) => <div className="min-w-0"><div className="mono truncate text-muted" title={row.original.base_url}>{row.original.base_url}</div><div className="mono truncate text-[11.5px] text-faint" title={row.original.api_key_ref ?? undefined}>key: {row.original.api_key_ref ?? "none"}</div></div> },
               { header: "Default model", accessorKey: "default_model", meta: { width: "9rem" }, cell: (c) => <span className="mono block truncate" title={c.getValue()}>{c.getValue()}</span> },
-              { header: "Output", accessorKey: "structured_output", meta: { width: "9rem", hideBelow: "xl" }, cell: ({ row }) => <span className="flex flex-wrap gap-1"><Badge>{row.original.structured_output}</Badge>{row.original.reasoning_effort && <Badge tone="info">reasoning: {row.original.reasoning_effort}</Badge>}</span> },
+              { header: "Output", accessorKey: "structured_output", meta: { width: "9rem", hideBelow: "xl" }, cell: ({ row }) => <span className="flex flex-wrap gap-1"><Badge>{row.original.structured_output}</Badge>{row.original.reasoning_effort && <Badge tone="info">reasoning: {row.original.reasoning_effort}</Badge>}{row.original.request_style === "reasoning" && <Badge tone="info">reasoning model</Badge>}</span> },
               { header: "Price / 1M tok", id: "price", meta: { width: "8rem", hideBelow: "xl" }, cell: ({ row }) => row.original.input_price_per_mtok == null ? <span className="text-faint" title="Unknown cost is reported as unknown, never as zero">unknown</span> : <span className="tabular-nums">${row.original.input_price_per_mtok} / ${row.original.output_price_per_mtok}</span> },
               { header: "Connection", id: "probe", meta: { width: "9.5rem" }, cell: ({ row }) => {
                 const p = probe[row.original.id];
@@ -138,6 +138,7 @@ function ProviderDialog({ value, presets, onClose }: { value: any; presets: any[
         <div><Label>Structured output</Label><Select {...f("structured_output")}><option value="json_schema">json_schema</option><option value="json_object">json_object</option><option value="prompt">prompt only</option></Select></div>
         <div><Label>Timeout (s)</Label><Input type="number" {...f("timeout_seconds")} /></div>
         <div className="col-span-2"><Label hint="sent as reasoning_effort; none = no thinking (much faster on local models, possibly less careful)">Reasoning effort</Label><Select {...f("reasoning_effort")}><option value="">not sent (model default)</option><option value="none">none</option><option value="low">low</option><option value="medium">medium</option><option value="high">high</option></Select></div>
+        <div className="col-span-2"><Label hint="reasoning: OpenAI reasoning models (gpt-5, gpt-6, o-series) refuse temperature and max_tokens; they get max_completion_tokens with room for reasoning">Request style</Label><Select {...f("request_style")}><option value="chat">chat (temperature, max_tokens)</option><option value="reasoning">reasoning model (max_completion_tokens)</option></Select></div>
         <div><Label hint="optional">Input $ / 1M tokens</Label><Input type="number" step="0.01" {...f("input_price_per_mtok")} /></div>
         <div><Label hint="optional">Output $ / 1M tokens</Label><Input type="number" step="0.01" {...f("output_price_per_mtok")} /></div>
       </div>

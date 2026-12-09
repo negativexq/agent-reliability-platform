@@ -1,11 +1,15 @@
 # OpenTelemetry Collector bridge: OTLP/gRPC in (what ACSP's exporter speaks), OTLP/HTTP out to
 # AgentReliability. The platform takes OTLP/HTTP (protobuf or JSON) and has no gRPC receiver.
 #
-#   docker run -d --name acsp-otel -p 4317:4317 -e AGENTREL_API_KEY \
+#   docker run -d --name acsp-otel -p 4317:4317 -e AGENTREL_API_KEY -e ACSP_VERSION=2.2.0 \
 #     -v "$PWD/examples/acsp/otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro" \
 #     otel/opentelemetry-collector-contrib:latest
 #
 # Then start ACSP with OTEL_ENABLED=true and OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317.
+#
+# ACSP's exporter names only service.name. Production monitors need the registered version too
+# (service.version): ACSP_VERSION adds it to every span. Keep it equal to the version under
+# test: an evaluation run reads only spans that name no version or its own.
 receivers:
   otlp:
     protocols:
@@ -14,6 +18,11 @@ receivers:
 processors:
   batch:
     timeout: 1s
+  resource/version:
+    attributes:
+      - key: service.version
+        value: ${env:ACSP_VERSION}
+        action: upsert
 exporters:
   otlp_http/agentrel:
     # traces go to <endpoint>/v1/traces, i.e. POST /api/v1/otlp/v1/traces
@@ -25,5 +34,5 @@ service:
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [batch]
+      processors: [resource/version, batch]
       exporters: [otlp_http/agentrel]

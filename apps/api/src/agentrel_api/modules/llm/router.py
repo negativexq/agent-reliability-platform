@@ -42,6 +42,7 @@ class ProviderIn(BaseModel):
     structured_output: Literal["json_schema", "json_object", "prompt"] = "json_schema"
     timeout_seconds: float = Field(default=60, gt=0, le=600)
     reasoning_effort: Literal["none", "low", "medium", "high"] | None = None
+    request_style: Literal["chat", "reasoning"] = "chat"
     input_price_per_mtok: float | None = Field(default=None, ge=0)
     output_price_per_mtok: float | None = Field(default=None, ge=0)
 
@@ -67,6 +68,7 @@ def out(p: ModelProvider) -> dict[str, Any]:
             "structured_output",
             "timeout_seconds",
             "reasoning_effort",
+            "request_style",
             "input_price_per_mtok",
             "output_price_per_mtok",
             "created_by",

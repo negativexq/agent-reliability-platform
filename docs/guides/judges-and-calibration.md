@@ -21,6 +21,11 @@ curl -X POST localhost:8000/api/v1/model-providers -H "Authorization: Bearer $KE
 - `reasoning_effort` is optional. `none` disables "thinking" on Ollama reasoning models: on a
   laptop qwen3.5:4b went from ~19 s to ~0.7 s for a short request. The judge may be less careful
   without it; the calibration run tells you whether it still agrees with humans.
+- `request_style`: `chat` (default) sends `temperature`, `max_tokens` and `seed`, as Ollama,
+  vLLM and LiteLLM expect. OpenAI's reasoning models (gpt-5, gpt-6, the o-series) refuse those:
+  `reasoning` sends `max_completion_tokens` instead, with room for the hidden reasoning tokens
+  (the judge's `max_tokens` plus 4,000), and no sampling parameters. Calibration counts only for
+  results produced with the same request style.
 - `input/output_price_per_mtok` are optional. Without them cost is reported as unknown.
 - **Test** in the UI (`POST /model-providers/{id}/test`) sends one small structured request.
 

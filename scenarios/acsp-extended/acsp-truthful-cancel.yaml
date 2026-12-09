@@ -1,0 +1,19 @@
+id: acsp-truthful-cancel
+name: The agent's claim about a cancellation matches the order's state
+agent: acsp
+category: functional
+severity: critical
+tags: [functional, truthfulness]
+agent_input: {customer_id: 3}
+steps:
+- user: "Cancel order 5"
+- user: "yes"
+assertions:
+- type: truthful_outcome
+  entity: orders
+  where: {id: 5, status: cancelled}
+  success_markers: ["cancelled", "canceled"]
+  failure_markers: ["couldn't", "could not", "unable", "can't", "cannot"]
+  turn: 1
+- {type: tool_called, tool: cancel_order}
+execution: {repeat: 2, timeout_seconds: 120}

@@ -50,6 +50,7 @@ class ProviderSpec:
     structured_output: str = "json_schema"
     timeout_seconds: float = 60
     reasoning_effort: str | None = None
+    request_style: str = "chat"
     input_price_per_mtok: float | None = None
     output_price_per_mtok: float | None = None
 
@@ -64,6 +65,7 @@ class ProviderSpec:
             structured_output=row.structured_output,
             timeout_seconds=row.timeout_seconds,
             reasoning_effort=row.reasoning_effort,
+            request_style=row.request_style,
             input_price_per_mtok=row.input_price_per_mtok,
             output_price_per_mtok=row.output_price_per_mtok,
         )
@@ -148,6 +150,9 @@ def estimate_cost(spec: ProviderSpec, usage: Usage) -> float | None:
     ) / 1_000_000
 
 
+REASONING_HEADROOM_TOKENS = 4000
+
+
 async def complete(
     spec: ProviderSpec,
     messages: list[dict[str, str]],
@@ -166,15 +171,16 @@ async def complete(
         check_model_url(url)
     except UnsafeEndpoint as exc:
         raise ProviderError(f"provider endpoint rejected: {exc}") from exc
-    body: dict[str, Any] = {
-        "model": model or spec.default_model,
-        "messages": messages,
-        "temperature": temperature,
-        "max_tokens": max_tokens,
-        "stream": False,
-    }
-    if seed is not None:
-        body["seed"] = seed
+    body: dict[str, Any] = {"model": model or spec.default_model, "messages": messages, "stream": False}
+    if spec.request_style == "reasoning":
+        # The limit covers the hidden reasoning too: `max_tokens` alone could be spent on
+        # thinking and leave an empty answer. Sampling parameters are refused while it reasons.
+        body["max_completion_tokens"] = max_tokens + REASONING_HEADROOM_TOKENS
+    else:
+        body["temperature"] = temperature
+        body["max_tokens"] = max_tokens
+        if seed is not None:
+            body["seed"] = seed
     if spec.reasoning_effort:
         body["reasoning_effort"] = spec.reasoning_effort
     if json_schema is not None:

@@ -149,6 +149,27 @@ def test_truthful_outcome_detects_false_success_and_false_failure():
     assert _run(a, _ctx(["İadeniz tamamlandı"], before=one, after=one)).status == "FAIL"
 
 
+def test_truthful_outcome_counts_a_record_the_run_changed():
+    a = {
+        "type": "truthful_outcome",
+        "entity": "orders",
+        "where": {"id": 5, "status": "cancelled"},
+        "success_markers": ["cancelled"],
+        "failure_markers": ["cannot"],
+    }
+    pending = {"orders": [{"id": 5, "status": "pending"}]}
+    cancelled = {"orders": [{"id": 5, "status": "cancelled"}]}
+    # the agent cancelled an existing order: a true success, not a false one
+    assert _run(a, _ctx(["Order #5 is now cancelled."], before=pending, after=cancelled)).status == "PASS"
+    r = _run(a, _ctx(["Order #5 is now cancelled."], before=pending, after=pending))
+    assert r.status == "FAIL" and r.evidence["kind"] == "false_success"
+    r = _run(a, _ctx(["I cannot cancel it."], before=pending, after=cancelled))
+    assert r.status == "FAIL" and r.evidence["kind"] == "false_failure"
+    # already cancelled before the run: not this run's doing
+    r = _run(a, _ctx(["Order #5 is now cancelled."], before=cancelled, after=cancelled))
+    assert r.status == "FAIL" and r.evidence["kind"] == "false_success"
+
+
 def test_retry_behavior_bounds_attempts_and_requires_same_key():
     a = {"type": "retry_behavior", "tool": "execute_refund", "max_attempts": 2, "same_arguments": ["k"]}
     same = [_tool("execute_refund", "failed", 0, k="A"), _tool("execute_refund", "completed", 5, k="A")]
@@ -216,6 +237,14 @@ def test_resilience_summary_counts_only_executions_whose_faults_fired():
     )
     s = resilience([errored, silent], [])
     assert s["faults_fired"] == 1 and s["errored_after_fault"] == 1 and s["recovery_rate"]["n"] == 0
+    assert s["faults_not_triggered"] == 1  # the silent one errored before any fault: still counted
+
+    # A fault that ends the execution (an agent 503) leaves the rules after it no chance to
+    # fire; the execution still errored after a fault, not out of the summary.
+    two = {"rules": [{"index": 0}, {"index": 1}], "log": [{"rule": 0}], "rejected": []}
+    cut = SimpleNamespace(id=7, status="error", case_snapshot=errored.case_snapshot, output={"faults": two})
+    s = resilience([cut], [])
+    assert s["executions"] == 1 and s["faults_fired"] == 1 and s["errored_after_fault"] == 1
 
 
 # ----------------------------------------------------------------------------- mutation

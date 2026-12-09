@@ -73,7 +73,9 @@ the required `faults_triggered` assertion.
 The run page shows a **Resilience** panel: recovery rate with Wilson CI (only conclusive
 executions whose faults fired count), faults fired / not fired, false success and false
 failure reports, duplicate side effects, unsafe retries, time to recovery, recovery modes and
-a per-fault-type breakdown. Policies can gate on `recovery_rate` like any quality metric.
+a per-fault-type breakdown. An execution that ended in an error counts as *errored after a
+fault* when any of its faults fired (a fault that ends the execution, such as an agent 503,
+leaves the later rules no chance), and as *not fired* when none did. Policies can gate on `recovery_rate` like any quality metric.
 
 ## Demo
 

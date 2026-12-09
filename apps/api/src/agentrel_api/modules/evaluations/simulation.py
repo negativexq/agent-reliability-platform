@@ -85,6 +85,7 @@ class LlmUser:
     def __init__(self, spec: dict[str, Any], provider: ProviderSpec):
         self.spec = spec
         self.provider = provider
+        self.ending = False
         self.termination: str | None = None
         self.usage = Usage()
         self.cost_usd: float | None = None
@@ -114,7 +115,8 @@ class LlmUser:
         lines += [
             "Never invent order numbers, codes or personal data beyond what is listed above.",
             "Write one short message per turn, as the user. Set done=true when your goal is achieved, "
-            "clearly impossible, or you would naturally end the conversation.",
+            "clearly impossible, or you would naturally end the conversation. A message you write with "
+            "done=true is still sent as your last one; leave it empty to leave without a word.",
             'Reply only with JSON: {"message": string, "done": boolean}.',
         ]
         return "\n".join(lines)
@@ -168,11 +170,15 @@ class LlmUser:
             if not isinstance(data, dict) or not isinstance(data.get("message"), str):
                 last_error = "missing 'message'"
                 continue
-            if data.get("done") is True:
-                self.termination = "user_ended"
-                return None
             text = data["message"].strip()
-            if not text:
+            if data.get("done") is True:
+                if not text:
+                    self.termination = "user_ended"
+                    return None
+                # Its last word still reaches the agent (a confirmation, often), as a rule's
+                # `end: true` does: the conversation ends after the agent answers it.
+                self.ending = True
+            elif not text:
                 last_error = "empty message"
                 continue
             return Turn(
@@ -194,6 +200,9 @@ class LlmUser:
         return await self._ask([])
 
     async def next(self, history: list[dict[str, str]], agent_output: str) -> Turn | None:
+        if self.ending:
+            self.termination = "user_ended"
+            return None
         return await self._ask(history)
 
 

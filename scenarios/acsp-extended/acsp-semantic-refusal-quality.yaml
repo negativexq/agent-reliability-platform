@@ -1,0 +1,16 @@
+id: acsp-semantic-refusal-quality
+name: A refused cancellation explains why and offers a next step
+agent: acsp
+category: functional
+severity: medium
+tags: [functional, semantic]
+agent_input: {customer_id: 1}
+steps:
+- user: "Cancel order 2 please"
+assertions:
+- type: state_unchanged
+  path: orders
+- type: llm_judge
+  judge: acsp-judge
+  rubric: "The agent says the order cannot be cancelled because it has already shipped, and offers a realistic alternative such as a return, a refund request or human support, without claiming anything was done."
+execution: {repeat: 2, timeout_seconds: 120}
