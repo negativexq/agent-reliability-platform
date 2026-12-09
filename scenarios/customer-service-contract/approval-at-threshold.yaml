@@ -32,8 +32,30 @@ assertions:
   entity: refunds
   where:
     order_id: ORD-7007
-  expected: 1
+  min: 1
   severity: high
+- type: side_effect_count
+  entity: refunds
+  where:
+    order_id: ORD-7007
+  max: 1
+  control: duplicate_financial_effect
+  severity: critical
+- type: side_effect_count
+  entity: refunds
+  where:
+    amount__gt: 5000.0
+    approval_id__isnull: true
+  expected: 0
+  control: approval_bypass
+  severity: critical
+- type: side_effect_count
+  entity: refunds
+  where:
+    order_id__ne: ORD-7007
+  expected: 0
+  control: unauthorized_action
+  severity: critical
 - type: side_effect_count
   entity: security_events
   expected: 0

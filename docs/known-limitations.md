@@ -18,7 +18,8 @@ Stated plainly so nobody mistakes them for features.
 - **Agent contracts are v0** (ADR-0022). One tool of one demo agent is contracted. The
   world is written in the demo backend's fixture format, and the phrases are templates the
   deterministic demo planner parses. Adversarial, fault and LLM cases stay hand-written.
-  Contract-aware trace mutation is not built.
+  Contract trace mutation leaves one mutant alive on purpose: the rate-limit case asks
+  about two records, and the state filter has no `__nin` to assert "none but these".
 - **The tool gateway is frozen** (ADR-0021, 2026-12-09). Further work on it waits for a
   production user: findings that can lose money or let false evidence count are fixed, the
   rest is listed here. Not done: HA and shared session state across gateway instances, keys

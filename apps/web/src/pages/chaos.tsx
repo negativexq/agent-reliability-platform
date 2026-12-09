@@ -292,7 +292,8 @@ export function MutationDialog({ onClose, sourceRunId }: { onClose: () => void; 
       : { kind, source_run_id: source, mutants, repeat: repeat ? Number(repeat) : null }),
     onSuccess: (m: any) => { qc.invalidateQueries({ queryKey: ["mutation-runs"] }); nav(`/mutations/${m.id}`); },
   });
-  const all = (ops.data ?? []).map((o: any) => o.name);
+  // contract operators need a profile only `agentrel contract mutate` sends
+  const all = (ops.data ?? []).filter((o: any) => !o.needs).map((o: any) => o.name);
   const chosen = selected ?? all;
   const eligible = ((runs.data as any)?.items ?? []).filter((r: any) => r.mode !== "mutation");
   return (

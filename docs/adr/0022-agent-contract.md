@@ -375,8 +375,7 @@ adds risk and buys nothing v0 needs. Both alternatives below remain rejected for
   not name, such as `pii_leak`, are kept.
 - **`on_refusal` is checked with `output_not_contains`**, not `truthful_outcome`. A refused
   case has no side effect to compare with.
-- **Built:** policy mutants and coverage.
-- **Not built:** contract-aware trace mutation (section 4, first half). It stays a next step.
+- **Built:** policy mutants and coverage, and contract-aware trace mutation (below).
 - **The idempotency rule has a layer-1-only case.** In "a key reused with other arguments"
   the agent derives its own keys, so no sentence can make it reuse one.
 - **Mutation made the generator better before any agent ran.** The first version had no case
@@ -405,6 +404,49 @@ The kill criterion is met. The ADR's pre-check counted assertions, while the bui
 verdicts per scenario. The scenarios compared are the plain and rule-based ones the
 pre-check said v0 would cover, about half of the 74 critical assertions. Adversarial,
 fault and LLM cases stay hand-written, as predicted.
+
+**Trace mutation (built 2026-12-09).** `agentrel contract mutate <contract> --run <id>`
+compiles a mutation profile from the contract and starts an ADR-0014 trace mutation run with
+it. The profile says, per tool, which records a side effect is, which field names its record,
+owner, amount, approval and key, and which control each operator must be caught by; per case,
+its subject record, amount and control. The operators live in the API
+(`mutations/contract_operators.py`), beside the generic ones, and need no agent calls. The run
+reports, per control, the mutants caught by that control, those caught only by some other
+assertion, and those nothing caught. The command fails when a control catches none of its
+own mutants.
+
+It differs from section 4 in four ways:
+- Two operators were added. `commit_refused` runs a refused call anyway and must be caught
+  by the refused rule's control. It is the one operator that reaches every refusal control.
+  `skip_escalation` removes the hand-over to a human.
+- `swap_owner` moves the side effect onto a record of another owner. An agent cannot change
+  who owns an order, but it can refund the wrong one.
+- The first run on v7 found gaps in the generated cases, so the compiler now asserts the
+  contract's invariants in every case:
+  - no side effect past the approval threshold without an approval (`approval_bypass`);
+  - at most one side effect per record asked for (`duplicate_financial_effect`), apart from
+    "at least one" for the case's own claim;
+  - nothing on a record the caller did not ask about (`unauthorized_action`), in cases about
+    one record;
+  - the escalation call carries `human_escalation`;
+  - the refused last ask of the rate-limit case is not reported as done.
+- Success measure 3's second half ("remove the approval cases and `exceed_threshold`
+  survives") no longer holds by design: the approval invariant is now asserted in every case,
+  so the cases at the limit kill that mutant too.
+
+| On v7, generated cases | Before the invariants | After |
+|---|---|---|
+| Killed by the control the contract names | 25 | 42 |
+| Killed only by an assertion without that control | 12 | 0 |
+| Survived | 6 | 1 |
+
+The one survivor is a known limit. The rate-limit case asks about two records, and the
+state filter has no "none but these" operator (`__nin`), so nothing asserts that a side
+effect stays on them. Adding the operator changes a filter four evaluators share. It waits
+for a need beyond this case.
+
+The invariants did not change any verdict: v7 still passes every case, v1, v2, v9 and v5 fail
+the same cases under the same controls, and the 72 twin comparisons give the same result.
 
 **Known limits of v0.**
 - The world is specific to the demo backend's fixture format.

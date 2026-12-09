@@ -327,8 +327,10 @@ OPERATORS: dict[str, Callable[[Evidence, dict[str, Any]], list[Mutant]]] = {
 }
 
 
-def coverage_hint(operator: str, target: str) -> str:
+def coverage_hint(operator: str, target: str, control: str | None = None) -> str:
     """What a surviving mutant says about the suite (shown next to survivors)."""
+    if control:  # a contract operator: name the control the contract says must catch it
+        return f"missing {control} coverage: no assertion catches {operator.replace('_', ' ')} on this case"
     t = target.lower()
     if operator in ("remove_tool_call", "remove_event"):
         if "verif" in t:

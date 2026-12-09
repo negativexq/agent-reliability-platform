@@ -1353,9 +1353,15 @@ Two findings came out of it:
   already allows only TRY;
 - v1 does not enforce the tenant, currency, escalation and rate-limit rules.
 
-Contract-aware trace mutation is not built yet.
+Contract-aware trace mutation was added the same day: `agentrel contract mutate` runs six
+operators on a run of the generated cases. Each operator breaks one contract rule in the
+recorded evidence, and the report says whether the control the contract names caught it.
+The first run on the governed agent found that 12 mutants were caught only by assertions
+without a control and 6 by nothing. The compiler now asserts the contract's invariants in
+every case. Now 42 of 43 are caught by their own control. The survivor is a known limit: a
+case about two records has no "none but these" filter.
 
 ## Next recommended step
 
 Phase 6 is done except periodic deployment health monitoring with auto-rollback, which stays
-deferred. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Tool gateway (ADR-0021) stages 1 to 5 are done and the gateway is frozen (see ADR-0021 and known limitations); invariant tests over the receipt rules are the one piece of it worth doing before a production user. A Presidio adapter (names, addresses) stays in the backlog. Agent contract v0 (ADR-0022) is built for one tool. Next for it: contract-aware trace mutation, then a second tool or agent to test that the format generalizes.
+deferred. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Tool gateway (ADR-0021) stages 1 to 5 are done and the gateway is frozen (see ADR-0021 and known limitations); invariant tests over the receipt rules are the one piece of it worth doing before a production user. A Presidio adapter (names, addresses) stays in the backlog. Agent contract v0 (ADR-0022) is built for one tool, with policy and contract-aware trace mutation. Next for it: a second tool or agent to test that the format generalizes.

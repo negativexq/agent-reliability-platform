@@ -21,7 +21,7 @@ agents_app = typer.Typer(help="Agents and versions")
 dataset_app = typer.Typer(help="Golden datasets")
 test_app = typer.Typer(help="Run test suites")
 policy_app = typer.Typer(help="Reliability policies")
-contract_app = typer.Typer(help="Agent contracts (ADR-0022): compile and check, no API needed")
+contract_app = typer.Typer(help="Agent contracts (ADR-0022): compile and check offline, mutate a run")
 env_app = typer.Typer(help="Deployment environments")
 release_app = typer.Typer(help="Release candidates")
 artifact_app = typer.Typer(help="Deployable artifacts (local Docker engine)")
@@ -46,6 +46,8 @@ DECISION_EXIT = {
 class State:
     api: Api
     json: bool = False
+    api_url: str = ""
+    api_key: str | None = None
 
 
 state = State()
@@ -59,7 +61,8 @@ def main(
     json_output: Annotated[bool, typer.Option("--json", help="machine-readable output")] = False,
 ) -> None:
     state.json = json_output
-    if ctx.invoked_subcommand == "contract":  # works on files only
+    state.api_url, state.api_key = api_url, api_key
+    if ctx.invoked_subcommand == "contract":  # works on files; only `mutate` connects, itself
         return
     if not api_key:
         typer.echo("error: set AGENTREL_API_KEY or pass --api-key", err=True)
@@ -597,6 +600,72 @@ def contract_check(file: Path) -> None:
     lines += [f"  no case: {r['tool']} {r['rule']}" for r in cov if not r["covered"]]
     out({"drift": drift, "policy_tests": tests, "mutants": mutants, "coverage": cov}, "\n".join(lines))
     if drift or failed:
+        raise typer.Exit(EXIT_BLOCK)
+
+
+@contract_app.command("mutate")
+def contract_mutate(
+    file: Path,
+    run: Annotated[str, typer.Option("--run", help="a completed evaluation run of the generated cases")],
+    wait: Annotated[bool, typer.Option(help="wait for the result")] = True,
+) -> None:
+    """Trace-mutate a run with the contract's operators: each breaks one rule in the evidence of a
+    passing case, and the report says whether the control the contract names caught it."""
+    from agentrel_guardrails import contract
+
+    try:
+        profile = contract.mutation_profile(contract.load(file))
+    except (ValueError, OSError) as exc:
+        fail(str(exc))
+    if not state.api_key:
+        fail("set AGENTREL_API_KEY or pass --api-key")
+    api = Api.connect(state.api_url, state.api_key or "")
+    try:
+        mr = api.post(
+            "/mutation-runs",
+            {
+                "kind": "trace",
+                "source_run_id": run,
+                "name": f"contract {profile['contract']} mutation",
+                "operators": list(contract.TRACE_OPERATORS),
+                "contract": profile,
+            },
+        )
+        if wait:
+            mr = api.wait_mutation_run(mr["id"])
+    except TimeoutError as exc:
+        fail(str(exc))
+    except ApiError as exc:
+        fail(f"API {exc.status}: {exc.body}")
+    if not wait:
+        out(mr, f"mutation run {mr['id']} queued")
+        return
+    if mr["status"] == "failed":
+        fail(f"mutation run failed: {mr.get('error')}")
+    summary = (mr.get("summary") or {}).get("contract") or {}
+    lines = [
+        f"mutation run {mr['id']}: score {mr.get('score')} "
+        f"({mr.get('killed')} killed, {mr.get('survived')} survived)"
+    ]
+    for control, c in (summary.get("by_control") or {}).items():
+        lines.append(
+            f"  {control}: {c.get('killed_by_control', 0)} caught by it, "
+            f"{c.get('killed_elsewhere', 0)} only elsewhere, {c.get('survived', 0)} survived"
+        )
+    for r in mr.get("results") or []:
+        control = (r.get("evidence") or {}).get("expected_control")
+        if control and r["status"] == "SURVIVED":
+            lines.append(f"  survived: {r['mutant_key']} ({control})")
+        elif control and r["status"] == "KILLED" and not r["evidence"].get("control_hit"):
+            lines.append(f"  caught only elsewhere: {r['mutant_key']} ({control})")
+    out(mr, "\n".join(lines))
+    # survivors are reported; the run fails when a control catches none of its own mutants
+    if not summary.get("by_control"):
+        typer.echo("no case of the contract was mutated: is this a run of its generated cases?", err=True)
+        raise typer.Exit(EXIT_BLOCK)
+    blind = [k for k, c in summary["by_control"].items() if not c.get("killed_by_control")]
+    if blind:
+        typer.echo(f"no mutant caught by its own control: {', '.join(blind)}", err=True)
         raise typer.Exit(EXIT_BLOCK)
 
 

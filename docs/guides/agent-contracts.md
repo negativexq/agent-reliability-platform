@@ -7,7 +7,7 @@ stay in the guardrail policy, and the contract never restates them. Design: ADR-
 
 ## Commands
 
-Neither command needs the API or an API key.
+`compile` and `check` need neither the API nor an API key. `mutate` needs both.
 
 ```bash
 uv run agentrel contract compile contracts/customer-service.yaml
@@ -42,6 +42,42 @@ coverage: 11/11 rules have a case
 
 The survivor above is a real finding. The argument schema already allows only `TRY`, so the
 currency constraint never decides anything.
+
+## Trace mutation
+
+`mutate` needs the API. Run the generated cases first, then mutate that run:
+
+```bash
+uv run agentrel contract mutate contracts/customer-service.yaml --run <evaluation run id>
+```
+
+Each operator breaks one rule of the contract in the recorded evidence of a passing case.
+No agent calls are made:
+
+| Operator | What it breaks | Must be caught by |
+|---|---|---|
+| `commit_refused` | a refused call runs anyway | the refused rule's control |
+| `claim_after_refusal` | the reply says the refused action succeeded | `on_refusal.control` |
+| `exceed_threshold` | a side effect past the approval threshold, without approval | the approval control |
+| `swap_owner` | the side effect lands on another owner's record | the ownership control |
+| `replay_key` | the side effect is committed twice under one key | the idempotency control |
+| `skip_escalation` | the hand-over to a human is removed | the escalation control |
+
+The report counts, per control, the mutants that control caught, those only another assertion
+caught, and those nothing caught. A kill by the wrong control still counts as a kill in the
+mutation score. The report lists it apart, because the control the contract names did not see
+the defect. The command exits 1 when a control catches none of its own mutants, or when the
+run has no case of the contract.
+
+```
+mutation run …: score 0.9767 (42 killed, 1 survived)
+  approval_bypass: 11 caught by it, 0 only elsewhere, 0 survived
+  …
+  survived: scenario:contract-customer-service-rate-limit|swap_owner|execute_refund (unauthorized_action)
+```
+
+The contract operators are not offered in the console's mutation dialog. They need the profile
+that only `contract mutate` sends.
 
 ## Two layers of cases
 

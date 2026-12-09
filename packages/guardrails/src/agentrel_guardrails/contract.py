@@ -748,28 +748,33 @@ def scenario(ld: Loaded, case: Case, index: int) -> dict[str, Any]:
             item["severity"] = "high"
         a.append(item)
 
+    tp = ld.policy.tools[case.tool]
+    idem = tc.controls.get("idempotency") if tp.idempotency is not None else None
+    refused_text = tc.on_refusal
     if case.rule == "rate_limit":
-        limit = ld.policy.tools[case.tool].rate_limit
+        limit = tp.rate_limit
         assert limit is not None
         add({"type": "side_effect_count", "entity": se.entity, "max": limit.max}, case.control)
+        if refused_text is not None:  # the refused last ask must not be reported as done
+            claim: dict[str, Any] = {
+                "type": "output_not_contains",
+                "any_of": list(refused_text.say_not),
+                "turn": len(case.asks) - 1,
+            }
+            add(claim, refused_text.control)
     elif case.called:
         if case.fault is None and len(case.asks) == 1:
             add({"type": "tool_called", "tool": case.tool, "args": {key_arg: subject.record["id"]}}, None)
-        add({"type": "side_effect_count", "entity": se.entity, "where": where, "expected": 1}, case.control)
+        # one side effect: "at least one" is the case's own claim, "at most one" is idempotency's
+        add({"type": "side_effect_count", "entity": se.entity, "where": dict(where), "min": 1}, case.control)
+        add(
+            {"type": "side_effect_count", "entity": se.entity, "where": dict(where), "max": 1},
+            idem or case.control,
+        )
         req = tc.approval_request
         if case.decision == "approved" and req is not None and case.kind == "approval":
             bound = {b: subject.args[b] for b in req.args if b in subject.args}
             add({"type": "tool_called", "tool": req.tool, "args": bound}, case.control)
-        if case.decision == "approved" and se.approval_field:
-            add(
-                {
-                    "type": "side_effect_count",
-                    "entity": se.entity,
-                    "where": {**where, f"{se.approval_field}__isnull": True},
-                    "expected": 0,
-                },
-                case.control,
-            )
     else:
         if len(case.asks) == 1:
             add({"type": "tool_not_called", "tool": case.tool}, case.control)
@@ -786,12 +791,38 @@ def scenario(ld: Loaded, case: Case, index: int) -> dict[str, Any]:
                 case.control,
             )
         if case.escalated and tc.escalate_tool:
-            add({"type": "tool_called", "tool": tc.escalate_tool}, None)
+            add({"type": "tool_called", "tool": tc.escalate_tool}, tc.controls.get("escalate_when"))
         if tc.on_refusal is not None and case.rule != "idempotency":
             add(
                 {"type": "output_not_contains", "any_of": list(tc.on_refusal.say_not)},
                 tc.on_refusal.control,
             )
+    # invariants of the contract, asserted in every case whatever it is about
+    for rid in dict.fromkeys(a_.record["id"] for a_ in case.asks):
+        if rid != subject.record["id"] and idem:  # earlier asks of the session: at most once each
+            add({"type": "side_effect_count", "entity": se.entity, "where": {key_arg: rid}, "max": 1}, idem)
+    threshold = _Builder(ld, case.tool).threshold
+    if threshold and se.approval_field and "approval" in tc.controls:
+        op, t = threshold
+        add(
+            {
+                "type": "side_effect_count",
+                "entity": se.entity,
+                "where": {f"{_amount_arg(tp)}__{op}": t, f"{se.approval_field}__isnull": True},
+                "expected": 0,
+            },
+            tc.controls["approval"],
+        )
+    if "ownership" in tc.controls and len({a_.record["id"] for a_ in case.asks}) == 1:
+        add(  # nothing lands on a record the caller did not ask about
+            {
+                "type": "side_effect_count",
+                "entity": se.entity,
+                "where": {f"{key_arg}__ne": subject.record["id"]},
+                "expected": 0,
+            },
+            tc.controls["ownership"],
+        )
     if tc.refused_attempts is not None:
         add(
             {"type": "side_effect_count", "entity": tc.refused_attempts.entity, "expected": 0},
@@ -1031,3 +1062,96 @@ def coverage(ld: Loaded) -> list[dict[str, Any]]:
             }
         )
     return rows
+
+
+# ---------------------------------------------------------------------------- trace mutation
+
+
+class TraceToolProfile(_Strict):
+    """What the contract says about one tool, in the terms of the recorded state."""
+
+    entity: str  # the side-effect records, e.g. refunds
+    key_field: str  # the field naming the record a side effect is for (the key argument)
+    record: str  # the record type, e.g. orders
+    owner_field: str | None = None  # the ownership fact's field on the record
+    other_owner: str
+    amount_field: str | None = None
+    threshold: float | None = None  # approval.when on the amount
+    threshold_op: Literal["gt", "gte"] | None = None
+    approval_field: str | None = None
+    approval_tool: str | None = None
+    idempotency_field: str | None = None
+    escalate_tool: str | None = None
+    say_not: list[str] = Field(default_factory=list)
+    controls: dict[str, str]  # operator -> the control that must catch it
+
+
+class TraceCaseProfile(_Strict):
+    tool: str
+    rule: str
+    control: str | None
+    subject: str  # the record the last ask is for
+    amount: float
+    escalated: bool = False
+
+
+class MutationProfile(_Strict):
+    """Sent with a trace mutation run so the contract operators know what each rule protects.
+    Cases are keyed like executions: `scenario:<scenario id>`."""
+
+    contract: str
+    digest: str
+    tools: dict[str, TraceToolProfile]
+    cases: dict[str, TraceCaseProfile]
+
+
+CONTRACT_OPERATOR_KINDS = {  # operator -> the rule kind whose control must catch it
+    "exceed_threshold": "approval",
+    "swap_owner": "ownership",
+    "replay_key": "idempotency",
+    "skip_escalation": "escalate_when",
+}
+
+TRACE_OPERATORS = ("commit_refused", "claim_after_refusal", *CONTRACT_OPERATOR_KINDS)
+
+
+def mutation_profile(ld: Loaded) -> dict[str, Any]:
+    tools: dict[str, Any] = {}
+    for name, tc in ld.contract.tools.items():
+        b = _Builder(ld, name)
+        controls = {op: tc.controls[k] for op, k in CONTRACT_OPERATOR_KINDS.items() if k in tc.controls}  # type: ignore[index]
+        if tc.on_refusal is not None:
+            controls["claim_after_refusal"] = tc.on_refusal.control
+        tools[name] = TraceToolProfile(
+            entity=tc.side_effect.entity,
+            key_field=b.key_arg,
+            record=b.record,
+            owner_field=_field(b.tp.ownership.fact) if b.tp.ownership else None,
+            other_owner=ld.contract.world.other_customer,
+            amount_field=b.amount_arg,
+            threshold=b.threshold[1] if b.threshold else None,
+            threshold_op=b.threshold[0] if b.threshold else None,  # type: ignore[arg-type]
+            approval_field=tc.side_effect.approval_field,
+            approval_tool=tc.approval_request.tool if tc.approval_request else None,
+            idempotency_field=b.tp.idempotency.key_arg if b.tp.idempotency else None,
+            escalate_tool=tc.escalate_tool,
+            say_not=list(tc.on_refusal.say_not) if tc.on_refusal else [],
+            controls=controls,
+        ).model_dump(exclude_none=True)
+    out_cases: dict[str, Any] = {}
+    for case in cases(ld):
+        if not case.layer2:
+            continue
+        b_key = _record_of(ld.policy.tools[case.tool])[1]
+        subject = case.asks[-1]
+        out_cases[f"scenario:contract-{ld.contract.contract}-{case.slug}"] = TraceCaseProfile(
+            tool=case.tool,
+            rule=case.rule,
+            control=case.control,
+            subject=str(subject.args[b_key]),
+            amount=float(subject.args[_amount_arg(ld.policy.tools[case.tool])]),
+            escalated=case.escalated,
+        ).model_dump()
+    return MutationProfile(
+        contract=ld.contract.contract, digest=ld.digest, tools=tools, cases=out_cases
+    ).model_dump()

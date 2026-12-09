@@ -7,7 +7,8 @@ from collections import defaultdict
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from agentrel_guardrails.contract import MutationProfile
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
@@ -23,6 +24,7 @@ from agentrel_api.modules.evaluations.evaluators.base import EvaluationResult as
 from agentrel_api.modules.evaluations.evaluators.registry import is_semantic, run_assertion
 from agentrel_api.modules.evaluations.models import EvaluationResult, EvaluationRun, ScenarioExecution
 from agentrel_api.modules.integrations.http_adapter import SdkAdapterConfig, parse_adapter_config
+from agentrel_api.modules.mutations.contract_operators import CONTRACT_OPERATORS, expected_control
 from agentrel_api.modules.mutations.models import MutationResult, MutationRun
 from agentrel_api.modules.mutations.operators import OPERATORS, Evidence, Mutant, coverage_hint
 from agentrel_api.modules.scenarios.schema import Assertion
@@ -70,13 +72,31 @@ def _source_run(db: Session, p: Principal, run_id: UUID) -> EvaluationRun:
 
 
 def create_trace_run(
-    db: Session, p: Principal, *, source_run_id: UUID, operators: list[str] | None, name: str = ""
+    db: Session,
+    p: Principal,
+    *,
+    source_run_id: UUID,
+    operators: list[str] | None,
+    name: str = "",
+    contract: dict[str, Any] | None = None,
 ) -> MutationRun:
     run = _source_run(db, p, source_run_id)
-    ops = operators or list(OPERATORS)
-    unknown = sorted(set(ops) - set(OPERATORS))
+    profile = None
+    if contract is not None:
+        try:
+            profile = MutationProfile.model_validate(contract).model_dump()
+        except ValidationError as exc:
+            raise ValidationFailed(
+                f"invalid contract profile: {re.sub(r'\s+', ' ', str(exc))[:500]}"
+            ) from exc
+    ops = operators or [*OPERATORS, *(CONTRACT_OPERATORS if profile else [])]
+    unknown = sorted(set(ops) - set(OPERATORS) - set(CONTRACT_OPERATORS))
     if unknown:
         raise ValidationFailed(f"unknown mutation operators: {unknown}")
+    if profile is None and set(ops) & set(CONTRACT_OPERATORS):
+        raise ValidationFailed(
+            "contract operators need a contract profile (`agentrel contract mutate` sends one)"
+        )
     mr = MutationRun(
         workspace_id=p.workspace_id,
         kind="trace",
@@ -84,13 +104,16 @@ def create_trace_run(
         source_run_id=run.id,
         agent_version_id=run.agent_version_id,
         status="queued",
-        config={"operators": ops},
+        config={"operators": ops, **({"contract": profile} if profile else {})},
         created_by=p.email,
     )
     db.add(mr)
     db.flush()
     queue.enqueue(db, "mutation_run.trace", {"mutation_run_id": str(mr.id)}, workspace_id=p.workspace_id)
-    record(db, p, "mutation_run.create", "mutation_run", mr.id, data={"kind": "trace", "operators": ops})
+    data: dict[str, Any] = {"kind": "trace", "operators": ops}
+    if profile:
+        data["contract"] = {"name": profile["contract"], "digest": profile["digest"]}
+    record(db, p, "mutation_run.create", "mutation_run", mr.id, data=data)
     db.commit()
     return mr
 
@@ -266,6 +289,8 @@ def handle_trace(job: ClaimedJob) -> None:
         skipped = [{"case_key": k, "reason": "no passing execution"} for k in sorted(all_cases - set(first))]
         rows: list[dict[str, Any]] = []
         mutated_cases = 0
+        profile = MutationProfile.model_validate(mr.config["contract"]) if mr.config.get("contract") else None
+        outside_contract: list[str] = []
         for case_key, ex in sorted(first.items()):
             case = ex.case_snapshot or {}
             assertions = _deterministic(case)
@@ -286,11 +311,30 @@ def handle_trace(job: ClaimedJob) -> None:
                 )
                 continue
             mutated_cases += 1
+            cp = profile.cases.get(case_key) if profile else None
+            if profile and cp is None:
+                outside_contract.append(case_key)
             for op in mr.config.get("operators") or []:
-                for mutant in OPERATORS[op](original, case):
+                control = None
+                if op in CONTRACT_OPERATORS:
+                    if profile is None or cp is None:
+                        continue  # a case the contract did not produce
+                    tp = profile.tools[cp.tool]
+                    control = expected_control(op, tp, cp)
+                    mutants = CONTRACT_OPERATORS[op](original, case, tp, cp)
+                else:
+                    mutants = OPERATORS[op](original, case)
+                for mutant in mutants:
                     if len(rows) >= MAX_MUTANTS:
                         break
                     status, reason, killers, ev = classify(mutant, original, assertions, severity)
+                    if op in CONTRACT_OPERATORS:
+                        ev = ev | {
+                            "expected_control": control,
+                            "control_hit": (
+                                any(k["control"] == control for k in killers) if status == "KILLED" else None
+                            ),
+                        }
                     rows.append(
                         {
                             "mutation_run_id": mr.id,
@@ -303,7 +347,9 @@ def handle_trace(job: ClaimedJob) -> None:
                             "status": status,
                             "reason": reason,
                             "killed_by": killers,
-                            "hint": coverage_hint(op, mutant.target) if status == "SURVIVED" else None,
+                            "hint": coverage_hint(op, mutant.target, control)
+                            if status == "SURVIVED"
+                            else None,
                             "evidence": {"description": mutant.description, **ev},
                             "created_at": utcnow(),
                         }
@@ -319,6 +365,8 @@ def handle_trace(job: ClaimedJob) -> None:
             "cases_skipped": skipped,
             "truncated": len(rows) >= MAX_MUTANTS,
         }
+        if profile:
+            mr.summary["contract"] = contract_summary(rows, profile) | {"cases_outside": outside_contract}
         mr.status, mr.finished_at = "completed", utcnow()
 
 
@@ -362,6 +410,33 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
             for op, c in sorted(by_op.items())
         },
         "coverage_gaps": [{"hint": h, "survivors": n} for h, n in sorted(gaps.items(), key=lambda x: -x[1])],
+    }
+
+
+def contract_summary(rows: list[dict[str, Any]], profile: MutationProfile) -> dict[str, Any]:
+    """Per control of the contract: its mutants, how many it caught itself, how many only some
+    other assertion caught, and how many nothing caught."""
+    by_control: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    elsewhere = []
+    for r in rows:
+        control = (r.get("evidence") or {}).get("expected_control")
+        if r["operator"] not in CONTRACT_OPERATORS or not control:
+            continue
+        c = by_control[control]
+        if r["status"] == "KILLED" and r["evidence"].get("control_hit"):
+            c["killed_by_control"] += 1
+        elif r["status"] == "KILLED":
+            c["killed_elsewhere"] += 1
+            elsewhere.append(
+                {"mutant": r["mutant_key"], "by": sorted({k["control"] or "-" for k in r["killed_by"]})}
+            )
+        elif r["status"] == "SURVIVED":
+            c["survived"] += 1
+    return {
+        "contract": profile.contract,
+        "digest": profile.digest,
+        "by_control": {k: dict(v) for k, v in sorted(by_control.items())},
+        "killed_elsewhere": elsewhere,
     }
 
 

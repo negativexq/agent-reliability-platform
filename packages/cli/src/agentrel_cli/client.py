@@ -77,6 +77,16 @@ class Api:
                 raise TimeoutError(f"run {run_id} still {run['status']} after {timeout_s}s")
             time.sleep(poll_s)
 
+    def wait_mutation_run(self, mr_id: str, timeout_s: float = 600, poll_s: float = 1.0) -> dict[str, Any]:
+        deadline = time.monotonic() + timeout_s
+        while True:
+            mr = self.get(f"/mutation-runs/{mr_id}")
+            if mr["status"] in ("completed", "failed"):
+                return mr
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"mutation run {mr_id} still {mr['status']} after {timeout_s}s")
+            time.sleep(poll_s)
+
     def wait_deployment(
         self, dep_id: str, timeout_s: float = 300, poll_s: float = 1.0, on_poll: Any = None
     ) -> dict[str, Any]:

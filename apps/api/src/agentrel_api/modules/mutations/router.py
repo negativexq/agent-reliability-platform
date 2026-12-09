@@ -14,6 +14,7 @@ from agentrel_api.modules.agents.models import Agent, AgentVersion
 from agentrel_api.modules.chaos.faults import catalog
 from agentrel_api.modules.evaluations.models import EvaluationRun
 from agentrel_api.modules.mutations import service
+from agentrel_api.modules.mutations.contract_operators import CONTRACT_OPERATORS
 from agentrel_api.modules.mutations.models import MutationResult, MutationRun
 from agentrel_api.modules.mutations.operators import OPERATORS
 
@@ -30,6 +31,7 @@ class MutationRunCreate(BaseModel):
     source_run_id: UUID
     name: str = Field(default="", max_length=200)
     operators: list[str] | None = None  # trace
+    contract: dict[str, Any] | None = None  # trace: a profile from `agentrel contract mutate`
     mutants: list[service.BehavioralMutant] | None = None  # behavioral
     mutants_yaml: str | None = Field(default=None, max_length=50_000)  # behavioral, alternative
     repeat: int | None = Field(default=None, ge=1, le=10)
@@ -65,14 +67,23 @@ def _out(db: Session, mr: MutationRun, detail: bool = False) -> dict[str, Any]:
 
 @router.get("/mutation-operators")
 def operators(p: Principal = Depends(reader)) -> list[dict[str, Any]]:
-    return [{"name": k, "doc": (f.__doc__ or "").strip().split("\n")[0]} for k, f in OPERATORS.items()]
+    ops = [{"name": k, "doc": (f.__doc__ or "").strip().split("\n")[0]} for k, f in OPERATORS.items()]
+    return ops + [
+        {"name": k, "doc": (f.__doc__ or "").strip().split("\n")[0], "needs": "contract"}
+        for k, f in CONTRACT_OPERATORS.items()
+    ]
 
 
 @router.post("/mutation-runs", status_code=201)
 def create(body: MutationRunCreate, db: Session = Depends(get_db), p: Principal = Depends(writer)):
     if body.kind == "trace":
         mr = service.create_trace_run(
-            db, p, source_run_id=body.source_run_id, operators=body.operators, name=body.name
+            db,
+            p,
+            source_run_id=body.source_run_id,
+            operators=body.operators,
+            name=body.name,
+            contract=body.contract,
         )
     else:
         mutants = body.mutants or (
