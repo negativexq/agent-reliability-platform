@@ -2,6 +2,7 @@
 
 import asyncio
 import dataclasses
+import functools
 import logging
 import time
 from typing import Any
@@ -37,6 +38,7 @@ from agentrel_api.modules.evaluations.models import (
 )
 from agentrel_api.modules.evaluations.receipts import match_receipts
 from agentrel_api.modules.gateways.models import Gateway, ToolReceipt
+from agentrel_api.modules.integrations.concurrency import execution_slot
 from agentrel_api.modules.integrations.http_adapter import build_adapter
 from agentrel_api.modules.judges.service import llm_services, pin_judges
 from agentrel_api.modules.scenarios.models import (
@@ -51,7 +53,7 @@ from agentrel_api.modules.tracing import sessions as trace_sessions
 from agentrel_api.modules.tracing import usage as trace_usage
 from agentrel_api.modules.tracing.completeness import trace_complete
 from agentrel_api.modules.tracing.models import Span, Trace
-from agentrel_api.modules.tracing.normalize import mask_pii
+from agentrel_api.modules.tracing.normalize import mask_pii, to_eval_dict
 from agentrel_api.workers import queue
 from agentrel_api.workers.queue import ClaimedJob
 
@@ -308,6 +310,21 @@ def _lock_run_and_execution(
 
 def handle_execute(job: ClaimedJob) -> None:
     execution_id = UUID(job.payload["execution_id"])
+    with session_scope() as db:
+        row = db.execute(
+            select(EvaluationRun.workspace_id, AgentVersion.agent_id, AgentVersion.adapter_config)
+            .join(ScenarioExecution, ScenarioExecution.run_id == EvaluationRun.id)
+            .join(AgentVersion, AgentVersion.id == EvaluationRun.agent_version_id)
+            .where(ScenarioExecution.id == execution_id)
+        ).one_or_none()
+    if row is None:
+        return  # the execution is gone
+    # An agent with a shared sandbox takes an execution slot first (no slot: the job waits).
+    with execution_slot(row.workspace_id, row.agent_id, row.adapter_config or {}):
+        _execute(job, execution_id)
+
+
+def _execute(job: ClaimedJob, execution_id: UUID) -> None:
     # 1) short transaction: claim the execution for this attempt
     with session_scope() as db:
         run, ex = _lock_run_and_execution(db, execution_id)
@@ -347,6 +364,7 @@ def handle_execute(job: ClaimedJob) -> None:
             llm=llm,
             fault_history=history,
             pii=pii,
+            ingested=functools.partial(ingested_spans, ws_id, av_id),
         )
     )
     if interrupt is not None:
@@ -363,6 +381,41 @@ def handle_execute(job: ClaimedJob) -> None:
         )
         if persisted:
             _maybe_finalize(db, run_id, ws_id)
+
+
+async def ingested_spans(ws_id: UUID, av_id: UUID, trace_id: str) -> list[dict[str, Any]]:
+    """The spans an agent exported itself into an execution's trace (`trace.source: ingest`).
+    Only a trace that ingest opened and that names no other agent version counts: spans that
+    claim another version are not this execution's evidence."""
+    return await asyncio.to_thread(_load_ingested, ws_id, av_id, trace_id)
+
+
+def _load_ingested(ws_id: UUID, av_id: UUID, trace_id: str) -> list[dict[str, Any]]:
+    with session_scope() as db:
+        trace = db.scalar(select(Trace).where(Trace.workspace_id == ws_id, Trace.trace_id == trace_id))
+        if trace is None or trace.source != "ingest" or trace.agent_version_id not in (None, av_id):
+            return []
+        rows = db.scalars(
+            select(Span)
+            .where(Span.workspace_id == ws_id, Span.trace_id == trace_id)
+            .order_by(Span.start_time, Span.span_id)
+        ).all()
+        return [
+            to_eval_dict(
+                {
+                    "trace_id": s.trace_id,
+                    "span_id": s.span_id,
+                    "parent_span_id": s.parent_span_id,
+                    "name": s.name,
+                    "kind": s.kind,
+                    "status": s.status,
+                    "start_time": s.start_time,
+                    "end_time": s.end_time,
+                    "attributes": s.attributes or {},
+                }
+            )
+            for s in rows
+        ]
 
 
 def declared_gateway(guardrail_config: dict[str, Any] | None) -> str | None:
@@ -506,6 +559,30 @@ def worker_faults(case: dict[str, Any], attempt: int) -> tuple[int | None, list[
     return None, history
 
 
+def _adopt_ingested_trace(
+    db: Session, ws_id: UUID, o: ExecutionOutcome, execution_id: UUID, run_id: UUID, av_id: UUID
+) -> int:
+    """The revision the execution's own spans are written in. 1 when the execution created its
+    trace. When the agent's exported spans (`trace.source: ingest`) opened it first, the trace
+    becomes this execution's: from now on ingest refuses it (ADR-0018: evaluation evidence is
+    written once), and the platform's spans go in as the next revision."""
+    trace = db.scalar(
+        select(Trace).where(Trace.workspace_id == ws_id, Trace.trace_id == o.trace_id).with_for_update()
+    )
+    if trace is None or trace.source != "ingest":
+        return 1
+    if trace.agent_version_id not in (None, av_id):
+        log.warning("trace %s names another agent version; not adopted", o.trace_id)
+        return 1
+    root = o.spans[0]
+    trace.source, trace.execution_id, trace.agent_version_id = "evaluation", execution_id, av_id
+    trace.root_name, trace.status = root["name"], "error" if trace.status == "error" else root["status"]
+    trace.attributes = {**(trace.attributes or {}), "run_id": str(run_id)}
+    trace.revision += 1
+    db.flush()
+    return trace.revision
+
+
 def persist_outcome(
     db: Session,
     execution_id: UUID,
@@ -578,11 +655,24 @@ def persist_outcome(
             )
             .on_conflict_do_nothing(index_elements=["workspace_id", "trace_id"])
         )
+        adopted = _adopt_ingested_trace(db, ws_id, o, execution_id, run_id, av_id)
         db.execute(
             insert(Span)
-            .values([{**s, "workspace_id": ws_id, "ingest_revision": 1} for s in o.spans])
+            .values([{**s, "workspace_id": ws_id, "ingest_revision": adopted} for s in o.spans])
             .on_conflict_do_nothing(index_elements=["workspace_id", "trace_id", "span_id"])
         )
+        if adopted > 1:
+            existing = db.scalar(
+                select(Trace).where(Trace.workspace_id == ws_id, Trace.trace_id == o.trace_id)
+            )
+            assert existing is not None
+            existing.span_count, existing.started_at, existing.ended_at = db.execute(
+                select(func.count(), func.min(Span.start_time), func.max(Span.end_time)).where(
+                    Span.workspace_id == ws_id, Span.trace_id == o.trace_id
+                )
+            ).one()
+            db.flush()
+            trace_usage.rollup(db, ws_id, o.trace_id)
         trace_sessions.refresh(db, ws_id, trace_sessions.identity(o.spans)["session_id"])
     if o.results:
         db.execute(

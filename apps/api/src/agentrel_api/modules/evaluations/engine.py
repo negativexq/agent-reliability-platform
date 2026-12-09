@@ -8,6 +8,7 @@ import asyncio
 import functools
 import secrets
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -58,6 +59,7 @@ class ExecutionOutcome:
     # argument digests of tool spans as the agent sent them, before masking (ADR-0021 §6);
     # matched against a gateway's receipts, never stored
     tool_digests: dict[str, str | None] = field(default_factory=dict)
+    ingested_span_count: int = 0  # spans the agent exported into the trace (trace.source: ingest)
     receipts: Any = None  # ReceiptEvidence, when the version declares a tool gateway
     context: Any = None  # the EvaluationContext the checks ran on; never stored
 
@@ -158,6 +160,9 @@ class FaultSetup:
                 self.report["log"].append({**entry, "rule": self.service[local][0]})
 
 
+IngestedSpans = Callable[[str], Awaitable[list[dict[str, Any]]]]
+
+
 async def execute_case(
     case: dict[str, Any],
     adapter: HttpAgentAdapter,
@@ -166,9 +171,13 @@ async def execute_case(
     llm: LlmServices | None = None,
     fault_history: list[dict[str, Any]] | None = None,
     pii: PiiPolicy = DEFAULT_POLICY,
+    ingested: IngestedSpans | None = None,
 ) -> ExecutionOutcome:
     """Runs one case. `pii` is the workspace's personal-data policy: spans are masked with it as
-    they are recorded (the checks read the unmasked replies and snapshots in memory)."""
+    they are recorded (the checks read the unmasked replies and snapshots in memory).
+
+    `ingested` reads the spans the agent exported itself into this execution's trace; it is used
+    when the adapter declares `trace.source: ingest`."""
     platform_span = functools.partial(_platform_span, policy=pii)
     trace_id = secrets.token_hex(16)
     root_id = secrets.token_hex(8)
@@ -385,10 +394,27 @@ async def execute_case(
         out.status = "error"
         return out
 
+    agent_spans: list[dict[str, Any]] = []
+    trace_cfg = adapter.config.trace
+    if trace_cfg is not None and trace_cfg.source == "ingest":
+        agent_spans = await wait_for_ingested(
+            ingested,
+            trace_id,
+            trace_cfg.wait_seconds,
+            trace_cfg.quiet_seconds,
+            turn_ids=[s["span_id"] for s in out.spans if str(s["name"]).startswith("agent.turn[")],
+            known_ids={s["span_id"] for s in out.spans},
+        )
+        if not agent_spans:
+            # Nothing arrived: the tool path was not observed, which is not "no tool was called".
+            caps = {**caps, "trajectory": False}
+            out.warnings.append(f"no agent spans arrived for the trace within {trace_cfg.wait_seconds:g}s")
+        out.ingested_span_count = len(agent_spans)
+
     ctx = EvaluationContext(
         trace_id=trace_id,
         outputs=out.outputs,
-        spans=[to_eval_dict(s) for s in out.spans],
+        spans=[to_eval_dict(s) for s in out.spans] + agent_spans,
         capabilities=caps,
         state_before=out.state_before,
         state_after=out.state_after,
@@ -419,6 +445,48 @@ async def execute_case(
         }
     out.status = derive_status(out.results)
     return out
+
+
+async def wait_for_ingested(
+    ingested: IngestedSpans | None,
+    trace_id: str,
+    wait_s: float,
+    quiet_s: float,
+    *,
+    turn_ids: list[str] | None = None,
+    known_ids: set[str] | None = None,
+    poll_s: float = 0.25,
+) -> list[dict[str, Any]]:
+    """The spans the agent exported into the trace, once they are all there.
+
+    Done as soon as every turn has a span of the agent under it and no span names a parent that
+    has not arrived: a batch exporter sends spans in the order they end, and the agent's span for
+    a turn ends after everything it did in that turn. An agent whose spans do not hang under the
+    turns is done once no new span has come for `quiet_s` (longer than its exporter's batch
+    interval: OpenTelemetry's default is 5 s), or after `wait_s` in all."""
+    if ingested is None:
+        return []
+    turns = set(turn_ids or [])
+    known = set(known_ids or set())
+    deadline = time.monotonic() + wait_s
+    spans: list[dict[str, Any]] = []
+    last_change = time.monotonic()
+    while True:
+        latest = await ingested(trace_id)
+        now = time.monotonic()
+        if len(latest) != len(spans):
+            spans, last_change = latest, now
+        if spans and turns and _complete(spans, turns, known):
+            return spans
+        if (spans and now - last_change >= quiet_s) or now >= deadline:
+            return spans
+        await asyncio.sleep(min(poll_s, max(0.0, deadline - now)))
+
+
+def _complete(spans: list[dict[str, Any]], turns: set[str], known: set[str]) -> bool:
+    ids = known | {str(s.get("span_id")) for s in spans}
+    parents = {str(s.get("parent_span_id")) for s in spans if s.get("parent_span_id")}
+    return turns <= parents and parents <= ids
 
 
 def _flat_meta(meta: dict[str, Any]) -> dict[str, Any]:

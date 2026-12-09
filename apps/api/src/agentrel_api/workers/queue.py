@@ -249,6 +249,32 @@ def fail(db: Session, j: ClaimedJob, error: str, *, retryable: bool = True) -> s
     return "failed" if final else "queued"
 
 
+class Deferred(Exception):  # noqa: N818 - a signal to the worker, not an error
+    """Raised by a handler that cannot start yet (e.g. no free execution slot for its agent).
+    The worker puts the job back without using up an attempt."""
+
+    def __init__(self, reason: str, delay_s: float = 2.0):
+        super().__init__(reason)
+        self.delay_s = delay_s
+
+
+def defer(db: Session, j: ClaimedJob, reason: str, delay_s: float) -> bool:
+    """Returns a claimed job to the queue as if it had not been claimed: the attempt is given
+    back, so waiting for a slot never exhausts a job. Fenced like `complete` and `fail`."""
+    res = db.execute(
+        _fenced(j).values(
+            status="queued",
+            attempts=Job.attempts - 1,
+            run_after=utcnow() + timedelta(seconds=delay_s),
+            last_error=f"deferred: {reason}"[:4000],
+            updated_at=utcnow(),
+            lease_expires_at=None,
+            locked_by=None,
+        )
+    )
+    return bool(res.rowcount)  # type: ignore[attr-defined]
+
+
 def cancel_where(db: Session, payload_key: str, value: str, kinds: tuple[str, ...]) -> int:
     res = db.execute(
         text(

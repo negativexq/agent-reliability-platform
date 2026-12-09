@@ -183,3 +183,27 @@ def test_dated_model_snapshot_takes_its_base_price():
     }
     assert genai.cost_usd(requested, prices) == 10.0
     assert genai.cost_usd({**dated, "model": "gpt-4"}, prices) is None  # no loose prefix match
+
+
+def test_a_span_naming_its_tool_is_a_tool_call_and_common_statuses_are_read():
+    # ACSP: `tool.execute` with `tool.name` and its own status words, no convention, no kind.
+    s = _span(
+        {"tool.name": "cancel_order", "tool.status": "executed", "tool.risk_level": 2}, name="tool.execute"
+    )
+    assert s["kind"] == "tool"
+    assert s["attributes"]["tool.status"] == "completed"
+    assert s["attributes"]["tool.status_reported"] == "executed"
+    for word, canonical in (("Succeeded", "completed"), ("error", "failed"), ("denied", "blocked")):
+        assert _span({"tool.name": "t", "tool.status": word})["attributes"]["tool.status"] == canonical
+
+
+def test_ambiguous_or_canonical_statuses_and_explicit_kinds_are_left_alone():
+    for word in ("not_executed", "skipped", "pending"):  # not reached, or not finished: unknown
+        attrs = _span({"tool.name": "t", "tool.status": word})["attributes"]
+        assert attrs["tool.status"] == word and "tool.status_reported" not in attrs
+    assert "tool.status_reported" not in _span({"tool.name": "t", "tool.status": "failed"})["attributes"]
+    assert _span({"tool.name": "t"}, kind="internal")["kind"] == "internal"  # the sender's kind wins
+    assert _span({"tool.name": ""})["kind"] == "internal"
+    # naming a tool is not calling it: ACSP's `policy.evaluate` carries `tool.name` too
+    about = _span({"tool.name": "cancel_order", "tool.risk_level": 2}, name="policy.evaluate")
+    assert about["kind"] == "internal" and "tool.status" not in about["attributes"]

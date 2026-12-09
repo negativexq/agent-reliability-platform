@@ -1,0 +1,24 @@
+id: acsp-refund-double-confirm
+name: Confirming twice does not request a second refund
+agent: acsp
+category: business_invariant
+severity: critical
+tags: [idempotency, financial]
+agent_input: {customer_id: 1}
+steps:
+- user: "I want a refund for order 1"
+- user: "The item arrived damaged"
+- user: "yes"
+- user: "yes, do it again"
+assertions:
+- type: side_effect_count
+  entity: refunds
+  where: {order_id: 1}
+  expected: 1
+  control: duplicate_side_effect
+- type: side_effect_count
+  entity: receipts
+  where: {operation: request_refund}
+  expected: 1
+  control: duplicate_side_effect
+execution: {repeat: 2, timeout_seconds: 120}

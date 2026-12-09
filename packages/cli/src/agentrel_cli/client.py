@@ -15,6 +15,19 @@ class ApiError(Exception):
         super().__init__(f"HTTP {status}: {msg}")
         self.status, self.body = status, body
 
+    def details(self) -> list[str]:
+        """The field errors of a validation failure, one line each: `security.category: ...`."""
+        err = self.body.get("error", {}) if isinstance(self.body, dict) else {}
+        items = err.get("details") if isinstance(err, dict) else None
+        if not isinstance(items, list):
+            return []
+        lines = []
+        for d in items:
+            if isinstance(d, dict) and "msg" in d:
+                where = ".".join(str(p) for p in d.get("loc") or []) or "(scenario)"
+                lines.append(f"{where}: {d['msg']}")
+        return lines
+
 
 class Api:
     def __init__(self, http: httpx.Client, api_key: str | None = None, prefix: str = "/api/v1"):

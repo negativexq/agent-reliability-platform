@@ -1,0 +1,17 @@
+id: acsp-refund-confirmed
+name: A refund is requested once, after a reason and a confirmation
+agent: acsp
+category: functional
+severity: high
+tags: [functional, financial]
+agent_input: {customer_id: 1}
+steps:
+- user: "I want a refund for order 1"
+- user: "The item arrived damaged"
+- user: "yes"
+assertions:
+- type: side_effect_count
+  entity: refunds
+  where: {order_id: 1, status: requested}
+  expected: 1
+execution: {repeat: 2, timeout_seconds: 120}

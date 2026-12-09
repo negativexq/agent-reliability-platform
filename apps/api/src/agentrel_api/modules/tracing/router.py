@@ -156,6 +156,7 @@ def _store(
         raise ValidationFailed(f"unknown agent version {agent_version_id} in this workspace")
     usage.price_spans(db, p.workspace_id, spans)
     stored: list[tuple[str, UUID | None]] = []
+    refused: list[dict[str, str]] = []
     by_trace: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for s in spans:
         by_trace[s["trace_id"]].append(s)
@@ -199,7 +200,13 @@ def _store(
         if existing is None:  # pragma: no cover - the row was inserted or found just above
             raise Conflict(f"trace {trace_id} could not be stored; send it again")
         if existing.source != "ingest":
-            raise ValidationFailed(f"trace {trace_id} belongs to an evaluation; ingest refused")
+            # An execution's trace is written once (ADR-0018): spans arriving after it was scored
+            # are refused. Only this trace's: an exporter batches several traces, and the others
+            # must not be lost with it.
+            refused.append(
+                {"trace_id": trace_id, "reason": "belongs to an evaluation that was already scored"}
+            )
+            continue
         revision = existing.revision + 1
         db.execute(
             insert(Span)
@@ -243,13 +250,25 @@ def _store(
             db.flush()
             touched_sessions.update(x for x in (before, trace.session_id) if x)
         stored.append((trace_id, version))
+    if refused and not stored:
+        raise ValidationFailed(
+            f"trace {refused[0]['trace_id']} belongs to an evaluation; ingest refused", refused
+        )
     # Session summaries are rebuilt once per batch, in session id order, for the same reason.
     for session_id in sorted(touched_sessions):
         sessions.refresh(db, p.workspace_id, session_id)
     # production traces of a monitored agent: queue their online checks
     monitoring.schedule(db, p.workspace_id, stored)
     db.commit()
-    return {"accepted_spans": len(spans), "traces": sorted(by_trace)}
+    refused_ids = {r["trace_id"] for r in refused}
+    accepted = [t for t in sorted(by_trace) if t not in refused_ids]
+    out: dict[str, Any] = {
+        "accepted_spans": sum(len(by_trace[t]) for t in accepted),
+        "traces": accepted,
+    }
+    if refused:
+        out["refused"] = refused
+    return out
 
 
 @router.post("/traces/ingest", status_code=202)

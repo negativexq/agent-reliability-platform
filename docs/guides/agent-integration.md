@@ -36,6 +36,13 @@ immutable snapshot; its digest is the release artifact identity.
   link-local, multicast and unspecified addresses are always refused.
 - **Retries** happen only on connection errors and the configured statuses — never on
   timeouts, because the agent may already have produced a side effect.
+- **Structured output**: `response_mapping.structured` is a path into the response, or `"$"` for
+  the whole response object (an agent that answers with a flat object such as
+  `{message, intent, error_category}`).
+- **Concurrency**: `"concurrency": {"limit": 1}` for an agent whose sandbox cannot be split per
+  session (one database, one account). At most `limit` executions talk to it at once, across all
+  workers; the others wait without using an attempt. All versions of the agent share the limit;
+  `"group": "<name>"` shares it with other agents on the same system (ADR-0023).
 - **Capabilities** are derived from the configuration: `state` needs reset + snapshot,
   `trajectory` needs `response_mapping.spans` (or spans ingested for the trace).
 
@@ -43,7 +50,30 @@ immutable snapshot; its digest is the release artifact identity.
 
 Each invocation sends `traceparent: 00-<trace_id>-<parent_span_id>-01`. Agents should
 return spans (at `response_mapping.spans`) or send them to `POST /api/v1/traces/ingest`
-(native) or `POST /api/v1/traces/otlp` (OTLP/JSON; protobuf needs a collector in front).
+(native) or `POST /api/v1/traces/otlp` (OTLP/HTTP, protobuf or JSON, optionally gzipped; also at
+`/api/v1/otlp/v1/traces`, the path exporters derive from `OTEL_EXPORTER_OTLP_ENDPOINT=<api>/api/v1/otlp`).
+There is no gRPC receiver: an agent that exports OTLP/gRPC only goes through an OpenTelemetry
+Collector (`examples/acsp/otel-collector.yaml` is a complete bridge).
+
+### Spans the agent exports itself (`trace.source: ingest`)
+
+An agent that continues the `traceparent` it receives and exports its spans itself (OTLP or the
+native ingest) declares `"trace": {"source": "ingest"}`. The execution then waits for them before
+it scores, and the tool checks read them:
+
+- it stops as soon as every turn has a span of the agent under it and no span names a parent that
+  has not arrived (a batch exporter sends spans in the order they end, and the agent's span for a
+  turn ends last);
+- an agent whose spans do not hang under the turns is done once none has arrived for
+  `quiet_seconds` (default 6, above OpenTelemetry's 5 s batch interval), or after `wait_seconds`
+  (default 15, at most 60);
+- if none arrive, the tool path was not observed: tool checks are INCONCLUSIVE, never PASS;
+- spans that name another agent version are not this execution's evidence and are not read.
+
+When the execution is stored, the trace becomes the evaluation's. Spans that arrive after that
+are refused (an evaluation's evidence is written once): the ingest answers 202 with the trace under
+`refused`, and accepts the other traces of the same batch; a batch with only refused traces gets
+422.
 
 ### OpenTelemetry GenAI and OpenInference spans
 
@@ -57,6 +87,13 @@ OpenInference (Phoenix instrumentations) need no mapping of their own. The platf
 | Model | `gen_ai.response.model`, else `gen_ai.request.model` | `llm.model_name` |
 | Tokens | `gen_ai.usage.input_tokens` / `output_tokens` (also the older `prompt_tokens` / `completion_tokens`) | `llm.token_count.prompt` / `completion` |
 | Cost (USD) | `gen_ai.usage.cost` or `agentrel.cost_usd` | `llm.cost.total` |
+
+A span with neither, no `kind` and a `tool.name` (for example `tool.execute` with
+`tool.name: cancel_order`) is a tool call too. `tool.status` values other than
+`attempted|blocked|completed|failed` are mapped when the meaning is unambiguous (`executed`,
+`succeeded`, `success`, `ok`, `done` → `completed`; `error`, `errored`, `failure` → `failed`;
+`denied`, `rejected`, `refused` → `blocked`), and the agent's own word is kept as
+`tool.status_reported`. `not_executed`, `skipped` or `pending` stay as they are.
 
 Tool calls are filled into `tool.name`, `tool.arguments`, `tool.result` and `tool.status`
 (`failed` when the span's status is error), so trajectory, resilience and security evaluators

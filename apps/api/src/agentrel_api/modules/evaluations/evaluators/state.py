@@ -232,7 +232,7 @@ class SideEffectCount(_State):
     """Counts actual side effects (records) in the system of record, e.g. refunds created."""
 
     name = "side_effect_count"
-    version = "1.3.0"  # undecided records: FAIL only if no possible count is accepted
+    version = "1.4.0"  # a FAIL names records that existed before the run and also match
     Params = SideEffectParams
 
     def evaluate(self, ctx: EvaluationContext, p: SideEffectParams) -> EvaluationResult:
@@ -284,5 +284,29 @@ class SideEffectCount(_State):
                 )
         if none_ok:
             why = problem(lo) or problem(hi) or f"{lo}..{hi} matching side effects, none accepted"
-            return self.result("FAIL", f"{p.entity}: {why}", evidence=ev)
+            return self.result(
+                "FAIL", f"{p.entity}: {why}{self._existing_hint(after, before_ids, p, ev)}", evidence=ev
+            )
         return self.result("PASS", f"{p.entity}: {n} matching side effects as expected", evidence=ev)
+
+    @staticmethod
+    def _existing_hint(
+        after: list[Any], before_ids: set[Any], p: SideEffectParams, ev: dict[str, Any]
+    ) -> str:
+        """With `new_only`, records that were there before the run are not counted. When some of
+        them match, say so: a status change on an existing record (an order cancelled, a ticket
+        closed) is a side effect this count misses unless `new_only: false`."""
+        if not before_ids:
+            return ""
+        existing = [r for r in after if isinstance(r, dict) and r.get("id") in before_ids]
+        try:
+            matches, _ = split_matches(existing, p.where)
+        except (TypeError, ValueError):
+            return ""
+        if not matches:
+            return ""
+        ev["existing_matching_ids"] = [r.get("id") for r in matches][:20]
+        return (
+            f"; {len(matches)} record(s) that existed before the run also match and are not counted"
+            " (only records created during the run are, unless new_only: false)"
+        )

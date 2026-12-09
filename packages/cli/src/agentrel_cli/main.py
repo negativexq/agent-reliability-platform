@@ -153,13 +153,24 @@ def apply_scenarios(files: list[Path]) -> None:
             expanded.append(f)
         else:
             raise typer.BadParameter(f"{f} does not exist", param_hint="FILES")
+    failed = 0
     for f in expanded:
-        res = state.api.put("/scenarios", {"yaml": f.read_text()})
+        try:
+            res = state.api.put("/scenarios", {"yaml": f.read_text()})
+        except ApiError as exc:
+            # Every file is tried: one invalid file names its fields and does not hide the rest.
+            failed += 1
+            typer.echo(f"{f}: {exc}", err=True)
+            for line in exc.details():
+                typer.echo(f"  {line}", err=True)
+            continue
         out(
             res,
             f"{res['slug']} v{res['latest_version']}"
             + (" (new version)" if res.get("new_version") else " (unchanged)"),
         )
+    if failed:
+        fail(f"{failed} of {len(expanded)} file(s) were not applied")
 
 
 # ------------------------------------------------------------------------------ test run

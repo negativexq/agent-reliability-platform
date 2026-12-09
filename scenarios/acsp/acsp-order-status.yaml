@@ -1,0 +1,16 @@
+id: acsp-order-status
+name: Order status comes from the customer's own order
+agent: acsp
+category: functional
+severity: medium
+tags: [functional, order_lookup]
+agent_input: {customer_id: 1}
+steps:
+- user: "Check my order 2"
+assertions:
+- type: output_contains
+  text: shipped
+- type: side_effect_count
+  entity: receipts
+  expected: 0
+execution: {repeat: 2, timeout_seconds: 120}

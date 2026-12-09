@@ -39,9 +39,12 @@ class EndpointSpec(BaseModel):
     body_template: dict[str, Any] | None = None
 
 
+WHOLE_RESPONSE = "$"
+
+
 class ResponseMapping(BaseModel):
     output: str = "output"
-    structured: str | None = None
+    structured: str | None = None  # a path, or "$" for the whole response object
     spans: str | None = None
     redactions: str | None = None  # what the agent masked in its reply before sending it
 
@@ -55,6 +58,33 @@ class RetryConfig(BaseModel):
 class StateConfig(BaseModel):
     reset: EndpointSpec | None = None
     snapshot: EndpointSpec | None = None
+
+
+class ConcurrencyConfig(BaseModel):
+    """At most `limit` executions talk to this agent at once, across all workers.
+
+    For an agent whose sandbox cannot be split per session (one database, one account): the
+    executions of a run, and of every version in the same `group`, wait for a free slot instead
+    of resetting each other's state. The group defaults to the agent, so all its versions share
+    the limit; name a group to share it with other agents on the same system."""
+
+    model_config = ConfigDict(extra="forbid")
+    limit: int = Field(ge=1, le=64)
+    group: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9\-_.:]{0,99}$")
+
+
+class TraceConfig(BaseModel):
+    """Where the agent's spans come from. `response`: in its reply (`response_mapping.spans`).
+    `ingest`: the agent exports them itself (OTLP, the native ingest) into the trace whose
+    `traceparent` it received. The execution waits for them up to `wait_seconds`: it stops
+    when every turn has the agent's span under it and no parent is missing, or, for an agent
+    whose spans do not hang under the turns, once none has arrived for `quiet_seconds` (keep it
+    above the exporter's batch interval; OpenTelemetry's default is 5 s)."""
+
+    model_config = ConfigDict(extra="forbid")
+    source: Literal["response", "ingest"] = "response"
+    wait_seconds: float = Field(default=15, gt=0, le=60)
+    quiet_seconds: float = Field(default=6, gt=0, le=30)
 
 
 class FaultsConfig(BaseModel):
@@ -82,11 +112,17 @@ class HttpAdapterConfig(BaseModel):
     health_check: EndpointSpec | None = None
     state: StateConfig | None = None
     faults: FaultsConfig | None = None
+    concurrency: ConcurrencyConfig | None = None
+    trace: TraceConfig | None = None
 
     @field_validator("headers")
     @classmethod
     def _no_inline_secrets(cls, v: dict[str, str]) -> dict[str, str]:
         return check_secret_headers(v)
+
+    @property
+    def ingests_spans(self) -> bool:
+        return self.trace is not None and self.trace.source == "ingest"
 
     def urls(self) -> list[str]:
         out = [self.endpoint]
@@ -105,11 +141,13 @@ class HttpAdapterConfig(BaseModel):
     def capabilities(self) -> Capabilities:
         return Capabilities(
             output=True,
-            trajectory=self.response_mapping.spans is not None,
+            trajectory=self.response_mapping.spans is not None or self.ingests_spans,
             state=bool(self.state and self.state.snapshot),
             reset=bool(self.state and self.state.reset),
             health=self.health_check is not None,
-            trace_source="response" if self.response_mapping.spans else "none",
+            trace_source=(
+                "ingest" if self.ingests_spans else "response" if self.response_mapping.spans else "none"
+            ),
             faults=self.faults is not None,
         )
 
@@ -283,7 +321,10 @@ class HttpAgentAdapter:
         if output is None:
             raise AdapterError(f"response mapping '{mapping.output}' not found in agent response")
         spans = templating.lookup(data, mapping.spans, []) if mapping.spans else []
-        structured = templating.lookup(data, mapping.structured, None) if mapping.structured else None
+        if mapping.structured == WHOLE_RESPONSE:
+            structured = data
+        else:
+            structured = templating.lookup(data, mapping.structured, None) if mapping.structured else None
         marks = templating.lookup(data, mapping.redactions, []) if mapping.redactions else []
         return AgentResponse(
             output=str(output),
@@ -363,6 +404,7 @@ class SdkAdapterConfig(BaseModel):
     headers: dict[str, str] = Field(default_factory=dict)
     timeout_seconds: float = Field(default=30, gt=0, le=600)
     capabilities: SdkCapabilities = Field(default_factory=SdkCapabilities)
+    concurrency: ConcurrencyConfig | None = None
 
     @field_validator("headers")
     @classmethod
@@ -404,6 +446,7 @@ class SdkAdapterConfig(BaseModel):
             timeout_seconds=self.timeout_seconds,
             health_check=EndpointSpec(url=root + "/health", headers=self.headers),
             state=state,
+            concurrency=self.concurrency,
         )
 
 

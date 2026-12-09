@@ -1405,6 +1405,50 @@ are read from the policy, and its tool inventory declares `cancel_order`. Two `t
 cases failed once: a test helper set `run_after` with the database's clock while `claim`
 compares with the worker's. The helpers now set it a minute back.
 
+## First external agent: the Agentic Customer Service Platform (2026-12-09)
+
+`examples/acsp` connects the Agentic Customer Service Platform (ACSP), a LangGraph support agent
+with its own deterministic control plane that was not written for this platform. The adapter
+calls ACSP's own `POST /agent/chat`; the only added code is a reset/state service that runs
+ACSP's QA reset and reads its database. Nine scenarios (`scenarios/acsp`), policy `acsp-release`.
+ACSP as it is: 18/18, PASS. A copy with one planted off-by-one (medium-risk writes skip
+confirmation): 16/18, BLOCK on `approval_bypass`. The run used ACSP's keyword proposal provider
+(no model key yet).
+
+What the integration found in the platform, all fixed:
+- **No per-agent concurrency limit.** ADR-0023: `adapter_config.concurrency: {limit, group}`
+  takes an advisory-lock slot per execution; no free slot defers the job without using an attempt.
+- **`response_mapping.structured` could not take the whole response.** `"$"` now maps it.
+- **`agentrel apply` stopped at the first invalid file with a traceback.** It names each
+  invalid file and its fields, applies the rest and exits 1.
+- **`side_effect_count` gave "0 matching" for a status change on an existing record** (only
+  records created during the run count). Version 1.4.0 names the existing records that match
+  and points to `new_only: false`.
+- **ACSP's tool spans were `internal`.** A span with `tool.name` and no kind or convention is a
+  tool call now, and unambiguous status words (`executed`, `succeeded`, `error`, `denied`...)
+  map to the canonical ones, the agent's word kept as `tool.status_reported`.
+- **Spans the agent exports itself could not be checked.** ACSP sends its spans over OTLP into the
+  trace whose `traceparent` it gets, a few seconds after it answers; by then the execution was
+  scored, and ingest refused the spans, failing the exporter's whole batch (other traces too).
+  `trace.source: ingest` makes the execution wait for them (done when every turn has the agent's
+  span under it and no parent is missing; a quiet period otherwise), check the tool path on them
+  and adopt the trace; late spans are refused for that trace only.
+- The guide said OTLP protobuf needs a collector; the platform has taken OTLP/HTTP protobuf for
+  a while. What needs a collector is OTLP/gRPC, ACSP's exporter: `examples/acsp/otel-collector.yaml`.
+
+With all of it, ACSP runs at worker concurrency 4 (one execution at a time by its slot), 3 to 5 s
+per execution with its own spans in every trace: 1.4.0 18/18 PASS (complete traces required), the
+planted bug 16/18 BLOCK, caught three ways (the order's state, ACSP's own `cancel_order` tool span,
+and the missing `pending_action` in its reply).
+
+With a live model (gpt-6-luna, ACSP in docker, key passed from the keychain) the same suite found
+that every ACSP conversation broke after its first live turn (a checkpoint allowlist gap, fixed in
+ACSP). After that fix: 18/18 PASS. One earlier execution exceeded the scenario's 60 s limit on a
+single slow model call; it counted as an error and blocked the gate, never as a pass.
+
+Found in ACSP (not changed here): `ProviderRunMetadata` is missing from its checkpoint msgpack
+allowlist, so a conversation answers 500 on the turn after a provider failure.
+
 ## Next recommended step
 
 Phase 6 is done except periodic deployment health monitoring with auto-rollback, which stays

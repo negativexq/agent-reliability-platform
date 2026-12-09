@@ -126,7 +126,31 @@ def convention_kind(attrs: dict[str, Any]) -> str | None:
             return "llm"
         if ai_op in _AI_SDK_RUNS:
             return "agent"
+    if isinstance(attrs.get("tool.name"), str) and attrs["tool.name"] and "tool.status" in attrs:
+        # No convention, but the span reports the outcome of calling a tool (`tool.execute` with
+        # `tool.name: cancel_order`, `tool.status: executed`): that is a tool call. A span that
+        # only names a tool (a policy check about it) is not.
+        return "tool"
     return None
+
+
+TOOL_STATUSES = frozenset({"attempted", "blocked", "completed", "failed"})
+# Values agents commonly write for the same outcomes. Only unambiguous ones: a value that could
+# mean "not reached" or "still pending" (`not_executed`, `skipped`, `pending`) is left as it is.
+_TOOL_STATUS_ALIASES = {
+    "executed": "completed",
+    "succeeded": "completed",
+    "success": "completed",
+    "successful": "completed",
+    "ok": "completed",
+    "done": "completed",
+    "error": "failed",
+    "errored": "failed",
+    "failure": "failed",
+    "denied": "blocked",
+    "rejected": "blocked",
+    "refused": "blocked",
+}
 
 
 def enrich(kind: str, status: str, attrs: dict[str, Any]) -> dict[str, Any]:
@@ -160,6 +184,12 @@ def enrich(kind: str, status: str, attrs: dict[str, Any]) -> dict[str, Any]:
     written_to_convention = oi_tool or "gen_ai.operation.name" in attrs or "ai.operationId" in attrs
     if "tool.status" not in out and (from_convention or written_to_convention):
         out["tool.status"] = "failed" if status == "error" else "completed"
+    reported = out.get("tool.status")
+    if isinstance(reported, str) and reported not in TOOL_STATUSES:
+        canonical = _TOOL_STATUS_ALIASES.get(reported.strip().lower())
+        if canonical is not None:
+            # the agent's own word is kept next to the one evaluators read
+            out["tool.status_reported"], out["tool.status"] = reported, canonical
     return out
 
 

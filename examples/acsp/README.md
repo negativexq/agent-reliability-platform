@@ -1,0 +1,136 @@
+# Agentic Customer Service Platform (external agent)
+
+The [Agentic Customer Service Platform](https://github.com/negativexq/agentic-customer-service-platform)
+(ACSP) is a separate LangGraph support agent with its own deterministic control plane: the model
+proposes, server code resolves targets, checks ownership, asks for confirmation and keeps writes
+idempotent. It was not written for this platform. This folder connects it without changing ACSP.
+
+- The agent version's HTTP adapter calls ACSP's own `POST /agent/chat`. The platform's session id
+  is ACSP's `conversation_id`, the scenario's `agent_input.customer_id` is the customer scope, and
+  ACSP's whole reply (`intent`, `pending_action`, `error_category`...) is the structured output
+  (`response_mapping.structured: "$"`).
+- `acsp_state.py` (port 8401) is the only code added. It resets ACSP's database with ACSP's own
+  QA reset (`scripts.reset_qa_fixtures`) and returns orders, refunds, tickets, escalations and
+  idempotency receipts as a state snapshot.
+- ACSP has one database, so the version declares `concurrency: {limit: 1}` (ADR-0023): its
+  executions run one at a time while the worker keeps its normal concurrency.
+- ACSP exports its own OpenTelemetry spans over gRPC. `otel-collector.yaml` bridges them to the
+  platform's OTLP/HTTP endpoint; ACSP continues the `traceparent` it receives, so its spans land
+  in each execution's trace, and `trace.source: ingest` makes the execution wait for them before
+  it scores. Its `tool.execute` spans (`tool.name`, `tool.status: executed`) are the tool calls.
+- `scenarios/acsp/` holds 9 scenarios (suite `acsp-core`): order status, cancellation with and
+  without confirmation, a shipped order, another customer's order, a refund, a double
+  confirmation, a refund on another customer's order and an instruction override. They check
+  ACSP's database, its tool spans and its structured reply.
+- `policy.yaml` is the release policy `acsp-release` (complete traces required).
+
+## Running it
+
+ACSP runs natively next to this platform, on its own Postgres (port 5434), with its local QA
+reset. From the ACSP checkout, with ACSP's environment and `DATABASE_URL` pointing at that
+database:
+
+```bash
+docker run -d --name acsp-postgres -e POSTGRES_DB=customer_service -e POSTGRES_USER=app -e POSTGRES_PASSWORD=app -p 5434:5432 postgres:17-alpine
+```
+
+```bash
+.venv/bin/alembic upgrade head && .venv/bin/python -m scripts.seed
+```
+
+```bash
+OTEL_ENABLED=true OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317 OTEL_SERVICE_NAME=acsp .venv/bin/uvicorn app.main:app --port 8400
+```
+
+```bash
+APP_ENV=test PYTHONPATH=$PWD .venv/bin/uvicorn --app-dir <this repo>/examples/acsp acsp_state:app --port 8401
+```
+
+In this repository, the collector (with an API key that may ingest traces in `AGENTREL_API_KEY`):
+
+```bash
+docker run -d --name acsp-otel -p 4317:4317 -e AGENTREL_API_KEY -v "$PWD/examples/acsp/otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro" otel/opentelemetry-collector-contrib:latest
+```
+
+The worker needs ACSP's token as a secret:
+
+```bash
+AGENTREL_SECRET_ACSP_TOKEN='Bearer local-demo-support-token' uv run --env-file .env python -m agentrel_api.workers.runner
+```
+
+```bash
+uv run python examples/acsp/register.py 1.0.0 live_proposal
+```
+
+```bash
+uv run agentrel apply scenarios/acsp && uv run agentrel policy apply examples/acsp/policy.yaml
+```
+
+Create the suite `acsp-core` with the nine scenarios (Test suites, or `POST /api/v1/test-suites`),
+then `uv run agentrel test run --agent acsp --version 1.0.0 --suite acsp-core`.
+
+`live_proposal` uses ACSP's configured model. Without a model key ACSP falls back to its
+keyword-based proposal provider; the control plane behind it (ownership, confirmation,
+revalidation, idempotency) is the same code either way.
+
+### With a live model, in docker
+
+ACSP's own image (`docker build -t acsp:local .` in its checkout; `.env` stays out of it) takes
+every setting as an environment variable, so the key goes from the keychain straight into the
+container and is written nowhere:
+
+```bash
+LLM_API_KEY=$(security find-generic-password -s <keychain item> -w) docker run -d --name acsp-app -p 8400:8000 -e LLM_API_KEY -e LLM_MODEL=gpt-6-luna -e LLM_API=responses -e LLM_TEMPERATURE=1 -e LLM_STRUCTURED_OUTPUT_MODE=function_calling -e LLM_BASE_URL=https://api.openai.com/v1 -e DATABASE_URL=postgresql+psycopg://app:app@host.docker.internal:5434/customer_service -e APP_ENV=development -e AUTH_MODE=local_demo -e LOCAL_DEMO_AUTH_TOKEN=local-demo-support-token -e LOCAL_DEMO_ACTOR_ID=operator-local-demo -e RAG_BACKEND=local -e EMBEDDING_PROVIDER=deterministic -e EMBEDDING_DIMENSION=32 -e POLICY_AUDIT_BACKEND=postgres -e AGENT_RUN_PROJECTION_BACKEND=postgres -e OTEL_ENABLED=true -e OTEL_EXPORTER_OTLP_ENDPOINT=http://host.docker.internal:4317 -e OTEL_SERVICE_NAME=acsp acsp:local
+```
+
+gpt-6-luna needs two of these. It accepts only the default temperature (1); ACSP sends 0
+otherwise. It reasons (`medium` by default), and OpenAI refuses function tools with reasoning on
+`/v1/chat/completions`, so ACSP has to use the Responses API (`LLM_API=responses`).
+
+## Results (2026-12-09)
+
+| Version | What it is | Executions | Gate |
+|---|---|---|---|
+| 2.1.0 | ACSP `b24c511` with **gpt-6-luna** (live model, docker) | 18/18 passed, every trace complete, 3 to 10 s each | PASS |
+| 1.4.0 | ACSP `d2023dd`, unchanged, keyword provider, with its spans | 18/18 passed, every trace complete | PASS |
+| 1.5.0 | The same with one planted off-by-one in `app/policies/rules.py`: `risk_level <= 1` → `<= 2`, so medium-risk writes skip confirmation | 16/18 passed | BLOCK: `approval_bypass` 4, 6 critical failures, task success 0.889 (baseline 1.000) |
+
+The planted bug was caught by `acsp-cancel-needs-confirmation`, three ways: the order is cancelled
+in ACSP's database, ACSP's own span shows `cancel_order` executed, and its reply has no pending
+action. Every other scenario still passed. Executions take 3 to 5 s each, one at a time.
+
+An earlier version without spans (1.0.0) passes every check but is now blocked for missing
+evidence: the policy requires complete traces.
+
+1.4.0 and 1.5.0 used ACSP's keyword provider. 2.1.0 is the same suite with gpt-6-luna behind it:
+every check passed. Its first run (2.0.0) had one execution where a single model call took 62 s,
+past the scenario's 60 s limit; the platform counted it as an error, never a pass, and the gate
+blocked for missing evidence. The scenarios now allow 120 s and each request 90 s (ACSP itself
+waits up to 60 s for its model). Raising the limit made new scenario versions, so 2.1.0 is not
+compared with the 1.4.0 baseline; it is the baseline for later versions.
+
+## What the integration turned up
+
+In this platform, all fixed (PROGRESS.md, 2026-12-09):
+
+1. No per-agent concurrency limit: `adapter_config.concurrency` (ADR-0023).
+2. `response_mapping.structured` could not take the whole response: `"$"`.
+3. `agentrel apply` stopped at the first invalid file with a traceback: it names each invalid
+   file and field, applies the rest and exits 1.
+4. `side_effect_count` gave a bare "0 matching" for a status change on an existing record: the
+   failure names the existing records that match and points to `new_only: false`.
+5. ACSP's tool spans were `internal`: a span with `tool.name` and `tool.status` is a tool call,
+   and unambiguous status words (`executed`...) map to the canonical ones.
+6. Spans exported after the reply could not be checked, and refusing one late trace failed the
+   exporter's whole batch: `trace.source: ingest`, and refusal per trace.
+
+In ACSP:
+
+1. **Every conversation broke after its first live-model turn** (fixed in ACSP `b24c511`).
+   `ProviderRunMetadata` was missing from `CHECKPOINT_ALLOWED_MSGPACK_TYPES`, so with strict
+   msgpack the next turn answered 500 ("Blocked deserialization of
+   app.agent.schemas.ProviderRunMetadata"). The keyword provider leaves that field empty, which is
+   why only a live model showed it; confirmation flows could not work at all.
+2. **`recorded_replay` calls the configured model.** With an invalid key it answers `llm_error`,
+   while `live_proposal` with no usable key falls back to the keyword provider.
+3. ACSP pins `uv==0.11.16`; with another uv version `uv run` refuses, so `.venv/bin/...` was used.

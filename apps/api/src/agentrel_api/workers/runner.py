@@ -95,6 +95,10 @@ class Worker:
             with session_scope() as db:
                 if not queue.complete(db, job):
                     log.warning("job completion fenced out (lease lost)", extra=extra)
+        except queue.Deferred as wait:
+            with session_scope() as db:
+                queue.defer(db, job, str(wait), wait.delay_s)
+            log.debug("job deferred: %s", wait, extra=extra)
         except Exception as exc:  # noqa: BLE001 - every failure is recorded on the job
             log.exception("job failed: %s", job.kind, extra=extra)
             with session_scope() as db:

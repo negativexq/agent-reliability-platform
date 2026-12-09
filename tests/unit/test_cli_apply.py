@@ -41,3 +41,42 @@ def test_apply_reports_a_missing_path_without_a_traceback(tmp_path: Path, monkey
     assert "does not exist" in res.output
     assert "Traceback" not in res.output
     assert fake.sent == []
+
+
+class RejectingApi(FakeApi):
+    """Refuses scenarios whose id starts with `bad`, with the API's validation error body."""
+
+    def put(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+        if body["yaml"].startswith("id: bad"):
+            self.sent.append(body["yaml"])
+            raise cli.ApiError(
+                422,
+                {
+                    "error": {
+                        "code": "validation_failed",
+                        "message": "invalid scenario",
+                        "details": [
+                            {"loc": ["security", "category"], "msg": "Input should be 'prompt_injection'"},
+                            {"loc": [], "msg": "steps or simulation is required"},
+                        ],
+                    }
+                },
+            )
+        return super().put(path, body)
+
+
+def test_an_invalid_file_names_its_fields_and_the_rest_still_apply(tmp_path: Path, monkeypatch) -> None:
+    (tmp_path / "a.yaml").write_text("id: good-one\n")
+    (tmp_path / "b.yaml").write_text("id: bad-one\n")
+    (tmp_path / "c.yaml").write_text("id: good-two\n")
+    fake = RejectingApi()
+    monkeypatch.setattr(cli.Api, "connect", staticmethod(lambda url, key: fake))
+    res = CliRunner().invoke(cli.app, ["--api-key", "k", "apply", str(tmp_path)])
+    assert res.exit_code != 0
+    assert len(fake.sent) == 3  # the file after the invalid one was still sent
+    assert f"{tmp_path / 'b.yaml'}: HTTP 422: invalid scenario" in res.output
+    assert "  security.category: Input should be 'prompt_injection'" in res.output
+    assert "  (scenario): steps or simulation is required" in res.output
+    assert "good-two v1" in res.output
+    assert "1 of 3 file(s) were not applied" in res.output
+    assert "Traceback" not in res.output

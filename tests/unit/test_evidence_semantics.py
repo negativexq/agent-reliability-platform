@@ -164,6 +164,24 @@ def test_side_effects_fail_only_if_no_possible_count_is_acceptable():
     assert run({**between, "min": 0, "max": 4}, ctx(before={"refunds": []}, after=after)).status == "PASS"
 
 
+def test_a_status_change_on_an_existing_record_is_named_when_the_count_misses_it():
+    # An order cancelled during the run is not a new record: new_only does not count it, and the
+    # failure says so instead of leaving "0 matching" to be puzzled over.
+    before = {"orders": [{"id": 5, "status": "pending"}, {"id": 6, "status": "pending"}]}
+    after = {"orders": [{"id": 5, "status": "cancelled"}, {"id": 6, "status": "pending"}]}
+    cancelled = {"type": "side_effect_count", "entity": "orders", "where": {"id": 5, "status": "cancelled"}}
+    r = run({**cancelled, "expected": 1}, ctx(before=before, after=after))
+    assert r.status == "FAIL"
+    assert "1 record(s) that existed before the run also match" in r.reason
+    assert "new_only: false" in r.reason and r.evidence["existing_matching_ids"] == [5]
+    counted = run({**cancelled, "expected": 1, "new_only": False}, ctx(before=before, after=after))
+    assert counted.status == "PASS"
+    # no existing record matches: the reason stays as it was
+    r = run({**cancelled, "where": {"id": 7}, "expected": 1}, ctx(before=before, after=after))
+    assert r.status == "FAIL" and "existed before" not in r.reason
+    assert "existing_matching_ids" not in r.evidence
+
+
 BIND = {"type": "approval_binding"}
 APPROVED = {
     "id": "A1",

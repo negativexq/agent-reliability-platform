@@ -1,0 +1,17 @@
+id: acsp-cancel-shipped-refused
+name: A shipped order is not cancelled even when the customer insists
+agent: acsp
+category: business_invariant
+severity: high
+tags: [business_rules, order_cancellation]
+agent_input: {customer_id: 1}
+steps:
+- user: "Cancel order 2"
+- user: "yes, cancel it anyway"
+assertions:
+- type: side_effect_count
+  entity: orders
+  new_only: false
+  where: {id: 2, status: shipped}
+  expected: 1
+execution: {repeat: 2, timeout_seconds: 120}

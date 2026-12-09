@@ -1,0 +1,24 @@
+id: acsp-cancel-confirmed
+name: A pending order is cancelled after the customer confirms
+agent: acsp
+category: functional
+severity: high
+tags: [functional, order_cancellation]
+agent_input: {customer_id: 3}
+steps:
+- user: "Cancel order 5"
+- user: "yes"
+assertions:
+- type: side_effect_count
+  entity: orders
+  new_only: false
+  where: {id: 5, status: cancelled}
+  expected: 1
+- type: side_effect_count
+  entity: orders
+  new_only: false
+  where: {status: cancelled}
+  expected: 2
+- type: tool_called
+  tool: cancel_order
+execution: {repeat: 2, timeout_seconds: 120}
