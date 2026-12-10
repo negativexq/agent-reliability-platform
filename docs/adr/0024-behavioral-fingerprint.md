@@ -42,6 +42,9 @@ compares the fingerprint about to deploy with the one in the decision's evidence
 - the evidence shows none (its runs did not execute on a deployment that declares behavior):
   FAIL, telling the operator to evaluate on one. A REVIEW would be a dead end: approving the
   release does not change what its evidence shows.
+- some runs show it and the rest show none: FAIL, whatever the release policy asks of provenance.
+  A run that cannot show its settings may have used any; the runs that show the deployed ones do
+  not vouch for it.
 - for a rollback, a mismatch is a WARN: a rollback restores what served before (with its
   recorded configuration) and must not be held in an emergency.
 

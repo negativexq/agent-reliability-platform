@@ -59,7 +59,7 @@ def lifecycle(p: Principal = Depends(reader)):
 
 @router.get("/environments")
 def list_environments(db: Session = Depends(get_db), p: Principal = Depends(reader)):
-    return [service.environment_out(db, e) for e in service.list_environments(db, p)]
+    return service.environments_out(db, service.list_environments(db, p))
 
 
 @router.post("/environments", status_code=201)
@@ -72,15 +72,14 @@ def create_environment(body: EnvironmentCreate, db: Session = Depends(get_db), p
 def get_environment(ref: str, db: Session = Depends(get_db), p: Principal = Depends(reader)):
     env = service.get_environment(db, p, ref)
     out = service.environment_out(db, env)
-    out["deployments"] = [
-        service.deployment_brief(db, d)
-        for d in db.scalars(
-            select(Deployment)
-            .where(Deployment.environment_id == env.id)
-            .order_by(Deployment.created_at.desc())
-            .limit(50)
-        ).all()
-    ]
+    deps = db.scalars(
+        select(Deployment)
+        .where(Deployment.environment_id == env.id)
+        .order_by(Deployment.created_at.desc())
+        .limit(50)
+    ).all()
+    refs = service.load_refs(db, list(deps))
+    out["deployments"] = [service.deployment_brief(db, d, refs) for d in deps]
     return out
 
 
@@ -101,7 +100,8 @@ def list_deployments(
     if release_id:
         q = q.where(Deployment.release_id == release_id)
     rows = db.scalars(q.order_by(Deployment.created_at.desc()).limit(max(1, min(limit, 200)))).all()
-    return [service.deployment_out(db, d) for d in rows]
+    refs = service.load_refs(db, list(rows))
+    return [service.deployment_out(db, d, refs=refs) for d in rows]
 
 
 @router.post("/deployments", status_code=201)

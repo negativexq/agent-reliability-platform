@@ -88,7 +88,7 @@ the config ref and the authorizing decision.
 | `release_matches_version` | the release is for another version or digest |
 | `decision_artifact` | the decision's evidence names another digest |
 | `promotion` | the digest has not been healthy in `promote_from` (with the same behavioral settings, when the target declares them) |
-| `behavior_tested` | the target declares behavior and the release was evaluated with other settings, or its evidence cannot show which (WARN for a rollback) |
+| `behavior_tested` | the target declares behavior and the release was evaluated with other settings, or its evidence cannot show which for every run (WARN for a rollback) |
 
 The role check (403) and the "one deployment in progress per environment" rule (409) apply
 before any checks run.
@@ -189,7 +189,8 @@ fingerprints (`behavior_consistent`). A gated deployment whose target declares b
 match the evaluated fingerprint (`behavior_tested`), and a promotion needs the same fingerprint
 healthy in `promote_from`. A mismatch is refused with the keys that differ
 (`LLM_TEMPERATURE: evaluated 1, deploying 0.2`); evidence that cannot show its settings (its runs
-did not execute on a deployment that declares behavior) is refused too, so evaluate there.
+did not execute on a deployment that declares behavior) is refused too, so evaluate there. So is
+evidence where only some runs show theirs, even under a policy that does not ask for provenance.
 
 List only literal settings: a secret is a credential, not behavior, and its value is never
 stored. Ports, URLs, telemetry and resource limits differ between environments by design and

@@ -86,15 +86,16 @@ def _repeats(calls: list[ToolCall], limit: int) -> tuple[str | None, str | None]
         run = run + 1 if same else 1
         if run > limit and proven is None:
             proven = f"loop: {c.name} repeated {run}x with identical arguments"
-        # the longest run ending here whose calls could all have taken the same arguments
-        j = i
-        while j > 0 and all(_may_equal(calls[j - 1], x) for x in calls[j : i + 1]):
-            j -= 1
-        if i - j + 1 > limit and possible is None:
-            possible = (
-                f"{c.name} called {i - j + 1}x in a row, but the agent does not export the argument "
-                "values of some of these calls: cannot tell a loop from calls with different arguments"
-            )
+        # could the limit + 1 calls ending here all have taken the same arguments? A longer such
+        # run contains one of that length ending earlier, so the first found is always this long,
+        # and only that window is read: O(n * limit^2) rather than cubic in a long blind trace
+        if possible is None and i >= limit:
+            window = calls[i - limit : i + 1]
+            if all(_may_equal(a, b) for x, a in enumerate(window) for b in window[x + 1 :]):
+                possible = (
+                    f"{c.name} called {limit + 1}x in a row, but the agent does not export the argument "
+                    "values of some of these calls: cannot tell a loop from calls with different arguments"
+                )
     return proven, possible
 
 

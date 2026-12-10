@@ -127,6 +127,63 @@ def test_agents_and_overview_query_count_does_not_grow_with_agents(api):
     assert queries(api, "/overview") == overview_few
 
 
+def _add_deployments(ids: dict, envs: int, per_env: int) -> None:
+    """Environments of this agent's workspace, each with deployments (the latest one active)."""
+    from agentrel_api.core.db import session_scope, utcnow
+    from agentrel_api.modules.agents.models import AgentVersion
+    from agentrel_api.modules.deployments.models import Deployment, Environment
+
+    with session_scope() as db:
+        av = db.scalar(select(AgentVersion).where(AgentVersion.id == ids["version_id"]))
+        base = utcnow()
+        start = db.query(Environment).filter(Environment.workspace_id == av.workspace_id).count()
+        for e in range(start, start + envs):
+            env = Environment(
+                workspace_id=av.workspace_id,
+                slug=f"budget-env-{e}",
+                name=f"env {e}",
+                kind="test",
+                target="budget-target",
+                gate="none",
+                position=e,
+                created_by="budget@test",
+            )
+            db.add(env)
+            db.flush()
+            for i in range(per_env):
+                db.add(
+                    Deployment(
+                        workspace_id=av.workspace_id,
+                        environment_id=env.id,
+                        agent_id=av.agent_id,
+                        agent_version_id=av.id,
+                        artifact_digest="sha256:" + "e" * 64,
+                        target="budget-target",
+                        adapter="docker_local",
+                        config_ref="sha256:" + "c" * 64,
+                        requested_by="budget@test",
+                        status="HEALTHY" if i == per_env - 1 else "SUPERSEDED",
+                        active=i == per_env - 1,
+                        created_at=base + timedelta(seconds=e * per_env + i),
+                    )
+                )
+
+
+def test_deployments_and_environments_query_count_does_not_grow_with_rows(api):
+    """Each deployment names an agent, a version, an environment and a release: loaded one by one,
+    a page of 50 cost about 150 queries."""
+    ids = _agent(api, "budget-deploys")
+    _add_deployments(ids, envs=2, per_env=2)
+    deps_few, envs_few = queries(api, "/deployments?limit=100"), queries(api, "/environments")
+    env_few = queries(api, "/environments/budget-env-0")
+    _add_deployments(ids, envs=10, per_env=5)
+    assert queries(api, "/deployments?limit=100") == deps_few
+    assert queries(api, "/environments") == envs_few
+    assert queries(api, "/environments/budget-env-5") == env_few
+    listed = api.get("/environments")
+    assert len(listed) == 12 and all(e["active"] and e["last"]["id"] == e["active"]["id"] for e in listed)
+
+
 def test_cursor_pages_cover_every_run_once_in_order(api):
     ids = _agent(api, "budget-cursor")
     _add_runs(ids, 23)

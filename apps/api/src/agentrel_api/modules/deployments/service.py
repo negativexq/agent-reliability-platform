@@ -12,6 +12,7 @@ from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
 from agentrel_api.core.auth import ROLE_RANK, Principal
@@ -213,22 +214,26 @@ def _promotion_source(
     return None
 
 
-def tested_behavior(decision: ReleaseDecision) -> dict[str, dict[str, str]]:
-    """The behavioral fingerprints the decision's evidence ran on, with their settings: the
-    deployments its runs executed against, as recorded in the evidence."""
+def tested_behavior(decision: ReleaseDecision) -> tuple[dict[str, dict[str, str]], int]:
+    """The behavioral fingerprints the decision's evidence ran on, with their settings (the
+    deployments its runs executed against, as recorded in the evidence), and how many of its
+    runs show no fingerprint at all."""
     out: dict[str, dict[str, str]] = {}
+    undeclared = 0
     for r in (decision.evidence or {}).get("evaluation_runs") or []:
         pv = r.get("provenance") or {}
         if pv.get("behavior_digest"):
             out[pv["behavior_digest"]] = pv.get("behavior") or {}
-    return out
+        else:
+            undeclared += 1
+    return out, undeclared
 
 
 def _behavior_check(
     decision: ReleaseDecision, digest: str, values: dict[str, str], *, rollback: bool
 ) -> dict[str, Any]:
-    tested = tested_behavior(decision)
-    if digest in tested and len(tested) == 1:
+    tested, undeclared = tested_behavior(decision)
+    if digest in tested and len(tested) == 1 and not undeclared:
         return _check(
             "behavior_tested",
             True,
@@ -243,6 +248,17 @@ def _behavior_check(
             "the release's evidence does not show which behavioral settings were evaluated: its runs "
             "did not execute against a deployment whose target declares behavior. Evaluate the release "
             f"on one that runs {_settings(values)}",
+        )
+    elif set(tested) == {digest}:
+        # every run that shows its settings used these, but a run that cannot show its settings
+        # may have used any: the others do not vouch for it, whatever the release policy asks
+        runs = len((decision.evidence or {}).get("evaluation_runs") or [])
+        status, detail = (
+            "FAIL",
+            f"{undeclared} of the release's {runs} evaluation runs do not show which behavioral "
+            "settings they ran with, so the evidence cannot show the release was evaluated only with "
+            f"{_settings(values)}. Evaluate it again with every run against a deployment whose target "
+            "declares behavior",
         )
     else:
         diffs = sorted({k for t in tested.values() for k in {*t, *values} if t.get(k) != values.get(k)})
@@ -951,13 +967,43 @@ def run_provenance(db: Session, run: Any) -> dict[str, Any] | None:
 # ----------------------------------------------------------------------------- output
 
 
-def deployment_brief(db: Session, dep: Deployment | None) -> dict[str, Any] | None:
+Refs = dict[tuple[type, UUID], Any]
+
+
+def load_refs(db: Session, deps: list[Deployment | None]) -> Refs:
+    """The agents, versions, environments and releases a list of deployments names, four queries
+    in all. Held here because the session's identity map keeps rows only while something refers to
+    them: a `db.get` per deployment would go back to the database for each one."""
+    deps_ = [d for d in deps if d is not None]
+    refs: Refs = {}
+    wanted: list[tuple[Any, set[UUID]]] = [
+        (Agent, {d.agent_id for d in deps_}),
+        (AgentVersion, {d.agent_version_id for d in deps_}),
+        (Environment, {d.environment_id for d in deps_}),
+        (Release, {d.release_id for d in deps_ if d.release_id}),
+    ]
+    for model, ids in wanted:
+        if ids:
+            for row in db.scalars(select(model).where(model.id.in_(ids))):
+                refs[(model, row.id)] = row
+    return refs
+
+
+def _ref(db: Session, refs: Refs | None, model: type, key: UUID | None) -> Any:
+    if key is None:
+        return None
+    if refs is not None and (model, key) in refs:
+        return refs[(model, key)]
+    return db.get(model, key)
+
+
+def deployment_brief(db: Session, dep: Deployment | None, refs: Refs | None = None) -> dict[str, Any] | None:
     if dep is None:
         return None
-    av = db.get(AgentVersion, dep.agent_version_id)
-    agent = db.get(Agent, dep.agent_id)
-    env = db.get(Environment, dep.environment_id)
-    rel = db.get(Release, dep.release_id) if dep.release_id else None
+    av = _ref(db, refs, AgentVersion, dep.agent_version_id)
+    agent = _ref(db, refs, Agent, dep.agent_id)
+    env = _ref(db, refs, Environment, dep.environment_id)
+    rel = _ref(db, refs, Release, dep.release_id)
     return {
         "id": dep.id,
         "kind": dep.kind,
@@ -980,8 +1026,10 @@ def deployment_brief(db: Session, dep: Deployment | None) -> dict[str, Any] | No
     }
 
 
-def deployment_out(db: Session, dep: Deployment, detail: bool = False) -> dict[str, Any]:
-    out = deployment_brief(db, dep)
+def deployment_out(
+    db: Session, dep: Deployment, detail: bool = False, refs: Refs | None = None
+) -> dict[str, Any]:
+    out = deployment_brief(db, dep, refs)
     assert out is not None
     out.update(
         {
@@ -1027,29 +1075,52 @@ def deployment_out(db: Session, dep: Deployment, detail: bool = False) -> dict[s
 
 
 def environment_out(db: Session, env: Environment) -> dict[str, Any]:
-    targets = load_targets()
-    t = targets.get(env.target)
+    return environments_out(db, [env])[0]
+
+
+def environments_out(db: Session, envs: list[Environment]) -> list[dict[str, Any]]:
+    """Each environment with its active and latest deployments: a fixed number of queries
+    however many environments there are."""
     from agentrel_api.modules.deployments.targets import describe
 
-    src = db.get(Environment, env.promote_from_id) if env.promote_from_id else None
-    last = db.scalars(
-        select(Deployment)
-        .where(Deployment.environment_id == env.id)
-        .order_by(Deployment.created_at.desc())
-        .limit(1)
-    ).first()
-    return {
-        "id": env.id,
-        "slug": env.slug,
-        "name": env.name,
-        "kind": env.kind,
-        "description": env.description,
-        "gate": env.gate,
-        "promote_from": src.slug if src else None,
-        "required_role": env.required_role,
-        "auto_rollback": env.auto_rollback,
-        "position": env.position,
-        "target": describe(env.target, t) if t else {"name": env.target, "missing": True},
-        "active": deployment_brief(db, active_deployment(db, env.id)),
-        "last": deployment_brief(db, last),
-    }
+    targets = load_targets()
+    ids = [e.id for e in envs]
+    by_id = {e.id: e for e in envs}
+    missing = {e.promote_from_id for e in envs if e.promote_from_id and e.promote_from_id not in by_id}
+    if missing:
+        by_id.update({e.id: e for e in db.scalars(select(Environment).where(Environment.id.in_(missing)))})
+    active: dict[UUID, Deployment] = {}
+    last: dict[UUID, Deployment] = {}
+    if ids:
+        for d in db.scalars(select(Deployment).where(Deployment.environment_id.in_(ids), Deployment.active)):
+            active.setdefault(d.environment_id, d)
+        for d in db.scalars(
+            select(Deployment)
+            .where(Deployment.environment_id.in_(ids))
+            .ext(distinct_on(Deployment.environment_id))
+            .order_by(Deployment.environment_id, Deployment.created_at.desc())
+        ):
+            last[d.environment_id] = d
+    refs = load_refs(db, [*active.values(), *last.values()])
+    out = []
+    for env in envs:
+        t = targets.get(env.target)
+        src = by_id.get(env.promote_from_id) if env.promote_from_id else None
+        out.append(
+            {
+                "id": env.id,
+                "slug": env.slug,
+                "name": env.name,
+                "kind": env.kind,
+                "description": env.description,
+                "gate": env.gate,
+                "promote_from": src.slug if src else None,
+                "required_role": env.required_role,
+                "auto_rollback": env.auto_rollback,
+                "position": env.position,
+                "target": describe(env.target, t) if t else {"name": env.target, "missing": True},
+                "active": deployment_brief(db, active.get(env.id), refs),
+                "last": deployment_brief(db, last.get(env.id), refs),
+            }
+        )
+    return out

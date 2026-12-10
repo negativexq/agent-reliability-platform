@@ -96,3 +96,19 @@ def test_review_cases():
     )
     # key-A, key-B, hidden: the first two already prove a changed key
     assert _status(retry, [("a", 1), ("a", 2), ("a", None)], keys=True) == "FAIL"
+
+
+def test_a_long_trace_of_blind_calls_is_read_in_linear_time():
+    """A looping agent can emit thousands of tool spans: the possible-loop scan reads a window of
+    limit + 1 calls at each step, not the whole run behind it (it was cubic: 400 calls took 2s)."""
+    import time
+
+    from agentrel_api.modules.evaluations.evaluators.base import ToolCall
+    from agentrel_api.modules.evaluations.evaluators.trajectory import _repeats
+
+    blind = dict(arguments_recorded=False)
+    calls = [ToolCall("a", "completed", {}, None, f"s{i}", "", **blind) for i in range(20000)]
+    start = time.perf_counter()
+    proven, possible = _repeats(calls, 3)
+    assert time.perf_counter() - start < 2
+    assert proven is None and possible is not None and "called 4x in a row" in possible

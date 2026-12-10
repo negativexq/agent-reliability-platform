@@ -97,16 +97,13 @@ def release_out(
             ).all()
         ]
         from agentrel_api.modules.deployments.models import Deployment
-        from agentrel_api.modules.deployments.service import deployment_brief
+        from agentrel_api.modules.deployments.service import deployment_brief, load_refs
 
-        out["deployments"] = [
-            deployment_brief(db, d)
-            for d in db.scalars(
-                select(Deployment)
-                .where(Deployment.release_id == rel.id)
-                .order_by(Deployment.created_at.desc())
-            ).all()
-        ]
+        deps = db.scalars(
+            select(Deployment).where(Deployment.release_id == rel.id).order_by(Deployment.created_at.desc())
+        ).all()
+        refs = load_refs(db, list(deps))
+        out["deployments"] = [deployment_brief(db, d, refs) for d in deps]
         out["reviews"] = [
             {
                 "id": r.id,

@@ -582,3 +582,42 @@ def test_evidence_that_cannot_show_its_behavior_does_not_approve_it(
     assert _checks(st)["behavior_tested"] == "FAIL" and st["status"] == "BLOCKED"
     detail = next(c["detail"] for c in st["checks"] if c["check"] == "behavior_tested")
     assert "LLM_MODEL=m1, LLM_TEMPERATURE=1" in detail
+
+
+def test_runs_that_cannot_show_their_behavior_hold_the_deployment_whatever_the_policy(
+    api, reviewer_api, worker, deploy_env, monkeypatch
+):
+    """A release whose policy does not ask for provenance can mix runs with and without a
+    fingerprint; the ones that show the deployed settings do not vouch for the others."""
+    _setup(api, monkeypatch)
+    lax = api.post(
+        "/policies",
+        {
+            "yaml": POLICY.replace("id: test-release-policy", "id: lax-release-policy").replace(
+                "require_artifact_provenance: true", "require_artifact_provenance: false"
+            )
+        },
+    )["latest"]["id"]
+    suite_id = api.by_slug("/test-suites", "cs-regression", "suite")["id"]
+    av = api.agent_version("customer-service", "5.0.0")
+    _deploy(api, worker, "development", agent_version_id=av["id"])
+    undeclared = _run_on(api, worker, "5.0.0", suite_id, env="development")
+    _write_targets(deploy_env, _with_behavior(TARGETS_YAML))
+    _deploy(api, worker, "test", agent_version_id=av["id"])
+    declared = _run_on(api, worker, "5.0.0", suite_id, env="test")
+    rel, dec = _release(api, "5.0.0", lax, [declared["id"], undeclared["id"]])
+    assert "behavior_consistent" not in {r["rule"] for r in dec["rule_results"]}
+    reviewer_api.post(f"/releases/{rel['id']}/reviews", {"verdict": "approve", "comment": "ok"})
+
+    st = _deploy(reviewer_api, worker, "staging", release_id=rel["id"])
+    assert st["status"] == "BLOCKED", st
+    assert _checks(st)["behavior_tested"] == "FAIL" and _checks(st)["promotion"] == "PASS"
+    detail = next(c["detail"] for c in st["checks"] if c["check"] == "behavior_tested")
+    assert "1 of the release's 2 evaluation runs do not show" in detail
+
+    # evaluated again with every run on settings it can show: the deployment goes ahead
+    rel2, _ = _release(api, "5.0.0", lax, [declared["id"]])
+    reviewer_api.post(f"/releases/{rel2['id']}/reviews", {"verdict": "approve", "comment": "ok"})
+    st = _deploy(reviewer_api, worker, "staging", release_id=rel2["id"])
+    assert st["status"] == "HEALTHY", st
+    assert _checks(st)["behavior_tested"] == "PASS"
