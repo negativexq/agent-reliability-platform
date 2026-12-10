@@ -13,7 +13,15 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    TypeAdapter,
+    ValidationError,
+    model_validator,
+)
 
 from agentrel_api.core.canonical import sha256_digest
 from agentrel_api.core.config import get_settings
@@ -39,6 +47,37 @@ class Resources(_Strict):
     pids: int = Field(default=256, ge=32, le=4096)
 
 
+HEADER = r"^[A-Za-z0-9-]{1,64}$"
+
+
+class SmokeCheck(_Strict):
+    """One real request after the health endpoint answers. An agent can be up and still unable
+    to do its work (no model provider, a fallback reply): `/ready` answers either way. The
+    deployment is healthy only if this request returns `expect_status` and its JSON reply matches
+    `expect`, in the filter language of the state checks (`model__isnull: false`).
+
+    Header values may be secret references (`secret:NAME`, from AGENTREL_SECRET_NAME); the string
+    `{deployment_id}` anywhere in the body becomes the deployment's id."""
+
+    method: Literal["GET", "POST"] = "POST"
+    path: str = Field(pattern=r"^/[A-Za-z0-9/_.-]{0,100}$")
+    headers: dict[Annotated[str, StringConstraints(pattern=HEADER)], EnvValue] = Field(default_factory=dict)
+    body: dict[str, Any] | None = None
+    expect_status: int = Field(default=200, ge=100, le=599)
+    expect: dict[str, Any] = Field(default_factory=dict)
+    timeout_seconds: int = Field(default=60, ge=1, le=300)
+
+    @model_validator(mode="after")
+    def _known_operators(self) -> "SmokeCheck":
+        from agentrel_api.modules.evaluations.evaluators.state import match_filter
+
+        match_filter({}, self.expect)  # raises on an unknown operator
+        for k, v in self.headers.items():
+            if v.startswith("secret:") and not re.match(SECRET_REF, v):
+                raise ValueError(f"invalid secret reference for header {k}")
+        return self
+
+
 class DockerLocalTarget(_Strict):
     """A container on the Docker engine the worker can reach, published on 127.0.0.1 only."""
 
@@ -58,6 +97,7 @@ class DockerLocalTarget(_Strict):
     health_path: str = Field(default="/health", pattern=r"^/[A-Za-z0-9/_.-]{0,100}$")
     health_timeout_seconds: int = Field(default=30, ge=1, le=300)
     resources: Resources = Field(default_factory=Resources)
+    smoke: SmokeCheck | None = None
 
     @model_validator(mode="after")
     def _version_label(self) -> "DockerLocalTarget":
@@ -140,18 +180,29 @@ def env_values(target: DockerLocalTarget | ManifestTarget) -> tuple[dict[str, st
     return literal, secrets
 
 
+def resolve_ref(value: str, what: str) -> str:
+    """A literal, or the value of a `secret:NAME` reference from AGENTREL_SECRET_NAME."""
+    if not value.startswith("secret:"):
+        return value
+    name = value.removeprefix("secret:")
+    secret = os.environ.get(f"AGENTREL_SECRET_{name}")  # same convention as adapter headers
+    if not secret:
+        raise TargetConfigError(
+            f"secret {name} (for {what}) is not configured: set AGENTREL_SECRET_{name} for the worker"
+        )
+    return secret
+
+
 def resolve_secrets(target: DockerLocalTarget | ManifestTarget) -> dict[str, str]:
-    out = {}
-    for k, v in target.env.items():
-        if v.startswith("secret:"):
-            name = v.removeprefix("secret:")
-            value = os.environ.get(f"AGENTREL_SECRET_{name}")  # same convention as adapter headers
-            if not value:
-                raise TargetConfigError(
-                    f"secret {name} (for {k}) is not configured: set AGENTREL_SECRET_{name} for the worker"
-                )
-            out[k] = value
-    return out
+    return {k: resolve_ref(v, k) for k, v in target.env.items() if v.startswith("secret:")}
+
+
+def target_from_snapshot(snapshot: dict[str, Any]) -> DockerLocalTarget | ManifestTarget:
+    """The target configuration a deployment recorded (`Deployment.target_config`)."""
+    try:
+        return TypeAdapter(Target).validate_python(snapshot)
+    except ValidationError as exc:
+        raise TargetConfigError(f"recorded target configuration is invalid: {brief_errors(exc)}") from exc
 
 
 def config_ref(name: str, target: DockerLocalTarget | ManifestTarget) -> str:

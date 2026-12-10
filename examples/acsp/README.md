@@ -198,9 +198,20 @@ Found and fixed:
 5. "forbidden tool execute_refund was failed" now says the call reached the backend and failed.
 6. The contracts guide did not say how to get the run `mutate` needs.
 
-Learned, documented: a rollback restores the image, not the configuration (it runs with the
-target's current settings); a deployment is HEALTHY when ACSP's `/ready` answers, which it does
-without a model provider configured (the first deployment answered from recorded replies).
+Two more, found here and fixed afterwards:
+
+7. A rollback restored the image but ran it with the target's current settings, so a model,
+   prompt or key changed since came along. Deployments now record their target configuration and
+   a rollback runs the restored one's (`config_restored`).
+8. A deployment was HEALTHY as soon as ACSP's `/ready` answered, which it does without a model
+   provider (the first deployment replied from fallbacks). A target's `smoke` request now decides:
+   deployed without its key, ACSP's reply carries `model: null` and a fallback message, the
+   deployment goes UNHEALTHY and auto-rollback restores 2.3.1 with the configuration that held the
+   key. `deploy-target.yaml` has the smoke request.
+
+And one from a review of ADR-0023: versions of one agent could declare different concurrency
+limits for the sandbox they share, so a `limit: 2` version could run beside a `limit: 1` one. A
+group now has one limit (a different one is refused; slots honour the smallest declared).
 
 ## Did the platform do its job? A fault it found in ACSP
 

@@ -29,6 +29,7 @@ from agentrel_api.modules.deployments.targets import (
     config_ref,
     get_target,
     load_targets,
+    target_from_snapshot,
 )
 from agentrel_api.modules.releases.models import Release, ReleaseDecision
 from agentrel_api.workers import queue
@@ -324,12 +325,30 @@ def _new_deployment(
     reason: str,
     *,
     rollback_of: Deployment | None = None,
+    restore: Deployment | None = None,
 ) -> Deployment:
     actor = p.email if p else SYSTEM
     adapter: str
+    snapshot: dict[str, Any] = {}
+    config_check: dict[str, Any] | None = None
     try:
-        target = get_target(env.target)
+        target = get_target(env.target)  # the operator must still configure the target
+        if restore is not None and restore.target == env.target and restore.target_config:
+            # a rollback restores the configuration with the image: same image, same settings
+            target = target_from_snapshot(restore.target_config)
+            config_check = _check(
+                "config_restored",
+                True,
+                f"runs with the target configuration of deployment {restore.id} ({restore.config_ref})",
+            )
+        elif restore is not None:
+            config_check = _check(
+                "config_restored",
+                "WARN",
+                f"deployment {restore.id} recorded no target configuration; runs with the current one",
+            )
         cref, adapter = config_ref(env.target, target), target.adapter
+        snapshot = target.model_dump(mode="json")
     except TargetConfigError:
         cref, adapter = f"{env.target}@missing", "none"
     current = active_deployment(db, env.id)
@@ -344,6 +363,7 @@ def _new_deployment(
         target=env.target,
         adapter=adapter,
         config_ref=cref,
+        target_config=snapshot,
         kind="rollback" if rollback_of else "deploy",
         previous_deployment_id=current.id if current else None,
         rollback_of_id=rollback_of.id if rollback_of else None,
@@ -362,7 +382,7 @@ def _new_deployment(
             decision.decision,
             decision.evidence_digest,
         )
-    dep.checks = checks
+    dep.checks = checks + ([config_check] if config_check else [])
     db.add(dep)
     db.flush()
     db.add(
@@ -487,7 +507,9 @@ def _start_rollback(
     current.details = {**(current.details or {}), "pre_rollback_status": pre}
     _transition(db, current, "ROLLING_BACK", actor, reason, {"to_deployment_id": str(target_dep.id)})
     _audit(db, p, "rollback_requested", current, to_deployment_id=str(target_dep.id), reason=reason)
-    return _new_deployment(db, p, env, av, release, f"rollback: {reason}", rollback_of=current)
+    return _new_deployment(
+        db, p, env, av, release, f"rollback: {reason}", rollback_of=current, restore=target_dep
+    )
 
 
 def request_rollback(
@@ -550,6 +572,9 @@ def _deploy_request(db: Session, dep: Deployment) -> DeployRequest:
     agent = db.get(Agent, dep.agent_id)
     assert env is not None and av is not None and agent is not None
     target = get_target(dep.target)
+    if dep.kind == "rollback" and dep.target_config:
+        # the configuration the restored deployment ran with, as recorded at approval
+        target = target_from_snapshot(dep.target_config)
     if config_ref(dep.target, target) != dep.config_ref:
         raise DeployError(
             "the target configuration changed after the deployment was approved; request it again"
@@ -622,7 +647,10 @@ def _apply_health(
     new = "HEALTHY" if status == "healthy" else "UNHEALTHY"
     dep.health_status = status
     if dep.status != new and dep.status in ("DEPLOYED", "HEALTHY", "UNHEALTHY"):
-        _transition(db, dep, new, SYSTEM, "health check " + status, {"health": details})
+        why = details.get("reason") if status == "unhealthy" else None
+        _transition(
+            db, dep, new, SYSTEM, f"health check {status}" + (f": {why}" if why else ""), {"health": details}
+        )
         _audit(db, None, status, dep)
     if new == "HEALTHY" and dep.healthy_at is None:
         dep.healthy_at = now

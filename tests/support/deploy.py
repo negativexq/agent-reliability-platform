@@ -50,10 +50,11 @@ class FakeDockerAdapter:
     unhealthy: set[str] = set()  # digests whose containers fail their health check
     serving: dict[str, str] = {}  # container name -> digest
     deploys: list[str] = []
+    envs: list[dict[str, str]] = []  # the target env each deploy ran with
 
     @classmethod
     def reset(cls) -> None:
-        cls.images, cls.unhealthy, cls.serving, cls.deploys = set(), set(), {}, []
+        cls.images, cls.unhealthy, cls.serving, cls.deploys, cls.envs = set(), set(), {}, [], []
 
     def verify_artifact(self, req: DeployRequest) -> dict:
         if req.artifact_digest not in self.images:
@@ -66,6 +67,7 @@ class FakeDockerAdapter:
         assert isinstance(t, DockerLocalTarget)
         self.serving[t.container_name] = req.artifact_digest
         self.deploys.append(f"{req.environment}:{req.version}")
+        self.envs.append(dict(t.env))
         return DeployResult(endpoint=t.endpoint, details={"container_name": t.container_name})
 
     def health(self, req: DeployRequest, timeout_s: float | None = None) -> HealthResult:

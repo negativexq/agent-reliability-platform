@@ -162,3 +162,57 @@ def test_a_run_never_exceeds_the_agents_limit(api, limit):
     with session_scope() as s:
         attempts = [j.attempts for j in s.query(Job).filter(Job.kind == "scenario_execution.run")]
     assert attempts == [1] * 4  # waiting for a slot used no attempt
+
+
+def _version(api, agent_id: str, version: str, limit: int, group: str | None = None):
+    concurrency = {"limit": limit} | ({"group": group} if group else {})
+    return api.post(
+        f"/agents/{agent_id}/versions",
+        {
+            "version": version,
+            "adapter_config": {
+                "type": "http",
+                "endpoint": "http://localhost:9/invoke",
+                "response_mapping": {"output": "output"},
+                "concurrency": concurrency,
+            },
+        },
+    )
+
+
+def test_a_group_has_one_limit(api):
+    """Versions in a group share one sandbox: a version that declares a larger limit would take
+    a slot the versions with the smaller one count on being free."""
+    from agentrel_cli.client import ApiError
+
+    agent = api.post(
+        "/agents", {"slug": "one-db", "name": "One DB", "risk_level": "low", "agent_type": "conversational"}
+    )
+    _version(api, agent["id"], "1.0.0", 1)
+    with pytest.raises(ApiError) as exc:
+        _version(api, agent["id"], "1.1.0", 2)
+    assert exc.value.status == 422 and "already has limit 1 (1.0.0)" in str(exc.value.body)
+    _version(api, agent["id"], "1.1.0", 1)  # the same limit is fine
+    _version(api, agent["id"], "2.0.0", 2, group="new-database")  # a new sandbox, a new group
+
+
+def test_a_slot_honours_the_strictest_limit_of_its_group(api):
+    """A version registered before the check (a larger limit than its group's) still gets no more
+    slots than the strictest version allows."""
+    from agentrel_api.core.db import session_scope
+    from agentrel_api.modules.integrations.concurrency import execution_slot
+    from agentrel_api.workers.queue import Deferred
+    from sqlalchemy import text
+
+    agent = api.post(
+        "/agents",
+        {"slug": "legacy-db", "name": "Legacy", "risk_level": "low", "agent_type": "conversational"},
+    )
+    _version(api, agent["id"], "1.0.0", 1)
+    with session_scope() as db:
+        ws = db.execute(text("SELECT workspace_id FROM agents WHERE id = :a"), {"a": agent["id"]}).scalar()
+    legacy = {"concurrency": {"limit": 3}}  # as an older version of the same agent declared it
+    with execution_slot(ws, agent["id"], legacy) as slot:
+        assert slot == 0
+        with pytest.raises(Deferred, match="all 1 execution slot"), execution_slot(ws, agent["id"], legacy):
+            pass

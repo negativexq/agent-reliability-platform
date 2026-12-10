@@ -19,6 +19,7 @@ from typing import Any
 
 import httpx
 
+from agentrel_api.core import templating
 from agentrel_api.core.config import get_settings
 from agentrel_api.modules.deployments.adapters.base import (
     DeployError,
@@ -29,10 +30,71 @@ from agentrel_api.modules.deployments.adapters.base import (
 from agentrel_api.modules.deployments.targets import (
     IMAGE_ID,
     DockerLocalTarget,
+    SmokeCheck,
     TargetConfigError,
     env_values,
+    resolve_ref,
     resolve_secrets,
 )
+
+
+def _fill(value: Any, deployment_id: str) -> Any:
+    if isinstance(value, str):
+        return value.replace("{deployment_id}", deployment_id)
+    if isinstance(value, dict):
+        return {k: _fill(v, deployment_id) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_fill(v, deployment_id) for v in value]
+    return value
+
+
+def smoke_check(endpoint: str, smoke: SmokeCheck, deployment_id: str) -> dict[str, Any]:
+    """Sends the target's smoke request and checks the reply. Returns {"ok": bool, ...}: the
+    status, and for a reply that does not match, which terms failed with the value seen. Never
+    the headers (they may hold secrets) or the whole reply."""
+    from agentrel_api.modules.evaluations.evaluators.state import match_filter
+
+    out: dict[str, Any] = {"ok": False, "request": f"{smoke.method} {smoke.path}"}
+    try:
+        headers = {k: resolve_ref(v, f"smoke header {k}") for k, v in smoke.headers.items()}
+    except TargetConfigError as exc:
+        out["reason"] = str(exc)
+        return out
+    try:
+        r = httpx.request(
+            smoke.method,
+            endpoint + smoke.path,
+            headers=headers,
+            json=_fill(smoke.body, deployment_id) if smoke.body is not None else None,
+            timeout=smoke.timeout_seconds,
+        )
+    except httpx.HTTPError as exc:
+        out["reason"] = f"request failed: {type(exc).__name__}"
+        return out
+    out["http_status"] = r.status_code
+    out["latency_ms"] = round(r.elapsed.total_seconds() * 1000)
+    if r.status_code != smoke.expect_status:
+        out["reason"] = f"status {r.status_code}, expected {smoke.expect_status}"
+        return out
+    if smoke.expect:
+        try:
+            body = r.json()
+        except ValueError:
+            out["reason"] = "the reply is not JSON"
+            return out
+        if not isinstance(body, dict):
+            out["reason"] = "the reply is not a JSON object"
+            return out
+        failed = {k: str(v)[:80] for k, v in smoke.expect.items() if match_filter(body, {k: v}) is not True}
+        if failed:
+            fields = {k.partition("__")[0] for k in failed}
+            seen = {f: str(templating.lookup(body, f, None))[:80] for f in sorted(fields)}
+            out["reason"] = "the reply does not match: " + ", ".join(f"{k}={v}" for k, v in failed.items())
+            out["seen"] = seen
+            return out
+    out["ok"] = True
+    return out
+
 
 LABEL_DEPLOYMENT = "org.agentrel.deployment"
 LABEL_ENVIRONMENT = "org.agentrel.environment"
@@ -218,7 +280,14 @@ class DockerLocalAdapter:
                             last["agent_health"] = {
                                 k: body.get(k) for k in ("status", "variant", "version") if k in body
                             }
-                            return HealthResult("healthy", last)
+                            if t.smoke is None:
+                                return HealthResult("healthy", last)
+                            # up is not able: one real request decides (an agent with no model
+                            # provider answers its health endpoint all the same)
+                            last["smoke"] = smoke_check(t.endpoint, t.smoke, req.deployment_id)
+                            if not last["smoke"]["ok"]:
+                                last["reason"] = f"smoke request failed: {last['smoke'].get('reason')}"
+                            return HealthResult("healthy" if last["smoke"]["ok"] else "unhealthy", last)
                     except httpx.HTTPError as exc:
                         last["http_error"] = type(exc).__name__
                 else:

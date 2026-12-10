@@ -6,6 +6,8 @@ deployed to the controlled environment and rolled back. Deployments use the in-m
 """
 
 import json
+import os
+import time
 from pathlib import Path
 
 import pytest
@@ -232,8 +234,17 @@ def test_failing_candidate_cannot_be_promoted_good_one_ships_and_rolls_back(
         reviewer_api.post("/deployments", {"environment": "production", "release_id": rel_base["id"]})
     assert exc.value.status == 403
 
-    # --- fixed candidate 5.1.1 replaces it ---------------------------------------------------
+    # --- fixed candidate 5.1.1 replaces it, under a changed target configuration ---------------
+    targets = deploy_env / "targets.yaml"
+    targets.write_text(
+        TARGETS_YAML.replace(
+            "    host_port: 18141\n", "    host_port: 18141\n    env: {LLM_MODEL: model-b}\n"
+        )
+    )
+    os.utime(targets, (time.time() + 5, time.time() + 5))  # a new mtime: the cached file is reread
     rel_fix, prod_fix = ship("5.1.1")
+    assert prod_fix["config_ref"] != prod_base["config_ref"]
+    assert FakeDockerAdapter.envs[-1] == {"LLM_MODEL": "model-b"}
     assert prod_fix["previous_deployment_id"] == prod_base["id"]
     assert api.get(f"/deployments/{prod_base['id']}")["status"] == "SUPERSEDED"
 
@@ -245,7 +256,11 @@ def test_failing_candidate_cannot_be_promoted_good_one_ships_and_rolls_back(
     assert rb["kind"] == "rollback" and rb["status"] == "APPROVED"
     assert rb["rollback_of_id"] == prod_fix["id"] and rb["artifact_digest"] == DIGESTS["5.0.0"]
     assert _checks(rb)["rollback_target"] == "PASS"
+    # the image and the configuration it ran with come back together
+    assert _checks(rb)["config_restored"] == "PASS"
+    assert rb["config_ref"] == prod_base["config_ref"]
     worker.drain()
+    assert FakeDockerAdapter.envs[-1] == {}
     rb = api.get(f"/deployments/{rb['id']}")
     rolled = api.get(f"/deployments/{prod_fix['id']}")
     assert rb["status"] == "HEALTHY" and rb["active"]

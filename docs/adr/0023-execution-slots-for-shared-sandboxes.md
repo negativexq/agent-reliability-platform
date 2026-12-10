@@ -27,6 +27,12 @@ adapters). Before an execution talks to the agent it takes one of `limit` slots:
   worker that dies mid-execution frees its slot without a lease or a sweep.
 - **The group defaults to the agent**, so all versions of an agent share the limit (1.0.0 and
   1.1.0 of ACSP use the same database). A named group spans agents that share one system.
+- **A group has one limit.** The limit describes the sandbox, not a version. A version that
+  declares another limit for a group in use is refused when it is created; a new sandbox takes a
+  new group name. A slot also honours the smallest limit any version of the workspace declared
+  for its group, so versions registered before that check cannot exceed the strictest of them:
+  otherwise a version with `limit: 2` takes slot 1 while one with `limit: 1` holds slot 0, and
+  two executions share a sandbox that allows one.
 - **No free slot is not a failure.** The handler raises `queue.Deferred`; the worker puts the
   job back with `run_after` two seconds ahead and gives the attempt back (`attempts - 1`, fenced
   like `complete` and `fail`). Waiting for a slot never exhausts a job and never shows up as a

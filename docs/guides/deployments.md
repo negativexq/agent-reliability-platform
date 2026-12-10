@@ -113,11 +113,16 @@ The rollback is a new deployment (`kind: rollback`) with its own checks and even
 replaced deployment ends as `ROLLED_BACK`. If an environment has `auto_rollback: true`, an
 `UNHEALTHY` result after deploying triggers the same rollback automatically.
 
-**What rollback does not undo:**
+A rollback restores the configuration with the image. Every deployment records the target
+configuration it ran with (`target_config`: env, ports, resources, smoke check; secret *names*,
+never their values), and a rollback runs the restored deployment's, shown as the
+`config_restored` check and an equal `config`. A model, prompt or setting that changed in the
+targets file after that deployment does not carry into the rollback. Secret values are resolved
+again at deploy time, so a rotated secret stays rotated. The target must still be configured;
+deployments made before configurations were recorded roll back with the current one, and the
+check says so (`WARN`).
 
-- the target's configuration: a rollback runs the earlier image with the target's *current*
-  environment and settings (the deployment records which, as `config`). A regression caused by
-  a configuration change is fixed by changing the configuration back, not by a rollback;
+**What rollback does not undo:**
 
 - business operations the replaced version performed (refunds, messages, tickets);
 - database migrations;
@@ -141,6 +146,26 @@ Edit the targets file (operator access only) and restart the worker. Valid adapt
 - container names and labels must match safe patterns;
 - the port must be in a valid range;
 - env values are literals or `secret:NAME`.
+
+An agent can answer its health endpoint and still be unable to work: ACSP deployed without its
+model key answered `/ready` and replied from fallbacks. A `docker_local` target may name one real
+request that decides health after the health endpoint answers:
+
+```yaml
+    smoke:
+      path: /agent/chat
+      headers: {Authorization: "secret:ACSP_TOKEN"}
+      body: {conversation_id: "smoke-{deployment_id}", customer_id: 3,
+             message: "What is the status of order 5?", execution_mode: live_proposal}
+      expect: {model__isnull: false, fallback_message__isnull: true}
+      timeout_seconds: 60
+```
+
+The deployment is `HEALTHY` only if the reply has `expect_status` (200) and matches `expect`, in
+the filter language of the state checks. Otherwise it is `UNHEALTHY`, with the request, its status
+and the terms that failed in its health details (never the headers or the whole reply), and an
+environment with `auto_rollback` rolls back. Pick a request without side effects: it runs on
+every deployment and every health check.
 
 The `docker_local` adapter needs the worker to have Docker access. Docker access is
 root-equivalent on that host, so run such a worker only where that is acceptable.

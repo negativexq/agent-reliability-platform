@@ -13,6 +13,12 @@ targets:
     container_port: 8000
     require_labels: {org.agentrel.agent: acsp}
     health_path: /ready
+    smoke:
+      path: /agent/chat
+      headers: {Authorization: "secret:ACSP_TOKEN"}
+      body: {conversation_id: "smoke-{deployment_id}", customer_id: 3, message: "What is the status of order 5?", execution_mode: live_proposal}
+      expect: {model__isnull: false, fallback_message__isnull: true}
+      timeout_seconds: 60
     env:
       LLM_API_KEY: secret:OPENAI
       LLM_PROVIDER: openai_compatible

@@ -19,6 +19,7 @@ from agentrel_api.modules.agents.schemas import AgentCreate, AgentUpdate, AgentV
 from agentrel_api.modules.audit.service import record
 from agentrel_api.modules.evaluations.models import EvaluationRun
 from agentrel_api.modules.integrations.base import AdapterError
+from agentrel_api.modules.integrations.concurrency import check_group_limit
 from agentrel_api.modules.integrations.http_adapter import (
     SdkAdapterConfig,
     build_adapter,
@@ -163,6 +164,10 @@ def create_version(db: Session, p: Principal, agent: Agent, body: AgentVersionCr
     except AdapterError as exc:
         raise ValidationFailed(str(exc)) from exc
     adapter_config = parsed.model_dump(mode="json")
+    try:
+        check_group_limit(db, p.workspace_id, agent.id, adapter_config)
+    except ValueError as exc:
+        raise ValidationFailed(str(exc)) from exc
     artifact = body.artifact.model_dump() if body.artifact else {}
     if artifact and body.artifact_digest and body.artifact_digest != artifact["image_id"]:
         raise ValidationFailed("artifact_digest must equal the bound image id")
