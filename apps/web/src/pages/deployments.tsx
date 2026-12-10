@@ -255,6 +255,7 @@ export function EnvironmentDetail() {
                     ["Required labels", <span className="mono text-xs">{Object.entries(e.target.require_labels).map(([k, v]) => `${k}=${v}`).join(", ") || "—"}</span>],
                     ["Environment", <span className="mono text-xs">{e.target.env.join(", ") || "—"}</span>],
                     ["Secrets (by name)", <span className="mono text-xs">{e.target.secret_env.join(", ") || "—"}</span>],
+                    ["Behavior", <Behavior values={e.target.behavior} />],
                     ["Config ref", <Mono copy={e.target.config_ref}>{short(e.target.config_ref, 28)}</Mono>],
                   ]} />
                 )}
@@ -357,7 +358,18 @@ export function DeployDialog({ env, release, onClose }: { env?: string; release?
 
 // ------------------------------------------------------------------------------ deployment detail
 
-const CHECK_TONE: Record<string, string> = { PASS: "text-pass", FAIL: "text-fail", REVIEW: "text-warn" };
+const CHECK_TONE: Record<string, string> = { PASS: "text-pass", FAIL: "text-fail", REVIEW: "text-warn", WARN: "text-warn" };
+
+function Behavior({ values, digest }: { values?: Record<string, string>; digest?: string | null }) {
+  const entries = Object.entries(values ?? {});
+  if (!entries.length) return <span className="text-muted">not declared by the target</span>;
+  return (
+    <div className="space-y-0.5">
+      <div className="mono text-xs">{entries.map(([k, v]) => `${k}=${v}`).join(", ")}</div>
+      {digest && <Mono copy={digest}>{short(digest, 18)}</Mono>}
+    </div>
+  );
+}
 
 function HealthCheckDialog({ hc, dep, onClose, onRetry }: { hc: { requested: boolean; result?: any; timedOut?: boolean; error?: unknown }; dep: any; onClose: () => void; onRetry: () => void }) {
   const r = hc.result;
@@ -481,6 +493,7 @@ export function DeploymentDetail() {
                     ["Artifact (image id)", <Mono copy={d.artifact_digest}>{short(d.artifact_digest, 18)}</Mono>],
                     ["Image reference", <span className="mono text-xs">{d.artifact?.reference || "—"}</span>],
                     ["Target", <span className="mono">{d.target} ({d.adapter})</span>],
+                    ["Behavior", <Behavior values={d.behavior} digest={d.behavior_digest} />],
                     ["Config ref", <Mono copy={d.config_ref}>{short(d.config_ref, 26)}</Mono>],
                     ["Endpoint", d.endpoint ? <span className="mono">{d.endpoint}</span> : "—"],
                     ["Health", <span className="flex items-center gap-1.5"><Status value={d.health_status} />{d.health_checked_at && <span className="text-xs text-faint">{ago(d.health_checked_at)}</span>}</span>],

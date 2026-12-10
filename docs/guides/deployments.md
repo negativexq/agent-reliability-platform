@@ -87,7 +87,8 @@ the config ref and the authorizing decision.
 | `release_decision` | gated environment and no release, no decision, or a decision other than PASS (REVIEW → REVIEW_REQUIRED) |
 | `release_matches_version` | the release is for another version or digest |
 | `decision_artifact` | the decision's evidence names another digest |
-| `promotion` | the digest has not been healthy in `promote_from` |
+| `promotion` | the digest has not been healthy in `promote_from` (with the same behavioral settings, when the target declares them) |
+| `behavior_tested` | the target declares behavior and the release was evaluated with other settings, or its evidence cannot show which (WARN for a rollback) |
 
 The role check (403) and the "one deployment in progress per environment" rule (409) apply
 before any checks run.
@@ -169,6 +170,35 @@ from fallbacks either way. A missing secret is not retried. Otherwise it is `UNH
 and the terms that failed in its health details (never the headers or the whole reply), and an
 environment with `auto_rollback` rolls back. Pick a request without side effects: it runs on
 every deployment and every health check.
+
+### Behavior: the settings a release is held to
+
+The image is not the whole agent: the same image with another model or temperature behaves
+differently, and a release evaluated with one should not ship with the other. A target lists the
+env keys that shape behavior ([ADR-0024](../adr/0024-behavioral-fingerprint.md)):
+
+```yaml
+    env: {LLM_MODEL: gpt-6-luna, LLM_TEMPERATURE: "1", DATABASE_URL: ..., LLM_API_KEY: "secret:OPENAI"}
+    behavior: [LLM_MODEL, LLM_TEMPERATURE]
+```
+
+Each deployment records a behavioral fingerprint, the hash of its image and these values. A run
+against a deployment carries it in its provenance, so the release decision's evidence names the
+agent it evaluated; a policy with `require_artifact_provenance` also fails evidence that mixes
+fingerprints (`behavior_consistent`). A gated deployment whose target declares behavior must
+match the evaluated fingerprint (`behavior_tested`), and a promotion needs the same fingerprint
+healthy in `promote_from`. A mismatch is refused with the keys that differ
+(`LLM_TEMPERATURE: evaluated 1, deploying 0.2`); evidence that cannot show its settings (its runs
+did not execute on a deployment that declares behavior) is refused too, so evaluate there.
+
+List only literal settings: a secret is a credential, not behavior, and its value is never
+stored. Ports, URLs, telemetry and resource limits differ between environments by design and
+stay out. Prompt, tools and policies inside the image are covered by its digest. A target that
+declares no behavior is checked by image only, as before, and keeps its config reference.
+
+A `docker_local` deployment also sets `OTEL_RESOURCE_ATTRIBUTES=service.version=<version>`
+unless the target sets it, so an agent whose SDK reads it names the version that runs: an
+evaluation keeps only the spans of the version it tests.
 
 The `docker_local` adapter needs the worker to have Docker access. Docker access is
 root-equivalent on that host, so run such a worker only where that is acceptable.

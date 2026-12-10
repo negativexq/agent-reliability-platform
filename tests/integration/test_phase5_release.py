@@ -500,3 +500,85 @@ def test_a_rollback_can_restore_a_configuration_under_the_same_image(api, worker
     with pytest.raises(ApiError) as exc:
         api.post(f"/deployments/{rb['id']}/rollback", {"reason": "back again"})
     assert exc.value.status == 409
+
+
+BEHAVIOR = '    env: {LLM_MODEL: m1, LLM_TEMPERATURE: "1"}\n    behavior: [LLM_MODEL, LLM_TEMPERATURE]\n'
+
+
+def _with_behavior(targets_yaml: str, production_temperature: str = "1") -> str:
+    """t-test, t-staging and t-production declare the model and temperature as behavior."""
+    out = targets_yaml.replace(
+        '    env: {CS_GATEWAY_TOKEN_KEY: "secret:CS_GATEWAY_TOKEN_KEY"}\n',
+        '    env: {CS_GATEWAY_TOKEN_KEY: "secret:CS_GATEWAY_TOKEN_KEY", '
+        'LLM_MODEL: m1, LLM_TEMPERATURE: "1"}\n'
+        "    behavior: [LLM_MODEL, LLM_TEMPERATURE]\n",
+    )
+    out = out.replace("    host_port: 18131\n", "    host_port: 18131\n" + BEHAVIOR)
+    return out.replace(
+        "    host_port: 18141\n",
+        "    host_port: 18141\n" + BEHAVIOR.replace('"1"', f'"{production_temperature}"'),
+    )
+
+
+def _write_targets(deploy_env, text: str) -> None:
+    targets = deploy_env / "targets.yaml"
+    targets.write_text(text)
+    os.utime(targets, (time.time() + 5, time.time() + 5))
+
+
+def test_a_release_ships_only_with_the_behavioral_settings_it_was_evaluated_with(
+    api, reviewer_api, worker, deploy_env, monkeypatch
+):
+    """ADR-0024: the same image with another model or temperature is another agent. A release's
+    evidence names the behavioral fingerprint its runs executed on; a gated deployment with other
+    settings is blocked."""
+    _, policy_vid, suite_id = _setup(api, monkeypatch)
+    av = api.agent_version("customer-service", "5.0.0")
+    _write_targets(deploy_env, _with_behavior(TARGETS_YAML, production_temperature="0.2"))
+    assert api.get("/environments/test")["target"]["behavior"] == {"LLM_MODEL": "m1", "LLM_TEMPERATURE": "1"}
+
+    t = _deploy(api, worker, "test", agent_version_id=av["id"])
+    assert t["status"] == "HEALTHY" and t["behavior_digest"].startswith("sha256:")
+    assert t["behavior"] == {"LLM_MODEL": "m1", "LLM_TEMPERATURE": "1"}
+    run = _run_on(api, worker, "5.0.0", suite_id, env="test")
+    rel, dec = _release(api, "5.0.0", policy_vid, [run["id"]])
+    assert _rule(dec, "behavior_consistent")["status"] == "PASS"
+    approved = reviewer_api.post(f"/releases/{rel['id']}/reviews", {"verdict": "approve", "comment": "ok"})
+    assert approved["decision"] == "PASS"
+
+    st = _deploy(reviewer_api, worker, "staging", release_id=rel["id"])
+    assert st["status"] == "HEALTHY", st
+    assert _checks(st)["behavior_tested"] == "PASS" and st["behavior_digest"] == t["behavior_digest"]
+
+    # production would run the same image at temperature 0.2: not what was evaluated
+    prod = _deploy(api, worker, "production", release_id=rel["id"])
+    assert prod["status"] == "BLOCKED"
+    assert _checks(prod)["behavior_tested"] == "FAIL" and _checks(prod)["promotion"] == "FAIL"
+    detail = next(c["detail"] for c in prod["checks"] if c["check"] == "behavior_tested")
+    assert "LLM_TEMPERATURE: evaluated 1, deploying 0.2" in detail
+    assert "LLM_MODEL" not in detail
+
+    _write_targets(deploy_env, _with_behavior(TARGETS_YAML))
+    prod = _deploy(api, worker, "production", release_id=rel["id"])
+    assert prod["status"] == "HEALTHY", prod
+    assert _checks(prod)["behavior_tested"] == "PASS" and _checks(prod)["promotion"] == "PASS"
+
+
+def test_evidence_that_cannot_show_its_behavior_does_not_approve_it(
+    api, reviewer_api, worker, deploy_env, monkeypatch
+):
+    _, policy_vid, suite_id = _setup(api, monkeypatch)
+    av = api.agent_version("customer-service", "5.0.0")
+    # evaluated on development, whose target declares no behavior
+    d = _deploy(api, worker, "development", agent_version_id=av["id"])
+    assert d["behavior_digest"] is None and d["behavior"] == {}
+    run = _run_on(api, worker, "5.0.0", suite_id, env="development")
+    rel, dec = _release(api, "5.0.0", policy_vid, [run["id"]])
+    assert "behavior_consistent" not in {r["rule"] for r in dec["rule_results"]}
+    reviewer_api.post(f"/releases/{rel['id']}/reviews", {"verdict": "approve", "comment": "ok"})
+    # staging declares behavior; the release cannot show what it evaluated
+    _write_targets(deploy_env, _with_behavior(TARGETS_YAML))
+    st = _deploy(reviewer_api, worker, "staging", release_id=rel["id"])
+    assert _checks(st)["behavior_tested"] == "FAIL" and st["status"] == "BLOCKED"
+    detail = next(c["detail"] for c in st["checks"] if c["check"] == "behavior_tested")
+    assert "LLM_MODEL=m1, LLM_TEMPERATURE=1" in detail

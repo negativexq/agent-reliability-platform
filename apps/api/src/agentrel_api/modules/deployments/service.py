@@ -26,9 +26,12 @@ from agentrel_api.modules.deployments.lifecycle import IN_PROGRESS, SERVING, che
 from agentrel_api.modules.deployments.models import Deployment, DeploymentEvent, Environment
 from agentrel_api.modules.deployments.targets import (
     TargetConfigError,
+    behavior_digest,
+    behavior_of,
     config_ref,
     get_target,
     load_targets,
+    snapshot,
     target_from_snapshot,
 )
 from agentrel_api.modules.releases.models import Release, ReleaseDecision
@@ -187,9 +190,12 @@ def _check(name: str, ok: bool | str, detail: str, **data: Any) -> dict[str, Any
     return {"check": name, "status": status, "detail": detail, **({"data": data} if data else {})}
 
 
-def _promotion_source(db: Session, env: Environment, digest: str) -> Deployment | None:
+def _promotion_source(
+    db: Session, env: Environment, digest: str, behavior: str | None = None
+) -> Deployment | None:
     """A deployment of the same artifact in the predecessor environment that was observed
-    healthy (or, for an unobservable environment, delivered) and not rolled back."""
+    healthy (or, for an unobservable environment, delivered) and not rolled back. With a
+    behavioral fingerprint, one that ran with the same behavioral settings too (ADR-0024)."""
     rows = db.scalars(
         select(Deployment)
         .where(
@@ -200,9 +206,68 @@ def _promotion_source(db: Session, env: Environment, digest: str) -> Deployment 
         .order_by(Deployment.created_at.desc())
     ).all()
     for d in rows:
+        if behavior is not None and d.behavior_digest != behavior:
+            continue
         if d.healthy_at is not None or (d.health_status == "not_observable" and d.deployed_at is not None):
             return d
     return None
+
+
+def tested_behavior(decision: ReleaseDecision) -> dict[str, dict[str, str]]:
+    """The behavioral fingerprints the decision's evidence ran on, with their settings: the
+    deployments its runs executed against, as recorded in the evidence."""
+    out: dict[str, dict[str, str]] = {}
+    for r in (decision.evidence or {}).get("evaluation_runs") or []:
+        pv = r.get("provenance") or {}
+        if pv.get("behavior_digest"):
+            out[pv["behavior_digest"]] = pv.get("behavior") or {}
+    return out
+
+
+def _behavior_check(
+    decision: ReleaseDecision, digest: str, values: dict[str, str], *, rollback: bool
+) -> dict[str, Any]:
+    tested = tested_behavior(decision)
+    if digest in tested and len(tested) == 1:
+        return _check(
+            "behavior_tested",
+            True,
+            "deploys the image with the behavioral settings the release was evaluated with",
+            behavior_digest=digest,
+        )
+    if not tested:
+        # the target declares behavior, so it is held to it: evidence that cannot show its
+        # settings does not approve them (there is nothing a reviewer could approve instead)
+        status, detail = (
+            "FAIL",
+            "the release's evidence does not show which behavioral settings were evaluated: its runs "
+            "did not execute against a deployment whose target declares behavior. Evaluate the release "
+            f"on one that runs {_settings(values)}",
+        )
+    else:
+        diffs = sorted({k for t in tested.values() for k in {*t, *values} if t.get(k) != values.get(k)})
+        status, detail = (
+            "FAIL",
+            "the release was evaluated with other behavioral settings: "
+            + "; ".join(
+                f"{k}: evaluated {_or_unset(t.get(k) for t in tested.values())}, "
+                f"deploying {values.get(k, '(unset)')}"
+                for k in diffs
+            )
+            if diffs
+            else "the release was evaluated on another image or behavior",
+        )
+    if rollback and status != "PASS":  # a rollback restores what served before; never hold it here
+        status, detail = "WARN", detail + " (not enforced for a rollback)"
+    return _check("behavior_tested", status, detail, behavior_digest=digest, evaluated=sorted(tested))
+
+
+def _settings(values: dict[str, str]) -> str:
+    return ", ".join(f"{k}={v}" for k, v in values.items())
+
+
+def _or_unset(vals: Any) -> str:
+    return " or ".join(sorted({v if v is not None else "(unset)" for v in vals}))
 
 
 def gate_checks(
@@ -212,9 +277,11 @@ def gate_checks(
     release: Release | None,
     *,
     rollback_of: Deployment | None = None,
+    behavior: tuple[str, dict[str, str]] | None = None,
 ) -> tuple[str, list[dict[str, Any]], ReleaseDecision | None]:
     """Deterministic deployment checks. Returns (APPROVED | REVIEW_REQUIRED | BLOCKED, checks,
-    the release decision that authorizes the deployment)."""
+    the release decision that authorizes the deployment). `behavior` is the deployment's
+    behavioral fingerprint and settings, when its target declares any."""
     checks: list[dict[str, Any]] = []
     try:
         target = get_target(env.target)
@@ -276,6 +343,8 @@ def gate_checks(
                         else "the decision was made for a different artifact",
                     )
                 )
+                if behavior is not None:
+                    checks.append(_behavior_check(decision, *behavior, rollback=rollback_of is not None))
     elif release is not None:
         decision = latest_decision(db, release.id)
 
@@ -289,13 +358,21 @@ def gate_checks(
         )
     elif env.promote_from_id:
         src_env = db.get(Environment, env.promote_from_id)
-        src = _promotion_source(db, env, av.artifact_digest)
+        src = _promotion_source(db, env, av.artifact_digest, behavior[0] if behavior else None)
+        other = (
+            src is None
+            and behavior is not None
+            and _promotion_source(db, env, av.artifact_digest) is not None
+        )
         checks.append(
             _check(
                 "promotion",
                 src is not None,
                 f"promoted from '{src_env.slug if src_env else '?'}' (deployment {src.id})"
                 if src
+                else f"this artifact ran healthy in '{src_env.slug if src_env else '?'}' only with other "
+                f"behavioral settings; promote {_settings(behavior[1])} there first"
+                if other and behavior
                 else f"this artifact has not run healthy in '{src_env.slug if src_env else '?'}'; "
                 "promote it there first",
                 **({"source_deployment_id": str(src.id)} if src else {}),
@@ -329,7 +406,8 @@ def _new_deployment(
 ) -> Deployment:
     actor = p.email if p else SYSTEM
     adapter: str
-    snapshot: dict[str, Any] = {}
+    recorded: dict[str, Any] = {}
+    behavior: tuple[str, dict[str, str]] | None = None
     config_check: dict[str, Any] | None = None
     try:
         target = get_target(env.target)  # the operator must still configure the target
@@ -348,7 +426,9 @@ def _new_deployment(
                 f"deployment {restore.id} recorded no target configuration; runs with the current one",
             )
         cref, adapter = config_ref(env.target, target), target.adapter
-        snapshot = target.model_dump(mode="json")
+        recorded = snapshot(target)
+        bdigest = behavior_digest(av.artifact_digest, target)
+        behavior = (bdigest, behavior_of(target)) if bdigest else None
     except TargetConfigError:
         cref, adapter = f"{env.target}@missing", "none"
     current = active_deployment(db, env.id)
@@ -363,7 +443,8 @@ def _new_deployment(
         target=env.target,
         adapter=adapter,
         config_ref=cref,
-        target_config=snapshot,
+        target_config=recorded,
+        behavior_digest=behavior[0] if behavior else None,
         kind="rollback" if rollback_of else "deploy",
         previous_deployment_id=current.id if current else None,
         rollback_of_id=rollback_of.id if rollback_of else None,
@@ -375,7 +456,7 @@ def _new_deployment(
         checks=[],
         details={},
     )
-    outcome, checks, decision = gate_checks(db, env, av, release, rollback_of=rollback_of)
+    outcome, checks, decision = gate_checks(db, env, av, release, rollback_of=rollback_of, behavior=behavior)
     if decision is not None:
         dep.release_decision_id, dep.decision, dep.evidence_digest = (
             decision.id,
@@ -837,6 +918,12 @@ def target_still_serving(db: Session, target: dict[str, Any] | None) -> bool:
     return dep is not None and dep.active and dep.artifact_digest == target["artifact_digest"]
 
 
+def _recorded_behavior(dep: Deployment) -> dict[str, str]:
+    cfg = dep.target_config or {}
+    env = cfg.get("env") or {}
+    return {k: env[k] for k in sorted(cfg.get("behavior") or []) if k in env}
+
+
 def run_provenance(db: Session, run: Any) -> dict[str, Any] | None:
     target = (run.config or {}).get("target")
     if not target:
@@ -855,6 +942,8 @@ def run_provenance(db: Session, run: Any) -> dict[str, Any] | None:
         "environment": target.get("environment"),
         "artifact_digest": dep.artifact_digest,
         "config_ref": dep.config_ref,
+        "behavior_digest": dep.behavior_digest,
+        "behavior": _recorded_behavior(dep),
         "served_whole_run": served,
     }
 
@@ -899,6 +988,8 @@ def deployment_out(db: Session, dep: Deployment, detail: bool = False) -> dict[s
             "target": dep.target,
             "adapter": dep.adapter,
             "config_ref": dep.config_ref,
+            "behavior_digest": dep.behavior_digest,
+            "behavior": _recorded_behavior(dep),
             "reason": dep.reason,
             "checks": dep.checks,
             "error": dep.error,

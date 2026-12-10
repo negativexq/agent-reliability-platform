@@ -41,5 +41,7 @@ targets:
       EMBEDDING_DIMENSION: "32"
       POLICY_AUDIT_BACKEND: postgres
       AGENT_RUN_PROJECTION_BACKEND: postgres
+    # what a release is held to (ADR-0024): the same image with another model is another agent
+    behavior: [LLM_MODEL, LLM_API, LLM_TEMPERATURE, LLM_STRUCTURED_OUTPUT_MODE]
     extra_hosts: ["host.docker.internal:host-gateway"]
     health_timeout_seconds: 90

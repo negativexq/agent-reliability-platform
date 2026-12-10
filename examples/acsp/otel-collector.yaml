@@ -8,12 +8,11 @@
 # Then start ACSP with OTEL_ENABLED=true and OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317.
 #
 # ACSP's exporter names only service.name. Production monitors need the registered version too
-# (service.version): ACSP_VERSION adds it to every span. Keep it equal to the version under
-# test: an evaluation run reads only spans that name no version or its own. One collector
-# labels every span with one version, so it serves one version at a time: a run of another
-# version (an experiment's baseline, a deployed 2.3.1) refuses the spans as foreign evidence and
-# reports its tool checks as inconclusive. Two versions at once need two ACSP instances, each
-# behind its own collector.
+# (service.version): ACSP_VERSION adds it to every span that does not name one. Keep it equal
+# to the version under test: an evaluation run reads only spans that name no version or its own.
+# A container the platform deploys names its own version (OTEL_RESOURCE_ATTRIBUTES, set by the
+# docker_local adapter), which this collector keeps (`insert`, not `upsert`): one collector then
+# serves the ACSP you start yourself and every version the platform deploys.
 receivers:
   otlp:
     protocols:
@@ -26,7 +25,7 @@ processors:
     attributes:
       - key: service.version
         value: ${env:ACSP_VERSION}
-        action: upsert
+        action: insert
 exporters:
   otlp_http/agentrel:
     # traces go to <endpoint>/v1/traces, i.e. POST /api/v1/otlp/v1/traces

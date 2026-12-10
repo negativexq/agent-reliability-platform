@@ -200,6 +200,33 @@ def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) 
                 },
             )
         )
+        # ADR-0024: the behavioral settings the runs executed with, when their targets declare them
+        declared = {
+            rid: pv["behavior_digest"] for rid, pv in prov.items() if pv and pv.get("behavior_digest")
+        }
+        if declared:
+            undeclared = [rid for rid, pv in prov.items() if rid not in declared]
+            fingerprints = sorted(set(declared.values()))
+            beh_status: RuleStatus = (
+                "FAIL" if len(fingerprints) > 1 else "MISSING_EVIDENCE" if undeclared else "PASS"
+            )
+            add(
+                RuleResult(
+                    "behavior_consistent",
+                    "integrity",
+                    beh_status,
+                    "critical",
+                    "every run exercised one agent: the same image with the same behavioral settings",
+                    f"{len(fingerprints)} behavioral fingerprint(s), {len(undeclared)} run(s) without one",
+                    "all runs executed with one set of behavioral settings"
+                    if beh_status == "PASS"
+                    else "the runs executed with different behavioral settings (model, parameters): "
+                    "the evidence does not describe one agent"
+                    if beh_status == "FAIL"
+                    else "some runs executed where no behavioral settings were declared",
+                    {"behavior_digests": fingerprints, "undeclared_run_ids": undeclared},
+                )
+            )
     add(
         RuleResult(
             "policy_covers_agent_risk",

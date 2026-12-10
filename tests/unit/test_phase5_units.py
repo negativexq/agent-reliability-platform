@@ -170,6 +170,8 @@ def test_docker_run_args_are_hardened_and_never_carry_secret_values():
     assert args[i - 1] == "--env"
     assert "CS_BACKEND_URL=http://host.docker.internal:8101" in args
     assert f"org.agentrel.deployment={req.deployment_id}" in args
+    # the spans name the version that runs, unless the target sets the attributes itself
+    assert f"OTEL_RESOURCE_ATTRIBUTES=service.version={req.version}" in args
 
 
 @pytest.mark.parametrize(
@@ -179,6 +181,7 @@ def test_docker_run_args_are_hardened_and_never_carry_secret_values():
         {"artifact_digest": "sha256:" + "E" * 64},
         {"deployment_id": "x; docker rm"},
         {"environment": "Prod --rm"},
+        {"version": "1.0,deployment.environment=prod"},
     ],
 )
 def test_docker_run_args_refuse_unvalidated_values(kw):

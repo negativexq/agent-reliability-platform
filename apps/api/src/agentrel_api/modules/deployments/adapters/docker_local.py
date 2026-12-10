@@ -117,6 +117,7 @@ LABEL_DEPLOYMENT = "org.agentrel.deployment"
 LABEL_ENVIRONMENT = "org.agentrel.environment"
 SAFE_ID = re.compile(r"^[0-9a-f-]{36}$")
 SAFE_ENV = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+SAFE_VERSION = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.\-+_]{0,63}$")  # the agent version pattern
 
 
 def run_args(req: DeployRequest, t: DockerLocalTarget) -> list[str]:
@@ -125,6 +126,8 @@ def run_args(req: DeployRequest, t: DockerLocalTarget) -> list[str]:
         raise DeployError("artifact digest is not a content-addressed image id")
     if not SAFE_ID.match(req.deployment_id) or not SAFE_ENV.match(req.environment):
         raise DeployError("invalid deployment id or environment slug")
+    if not SAFE_VERSION.match(req.version):
+        raise DeployError("invalid agent version")
     literal, secret_names = env_values(t)
     args = [
         "run",
@@ -159,6 +162,10 @@ def run_args(req: DeployRequest, t: DockerLocalTarget) -> list[str]:
         args += ["--env", f"{k}={literal[k]}"]
     for k in sorted(secret_names):
         args += ["--env", k]  # value taken from the docker client's environment, never argv
+    if "OTEL_RESOURCE_ATTRIBUTES" not in t.env:
+        # the agent's spans name the version that runs: evaluation keeps only the spans of the
+        # version it tests, and one target serves every version of the agent
+        args += ["--env", f"OTEL_RESOURCE_ATTRIBUTES=service.version={req.version}"]
     args += ["--env", f"AGENTREL_DEPLOYMENT_ID={req.deployment_id}", req.artifact_digest]
     return args
 

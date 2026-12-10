@@ -92,6 +92,8 @@ class Deployment(IdMixin, CreatedMixin, Base):
     # the target configuration this deployment ran with (secret names, never values); a
     # rollback runs the restored deployment's, so it brings back the config with the image
     target_config: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    # the behavioral fingerprint (ADR-0024): image + declared behavioral settings; None if undeclared
+    behavior_digest: Mapped[str | None] = mapped_column(String(71))
     kind: Mapped[str] = mapped_column(String(16), default="deploy")
     previous_deployment_id: Mapped[UUID | None] = mapped_column(ForeignKey("deployments.id"))
     rollback_of_id: Mapped[UUID | None] = mapped_column(ForeignKey("deployments.id"))

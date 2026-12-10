@@ -82,6 +82,17 @@ class SmokeCheck(_Strict):
         return self
 
 
+def _check_behavior(env: dict[str, str], behavior: list[str]) -> None:
+    if len(set(behavior)) != len(behavior):
+        raise ValueError("behavior lists a key twice")
+    for k in behavior:
+        if k not in env:
+            raise ValueError(f"behavior key {k} is not set in env")
+        if env[k].startswith("secret:"):
+            # a credential is not behavior, and its value is never stored to compare
+            raise ValueError(f"behavior key {k} is a secret reference; list only literal settings")
+
+
 class DockerLocalTarget(_Strict):
     """A container on the Docker engine the worker can reach, published on 127.0.0.1 only."""
 
@@ -95,6 +106,11 @@ class DockerLocalTarget(_Strict):
         Annotated[str, StringConstraints(pattern=LABEL_VALUE)],
     ] = Field(default_factory=dict)
     env: dict[Annotated[str, StringConstraints(pattern=ENV_KEY)], EnvValue] = Field(default_factory=dict)
+    # the env keys that shape what the agent does (model, its parameters): with the image they
+    # are the agent a release evaluated (ADR-0024). Ports, URLs, telemetry and keys are not.
+    behavior: list[Annotated[str, StringConstraints(pattern=ENV_KEY)]] = Field(
+        default_factory=list, max_length=32
+    )
     extra_hosts: list[
         Annotated[str, StringConstraints(pattern=r"^[a-z0-9.-]{1,100}:(host-gateway|[0-9.]{7,15})$")]
     ] = Field(default_factory=list, max_length=4)
@@ -107,6 +123,7 @@ class DockerLocalTarget(_Strict):
     def _version_label(self) -> "DockerLocalTarget":
         if "org.agentrel.version" in self.require_labels:
             raise ValueError("org.agentrel.version is checked against the agent version automatically")
+        _check_behavior(self.env, self.behavior)
         return self
 
     @property
@@ -125,7 +142,18 @@ class ManifestTarget(_Strict):
         Annotated[str, StringConstraints(pattern=LABEL_VALUE)],
     ] = Field(default_factory=dict)
     registry: str = Field(default="", max_length=200, pattern=r"^[a-z0-9./:-]*$")
+
+    @model_validator(mode="after")
+    def _behavior(self) -> "ManifestTarget":
+        _check_behavior(self.env, self.behavior)
+        return self
+
     env: dict[Annotated[str, StringConstraints(pattern=ENV_KEY)], EnvValue] = Field(default_factory=dict)
+    # the env keys that shape what the agent does (model, its parameters): with the image they
+    # are the agent a release evaluated (ADR-0024). Ports, URLs, telemetry and keys are not.
+    behavior: list[Annotated[str, StringConstraints(pattern=ENV_KEY)]] = Field(
+        default_factory=list, max_length=32
+    )
 
 
 Target = Annotated[DockerLocalTarget | ManifestTarget, Field(discriminator="adapter")]
@@ -212,7 +240,29 @@ def target_from_snapshot(snapshot: dict[str, Any]) -> DockerLocalTarget | Manife
 def config_ref(name: str, target: DockerLocalTarget | ManifestTarget) -> str:
     """Reference to the exact target configuration a deployment used. Secret *names* are
     part of it, secret values are not."""
-    return f"{name}@{sha256_digest(target.model_dump(mode='json'))}"
+    return f"{name}@{sha256_digest(snapshot(target))}"
+
+
+def snapshot(target: DockerLocalTarget | ManifestTarget) -> dict[str, Any]:
+    """The configuration as recorded and hashed; an empty `behavior` is left out, so a target
+    that declares none keeps the reference it had before the field existed."""
+    out = target.model_dump(mode="json")
+    if not out.get("behavior"):
+        out.pop("behavior", None)
+    return out
+
+
+def behavior_of(target: DockerLocalTarget | ManifestTarget) -> dict[str, str]:
+    """The behavioral settings the target declares, with their values (never secrets)."""
+    return {k: target.env[k] for k in sorted(target.behavior)}
+
+
+def behavior_digest(artifact_digest: str, target: DockerLocalTarget | ManifestTarget) -> str | None:
+    """The behavioral fingerprint (ADR-0024): the image and the settings that shape what it does.
+    None when the target declares no behavior: then only the artifact can be compared."""
+    if not target.behavior:
+        return None
+    return sha256_digest({"artifact": artifact_digest, "behavior": behavior_of(target)})
 
 
 def describe(name: str, target: DockerLocalTarget | ManifestTarget) -> dict[str, Any]:
@@ -225,6 +275,7 @@ def describe(name: str, target: DockerLocalTarget | ManifestTarget) -> dict[str,
         "require_labels": dict(target.require_labels),
         "env": sorted(literal),
         "secret_env": sorted(secrets),
+        "behavior": behavior_of(target),
         "health_observable": target.adapter == "docker_local",
     }
     if isinstance(target, DockerLocalTarget):
