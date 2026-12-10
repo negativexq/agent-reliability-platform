@@ -284,7 +284,7 @@ def gate_checks(
             _check(
                 "rollback_target",
                 True,
-                f"restores an artifact that previously served '{env.slug}' (rollback of {rollback_of.id})",
+                f"restores what previously served '{env.slug}' (rollback of {rollback_of.id})",
             )
         )
     elif env.promote_from_id:
@@ -459,6 +459,16 @@ def request_deployment(
     return dep
 
 
+def restores_something(target: Deployment, current: Deployment) -> bool:
+    """A rollback must change what runs: another image, or the same image with another recorded
+    configuration (a model, prompt or setting changed by redeploying the same image). A
+    deployment that recorded no configuration cannot bring one back, so with the same image it
+    restores nothing."""
+    if target.artifact_digest != current.artifact_digest:
+        return True
+    return bool(target.target_config) and target.config_ref != current.config_ref
+
+
 def rollback_candidate(db: Session, current: Deployment) -> Deployment | None:
     rows = db.scalars(
         select(Deployment)
@@ -466,14 +476,14 @@ def rollback_candidate(db: Session, current: Deployment) -> Deployment | None:
             Deployment.environment_id == current.environment_id,
             Deployment.id != current.id,
             Deployment.agent_id == current.agent_id,
-            Deployment.artifact_digest != current.artifact_digest,
             Deployment.status == "SUPERSEDED",
             Deployment.created_at < current.created_at,
         )
         .order_by(Deployment.deployed_at.desc())
     ).all()
     for d in rows:
-        if d.healthy_at is not None or d.health_status == "not_observable":
+        healthy = d.healthy_at is not None or d.health_status == "not_observable"
+        if healthy and restores_something(d, current):
             return d
     return None
 
@@ -528,14 +538,15 @@ def request_rollback(
         ok = (
             target_dep.environment_id == current.environment_id
             and target_dep.agent_id == current.agent_id
-            and target_dep.artifact_digest != current.artifact_digest
+            and restores_something(target_dep, current)
             and target_dep.status == "SUPERSEDED"
             and (target_dep.healthy_at is not None or target_dep.health_status == "not_observable")
         )
         if not ok:
             raise Conflict(
                 "rollback target must be an earlier deployment of the same agent, with a different "
-                "artifact, that served this environment and was observed healthy"
+                "artifact or recorded configuration, that served this environment and was observed "
+                "healthy"
             )
     else:
         cand = rollback_candidate(db, current)

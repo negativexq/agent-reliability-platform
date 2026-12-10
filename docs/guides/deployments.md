@@ -104,7 +104,8 @@ uv run agentrel rollback --env production --to <deployment-id> --reason "..."
 
 Rollback applies only to the serving deployment (DEPLOYED, HEALTHY or UNHEALTHY). It restores
 an earlier deployment of the same agent that served this environment, was observed healthy,
-was superseded normally, and has a different digest.
+was superseded normally, and differs from what serves now: another image, or the same image with
+another recorded configuration (a model or prompt changed by redeploying the same image).
 
 In gated environments, a rollback still requires the restored release's latest decision to be
 PASS.
@@ -162,7 +163,9 @@ request that decides health after the health endpoint answers:
 ```
 
 The deployment is `HEALTHY` only if the reply has `expect_status` (200) and matches `expect`, in
-the filter language of the state checks. Otherwise it is `UNHEALTHY`, with the request, its status
+the filter language of the state checks. A failed request is sent again (`attempts`, default 2,
+`retry_delay_seconds` apart): a provider hiccup can look like a missing provider, as ACSP replies
+from fallbacks either way. A missing secret is not retried. Otherwise it is `UNHEALTHY`, with the request, its status
 and the terms that failed in its health details (never the headers or the whole reply), and an
 environment with `auto_rollback` rolls back. Pick a request without side effects: it runs on
 every deployment and every health check.

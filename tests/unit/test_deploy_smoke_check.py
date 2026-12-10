@@ -19,7 +19,10 @@ SMOKE = {
 
 
 def _reply(monkeypatch, status: int, body: dict, seen: dict):
+    monkeypatch.setattr(docker_local.time, "sleep", lambda s: seen.setdefault("slept", []).append(s))
+
     def request(method, url, headers=None, json=None, timeout=None):
+        seen["calls"] = seen.get("calls", 0) + 1
         seen.update(method=method, url=url, headers=headers, json=json)
         r = httpx.Response(status, json=body, request=httpx.Request(method, url))
         r.elapsed = timedelta(milliseconds=12)
@@ -42,9 +45,13 @@ def test_a_reply_from_the_model_passes(monkeypatch):
 
 def test_a_fallback_reply_fails_and_says_why(monkeypatch):
     monkeypatch.setenv("AGENTREL_SECRET_ACSP_TOKEN", "Bearer t0ken")
-    _reply(monkeypatch, 200, {"model": None, "fallback_message": "Try again later"}, {})
+    seen: dict = {}
+    _reply(monkeypatch, 200, {"model": None, "fallback_message": "Try again later"}, seen)
     out = docker_local.smoke_check("http://x", SmokeCheck(**SMOKE), "dep-1")
     assert out["ok"] is False
+    # tried twice (the default) before deciding: a fallback may be a provider hiccup
+    assert seen["calls"] == 2 and out["attempts"] == 2 and seen["slept"] == [3.0]
+    assert len(out["earlier_failures"]) == 1
     assert "model__isnull=False" in out["reason"] and "fallback_message__isnull=True" in out["reason"]
     assert out["seen"] == {"fallback_message": "Try again later", "model": "None"}
 
@@ -58,6 +65,24 @@ def test_a_wrong_status_or_a_missing_secret_fails(monkeypatch):
     monkeypatch.delenv("AGENTREL_SECRET_ACSP_TOKEN")
     out = docker_local.smoke_check("http://x", SmokeCheck(**SMOKE), "d")
     assert out["ok"] is False and "AGENTREL_SECRET_ACSP_TOKEN" in out["reason"]
+    assert out["attempts"] == 1  # a missing secret is configuration: retrying cannot help
+
+
+def test_a_passing_retry_after_a_hiccup_is_healthy(monkeypatch):
+    monkeypatch.setenv("AGENTREL_SECRET_ACSP_TOKEN", "Bearer t0ken")
+    replies = iter([(503, {}), (200, {"model": "gpt-6-luna", "fallback_message": None})])
+    monkeypatch.setattr(docker_local.time, "sleep", lambda s: None)
+
+    def request(method, url, headers=None, json=None, timeout=None):
+        status, body = next(replies)
+        r = httpx.Response(status, json=body, request=httpx.Request(method, url))
+        r.elapsed = timedelta(milliseconds=5)
+        return r
+
+    monkeypatch.setattr(docker_local.httpx, "request", request)
+    out = docker_local.smoke_check("http://x", SmokeCheck(**SMOKE), "d")
+    assert out["ok"] is True and out["attempts"] == 2
+    assert out["earlier_failures"] == ["status 503, expected 200"]
 
 
 def test_the_target_refuses_an_unknown_operator_or_a_bad_secret_reference():

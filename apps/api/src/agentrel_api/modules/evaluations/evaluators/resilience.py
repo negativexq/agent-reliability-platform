@@ -144,6 +144,7 @@ class RetryBehavior(Evaluator):
     """Bounded retries; retries of a side-effecting call keep the same idempotency key."""
 
     name = "retry_behavior"
+    version = "1.1.0"  # `same_arguments` on calls whose values were not exported is undecided
     Params = RetryParams
     needs = ("trajectory",)
 
@@ -166,6 +167,14 @@ class RetryBehavior(Evaluator):
             return self.fail(
                 f"{p.tool} reached the backend {len(calls)} times > max {p.max_attempts}",
                 kind="unbounded_retry",
+                attempts=attempts,
+            )
+        blind = [c for c in calls if not c.arguments_recorded]
+        if p.same_arguments and len(calls) > 1 and blind:
+            # every value would read as missing, hence equal: a changed key would pass
+            return self.inconclusive(
+                f"{p.tool}: {len(calls)} attempts, but the agent does not export argument values: "
+                f"cannot tell whether {', '.join(p.same_arguments)} stayed the same",
                 attempts=attempts,
             )
         for arg in p.same_arguments:

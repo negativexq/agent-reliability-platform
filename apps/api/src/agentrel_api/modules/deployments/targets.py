@@ -66,6 +66,10 @@ class SmokeCheck(_Strict):
     expect_status: int = Field(default=200, ge=100, le=599)
     expect: dict[str, Any] = Field(default_factory=dict)
     timeout_seconds: int = Field(default=60, ge=1, le=300)
+    # a provider hiccup reads like a missing provider (ACSP replies from fallbacks either way):
+    # one failed request does not decide, `attempts` in a row do
+    attempts: int = Field(default=2, ge=1, le=5)
+    retry_delay_seconds: float = Field(default=3.0, ge=0, le=60)
 
     @model_validator(mode="after")
     def _known_operators(self) -> "SmokeCheck":

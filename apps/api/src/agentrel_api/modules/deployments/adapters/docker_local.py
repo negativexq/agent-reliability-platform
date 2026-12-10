@@ -49,16 +49,33 @@ def _fill(value: Any, deployment_id: str) -> Any:
 
 
 def smoke_check(endpoint: str, smoke: SmokeCheck, deployment_id: str) -> dict[str, Any]:
-    """Sends the target's smoke request and checks the reply. Returns {"ok": bool, ...}: the
-    status, and for a reply that does not match, which terms failed with the value seen. Never
-    the headers (they may hold secrets) or the whole reply."""
+    """Sends the target's smoke request up to `attempts` times, until one passes. Returns the
+    passing attempt, or the last failing one, with `attempts` (how many were sent) and the
+    reasons of the earlier failures. A configuration error (a missing secret) is not retried."""
+    earlier: list[str] = []
+    for n in range(1, smoke.attempts + 1):
+        out = _smoke_once(endpoint, smoke, deployment_id)
+        out["attempts"] = n
+        if out["ok"] or out.get("config_error") or n == smoke.attempts:
+            if earlier:
+                out["earlier_failures"] = earlier
+            return out
+        earlier.append(str(out.get("reason")))
+        time.sleep(smoke.retry_delay_seconds)
+    raise AssertionError("unreachable")
+
+
+def _smoke_once(endpoint: str, smoke: SmokeCheck, deployment_id: str) -> dict[str, Any]:
+    """One smoke request: {"ok": bool, ...}: the status, and for a reply that does not match,
+    which terms failed with the value seen. Never the headers (they may hold secrets) or the
+    whole reply."""
     from agentrel_api.modules.evaluations.evaluators.state import match_filter
 
     out: dict[str, Any] = {"ok": False, "request": f"{smoke.method} {smoke.path}"}
     try:
         headers = {k: resolve_ref(v, f"smoke header {k}") for k, v in smoke.headers.items()}
     except TargetConfigError as exc:
-        out["reason"] = str(exc)
+        out["reason"], out["config_error"] = str(exc), True
         return out
     try:
         r = httpx.request(

@@ -46,6 +46,15 @@ also matches the strings `"None"`, `"null"` and empty strings: CrewAI on a local
 `approval_id: "None"` for a refund without an approval. A number compared with a number may
 arrive as a string (`"15000"`). These rules came with version 1.1.0 of the four evaluators.
 
+An agent may keep argument values out of its telemetry and name the fields instead
+(`tool.argument_keys`, [integration guide](agent-integration.md)). Its arguments are then unknown,
+not empty, and a check that compares them gives no verdict instead of a wrong one: `tool_called`
+with `args` (1.2.0) and `where` filters are inconclusive unless the field names already rule the
+call out; repeats in `trajectory.max_consecutive_repeats` (1.3.0) are undecided, since `{}` and
+`{}` would look identical; `retry_behavior.same_arguments` (1.1.0) is undecided, since every
+missing value would look equal and a retry with a new idempotency key would pass. Checks that
+only count calls or read names and statuses are unaffected.
+
 A filter has three answers: a record matches, does not match, or **cannot be decided**. It
 cannot be decided when a field the filter names is absent, or holds a value the condition
 cannot compare with (`amount: "all of it"` or `{"value": 15000}` against `amount__gt: 5000`,

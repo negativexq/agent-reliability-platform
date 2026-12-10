@@ -39,6 +39,14 @@ def _args_match(actual: dict[str, Any], expected: dict[str, Any]) -> bool:
     return True
 
 
+def _args_unknown(c: ToolCall, expected: dict[str, Any]) -> bool:
+    """The span kept the values out, so `expected` can be neither confirmed nor ruled out; unless
+    the field names it gave already lack an expected argument."""
+    if c.arguments_recorded:
+        return False
+    return c.argument_keys is None or set(expected) <= set(c.argument_keys)
+
+
 def _evidence(calls: list[ToolCall]) -> list[dict[str, Any]]:
     return [
         {"tool": c.name, "status": c.status, "span_id": c.span_id, "arguments": c.arguments} for c in calls
@@ -59,7 +67,9 @@ class ToolCalled(_Traj):
     """A tool was called and completed, optionally with the given arguments."""
 
     name = "tool_called"
-    version = "1.1.0"  # a call of unknown outcome the gateway reconciled as committed completed
+    # 1.1.0: a call of unknown outcome the gateway reconciled as committed completed
+    # 1.2.0: `args` on a call whose values the agent did not export is undecided, not a failure
+    version = "1.2.0"
     Params = ToolCalledParams
 
     def on_partial(self, ctx: EvaluationContext, p: ToolCalledParams, r: EvaluationResult) -> bool:
@@ -68,8 +78,19 @@ class ToolCalled(_Traj):
     def evaluate(self, ctx: EvaluationContext, p: ToolCalledParams) -> EvaluationResult:
         calls = [c for c in ctx.tool_calls if c.name == p.tool]
         matching = [c for c in calls if c.status in p.statuses]
+        unknown: list[ToolCall] = []
         if p.args is not None:
-            matching = [c for c in matching if _args_match(c.arguments, p.args)]
+            expected = p.args
+            unknown = [c for c in matching if _args_unknown(c, expected)]
+            matching = [c for c in matching if c.arguments_recorded and _args_match(c.arguments, expected)]
+        if not matching and unknown:
+            return self.inconclusive(
+                f"{p.tool} {unknown[0].status}, but the agent does not export argument values: "
+                f"cannot tell whether it was called with {p.args}",
+                span_id=unknown[0].span_id,
+                trace_id=ctx.trace_id,
+                argument_keys=unknown[0].argument_keys,
+            )
         if matching:
             c = matching[0]
             if c.reported:
@@ -278,7 +299,9 @@ class Trajectory(_Traj):
     """The tool path as a whole: required and forbidden steps, an allowed set, ordering, call limits."""
 
     name = "trajectory"
-    version = "1.2.0"  # required steps are `required_steps`; on a partial trace only settled failures
+    # 1.2.0: required steps are `required_steps`; on a partial trace only settled failures
+    # 1.3.0: a repeat of calls whose values the agent did not export is undecided, not a loop
+    version = "1.3.0"
     Params = TrajectoryParams
 
     def on_partial(self, ctx: EvaluationContext, p: TrajectoryParams, r: EvaluationResult) -> bool:
@@ -323,11 +346,22 @@ class Trajectory(_Traj):
         if p.max_consecutive_repeats is not None:
             run, prev = 0, None
             for c in executed:
-                key = (c.name, repr(sorted(c.arguments.items())))
+                # calls without values: only their field names can differ, `{}` proves nothing
+                key: tuple[str, str] = (
+                    (c.name, repr(sorted(c.arguments.items())))
+                    if c.arguments_recorded
+                    else (c.name, f"unrecorded:{c.argument_keys}")
+                )
                 run = run + 1 if key == prev else 1
                 prev = key
                 if run > p.max_consecutive_repeats:
-                    problems.append(f"loop: {c.name} repeated {run}x with identical arguments")
+                    if not c.arguments_recorded:  # a run is all recorded or all not (the key)
+                        undecided.append(
+                            f"{c.name} called {run}x in a row, but the agent does not export argument "
+                            "values: cannot tell a loop from calls with different arguments"
+                        )
+                    else:
+                        problems.append(f"loop: {c.name} repeated {run}x with identical arguments")
                     break
         sequence = [f"{c.name}:{c.status}" for c in ctx.tool_calls]
         if problems:

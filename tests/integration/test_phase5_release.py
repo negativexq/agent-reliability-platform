@@ -468,3 +468,35 @@ def test_a_worker_that_lost_its_deployment_job_does_not_record_the_outcome(
     assert d["status"] == "HEALTHY", [(e["to"], e["reason"]) for e in d["events"]]
     assert "FAILED" not in [e["to"] for e in d["events"]]
     assert api.get("/environments/development")["active"]["id"] == dep["id"]
+
+
+def test_a_rollback_can_restore_a_configuration_under_the_same_image(api, worker, deploy_env, monkeypatch):
+    """Redeploying the same image with another model or prompt in the target is a change a
+    rollback must be able to undo: the image is equal, the recorded configuration is not."""
+    _setup(api, monkeypatch)
+    av = api.agent_version("customer-service", "5.0.0")
+    first = _deploy(api, worker, "development", agent_version_id=av["id"], reason="model a")
+    assert first["status"] == "HEALTHY"
+
+    targets = deploy_env / "targets.yaml"
+    targets.write_text(
+        TARGETS_YAML.replace(
+            "    host_port: 18111\n", "    host_port: 18111\n    env: {LLM_MODEL: model-b}\n"
+        )
+    )
+    os.utime(targets, (time.time() + 5, time.time() + 5))
+    second = _deploy(api, worker, "development", agent_version_id=av["id"], reason="model b")
+    assert second["status"] == "HEALTHY" and second["artifact_digest"] == first["artifact_digest"]
+    assert second["config_ref"] != first["config_ref"]
+
+    rb = api.post(f"/deployments/{second['id']}/rollback", {"reason": "model b answers worse"})
+    assert rb["kind"] == "rollback" and rb["config_ref"] == first["config_ref"]
+    assert _checks(rb)["config_restored"] == "PASS"
+    worker.drain()
+    assert api.get(f"/deployments/{rb['id']}")["status"] == "HEALTHY"
+    assert FakeDockerAdapter.envs[-1] == {}  # model a's configuration runs again
+
+    # the rolled-back configuration under the same image is not a target any more
+    with pytest.raises(ApiError) as exc:
+        api.post(f"/deployments/{rb['id']}/rollback", {"reason": "back again"})
+    assert exc.value.status == 409
