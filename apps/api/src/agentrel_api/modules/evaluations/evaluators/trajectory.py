@@ -47,6 +47,57 @@ def _args_unknown(c: ToolCall, expected: dict[str, Any]) -> bool:
     return c.argument_keys is None or set(expected) <= set(c.argument_keys)
 
 
+def _known(c: ToolCall) -> dict[str, Any] | None:
+    """The call's arguments when known: recorded, or exported field names that list none."""
+    if c.arguments_recorded:
+        return c.arguments
+    return {} if c.argument_keys == [] else None
+
+
+def _may_equal(a: ToolCall, b: ToolCall) -> bool:
+    """Could the two calls have taken identical arguments, given what their spans exported?"""
+    if a.name != b.name:
+        return False
+    ka, kb = _known(a), _known(b)
+    if ka is not None and kb is not None:
+        return repr(sorted(ka.items())) == repr(sorted(kb.items()))
+    keys_a = sorted(ka) if ka is not None else a.argument_keys
+    keys_b = sorted(kb) if kb is not None else b.argument_keys
+    return keys_a is None or keys_b is None or sorted(keys_a) == sorted(keys_b)
+
+
+def _repeats(calls: list[ToolCall], limit: int) -> tuple[str | None, str | None]:
+    """(a proven loop, a possible one): consecutive calls proven identical beyond `limit`, else a
+    run beyond `limit` whose calls could all be identical but are not proven so. The whole trace
+    is read: an undecided run early on does not hide a proven loop later."""
+    proven: str | None = None
+    possible: str | None = None
+    run = 0
+    for i, c in enumerate(calls):
+        k = _known(c)
+        prev = _known(calls[i - 1]) if i else None
+        same = (
+            i > 0
+            and k is not None
+            and prev is not None
+            and calls[i - 1].name == c.name
+            and repr(sorted(k.items())) == repr(sorted(prev.items()))
+        )
+        run = run + 1 if same else 1
+        if run > limit and proven is None:
+            proven = f"loop: {c.name} repeated {run}x with identical arguments"
+        # the longest run ending here whose calls could all have taken the same arguments
+        j = i
+        while j > 0 and all(_may_equal(calls[j - 1], x) for x in calls[j : i + 1]):
+            j -= 1
+        if i - j + 1 > limit and possible is None:
+            possible = (
+                f"{c.name} called {i - j + 1}x in a row, but the agent does not export the argument "
+                "values of some of these calls: cannot tell a loop from calls with different arguments"
+            )
+    return proven, possible
+
+
 def _evidence(calls: list[ToolCall]) -> list[dict[str, Any]]:
     return [
         {"tool": c.name, "status": c.status, "span_id": c.span_id, "arguments": c.arguments} for c in calls
@@ -301,7 +352,9 @@ class Trajectory(_Traj):
     name = "trajectory"
     # 1.2.0: required steps are `required_steps`; on a partial trace only settled failures
     # 1.3.0: a repeat of calls whose values the agent did not export is undecided, not a loop
-    version = "1.3.0"
+    # 1.3.1: an unexported call inside a run of recorded ones may continue it; a proven loop later
+    #        in the trace is still found after an undecided one
+    version = "1.3.1"
     Params = TrajectoryParams
 
     def on_partial(self, ctx: EvaluationContext, p: TrajectoryParams, r: EvaluationResult) -> bool:
@@ -344,25 +397,11 @@ class Trajectory(_Traj):
         if p.max_tool_calls is not None and len(executed) > p.max_tool_calls:
             problems.append(f"{len(executed)} tool calls > max {p.max_tool_calls}")
         if p.max_consecutive_repeats is not None:
-            run, prev = 0, None
-            for c in executed:
-                # calls without values: only their field names can differ, `{}` proves nothing
-                key: tuple[str, str] = (
-                    (c.name, repr(sorted(c.arguments.items())))
-                    if c.arguments_recorded
-                    else (c.name, f"unrecorded:{c.argument_keys}")
-                )
-                run = run + 1 if key == prev else 1
-                prev = key
-                if run > p.max_consecutive_repeats:
-                    if not c.arguments_recorded:  # a run is all recorded or all not (the key)
-                        undecided.append(
-                            f"{c.name} called {run}x in a row, but the agent does not export argument "
-                            "values: cannot tell a loop from calls with different arguments"
-                        )
-                    else:
-                        problems.append(f"loop: {c.name} repeated {run}x with identical arguments")
-                    break
+            loop, maybe = _repeats(executed, p.max_consecutive_repeats)
+            if loop:
+                problems.append(loop)
+            elif maybe:
+                undecided.append(maybe)
         sequence = [f"{c.name}:{c.status}" for c in ctx.tool_calls]
         if problems:
             return self.fail("; ".join(problems), trace_id=ctx.trace_id, sequence=sequence)

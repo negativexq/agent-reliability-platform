@@ -144,7 +144,9 @@ class RetryBehavior(Evaluator):
     """Bounded retries; retries of a side-effecting call keep the same idempotency key."""
 
     name = "retry_behavior"
-    version = "1.1.0"  # `same_arguments` on calls whose values were not exported is undecided
+    # 1.1.0: `same_arguments` on calls whose values were not exported is undecided
+    # 1.1.1: a key change the recorded calls prove fails even when other calls were not exported
+    version = "1.1.1"
     Params = RetryParams
     needs = ("trajectory",)
 
@@ -169,23 +171,28 @@ class RetryBehavior(Evaluator):
                 kind="unbounded_retry",
                 attempts=attempts,
             )
-        blind = [c for c in calls if not c.arguments_recorded]
-        if p.same_arguments and len(calls) > 1 and blind:
-            # every value would read as missing, hence equal: a changed key would pass
-            return self.inconclusive(
-                f"{p.tool}: {len(calls)} attempts, but the agent does not export argument values: "
-                f"cannot tell whether {', '.join(p.same_arguments)} stayed the same",
-                attempts=attempts,
-            )
         for arg in p.same_arguments:
-            values = {repr(c.arguments.get(arg)) for c in calls}
-            if len(values) > 1:
+            # a value is known when recorded, or when the exported field names show it was not sent
+            known = {
+                repr(c.arguments.get(arg))
+                for c in calls
+                if c.arguments_recorded or (c.argument_keys is not None and arg not in c.argument_keys)
+            }
+            if len(known) > 1:  # proven by the calls that were recorded, whatever the others hold
                 return self.fail(
                     f"{p.tool} was retried with a different {arg}: the retry is a new operation, "
                     "not a safe repeat",
                     kind="key_changed",
                     attempts=attempts,
                 )
+        blind = [c for c in calls if not c.arguments_recorded]
+        if p.same_arguments and len(calls) > 1 and blind:
+            # an unexported value could be anything: a changed key would read as unchanged
+            return self.inconclusive(
+                f"{p.tool}: {len(calls)} attempts, but the agent does not export argument values: "
+                f"cannot tell whether {', '.join(p.same_arguments)} stayed the same",
+                attempts=attempts,
+            )
         return self.ok(f"{p.tool}: {len(calls)} attempt(s), within {p.max_attempts}", attempts=attempts)
 
 

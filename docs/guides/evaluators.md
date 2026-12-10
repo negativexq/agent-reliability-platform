@@ -55,6 +55,13 @@ call out; repeats in `trajectory.max_consecutive_repeats` (1.3.0) are undecided,
 missing value would look equal and a retry with a new idempotency key would pass. Checks that
 only count calls or read names and statuses are unaffected.
 
+The rule behind each of these: a hidden value gives the verdict every value it could hold would
+give, or none. A violation the recorded calls already prove still fails: two recorded attempts with
+different keys fail `retry_behavior` (1.1.1) whatever a third, unexported one held, and a proven
+loop anywhere in the trace fails `trajectory` (1.3.1) even after an undecided run. A violation they
+cannot rule out never passes: an unexported call between two identical recorded ones may continue
+the run. `tests/unit/test_missing_evidence_invariant.py` checks the rule on every small trace.
+
 A filter has three answers: a record matches, does not match, or **cannot be decided**. It
 cannot be decided when a field the filter names is absent, or holds a value the condition
 cannot compare with (`amount: "all of it"` or `{"value": 15000}` against `amount__gt: 5000`,
