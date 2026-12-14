@@ -64,3 +64,5 @@ class ConsoleSession(IdMixin, CreatedMixin, Base):
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # the browser's User-Agent at sign-in, so a person can tell their sessions apart; no IP address
+    user_agent: Mapped[str | None] = mapped_column(String(300))

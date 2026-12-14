@@ -57,3 +57,24 @@ def test_sign_in_with_an_api_key_does_not_keep_the_key(open_as):
     assert "agentrel.key" not in stored  # a key an older console left behind is forgotten
     page.goto("/settings?tab=keys")
     expect(page.get_by_text("your session")).to_be_visible()
+
+
+def test_a_person_signs_out_their_other_browsers_from_settings(open_as):
+    laptop, phone = open_as(ADMIN), open_as(ADMIN)
+    phone.goto("/")
+    expect(phone.get_by_role("heading", name="Overview")).to_be_visible()
+
+    laptop.goto("/settings?tab=account")
+    rows = laptop.get_by_role("row")
+    expect(rows).to_have_count(3)  # header, this browser, the other one
+    expect(laptop.get_by_text("this browser", exact=True)).to_have_count(1)
+    laptop.get_by_role("button", name="Sign out other sessions").click()
+    laptop.get_by_role("button", name="Sign out others").click()
+    expect(laptop.get_by_text("Signed out of 1 other session")).to_be_visible()
+    expect(rows).to_have_count(2)
+    expect(laptop.get_by_role("button", name="Sign out other sessions")).to_be_disabled()
+
+    phone.reload()  # the other browser is sent to sign in; this one stays
+    expect(phone).to_have_url("/login?next=%2F")
+    laptop.reload()
+    expect(laptop.get_by_text("Where you're signed in")).to_be_visible()

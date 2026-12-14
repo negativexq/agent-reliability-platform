@@ -118,6 +118,7 @@ def _open_session(
         created_at=now,
         last_seen_at=now,
         expires_at=now + timedelta(hours=settings.session_max_hours),
+        user_agent=(request.headers.get("user-agent") or "")[:300] or None,
     )
     db.add(session)
     db.flush()
@@ -219,6 +220,72 @@ def sign_out(
     db.commit()
     response.delete_cookie(SESSION_COOKIE, path="/api", httponly=True, samesite="strict")
     return {"ok": True, "revoked": revoked}
+
+
+def _active_sessions(p: Principal) -> Any:
+    now = utcnow()
+    idle = timedelta(minutes=get_settings().session_idle_minutes)
+    return select(ConsoleSession).where(
+        ConsoleSession.user_id == p.user_id,
+        ConsoleSession.workspace_id == p.workspace_id,
+        ConsoleSession.revoked_at.is_(None),
+        ConsoleSession.expires_at > now,
+        ConsoleSession.last_seen_at > now - idle,
+    )
+
+
+@router.get("/auth/sessions")
+def list_sessions(p: Principal = Depends(reader), db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    """The caller's own sessions that can still be used, newest first. Each person sees only
+    theirs: an admin who needs to cut someone off revokes their keys or membership."""
+    idle = timedelta(minutes=get_settings().session_idle_minutes)
+    rows = db.scalars(_active_sessions(p).order_by(ConsoleSession.created_at.desc())).all()
+    return [
+        {
+            "id": r.id,
+            "via": "api_key" if r.api_key_id else "password",
+            "user_agent": r.user_agent,
+            "created_at": r.created_at,
+            "last_seen_at": r.last_seen_at,
+            "expires_at": min(r.expires_at, r.last_seen_at + idle),
+            "current": r.id == p.session_id,
+        }
+        for r in rows
+    ]
+
+
+@router.delete("/auth/sessions/{session_id}")
+def revoke_session(
+    session_id: UUID, response: Response, p: Principal = Depends(reader), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    """Ends one of the caller's sessions. Ending the current one is signing out."""
+    session = db.get(ConsoleSession, session_id, with_for_update=True)
+    if session is None or session.user_id != p.user_id or session.workspace_id != p.workspace_id:
+        raise NotFound("session not found")
+    if session.revoked_at is None:
+        session.revoked_at = utcnow()
+        record(db, p, "auth.session_revoke", "user", p.user_id, data={"session": str(session.id)})
+    db.commit()
+    if session.id == p.session_id:
+        response.delete_cookie(SESSION_COOKIE, path="/api", httponly=True, samesite="strict")
+    return {"ok": True}
+
+
+@router.post("/auth/sessions/revoke-others")
+def revoke_other_sessions(p: Principal = Depends(reader), db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Signs the caller out everywhere else: every session but the one this request came with
+    (with an API key, every session)."""
+    query = _active_sessions(p)
+    if p.session_id:
+        query = query.where(ConsoleSession.id != p.session_id)
+    others = db.scalars(query).all()
+    now = utcnow()
+    for r in others:
+        r.revoked_at = now
+    if others:
+        record(db, p, "auth.sign_out_everywhere", "user", p.user_id, data={"sessions": len(others)})
+    db.commit()
+    return {"ok": True, "revoked": len(others)}
 
 
 @router.get("/me")

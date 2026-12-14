@@ -89,7 +89,7 @@ Sessions/SSO, rate limits, retention, load tests, backup/restore, on-prem guide.
 - [x] Browser sessions instead of an API key in `localStorage`: an HttpOnly, `SameSite=Strict`
       cookie with idle and absolute timeouts, and an `Origin` check on changes
       ([ADR-0026](../adr/0026-console-sessions.md)). OIDC/SSO is not planned (decided 2026-12-04)
-- [ ] A user's list of their sessions, with "sign out everywhere"
+- [x] A person's list of their sessions under Settings, Account: end one, or sign out everywhere else
 - [ ] Tool gateway with signed receipts ([ADR-0021](../adr/0021-tool-gateway-and-signed-receipts.md)):
       receipts and ingest, the gateway service, `authenticated` evidence and the
       receipt-to-trace match, monitors and alerts over receipts, the gateway list in the

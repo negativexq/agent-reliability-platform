@@ -47,5 +47,10 @@ exporters. It is the wrong one to leave in a browser.
   third-party and drops it; the sign-in page says so instead of failing silently.
 - CORS now allows credentials, for the origins in `AGENTREL_CORS_ORIGINS` only.
 - Expired and revoked sessions of a user are deleted when that user next signs in.
-- Not done: a list of a user's sessions with "sign out everywhere", and OIDC/SSO (not planned,
-  decided 2026-12-04).
+- Each person sees their own usable sessions under Settings, Account
+  (`GET /api/v1/auth/sessions`): the browser (from the User-Agent at sign-in; no IP address is
+  kept), how they signed in, when, and when they were last active. They can end one
+  (`DELETE /api/v1/auth/sessions/{id}`) or all but the current one
+  (`POST /api/v1/auth/sessions/revoke-others`); both are audited. Nobody sees or ends another
+  person's sessions: an admin cuts someone off by revoking their keys or membership.
+- Not done: OIDC/SSO (not planned, decided 2026-12-04).

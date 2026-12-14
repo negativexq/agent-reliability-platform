@@ -209,3 +209,106 @@ def test_no_api_key_is_created_by_signing_in(client, sql):
     before = sql.scalar(select(ApiKey.id).where(ApiKey.name == "console sign-in"))
     sign_in(client)
     assert sql.scalar(select(ApiKey.id).where(ApiKey.name == "console sign-in")) == before
+
+
+# ------------------------------------------------------------------ a person's own sessions
+
+
+def _browser(client_factory, ua):
+    """A second browser: its own cookie jar and User-Agent."""
+    c = client_factory()
+    c.headers["User-Agent"] = ua
+    assert sign_in(c).status_code == 200
+    return c
+
+
+@pytest.fixture
+def new_client(db):
+    from agentrel_api.main import app
+    from fastapi.testclient import TestClient
+
+    opened = []
+
+    def make():
+        c = TestClient(app)
+        opened.append(c)
+        return c
+
+    yield make
+    for c in opened:
+        c.close()
+
+
+def test_a_person_lists_their_sessions_and_sees_which_is_this_one(new_client, api):
+    laptop = _browser(new_client, "Mozilla/5.0 (Macintosh) Firefox/140.0")
+    _browser(new_client, "Mozilla/5.0 (iPhone) Safari/604.1")
+    api.post("/auth/session")  # an API key's session: listed with how it was opened
+    rows = laptop.get("/api/v1/auth/sessions").json()
+    assert len(rows) == 3
+    assert [r["current"] for r in rows].count(True) == 1
+    mine = next(r for r in rows if r["current"])
+    assert "Firefox" in mine["user_agent"] and mine["via"] == "password"
+    assert sorted(r["via"] for r in rows) == ["api_key", "password", "password"]
+    assert all("token" not in r and "token_hash" not in r for r in rows)
+
+
+def test_signing_out_everywhere_else_keeps_this_browser(new_client):
+    laptop = _browser(new_client, "laptop")
+    phone = _browser(new_client, "phone")
+    r = laptop.post("/api/v1/auth/sessions/revoke-others", headers={"Origin": CONSOLE})
+    assert r.json() == {"ok": True, "revoked": 1}
+    assert phone.get("/api/v1/me").status_code == 401
+    assert laptop.get("/api/v1/me").status_code == 200
+    assert [s["current"] for s in laptop.get("/api/v1/auth/sessions").json()] == [True]
+
+
+def test_one_session_can_be_ended_from_another(new_client):
+    laptop = _browser(new_client, "laptop")
+    phone = _browser(new_client, "phone")
+    phone_id = next(s["id"] for s in laptop.get("/api/v1/auth/sessions").json() if not s["current"])
+    assert laptop.delete(f"/api/v1/auth/sessions/{phone_id}", headers={"Origin": CONSOLE}).status_code == 200
+    assert phone.get("/api/v1/me").status_code == 401
+    assert laptop.get("/api/v1/me").status_code == 200
+
+
+def test_ending_the_current_session_signs_out(new_client):
+    laptop = _browser(new_client, "laptop")
+    me = next(s["id"] for s in laptop.get("/api/v1/auth/sessions").json())
+    r = laptop.delete(f"/api/v1/auth/sessions/{me}", headers={"Origin": CONSOLE})
+    assert r.status_code == 200 and "max-age=0" in set_cookie(r).lower()
+    assert laptop.get("/api/v1/me").status_code == 401
+
+
+def test_nobody_sees_or_ends_another_persons_sessions(new_client, reviewer_api):
+    laptop = _browser(new_client, "laptop")
+    mine = laptop.get("/api/v1/auth/sessions").json()[0]["id"]
+    assert reviewer_api.get("/auth/sessions") == []
+    from agentrel_cli.client import ApiError
+
+    with pytest.raises(ApiError, match="404"):
+        reviewer_api.request("DELETE", f"/auth/sessions/{mine}")
+    assert reviewer_api.post("/auth/sessions/revoke-others") == {"ok": True, "revoked": 0}
+    assert laptop.get("/api/v1/me").status_code == 200
+
+
+def test_ended_and_expired_sessions_are_not_listed(new_client, sql):
+    laptop = _browser(new_client, "laptop")
+    _browser(new_client, "phone")
+    sql.execute(
+        update(ConsoleSession).where(ConsoleSession.user_agent == "phone").values(expires_at=utcnow())
+    )
+    sql.commit()
+    assert [s["user_agent"] for s in laptop.get("/api/v1/auth/sessions").json()] == ["laptop"]
+
+
+def test_ending_sessions_is_audited(new_client, api):
+    laptop = _browser(new_client, "laptop")
+    _browser(new_client, "phone")
+    _browser(new_client, "tablet")
+    phone_id = next(s["id"] for s in laptop.get("/api/v1/auth/sessions").json() if s["user_agent"] == "phone")
+    laptop.delete(f"/api/v1/auth/sessions/{phone_id}", headers={"Origin": CONSOLE})
+    laptop.post("/api/v1/auth/sessions/revoke-others", headers={"Origin": CONSOLE})
+    events = api.get("/audit-events?action=auth.s")["items"]
+    got = {e["action"]: e.get("data") for e in events}
+    assert got["auth.session_revoke"] == {"session": phone_id}
+    assert got["auth.sign_out_everywhere"] == {"sessions": 1}

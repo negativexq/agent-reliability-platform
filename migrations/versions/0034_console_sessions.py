@@ -48,6 +48,7 @@ def upgrade() -> None:
         sa.Column("last_seen_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("revoked_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("user_agent", sa.String(300), nullable=True),
     )
     op.create_index("ix_console_sessions_workspace_id", "console_sessions", ["workspace_id"])
     op.create_index("ix_console_sessions_user_id", "console_sessions", ["user_id"])

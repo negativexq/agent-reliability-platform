@@ -272,6 +272,7 @@ export function SettingsPage() {
               )}
             </Query>
           )}
+          {tab.id === "account" && <SessionsList />}
           {tab.id === "appearance" && <AppearanceSettings />}
           {tab.id === "workspace" && <WorkspaceSettings />}
           {tab.id === "personal-data" && <PiiPolicySettings isAdmin={isAdmin} />}
@@ -282,6 +283,56 @@ export function SettingsPage() {
         </section>
       </div>
     </>
+  );
+}
+
+/** "Firefox on macOS" from a User-Agent: enough to tell one's own browsers apart. */
+function describeBrowser(ua: string | null | undefined) {
+  if (!ua) return "Unknown browser";
+  const browser = /Edg\//.test(ua) ? "Edge" : /OPR\//.test(ua) ? "Opera" : /Firefox\//.test(ua) ? "Firefox" : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : null;
+  const os = /iPhone|iPad/.test(ua) ? "iOS" : /Android/.test(ua) ? "Android" : /Mac OS X|Macintosh/.test(ua) ? "macOS" : /Windows/.test(ua) ? "Windows" : /Linux/.test(ua) ? "Linux" : null;
+  if (browser && os) return `${browser} on ${os}`;
+  return browser ?? os ?? ua.slice(0, 60);
+}
+
+/** The signed-in person's own sessions: where they are signed in, and a way to end them. */
+function SessionsList() {
+  const qc = useQueryClient();
+  const sessions = useQuery({ queryKey: ["sessions"], queryFn: () => api("/auth/sessions") });
+  const refresh = () => qc.invalidateQueries({ queryKey: ["sessions"] });
+  const end = useMutation({ meta: { success: "Session ended", errorToast: true }, mutationFn: (id: string) => api(`/auth/sessions/${id}`, { method: "DELETE" }), onSuccess: refresh });
+  const others = useMutation({
+    meta: { success: (r: any) => (r.revoked === 1 ? "Signed out of 1 other session" : `Signed out of ${r.revoked} other sessions`), errorToast: true },
+    mutationFn: () => post("/auth/sessions/revoke-others"),
+    onSuccess: refresh,
+  });
+  return (
+    <div className="mt-6">
+      <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="text-[14px] font-semibold">Where you're signed in</h3>
+          <p className="mt-0.5 max-w-xl text-[12.5px] text-muted">Each browser has its own session. End one you don't recognize, or sign out everywhere but here. API keys are not affected.</p>
+        </div>
+        <Button
+          variant="danger"
+          disabled={others.isPending || !sessions.data?.some((r: any) => !r.current)}
+          onClick={async () => { if (await confirmAction({ title: "Sign out of all other sessions?", body: "Every other browser signed in as you is signed out at its next request. This browser stays signed in.", confirmLabel: "Sign out others" })) others.mutate(); }}
+        >
+          Sign out other sessions
+        </Button>
+      </div>
+      <Query q={sessions}>
+        {(rows: any[]) => (
+          <div className="overflow-hidden rounded-xl border border-line bg-panel">
+            <DataTable data={rows} dense empty="No sessions: you are using an API key." columns={[
+              { header: "Browser", id: "b", cell: ({ row }) => <div className="min-w-0"><div className="truncate font-medium" title={row.original.user_agent ?? undefined}>{describeBrowser(row.original.user_agent)}</div><div className="truncate text-[11.5px] text-faint" title={dt(row.original.created_at)}>{row.original.via === "api_key" ? "API key" : "Password"}, signed in {ago(row.original.created_at)}</div></div> },
+              { header: "Last active", accessorKey: "last_seen_at", meta: { width: "6.5rem", hideBelow: "md" }, cell: ({ row }) => <span className="whitespace-nowrap text-muted" title={`Ends ${dt(row.original.expires_at)} if unused`}>{row.original.current ? "now" : ago(row.original.last_seen_at)}</span> },
+              { header: "", id: "a", meta: { width: "6.5rem" }, cell: ({ row }) => <div className="flex justify-end">{row.original.current ? <Badge tone="info">this browser</Badge> : <Button size="sm" variant="danger" disabled={end.isPending} onClick={async () => { if (await confirmAction({ title: `End the session in ${describeBrowser(row.original.user_agent)}?`, body: "That browser is signed out at its next request.", confirmLabel: "End session" })) end.mutate(row.original.id); }}>End</Button>}</div> },
+            ]} />
+          </div>
+        )}
+      </Query>
+    </div>
   );
 }
 

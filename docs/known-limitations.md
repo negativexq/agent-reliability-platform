@@ -251,8 +251,8 @@ Stated plainly so nobody mistakes them for features.
   multi-region. Cost metrics in policies evaluate to `MISSING_EVIDENCE`.
 - **API keys and console sessions only** (both stored as SHA-256; keys shown once,
   workspace-scoped). No OIDC/SAML, no key expiry or scopes beyond role. The console's session
-  cookie needs the console and the API on the same site (ADR-0026), and a user cannot yet list
-  their sessions or sign out everywhere.
+  cookie needs the console and the API on the same site (ADR-0026). Admins cannot list or end
+  other members' sessions; revoking the member's keys or membership cuts them off.
 - **Single-node worker scheduling**: no autoscaling and no per-workspace quotas. Claims are
   fair between workspaces at the same priority (the one with fewest running jobs goes next), but
   one workspace can still use every worker while no other workspace has work queued, and a
