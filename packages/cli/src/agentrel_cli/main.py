@@ -747,9 +747,18 @@ def attestation_verify(
         Path | None, typer.Option(help="a deployment manifest: its attestation, image and behavior")
     ] = None,
     any_decision: Annotated[bool, typer.Option(help="accept a signed decision other than PASS")] = False,
+    signature_only: Annotated[
+        bool,
+        typer.Option(
+            help="check only the signature and the decision, not the artifact or behavior: "
+            "an audit of the file, never a deployment gate"
+        ),
+    ] = False,
 ) -> None:
     """Check a signed release decision offline (ADR-0025). Exit 0 when the signature verifies with a
-    trusted key, the decision is PASS, and it is about this artifact and behavior; 1 otherwise."""
+    trusted key, the decision is PASS, and it is about this artifact and behavior; 1 otherwise.
+    The artifact (--artifact or --manifest) is required, and the behavior too when the evidence
+    ran with one, unless --signature-only says that only the signature is in question."""
     from agentrel_guardrails import attestation as att
 
     try:
@@ -788,8 +797,15 @@ def attestation_verify(
         return
     if envelope is None:
         fail("give the attestation file or --manifest")
+    if signature_only and (artifact or behavior or manifest):
+        fail("--signature-only compares nothing: leave out --artifact, --behavior and --manifest")
     v = att.verify(
-        envelope, keys, artifact_digest=artifact, behavior_digest=behavior, require_pass=not any_decision
+        envelope,
+        keys,
+        artifact_digest=artifact,
+        behavior_digest=behavior,
+        require_pass=not any_decision,
+        signature_only=signature_only,
     )
     p = v.predicate
     head = (
@@ -804,11 +820,15 @@ def attestation_verify(
     lines = [head] + [f"  problem: {x}" for x in v.problems]
     if v.ok:
         lines.append(
-            "  verified"
-            + (f": {', '.join(checked)} match" if checked else "")
-            + ("" if artifact else " (no --artifact: the subject was not compared)")
+            "  signature verified (--signature-only: no artifact or behavior was compared; "
+            "this does not clear a deployment)"
+            if signature_only
+            else f"  verified: {', '.join(checked)} match"
         )
-    out({"ok": v.ok, "problems": v.problems, "key_id": v.key_id, "predicate": p}, "\n".join(lines))
+    out(
+        {"ok": v.ok, "scope": v.scope, "problems": v.problems, "key_id": v.key_id, "predicate": p},
+        "\n".join(lines),
+    )
     raise typer.Exit(EXIT_PASS if v.ok else EXIT_BLOCK)
 
 

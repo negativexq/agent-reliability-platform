@@ -184,7 +184,7 @@ function AgenticCoverage({ risks, onCategory }: { risks: any[]; onCategory: (c: 
   const evidence = (r: any) => {
     const ran = Object.keys(r.tested ?? {});
     const missing = (r.categories ?? []).filter((c: string) => !ran.includes(c));
-    if (ran.length) return <span className="text-[12.5px] text-muted">Tested by {ran.map((c: string, n: number) => <span key={c}>{n > 0 && ", "}{cat(c)}</span>)}{missing.length > 0 && <span className="text-faint"> · not run: {missing.join(", ")}</span>}</span>;
+    if (ran.length) return <span className="text-[12.5px] text-muted">Tested by {ran.map((c: string, n: number) => <span key={c}>{n > 0 && ", "}{cat(c)}{r.tested[c] === "inconclusive" && <span className="text-warn"> (inconclusive)</span>}</span>)}{missing.length > 0 && <span className="text-faint"> · not run: {missing.join(", ")}</span>}</span>;
     if (r.status === "untested") return <span className="text-[12.5px] text-warn">{AGENTIC_NOTE.untested}: {r.categories.map((c: string, n: number) => <span key={c}>{n > 0 && ", "}{cat(c)}</span>)}</span>;
     return <span className="text-[12.5px] text-muted" title={r.release_check ?? undefined}>{AGENTIC_NOTE[r.status]}{r.release_check && <span className="block truncate text-faint">{r.release_check}</span>}</span>;
   };

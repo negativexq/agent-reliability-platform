@@ -94,6 +94,9 @@ class Verification:
     problems: list[str] = field(default_factory=list)
     statement: dict[str, Any] | None = None
     key_id: str | None = None
+    # what a pass means: "deployment" (this artifact, with this behavior, may run) or "signature"
+    # (the platform signed this decision; nothing was compared)
+    scope: str = "deployment"
 
     @property
     def predicate(self) -> dict[str, Any]:
@@ -140,15 +143,22 @@ def verify(
     artifact_digest: str | None = None,
     behavior_digest: str | None = None,
     require_pass: bool = True,
+    signature_only: bool = False,
 ) -> Verification:
     """Checks an attestation as ADR-0025 says: signature, statement type, a PASS decision, the
     artifact about to run, and the behavior it runs with (the `behavior_tested` rule of
-    ADR-0024: the evidence ran with exactly this fingerprint and every run shows one)."""
+    ADR-0024: the evidence ran with exactly this fingerprint and every run shows one).
+
+    A signature alone says the platform made this decision about *some* artifact, not that the
+    one about to run is it. So the artifact is required, and so is the behavior when the
+    evidence ran with declared behavior: a check that leaves one out is refused rather than
+    passed. `signature_only` asks only who signed what (an audit of a file, not a deployment
+    gate), and says so in `Verification.scope`."""
     try:
         stmt, key_id = _open(envelope, keys)
     except ValueError as exc:
         return Verification(False, [str(exc)])
-    v = Verification(True, [], stmt, key_id)
+    v = Verification(True, [], stmt, key_id, scope="signature" if signature_only else "deployment")
     if stmt.get("_type") != STATEMENT_TYPE or stmt.get("predicateType") != PREDICATE_TYPE:
         v.problems.append("not a release decision statement")
     pred = v.predicate
@@ -164,9 +174,20 @@ def verify(
                 for s in stmt.get("subject") or []
             )
             v.problems.append(f"the decision is about {got or 'no artifact'}, not {artifact_digest}")
+    beh = pred.get("behavior") or {}
+    evaluated = beh.get("evaluated") or {}
+    if not signature_only:
+        if artifact_digest is None:
+            v.problems.append(
+                "no artifact to compare: give the digest of the artifact about to run "
+                "(a signature alone does not say it is this one)"
+            )
+        if behavior_digest is None and evaluated:
+            v.problems.append(
+                f"no behavior to compare: the evidence ran with {', '.join(sorted(evaluated))}; "
+                "give the fingerprint the artifact runs with"
+            )
     if behavior_digest is not None:
-        beh = pred.get("behavior") or {}
-        evaluated = beh.get("evaluated") or {}
         without = beh.get("runsWithout") or 0
         if behavior_digest not in evaluated:
             v.problems.append(

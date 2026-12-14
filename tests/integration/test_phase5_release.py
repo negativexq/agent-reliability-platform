@@ -718,6 +718,20 @@ def test_a_signed_release_decision_is_checked_where_the_platform_cannot_be_asked
     path.write_text(json.dumps(edited))
     code, output = _verify_cli("--manifest", str(path), "--key", key_arg)
     assert code == 1 and "is not what its settings give" in output
+
+    # the file alone proves who signed, not what may run: refused unless asked for as such
+    decision = path.parent / "decision.intoto.json"
+    decision.write_text(json.dumps(envelope))
+    code, output = _verify_cli(str(decision), "--key", key_arg)
+    assert code == 1 and "no artifact to compare" in output
+    code, output = _verify_cli(str(decision), "--key", key_arg, "--artifact", av["artifact_digest"])
+    assert code == 1 and "no behavior to compare" in output
+    code, output = _verify_cli(str(decision), "--key", key_arg, "--signature-only")
+    assert code == 0 and "this does not clear a deployment" in output
+    code, output = _verify_cli(
+        str(decision), "--key", key_arg, "--signature-only", "--artifact", av["artifact_digest"]
+    )
+    assert code != 0 and "compares nothing" in output
     # ... or the decision itself
     forged = json.loads(json.dumps(envelope))
     stmt = json.loads(base64.b64decode(forged["payload"]))

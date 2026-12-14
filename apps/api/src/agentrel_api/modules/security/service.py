@@ -68,9 +68,11 @@ def coverage(db: Session, run_id: UUID) -> dict[str, Any]:
 def agentic_coverage(coverage: dict[str, Any]) -> list[dict[str, Any]]:
     """OWASP Top 10 for Agentic Applications, one entry per risk, from a run's category coverage.
 
-    status: failed (a mapped category failed), passed (tested conclusively, nothing failed),
-    inconclusive, untested (categories exist but none ran), release_check (checked on releases,
-    not by scenarios: ASI04, ASI10), or not_covered (no category tests it).
+    status: failed (a mapped category failed), passed (every category that ran passed),
+    inconclusive (nothing failed, but a category that ran did not settle: one passing category
+    does not vouch for another the run could not judge), untested (categories exist but none ran),
+    release_check (checked on releases, not by scenarios: ASI04, ASI10), or not_covered (no
+    category tests it).
     """
     by_cat = {c["category"]: c["status"] for c in coverage.get("categories") or []}
     out = []
@@ -80,10 +82,10 @@ def agentic_coverage(coverage: dict[str, Any]) -> list[dict[str, Any]]:
         statuses = set(tested.values())
         if "failed" in statuses:
             status = "failed"
-        elif "passed" in statuses:
-            status = "passed"
-        elif tested:
+        elif "inconclusive" in statuses:
             status = "inconclusive"
+        elif tested:
+            status = "passed"
         elif risk in PLATFORM_CHECKS:
             status = "release_check"
         else:

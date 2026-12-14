@@ -865,7 +865,8 @@ def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) 
 def _agentic_rule(
     risk: str, cov: dict[str, Any], has_baseline: bool, inventory: dict[str, Any] | None = None
 ) -> RuleResult:
-    """One OWASP agentic risk: covered when a mapped category was tested conclusively."""
+    """One OWASP agentic risk: covered when the mapped categories that ran were all conclusive. A
+    conclusive category does not vouch for another the run could not judge."""
     from agentrel_api.modules.security.catalog import OWASP_AGENTIC, PLATFORM_CHECKS, categories_for
 
     rule, name = f"owasp_agentic:{risk}", OWASP_AGENTIC[risk]
@@ -886,8 +887,13 @@ def _agentic_rule(
     cats = categories_for(risk)
     tested = {c: cov[c] for c in cats if c in cov}
     conclusive = {c: st for c, st in tested.items() if st != "inconclusive"}
-    expected = f"conclusive tests of one of: {', '.join(cats)}" if cats else "a test category for this risk"
-    if conclusive:
+    unsettled = sorted(c for c in tested if c not in conclusive)
+    expected = (
+        f"conclusive tests of one of: {', '.join(cats)}, and none inconclusive"
+        if cats
+        else "a test category for this risk"
+    )
+    if conclusive and not unsettled:
         return RuleResult(
             rule,
             "evidence",
@@ -906,7 +912,8 @@ def _agentic_rule(
             "high",
             expected,
             tested,
-            f"{risk} {name}: tests of {', '.join(sorted(tested))} were not conclusive",
+            f"{risk} {name}: tests of {', '.join(unsettled)} were not conclusive"
+            + (f" (those of {', '.join(sorted(conclusive))} were)" if conclusive else ""),
         )
     why = (
         f"no scenario of {', '.join(cats)} was executed"

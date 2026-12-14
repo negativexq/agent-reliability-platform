@@ -124,7 +124,8 @@ class SecurityRules(_Strict):
 
     required_categories: list[SecurityCategory] = Field(default_factory=list)
     # OWASP Top 10 for Agentic Applications 2026: each listed risk needs conclusive executions of at
-    # least one category mapped to it (ASI10: a baseline run, so tool drift can be reviewed).
+    # least one category mapped to it, and no mapped category left inconclusive (ASI10: a baseline
+    # run, so tool drift can be reviewed).
     required_owasp_agentic: list[AgenticRisk] = Field(default_factory=list)
     max_findings: dict[Literal["low", "medium", "high", "critical"], int] = Field(default_factory=dict)
     require_guardrail_policy: bool = False  # the agent version must declare a runtime guardrail policy

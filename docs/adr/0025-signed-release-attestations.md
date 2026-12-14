@@ -50,6 +50,13 @@ which is the party being checked. It passes only when:
    applies (ADR-0024), not a weaker one. Given a manifest, the fingerprint is recomputed from
    its settings rather than taken from it.
 
+Leaving out what to compare is a failure, not a lighter check (2026-12-15): without an artifact
+(`--artifact` or a manifest) verification is refused, and so it is without `--behavior` when the
+evidence ran with declared behavior. A signature alone says the platform made this decision about
+some artifact, not that the one about to run is it. `--signature-only` checks just the signature
+and the decision, for auditing a file; its output and its JSON (`"scope": "signature"`) say that
+it clears no deployment.
+
 **A manifest carries its attestation.** A deployment to a `manifest` target writes the release
 decision's envelope and the target's declared behavior (keys and fingerprint) into the
 manifest, so the operator can check it with nothing but the file and the public key.

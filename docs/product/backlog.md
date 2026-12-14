@@ -93,6 +93,10 @@ Sessions/SSO, rate limits, retention, load tests, backup/restore, on-prem guide.
 - [x] Invites and password links: an admin creates a single-use link, the person chooses a
       password and is signed in ([ADR-0027](../adr/0027-invites-and-password-links.md));
       later: sending links by email, changing a member's role, removing a member
+- [x] Review findings (2026-12-15): an OWASP agentic risk with one passing and one inconclusive
+      category is inconclusive, on the security page and in `owasp_agentic:*` release rules;
+      `attestation verify` refuses to pass without the artifact (and the tested behavior),
+      `--signature-only` for audits
 - [ ] Tool gateway with signed receipts ([ADR-0021](../adr/0021-tool-gateway-and-signed-receipts.md)):
       receipts and ingest, the gateway service, `authenticated` evidence and the
       receipt-to-trace match, monitors and alerts over receipts, the gateway list in the

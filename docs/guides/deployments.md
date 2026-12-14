@@ -165,7 +165,10 @@ agentrel attestation verify --manifest acme-onprem-….json --key acme-release-2
 
 `verify` refuses an envelope whose signature does not verify with a key given to it, a decision
 other than PASS (`--any-decision` reads one anyway), another artifact, and evidence that did not
-run with exactly the given behavior or has runs that show none. Given a manifest, it takes the
+run with exactly the given behavior or has runs that show none. It also refuses a check that
+leaves out the artifact, or the behavior when the evidence ran with one: a valid signature does
+not make the artifact about to run the one decided on. To audit only who signed a file, pass
+`--signature-only`; it says it cleared no deployment. Given a manifest, it takes the
 image from it and recomputes the fingerprint from the manifest's settings, so a setting changed
 after the decision is caught. The console shows whether a decision is signed and downloads it
 (*Attestation* on the release page).

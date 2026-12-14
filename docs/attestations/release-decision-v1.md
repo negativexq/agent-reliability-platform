@@ -38,7 +38,9 @@ platform deploys by (`{"sha256": "…"}`), not a registry manifest digest.
 A verifier trusts a public key it got out of band and accepts a statement only when the
 signature verifies with it, `decision` is `PASS`, a subject digest is the artifact about to run,
 and, when that artifact runs with declared behavior, `behavior.evaluated` holds exactly its
-fingerprint and `runsWithout` is 0. `agentrel attestation verify` does all of this; see
+fingerprint and `runsWithout` is 0. A verifier that has no artifact to compare has not verified
+a deployment. `agentrel attestation verify` does all of this, and refuses to pass without the
+artifact (and the behavior, when the evidence ran with one); see
 [deployments](../guides/deployments.md#signed-release-decisions).
 
 The fingerprint is `sha256` over the canonical JSON (sorted keys, no whitespace, UTF-8)
