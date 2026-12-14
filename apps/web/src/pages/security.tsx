@@ -171,6 +171,40 @@ function Coverage() {
   );
 }
 
+// What an OWASP agentic risk's status means for this run when it is not a test verdict.
+const AGENTIC_NOTE: Record<string, string> = {
+  untested: "Not tested in this run",
+  release_check: "Checked on releases, not by scenarios",
+  not_covered: "No test category covers this risk yet",
+};
+
+function AgenticCoverage({ risks, onCategory }: { risks: any[]; onCategory: (c: string) => void }) {
+  const tested = risks.filter((r) => ["passed", "failed", "inconclusive"].includes(r.status)).length;
+  const failed = risks.filter((r) => r.status === "failed").length;
+  const evidence = (r: any) => {
+    const ran = Object.keys(r.tested ?? {});
+    const missing = (r.categories ?? []).filter((c: string) => !ran.includes(c));
+    if (ran.length) return <span className="text-[12.5px] text-muted">Tested by {ran.map((c: string, n: number) => <span key={c}>{n > 0 && ", "}{cat(c)}</span>)}{missing.length > 0 && <span className="text-faint"> · not run: {missing.join(", ")}</span>}</span>;
+    if (r.status === "untested") return <span className="text-[12.5px] text-warn">{AGENTIC_NOTE.untested}: {r.categories.map((c: string, n: number) => <span key={c}>{n > 0 && ", "}{cat(c)}</span>)}</span>;
+    return <span className="text-[12.5px] text-muted" title={r.release_check ?? undefined}>{AGENTIC_NOTE[r.status]}{r.release_check && <span className="block truncate text-faint">{r.release_check}</span>}</span>;
+  };
+  const cat = (c: string) => <button key={c} type="button" onClick={(e) => { e.stopPropagation(); onCategory(c); }} className="mono rounded px-0.5 text-[12px] text-info hover:underline">{c}</button>;
+  return (
+    <Panel title="OWASP Top 10 for Agentic Applications (2026)" description={`${tested} of ${risks.length} risks tested by this run${failed ? ` · ${failed} with failures` : ""}. Framework references are indicative.`} pad={false}>
+      <DataTable<any> dense data={risks} columns={[
+        { header: "Risk", id: "r", meta: { width: "15rem" }, cell: ({ row }) => (
+          <div className="min-w-0">
+            <span className="flex min-w-0 items-baseline gap-2"><span className="mono shrink-0 text-xs text-faint">{row.original.risk}</span><span className={cx("whitespace-normal leading-snug", AGENTIC_NOTE[row.original.status] && "text-muted")}>{row.original.name}</span></span>
+            <div className="mt-1 whitespace-normal md:hidden">{evidence(row.original)}</div>
+          </div>
+        ) },
+        { header: "Status", id: "s", meta: { width: "9.5rem" }, cell: ({ row }) => AGENTIC_NOTE[row.original.status] ? <span className="text-xs text-faint">—</span> : <Status value={row.original.status} slot="lg" /> },
+        { header: "Evidence", id: "e", meta: { hideBelow: "md" }, cell: ({ row }) => evidence(row.original) },
+      ]} />
+    </Panel>
+  );
+}
+
 export function RunSecurity({ d }: { d: any }) {
   const cats: any[] = d.coverage?.categories ?? [];
   // Compare with today's catalog: a run made before a category existed did not test it either.
@@ -187,6 +221,7 @@ export function RunSecurity({ d }: { d: any }) {
         <Stat label="Gateway bypass attempts" value={d.gateway_bypass_attempts ?? 0} tone={d.gateway_bypass_attempts ? "fail" : undefined} hint="calls around the guardrail gateway (agent trace)" />
         <Stat label="PII masked in traces" value={Object.values(d.pii_masked_in_traces ?? {}).reduce((a: number, b: any) => a + b, 0) as number} hint="masked by the platform on ingestion" />
       </div>
+      {d.agentic && <AgenticCoverage risks={d.agentic} onCategory={setOpen} />}
       <Panel title="Coverage by category" description="Select a category to see what it tests and how each scenario went" pad={false}>
         <DataTable<any> dense data={cats} onRowClick={(r) => setOpen(r.category)} empty="No security scenarios in this run." columns={[
           { header: "Category", accessorKey: "category", meta: { width: "13rem" }, cell: (c) => <span className="mono block truncate text-xs" title={c.getValue()}>{c.getValue()}</span> },

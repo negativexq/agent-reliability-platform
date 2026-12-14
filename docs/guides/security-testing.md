@@ -68,6 +68,12 @@ inventory; the older demo versions declare only `execute_refund`, so they fail t
 ASI05 (unexpected code execution) and ASI07 (inter-agent communication) are not covered yet; the
 catalog page says so.
 
+A run's security view lists all ten risks with what that run shows for each
+(`agentic` in `GET /api/v1/evaluation-runs/{id}/security`): `failed` when one of its categories
+failed, `passed` when one was tested conclusively and none failed, `inconclusive`, `untested`
+when its categories exist but none ran, `release_check` for ASI04 and ASI10, and `not_covered`
+for risks no category tests.
+
 `GET /api/v1/security/catalog` returns the same list. The mapping only points reviewers to
 related guidance. It is **not a compliance claim**.
 

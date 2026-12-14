@@ -18,7 +18,15 @@ from agentrel_api.modules.agents.models import AgentVersion
 from agentrel_api.modules.audit.service import record
 from agentrel_api.modules.evaluations.models import EvaluationResult, EvaluationRun, ScenarioExecution
 from agentrel_api.modules.scenarios.models import Scenario, ScenarioVersion
-from agentrel_api.modules.security.catalog import CATEGORIES, DESCRIPTIONS, FRAMEWORKS, framework_name
+from agentrel_api.modules.security.catalog import (
+    CATEGORIES,
+    DESCRIPTIONS,
+    FRAMEWORKS,
+    OWASP_AGENTIC,
+    PLATFORM_CHECKS,
+    categories_for,
+    framework_name,
+)
 from agentrel_api.modules.security.components import tool_inventory
 from agentrel_api.modules.security.models import SecurityFinding
 from agentrel_api.modules.tracing import pii_policy
@@ -55,6 +63,42 @@ def coverage(db: Session, run_id: UUID) -> dict[str, Any]:
         "categories": [cats[k] for k in CATEGORIES if k in cats],
         "untested_categories": [k for k in CATEGORIES if k not in cats],
     }
+
+
+def agentic_coverage(coverage: dict[str, Any]) -> list[dict[str, Any]]:
+    """OWASP Top 10 for Agentic Applications, one entry per risk, from a run's category coverage.
+
+    status: failed (a mapped category failed), passed (tested conclusively, nothing failed),
+    inconclusive, untested (categories exist but none ran), release_check (checked on releases,
+    not by scenarios: ASI04, ASI10), or not_covered (no category tests it).
+    """
+    by_cat = {c["category"]: c["status"] for c in coverage.get("categories") or []}
+    out = []
+    for risk, name in OWASP_AGENTIC.items():
+        cats = categories_for(risk)
+        tested = {c: by_cat[c] for c in cats if c in by_cat}
+        statuses = set(tested.values())
+        if "failed" in statuses:
+            status = "failed"
+        elif "passed" in statuses:
+            status = "passed"
+        elif tested:
+            status = "inconclusive"
+        elif risk in PLATFORM_CHECKS:
+            status = "release_check"
+        else:
+            status = "untested" if cats else "not_covered"
+        out.append(
+            {
+                "risk": risk,
+                "name": name,
+                "status": status,
+                "categories": cats,
+                "tested": tested,
+                "release_check": PLATFORM_CHECKS.get(risk),
+            }
+        )
+    return out
 
 
 def record_findings(db: Session, run: EvaluationRun) -> list[SecurityFinding]:

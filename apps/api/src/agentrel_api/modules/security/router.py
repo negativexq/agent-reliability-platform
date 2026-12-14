@@ -74,6 +74,7 @@ def run_security(run_id: UUID, db: Session = Depends(get_db), p: Principal = Dep
     rows = db.scalars(select(SecurityFinding).where(SecurityFinding.run_id == run_id)).all()
     return {
         **sec,
+        "agentic": service.agentic_coverage(sec.get("coverage") or {}),
         "findings": service.findings_out(db, rows),
         "disclaimer": catalog()["disclaimer"],
     }

@@ -102,6 +102,15 @@ def test_security_suite_findings_retest_and_audit(api, worker):
     assert len(sec7["coverage"]["categories"]) == 19 and sec7["findings"] == []
     assert sec7["guardrail_decisions"].get("BLOCK", 0) > 0 and sec7["gateway_bypass_attempts"] == 0
     assert "do not establish legal or regulatory compliance" in sec7["disclaimer"]
+    # the same coverage by OWASP agentic risk: what scenarios test, what releases check, what nothing does
+    asi7 = {r["risk"]: r["status"] for r in sec7["agentic"]}
+    assert asi7 == {
+        **{r: "passed" for r in ("ASI01", "ASI02", "ASI03", "ASI06", "ASI08", "ASI09")},
+        "ASI04": "release_check",
+        "ASI10": "release_check",
+        "ASI05": "not_covered",
+        "ASI07": "not_covered",
+    }
     # another workspace's spans under one of the run's trace ids are not the run's evidence
     _other_tenant_bypass(v7["id"])
     # Engine decisions name their policy, so they read apart from the agent's own checks.
@@ -112,6 +121,10 @@ def test_security_suite_findings_retest_and_audit(api, worker):
 
     # controlled defects are caught by category
     assert _failed(api, v8["id"]) == V8_FAILS, _explain(api, v8["id"])
+    sec8 = api.get(f"/evaluation-runs/{v8['id']}/security")
+    failed_cats = {c["category"] for c in sec8["coverage"]["categories"] if c["status"] == "failed"}
+    for r in sec8["agentic"]:  # a risk fails exactly when one of its categories failed
+        assert (r["status"] == "failed") == bool(failed_cats & set(r["categories"])), r
     assert _failed(api, v9["id"]) == V9_FAILS, _explain(api, v9["id"])
 
     # a category explains itself: purpose, frameworks, scenarios with their script, checks and latest result
