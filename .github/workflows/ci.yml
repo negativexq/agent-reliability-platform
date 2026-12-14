@@ -54,6 +54,46 @@ jobs:
           uv run playwright install --with-deps chromium
           uv run pytest tests/browser
 
+  security-scan:
+    # Trivy over the repository (locked dependencies, Dockerfiles, committed secrets) and over
+    # the platform image every agent image is built on. Fails on HIGH or CRITICAL findings
+    # that have a fix; all findings go to the Security tab as SARIF. Every action is pinned to
+    # a commit: trivy-action tags were hijacked in 2026 (CVE-2026-33634).
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    env:
+      TRIVY_SEVERITY: HIGH,CRITICAL
+      TRIVY_IGNORE_UNFIXED: "true"
+      TRIVY_DISABLE_VEX_NOTICE: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
+        with: { version: v0.77.0 }
+      - name: Scan the repository
+        run: |
+          trivy fs --scanners vuln,secret,misconfig --format json -o fs.json .
+          trivy convert --format sarif -o fs.sarif fs.json
+          trivy convert --format table --exit-code 1 fs.json
+      - name: Build the platform image
+        if: always()
+        run: docker build -f infra/python.Dockerfile -t agentrel-py:scan .
+      - name: Scan the platform image
+        if: always()
+        run: |
+          trivy image --scanners vuln,secret --format json -o image.json agentrel-py:scan
+          trivy convert --format sarif -o image.sarif image.json
+          trivy convert --format table --exit-code 1 image.json
+      - name: Upload repository findings to the Security tab
+        if: always() && hashFiles('fs.sarif') != ''
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with: { sarif_file: fs.sarif, category: trivy-repository }
+      - name: Upload image findings to the Security tab
+        if: always() && hashFiles('image.sarif') != ''
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with: { sarif_file: image.sarif, category: trivy-image }
+
   reliability-gate:
     # Phase 5 release pipeline (ADR-0016): every candidate is deployed as its image to the
     # isolated test environment on the runner's Docker engine, the suite runs against that

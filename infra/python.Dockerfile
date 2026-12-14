@@ -1,9 +1,11 @@
 # One image for the API, worker and demo services (uv workspace).
-FROM python:3.12-slim
+#
+# Two stages: uv and its download cache are needed only to build the virtualenv, so the
+# runtime image gets just the environment and the application files.
+FROM python:3.12-slim AS build
 
 COPY --from=ghcr.io/astral-sh/uv:0.8 /uv /usr/local/bin/uv
-ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PROJECT_ENVIRONMENT=/opt/venv \
-    PATH="/opt/venv/bin:$PATH" PYTHONPATH=/app PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PROJECT_ENVIRONMENT=/opt/venv
 
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
@@ -23,7 +25,8 @@ COPY packages/gateway/src packages/gateway/src
 COPY examples/customer-service/src examples/customer-service/src
 COPY examples/sdk-agent/src examples/sdk-agent/src
 COPY examples/trip-desk/src examples/trip-desk/src
-RUN uv sync --frozen --no-dev --all-packages
+# the download cache is a build-time mount: reused across builds, never in an image layer
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --all-packages
 
 COPY alembic.ini ./
 COPY migrations migrations
@@ -32,6 +35,13 @@ COPY policies policies
 COPY datasets datasets
 COPY infra/deploy-targets.yaml infra/
 COPY examples/customer-service/gateway/gateway.yaml examples/customer-service/gateway/
+
+FROM python:3.12-slim
+ENV PATH="/opt/venv/bin:$PATH" PYTHONPATH=/app PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+WORKDIR /app
+# workspace packages are installed editable, so the environment points into /app: same paths
+COPY --from=build /opt/venv /opt/venv
+COPY --from=build /app /app
 
 RUN useradd --system --uid 10001 agentrel && mkdir /state && chown agentrel /state
 USER agentrel

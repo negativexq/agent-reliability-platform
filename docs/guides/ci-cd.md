@@ -30,11 +30,25 @@ decision.intoto.json` saves it, and `agentrel attestation verify decision.intoto
 <id>=<public key> --artifact <digest>` exits 0 only for a PASS about that artifact, 1 otherwise
 ([signed release decisions](deployments.md#signed-release-decisions)).
 
-`.github/workflows/ci.yml` has two jobs:
+`.github/workflows/ci.yml` has three jobs:
 
 1. **test** — ruff, the full pytest suite against a PostgreSQL service container, and the
    strict TypeScript build of the web UI.
-2. **reliability-gate** — the Phase 5 release pipeline
+2. **security-scan** — Trivy, run in parallel with the others:
+   - `trivy fs` over the repository: the locked Python and npm dependencies (`uv.lock`,
+     `package-lock.json`), the Dockerfiles and committed secrets.
+   - `trivy image` over `agentrel-py:dev`, the platform image every demo agent image is built
+     on: Debian packages, the Python environment and secrets in the layers.
+   - The job fails on any HIGH or CRITICAL finding that has a fix available
+     (`--ignore-unfixed`). Every finding at those severities is uploaded as SARIF to the
+     repository's Security tab (categories `trivy-repository` and `trivy-image`).
+   - The actions are pinned to commit SHAs, not tags, and Trivy itself to a release
+     (`v0.77.0`): trivy-action and setup-trivy tags were rewritten with malicious code in
+     March 2026 (CVE-2026-33634).
+   - To run the same scan locally: `trivy fs --scanners vuln,secret,misconfig --severity
+     HIGH,CRITICAL --ignore-unfixed .` and `trivy image --scanners vuln,secret --severity
+     HIGH,CRITICAL --ignore-unfixed agentrel-py:dev`.
+3. **reliability-gate** — the Phase 5 release pipeline
    ([deployments guide](deployments.md), ADR-0016). It works like this:
    - It migrates a fresh database and builds `agentrel-py:dev` plus the demo agent images on
      the runner's Docker engine. Each version's artifact digest is its image id.
