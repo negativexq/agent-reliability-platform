@@ -37,6 +37,8 @@ COPY infra/deploy-targets.yaml infra/
 COPY examples/customer-service/gateway/gateway.yaml examples/customer-service/gateway/
 
 FROM python:3.12-slim
+# Debian security fixes land before the python base image is rebuilt with them
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 ENV PATH="/opt/venv/bin:$PATH" PYTHONPATH=/app PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 WORKDIR /app
 # workspace packages are installed editable, so the environment points into /app: same paths
