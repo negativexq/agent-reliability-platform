@@ -24,6 +24,12 @@ were inconclusive, and 2 when the run did not complete. The run is named after i
 dataset) and version, e.g. `cs-regression · customer-service@2.0.1`, with ` on <env>` when it
 targets an environment; pass `--name` to choose another.
 
+When the platform signs decisions, a later job (or another organization's pipeline) can check
+the release without an API key: `agentrel release attestation --release <id> -o
+decision.intoto.json` saves it, and `agentrel attestation verify decision.intoto.json --key
+<id>=<public key> --artifact <digest>` exits 0 only for a PASS about that artifact, 1 otherwise
+([signed release decisions](deployments.md#signed-release-decisions)).
+
 `.github/workflows/ci.yml` has two jobs:
 
 1. **test** — ruff, the full pytest suite against a PostgreSQL service container, and the

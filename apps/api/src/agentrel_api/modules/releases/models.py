@@ -35,6 +35,9 @@ class ReleaseDecision(IdMixin, CreatedMixin, Base):
     evidence: Mapped[dict[str, Any]] = mapped_column(JSONB)
     evidence_digest: Mapped[str] = mapped_column(String(80))
     created_by: Mapped[str] = mapped_column(String(320))
+    # The decision signed as an in-toto statement in a DSSE envelope (ADR-0025); None when the
+    # platform had no signing key when it decided.
+    attestation: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
 
 
 class ReleaseReview(IdMixin, CreatedMixin, Base):

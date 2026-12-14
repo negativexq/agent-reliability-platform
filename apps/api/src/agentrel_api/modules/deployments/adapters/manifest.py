@@ -43,8 +43,11 @@ def build_manifest(req: DeployRequest) -> dict[str, Any]:
         "env": literal,
         "secret_env": sorted(secrets),
         "release": req.release,
+        "behavior": req.behavior,
+        "attestation": req.attestation,
         "generated_at": utcnow().isoformat(),
-        "note": "Apply with the customer's own tooling. Pin the image by digest, not by tag.",
+        "note": "Apply with the customer's own tooling. Pin the image by digest, not by tag. "
+        "Check the release first: agentrel attestation verify --manifest <this file> --key <public key>",
     }
 
 

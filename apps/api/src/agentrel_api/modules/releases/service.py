@@ -2,7 +2,7 @@
 
 from dataclasses import asdict
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -20,11 +20,13 @@ from agentrel_api.modules.evaluations.models import EvaluationRun
 from agentrel_api.modules.evaluations.service import run_metrics
 from agentrel_api.modules.experiments.compare import comparability
 from agentrel_api.modules.experiments.service import bundle
+from agentrel_api.modules.identity.models import Workspace
 from agentrel_api.modules.judges.service import calibration_for_versions
 from agentrel_api.modules.mutations.service import latest_trace_mutation
 from agentrel_api.modules.policies.engine import PolicyContext, evaluate_policy
 from agentrel_api.modules.policies.models import Policy, PolicyVersion
 from agentrel_api.modules.policies.schema import PolicyDefinition
+from agentrel_api.modules.releases.attestation import sign_decision
 from agentrel_api.modules.releases.gate import GateDecision, Review, decide, evidence_document
 from agentrel_api.modules.releases.models import Release, ReleaseDecision, ReleaseReview
 from agentrel_api.modules.security.service import policy_security_context
@@ -290,15 +292,28 @@ def evaluate_release(db: Session, p: Principal, rel: Release) -> ReleaseDecision
         decided_at=utcnow().isoformat(),
         decision_authority="deterministic policy engine (no LLM)",
     )
+    rule_results = [r.as_dict() for r in gd.rules]
+    # Decisions are immutable rows: the attestation names the decision's id, so the id is chosen
+    # here and the decision is written once, already signed (ADR-0025).
+    decision_id = uuid4()
+    ws = db.get(Workspace, p.workspace_id)
     dec = ReleaseDecision(
+        id=decision_id,
         release_id=rel.id,
         workspace_id=p.workspace_id,
         decision=gd.decision,
         reason=gd.reason,
-        rule_results=[r.as_dict() for r in gd.rules],
+        rule_results=rule_results,
         evidence=evidence,
         evidence_digest=digest,
         created_by=p.email,
+        attestation=sign_decision(
+            decision_id=str(decision_id),
+            workspace=ws.slug if ws else str(p.workspace_id),
+            evidence=evidence,
+            evidence_digest=digest,
+            rule_results=rule_results,
+        ),
     )
     db.add(dec)
     db.flush()

@@ -401,6 +401,7 @@ export function ReleaseDetail() {
   const startEvaluate = (r: any) => { setEv({ prev: r.decision, started: Date.now() }); evaluate.mutate(); };
   const review = useMutation({ meta: { success: "Review recorded", errorToast: true },  mutationFn: (verdict: string) => post(`/releases/${id}/reviews`, { verdict, comment }), onSuccess: () => { setComment(""); refresh(); } });
   const exportEvidence = async () => download(`release-${id}-evidence.json`, await api(`/releases/${id}/evidence`));
+  const exportAttestation = async (d: any) => download(`release-${id}-${String(d.decision).toLowerCase()}.intoto.json`, await api(`/releases/${id}/attestation?decision_id=${d.id}`));
   return (
     <Query q={q} skeleton="page">
       {(r: any) => {
@@ -415,6 +416,7 @@ export function ReleaseDetail() {
               actions={<>
                 <Button onClick={() => startEvaluate(r)} disabled={evaluate.isPending}><ArrowsClockwise size={13} /> Re-evaluate</Button>
                 <Button onClick={exportEvidence} disabled={!d}><Download size={13} /> Evidence</Button>
+                <Button onClick={() => exportAttestation(d)} disabled={!d?.attestation} title={d && !d.attestation ? "This decision is not signed: the platform had no attestation key when it decided." : "The decision signed as an in-toto statement. Check it with agentrel attestation verify."}><Download size={13} /> Attestation</Button>
               </>}
             />
             {review.error && <div className="mb-3"><ErrorState error={review.error} /></div>}
@@ -425,7 +427,7 @@ export function ReleaseDetail() {
                 <div className="min-w-0">
                   <div className="text-base font-semibold">{d.decision} — {b.text}</div>
                   <div className="mt-0.5 text-fg">{d.reason}</div>
-                  <div className="mt-1 text-xs text-muted">Decided {dt(d.created_at)} by the deterministic policy engine · evidence <Mono copy={d.evidence_digest}>{short(d.evidence_digest, 16)}</Mono></div>
+                  <div className="mt-1 text-xs text-muted">Decided {dt(d.created_at)} by the deterministic policy engine · evidence <Mono copy={d.evidence_digest}>{short(d.evidence_digest, 16)}</Mono> · {d.attestation ? <>signed with key <Mono copy={d.attestation.key_id}>{d.attestation.key_id}</Mono></> : "not signed"}</div>
                 </div>
               </div>
             )}

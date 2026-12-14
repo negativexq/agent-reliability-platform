@@ -13,7 +13,7 @@ from agentrel_api.core.db import get_db
 from agentrel_api.core.errors import NotFound
 from agentrel_api.modules.agents.models import Agent, AgentVersion
 from agentrel_api.modules.policies.models import Policy, PolicyVersion
-from agentrel_api.modules.releases import service
+from agentrel_api.modules.releases import attestation, service
 from agentrel_api.modules.releases.models import Release, ReleaseDecision, ReleaseReview
 
 router = APIRouter(tags=["releases"])
@@ -42,6 +42,7 @@ def decision_out(d: ReleaseDecision, full: bool = False) -> dict[str, Any]:
         "created_by": d.created_by,
         "evidence_digest": d.evidence_digest,
         "rule_results": d.rule_results,
+        "attestation": attestation.summary(d.attestation),
     }
     if full:
         out["evidence"] = d.evidence
@@ -242,3 +243,41 @@ def evidence(release_id: UUID, db: Session = Depends(get_db), p: Principal = Dep
         },
         headers={"Content-Disposition": f'attachment; filename="release-{rel.id}-evidence.json"'},
     )
+
+
+@router.get("/releases/{release_id}/attestation")
+def get_attestation(
+    release_id: UUID,
+    decision_id: UUID | None = None,
+    db: Session = Depends(get_db),
+    p: Principal = Depends(reader),
+):
+    """The decision signed as an in-toto statement in a DSSE envelope (ADR-0025): the latest
+    decision's, or the one named. Verify it with `agentrel attestation verify`."""
+    rel = service.get_release(db, p, release_id)
+    if decision_id is None:
+        dec = service.latest_decision(db, rel)
+        if dec is None:
+            raise NotFound("release has not been evaluated")
+    else:
+        dec = db.get(ReleaseDecision, decision_id)
+        if dec is None or dec.release_id != rel.id:
+            raise NotFound("decision not found for this release")
+    if not dec.attestation:
+        raise NotFound(
+            "this decision is not signed: the platform had no attestation key when it decided "
+            "(AGENTREL_ATTESTATION_KEY), and a decision is never signed afterwards"
+        )
+    name = f"release-{rel.id}-{dec.decision.lower()}.intoto.json"
+    return JSONResponse(
+        dec.attestation,
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+    )
+
+
+@router.get("/attestation-keys")
+def attestation_keys(p: Principal = Depends(reader)):
+    """Public keys release attestations verify with (ADR-0025). Hand them to the operator who
+    verifies out of band: checking a platform's attestation with a key the same platform serves
+    proves only that the file was not changed in transit."""
+    return attestation.keys()

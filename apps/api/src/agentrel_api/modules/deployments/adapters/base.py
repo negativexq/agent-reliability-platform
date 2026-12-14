@@ -20,6 +20,8 @@ class DeployRequest:
     target: Any  # DockerLocalTarget | ManifestTarget
     config_ref: str
     release: dict[str, Any] | None = None  # {id, decision_id, decision, evidence_digest}
+    behavior: dict[str, Any] | None = None  # {keys, digest} when the target declares behavior (ADR-0024)
+    attestation: dict[str, Any] | None = None  # the signed release decision (ADR-0025)
 
 
 @dataclass

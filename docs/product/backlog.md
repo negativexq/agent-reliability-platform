@@ -67,6 +67,8 @@ Future = documented, not exposed in UI until built.
 - [x] Manual and automatic rollback to a previously approved, healthy artifact
 - [x] CLI `deploy` / `rollback` / `env` / `release` / `artifact`; release pipeline script; CI negative control
 - [x] Environments and deployment pages in the UI
+- [x] Signed release decisions: in-toto statements in DSSE envelopes, offline verification, carried in
+      on-premise manifests ([ADR-0025](../adr/0025-signed-release-attestations.md))
 - [ ] Registry push/pull, image signatures (cosign) and SBOM checks
 - [ ] Kubernetes / Compose adapters, multi-replica and traffic shifting (canary)
 - [ ] Periodic health monitoring (Phase 6), migration compatibility metadata

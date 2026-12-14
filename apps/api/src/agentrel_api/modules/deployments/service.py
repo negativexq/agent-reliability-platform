@@ -35,6 +35,7 @@ from agentrel_api.modules.deployments.targets import (
     snapshot,
     target_from_snapshot,
 )
+from agentrel_api.modules.releases.attestation import behavior_evaluated
 from agentrel_api.modules.releases.models import Release, ReleaseDecision
 from agentrel_api.workers import queue
 from agentrel_api.workers.queue import ClaimedJob
@@ -218,15 +219,7 @@ def tested_behavior(decision: ReleaseDecision) -> tuple[dict[str, dict[str, str]
     """The behavioral fingerprints the decision's evidence ran on, with their settings (the
     deployments its runs executed against, as recorded in the evidence), and how many of its
     runs show no fingerprint at all."""
-    out: dict[str, dict[str, str]] = {}
-    undeclared = 0
-    for r in (decision.evidence or {}).get("evaluation_runs") or []:
-        pv = r.get("provenance") or {}
-        if pv.get("behavior_digest"):
-            out[pv["behavior_digest"]] = pv.get("behavior") or {}
-        else:
-            undeclared += 1
-    return out, undeclared
+    return behavior_evaluated(decision.evidence or {})
 
 
 def _behavior_check(
@@ -705,7 +698,19 @@ def _deploy_request(db: Session, dep: Deployment) -> DeployRequest:
         }
         if dep.release_id
         else None,
+        behavior={"keys": sorted(behavior_of(target)), "digest": dep.behavior_digest}
+        if dep.behavior_digest
+        else None,
+        attestation=_attestation_of(db, dep),
     )
+
+
+def _attestation_of(db: Session, dep: Deployment) -> dict[str, Any] | None:
+    """The signed decision that authorized the deployment (ADR-0025), when it was signed."""
+    if not dep.release_decision_id:
+        return None
+    dec = db.get(ReleaseDecision, dep.release_decision_id)
+    return dec.attestation if dec else None
 
 
 def _fail(db: Session, dep: Deployment, error: str) -> None:

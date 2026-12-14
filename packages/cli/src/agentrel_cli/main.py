@@ -25,9 +25,11 @@ contract_app = typer.Typer(help="Agent contracts (ADR-0022): compile and check o
 env_app = typer.Typer(help="Deployment environments")
 release_app = typer.Typer(help="Release candidates")
 artifact_app = typer.Typer(help="Deployable artifacts (local Docker engine)")
+attestation_app = typer.Typer(help="Signed release decisions (ADR-0025): fetch keys, verify offline")
 app.add_typer(env_app, name="env")
 app.add_typer(release_app, name="release")
 app.add_typer(artifact_app, name="artifact")
+app.add_typer(attestation_app, name="attestation")
 app.add_typer(agents_app, name="agents")
 app.add_typer(dataset_app, name="dataset")
 app.add_typer(test_app, name="test")
@@ -62,7 +64,7 @@ def main(
 ) -> None:
     state.json = json_output
     state.api_url, state.api_key = api_url, api_key
-    if ctx.invoked_subcommand == "contract":  # works on files; only `mutate` connects, itself
+    if ctx.invoked_subcommand in ("contract", "attestation"):  # work on files; connect when needed
         return
     if not api_key:
         typer.echo("error: set AGENTREL_API_KEY or pass --api-key", err=True)
@@ -678,6 +680,136 @@ def contract_mutate(
     if blind:
         typer.echo(f"no mutant caught by its own control: {', '.join(blind)}", err=True)
         raise typer.Exit(EXIT_BLOCK)
+
+
+# ------------------------------------------------------------------------------ attestations
+
+
+def _connected() -> Api:
+    if not state.api_key:
+        fail("set AGENTREL_API_KEY or pass --api-key")
+    return Api.connect(state.api_url, state.api_key or "")
+
+
+@release_app.command("attestation")
+def release_attestation(
+    release: Annotated[str, typer.Option(help="release id")],
+    output: Annotated[Path | None, typer.Option("-o", "--output", help="write the envelope here")] = None,
+    decision: Annotated[str | None, typer.Option(help="a decision id (default: the latest)")] = None,
+) -> None:
+    """The release decision signed as an in-toto statement in a DSSE envelope (ADR-0025)."""
+    try:
+        env = state.api.get(
+            f"/releases/{release}/attestation" + (f"?decision_id={decision}" if decision else "")
+        )
+    except ApiError as exc:
+        fail(str(exc))
+        return
+    text = json.dumps(env, indent=2) + "\n"
+    if output:
+        output.write_text(text)
+        typer.echo(f"wrote {output} (signed with {env['signatures'][0]['keyid']})", err=True)
+    else:
+        typer.echo(text, nl=False)
+
+
+@attestation_app.command("key")
+def attestation_key() -> None:
+    """The platform's public keys, as `id=public key`: give one to `verify --key`. Hand it to whoever
+    verifies out of band; a key fetched from the platform you are checking proves little."""
+    try:
+        keys = _connected().get("/attestation-keys")
+    except ApiError as exc:
+        fail(str(exc))
+        return
+    if not keys:
+        fail("the platform has no attestation key (AGENTREL_ATTESTATION_KEY): its decisions are not signed")
+    out(
+        keys,
+        "\n".join(f"{k['key_id']}={k['public_key']}" + ("  (retired)" if k["retired"] else "") for k in keys),
+    )
+
+
+@attestation_app.command("verify")
+def attestation_verify(
+    file: Annotated[
+        Path | None, typer.Argument(help="the attestation (DSSE envelope); omit with --manifest")
+    ] = None,
+    key: Annotated[
+        list[str] | None, typer.Option(help="a trusted key, id=base64 public key (repeatable)")
+    ] = None,
+    key_file: Annotated[Path | None, typer.Option(help="trusted keys, one id=public key per line")] = None,
+    artifact: Annotated[str | None, typer.Option(help="the artifact about to run, sha256:…")] = None,
+    behavior: Annotated[
+        str | None, typer.Option(help="its behavioral fingerprint, sha256:… (ADR-0024)")
+    ] = None,
+    manifest: Annotated[
+        Path | None, typer.Option(help="a deployment manifest: its attestation, image and behavior")
+    ] = None,
+    any_decision: Annotated[bool, typer.Option(help="accept a signed decision other than PASS")] = False,
+) -> None:
+    """Check a signed release decision offline (ADR-0025). Exit 0 when the signature verifies with a
+    trusted key, the decision is PASS, and it is about this artifact and behavior; 1 otherwise."""
+    from agentrel_guardrails import attestation as att
+
+    try:
+        keys = att.parse_keys(
+            ",".join([*(key or []), *(key_file.read_text().splitlines() if key_file else [])])
+        )
+    except (ValueError, OSError) as exc:
+        fail(f"keys: {exc}")
+        return
+    if not keys:
+        fail("give the key to trust: --key id=public key (from `agentrel attestation key`) or --key-file")
+    envelope: Any = None
+    try:
+        if manifest:
+            m = json.loads(manifest.read_text())
+            envelope = m.get("attestation")
+            if not envelope:
+                fail("the manifest carries no attestation: its release decision was not signed", EXIT_BLOCK)
+            artifact = artifact or m.get("artifact_digest")
+            beh = m.get("behavior")
+            if beh and behavior is None:
+                values = {k: (m.get("env") or {}).get(k) for k in beh.get("keys") or []}
+                if any(v is None for v in values.values()):
+                    fail("the manifest declares behavior it does not set", EXIT_BLOCK)
+                behavior = att.behavior_digest(m["artifact_digest"], values)
+                if beh.get("digest") != behavior:
+                    fail(
+                        f"the manifest's behavior fingerprint {beh.get('digest')} "
+                        f"is not what its settings give ({behavior})",
+                        EXIT_BLOCK,
+                    )
+        if file:
+            envelope = json.loads(file.read_text())
+    except (OSError, ValueError) as exc:
+        fail(str(exc))
+        return
+    if envelope is None:
+        fail("give the attestation file or --manifest")
+    v = att.verify(
+        envelope, keys, artifact_digest=artifact, behavior_digest=behavior, require_pass=not any_decision
+    )
+    p = v.predicate
+    head = (
+        f"{p.get('agent', {}).get('slug')}@{p.get('agent', {}).get('version')}: {p.get('decision')} "
+        f"(policy {p.get('policy', {}).get('slug')} v{p.get('policy', {}).get('version')}, "
+        f"decided {p.get('decidedAt')}, "
+        f"signed with {v.key_id})"
+        if v.statement
+        else "not verified"
+    )
+    checked = [x for x, on in (("artifact", artifact), ("behavior", behavior)) if on]
+    lines = [head] + [f"  problem: {x}" for x in v.problems]
+    if v.ok:
+        lines.append(
+            "  verified"
+            + (f": {', '.join(checked)} match" if checked else "")
+            + ("" if artifact else " (no --artifact: the subject was not compared)")
+        )
+    out({"ok": v.ok, "problems": v.problems, "key_id": v.key_id, "predicate": p}, "\n".join(lines))
+    raise typer.Exit(EXIT_PASS if v.ok else EXIT_BLOCK)
 
 
 if __name__ == "__main__":

@@ -70,6 +70,15 @@ class Settings(BaseSettings):
     docker_binary: str = "docker"
     deploy_manifest_dir: str = "artifacts/deployments"
 
+    # Signed release attestations (ADR-0025). The key is the base64 32-byte Ed25519 seed; without
+    # it decisions are not signed. Keys that signed earlier decisions stay listed as retired
+    # (`id=base64 public key`, comma separated) so their attestations still verify.
+    attestation_key: str | None = None
+    attestation_key_id: str = Field(default="agentrel-release-1", pattern=r"^[A-Za-z0-9._:/-]{1,128}$")
+    attestation_retired_keys: str = ""
+    # Who signs, as the attestation says it (an organization or deployment name, not a secret).
+    attestation_verifier_id: str = "agentrel"
+
     # Alert delivery (ADR-0019). Webhook and Slack hosts must be on this allowlist.
     allowed_alert_hosts: str = "localhost,127.0.0.1,hooks.slack.com"
     alert_max_attempts: int = Field(default=6, ge=3, le=10)

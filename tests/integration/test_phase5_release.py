@@ -621,3 +621,121 @@ def test_runs_that_cannot_show_their_behavior_hold_the_deployment_whatever_the_p
     st = _deploy(reviewer_api, worker, "staging", release_id=rel2["id"])
     assert st["status"] == "HEALTHY", st
     assert _checks(st)["behavior_tested"] == "PASS"
+
+
+SEED = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="  # a fixed test seed: 32 bytes 0..31
+
+
+def _verify_cli(*args: str) -> tuple[int, str]:
+    from agentrel_cli.main import app
+    from typer.testing import CliRunner
+
+    r = CliRunner().invoke(app, ["attestation", "verify", *args])
+    return r.exit_code, r.output
+
+
+def test_a_signed_release_decision_is_checked_where_the_platform_cannot_be_asked(
+    api, reviewer_api, worker, deploy_env, monkeypatch
+):
+    """ADR-0025: every decision is signed when it is recorded; the operator of an on-premise
+    target checks the manifest with nothing but the file and the public key."""
+    import base64
+
+    from agentrel_guardrails import attestation as att
+    from agentrel_guardrails.receipts import public_key_b64
+
+    s = get_settings()
+    monkeypatch.setattr(s, "attestation_key", SEED)
+    monkeypatch.setattr(s, "attestation_key_id", "test-release-key")
+    _, policy_vid, suite_id = _setup(api, monkeypatch)
+    av = api.agent_version("customer-service", "5.0.0")
+    _write_targets(
+        deploy_env,
+        _with_behavior(TARGETS_YAML).replace(
+            "    registry: registry.example.test/agents\n",
+            "    registry: registry.example.test/agents\n" + BEHAVIOR,
+        ),
+    )
+    t = _deploy(api, worker, "test", agent_version_id=av["id"])
+    run = _run_on(api, worker, "5.0.0", suite_id, env="test")
+    rel, review = _release(api, "5.0.0", policy_vid, [run["id"]])
+    keys_listed = api.get("/attestation-keys")
+    assert [k["key_id"] for k in keys_listed] == ["test-release-key"] and not keys_listed[0]["retired"]
+    key_arg = f"test-release-key={keys_listed[0]['public_key']}"
+    keys = att.parse_keys(key_arg)
+
+    # a decision awaiting review is signed too, and is not a release
+    assert review["decision"] == "REVIEW" and review["attestation"]["key_id"] == "test-release-key"
+    v = att.verify(api.get(f"/releases/{rel['id']}/attestation"), keys, artifact_digest=av["artifact_digest"])
+    assert not v.ok and "the decision is REVIEW, not PASS" in v.problems[0]
+
+    approved = reviewer_api.post(f"/releases/{rel['id']}/reviews", {"verdict": "approve", "comment": "ok"})
+    assert approved["decision"] == "PASS"
+    envelope = api.get(f"/releases/{rel['id']}/attestation")
+    v = att.verify(
+        envelope, keys, artifact_digest=av["artifact_digest"], behavior_digest=t["behavior_digest"]
+    )
+    assert v.ok, v.problems
+    p = v.predicate
+    assert p["release"]["decisionId"] == str(approved["id"]) and p["agent"] == {
+        "slug": "customer-service",
+        "version": "5.0.0",
+    }
+    assert p["evidence"]["digest"] == approved["evidence_digest"] and p["reviews"] == {
+        "approved": 1,
+        "rejected": 0,
+    }
+    assert p["behavior"] == {
+        "evaluated": {t["behavior_digest"]: {"LLM_MODEL": "m1", "LLM_TEMPERATURE": "1"}},
+        "runsWithout": 0,
+    }
+    assert "@" not in json.dumps(p["reviews"])  # no reviewer names leave the platform
+    # the platform and the standalone verifier compute the same fingerprint
+    assert (
+        att.behavior_digest(av["artifact_digest"], {"LLM_MODEL": "m1", "LLM_TEMPERATURE": "1"})
+        == t["behavior_digest"]
+    )
+    # another image, another behavior, an untrusted key
+    assert not att.verify(envelope, keys, artifact_digest="sha256:" + "d" * 64).ok
+    assert not att.verify(envelope, keys, behavior_digest="sha256:" + "d" * 64).ok
+    other = att.parse_keys("test-release-key=" + public_key_b64(att.private_key("A" * 43 + "=")))
+    assert "does not verify" in att.verify(envelope, other).problems[0]
+
+    # on-premise: the manifest carries the attestation and the behavior it must run with
+    assert _deploy(reviewer_api, worker, "staging", release_id=rel["id"])["status"] == "HEALTHY"
+    onprem = _deploy(api, worker, "acme-onprem", release_id=rel["id"])
+    assert onprem["status"] == "DEPLOYED", onprem
+    path = Path(onprem["details"]["deploy"]["manifest_path"])
+    manifest = json.loads(path.read_text())
+    assert manifest["attestation"] == envelope
+    assert manifest["behavior"] == {"keys": ["LLM_MODEL", "LLM_TEMPERATURE"], "digest": t["behavior_digest"]}
+    code, output = _verify_cli("--manifest", str(path), "--key", key_arg)
+    assert code == 0, output
+    assert "PASS" in output and "artifact, behavior match" in output
+
+    # the operator changed a setting the release was evaluated with: refused
+    edited = dict(manifest, env={**manifest["env"], "LLM_TEMPERATURE": "0.2"})
+    path.write_text(json.dumps(edited))
+    code, output = _verify_cli("--manifest", str(path), "--key", key_arg)
+    assert code == 1 and "is not what its settings give" in output
+    # ... or the decision itself
+    forged = json.loads(json.dumps(envelope))
+    stmt = json.loads(base64.b64decode(forged["payload"]))
+    stmt["predicate"]["decision"] = "PASS"
+    stmt["subject"][0]["digest"] = {"sha256": "d" * 64}
+    forged["payload"] = base64.b64encode(json.dumps(stmt).encode()).decode()
+    path.write_text(json.dumps(dict(manifest, attestation=forged)))
+    code, output = _verify_cli("--manifest", str(path), "--key", key_arg)
+    assert code == 1 and "does not verify" in output
+
+
+def test_without_a_key_decisions_are_not_signed(api, worker, deploy_env, monkeypatch):
+    monkeypatch.setattr(get_settings(), "attestation_key", None)
+    _, policy_vid, suite_id = _setup(api, monkeypatch)
+    run = _run_on(api, worker, "5.0.0", suite_id)
+    rel, dec = _release(api, "5.0.0", policy_vid, [run["id"]])
+    assert dec["attestation"] is None
+    with pytest.raises(ApiError) as exc:
+        api.get(f"/releases/{rel['id']}/attestation")
+    assert exc.value.status == 404 and "not signed" in str(exc.value)
+    assert api.get("/attestation-keys") == []

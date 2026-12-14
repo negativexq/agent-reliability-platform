@@ -138,7 +138,41 @@ backward compatible with the data they share.
 For `acme-onprem`, the platform writes a manifest pinned to the digest
 (`AGENTREL_DEPLOY_MANIFEST_DIR`). The customer applies it. Health is `not_observable`, so the
 deployment stays `DEPLOYED` and is never shown as healthy. Promotion from such an environment
-counts delivery, not health.
+counts delivery, not health. When the release decision was signed, the manifest carries it
+(`attestation`), with the behavior the target declares (`behavior`): the customer can check it
+before applying, as below.
+
+## Signed release decisions
+
+With a signing key, every release decision is signed when it is recorded, PASS or not, as an
+in-toto statement in a DSSE envelope ([ADR-0025](../adr/0025-signed-release-attestations.md),
+[predicate](../attestations/release-decision-v1.md)). Anyone with the public key can check it
+without an account on the platform.
+
+```bash
+# the platform: a 32-byte Ed25519 seed, base64, kept as a secret
+export AGENTREL_ATTESTATION_KEY="$(openssl rand -base64 32)"
+export AGENTREL_ATTESTATION_KEY_ID=acme-release-2026
+
+agentrel attestation key                       # acme-release-2026=<public key>: hand it over
+agentrel release attestation --release <id> -o decision.intoto.json
+
+# the operator, offline: exit 0 only for a PASS about this image and this behavior
+agentrel attestation verify decision.intoto.json --key acme-release-2026=<public key> \
+  --artifact sha256:<image id> --behavior sha256:<fingerprint>
+agentrel attestation verify --manifest acme-onprem-….json --key acme-release-2026=<public key>
+```
+
+`verify` refuses an envelope whose signature does not verify with a key given to it, a decision
+other than PASS (`--any-decision` reads one anyway), another artifact, and evidence that did not
+run with exactly the given behavior or has runs that show none. Given a manifest, it takes the
+image from it and recomputes the fingerprint from the manifest's settings, so a setting changed
+after the decision is caught. The console shows whether a decision is signed and downloads it
+(*Attestation* on the release page).
+
+Rotate by setting a new key and id, and list the old public key in
+`AGENTREL_ATTESTATION_RETIRED_KEYS` (`old-id=<public key>`) so earlier attestations still verify.
+Decisions made without a key are never signed later.
 
 ## Adding a target
 
