@@ -36,6 +36,7 @@ const page = <M extends Record<string, unknown>>(load: () => Promise<M>, name: k
 
 const router = createBrowserRouter([
   { path: "/login", lazy: page(() => import("./pages/login"), "LoginPage"), errorElement: <RouteError /> },
+  { path: "/accept", lazy: page(() => import("./pages/login"), "AcceptPage"), errorElement: <RouteError /> },
   {
     element: <Layout />,
     children: [{ errorElement: <RouteError />, children: [

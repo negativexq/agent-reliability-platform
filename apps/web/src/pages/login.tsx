@@ -57,10 +57,53 @@ function useWide() {
   return wide;
 }
 
-export function LoginPage() {
+/** The sign-in world: the halftone print filling the screen and the sheet laid over it. */
+function PrintShell({ phase, footer, children }: { phase: Phase; footer: string; children: React.ReactNode }) {
   const wide = useWide();
   const { dark, setTheme } = useTheme();
   const c = dark ? INKS.dark : INKS.light;
+  return (
+    <div
+      className="relative min-h-dvh overflow-hidden text-[var(--ink)]"
+      style={{ background: c.field, "--accent": c.accent, "--sheet": c.sheet, "--ink": c.ink, "--shadow": c.shadow, "--danger": c.danger } as React.CSSProperties}
+    >
+      {/* Fixed to the viewport, so the print never moves or re-renders when the form changes height. */}
+      <HalftoneScene
+        ink={c.field}
+        paper={c.glyph}
+        phase={phase}
+        anchor={wide ? 0.5 : 0.78}
+        className={wide ? "fixed inset-0 h-dvh w-full" : "fixed inset-x-0 top-0 h-[62svh] w-full"}
+      />
+
+      <div className="relative flex min-h-dvh items-end justify-center px-4 pt-[40svh] pb-4 min-[900px]:items-start min-[900px]:justify-end min-[900px]:px-10 min-[900px]:pt-[max(2.5rem,12vh)] min-[900px]:pb-10 min-[1200px]:pr-[8vw]">
+      <main className="relative w-full max-w-[460px] rounded-[4px] border-[1.5px] border-[var(--ink)] bg-[var(--sheet)] px-6 py-7 shadow-[10px_10px_0_0_var(--shadow)] sm:px-10 sm:py-9">
+        <CropMarks color={c.glyph} />
+        <div className="flex items-center gap-2.5">
+          <span className="grid h-8 w-8 place-items-center rounded-[4px] bg-[var(--ink)] text-[var(--sheet)]">
+            <Activity size={17} weight="bold" />
+          </span>
+          <span className="text-[15px] font-semibold tracking-tight">AgentReliability</span>
+          <button
+            type="button"
+            onClick={() => setTheme(dark ? "light" : "dark")}
+            aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
+            title={dark ? "Light mode" : "Dark mode"}
+            className="ml-auto grid h-9 w-9 place-items-center rounded-[3px] text-[var(--ink)]/75 hover:bg-[var(--ink)]/10 hover:text-[var(--ink)]"
+          >
+            {dark ? <Sun size={18} /> : <Moon size={18} />}
+          </button>
+        </div>
+
+        {children}
+        <p className="border-t border-[var(--ink)]/20 pt-4 text-[12.5px] leading-snug text-[var(--ink)]/60">{footer}</p>
+      </main>
+      </div>
+    </div>
+  );
+}
+
+export function LoginPage() {
   const nav = useNavigate();
   const qc = useQueryClient();
   const [params] = useSearchParams();
@@ -122,38 +165,7 @@ export function LoginPage() {
   }
 
   return (
-    <div
-      className="relative min-h-dvh overflow-hidden text-[var(--ink)]"
-      style={{ background: c.field, "--accent": c.accent, "--sheet": c.sheet, "--ink": c.ink, "--shadow": c.shadow, "--danger": c.danger } as React.CSSProperties}
-    >
-      {/* Fixed to the viewport, so the print never moves or re-renders when the form changes height. */}
-      <HalftoneScene
-        ink={c.field}
-        paper={c.glyph}
-        phase={phase}
-        anchor={wide ? 0.5 : 0.78}
-        className={wide ? "fixed inset-0 h-dvh w-full" : "fixed inset-x-0 top-0 h-[62svh] w-full"}
-      />
-
-      <div className="relative flex min-h-dvh items-end justify-center px-4 pt-[40svh] pb-4 min-[900px]:items-start min-[900px]:justify-end min-[900px]:px-10 min-[900px]:pt-[max(2.5rem,12vh)] min-[900px]:pb-10 min-[1200px]:pr-[8vw]">
-      <main className="relative w-full max-w-[460px] rounded-[4px] border-[1.5px] border-[var(--ink)] bg-[var(--sheet)] px-6 py-7 shadow-[10px_10px_0_0_var(--shadow)] sm:px-10 sm:py-9">
-        <CropMarks color={c.glyph} />
-        <div className="flex items-center gap-2.5">
-          <span className="grid h-8 w-8 place-items-center rounded-[4px] bg-[var(--ink)] text-[var(--sheet)]">
-            <Activity size={17} weight="bold" />
-          </span>
-          <span className="text-[15px] font-semibold tracking-tight">AgentReliability</span>
-          <button
-            type="button"
-            onClick={() => setTheme(dark ? "light" : "dark")}
-            aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
-            title={dark ? "Light mode" : "Dark mode"}
-            className="ml-auto grid h-9 w-9 place-items-center rounded-[3px] text-[var(--ink)]/75 hover:bg-[var(--ink)]/10 hover:text-[var(--ink)]"
-          >
-            {dark ? <Sun size={18} /> : <Moon size={18} />}
-          </button>
-        </div>
-
+    <PrintShell phase={phase} footer="Signing in starts a session in this browser. It ends when you sign out, or after a while without use.">
         <div className="w-full pt-8 pb-6">
           <h1 className="text-[48px] leading-[1] font-semibold tracking-[-0.04em]">Sign in</h1>
           <p className="mt-3 text-[15px] leading-relaxed text-[var(--ink)]/75">
@@ -223,12 +235,134 @@ export function LoginPage() {
             </button>
           </form>
         </div>
+    </PrintShell>
+  );
+}
 
-        <p className="border-t border-[var(--ink)]/20 pt-4 text-[12.5px] leading-snug text-[var(--ink)]/60">
-          Signing in starts a session in this browser. It ends when you sign out, or after a while without use.
-        </p>
-      </main>
+/**
+ * Opening an invite or a password link (/accept#<token>): the person sees what the link is for,
+ * chooses a password and is signed in. The token sits after `#`, so it never reaches a server log;
+ * it is taken out of the address bar at once and sent only in POST bodies.
+ */
+export function AcceptPage() {
+  const nav = useNavigate();
+  const qc = useQueryClient();
+  const [token] = useState(() => window.location.hash.replace(/^#/, ""));
+  const [link, setLink] = useState<any>(null);
+  const [invalid, setInvalid] = useState<string | null>(null);
+  const [name, setName] = useState("");
+  const [password, setPassword] = useState("");
+  const [again, setAgain] = useState("");
+  const [show, setShow] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [phase, setPhase] = useState<Phase>("idle");
+  const [error, setError] = useState<string | null>(null);
+  const base = config.url;
+
+  useEffect(() => {
+    if (window.location.hash) history.replaceState(null, "", window.location.pathname);
+    if (!token) {
+      setInvalid("This page needs the link you were sent. Open it again from the message, in full.");
+      return;
+    }
+    fetch(`${base}/api/v1/auth/access-links/inspect`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token }) })
+      .then(async (res) => {
+        const body = await res.json().catch(() => null);
+        if (!res.ok) throw new Error(body?.error?.message ?? `The server answered ${res.status}.`);
+        setLink(body);
+        setName(body.name ?? "");
+      })
+      .catch((err) => setInvalid(err instanceof TypeError ? `Can't reach the server at ${base.replace(/^https?:\/\//, "")}.` : (err as Error).message));
+  }, [token, base]);
+
+  const tooShort = password.length > 0 && password.length < 12;
+  const mismatch = again.length > 0 && again !== password;
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (password.length < 12 || password !== again) return;
+    setBusy(true);
+    setPhase("busy");
+    setError(null);
+    try {
+      const res = await fetch(`${base}/api/v1/auth/access-links/accept`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token, password, name }),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(body?.error?.message ?? `The server answered ${res.status}.`);
+      qc.clear();
+      setPhase("granted");
+      if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) await new Promise((r) => setTimeout(r, 650));
+      nav("/", { replace: true });
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+      setPhase("denied");
+      setTimeout(() => setPhase((p) => (p === "denied" ? "idle" : p)), 600);
+    }
+  }
+
+  const invite = link?.purpose === "invite";
+  return (
+    <PrintShell phase={phase} footer={invalid ? "An invite works for 7 days and a password link for 24 hours. Each works once." : "Your password is stored only as a scrypt hash. The link works once."}>
+      <div className="w-full pt-8 pb-6">
+        <h1 className="text-[40px] leading-[1.05] font-semibold tracking-[-0.04em]">{link ? (invite ? "Join the workspace" : "Choose a password") : invalid ? "Link not valid" : "Opening the link…"}</h1>
+        {invalid && (
+          <>
+            <p role="alert" className="mt-4 text-[15px] leading-relaxed text-[var(--ink)]/80">{invalid}</p>
+            <a href="/login" className="mt-6 inline-block text-[14px] font-medium underline decoration-[var(--ink)]/30 underline-offset-[3px] hover:decoration-[var(--ink)]">Go to sign in</a>
+          </>
+        )}
+        {link && (
+          <>
+            <p className="mt-3 text-[15px] leading-relaxed text-[var(--ink)]/75">
+              {invite ? (
+                <>You are invited to <span className="font-semibold text-[var(--ink)]">{link.workspace}</span> as <span className="font-semibold text-[var(--ink)]">{link.role}</span>. Choose a password to finish.</>
+              ) : (
+                <>A new password for your account in <span className="font-semibold text-[var(--ink)]">{link.workspace}</span>. Other browsers signed in as you will be signed out.</>
+              )}
+            </p>
+            <form onSubmit={submit} className="mt-8 space-y-4">
+              <div>
+                <label htmlFor="acc-email" className={label}>Email</label>
+                <input id="acc-email" type="email" autoComplete="username" value={link.email} readOnly className={`${field} opacity-75`} />
+              </div>
+              {invite && (
+                <div>
+                  <label htmlFor="acc-name" className={label}>Your name</label>
+                  <input id="acc-name" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} className={field} />
+                </div>
+              )}
+              <div>
+                <label htmlFor="acc-password" className={label}>Password</label>
+                <div className="relative">
+                  <input id="acc-password" type={show ? "text" : "password"} autoComplete="new-password" required minLength={12} value={password} onChange={(e) => setPassword(e.target.value)} className={`${field} pr-16`} aria-describedby="acc-password-hint" aria-invalid={tooShort} />
+                  <button type="button" onClick={() => setShow((v) => !v)} className="absolute inset-y-0 right-1.5 my-1.5 rounded-[3px] px-2 text-[13px] font-medium text-[var(--ink)]/70 hover:bg-[var(--ink)]/10 hover:text-[var(--ink)]">{show ? "Hide" : "Show"}</button>
+                </div>
+                <p id="acc-password-hint" className={`mt-1.5 text-[12.5px] ${tooShort ? "font-medium text-[var(--danger)]" : "text-[var(--ink)]/65"}`}>At least 12 characters. A few unrelated words work well.</p>
+              </div>
+              <div>
+                <label htmlFor="acc-again" className={label}>Password again</label>
+                <input id="acc-again" type={show ? "text" : "password"} autoComplete="new-password" required value={again} onChange={(e) => setAgain(e.target.value)} className={field} aria-invalid={mismatch} aria-describedby={mismatch ? "acc-again-hint" : undefined} />
+                {mismatch && <p id="acc-again-hint" className="mt-1.5 text-[12.5px] font-medium text-[var(--danger)]">The two passwords are not the same.</p>}
+              </div>
+              <div aria-live="polite">
+                {error && <p role="alert" className="rounded-[3px] bg-[var(--danger)]/12 px-3 py-2 text-[13.5px] font-medium text-[var(--danger)]">{error}</p>}
+              </div>
+              <button
+                type="submit"
+                disabled={busy || password.length < 12 || password !== again}
+                className="h-11 w-full rounded-[3px] bg-[var(--ink)] text-[15px] font-semibold text-[var(--sheet)] transition-[background-color,transform] hover:bg-[var(--accent)] active:translate-y-px disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+              >
+                {busy ? "Saving…" : invite ? "Join and sign in" : "Save password and sign in"}
+              </button>
+            </form>
+          </>
+        )}
       </div>
-    </div>
+    </PrintShell>
   );
 }

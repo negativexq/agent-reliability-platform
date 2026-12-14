@@ -211,7 +211,7 @@ const SETTINGS_NAV: { id: SettingsTab; label: string; icon: Icon; title: string;
   { id: "retention", label: "Retention", icon: ClockCounterClockwise, title: "Retention and deletion", description: "How long production traces are kept, and deleting an end user's traces on request. Every change and deletion is recorded in the audit log." },
   { id: "connection", label: "API connection", icon: PlugsConnected, title: "API connection", description: "The server this console talks to. Stored in this browser only; other browsers keep their own." },
   { id: "keys", label: "API keys", icon: Key, title: "API keys", description: "Keys for CI pipelines, SDKs and agents. A key is shown once and never has more access than its member's role." },
-  { id: "members", label: "Members", icon: UsersThree, title: "Members", description: "People with access to this workspace and their roles.", adminOnly: true },
+  { id: "members", label: "Members", icon: UsersThree, title: "Members", description: "People with access to this workspace and their roles. Invite someone, or give a member a link to set their password.", adminOnly: true },
 ];
 
 export function SettingsPage() {
@@ -250,6 +250,7 @@ export function SettingsPage() {
               <p className="mt-1 max-w-xl text-[13px] leading-relaxed text-muted">{tab.description}</p>
             </div>
             {tab.id === "keys" && <NewKeyButton isAdmin={isAdmin} />}
+            {tab.id === "members" && <InviteButton />}
           </div>
           {tab.id === "account" && (
             <Query q={me}>
@@ -279,7 +280,8 @@ export function SettingsPage() {
           {tab.id === "retention" && <RetentionSettings isAdmin={isAdmin} />}
           {tab.id === "connection" && <ConnectionForm />}
           {tab.id === "keys" && <ApiKeysTable meKeyId={me.data?.api_key_id} />}
-          {tab.id === "members" && <MembersList />}
+          {tab.id === "members" && <MembersList meEmail={me.data?.email} />}
+          {tab.id === "members" && <PendingLinks />}
         </section>
       </div>
     </>
@@ -539,21 +541,111 @@ function WorkspaceSettings() {
   );
 }
 
-function MembersList() {
-  const members = useQuery({ queryKey: ["members"], queryFn: () => api("/members") });
+/** The link a person opens. The token goes after `#`, so it never reaches a server log or a Referer. */
+const accessUrl = (token: string) => `${window.location.origin}/accept#${token}`;
+
+function LinkCreated({ link, onDone }: { link: any; onDone: () => void }) {
+  const url = accessUrl(link.token);
+  const invite = link.purpose === "invite";
   return (
-    <Query q={members}>
-      {(rows: any[]) => (
-        <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-panel">
-          {rows.map((m) => (
-            <li key={m.email} className="flex items-center gap-3 px-4 py-2.5">
-              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-subtle text-[11.5px] font-semibold text-muted">{initials(m.email)}</span>
-              <div className="min-w-0 flex-1"><div className="truncate text-[13px] font-medium">{m.name || m.email}</div>{m.name && <div className="truncate text-[12px] text-muted">{m.email}</div>}</div>
-              <Badge tone={ROLE_TONE[m.role] ?? "neutral"}>{m.role}</Badge>
-            </li>
-          ))}
-        </ul>
-      )}
-    </Query>
+    <div className="space-y-4">
+      <p className="text-[13px] text-muted">
+        Send this link to <span className="font-medium text-fg">{link.email}</span> yourself, by chat or email.{" "}
+        {invite ? <>Opening it, they choose a password and join as <span className="font-medium text-fg">{link.role}</span>.</> : "Opening it, they choose a new password; their other sessions end."}{" "}
+        It works once, until {dt(link.expires_at)}, and cannot be shown again.
+      </p>
+      <div className="rounded-lg border border-warn/40 bg-warn/5 px-3 py-2.5"><Mono copy={url} className="break-all text-fg">{url}</Mono></div>
+      <div className="flex justify-end"><Button variant="primary" onClick={onDone}>I've copied it</Button></div>
+    </div>
+  );
+}
+
+function InviteButton() {
+  const [open, setOpen] = useState(false);
+  const [email, setEmail] = useState("");
+  const [name, setName] = useState("");
+  const [role, setRole] = useState("engineer");
+  const qc = useQueryClient();
+  const create = useMutation({ meta: { success: "Invite created" }, mutationFn: () => post("/members/invites", { email: email.trim(), name, role }), onSuccess: () => qc.invalidateQueries({ queryKey: ["member-links"] }) });
+  const close = () => { setOpen(false); setEmail(""); setName(""); setRole("engineer"); create.reset(); };
+  return (
+    <>
+      <Button variant="primary" onClick={() => setOpen(true)}>Invite member</Button>
+      <Dialog open={open} onClose={close} title={create.data ? "Send the invite link" : "Invite a member"}>
+        {create.data ? (
+          <LinkCreated link={create.data} onDone={close} />
+        ) : (
+          <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (email.trim()) create.mutate(); }}>
+            <div><Label>Email</Label><Input autoFocus type="email" aria-label="Email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@company.com" required /></div>
+            <div><Label hint="optional; they can change it">Name</Label><Input aria-label="Name" value={name} onChange={(e) => setName(e.target.value)} /></div>
+            <div><Label>Role</Label>
+              <Select aria-label="Role" value={role} onChange={(e) => setRole(e.target.value)}>
+                <option value="viewer">viewer: reads everything</option>
+                <option value="engineer">engineer: runs evaluations, edits tests and agents</option>
+                <option value="reviewer">reviewer: also approves releases</option>
+                <option value="admin">admin: also manages members, keys and settings</option>
+              </Select>
+            </div>
+            <p className="text-[12px] text-muted">You get a link to send them. They are a member once they open it and choose a password; until then they have no access.</p>
+            {create.error && <ErrorState error={create.error} />}
+            <div className="flex justify-end gap-2"><Button type="button" onClick={close}>Cancel</Button><Button type="submit" variant="primary" disabled={!email.trim() || create.isPending}>{create.isPending ? "Creating…" : "Create invite link"}</Button></div>
+          </form>
+        )}
+      </Dialog>
+    </>
+  );
+}
+
+function MembersList({ meEmail }: { meEmail?: string }) {
+  const members = useQuery({ queryKey: ["members"], queryFn: () => api("/members") });
+  const qc = useQueryClient();
+  const link = useMutation({ meta: { errorToast: true }, mutationFn: (email: string) => post(`/members/${encodeURIComponent(email)}/password-link`), onSuccess: () => qc.invalidateQueries({ queryKey: ["member-links"] }) });
+  return (
+    <>
+      <Query q={members}>
+        {(rows: any[]) => (
+          <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-panel">
+            {rows.map((m) => (
+              <li key={m.email} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5">
+                <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-subtle text-[11.5px] font-semibold text-muted">{initials(m.email)}</span>
+                <div className="min-w-[11rem] flex-1"><div className="truncate text-[13px] font-medium">{m.name || m.email}</div><div className="flex min-w-0 gap-1.5 text-[12px] text-muted">{m.name && <span className="truncate">{m.email}</span>}{!m.has_password && <span className="shrink-0 whitespace-nowrap">{m.name ? "· " : ""}no password yet</span>}</div></div>
+                <div className="ml-auto flex items-center gap-3">
+                  <Badge tone={ROLE_TONE[m.role] ?? "neutral"}>{m.role}</Badge>
+                  {m.email !== meEmail && (
+                    <Button size="sm" disabled={link.isPending} onClick={() => link.mutate(m.email)}>
+                      {m.has_password ? "Reset password" : "Set up password"}
+                    </Button>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Query>
+      <Dialog open={!!link.data} onClose={() => link.reset()} title="Send the password link">
+        {link.data && <LinkCreated link={link.data} onDone={() => link.reset()} />}
+      </Dialog>
+    </>
+  );
+}
+
+/** Invites and password links not yet opened: who they are for, until when, and a way to withdraw them. */
+function PendingLinks() {
+  const links = useQuery<any[]>({ queryKey: ["member-links"], queryFn: () => api("/members/invites") });
+  const qc = useQueryClient();
+  const withdraw = useMutation({ meta: { success: "Link withdrawn", errorToast: true }, mutationFn: (id: string) => api(`/members/invites/${id}`, { method: "DELETE" }), onSuccess: () => qc.invalidateQueries({ queryKey: ["member-links"] }) });
+  if (!links.data?.length) return null;
+  return (
+    <div className="mt-6">
+      <h3 className="mb-1 text-[14px] font-semibold">Waiting to be opened</h3>
+      <p className="mb-3 text-[12.5px] text-muted">Links you have created that nobody has used yet. A link cannot be shown again; withdraw it and create a new one if it was lost.</p>
+      <div className="overflow-hidden rounded-xl border border-line bg-panel">
+        <DataTable<any> data={links.data} dense columns={[
+          { header: "For", accessorKey: "email", cell: ({ row }) => <div className="min-w-0"><div className="truncate font-medium">{row.original.email}</div><div className="truncate text-[11.5px] text-faint">{row.original.purpose === "invite" ? `Invite as ${row.original.role}` : "Password link"}, by {row.original.created_by}</div></div> },
+          { header: "Expires", accessorKey: "expires_at", meta: { width: "9.5rem", hideBelow: "md" }, cell: (c) => <span className="whitespace-nowrap text-muted">{dt(c.getValue())}</span> },
+          { header: "", id: "a", meta: { width: "6.5rem" }, cell: ({ row }) => <div className="flex justify-end"><Button size="sm" variant="danger" disabled={withdraw.isPending} onClick={async () => { if (await confirmAction({ title: `Withdraw the link for ${row.original.email}?`, body: "The link stops working. You can create a new one at any time.", confirmLabel: "Withdraw" })) withdraw.mutate(row.original.id); }}>Withdraw</Button></div> },
+        ]} />
+      </div>
+    </div>
   );
 }

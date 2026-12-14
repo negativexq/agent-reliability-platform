@@ -21,7 +21,14 @@ from agentrel_api.modules.gateways.models import (
     GatewayKey,
     ToolReceipt,
 )
-from agentrel_api.modules.identity.models import ApiKey, ConsoleSession, Membership, User, Workspace
+from agentrel_api.modules.identity.models import (
+    AccessLink,
+    ApiKey,
+    ConsoleSession,
+    Membership,
+    User,
+    Workspace,
+)
 from agentrel_api.modules.judges.models import (
     CalibrationItem,
     CalibrationResult,
@@ -61,6 +68,7 @@ __all__ = [
     "EvaluationResult",
     "EvaluationRun",
     "ScenarioExecution",
+    "AccessLink",
     "ApiKey",
     "ConsoleSession",
     "Membership",

@@ -90,6 +90,9 @@ Sessions/SSO, rate limits, retention, load tests, backup/restore, on-prem guide.
       cookie with idle and absolute timeouts, and an `Origin` check on changes
       ([ADR-0026](../adr/0026-console-sessions.md)). OIDC/SSO is not planned (decided 2026-12-04)
 - [x] A person's list of their sessions under Settings, Account: end one, or sign out everywhere else
+- [x] Invites and password links: an admin creates a single-use link, the person chooses a
+      password and is signed in ([ADR-0027](../adr/0027-invites-and-password-links.md));
+      later: sending links by email, changing a member's role, removing a member
 - [ ] Tool gateway with signed receipts ([ADR-0021](../adr/0021-tool-gateway-and-signed-receipts.md)):
       receipts and ingest, the gateway service, `authenticated` evidence and the
       receipt-to-trace match, monitors and alerts over receipts, the gateway list in the

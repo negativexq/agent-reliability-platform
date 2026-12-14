@@ -405,7 +405,10 @@ def members(p: Principal = Depends(reader), db: Session = Depends(get_db)) -> li
         .where(Membership.workspace_id == p.workspace_id)
         .order_by(User.email)
     ).all()
-    return [{"email": u.email, "name": u.name, "role": m.role} for u, m in rows]
+    return [
+        {"email": u.email, "name": u.name, "role": m.role, "has_password": u.password_hash is not None}
+        for u, m in rows
+    ]
 
 
 @router.get("/api-keys")

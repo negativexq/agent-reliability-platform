@@ -66,3 +66,22 @@ class ConsoleSession(IdMixin, CreatedMixin, Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # the browser's User-Agent at sign-in, so a person can tell their sessions apart; no IP address
     user_agent: Mapped[str | None] = mapped_column(String(300))
+
+
+class AccessLink(IdMixin, CreatedMixin, Base):
+    """A single-use link an admin hands to a person: an **invite** to join the workspace with a
+    role, or a **password** link for an existing member to set or reset their password. Only the
+    token's SHA-256 is stored; the plaintext is shown to the admin once."""
+
+    __tablename__ = "access_links"
+    __table_args__ = (CheckConstraint("purpose IN ('invite', 'password')", name="purpose_valid"),)
+    workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    purpose: Mapped[str] = mapped_column(String(20))
+    email: Mapped[str] = mapped_column(String(320))
+    name: Mapped[str] = mapped_column(String(200), default="")
+    role: Mapped[str] = mapped_column(String(20))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_by: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
