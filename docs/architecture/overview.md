@@ -16,7 +16,8 @@ which also draws the [release loop](../diagrams/release-loop.svg) and the
 
 ```text
 apps/api/src/agentrel_api/
-  core/            config, db, auth (API keys + roles), errors, logging, templating
+  core/            config, db, auth (API keys, console sessions, roles), passwords (scrypt),
+                   errors, logging, templating
   modules/
     agents/        registry + immutable versions (artifact digest)
     integrations/  AgentAdapter protocol, HTTP adapter, capabilities, SSRF guard
@@ -25,7 +26,8 @@ apps/api/src/agentrel_api/
     evaluations/   runs, executions, results, engine, evaluators, statistics
     tracing/       traces, spans, OTLP/JSON + native ingest
     policies/      policy-as-code schema + deterministic policy evaluation
-    releases/      release candidates, gate decisions, human review
+    identity/      workspaces, members, API keys, console sessions, invites and password links
+    releases/      release candidates, gate decisions, human review, signed attestations
     audit/         append-only audit events
   workers/         durable job queue + worker loop + handlers
 packages/cli/      `agentrel` CLI (only depends on httpx + typer)

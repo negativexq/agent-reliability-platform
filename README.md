@@ -236,9 +236,12 @@ make dev     # PostgreSQL, migrations and seed data; API :8000, worker, web UI :
              # demo agent :8100 and its sandbox backend :8101
 ```
 
-Open **http://localhost:5173**. The development admin key from `.env` is used automatically;
-switch keys under **Settings**, for example to the reviewer key to approve a release. The API
-reference is at **http://localhost:8000/api/docs**.
+Open **http://localhost:5173** and sign in as `admin@agentrel.local` with
+`AGENTREL_BOOTSTRAP_ADMIN_PASSWORD` from `.env` (filled in for you in development). The console
+keeps an HttpOnly session cookie, never a key. To act as the reviewer, for example to approve a
+release, sign out and choose **Use an API key instead** with `AGENTREL_BOOTSTRAP_REVIEWER_KEY`, or
+give the reviewer a password under **Settings → Members**. The API reference is at
+**http://localhost:8000/api/docs**.
 
 To run everything in containers instead:
 
@@ -266,8 +269,8 @@ Then, in the console:
 
 1. Open **Releases → customer-service@2.0.0** and click a failed rule to see the executions
    that blocked it.
-2. Switch to the reviewer key under **Settings**, open **customer-service@2.0.1** and approve
-   it under **Human review**.
+2. Sign out, sign in as the reviewer (**Use an API key instead**, `AGENTREL_BOOTSTRAP_REVIEWER_KEY`),
+   open **customer-service@2.0.1** and approve it under **Human review**.
 3. Start a run of `cs-chaos` on 3.2.0 from **Evaluation runs** and watch the false-success
    reports come in.
 4. Send production traffic to the blocked version and watch a monitor open a finding:
@@ -355,7 +358,18 @@ agentrel gate --agent customer-service --release 2.0.1 --policy high-risk-financ
 `gate` exits `0` on PASS, `1` on BLOCK, `3` when a human must act, and `2` on usage or
 infrastructure errors. CI can't approve on a reviewer's behalf. The repository's own pipeline
 (`.github/workflows/ci.yml`) proves the gate on every push: a known-bad candidate must be
-blocked and refused promotion, or the job fails. See the [CI/CD guide](docs/guides/ci-cd.md).
+blocked and refused promotion, or the job fails. Its `security-scan` job fails on a fixable
+HIGH or CRITICAL vulnerability in the repository or the platform image (Trivy).
+
+When the platform signs decisions, a later job, or another organization, checks a release
+without an API key:
+
+```bash
+agentrel attestation verify decision.intoto.json --key <id>=<public key> \
+  --artifact sha256:<image> --behavior sha256:<fingerprint>   # exit 0 only for a PASS about these
+```
+
+See the [CI/CD guide](docs/guides/ci-cd.md).
 
 ## Feature reference
 
@@ -368,18 +382,19 @@ blocked and refused promotion, or the job fails. See the [CI/CD guide](docs/guid
 | **LLM judges** | Rubric judges on any OpenAI-compatible provider, calibrated against human labels before they count | [Judges & calibration](docs/guides/judges-and-calibration.md) |
 | **Chaos Lab** | Timeouts, HTTP errors, slow and partial responses in the agent, worker or any dependency | [Chaos Lab](docs/guides/chaos-lab.md) |
 | **Mutation Lab** | Behavioural and trace mutants that measure the strength of a suite | [Mutation Lab](docs/guides/mutation-lab.md) |
-| **Security** | Adversarial suites across OWASP-style agent risks, findings per category | [Security testing](docs/guides/security-testing.md) |
+| **Security** | Adversarial suites across OWASP-style agent risks, findings per category, and each run's coverage of the OWASP Top 10 for Agentic Applications (a risk passes only when every category of it that ran was conclusive); policies can require risks with `required_owasp_agentic` | [Security testing](docs/guides/security-testing.md) |
 | **Personal data** | Masking before storage and before judge prompts, a workspace policy (email, phone, your own RE2 rules), masking inside the agent (SDK, OpenTelemetry exporter), `pii_leak` that still catches a masked leak, a retention period for production traces and deletion on request | [Personal data](docs/guides/personal-data.md) |
 | **Guardrails** | `agentrel-guardrails`, a deterministic runtime engine for input, tool and output controls with single-use capability tokens | [Guardrails](docs/guides/guardrails.md) |
 | **Tool receipts** | `agentrel-gateway` decides each tool call with the guardrail policy, calls the tool with its own credentials and signs a receipt (DSSE, Ed25519) per call, spooled to disk before the agent gets its answer. The platform verifies the signature and the hash chain, lists gaps and conflicts, and keeps receipts immutable. Each evaluation and each monitored production trace of an agent behind a gateway is matched to its receipts: a trace that hides or misreports a call fails, and tool checks that match become `authenticated` (`verified` where the tool signed its result). Chain conflicts, gaps and missing checkpoints open findings and alerts; the console lists gateways with their health, keys and custody. Tools of MCP servers go through the same gateway, over HTTP or MCP, with the gateway as their OAuth client (client credentials) | [Tool receipts](docs/guides/tool-receipts.md) |
 | **Agent contracts** | Per critical tool, the control each policy rule protects; compiles policy tests, scenarios and a release policy, with policy and trace mutation that check each control catches its rule | [Agent contracts](docs/guides/agent-contracts.md) |
 | **Business approvals** | Approvals bound to the exact action and amount | [Approvals](docs/guides/approvals.md) |
 | **Policies** | Versioned YAML: quality bars, must-never-happen rules, latency and cost, regressions, security, judge and test-strength requirements | [Policy spec](docs/guides/policy-spec.md) |
-| **Releases & environments** | Image-bound artifacts, gated promotion, protected environments and rollback | [Deployments](docs/guides/deployments.md) |
+| **Releases & environments** | Image-bound artifacts, gated promotion, protected environments and rollback. A behavioral fingerprint binds a release to the settings it was evaluated with (model, temperature, ...), so a deployment that changes them is held (ADR-0024). Every decision is signed as an in-toto statement (DSSE, Ed25519) that `agentrel attestation verify` checks offline against the artifact and behavior about to run (ADR-0025) | [Deployments](docs/guides/deployments.md) |
 | **Production monitoring** | Monitors and their failure-rate charts, findings, incidents, alerts and trace → regression test | [Production monitoring](docs/guides/production-monitoring.md) |
 | **Framework agents** | OTLP/HTTP protobuf or JSON ingest, OpenTelemetry GenAI and OpenInference spans, telemetry keys, a Collector config | [Agents built on frameworks](docs/guides/framework-integration.md) |
 | **MCP server** | Traces, findings, monitors, release gates and comparisons for coding agents, with recorded data marked untrusted | [MCP](docs/guides/mcp.md) |
-| **CI/CD** | `agentrel` CLI with JUnit output and gate exit codes | [CI/CD](docs/guides/ci-cd.md) |
+| **CI/CD** | `agentrel` CLI with JUnit output and gate exit codes; the repository's pipeline also scans the code and the platform image with Trivy | [CI/CD](docs/guides/ci-cd.md) |
+| **Access** | Console sessions in an HttpOnly cookie with idle and absolute timeouts; each person sees where they are signed in and can end other sessions; admins invite people and hand out single-use password links; API keys for the CLI, CI and exporters; roles viewer, engineer, reviewer, admin; every change audited | [ADR-0026](docs/adr/0026-console-sessions.md) · [ADR-0027](docs/adr/0027-invites-and-password-links.md) |
 | **Performance** | Measured ingestion, monitor lag, storage per trace, run throughput, gate latency, crash recovery and workspace fairness | [Pipeline performance](docs/guides/performance.md) |
 
 Design notes: [architecture](docs/architecture/overview.md), [decision records](docs/adr),

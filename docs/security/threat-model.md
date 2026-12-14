@@ -1,14 +1,15 @@
-# Threat model (updated after Phase 5)
+# Threat model (updated 2026-12-15)
 
 Method: STRIDE over the trust boundaries in `architecture/overview.md`. Status column
 reflects what is implemented *now*, not intent.
 
 ## Assets
 Evaluation evidence and release decisions · agent endpoint configs and secret references ·
-traces (may contain PII) · API keys · the ability to promote a release.
+traces (may contain PII) · API keys, console sessions and passwords · the release signing key ·
+the ability to promote a release.
 
 ## Trust boundaries
-1. Browser/CLI → API (bearer API key).
+1. Browser → API (HttpOnly session cookie, ADR-0026); CLI/CI/exporters → API (bearer API key).
 2. API/worker → agent under test (outbound HTTP to user-configured URLs).
 3. External agent → trace ingest endpoint.
 4. Worker → sandbox/state endpoints.
@@ -44,10 +45,15 @@ traces (may contain PII) · API keys · the ability to promote a release.
 | T24 | Revoked or backdated gateway keys | Revocation at a chosen time; afterwards a key's receipts are accepted only if signed before it, within an hour of arriving, and less than an hour after it; clocks more than 5 minutes ahead refused; `received_at` stored beside the gateway's time | implemented + tested |
 | T25 | An agent going around or deceiving the tool gateway (ADR-0021) | The agent holds only its gateway credential, never the tool's; the gateway calls upstreams with its own headers and cannot be configured to forward Authorization, Cookie or Proxy-Authorization; the strict backend refuses critical calls without the gateway's single-use token; facts and approvals come from upstream answers, not from the agent; unknown tools are refused; no receipt can be written means no call (fail-stop); MCP servers get the gateway's own token (client credentials, requested for that server only and only from the configured issuer), never the agent's | implemented + tested (stages 2 and 5); a backend that does not check tokens can still be called directly by anyone holding its own credentials |
 | T26 | An agent misreporting its tool calls in its trace (hiding a call, changing arguments or the outcome) to pass evaluations | Behind a declared gateway every execution is matched to the signed receipts by tool call id: a receipt without a span, different argument digests (RFC 8785, taken before masking) or a different decision fail the critical check `trace_receipt_match`, and tool checks fall back to `self_reported`; an execution without its closing receipt is `INCONCLUSIVE`, not passed; upstream attestations that do not verify fail the match | implemented + tested (stage 3); production traces are matched by monitors, with digests taken at ingest before masking, and a failure opens a critical finding (stage 4) |
+| T27 | Stealing the console's credential through a script in the page (XSS, a compromised dependency) | The console holds no secret: an HttpOnly, `SameSite=Strict`, `Path=/api` session cookie whose token is stored as SHA-256; idle (2 h) and absolute (12 h) timeouts; sign-out and "sign out other sessions" revoke server-side; a session opened with a key ends with the key | implemented + tested (ADR-0026) |
+| T28 | Cross-site requests riding the session (CSRF, login CSRF) | Unsafe methods with the cookie need an allowed `Origin`; sign-in, opening a session from a key and accepting a link refuse a foreign `Origin`; CORS lists the console's origins only | implemented + tested |
+| T29 | A leaked invite or password link | 256-bit single-use tokens stored as SHA-256, 7 days (invite) or 24 hours (password); the token sits after `#`, so it reaches no server log or `Referer`, and leaves the address bar at once; a pending invite gives no access; a new link withdraws the last; admins see and withdraw open links; a password set through a link ends the other sessions; audited | implemented + tested (ADR-0027) |
+| T30 | Running an artifact other than the one a signed decision was about | `attestation verify` refuses without the artifact, and without the behavior when the evidence ran with one; it recomputes the fingerprint from a manifest's settings; `--signature-only` says it clears no deployment | implemented + tested (ADR-0025); no revocation, no KMS |
 
 ## Known limitations
 - Deployment worker has root-equivalent Docker access; no image signature verification;
   rollback does not undo business side effects or migrations.
-- No session/cookie auth or SSO yet; the UI uses an API key (dev mode).
-- No rate limiting yet.
+- No SSO (OIDC/SAML not planned). Sign-in is throttled; there is no general rate limiting.
+- The release signing key comes from the environment (no KMS/HSM), and signed decisions cannot
+  be revoked.
 - Audit storage is append-only at application/DB-trigger level, not tamper-evident.

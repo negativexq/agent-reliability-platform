@@ -1186,8 +1186,11 @@ See [docs/known-limitations.md](docs/known-limitations.md).
 - Promptfoo / Presidio adapters; attack generation; wiring the platform `/approvals` API
   into the demo agent; token key rotation
 - Close the coverage gaps the Mutation Lab found (e.g. verification assertions in `cs-chaos`)
-- Registry push/pull, image signatures and SBOM; Kubernetes/Compose adapters; canary;
+- Registry push/pull, image signatures (cosign) and SBOM; Kubernetes/Compose adapters; canary;
   migration compatibility metadata
+- Sending invite links by email; changing a member's role or removing a member in the console
+- Attestation revocation and a KMS/HSM for the signing key; a `pending` reconcile outcome for
+  long-running upstream work
 
 ### MCP through the gateway, stage 5 (2026-12-05)
 
@@ -1471,6 +1474,32 @@ observed state and request context; experiments called scenarios of an unverifia
 
 Found in ACSP (not changed here): `ProviderRunMetadata` is missing from its checkpoint msgpack
 allowlist, so a conversation answers 500 on the turn after a provider failure.
+
+## Releases bound to behavior and signed; console sessions and members (2026-12-10 to 2026-12-15)
+
+- **Behavioral fingerprint (ADR-0024).** A deployment target declares which settings are
+  behavior (model, temperature, ...); their digest with the image is the fingerprint every run
+  records. `behavior_tested` holds a deployment whose fingerprint the release's evidence did not
+  run with, or whose runs show none.
+- **Signed release decisions (ADR-0025).** Every decision is an in-toto statement in a DSSE
+  envelope signed with Ed25519 (`AGENTREL_ATTESTATION_KEY`); manifests carry it, and
+  `agentrel attestation verify` checks it offline. After a review it refuses to pass without the
+  artifact (and the tested behavior); `--signature-only` is for audits.
+- **OWASP agentic coverage per run.** The security view maps each run's categories to the OWASP
+  Top 10 for Agentic Applications; policies can require risks. A risk with an inconclusive
+  category is inconclusive, even when another category passed (on the page and in the gate).
+- **Trivy in CI.** The `security-scan` job fails on a fixable HIGH or CRITICAL finding in the
+  repository or the platform image; actions are pinned by commit. The image builds in two stages
+  (no uv, no cache, no build tools: 592 → 443 MB) and takes Debian security updates.
+- **Console sessions (ADR-0026).** The console no longer keeps an API key in `localStorage`: it
+  holds an HttpOnly `SameSite=Strict` cookie (hashed token, 2 h idle, 12 h absolute), with an
+  `Origin` check on changes and on sign-in. Session auth costs under 1 ms more than key auth at
+  p50. Each person lists where they are signed in and ends one session or all others.
+- **Invites and password links (ADR-0027).** Admins invite people with a role or give a member a
+  link to set or reset a password: single use, hashed, after `#` in the URL, 7 days or 24 hours.
+  Only the seeded admin had a password before; nobody could be added from the console.
+
+Checks: full pytest and 14 browser tests pass; CI green through 7b4b09f.
 
 ## Next recommended step
 

@@ -39,8 +39,9 @@ refused and audited:
 
 Audit actions: `approval.requested`, `.approved`, `.rejected`, `.cancelled`, `.expired`,
 `.consumed`, `.consume_rejected` (with code and presented digest). UI: **Approvals** (inbox
-by state, decide/cancel, audit history per request). The web UI uses the admin dev key by
-default. To decide a request the admin created, switch to the reviewer key in Settings.
+by state, decide/cancel, audit history per request). To decide a request the admin created,
+sign out and sign in as the reviewer (in development: **Use an API key instead** with
+`AGENTREL_BOOTSTRAP_REVIEWER_KEY`).
 
 ## In the demo
 
