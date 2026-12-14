@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type Icon, BuildingsIcon as Buildings, ClockCounterClockwiseIcon as ClockCounterClockwise, IdentificationCardIcon as IdentificationCard, KeyIcon as Key, MonitorIcon as Monitor, MoonIcon as Moon, PaintBrushIcon as PaintBrush, SunIcon as Sun, PlugsConnectedIcon as PlugsConnected, UserCircleIcon as UserCircle, UsersThreeIcon as UsersThree } from "@phosphor-icons/react";
 import { type ReactNode, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Badge, Button, cx, DataTable, Dialog, ErrorState, FilterChips, Input, Json, Label, Mono, PageHeader, Panel, Query, Select, Sheet, confirmAction, Slot, LoadMore } from "../components/ui";
 import { PiiPolicySettings } from "../components/PiiPolicy";
 import { RetentionSettings } from "../components/Retention";
@@ -209,7 +209,7 @@ const SETTINGS_NAV: { id: SettingsTab; label: string; icon: Icon; title: string;
   { id: "workspace", label: "Workspace", icon: Buildings, title: "Workspace", description: "What this workspace holds and the limits the server enforces. Limits are set by the operator in the API's environment, not here." },
   { id: "personal-data", label: "Personal data", icon: IdentificationCard, title: "Personal data", description: "What the platform masks before it stores a trace or test result, or sends a prompt to a model provider. A matched value is replaced before it reaches either." },
   { id: "retention", label: "Retention", icon: ClockCounterClockwise, title: "Retention and deletion", description: "How long production traces are kept, and deleting an end user's traces on request. Every change and deletion is recorded in the audit log." },
-  { id: "connection", label: "API connection", icon: PlugsConnected, title: "API connection", description: "The server this console talks to and the key it uses. Stored in this browser only; other browsers keep their own." },
+  { id: "connection", label: "API connection", icon: PlugsConnected, title: "API connection", description: "The server this console talks to. Stored in this browser only; other browsers keep their own." },
   { id: "keys", label: "API keys", icon: Key, title: "API keys", description: "Keys for CI pipelines, SDKs and agents. A key is shown once and never has more access than its member's role." },
   { id: "members", label: "Members", icon: UsersThree, title: "Members", description: "People with access to this workspace and their roles.", adminOnly: true },
 ];
@@ -264,7 +264,9 @@ export function SettingsPage() {
                   </div>
                   <dl className="grid grid-cols-1 gap-4 border-t border-line bg-subtle/40 px-4 py-3 sm:grid-cols-2">
                     <Field label="Workspace"><Mono copy={m.workspace_id}>{short(m.workspace_id)}</Mono></Field>
-                    <Field label="Signed in with">{m.api_key_id ? <span>API key <Mono>{short(m.api_key_id)}</Mono></span> : "Session"}</Field>
+                    <Field label="Signed in with">{m.session ? (m.session.via === "api_key" ? <span>API key <Mono>{short(m.api_key_id)}</Mono></span> : "Email and password") : m.api_key_id ? <span>API key <Mono>{short(m.api_key_id)}</Mono></span> : "—"}</Field>
+                    {m.session && <Field label="Session ends if unused by">{dt(m.session.expires_at)}</Field>}
+                    {m.session && <Field label="Session ends at the latest">{dt(m.session.ends_at)}</Field>}
                   </dl>
                 </div>
               )}
@@ -286,48 +288,47 @@ export function SettingsPage() {
 type Probe = { state: "idle" | "testing" | "ok" | "fail"; detail?: string };
 
 function ConnectionForm() {
+  const nav = useNavigate();
   const [url, setUrl] = useState(config.url);
-  const [key, setKey] = useState(config.key);
-  const [show, setShow] = useState(false);
   const [probe, setProbe] = useState<Probe>({ state: "idle" });
-  const dirty = url !== config.url || key !== config.key;
+  const base = url.trim().replace(/\/$/, "");
+  const dirty = base !== config.url;
 
   async function test() {
     setProbe({ state: "testing" });
     const started = performance.now();
     try {
-      const res = await fetch(`${url.replace(/\/$/, "")}/api/v1/me`, { headers: { Authorization: `Bearer ${key}` } });
+      const res = await fetch(`${base}/health`);
       const took = Math.round(performance.now() - started);
-      if (res.ok) {
-        const body = await res.json();
-        setProbe({ state: "ok", detail: `Signed in as ${body.email} (${body.role}) · ${took} ms` });
-      } else setProbe({ state: "fail", detail: res.status === 401 ? "The server rejected this key (401)." : `Server answered ${res.status}.` });
+      setProbe(res.ok ? { state: "ok", detail: `The API answered in ${took} ms.` } : { state: "fail", detail: `Server answered ${res.status}.` });
     } catch {
       setProbe({ state: "fail", detail: "Could not reach the server. Check the URL and that the API is running." });
     }
   }
 
+  // A session belongs to one server: moving to another means signing in there.
+  async function save() {
+    await post("/auth/sign-out").catch(() => undefined);
+    config.setUrl(base);
+    nav("/login", { replace: true });
+  }
+
   return (
     <div className="rounded-xl border border-line bg-panel">
-      <div className="grid grid-cols-1 gap-4 p-4 md:grid-cols-2">
-        <div><Label>API URL</Label><Input value={url} onChange={(e) => { setUrl(e.target.value); setProbe({ state: "idle" }); }} placeholder="http://localhost:8000" spellCheck={false} /></div>
-        <div>
-          <Label hint="workspace-scoped bearer key">API key</Label>
-          <div className="relative">
-            <Input type={show ? "text" : "password"} value={key} onChange={(e) => { setKey(e.target.value); setProbe({ state: "idle" }); }} className="pr-14 mono" spellCheck={false} autoComplete="off" />
-            <button type="button" onClick={() => setShow((v) => !v)} className="absolute inset-y-0 right-1 my-1 rounded px-2 text-[12px] text-muted hover:bg-subtle hover:text-fg">{show ? "Hide" : "Show"}</button>
-          </div>
-        </div>
+      <div className="p-4">
+        <Label>API URL</Label>
+        <Input value={url} onChange={(e) => { setUrl(e.target.value); setProbe({ state: "idle" }); }} placeholder="http://localhost:8000" spellCheck={false} className="max-w-lg" />
+        <p className="mt-2 max-w-prose text-[12.5px] text-muted">Your session is a cookie this browser keeps for this server; the console cannot read it. Changing the server signs you out here, and you sign in again on the new one.</p>
       </div>
       <div className="flex flex-wrap items-center gap-3 border-t border-line bg-subtle/40 px-4 py-2.5">
         <div className="min-w-0 flex-1 text-[12.5px]" aria-live="polite">
-          {probe.state === "idle" && <span className="text-faint">{dirty ? "Unsaved changes. Test the connection before saving." : "Saved in this browser."}</span>}
+          {probe.state === "idle" && <span className="text-faint">{dirty ? "Unsaved change. Test the connection before saving." : "Saved in this browser."}</span>}
           {probe.state === "testing" && <span className="text-muted">Testing connection…</span>}
           {probe.state === "ok" && <span className="inline-flex items-center gap-1.5 text-pass"><span className="h-2 w-2 rounded-full bg-pass" />{probe.detail}</span>}
           {probe.state === "fail" && <span className="inline-flex items-center gap-1.5 text-fail"><span className="h-2 w-2 rounded-full bg-fail" />{probe.detail}</span>}
         </div>
-        <Button onClick={test} disabled={!url || probe.state === "testing"}>Test connection</Button>
-        <Button variant="primary" disabled={!dirty} onClick={() => { config.save(url, key); location.reload(); }}>Save and reload</Button>
+        <Button onClick={test} disabled={!base || probe.state === "testing"}>Test connection</Button>
+        <Button variant="primary" disabled={!dirty || !base} onClick={save}>Save and sign in again</Button>
       </div>
     </div>
   );
@@ -394,7 +395,7 @@ function ApiKeysTable({ meKeyId }: { meKeyId?: string }) {
               { header: "Name", accessorKey: "name", cell: ({ row }) => <div className="min-w-0"><div className={cx("truncate", row.original.revoked_at ? "text-faint line-through" : "font-medium")} title={row.original.name}>{row.original.name}</div><div className="truncate text-[11.5px] text-faint"><span className="mono">{row.original.prefix}…</span>{row.original.telemetry_agent && <span> · traces of {row.original.telemetry_agent.slug ?? "a deleted agent"} only</span>}{row.original.gateway && <span> · receipts of gateway {row.original.gateway.name ?? "(deleted)"} only</span>}<span className="xl:hidden"> · {row.original.user} · {row.original.last_used_at ? `used ${ago(row.original.last_used_at)}` : "never used"}</span></div></div> },
               { header: "Member", accessorKey: "user", meta: { width: "12rem", hideBelow: "xl" }, cell: (c) => <span className="block truncate text-muted" title={c.getValue()}>{c.getValue()}</span> },
               { header: "Last used", accessorKey: "last_used_at", meta: { width: "6.5rem", hideBelow: "xl" }, cell: ({ row }) => <span className="text-muted" title={`Created ${dt(row.original.created_at)}`}>{row.original.last_used_at ? ago(row.original.last_used_at) : "never"}</span> },
-              { header: "Status", id: "s", meta: { width: "7.5rem" }, cell: ({ row }) => row.original.revoked_at ? <Badge tone="fail">revoked</Badge> : row.original.id === meKeyId ? <Badge tone="info">this browser</Badge> : <Badge tone="pass">active</Badge> },
+              { header: "Status", id: "s", meta: { width: "7.5rem" }, cell: ({ row }) => row.original.revoked_at ? <Badge tone="fail">revoked</Badge> : row.original.id === meKeyId ? <Badge tone="info">your session</Badge> : <Badge tone="pass">active</Badge> },
               { header: "", id: "a", meta: { width: "5.5rem" }, cell: ({ row }) => <div className="flex justify-end">{!row.original.revoked_at && row.original.id !== meKeyId && <Button size="sm" variant="danger" disabled={revoke.isPending} onClick={async () => { if (await confirmAction({ title: `Revoke "${row.original.name}"?`, body: "Clients using this key get 401 from now on. A revoked key cannot be restored; create a new one instead.", confirmLabel: "Revoke key" })) revoke.mutate(row.original.id); }}>Revoke</Button>}</div> },
             ]} />
             {revoked > 0 && (

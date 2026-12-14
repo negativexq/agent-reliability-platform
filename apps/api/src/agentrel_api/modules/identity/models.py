@@ -49,3 +49,18 @@ class ApiKey(IdMixin, CreatedMixin, Base):
     scopes: Mapped[list[str]] = mapped_column(JSONB, default=list)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ConsoleSession(IdMixin, CreatedMixin, Base):
+    """A signed-in console (ADR-0026). The browser holds the token in an HttpOnly cookie; only its
+    SHA-256 is stored. Ends at `expires_at`, after the idle timeout, or when revoked."""
+
+    __tablename__ = "console_sessions"
+    workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    # set when the session was opened with an API key: revoking the key ends the session
+    api_key_id: Mapped[UUID | None] = mapped_column(ForeignKey("api_keys.id", ondelete="CASCADE"))
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

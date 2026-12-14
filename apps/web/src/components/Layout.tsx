@@ -239,11 +239,10 @@ function ProfileMenu({ online, authError, dark, setDark }: { online: boolean; au
   const name: string = me.data?.name || (email ? email.split("@")[0]! : authError ? "Not signed in" : "…");
   const qc = useQueryClient();
   const go = (to: string) => { setOpen(false); nav(to); };
-  // Revokes the key when it came from a sign-in (other API keys are kept), then forgets it here.
+  // Ends the session on the server, which also clears the cookie.
   const signOut = async () => {
     setOpen(false);
     await post("/auth/sign-out").catch(() => undefined);
-    config.signOut();
     qc.clear();
     nav("/login", { replace: true });
   };
@@ -317,8 +316,9 @@ export function Layout() {
 
   const toggleSidebar = () => (window.matchMedia("(min-width: 768px)").matches ? setCollapsed((c) => !c) : setMobileOpen((o) => !o));
   const online = health.data === true;
-  const session = useQuery({ queryKey: ["me"], queryFn: () => api("/me"), retry: false, enabled: !!config.key });
-  const signedOut = !config.key || (session.error instanceof ApiError && session.error.status === 401);
+  // The session cookie is HttpOnly, so only the server can say whether there is one.
+  const session = useQuery({ queryKey: ["me"], queryFn: () => api("/me"), retry: false });
+  const signedOut = session.error instanceof ApiError && session.error.status === 401;
   // While the content scrolls, rows slide under a still pointer and their hover colours flash one
   // after another. Suspend pointer hit-testing until scrolling settles (see main[data-scrolling]).
   const mainRef = useRef<HTMLElement>(null);
@@ -338,6 +338,8 @@ export function Layout() {
   }, [loc.pathname, navType]);
 
   if (signedOut) return <Navigate to={`/login?next=${encodeURIComponent(loc.pathname + loc.search)}`} replace />;
+  // Until the server has answered, draw nothing rather than a console that may be about to leave.
+  if (session.isPending) return <div className="h-full bg-canvas" aria-busy="true" />;
 
   return (
     <div className="flex h-full bg-canvas">

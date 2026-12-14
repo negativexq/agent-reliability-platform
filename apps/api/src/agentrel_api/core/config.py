@@ -26,6 +26,11 @@ class Settings(BaseSettings):
     bootstrap_admin_password: str | None = None
 
     cors_origins: str = "http://localhost:5173"
+    # Console sessions (ADR-0026): the cookie ends after this long without use, or this long
+    # after sign-in, whichever comes first. `Secure` follows the request's scheme unless set.
+    session_idle_minutes: int = Field(default=120, ge=5, le=24 * 60)
+    session_max_hours: int = Field(default=12, ge=1, le=24 * 30)
+    session_cookie_secure: bool | None = None
     max_request_bytes: int = 5 * 1024 * 1024
     max_import_items: int = 10_000
     max_repeats: int = 50
@@ -106,6 +111,10 @@ class Settings(BaseSettings):
     @property
     def allowed_hosts(self) -> list[str]:
         return [h.strip().lower() for h in self.allowed_agent_hosts.split(",") if h.strip()]
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip().rstrip("/") for o in self.cors_origins.split(",") if o.strip()]
 
 
 @lru_cache

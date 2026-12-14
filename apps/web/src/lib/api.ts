@@ -1,4 +1,6 @@
-// Typed fetch wrapper. The API key lives in localStorage: the sign-in page stores it, Settings can change it.
+// Typed fetch wrapper. The console signs in with a session cookie (ADR-0026): HttpOnly, so no
+// script here can read it, and the browser sends it with `credentials: "include"`. Only the API's
+// address is kept in localStorage.
 export type Json = Record<string, unknown>;
 
 export class ApiError extends Error {
@@ -9,24 +11,21 @@ export class ApiError extends Error {
 
 const DEFAULT_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? "http://localhost:8000";
 
+// Earlier versions kept an API key here. Forget it: the session replaces it, and the key was
+// revoked when the server moved to sessions.
+localStorage.removeItem("agentrel.key");
+
 export const config = {
   get url() {
     return localStorage.getItem("agentrel.url") || DEFAULT_URL;
   },
-  get key() {
-    return localStorage.getItem("agentrel.key") || "";
-  },
-  save(url: string, key: string) {
-    localStorage.setItem("agentrel.url", url);
-    localStorage.setItem("agentrel.key", key);
-  },
-  signOut() {
-    localStorage.removeItem("agentrel.key");
+  setUrl(url: string) {
+    localStorage.setItem("agentrel.url", url.trim().replace(/\/$/, ""));
   },
 };
 
 export async function api<T = any>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
-  const headers: Record<string, string> = { Authorization: `Bearer ${config.key}` };
+  const headers: Record<string, string> = {};
   let body = init.body;
   if (init.json !== undefined) {
     headers["Content-Type"] = "application/json";
@@ -34,7 +33,7 @@ export async function api<T = any>(path: string, init: RequestInit & { json?: un
   }
   let res: Response;
   try {
-    res = await fetch(`${config.url}/api/v1${path}`, { ...init, body, headers: { ...headers, ...(init.headers as any) } });
+    res = await fetch(`${config.url}/api/v1${path}`, { ...init, body, credentials: "include", headers: { ...headers, ...(init.headers as any) } });
   } catch {
     throw new ApiError(0, "network", `Cannot reach API at ${config.url}`);
   }

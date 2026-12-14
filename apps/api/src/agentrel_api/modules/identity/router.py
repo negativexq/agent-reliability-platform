@@ -1,28 +1,33 @@
 """API key management and console sign-in. Plaintext keys are shown exactly once, at creation.
 
-Signing in with an email and password issues an ordinary API key named "console sign-in"; the
-console sends it like any other key, and signing out revokes it.
+Signing in to the console opens a session (ADR-0026): its token goes to the browser in an
+HttpOnly cookie and never appears in a response body, so scripts in the console cannot read it.
+People sign in with an email and password, or with an API key they already have.
 """
 
 import contextlib
+import secrets
 import time
 from collections import defaultdict, deque
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
 from agentrel_guardrails import pii
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from agentrel_api.core.auth import (
     ROLE_RANK,
+    SESSION_COOKIE,
     TELEMETRY_SCOPE,
     Principal,
     gateway_of,
     generate_key,
     hash_key,
+    origin_allowed,
     reader,
     require,
     telemetry_agent_of,
@@ -34,7 +39,7 @@ from agentrel_api.core.passwords import verify_password
 from agentrel_api.modules.agents.models import Agent
 from agentrel_api.modules.audit.service import record
 from agentrel_api.modules.gateways.models import Gateway
-from agentrel_api.modules.identity.models import ApiKey, Membership, User, Workspace
+from agentrel_api.modules.identity.models import ApiKey, ConsoleSession, Membership, User, Workspace
 from agentrel_api.modules.tracing import pii_policy
 
 router = APIRouter(tags=["identity"])
@@ -58,10 +63,12 @@ def key_out(
     }
 
 
-SIGN_IN_KEY_NAME = "console sign-in"
 # Failed sign-ins per email in this process: after MAX_FAILURES within WINDOW seconds, wait.
 MAX_FAILURES, WINDOW = 10, 600
 _failures: dict[str, deque[float]] = defaultdict(deque)
+# Expired or revoked sessions are kept this long (for `/me` and the audit trail), then deleted
+# when their user next signs in.
+SESSION_RETENTION = timedelta(days=1)
 
 
 class TooManyAttempts(AppError):
@@ -74,8 +81,79 @@ class SignIn(BaseModel):
     password: str = Field(min_length=1, max_length=200)
 
 
+def _refuse_foreign_origin(request: Request) -> None:
+    """A browser on another site must not sign this browser in to an account (login CSRF).
+    Clients that send no `Origin`, such as the CLI, cannot be made to send a cookie either."""
+    if request.headers.get("origin") and not origin_allowed(request):
+        raise Forbidden("refused: sign in from the console")
+
+
+def _open_session(
+    db: Session,
+    request: Request,
+    response: Response,
+    workspace_id: UUID,
+    user_id: UUID,
+    api_key_id: UUID | None = None,
+) -> ConsoleSession:
+    settings = get_settings()
+    now = utcnow()
+    db.execute(
+        delete(ConsoleSession).where(
+            ConsoleSession.user_id == user_id,
+            or_(
+                ConsoleSession.expires_at < now - SESSION_RETENTION,
+                ConsoleSession.revoked_at < now - SESSION_RETENTION,
+                ConsoleSession.last_seen_at
+                < now - timedelta(minutes=settings.session_idle_minutes) - SESSION_RETENTION,
+            ),
+        )
+    )
+    token = secrets.token_urlsafe(32)
+    session = ConsoleSession(
+        workspace_id=workspace_id,
+        user_id=user_id,
+        token_hash=hash_key(token),
+        api_key_id=api_key_id,
+        created_at=now,
+        last_seen_at=now,
+        expires_at=now + timedelta(hours=settings.session_max_hours),
+    )
+    db.add(session)
+    db.flush()
+    secure = settings.session_cookie_secure
+    response.set_cookie(
+        SESSION_COOKIE,
+        token,
+        max_age=settings.session_max_hours * 3600,
+        path="/api",
+        httponly=True,
+        samesite="strict",
+        secure=request.url.scheme == "https" if secure is None else secure,
+    )
+    return session
+
+
+def _session_out(session: ConsoleSession, email: str, name: str | None, role: str) -> dict[str, Any]:
+    idle = timedelta(minutes=get_settings().session_idle_minutes)
+    return {
+        "email": email,
+        "name": name,
+        "role": role,
+        "session": {
+            "via": "api_key" if session.api_key_id else "password",
+            "created_at": session.created_at,
+            "expires_at": min(session.expires_at, session.last_seen_at + idle),
+            "ends_at": session.expires_at,
+        },
+    }
+
+
 @router.post("/auth/sign-in")
-def sign_in(body: SignIn, db: Session = Depends(get_db)) -> dict[str, Any]:
+def sign_in(
+    body: SignIn, request: Request, response: Response, db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    _refuse_foreign_origin(request)
     email = body.email.strip().lower()
     recent = _failures[email]
     now = time.monotonic()
@@ -94,44 +172,66 @@ def sign_in(body: SignIn, db: Session = Depends(get_db)) -> dict[str, Any]:
         raise Unauthorized("Wrong email or password.")
     recent.clear()
     assert user is not None  # verify_password fails without a stored hash
-    raw = generate_key()
-    k = ApiKey(
-        workspace_id=membership.workspace_id,
-        user_id=user.id,
-        name=SIGN_IN_KEY_NAME,
-        prefix=raw[:11],
-        key_hash=hash_key(raw),
-        scopes=[],
-    )
-    db.add(k)
-    db.flush()
-    p = Principal(membership.workspace_id, user.id, user.email, membership.role, k.id)
-    record(db, p, "auth.sign_in", "user", user.id, data={"api_key": k.prefix})
+    session = _open_session(db, request, response, membership.workspace_id, user.id)
+    p = Principal(membership.workspace_id, user.id, user.email, membership.role, None, session_id=session.id)
+    record(db, p, "auth.sign_in", "user", user.id, data={"via": "password"})
     db.commit()
-    return {"key": raw, "email": user.email, "name": user.name, "role": membership.role}
+    return _session_out(session, user.email, user.name, membership.role)
+
+
+@router.post("/auth/session")
+def open_session_with_key(
+    request: Request, response: Response, p: Principal = Depends(reader), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    """Opens a console session for the API key this request is sent with, so the console never
+    keeps the key. Telemetry and gateway keys are refused by `reader`: they are not people."""
+    _refuse_foreign_origin(request)
+    if p.session_id is not None:
+        raise ValidationFailed("send an API key to open a session, not a session")
+    session = _open_session(db, request, response, p.workspace_id, p.user_id, p.api_key_id)
+    key = db.get(ApiKey, p.api_key_id)
+    record(
+        db,
+        p,
+        "auth.sign_in",
+        "user",
+        p.user_id,
+        data={"via": "api_key", "api_key": key.prefix if key else None},
+    )
+    db.commit()
+    name = db.scalar(select(User.name).where(User.id == p.user_id))
+    return _session_out(session, p.email, name, p.role)
 
 
 @router.post("/auth/sign-out")
-def sign_out(p: Principal = Depends(reader), db: Session = Depends(get_db)) -> dict[str, Any]:
-    """Revokes the calling key when it came from a sign-in; other API keys are left alone."""
-    k = db.get(ApiKey, p.api_key_id, with_for_update=True)
-    revoked = k is not None and k.name == SIGN_IN_KEY_NAME and k.revoked_at is None
-    if revoked and k is not None:
-        k.revoked_at = utcnow()
-        record(db, p, "auth.sign_out", "user", p.user_id, data={"api_key": k.prefix})
+def sign_out(
+    response: Response, p: Principal = Depends(reader), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    """Ends the console session this request came with. API keys are left alone: revoke one in
+    the API keys list."""
+    revoked = False
+    if p.session_id is not None:
+        session = db.get(ConsoleSession, p.session_id, with_for_update=True)
+        if session is not None and session.revoked_at is None:
+            session.revoked_at = utcnow()
+            revoked = True
+            record(db, p, "auth.sign_out", "user", p.user_id)
     db.commit()
+    response.delete_cookie(SESSION_COOKIE, path="/api", httponly=True, samesite="strict")
     return {"ok": True, "revoked": revoked}
 
 
 @router.get("/me")
 def me(p: Principal = Depends(reader), db: Session = Depends(get_db)) -> dict[str, Any]:
     name = db.scalar(select(User.name).where(User.email == p.email))
+    session = db.get(ConsoleSession, p.session_id) if p.session_id else None
     return {
         "email": p.email,
         "name": name,
         "role": p.role,
         "workspace_id": p.workspace_id,
         "api_key_id": p.api_key_id,
+        "session": _session_out(session, p.email, name, p.role)["session"] if session else None,
     }
 
 

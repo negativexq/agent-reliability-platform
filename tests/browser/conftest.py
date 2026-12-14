@@ -102,12 +102,29 @@ def browser_session():
 
 
 def _context(browser_session, console_url, key: str | None):
-    script = f"localStorage.setItem('agentrel.url', {console_url!r});"
-    if key:
-        script += f"localStorage.setItem('agentrel.key', {key!r});"
+    """A browser context pointed at the test server; with a key, signed in the way the console's
+    "Use an API key" does it: the key opens a session and the browser keeps only the HttpOnly
+    cookie (ADR-0026)."""
+    import httpx
+
     ctx = browser_session.new_context(base_url=console_url, viewport={"width": 1280, "height": 900})
-    ctx.add_init_script(script)
+    ctx.add_init_script(f"localStorage.setItem('agentrel.url', {console_url!r});")
     ctx.set_default_timeout(15_000)
+    if key:
+        r = httpx.post(f"{console_url}/api/v1/auth/session", headers={"Authorization": f"Bearer {key}"})
+        r.raise_for_status()
+        ctx.add_cookies(
+            [
+                {
+                    "name": "agentrel_session",
+                    "value": r.cookies["agentrel_session"],
+                    "domain": "127.0.0.1",
+                    "path": "/api",
+                    "httpOnly": True,
+                    "sameSite": "Strict",
+                }
+            ]
+        )
     return ctx
 
 

@@ -10,6 +10,11 @@ another agent.
 
 A **gateway key** (scope `gateway:<gateway id>`) only sends that tool gateway's signed receipts
 (ADR-0021); every other endpoint refuses it.
+
+The console authenticates with a **session cookie** instead (ADR-0026): a random token in an
+HttpOnly cookie, stored as its SHA-256 in `console_sessions`. A request that carries the cookie
+and changes something must come from the API's own origin or a configured console origin. When
+a request carries both a bearer key and the cookie, the key wins.
 """
 
 import hashlib
@@ -17,15 +22,17 @@ import secrets
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
+from urllib.parse import urlsplit
 from uuid import UUID
 
-from fastapi import Depends, Header
+from fastapi import Depends, Header, Request
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from agentrel_api.core.config import get_settings
 from agentrel_api.core.db import get_db, utcnow
 from agentrel_api.core.errors import Forbidden, Unauthorized
-from agentrel_api.modules.identity.models import ROLES, ApiKey, Membership, User
+from agentrel_api.modules.identity.models import ROLES, ApiKey, ConsoleSession, Membership, User
 
 # How stale `api_keys.last_used_at` may get. Writing it on every request would turn each read into
 # a write and a commit on one hot row; the console only shows it as "x minutes ago".
@@ -34,6 +41,8 @@ LAST_USED_RESOLUTION = timedelta(minutes=1)
 ROLE_RANK = {role: i for i, role in enumerate(ROLES)}  # viewer < engineer < reviewer < admin
 TELEMETRY_SCOPE = "telemetry:"
 GATEWAY_SCOPE = "gateway:"
+SESSION_COOKIE = "agentrel_session"
+SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
 def telemetry_agent_of(scopes: list[str] | None) -> UUID | None:
@@ -56,9 +65,11 @@ class Principal:
     user_id: UUID
     email: str
     role: str
-    api_key_id: UUID
+    # the key of this request; for a session, the key it was opened with (None: a password)
+    api_key_id: UUID | None
     telemetry_agent_id: UUID | None = None  # set for telemetry keys: ingest for this agent only
     gateway_id: UUID | None = None  # set for gateway keys: receipts of this gateway only
+    session_id: UUID | None = None  # set when the request came with the console's session cookie
 
     def has_role(self, minimum: str) -> bool:
         return ROLE_RANK[self.role] >= ROLE_RANK[minimum]
@@ -104,12 +115,66 @@ def authenticate(db: Session, raw_key: str) -> Principal:
     )
 
 
+def authenticate_session(db: Session, token: str) -> Principal:
+    """The principal of a console session that is neither revoked, past its absolute lifetime, idle
+    for longer than the idle timeout, nor opened with an API key that has since been revoked."""
+    settings = get_settings()
+    now = utcnow()
+    row = db.execute(
+        select(ConsoleSession, User, Membership, ApiKey.revoked_at)
+        .join(User, User.id == ConsoleSession.user_id)
+        .join(
+            Membership,
+            (Membership.user_id == ConsoleSession.user_id)
+            & (Membership.workspace_id == ConsoleSession.workspace_id),
+        )
+        .outerjoin(ApiKey, ApiKey.id == ConsoleSession.api_key_id)
+        .where(
+            ConsoleSession.token_hash == hash_key(token),
+            ConsoleSession.revoked_at.is_(None),
+            ConsoleSession.expires_at > now,
+            ConsoleSession.last_seen_at > now - timedelta(minutes=settings.session_idle_minutes),
+        )
+    ).first()
+    if row is None or row[3] is not None:
+        db.commit()
+        raise Unauthorized("the session has ended: sign in again")
+    session, user, membership, _ = row
+    if now - session.last_seen_at >= LAST_USED_RESOLUTION:
+        db.execute(update(ConsoleSession).where(ConsoleSession.id == session.id).values(last_seen_at=now))
+    db.commit()  # hand the connection back before the handler runs (see `authenticate`)
+    return Principal(
+        session.workspace_id, user.id, user.email, membership.role, session.api_key_id, session_id=session.id
+    )
+
+
+def origin_allowed(request: Request) -> bool:
+    """The request's `Origin` is the API's own (same host and port) or a configured console
+    origin. Browsers send `Origin` with every request that is not a GET or HEAD."""
+    origin = request.headers.get("origin")
+    if not origin:
+        return False
+    origin = origin.rstrip("/")
+    if origin in get_settings().cors_origin_list:
+        return True
+    # behind a TLS-terminating proxy the API may see http while the browser says https: compare
+    # host and port, which one origin cannot share between two schemes
+    return urlsplit(origin).netloc.lower() == request.headers.get("host", "").lower()
+
+
 def get_principal(
-    authorization: str | None = Header(default=None), db: Session = Depends(get_db)
+    request: Request, authorization: str | None = Header(default=None), db: Session = Depends(get_db)
 ) -> Principal:
-    if not authorization or not authorization.lower().startswith("bearer "):
-        raise Unauthorized("missing bearer API key")
-    return authenticate(db, authorization.split(" ", 1)[1].strip())
+    if authorization:
+        if not authorization.lower().startswith("bearer "):
+            raise Unauthorized("missing bearer API key")
+        return authenticate(db, authorization.split(" ", 1)[1].strip())
+    token = request.cookies.get(SESSION_COOKIE)
+    if not token:
+        raise Unauthorized("missing bearer API key or console session")
+    if request.method not in SAFE_METHODS and not origin_allowed(request):
+        raise Forbidden("refused: a request with the console's session must come from the console")
+    return authenticate_session(db, token)
 
 
 def require(minimum: str, *, telemetry: bool = False, gateway: bool = False) -> Callable[..., Principal]:

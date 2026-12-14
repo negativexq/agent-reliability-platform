@@ -129,7 +129,7 @@ function Items({ versionId, onSelect, selected }: { versionId: string; onSelect:
 }
 
 async function exportVersion(versionId: string, version: number) {
-  const res = await fetch(`${config.url}/api/v1/dataset-versions/${versionId}/export?format=jsonl`, { headers: { Authorization: `Bearer ${config.key}` } });
+  const res = await fetch(`${config.url}/api/v1/dataset-versions/${versionId}/export?format=jsonl`, { credentials: "include" });
   const blob = new Blob([await res.text()], { type: "application/x-ndjson" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);

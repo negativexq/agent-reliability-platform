@@ -249,8 +249,10 @@ Stated plainly so nobody mistakes them for features.
 
 - No production guardrail service, red-team generation, SSO or
   multi-region. Cost metrics in policies evaluate to `MISSING_EVIDENCE`.
-- **API keys only** (hashed SHA-256, shown once, workspace-scoped). Managed in Settings; no
-  OIDC/SAML, no key expiry or scopes beyond role.
+- **API keys and console sessions only** (both stored as SHA-256; keys shown once,
+  workspace-scoped). No OIDC/SAML, no key expiry or scopes beyond role. The console's session
+  cookie needs the console and the API on the same site (ADR-0026), and a user cannot yet list
+  their sessions or sign out everywhere.
 - **Single-node worker scheduling**: no autoscaling and no per-workspace quotas. Claims are
   fair between workspaces at the same priority (the one with fewest running jobs goes next), but
   one workspace can still use every worker while no other workspace has work queued, and a

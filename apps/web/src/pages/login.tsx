@@ -11,8 +11,9 @@ import { useTheme } from "../lib/theme";
  * cream dots on teal fills the screen, and the form sits on a cream sheet laid over the open sky.
  * Dark mode prints the same scene at night. The scene reacts to signing in: a beam while the
  * server checks, ink flooding up on success, a glitch on a wrong password.
- * Email and password are exchanged for an API key (POST /auth/sign-in); an existing API key works
- * too. In dev builds the demo account from .env is filled in.
+ * Email and password, or an existing API key, open a session (POST /auth/sign-in, /auth/session):
+ * the server sets an HttpOnly cookie and the console keeps nothing secret (ADR-0026). In dev
+ * builds the demo account from .env is filled in.
  */
 
 const INKS = {
@@ -83,22 +84,30 @@ export function LoginPage() {
     setError(null);
     const base = url.trim().replace(/\/$/, "");
     try {
-      let key: string;
-      if (mode === "password") {
-        const res = await fetch(`${base}/api/v1/auth/sign-in`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email: email.trim(), password }),
-        });
-        const body = await res.json().catch(() => null);
-        if (!res.ok) throw new Error(body?.error?.message ?? `The server answered ${res.status}.`);
-        key = body.key;
-      } else {
-        const res = await fetch(`${base}/api/v1/me`, { headers: { Authorization: `Bearer ${apiKey.trim()}` } });
-        if (!res.ok) throw new Error(res.status === 401 ? "This key was rejected. It may be revoked or mistyped." : `The server answered ${res.status}.`);
-        key = apiKey.trim();
+      const res =
+        mode === "password"
+          ? await fetch(`${base}/api/v1/auth/sign-in`, {
+              method: "POST",
+              credentials: "include",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ email: email.trim(), password }),
+            })
+          : await fetch(`${base}/api/v1/auth/session`, {
+              method: "POST",
+              credentials: "include",
+              headers: { Authorization: `Bearer ${apiKey.trim()}` },
+            });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) {
+        if (mode === "key" && res.status === 401) throw new Error("This key was rejected. It may be revoked or mistyped.");
+        throw new Error(body?.error?.message ?? `The server answered ${res.status}.`);
       }
-      config.save(base, key);
+      // The cookie is HttpOnly, so ask the server whether the browser kept it. Browsers drop it
+      // when the console and the API are on different sites.
+      const check = await fetch(`${base}/api/v1/me`, { credentials: "include" });
+      if (!check.ok) throw new Error(`Signed in, but this browser did not keep the session for ${base.replace(/^https?:\/\//, "")}. Serve the console from the same site as the API.`);
+      config.setUrl(base);
+      setApiKey("");
       qc.clear();
       // Let the ink flood the print before the console takes over.
       setPhase("granted");
@@ -216,7 +225,7 @@ export function LoginPage() {
         </div>
 
         <p className="border-t border-[var(--ink)]/20 pt-4 text-[12.5px] leading-snug text-[var(--ink)]/60">
-          Signing in creates an API key for this browser. Signing out revokes it.
+          Signing in starts a session in this browser. It ends when you sign out, or after a while without use.
         </p>
       </main>
       </div>
