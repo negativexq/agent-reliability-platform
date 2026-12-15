@@ -249,6 +249,13 @@ To run everything in containers instead:
 docker compose --profile full up --build
 ```
 
+### Your first release, step by step
+
+Once you are signed in, these ten steps take an agent from registration to production. Each
+card names where to go in the console and what you have when the step is done.
+
+<img src="docs/diagrams/onboarding.svg" alt="Onboarding in ten steps: sign in and invite your team; register your agent; write scenarios and group them in a suite; run an evaluation; read the evidence; set a policy; ask for a release decision; a reviewer approves or rejects it; deploy the same digest from dev to staging to production; watch production with monitors, findings and alerts. A BLOCK goes back to a new version, and a production finding becomes a regression test that joins a suite. Then the chaos lab, mutation lab, security, LLM judges and the CI gate" width="100%">
+
 ## Five-minute demo
 
 `examples/customer-service` is a Turkish-speaking refund agent backed by a sandboxed system of

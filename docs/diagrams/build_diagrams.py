@@ -30,6 +30,8 @@ ARROWS = {
     "cyan": CYAN,
 }
 
+ARROW_OF = {color: name for name, color in ARROWS.items()}
+
 STYLE = f"""
   .t {{ font-family: {SANS}; fill: {INK}; }}
   .m {{ font-family: {MONO}; fill: {INK}; }}
@@ -643,12 +645,214 @@ def agent_contract() -> str:
     )
 
 
+# --- onboarding ---------------------------------------------------------------------------------
+
+ONBOARDING = [
+    (
+        "Sign in",
+        "setup",
+        "localhost:5173",
+        ["Sign in as the admin, then", "invite your team under", "Settings › Members."],
+        "a session for the console",
+    ),
+    (
+        "Register your agent",
+        "setup",
+        "Agents › Register agent",
+        ["Give its HTTP endpoint, or", "wrap it with the SDK. Every", "change is a New version."],
+        "a version with its digest",
+    ),
+    (
+        "Write scenarios",
+        "setup",
+        "Test suites › New scenario",
+        ["A conversation, the data it", "starts from, what must happen.", "Group them with New suite."],
+        "a suite to test against",
+    ),
+    (
+        "Run an evaluation",
+        "evaluate",
+        "Agents › Run evaluation",
+        ["Each case runs N times in a", "fresh sandbox. Follow it live", "under Evaluation runs."],
+        "evidence for every execution",
+    ),
+    (
+        "Read the evidence",
+        "evaluate",
+        "Evaluation runs › a run",
+        ["Success with its interval,", "critical failures, latency,", "cost. Open an execution."],
+        "reply, tools, trace, state diff",
+    ),
+    (
+        "Set a policy",
+        "decide",
+        "Policies › New policy",
+        ["Start from a template: quality", "bars, never-happen rules,", "latency and cost limits."],
+        "a preview on your own runs",
+    ),
+    (
+        "Ask for a decision",
+        "decide",
+        "Releases › New release",
+        ["PASS, REVIEW, INCONCLUSIVE", "or BLOCK; every rule links to", "the executions behind it."],
+        "a signed decision",
+    ),
+    (
+        "Review",
+        "decide",
+        "Releases › Human review",
+        ["A REVIEW waits for a reviewer", "other than the author to", "Approve or reject it."],
+        "an approved, signed release",
+    ),
+    (
+        "Deploy",
+        "ship",
+        "Environments › Deploy…",
+        ["The same digest moves dev ›", "staging › prod. A protected", "one refuses an unpassed one."],
+        "Roll back in one click",
+    ),
+    (
+        "Watch production",
+        "operate",
+        "Monitors › Findings › Alerts",
+        ["Send traces over OTLP. A", "monitor checks each one; a", "finding raises an alert."],
+        "a regression test draft",
+    ),
+]
+PHASE_COLOR = {"setup": BRAND, "evaluate": INFO, "decide": WARN, "ship": PASS, "operate": CYAN}
+
+
+def onboarding() -> str:
+    b: list[str] = []
+    W, H = 1240, 800
+    w, h, gap = 208, 198, 25
+    xs = [50 + i * (w + gap) for i in range(5)]
+    y1, y2 = 132, 430
+
+    b += [
+        text(50, 52, "Your first release, step by step", size=22, weight=650, cls="t"),
+        text(
+            50,
+            78,
+            "From signing in to watching production: what to open in the console at each step, "
+            "and what you have once it is done.",
+            size=13.5,
+        ),
+    ]
+    # Phase legend, top right.
+    lx = W - 50
+    for phase in reversed(list(PHASE_COLOR)):
+        tw = len(phase) * 7.2 + 22
+        lx -= tw
+        b += [dot(lx + 6, 104, PHASE_COLOR[phase], 4), text(lx + 15, 108, phase, size=12, cls="m mut")]
+        lx -= 12
+
+    def card(i: int, x: float, y: float) -> list[str]:
+        title, phase, where, lines, gets = ONBOARDING[i]
+        c = PHASE_COLOR[phase]
+        out = [
+            box(x, y, w, h),
+            f'<rect x="{x}" y="{y + 12}" width="3" height="30" rx="1.5" fill="{c}"/>',
+            f'<circle cx="{x + 30}" cy="{y + 27}" r="13" fill="{c}"/>',
+            text(x + 30, y + 31.5, str(i + 1), size=12.5, weight=700, cls="m", anchor="middle", fill=PANEL),
+            text(x + 52, y + 32, title, size=14.5, weight=600, cls="t"),
+            text(x + 16, y + 64, where, size=12, weight=500, cls="t", fill=c),
+        ]
+        out += [text(x + 16, y + 90 + k * 18, line, size=12.5) for k, line in enumerate(lines)]
+        out += [
+            f'<line x1="{x + 16}" y1="{y + h - 40}" x2="{x + w - 16}" y2="{y + h - 40}" stroke="{LINE}"/>',
+            text(x + 16, y + h - 17, "✓ " + gets, size=12, weight=500, cls="t", fill=INK),
+        ]
+        return out
+
+    # Row 1: steps 1-5 left to right; row 2: steps 6-10 right to left.
+    for i in range(5):
+        b += card(i, xs[i], y1)
+        b += card(5 + i, xs[4 - i], y2)
+    mid1, mid2 = y1 + 36, y2 + 36
+    for i in range(4):
+        c = PHASE_COLOR[ONBOARDING[i + 1][1]]
+        b += beam(f"M{xs[i] + w + 2},{mid1} L{xs[i + 1] - 2},{mid1}", c, 2, speed="fast", arrow=ARROW_OF[c])
+        c2 = PHASE_COLOR[ONBOARDING[6 + i][1]]
+        b += beam(
+            f"M{xs[4 - i] - 2},{mid2} L{xs[3 - i] + w + 2},{mid2}", c2, 2, speed="fast", arrow=ARROW_OF[c2]
+        )
+    # 5 -> 6 down the right side.
+    b += beam(
+        f"M{xs[4] + w + 2},{y1 + h - 60} C{xs[4] + w + 34},{y1 + h - 60} {xs[4] + w + 34},{y2 + 36} "
+        f"{xs[4] + w + 2},{y2 + 36}",
+        WARN,
+        2,
+        speed="fast",
+        arrow="warn",
+    )
+    # A finding becomes a regression test that joins a suite (back to step 3).
+    loop_y = y1 + h + 50
+    b += beam(
+        f"M{xs[0] + w / 2},{y2} L{xs[0] + w / 2},{loop_y + 14} Q{xs[0] + w / 2},{loop_y} "
+        f"{xs[0] + w / 2 + 14},{loop_y} L{xs[2] + w / 2 - 14},{loop_y} Q{xs[2] + w / 2},{loop_y} "
+        f"{xs[2] + w / 2},{loop_y - 14} L{xs[2] + w / 2},{y1 + h + 2}",
+        CYAN,
+        2,
+        speed="slow",
+        arrow="cyan",
+        dashed=True,
+    )
+    b.append(label((xs[0] + xs[2] + w) / 2, loop_y - 8, "you accept the draft: it joins a suite", CYAN))
+    # A BLOCK goes back to a new version (step 8 -> step 2).
+    by = y1 + h + 22
+    b += beam(
+        f"M{xs[3] + 40},{y2} L{xs[3] + 40},{by + 14} Q{xs[3] + 40},{by} {xs[3] + 26},{by} "
+        f"L{xs[1] + w / 2 + 14},{by} Q{xs[1] + w / 2},{by} {xs[1] + w / 2},{by - 14} "
+        f"L{xs[1] + w / 2},{y1 + h + 2}",
+        FAIL,
+        2,
+        speed="slow",
+        arrow="fail",
+        dashed=True,
+    )
+    b.append(label(xs[1] + w / 2 + 14, by - 6, "BLOCK: fix it, register a new version", FAIL, anchor="start"))
+
+    # When the basics work.
+    sy = 676
+    b += [
+        box(50, sy, W - 100, 92, shadow=False, fill=SUBTLE),
+        text(70, sy + 28, "When the basics work", size=13.5, weight=600, cls="t"),
+    ]
+    more = [
+        ("Chaos lab", "timeouts, 503s, lost replies"),
+        ("Mutation lab", "does the suite catch a bug?"),
+        ("Security", "OWASP agentic coverage"),
+        ("LLM judges", "semantic quality, calibrated"),
+        ("CI gate", "agentrel release gate"),
+    ]
+    mw = (W - 100 - 40) / len(more)
+    for k, (name, note) in enumerate(more):
+        x = 70 + k * mw
+        b += [
+            dot(x + 4, sy + 55, MUTED, 3.5),
+            text(x + 14, sy + 59.5, name, size=12.5, weight=600, cls="t"),
+            text(x + 14, sy + 77, note, size=12),
+        ]
+
+    return svg(
+        W,
+        H,
+        b,
+        "Onboarding, ten steps: sign in; register your agent; write scenarios; run an evaluation; read the "
+        "evidence; set a policy; ask for a release decision; review; deploy; watch production. A blocked "
+        "release goes back to a new version, and a production finding becomes a regression test that joins "
+        "a suite. Then: chaos lab, mutation lab, security, LLM judges and the CI gate",
+    )
+
+
 def main() -> None:
     for name, draw in (
         ("architecture", architecture),
         ("release-loop", release_loop),
         ("tool-gateway", tool_gateway),
         ("agent-contract", agent_contract),
+        ("onboarding", onboarding),
     ):
         (OUT / f"{name}.svg").write_text(draw())
         print(f"wrote docs/diagrams/{name}.svg")
