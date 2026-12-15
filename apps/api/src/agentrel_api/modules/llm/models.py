@@ -46,3 +46,18 @@ class ModelProvider(IdMixin, CreatedMixin, Base):
     output_price_per_mtok: Mapped[float | None] = mapped_column(Float)
     created_by: Mapped[str] = mapped_column(String(320))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ModelPrice(IdMixin, CreatedMixin, Base):
+    """What a model costs, for pricing the token usage agents report. Separate from providers:
+    an agent's model is usually not one the platform calls. Mutable and audit-logged; a trace is
+    priced when it is recorded, so a new price applies to traces recorded after it."""
+
+    __tablename__ = "model_prices"
+    __table_args__ = (UniqueConstraint("workspace_id", "model"),)
+    workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    model: Mapped[str] = mapped_column(String(200))
+    input_price_per_mtok: Mapped[float] = mapped_column(Float)  # USD per 1M input tokens
+    output_price_per_mtok: Mapped[float] = mapped_column(Float)
+    updated_by: Mapped[str] = mapped_column(String(320))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

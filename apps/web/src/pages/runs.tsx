@@ -170,7 +170,7 @@ export function RunDetail() {
             {r.mode === "chaos" && (
               <div className="mb-3 text-xs text-muted">Chaos run: in every scenario, {(r.config?.faults ?? []).map(faultText).join("; ")}</div>
             )}
-            <div className={cx("mb-3 grid grid-cols-2 gap-3", kAll ? "md:grid-cols-3 xl:grid-cols-6" : "md:grid-cols-5")}>
+            <div className={cx("mb-3 grid grid-cols-2 gap-3", kAll ? "md:grid-cols-4 xl:grid-cols-7" : "md:grid-cols-3 xl:grid-cols-6")}>
               <Stat label="Task success (conclusive)" value={pct(ts.rate ?? r.pass_rate)}
                 hint={cancelled && r.total_executions
                   ? `${ts.successes ?? 0}/${ts.n ?? 0} · cancelled, ${ts.n ?? 0} of ${r.total_executions} concluded`
@@ -187,6 +187,7 @@ export function RunDetail() {
               <Stat label="Critical failures" value={s.critical_failures ?? "—"} tone={s.critical_failures ? "fail" : s.critical_failures === 0 ? "pass" : undefined} hint="cannot be averaged away" />
               <Stat label="Executions" value={`${r.total_executions}`} hint={Object.entries(r.progress).map(([k, v]) => `${v} ${k}`).join(" · ")} />
               <Stat label="Latency p50" value={ms(s.latency?.p50)} hint={`max ${ms(s.latency?.max)} · ${s.latency?.p95 == null ? "p95 needs ≥20 samples" : `p95 ${ms(s.latency.p95)}`}`} />
+              <CostStat c={s.cost} />
               <Stat label="Evidence" value={<span className="flex gap-1.5 text-sm">{s.traces_complete != null && <Badge tone={s.traces_complete ? "pass" : "warn"}>traces</Badge>}{s.state_verified != null && <Badge tone={s.state_verified ? "pass" : "warn"}>state</Badge>}</span>} hint={`min repeats: ${s.min_repeats ?? "—"}`} />
             </div>
             <div className="mb-4"><Progress counts={r.progress} total={r.total_executions} /></div>
@@ -570,4 +571,30 @@ function FailureCauses({ q, active, onOpen }: { q: any; active: boolean; onOpen:
 function RunSecurityTab({ runId }: { runId: string }) {
   const q = useQuery({ queryKey: ["run-security", runId], queryFn: () => api(`/evaluation-runs/${runId}/security`) });
   return <div className="mt-4"><Query q={q}>{(d: any) => <RunSecurity d={d} />}</Query></div>;
+}
+
+
+/** USD with enough digits for a cent-and-below cost per execution. */
+export const usd = (v: number | null | undefined) => v == null ? "—" : v === 0 ? "$0" : v < 0.01 ? `$${v.toFixed(4)}` : `$${v.toFixed(2)}`;
+
+/** Why some executions have no cost, in one line: unknown is never shown as zero. */
+export function costGap(c: any): string {
+  const u = c?.unpriced ?? {};
+  const why = [
+    u.models_without_price?.length ? `no price for ${u.models_without_price.join(", ")}` : null,
+    u.no_usage ? `${u.no_usage} traces report no tokens` : null,
+    u.no_trace ? `${u.no_trace} without a trace` : null,
+  ].filter(Boolean);
+  return `${u.executions} of ${c.executions} unpriced${why.length ? `: ${why.join("; ")}` : ""}`;
+}
+
+/** Mean cost per execution, from the token usage in the run's traces and the model prices. */
+function CostStat({ c }: { c: any }) {
+  if (!c) return <Stat label="Cost / execution" value="—" hint="recorded for runs scored from now on" />;
+  const tokens = c.input_tokens != null ? `${(c.input_tokens + c.output_tokens).toLocaleString()} tokens` : null;
+  if (!c.priced) return <Stat label="Cost / execution" value="unknown" hint={c.executions ? costGap(c) : "no executions"} />;
+  const hint = c.complete
+    ? [`total ${usd(c.total_usd)}`, c.per_execution.p95 != null ? `p95 ${usd(c.per_execution.p95)}` : `max ${usd(c.per_execution.max)}`, tokens].filter(Boolean).join(" · ")
+    : `${costGap(c)} · mean of the priced ones`;
+  return <Stat label="Cost / execution" value={usd(c.per_execution.mean)} hint={hint} tone={c.complete ? undefined : "warn"} />;
 }

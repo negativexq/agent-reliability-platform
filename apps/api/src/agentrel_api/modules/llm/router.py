@@ -14,7 +14,7 @@ from agentrel_api.core.errors import Conflict, NotFound, ValidationFailed
 from agentrel_api.modules.audit.service import record
 from agentrel_api.modules.integrations.ssrf import UnsafeEndpoint
 from agentrel_api.modules.llm import providers
-from agentrel_api.modules.llm.models import ModelProvider
+from agentrel_api.modules.llm.models import ModelPrice, ModelProvider
 
 router = APIRouter(tags=["model-providers"])
 admin = require("admin")
@@ -179,3 +179,100 @@ def test_provider(
         "usage": {"prompt_tokens": c.usage.prompt_tokens, "completion_tokens": c.usage.completion_tokens},
         "parsed": c.parsed,
     }
+
+
+# ------------------------------------------------------------------------------ model prices
+
+
+class PriceIn(BaseModel):
+    model: str = Field(min_length=1, max_length=200)
+    input_price_per_mtok: float = Field(ge=0, le=100_000)
+    output_price_per_mtok: float = Field(ge=0, le=100_000)
+
+
+def _price_out(r: ModelPrice) -> dict[str, Any]:
+    return {
+        "id": r.id,
+        "model": r.model,
+        "input_price_per_mtok": r.input_price_per_mtok,
+        "output_price_per_mtok": r.output_price_per_mtok,
+        "updated_by": r.updated_by,
+        "updated_at": r.updated_at,
+    }
+
+
+@router.get("/model-prices")
+def list_prices(p: Principal = Depends(reader), db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    """The models agents are priced by: this list, then the providers' prices for their default
+    model (`source` says which), as `tracing.usage.model_prices` uses them."""
+    rows = db.scalars(
+        select(ModelPrice).where(ModelPrice.workspace_id == p.workspace_id).order_by(ModelPrice.model)
+    ).all()
+    listed = {r.model for r in rows}
+    providers_priced = db.scalars(
+        select(ModelProvider).where(
+            ModelProvider.workspace_id == p.workspace_id,
+            ModelProvider.input_price_per_mtok.is_not(None),
+            ModelProvider.output_price_per_mtok.is_not(None),
+        )
+    ).all()
+    return [{**_price_out(r), "source": "price_list"} for r in rows] + [
+        {
+            "id": None,
+            "model": m.default_model,
+            "input_price_per_mtok": m.input_price_per_mtok,
+            "output_price_per_mtok": m.output_price_per_mtok,
+            "updated_by": m.created_by,
+            "updated_at": m.updated_at,
+            "source": f"provider:{m.slug}",
+        }
+        for m in providers_priced
+        if m.default_model not in listed
+    ]
+
+
+@router.put("/model-prices")
+def set_price(body: PriceIn, p: Principal = Depends(admin), db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Sets a model's price, adding it to the list or replacing the one there. Prices decide the
+    cost a release gate reads, so only admins set them, and every change is audited."""
+    model = body.model.strip()
+    row = db.scalar(
+        select(ModelPrice)
+        .where(ModelPrice.workspace_id == p.workspace_id, ModelPrice.model == model)
+        .with_for_update()
+    )
+    before = _price_out(row) if row else None
+    if row is None:
+        row = ModelPrice(workspace_id=p.workspace_id, model=model, updated_by=p.email)
+        db.add(row)
+    row.input_price_per_mtok = body.input_price_per_mtok
+    row.output_price_per_mtok = body.output_price_per_mtok
+    row.updated_by, row.updated_at = p.email, utcnow()
+    db.flush()
+    record(
+        db,
+        p,
+        "model_price.set",
+        "model_price",
+        row.id,
+        data={
+            "model": model,
+            "before": [before["input_price_per_mtok"], before["output_price_per_mtok"]] if before else None,
+            "after": [body.input_price_per_mtok, body.output_price_per_mtok],
+        },
+    )
+    db.commit()
+    return _price_out(row)
+
+
+@router.delete("/model-prices/{price_id}")
+def delete_price(
+    price_id: UUID, p: Principal = Depends(admin), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    row = db.get(ModelPrice, price_id)
+    if row is None or row.workspace_id != p.workspace_id:
+        raise NotFound("price not found")
+    record(db, p, "model_price.delete", "model_price", row.id, data={"model": row.model})
+    db.delete(row)
+    db.commit()
+    return {"ok": True}

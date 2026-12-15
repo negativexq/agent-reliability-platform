@@ -37,7 +37,7 @@ from agentrel_api.modules.judges.models import (
     Judge,
     JudgeVersion,
 )
-from agentrel_api.modules.llm.models import ModelProvider
+from agentrel_api.modules.llm.models import ModelPrice, ModelProvider
 from agentrel_api.modules.monitoring.models import Finding, Incident, IncidentEvent, Monitor, OnlineEvaluation
 from agentrel_api.modules.mutations.models import MutationResult, MutationRun
 from agentrel_api.modules.policies.models import Policy, PolicyVersion
@@ -96,6 +96,7 @@ __all__ = [
     "CalibrationSet",
     "Judge",
     "JudgeVersion",
+    "ModelPrice",
     "ModelProvider",
     "Finding",
     "Incident",

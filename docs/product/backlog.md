@@ -31,7 +31,7 @@ Future = documented, not exposed in UI until built.
 - [x] Python SDK (`agentrel-sdk`) + `sdk` adapter + demo agent
 - [x] API key management (API + UI)
 - [ ] Multi-judge aggregation (optional in spec)
-- [ ] Agent cost reporting through adapters
+- [x] Agent cost per execution from trace usage and a model price list; `cost_per_run_usd` gates on it
 
 ## Phase 3 — Reliability engineering (done)
 - [x] Fault spec in scenario YAML + run overlay; agent / worker / declared service targets

@@ -39,6 +39,27 @@ def _rate_row(name: str, a: dict[str, Any] | None, b: dict[str, Any] | None) -> 
 
 # Latency is a single sample statistic without an interval: changes smaller than this are noise.
 LATENCY_NOISE_REL, LATENCY_NOISE_ABS_MS = 0.10, 5.0
+# A mean cost per execution moves with the replies' length: changes under this share are noise.
+COST_NOISE_REL = 0.10
+
+
+def _cost_row(a: dict[str, Any] | None, b: dict[str, Any] | None) -> dict[str, Any]:
+    """Mean cost per execution. Compared only when every execution on both sides has a cost: a
+    mean over the priced part of a run is not the run's cost (unknown is not zero)."""
+    row = _count_row(
+        "agent_cost_usd",
+        a["per_execution"]["mean"] if a and a.get("complete") else None,
+        b["per_execution"]["mean"] if b and b.get("complete") else None,
+    )
+    if row["verdict"] == "unknown":
+        missing = [side for side, c in (("baseline", a), ("candidate", b)) if not (c and c.get("complete"))]
+        row["note"] = (
+            f"{' and '.join(missing)} cost unknown: an execution has no cost (a model without a price, "
+            "or no token usage in its trace); unknown is not zero"
+        )
+    elif row["delta"] and abs(row["delta"]) <= COST_NOISE_REL * abs(row["baseline"]):
+        row["verdict"] = "within_noise"
+    return row
 
 
 def _count_row(name: str, a: float | None, b: float | None, better: str = "lower") -> dict[str, Any]:
@@ -149,18 +170,8 @@ def compare(base: dict[str, Any], cand: dict[str, Any]) -> dict[str, Any]:
         overall.append(
             _rate_row(f"semantic:{name}", ma.get("semantic", {}).get(name), mb.get("semantic", {}).get(name))
         )
-    overall.append(
-        {
-            "metric": "agent_cost_usd",
-            "kind": "value",
-            "better": "lower",
-            "baseline": None,
-            "candidate": None,
-            "delta": None,
-            "verdict": "unknown",
-            "note": "the adapter does not report agent cost; unknown is not zero",
-        }
-    )
+    cost = _cost_row(ma.get("cost"), mb.get("cost"))
+    overall.append(cost)
     overall.append(_count_row("evaluation_model_tokens", base["eval_tokens"], cand["eval_tokens"]))
 
     cats = sorted(set(ma["categories"]) | set(mb["categories"]))
@@ -240,7 +251,7 @@ def compare(base: dict[str, Any], cand: dict[str, Any]) -> dict[str, Any]:
             if mb["critical_failures"] < ma["critical_failures"]
             else "unchanged",
             "latency": overall[5]["verdict"],
-            "cost": "unknown",
+            "cost": cost["verdict"],
             "note": "No single winner is declared: weigh quality, reliability, latency "
             "and cost for your context.",
         },

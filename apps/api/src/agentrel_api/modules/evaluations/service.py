@@ -728,7 +728,40 @@ def run_metrics(db: Session, run_ids: list[UUID]) -> dict[str, Any]:
     execs = db.scalars(select(ScenarioExecution).where(ScenarioExecution.run_id.in_(run_ids))).all()
     results = db.scalars(select(EvaluationResult).where(EvaluationResult.run_id.in_(run_ids))).all()
     traces = [(e.workspace_id, e.trace_id) for e in execs if e.trace_id]
-    return aggregate(list(execs), list(results), trace_gaps(db, traces))
+    return aggregate(list(execs), list(results), trace_gaps(db, traces), trace_costs(db, traces))
+
+
+def trace_costs(db: Session, traces: list[tuple[UUID, str]]) -> dict[str, dict[str, Any]]:
+    """Tokens and cost of each execution trace, as stored when it was recorded (priced then), and
+    the models in it that had no price, by trace id."""
+    if not traces:
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for row in db.execute(
+        select(Trace.trace_id, Trace.models, Trace.input_tokens, Trace.output_tokens, Trace.cost_usd).where(
+            tuple_(Trace.workspace_id, Trace.trace_id).in_(traces)
+        )
+    ):
+        out[row.trace_id] = {
+            "models": row.models or [],
+            "input_tokens": row.input_tokens,
+            "output_tokens": row.output_tokens,
+            "cost_usd": row.cost_usd,
+            "unpriced_models": [],
+        }
+    for span in db.execute(
+        select(Span.trace_id, Span.model)
+        .where(
+            tuple_(Span.workspace_id, Span.trace_id).in_(traces),
+            Span.kind == "llm",
+            Span.model.is_not(None),
+            Span.cost_usd.is_(None),
+        )
+        .distinct()
+    ):
+        if span.trace_id in out:
+            out[span.trace_id]["unpriced_models"].append(span.model)
+    return out
 
 
 def trace_gaps(db: Session, traces: list[tuple[UUID, str]]) -> dict[str, str]:

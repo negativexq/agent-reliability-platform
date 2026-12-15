@@ -87,7 +87,13 @@ release:
 - `mutation: {min_score, required}` adds the `mutation_score` rule from the latest completed
   trace mutation run of the evaluated runs: missing → `MISSING_EVIDENCE` (required) or
   `NOT_APPLICABLE`; below `min_score` → `INCONCLUSIVE`, never `FAIL` ([mutation-lab.md](mutation-lab.md)).
-- `cost_per_run_usd` is accepted but always `MISSING_EVIDENCE` (agent cost is not reported yet).
+- `cost_per_run_usd` is the mean cost of one execution, in USD, over the evaluated runs. Each
+  execution's cost comes from its trace: the cost its spans report (`agentrel.cost_usd`,
+  `gen_ai.usage.cost`, `llm.cost.total`), or their tokens (OpenTelemetry GenAI or OpenInference)
+  times the model's price under Model providers → Model prices. It is PASS or FAIL only when
+  every execution has a cost; otherwise INCONCLUSIVE, naming the models without a price and the
+  executions whose traces report no usage. Unknown is never zero: a deterministic agent that
+  calls no model reports `agentrel.cost_usd: 0`. Runs scored before this existed have no cost.
 
 ## Baselines
 

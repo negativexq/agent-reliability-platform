@@ -9,7 +9,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   FileInput,
   Badge, Button, cx, DataTable, Dialog, Empty, ErrorState, FilterChips, Input, Json, KV, Label, Mono, PageHeader, Panel, Query, Select,
-  Stat, Status, Tabs, Textarea,
+  Stat, Status, Tabs, Textarea, confirmAction,
 } from "../components/ui";
 import { api, post, put } from "../lib/api";
 import { ago, dt, pct, short } from "../lib/format";
@@ -102,9 +102,71 @@ export function ProvidersPage() {
           )}
         </Query>
       </Panel>
+      <ModelPrices />
       {edit && <ProviderDialog value={edit} presets={q.data?.presets ?? []} onClose={() => setEdit(null)} />}
       {testing && <ProviderTestDialog provider={testing} result={probe[testing.id]} onClose={() => setTesting(null)} onRetry={() => runTest(testing)} />}
     </>
+  );
+}
+
+/** USD per 1M tokens, as an operator writes it: no trailing zeros. */
+const perM = (v: number) => v >= 0.01 && Number(v.toFixed(2)) === Number(v.toFixed(4)) ? `$${v.toFixed(2)}` : `$${Number(v.toFixed(4))}`;
+
+/** What the models agents use cost. The traces of evaluations and of production are priced with
+ *  these when they are recorded, and a release gate's cost rule reads that. */
+function ModelPrices() {
+  const q = useQuery<any[]>({ queryKey: ["model-prices"], queryFn: () => api("/model-prices") });
+  const qc = useQueryClient();
+  const [edit, setEdit] = useState<any>(null);
+  const drop = useMutation({ meta: { success: "Price removed", errorToast: true }, mutationFn: (id: string) => api(`/model-prices/${id}`, { method: "DELETE" }), onSuccess: () => qc.invalidateQueries({ queryKey: ["model-prices"] }) });
+  return (
+    <Panel className="mt-4" pad={false} title="Model prices"
+      description="USD per 1M tokens for the models your agents call. A trace is priced when it is recorded; a model with no price leaves its cost unknown, never zero."
+      actions={<Button size="sm" onClick={() => setEdit({ model: "", input_price_per_mtok: "", output_price_per_mtok: "" })}><Plus size={12} /> Add price</Button>}>
+      <Query q={q}>
+        {(rows: any[]) => (
+          <DataTable<any> dense data={rows} empty="No prices yet. Add the models your agents call, e.g. gpt-4o-mini: a dated snapshot (gpt-4o-mini-2024-07-18) takes its base model's price." columns={[
+            { header: "Model", accessorKey: "model", cell: (c) => <span className="mono block truncate" title={c.getValue()}>{c.getValue()}</span> },
+            { header: "Input", id: "in", meta: { width: "5rem" }, cell: ({ row }) => <span className="tabular-nums">{perM(row.original.input_price_per_mtok)}</span> },
+            { header: "Output", id: "out", meta: { width: "5rem" }, cell: ({ row }) => <span className="tabular-nums">{perM(row.original.output_price_per_mtok)}</span> },
+            { header: "Set", id: "src", meta: { width: "9rem", hideBelow: "md" }, cell: ({ row }) => row.original.source === "price_list"
+              ? <span className="block truncate text-muted" title={`${row.original.updated_by}, ${dt(row.original.updated_at)}`}>{ago(row.original.updated_at)}</span>
+              : <span className="block truncate text-muted">provider <span className="mono">{row.original.source.replace("provider:", "")}</span></span> },
+            { header: "", id: "a", meta: { width: "4.5rem" }, cell: ({ row }) => row.original.source === "price_list" && (
+              <div className="flex justify-end gap-0.5">
+                <button type="button" onClick={() => setEdit({ ...row.original })} aria-label={`Edit the price of ${row.original.model}`} className="grid h-7 w-7 place-items-center rounded-md text-faint hover:bg-subtle hover:text-fg"><PencilSimpleIcon size={13} /></button>
+                <button type="button" onClick={async () => { if (await confirmAction({ title: `Remove the price of ${row.original.model}?`, body: "Traces recorded from now on that use it have no cost, and a cost rule reading them is inconclusive. Costs already recorded stay.", confirmLabel: "Remove price" })) drop.mutate(row.original.id); }} aria-label={`Remove the price of ${row.original.model}`} className="grid h-7 w-7 place-items-center rounded-md text-faint hover:bg-subtle hover:text-fail"><TrashIcon size={13} /></button>
+              </div>
+            ) },
+          ]} />
+        )}
+      </Query>
+      {edit && <PriceDialog value={edit} onClose={() => setEdit(null)} />}
+    </Panel>
+  );
+}
+
+function PriceDialog({ value, onClose }: { value: any; onClose: () => void }) {
+  const [v, setV] = useState<any>(value);
+  const qc = useQueryClient();
+  const save = useMutation({
+    meta: { success: "Price saved" },
+    mutationFn: () => put("/model-prices", { model: v.model.trim(), input_price_per_mtok: Number(v.input_price_per_mtok), output_price_per_mtok: Number(v.output_price_per_mtok) }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["model-prices"] }); onClose(); },
+  });
+  const ok = v.model.trim() && v.input_price_per_mtok !== "" && v.output_price_per_mtok !== "" && Number(v.input_price_per_mtok) >= 0 && Number(v.output_price_per_mtok) >= 0;
+  return (
+    <Dialog open onClose={onClose} title={value.id ? `Price of ${value.model}` : "Add a model price"}>
+      <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (ok) save.mutate(); }}>
+        <div><Label hint="as the agent's spans name it">Model</Label><Input aria-label="Model" className="mono" autoFocus={!value.id} readOnly={!!value.id} value={v.model} onChange={(e) => setV({ ...v, model: e.target.value })} placeholder="gpt-4o-mini" /></div>
+        <div className="grid grid-cols-2 gap-3">
+          <div><Label>Input $ / 1M tokens</Label><Input aria-label="Input $ / 1M tokens" type="number" min="0" step="any" autoFocus={!!value.id} value={v.input_price_per_mtok} onChange={(e) => setV({ ...v, input_price_per_mtok: e.target.value })} /></div>
+          <div><Label>Output $ / 1M tokens</Label><Input aria-label="Output $ / 1M tokens" type="number" min="0" step="any" value={v.output_price_per_mtok} onChange={(e) => setV({ ...v, output_price_per_mtok: e.target.value })} /></div>
+        </div>
+        {save.error && <ErrorState error={save.error} />}
+        <div className="flex justify-end gap-2"><Button type="button" onClick={onClose}>Cancel</Button><Button type="submit" variant="primary" disabled={!ok || save.isPending}>{save.isPending ? "Saving…" : "Save price"}</Button></div>
+      </form>
+    </Dialog>
   );
 }
 

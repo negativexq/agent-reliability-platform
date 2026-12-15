@@ -1178,7 +1178,6 @@ See [docs/known-limitations.md](docs/known-limitations.md).
 ## Outstanding (not done)
 
 - Multi-judge aggregation (optional in spec)
-- Agent cost reporting
 - `POST /scenarios/{id}/execute` ad-hoc single-scenario endpoint
 - Better demo rubric for `task_completion` (correct refusal = success) and real expert labels
 
@@ -1500,6 +1499,11 @@ allowlist, so a conversation answers 500 on the turn after a provider failure.
   Only the seeded admin had a password before; nobody could be added from the console. Admins
   also change roles and remove members (keys, sessions and links stop at once; nobody changes
   themselves; the workspace keeps an admin).
+- **Agent cost.** A workspace price list (Model providers → Model prices, admin-only, audited)
+  prices the token usage agents report in their spans; provider prices are the fallback. Each
+  run's summary records cost per execution (mean, p50, p95, max), total, tokens and why any
+  execution has none. `cost_per_run_usd` now passes or fails on it, and is inconclusive (with
+  the reason) unless every execution has a cost; experiments compare it the same way.
 
 Checks: full pytest and 14 browser tests pass; CI green through 7b4b09f.
 

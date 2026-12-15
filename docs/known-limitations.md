@@ -179,8 +179,11 @@ Stated plainly so nobody mistakes them for features.
 
 - Latency verdicts use simple thresholds (10% or 5 ms), not a statistical test.
 - Agent cost is known only when the agent's spans report tokens (OpenTelemetry GenAI or
-  OpenInference) and its model has a price under Model providers, or report a cost
-  themselves; otherwise it is `unknown`. Spans stored before this was added carry no usage.
+  OpenInference) and its model has a price under Model prices (or a provider's price for its
+  default model), or report a cost themselves; otherwise it is `unknown`, and a comparison or
+  cost rule over it is too. Spans are priced when they are recorded: a price changed later does
+  not reprice them, and runs scored before cost reporting carry no cost. Cost differences under
+  10% are reported as within noise, without a statistical test.
 - Repeated executions are not independent samples. Wilson intervals over executions are
   approximations. Task success also has an interval over scenarios (a scenario bootstrap) that
   a policy can choose, but the other rates, the experiment comparison ("within noise" when

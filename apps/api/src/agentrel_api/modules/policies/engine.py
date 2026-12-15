@@ -485,6 +485,9 @@ def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) 
     # ---- performance --------------------------------------------------------------------
     lat = m["latency"]
     for name, prule in p.performance.items():
+        if name == "cost_per_run_usd":
+            add(_cost_rule(prule.max, m.get("cost")))
+            continue
         value = {
             "p50_latency_ms": lat["p50"],
             "p95_latency_ms": lat["p95"],
@@ -492,11 +495,7 @@ def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) 
             "max_latency_ms": lat["max"],
         }.get(name)
         if value is None:
-            why = (
-                "cost data unavailable (unknown is not zero)"
-                if name == "cost_per_run_usd"
-                else f"insufficient samples ({lat['n']}) for {name}"
-            )
+            why = f"insufficient samples ({lat['n']}) for {name}"
             add(RuleResult(name, "performance", "INCONCLUSIVE", "medium", f"<= {prule.max}", None, why))
             continue
         add(
@@ -860,6 +859,61 @@ def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) 
                 )
             )
     return out
+
+
+def _cost_rule(limit: float, cost: dict[str, Any] | None) -> RuleResult:
+    """Mean cost per execution against the policy's limit. Every execution must have a cost: an
+    unknown cost is not zero, so a run with unpriced executions is INCONCLUSIVE, and says why."""
+    expected = f"<= ${limit:g} per execution"
+    if not cost or not cost.get("executions"):
+        return RuleResult(
+            "cost_per_run_usd",
+            "performance",
+            "INCONCLUSIVE",
+            "medium",
+            expected,
+            None,
+            "cost data unavailable (unknown is not zero): the evaluated runs record no cost",
+        )
+    if not cost.get("complete"):
+        u = cost["unpriced"]
+        reasons = []
+        if u.get("models_without_price"):
+            reasons.append(
+                "no price for " + ", ".join(u["models_without_price"]) + " (set it under Model prices)"
+            )
+        if u.get("no_usage"):
+            reasons.append(f"{u['no_usage']} traces report no tokens or cost")
+        if u.get("no_trace"):
+            reasons.append(f"{u['no_trace']} executions have no trace")
+        return RuleResult(
+            "cost_per_run_usd",
+            "performance",
+            "INCONCLUSIVE",
+            "medium",
+            expected,
+            None,
+            f"{u['executions']} of {cost['executions']} executions have no cost (unknown is not zero): "
+            + "; ".join(reasons),
+            {"priced": cost["priced"], "executions": cost["executions"]},
+        )
+    mean = cost["per_execution"]["mean"]
+    return RuleResult(
+        "cost_per_run_usd",
+        "performance",
+        "PASS" if mean <= limit else "FAIL",
+        "medium",
+        expected,
+        round(mean, 6),
+        f"${mean:.4f} per execution on average over {cost['executions']}"
+        + (
+            f" (p95 ${cost['per_execution']['p95']:.4f})"
+            if cost["per_execution"].get("p95") is not None
+            else ""
+        )
+        + (f", models {', '.join(cost['models'])}" if cost.get("models") else ""),
+        {"total_usd": cost["total_usd"], "executions": cost["executions"]},
+    )
 
 
 def _agentic_rule(

@@ -39,9 +39,12 @@ def aggregate(
     executions: list[ExecLike],
     results: list[ResultLike],
     trace_gaps: dict[str, str] | None = None,
+    trace_usage: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """`trace_gaps`: why each execution trace is incomplete, by trace id; a trace that is not
-    listed is complete (`run_metrics` builds it with `tracing.completeness`)."""
+    listed is complete (`run_metrics` builds it with `tracing.completeness`). `trace_usage`: each
+    execution trace's tokens, cost and unpriced models, by trace id (`run_metrics` reads it from
+    the stored traces); without it the run reports no cost."""
     trace_gaps = trace_gaps if trace_gaps is not None else {}
     counted = [e for e in executions if e.status != "cancelled"]
     # Success rate is computed over *conclusive* executions only. Errors and inconclusive
@@ -232,7 +235,61 @@ def aggregate(
             for k, v in judges_used.items()
         },
         "per_case": sorted(per_case.values(), key=lambda c: (c["rate"] or 0, c["case_key"])),
+        "cost": cost_summary(counted, trace_usage or {}),
         **({"resilience": res} if (res := resilience(counted, results)) else {}),
+    }
+
+
+def cost_summary(executions: list[ExecLike], usage: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """What the agent cost per execution, from its traces. An execution without a cost is
+    reported with the reason and never counted as free: `per_execution` describes the priced
+    ones, and `complete` says whether every execution was priced (the gate needs that)."""
+    costs: list[float] = []
+    no_trace = no_usage = 0
+    unpriced_models: set[str] = set()
+    tokens_in = tokens_out = 0
+    tokens_seen = False
+    models: set[str] = set()
+    for e in executions:
+        u = usage.get(e.trace_id or "") if e.trace_id else None
+        if u is None:
+            no_trace += 1
+            continue
+        models.update(u.get("models") or [])
+        if u.get("input_tokens") is not None or u.get("output_tokens") is not None:
+            tokens_seen = True
+            tokens_in += u.get("input_tokens") or 0
+            tokens_out += u.get("output_tokens") or 0
+        if u.get("cost_usd") is not None:
+            costs.append(float(u["cost_usd"]))
+        elif u.get("unpriced_models"):
+            unpriced_models.update(u["unpriced_models"])
+        else:
+            no_usage += 1
+    n = len(executions)
+    unpriced = n - len(costs)
+    return {
+        "executions": n,
+        "priced": len(costs),
+        "complete": n > 0 and unpriced == 0,
+        "per_execution": {
+            "mean": sum(costs) / len(costs),
+            "p50": percentile(costs, 50),
+            "p95": percentile(costs, 95),
+            "max": max(costs),
+        }
+        if costs
+        else None,
+        "total_usd": sum(costs) if costs else None,
+        "input_tokens": tokens_in if tokens_seen else None,
+        "output_tokens": tokens_out if tokens_seen else None,
+        "models": sorted(models),
+        "unpriced": {
+            "executions": unpriced,
+            "no_trace": no_trace,
+            "no_usage": no_usage,  # the trace reports neither tokens with a model nor a cost
+            "models_without_price": sorted(unpriced_models),
+        },
     }
 
 

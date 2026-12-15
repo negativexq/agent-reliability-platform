@@ -1,7 +1,8 @@
 """Cost of spans and the usage roll-up of a trace.
 
-Prices come from the workspace's model providers (USD per 1M tokens, set under Model
-providers), matched on the provider's model name. A span that reported its own cost keeps it.
+Prices come from the workspace's model price list (USD per 1M tokens, Model providers →
+Model prices), then from the prices set on its model providers for their default model; the
+list wins for a model in both. A span that reported its own cost keeps it.
 Anything unknown stays NULL: a trace's cost is only given when every LLM call in it has one.
 """
 
@@ -11,7 +12,7 @@ from uuid import UUID
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from agentrel_api.modules.llm.models import ModelProvider
+from agentrel_api.modules.llm.models import ModelPrice, ModelProvider
 from agentrel_api.modules.tracing import genai
 from agentrel_api.modules.tracing.models import Span, Trace
 
@@ -28,7 +29,14 @@ def model_prices(db: Session, workspace_id: UUID) -> dict[str, tuple[float, floa
             ModelProvider.output_price_per_mtok.is_not(None),
         )
     ).all()
-    return {model: (inp, out) for model, inp, out in rows if inp is not None and out is not None}
+    prices = {model: (inp, out) for model, inp, out in rows if inp is not None and out is not None}
+    for model, inp, out in db.execute(
+        select(ModelPrice.model, ModelPrice.input_price_per_mtok, ModelPrice.output_price_per_mtok).where(
+            ModelPrice.workspace_id == workspace_id
+        )
+    ):
+        prices[model] = (inp, out)
+    return prices
 
 
 def price_spans(db: Session, workspace_id: UUID, spans: list[dict[str, Any]]) -> None:
