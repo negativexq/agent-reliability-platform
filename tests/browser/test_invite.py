@@ -38,3 +38,28 @@ def test_an_invited_person_joins_through_the_link(admin_page, open_as):
     page.reload()
     expect(page.get_by_text("nur@agentrel.local")).to_be_visible()
     expect(page.get_by_text("Waiting to be opened")).to_have_count(0)
+
+
+def test_an_admin_changes_a_role_and_removes_a_member(admin_page, console_url):
+    import httpx
+
+    from tests.conftest import REVIEWER
+
+    page = admin_page
+    page.goto("/settings?tab=members")
+    expect(page.get_by_role("button", name="Remove admin@agentrel.local")).to_have_count(0)  # not yourself
+
+    page.get_by_role("button", name="Role of reviewer@agentrel.local").click()
+    page.get_by_role("option", name="admin").click()
+    page.get_by_role("button", name="Make admin").click()  # asked first: admins manage members
+    expect(page.get_by_text("reviewer is now admin")).to_be_visible()
+    me = httpx.get(f"{console_url}/api/v1/me", headers={"Authorization": f"Bearer {REVIEWER}"})
+    assert me.json()["role"] == "admin"
+
+    page.get_by_role("button", name="Remove reviewer@agentrel.local").click()
+    expect(page.get_by_text("Their API key stops working too")).to_be_visible()
+    page.get_by_role("button", name="Remove member").click()
+    expect(page.get_by_text("Removed reviewer@agentrel.local")).to_be_visible()
+    expect(page.get_by_text("reviewer@agentrel.local", exact=True)).to_have_count(0)
+    gone = httpx.get(f"{console_url}/api/v1/me", headers={"Authorization": f"Bearer {REVIEWER}"})
+    assert gone.status_code == 401

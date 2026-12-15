@@ -254,8 +254,9 @@ Stated plainly so nobody mistakes them for features.
   cookie needs the console and the API on the same site (ADR-0026). Admins cannot list or end
   other members' sessions; revoking the member's keys or membership cuts them off.
 - **Members join through links, not email** (ADR-0027): the admin passes on the invite or
-  password link themselves. A person belongs to one workspace. Changing a member's role or
-  removing a member is not in the console.
+  password link themselves. A person belongs to one workspace. Removing a member revokes every
+  API key they own in it, including telemetry and gateway keys: issue those under a service
+  member if they must outlive a person.
 - **Single-node worker scheduling**: no autoscaling and no per-workspace quotas. Claims are
   fair between workspaces at the same priority (the one with fewest running jobs goes next), but
   one workspace can still use every worker while no other workspace has work queued, and a

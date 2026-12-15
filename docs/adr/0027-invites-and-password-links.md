@@ -36,13 +36,27 @@ console, and it leaves no way to reset a forgotten password.
 - Every step is audited: `member.invite`, `member.password_link`, `member.link_revoke`,
   `member.join`, `auth.password_set`.
 
+**Admins change roles and remove members** (added 2026-12-15).
+
+- `PATCH /members/{email}` sets the role. It applies to the person's next request, keys and
+  sessions alike, since the role is read from the membership every time. An open link of theirs
+  takes the new role too.
+- `DELETE /members/{email}` deletes the membership, revokes the person's API keys in the
+  workspace (telemetry and gateway keys included: the console warns how many), ends their
+  console sessions, withdraws their open links and clears their password. Their past work and
+  the audit trail stay; they can be invited again and start from nothing.
+- Nobody changes or removes themselves: another admin does, so a slip cannot lock a workspace
+  out. The workspace always keeps an admin; the admins' rows are locked while this is checked,
+  so two admins stepping each other down at once cannot both succeed.
+- Audited as `member.role_change` (from, to) and `member.remove` (role, keys revoked, sessions
+  ended).
+
 ## Consequences
 
 - The platform sends no email: the admin passes the link on by whatever channel they trust. The
   SMTP settings used for alert channels could deliver links later; links would then travel
   through mail servers, so the short lifetimes above would matter more.
-- One person, one workspace: an email that already has an account cannot be invited into
-  another workspace, since the console has no workspace switcher.
-- Changing a member's role and removing a member are not part of this; they remain database work.
+- One person, one workspace: an email that is a member of another workspace cannot be invited,
+  since the console has no workspace switcher. Someone removed can be invited again.
 - No password rules beyond length and "not the email": long passphrases are the advice on the
   page, in line with NIST SP 800-63B.

@@ -405,8 +405,21 @@ def members(p: Principal = Depends(reader), db: Session = Depends(get_db)) -> li
         .where(Membership.workspace_id == p.workspace_id)
         .order_by(User.email)
     ).all()
+    keys = dict(
+        db.execute(
+            select(ApiKey.user_id, func.count())
+            .where(ApiKey.workspace_id == p.workspace_id, ApiKey.revoked_at.is_(None))
+            .group_by(ApiKey.user_id)
+        ).all()
+    )
     return [
-        {"email": u.email, "name": u.name, "role": m.role, "has_password": u.password_hash is not None}
+        {
+            "email": u.email,
+            "name": u.name,
+            "role": m.role,
+            "has_password": u.password_hash is not None,
+            "api_keys": keys.get(u.id, 0),  # what removing them would revoke
+        }
         for u, m in rows
     ]
 

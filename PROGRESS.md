@@ -1188,7 +1188,7 @@ See [docs/known-limitations.md](docs/known-limitations.md).
 - Close the coverage gaps the Mutation Lab found (e.g. verification assertions in `cs-chaos`)
 - Registry push/pull, image signatures (cosign) and SBOM; Kubernetes/Compose adapters; canary;
   migration compatibility metadata
-- Sending invite links by email; changing a member's role or removing a member in the console
+- Sending invite links by email
 - Attestation revocation and a KMS/HSM for the signing key; a `pending` reconcile outcome for
   long-running upstream work
 
@@ -1497,7 +1497,9 @@ allowlist, so a conversation answers 500 on the turn after a provider failure.
   p50. Each person lists where they are signed in and ends one session or all others.
 - **Invites and password links (ADR-0027).** Admins invite people with a role or give a member a
   link to set or reset a password: single use, hashed, after `#` in the URL, 7 days or 24 hours.
-  Only the seeded admin had a password before; nobody could be added from the console.
+  Only the seeded admin had a password before; nobody could be added from the console. Admins
+  also change roles and remove members (keys, sessions and links stop at once; nobody changes
+  themselves; the workspace keeps an admin).
 
 Checks: full pytest and 14 browser tests pass; CI green through 7b4b09f.
 

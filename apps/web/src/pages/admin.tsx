@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type Icon, BuildingsIcon as Buildings, ClockCounterClockwiseIcon as ClockCounterClockwise, IdentificationCardIcon as IdentificationCard, KeyIcon as Key, MonitorIcon as Monitor, MoonIcon as Moon, PaintBrushIcon as PaintBrush, SunIcon as Sun, PlugsConnectedIcon as PlugsConnected, UserCircleIcon as UserCircle, UsersThreeIcon as UsersThree } from "@phosphor-icons/react";
 import { type ReactNode, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { Badge, Button, cx, DataTable, Dialog, ErrorState, FilterChips, Input, Json, Label, Mono, PageHeader, Panel, Query, Select, Sheet, confirmAction, Slot, LoadMore } from "../components/ui";
+import { Badge, Button, cx, DataTable, Dialog, ErrorState, FilterChips, Input, Json, Label, Mono, PageHeader, Panel, Query, Select, Sheet, confirmAction, Slot, LoadMore, toast } from "../components/ui";
 import { PiiPolicySettings } from "../components/PiiPolicy";
 import { RetentionSettings } from "../components/Retention";
 import { usePaged } from "../lib/paging";
@@ -211,7 +211,7 @@ const SETTINGS_NAV: { id: SettingsTab; label: string; icon: Icon; title: string;
   { id: "retention", label: "Retention", icon: ClockCounterClockwise, title: "Retention and deletion", description: "How long production traces are kept, and deleting an end user's traces on request. Every change and deletion is recorded in the audit log." },
   { id: "connection", label: "API connection", icon: PlugsConnected, title: "API connection", description: "The server this console talks to. Stored in this browser only; other browsers keep their own." },
   { id: "keys", label: "API keys", icon: Key, title: "API keys", description: "Keys for CI pipelines, SDKs and agents. A key is shown once and never has more access than its member's role." },
-  { id: "members", label: "Members", icon: UsersThree, title: "Members", description: "People with access to this workspace and their roles. Invite someone, or give a member a link to set their password.", adminOnly: true },
+  { id: "members", label: "Members", icon: UsersThree, title: "Members", description: "People with access to this workspace and their roles. Invite someone, change a role, send a password link or remove a member. You cannot change yourself: another admin does.", adminOnly: true },
 ];
 
 export function SettingsPage() {
@@ -600,6 +600,18 @@ function MembersList({ meEmail }: { meEmail?: string }) {
   const members = useQuery({ queryKey: ["members"], queryFn: () => api("/members") });
   const qc = useQueryClient();
   const link = useMutation({ meta: { errorToast: true }, mutationFn: (email: string) => post(`/members/${encodeURIComponent(email)}/password-link`), onSuccess: () => qc.invalidateQueries({ queryKey: ["member-links"] }) });
+  const refresh = () => { qc.invalidateQueries({ queryKey: ["members"] }); qc.invalidateQueries({ queryKey: ["member-links"] }); qc.invalidateQueries({ queryKey: ["api-keys"] }); };
+  const role = useMutation({ meta: { errorToast: true }, mutationFn: (v: { email: string; role: string }) => api(`/members/${encodeURIComponent(v.email)}`, { method: "PATCH", json: { role: v.role } }), onSuccess: (r: any) => { toast.success(`${r.name || r.email} is now ${r.role}`); refresh(); } });
+  const remove = useMutation({ meta: { errorToast: true }, mutationFn: (email: string) => api(`/members/${encodeURIComponent(email)}`, { method: "DELETE" }), onSuccess: (_r: any, email: string) => { toast.success(`Removed ${email}`); refresh(); } });
+  async function changeRole(m: any, next: string) {
+    if (next === m.role) return;
+    if (next === "admin" && !(await confirmAction({ title: `Make ${m.name || m.email} an admin?`, body: "Admins manage members, API keys and workspace settings, and can remove other admins.", confirmLabel: "Make admin", tone: "primary" }))) return;
+    role.mutate({ email: m.email, role: next });
+  }
+  async function removeMember(m: any) {
+    const keys = m.api_keys ? ` Their ${m.api_keys === 1 ? "API key stops" : `${m.api_keys} API keys stop`} working too, including any a CI job or an exporter uses.` : "";
+    if (await confirmAction({ title: `Remove ${m.name || m.email} from the workspace?`, body: `They are signed out everywhere and their open links stop working.${keys} What they did stays in the audit log. You can invite them again later.`, confirmLabel: "Remove member" })) remove.mutate(m.email);
+  }
   return (
     <>
       <Query q={members}>
@@ -609,12 +621,22 @@ function MembersList({ meEmail }: { meEmail?: string }) {
               <li key={m.email} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5">
                 <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-subtle text-[11.5px] font-semibold text-muted">{initials(m.email)}</span>
                 <div className="min-w-[11rem] flex-1"><div className="truncate text-[13px] font-medium">{m.name || m.email}</div><div className="flex min-w-0 gap-1.5 text-[12px] text-muted">{m.name && <span className="truncate">{m.email}</span>}{!m.has_password && <span className="shrink-0 whitespace-nowrap">{m.name ? "· " : ""}no password yet</span>}</div></div>
-                <div className="ml-auto flex items-center gap-3">
-                  <Badge tone={ROLE_TONE[m.role] ?? "neutral"}>{m.role}</Badge>
-                  {m.email !== meEmail && (
-                    <Button size="sm" disabled={link.isPending} onClick={() => link.mutate(m.email)}>
-                      {m.has_password ? "Reset password" : "Set up password"}
-                    </Button>
+                <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+                  {m.email === meEmail ? (
+                    <><span className="text-[12px] text-faint">you</span><Badge tone={ROLE_TONE[m.role] ?? "neutral"}>{m.role}</Badge></>
+                  ) : (
+                    <>
+                      <Select aria-label={`Role of ${m.email}`} className="w-[7.5rem]" value={m.role} disabled={role.isPending} onChange={(e) => changeRole(m, e.target.value)}>
+                        <option value="viewer">viewer</option>
+                        <option value="engineer">engineer</option>
+                        <option value="reviewer">reviewer</option>
+                        <option value="admin">admin</option>
+                      </Select>
+                      <Button aria-label={`${m.has_password ? "Reset password" : "Set up password"} for ${m.email}`} disabled={link.isPending} onClick={() => link.mutate(m.email)}>
+                        {m.has_password ? "Reset password" : "Set up password"}
+                      </Button>
+                      <Button variant="danger" aria-label={`Remove ${m.email}`} disabled={remove.isPending} onClick={() => removeMember(m)}>Remove</Button>
+                    </>
                   )}
                 </div>
               </li>

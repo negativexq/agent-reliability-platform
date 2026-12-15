@@ -53,7 +53,7 @@ def test_an_invited_person_joins_with_the_role_and_is_signed_in(api, client):
     assert r.json()["role"] == "reviewer" and "agentrel_session=" in r.headers["set-cookie"]
     assert client.get("/api/v1/me").json()["email"] == NEW  # signed in by the cookie
     member = next(m for m in api.get("/members") if m["email"] == NEW)
-    assert member == {"email": NEW, "name": "Nur", "role": "reviewer", "has_password": True}
+    assert member == {"email": NEW, "name": "Nur", "role": "reviewer", "has_password": True, "api_keys": 0}
 
     client.cookies.clear()  # and the password works from now on
     signed = client.post("/api/v1/auth/sign-in", json={"email": NEW, "password": STRONG})

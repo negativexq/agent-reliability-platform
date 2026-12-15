@@ -5,9 +5,15 @@ link** to set or reset their password. Either way the admin gets a link to hand 
 is shown once and only its SHA-256 is stored). Opening it, the person chooses a password and is
 signed in: an invite makes them a member then, not before, so a pending invite gives no access.
 
-One person, one workspace: the console has no workspace switcher, so an email that already
-belongs to someone cannot be invited again. Setting a password through a link ends that person's
-other console sessions, since a reset usually means the old password is not safe.
+One person, one workspace: the console has no workspace switcher, so an email that belongs to
+a member of another workspace cannot be invited. Someone removed from their workspace can be
+invited again. Setting a password through a link ends that person's other console sessions,
+since a reset usually means the old password is not safe.
+
+Admins also change a member's role and remove members. The workspace always keeps an admin, and
+nobody changes or removes themselves: another admin does it, so nobody locks the workspace out
+by a slip. Removing a member revokes their API keys, sessions and open links and clears their
+password: if they are invited again they start from nothing.
 """
 
 import secrets
@@ -28,6 +34,7 @@ from agentrel_api.modules.audit.service import record
 from agentrel_api.modules.identity.models import (
     ROLES,
     AccessLink,
+    ApiKey,
     ConsoleSession,
     Membership,
     User,
@@ -47,6 +54,10 @@ class InviteIn(BaseModel):
     email: str = Field(min_length=3, max_length=320, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
     name: str = Field(default="", max_length=200)
     role: Literal["viewer", "engineer", "reviewer", "admin"] = "engineer"
+
+
+class RoleIn(BaseModel):
+    role: Literal["viewer", "engineer", "reviewer", "admin"]
 
 
 class TokenIn(BaseModel):
@@ -110,15 +121,15 @@ def _link_out(link: AccessLink, created_by: str | None = None, token: str | None
 @router.post("/members/invites", status_code=201)
 def invite(body: InviteIn, p: Principal = Depends(admin), db: Session = Depends(get_db)) -> dict[str, Any]:
     email = body.email.strip().lower()
-    if db.scalar(select(User.id).where(func.lower(User.email) == email)):
-        member = db.scalar(
-            select(Membership.id)
-            .join(User, User.id == Membership.user_id)
-            .where(func.lower(User.email) == email, Membership.workspace_id == p.workspace_id)
-        )
+    member_of = db.scalar(
+        select(Membership.workspace_id)
+        .join(User, User.id == Membership.user_id)
+        .where(func.lower(User.email) == email)
+    )
+    if member_of is not None:
         raise Conflict(
             "already a member: give them a password link instead"
-            if member
+            if member_of == p.workspace_id
             else "this email already has an account in another workspace"
         )
     link, token = _issue(db, p, "invite", email, body.name, body.role)
@@ -175,6 +186,101 @@ def revoke(link_id: UUID, p: Principal = Depends(admin), db: Session = Depends(g
     return {"ok": True}
 
 
+def _member(db: Session, p: Principal, email: str) -> tuple[User, Membership]:
+    email = email.strip().lower()
+    if email == p.email.lower():
+        raise ValidationFailed("You cannot change your own membership: ask another admin.")
+    row = db.execute(
+        select(User, Membership)
+        .join(Membership, Membership.user_id == User.id)
+        .where(func.lower(User.email) == email, Membership.workspace_id == p.workspace_id)
+        .with_for_update(of=Membership)
+    ).first()
+    if row is None:
+        raise NotFound("no member with this email")
+    return row[0], row[1]
+
+
+def _keep_an_admin(db: Session, p: Principal, leaving: Membership) -> None:
+    """Refuses to leave the workspace without an admin. The admins' rows are locked, so two
+    admins demoting each other at once cannot both succeed."""
+    admins = db.scalars(
+        select(Membership.id)
+        .where(Membership.workspace_id == p.workspace_id, Membership.role == "admin")
+        .with_for_update()
+    ).all()
+    if leaving.role == "admin" and len(admins) <= 1:
+        raise Conflict("The workspace needs an admin: make someone else admin first.")
+
+
+@router.patch("/members/{email}")
+def change_role(
+    email: str, body: RoleIn, p: Principal = Depends(admin), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    user, membership = _member(db, p, email)
+    before = membership.role
+    if body.role != before:
+        if body.role != "admin":
+            _keep_an_admin(db, p, membership)
+        membership.role = body.role
+        # an open link names the role it was made for; a password link would otherwise show the old one
+        db.execute(
+            update(AccessLink)
+            .where(
+                AccessLink.workspace_id == p.workspace_id,
+                func.lower(AccessLink.email) == user.email.lower(),
+                AccessLink.used_at.is_(None),
+                AccessLink.revoked_at.is_(None),
+            )
+            .values(role=body.role)
+        )
+        record(db, p, "member.role_change", "user", user.id, data={"from": before, "to": body.role})
+    db.commit()
+    return {"email": user.email, "name": user.name, "role": membership.role}
+
+
+@router.delete("/members/{email}")
+def remove(email: str, p: Principal = Depends(admin), db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Takes the person out of the workspace: their keys (telemetry and gateway keys included),
+    console sessions and open links stop working at once. Their past work and audit trail stay."""
+    user, membership = _member(db, p, email)
+    _keep_an_admin(db, p, membership)
+    now = utcnow()
+    keys = db.execute(
+        update(ApiKey)
+        .where(ApiKey.workspace_id == p.workspace_id, ApiKey.user_id == user.id, ApiKey.revoked_at.is_(None))
+        .values(revoked_at=now)
+    ).rowcount  # type: ignore[attr-defined]
+    sessions = db.execute(
+        update(ConsoleSession)
+        .where(ConsoleSession.user_id == user.id, ConsoleSession.revoked_at.is_(None))
+        .values(revoked_at=now)
+    ).rowcount  # type: ignore[attr-defined]
+    db.execute(
+        update(AccessLink)
+        .where(
+            AccessLink.workspace_id == p.workspace_id,
+            func.lower(AccessLink.email) == user.email.lower(),
+            AccessLink.used_at.is_(None),
+            AccessLink.revoked_at.is_(None),
+        )
+        .values(revoked_at=now)
+    )
+    user.password_hash = None
+    role = membership.role
+    db.delete(membership)
+    record(
+        db,
+        p,
+        "member.remove",
+        "user",
+        user.id,
+        data={"email": user.email, "role": role, "keys_revoked": keys, "sessions_ended": sessions},
+    )
+    db.commit()
+    return {"ok": True, "keys_revoked": keys, "sessions_ended": sessions}
+
+
 # ------------------------------------------------------------------ the person opening the link
 
 INVALID = "This link has been used, withdrawn or has expired. Ask an admin for a new one."
@@ -219,17 +325,26 @@ def accept(
         raise ValidationFailed("Choose a password that is not your email address.")
     now = utcnow()
     if link.purpose == "invite":
-        if db.scalar(select(User.id).where(func.lower(User.email) == link.email)):
-            raise Conflict("this email already has an account")
         assert link.role in ROLES
-        user = User(email=link.email, name=(body.name or link.name).strip() or link.email.split("@")[0])
-        db.add(user)
-        db.flush()
+        user = db.scalar(select(User).where(func.lower(User.email) == link.email))
+        name = (body.name or link.name).strip()
+        if user is None:
+            user = User(email=link.email, name=name or link.email.split("@")[0])
+            db.add(user)
+            db.flush()
+        elif db.scalar(select(Membership.id).where(Membership.user_id == user.id)):
+            raise Conflict("this email already has an account")
+        elif name:
+            user.name = name  # someone removed earlier, joining again
         db.add(Membership(workspace_id=link.workspace_id, user_id=user.id, role=link.role))
         action = "member.join"
     else:
-        existing = db.scalar(select(User).where(func.lower(User.email) == link.email))
-        if existing is None:
+        existing = db.scalar(
+            select(User)
+            .join(Membership, Membership.user_id == User.id)
+            .where(func.lower(User.email) == link.email, Membership.workspace_id == link.workspace_id)
+        )
+        if existing is None:  # no longer a member
             raise NotFound(INVALID)
         user = existing
         # a reset usually means the old password is not safe: end the sessions it opened

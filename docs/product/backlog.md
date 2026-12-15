@@ -92,7 +92,9 @@ Sessions/SSO, rate limits, retention, load tests, backup/restore, on-prem guide.
 - [x] A person's list of their sessions under Settings, Account: end one, or sign out everywhere else
 - [x] Invites and password links: an admin creates a single-use link, the person chooses a
       password and is signed in ([ADR-0027](../adr/0027-invites-and-password-links.md));
-      later: sending links by email, changing a member's role, removing a member
+      later: sending links by email
+- [x] Admins change a member's role and remove members; nobody changes themselves, the workspace
+      keeps an admin, a removed member's keys, sessions and links stop at once
 - [x] Review findings (2026-12-15): an OWASP agentic risk with one passing and one inconclusive
       category is inconclusive, on the security page and in `owasp_agentic:*` release rules;
       `attestation verify` refuses to pass without the artifact (and the tested behavior),
