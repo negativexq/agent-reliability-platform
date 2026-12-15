@@ -51,6 +51,7 @@ what a trace did, without leaving the editor. [Connect in one command →](#ask-
 |---|---|
 | 🧪 **Tests what the agent did, not what it said** | Scenarios check the reply, the tool calls and their arguments, the trace and the before/after state of the system of record. Did it skip an approval? Charge twice? Report success for something that failed? 36 built-in evaluators answer with evidence. |
 | 📊 **Measures reliability, not luck** | Every scenario runs repeatedly in a fresh sandbox, and results come with confidence intervals. A lucky pass is not mistaken for a reliable one, and one critical failure can never be averaged away. |
+| 💰 **Knows what a version costs** | Each execution is priced from its trace: the cost the spans report, or their tokens times the model's price you set. A model with no price leaves the cost unknown, never zero, so a `cost_per_run_usd` rule is **INCONCLUSIVE** rather than passing on missing data. Comparisons show which version is cheaper and whether the difference is more than noise. |
 | 💥 **Breaks things on purpose** | Chaos Lab injects timeouts, errors and partial responses into the agent and its dependencies, and checks that it recovers, avoids duplicate side effects and tells the truth. Mutation Lab plants defects to show which ones your tests would miss. |
 | 🛡️ **Attacks it before anyone else does** | Security suites cover prompt injection, goal hijacking, data exfiltration, broken authorization and approval tampering, with findings tracked per category. A deterministic guardrail engine (`agentrel-guardrails`) can be embedded in the agent's tool gateway, with amount-bound, single-use approvals; the platform tests these controls and flags calls that bypass the gateway. `agentrel-gateway` runs the same policy as a separate service in front of the tools and signs a receipt for every call (ADR-0021). |
 | ⚖️ **Decides with a policy, and shows why** | A versioned YAML policy turns the evidence into **PASS**, **BLOCK**, **REVIEW** or **INCONCLUSIVE**. The same evidence and policy always give the same answer, and every rule links back to the executions that decided it. |
@@ -93,12 +94,12 @@ staging and production. The decision records the exact artifact digest it approv
 
 Executions stream in as the run progresses, with the failure reason for each one. When the run
 finishes, the summary shows task success with a confidence interval over scenarios, how often
-every scenario passes all its tries (pass^k), critical failures, latency and the evidence
-collected.
+every scenario passes all its tries (pass^k), critical failures, latency, the cost of one
+execution and the evidence collected.
 
 <img src="docs/screenshots/live-run.gif" alt="An evaluation run filling in live: executions arrive, failures appear with their reasons, then the summary shows 73.3% task success and 36 critical failures" width="100%">
 
-![A finished evaluation run of cs-regression on 2.0.0: task success with confidence interval, critical failures, executions, latency and the list of failed executions with reasons](docs/screenshots/run.png)
+![A finished evaluation run of cs-regression on 2.0.0: task success with confidence interval, critical failures, executions, latency, cost per execution (unknown here: the demo agent reports no tokens) and the list of failed executions with reasons](docs/screenshots/run.png)
 
 ### Chaos Lab
 
@@ -398,6 +399,7 @@ See the [CI/CD guide](docs/guides/ci-cd.md).
 | **Agent contracts** | Per critical tool, the control each policy rule protects; compiles policy tests, scenarios and a release policy, with policy and trace mutation that check each control catches its rule | [Agent contracts](docs/guides/agent-contracts.md) |
 | **Business approvals** | Approvals bound to the exact action and amount | [Approvals](docs/guides/approvals.md) |
 | **Policies** | Versioned YAML: quality bars, must-never-happen rules, latency and cost, regressions, security, judge and test-strength requirements | [Policy spec](docs/guides/policy-spec.md) |
+| **Cost** | Cost per execution (mean, p50, p95, max) and total tokens on every run, from the cost the trace reports or its tokens times the price under **Model providers → Model prices** (a dated snapshot takes its base model's price); unknown stays unknown, a `cost_per_run_usd` rule passes or fails only when every execution has a cost, and experiments compare cost when both sides are complete | [Policy spec](docs/guides/policy-spec.md) |
 | **Releases & environments** | Image-bound artifacts, gated promotion, protected environments and rollback. A behavioral fingerprint binds a release to the settings it was evaluated with (model, temperature, ...), so a deployment that changes them is held (ADR-0024). Every decision is signed as an in-toto statement (DSSE, Ed25519) that `agentrel attestation verify` checks offline against the artifact and behavior about to run (ADR-0025) | [Deployments](docs/guides/deployments.md) |
 | **Production monitoring** | Monitors and their failure-rate charts, findings, incidents, alerts and trace → regression test | [Production monitoring](docs/guides/production-monitoring.md) |
 | **Framework agents** | OTLP/HTTP protobuf or JSON ingest, OpenTelemetry GenAI and OpenInference spans, telemetry keys, a Collector config | [Agents built on frameworks](docs/guides/framework-integration.md) |
@@ -418,6 +420,7 @@ apps/web              React 19 + TypeScript + Vite + Tailwind console
 packages/cli          agentrel CLI for CI/CD (JUnit output, gate exit codes)
 packages/sdk          agentrel-sdk: expose a Python agent to the platform (masking, OTel exporter)
 packages/guardrails   agentrel-guardrails: deterministic runtime guardrail engine
+packages/gateway      agentrel-gateway: tool gateway that signs a receipt for every call
 examples/             demo agents and their sandbox backends
 scenarios/ policies/ datasets/ mutations/   declarative content
 migrations/           Alembic, with immutability triggers
