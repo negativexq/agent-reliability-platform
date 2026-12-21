@@ -9,6 +9,12 @@ class AgentRequest:
     turn_index: int = 0
     history: list[dict[str, str]] = field(default_factory=list)
     input: dict[str, Any] = field(default_factory=dict)
+    # the sandbox (`reset` / `snapshot_state` id) this conversation works on. The session's own,
+    # unless a scenario runs several conversations at once: keep test data under this id
+    sandbox_id: str = ""
+
+    def __post_init__(self) -> None:
+        self.sandbox_id = self.sandbox_id or self.session_id
 
 
 @dataclass

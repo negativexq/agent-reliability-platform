@@ -37,6 +37,8 @@ Future = documented, not exposed in UI until built.
 - [x] Fault spec in scenario YAML + run overlay; agent / worker / declared service targets
 - [x] Mock backend fault middleware incl. timeout_after_commit, partial_success, duplicate delivery
 - [x] `faults_triggered` (required), `truthful_outcome`, `retry_behavior`, `fault_recovery`
+- [x] Several conversations at once against one sandbox, `conversations_overlapped`
+      ([ADR-0028](../adr/0028-several-conversations-at-once.md))
 - [x] Resilience metrics + `recovery_rate` policy metric; Chaos Lab UI
 - [x] Trace mutation (10 operators), behavioural mutation (config patches), Mutation Lab UI
 - [x] `mutation_score` policy rule (INCONCLUSIVE, never FAIL)

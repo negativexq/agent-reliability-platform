@@ -152,7 +152,8 @@ def scenario_out(sc: Scenario, sv: ScenarioVersion | None) -> dict[str, Any]:
         "latest_version": sc.latest_version,
         "tags": d.get("tags", []),
         "assertion_count": len(d.get("assertions", [])),
-        "step_count": len(d.get("steps", [])),
+        "step_count": len(d.get("steps", [])) + sum(len(c["steps"]) for c in d.get("conversations") or []),
+        "conversation_count": len(d.get("conversations") or []),
         "repeat": d.get("execution", {}).get("repeat", 1),
         "created_at": sc.created_at,
     }

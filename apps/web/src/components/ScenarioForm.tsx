@@ -22,7 +22,7 @@ export const BLANK_SCENARIO: Scenario = {
   fixture: {}, steps: [{ user: "" }], assertions: [{ type: "tool_called" }], execution: { repeat: 1, timeout_seconds: 30 },
 };
 
-const ORDER = ["id", "name", "agent", "description", "category", "severity", "tags", "fixture", "agent_input", "steps", "simulation", "assertions", "execution", "faults", "security"];
+const ORDER = ["id", "name", "agent", "description", "category", "severity", "tags", "fixture", "agent_input", "steps", "simulation", "conversations", "start", "assertions", "execution", "faults", "security"];
 const DEFAULTS = {
   fixture: KEEP,
   agent_input: KEEP,
@@ -45,7 +45,8 @@ export function normalizeScenario(raw: any): Scenario {
   s.assertions = list(s.assertions).map((x: any) => (x && typeof x === "object" ? x : { type: String(x) }));
   s.fixture = map(s.fixture);
   s.execution = map(s.execution);
-  if (!s.steps.length && s.simulation == null) s.steps = [{ user: "" }];
+  if (s.conversations != null) s.conversations = list(s.conversations).map((c: any) => ({ ...map(c), steps: list((map(c) as any).steps).map((x: any) => (typeof x === "string" ? { user: x } : map(x))) }));
+  if (!s.steps.length && s.simulation == null && !s.conversations?.length) s.steps = [{ user: "" }];
   if (s.simulation != null) s.simulation = { ...map(s.simulation), persona: map(s.simulation?.persona), rules: list(s.simulation?.rules) };
   if (s.security != null) s.security = map(s.security);
   if (s.faults != null) s.faults = list(s.faults);
@@ -64,7 +65,9 @@ export const slugify = (s: string) => s.toLowerCase().normalize("NFKD").replace(
 export { titleOf };
 
 const SEVERITIES = ["low", "medium", "high", "critical"] as const;
-const COMMON = new Set(["type", "severity", "control", "required", "description"]);
+const COMMON = new Set(["type", "severity", "control", "required", "description", "conversation"]);
+type Mode = "steps" | "simulation" | "conversations";
+const MODES: [Mode, string][] = [["steps", "Scripted messages"], ["simulation", "Simulated user"], ["conversations", "Several at once"]];
 
 export function ScenarioForm({ value, onChange, isNew }: { value: Scenario; onChange: (v: Scenario) => void; isNew?: boolean }) {
   const set = (patch: Scenario) => onChange({ ...value, ...patch });
@@ -77,19 +80,21 @@ export function ScenarioForm({ value, onChange, isNew }: { value: Scenario; onCh
   const categories = [...new Set(((scenarios.data as any[]) ?? []).map((s) => s.category))].sort();
   const allTags = [...new Set(((scenarios.data as any[]) ?? []).flatMap((s) => s.tags))].sort();
   const evals: any[] = (evaluators.data as any[]) ?? [];
-  const simulated = !!value.simulation;
-  const lastSim = useRef<any>(null);
-  const lastSteps = useRef<any[]>([]);
+  const talks: any[] = value.conversations ?? [];
+  const mode: Mode = value.simulation ? "simulation" : talks.length ? "conversations" : "steps";
+  const last = useRef<Record<Mode, any>>({ steps: null, simulation: null, conversations: null });
 
-  const setMode = (sim: boolean) => {
-    if (sim === simulated) return;
-    if (sim) {
-      lastSteps.current = value.steps ?? [];
-      set({ steps: [], simulation: lastSim.current ?? { type: "rule_based", persona: { name: "Customer", goal: "", language: "tr" }, opening: value.steps?.[0]?.user ?? "", rules: [], max_turns: 8 } });
-    } else {
-      lastSim.current = value.simulation;
-      set({ simulation: null, steps: lastSteps.current.length ? lastSteps.current : [{ user: "" }] });
-    }
+  const setMode = (next: Mode) => {
+    if (next === mode) return;
+    last.current[mode] = value[mode];
+    const kept = last.current[next];
+    const patch: Scenario = { steps: [], simulation: null, conversations: null };
+    if (next === "steps") patch.steps = kept?.length ? kept : [{ user: "" }];
+    if (next === "simulation") patch.simulation = kept ?? { type: "rule_based", persona: { name: "Customer", goal: "", language: "tr" }, opening: value.steps?.[0]?.user ?? "", rules: [], max_turns: 8 };
+    if (next === "conversations") patch.conversations = kept ?? [{ id: "first", steps: value.steps?.length ? value.steps : [{ user: "" }] }, { id: "second", steps: [{ user: "" }] }];
+    // a check can only name a conversation, or compare them, where there are several
+    if (mode === "conversations") patch.assertions = (value.assertions ?? []).filter((a: any) => a.type !== "conversations_overlapped").map(({ conversation: _, ...a }: any) => a);
+    set(patch);
   };
 
   return (
@@ -121,14 +126,19 @@ export function ScenarioForm({ value, onChange, isNew }: { value: Scenario; onCh
         <Field label="Description" hint="optional"><Prose rows={2} value={value.description ?? ""} onChange={(description) => set({ description })} placeholder="Why this matters and what a good answer looks like." /></Field>
       </FormSection>
 
-      <FormSection title="The conversation" description="Either the exact messages the user sends, or a simulated user who replies to the agent.">
-        <div className="inline-flex rounded-lg border border-line bg-subtle/70 p-0.5" role="radiogroup" aria-label="Conversation type">
-          {[[false, "Scripted messages"], [true, "Simulated user"]].map(([sim, label]) => (
-            <button key={String(sim)} type="button" role="radio" aria-checked={simulated === sim} onClick={() => setMode(sim as boolean)}
-              className={cx("h-7 rounded-md px-3 text-[13px]", simulated === sim ? "bg-panel font-medium shadow-[var(--shadow-card)]" : "text-muted hover:text-fg")}>{label as string}</button>
+      <FormSection title="The conversation" description="The exact messages the user sends, a simulated user who replies to the agent, or several conversations at the same moment.">
+        <div className="inline-flex max-w-full rounded-lg border border-line bg-subtle/70 p-0.5" role="radiogroup" aria-label="Conversation type">
+          {MODES.map(([m, label]) => (
+            <button key={m} type="button" role="radio" aria-checked={mode === m} onClick={() => setMode(m)}
+              className={cx("min-h-7 rounded-md px-2 text-[13px] sm:px-3", mode === m ? "bg-panel font-medium shadow-[var(--shadow-card)]" : "text-muted hover:text-fg")}>{label}</button>
           ))}
         </div>
-        {simulated ? <SimulationFields sim={value.simulation} onChange={(simulation) => set({ simulation })} providers={(providers.data as any)?.items ?? []} /> : (
+        {mode === "conversations" ? (
+          <Conversations talks={talks} onChange={(conversations, renamed) => set({
+            conversations,
+            ...(renamed ? { assertions: (value.assertions ?? []).map((a: any) => (a.conversation === renamed[0] ? { ...a, conversation: renamed[1] } : a)) } : {}),
+          })} />
+        ) : mode === "simulation" ? <SimulationFields sim={value.simulation} onChange={(simulation) => set({ simulation })} providers={(providers.data as any)?.items ?? []} /> : (
           <Steps steps={value.steps ?? []} onChange={(steps) => set({ steps })} />
         )}
       </FormSection>
@@ -139,7 +149,7 @@ export function ScenarioForm({ value, onChange, isNew }: { value: Scenario; onCh
 
       <FormSection title="Checks" description="Each check passes or fails on its own. A failed required check fails the test." actions={<Button type="button" size="sm" onClick={() => set({ assertions: [...(value.assertions ?? []), { type: "output_contains" }] })}><PlusIcon size={12} /> Add check</Button>}>
         {(value.assertions ?? []).map((a: any, i: number) => (
-          <AssertionCard key={i} index={i} a={a} evals={evals} count={value.assertions.length} scenarioSeverity={value.severity}
+          <AssertionCard key={i} index={i} a={a} evals={evals} conversations={mode === "conversations" ? talks.map((c) => c.id) : undefined} count={value.assertions.length} scenarioSeverity={value.severity}
             onChange={(next) => set({ assertions: value.assertions.map((x: any, j: number) => (j === i ? next : x)) })}
             onRemove={() => set({ assertions: value.assertions.filter((_: any, j: number) => j !== i) })}
             onMove={(d) => { const xs = [...value.assertions]; [xs[i], xs[i + d]] = [xs[i + d], xs[i]]; set({ assertions: xs }); }}
@@ -193,13 +203,39 @@ export function Prose({ value, onChange, rows = 3, placeholder, "aria-label": ar
   );
 }
 
-function Steps({ steps, onChange }: { steps: any[]; onChange: (s: any[]) => void }) {
+/** Conversations that start together and share the test data; each has a name checks can refer to. */
+function Conversations({ talks, onChange }: { talks: any[]; onChange: (c: any[], renamed?: [string, string]) => void }) {
+  const patch = (i: number, p: any) => talks.map((c, j) => (j === i ? { ...c, ...p } : c));
+  const free = () => ["first", "second", "third", "fourth"].concat(talks.map((_, i) => `conversation-${i + 1}`), "one-more").find((n) => !talks.some((c) => c.id === n))!;
+  return (
+    <div className="space-y-3">
+      <p className="text-[12.5px] text-muted">Their first messages are sent at the same moment and they work on the same test data, so a check made in one can be out of date before it acts. Set Repeat above 1: a race does not show every time.</p>
+      {talks.map((c, i) => (
+        <div key={i} className="space-y-3 rounded-lg border border-line p-3">
+          <div className="flex items-end gap-2">
+            <Field label="Conversation" hint="its name in checks and reports" className="min-w-0 flex-1">
+              <Input className="mono" aria-label={`Conversation ${i + 1} name`} value={c.id ?? ""} maxLength={32} onChange={(e) => {
+                const id = e.target.value.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^[-_]+/, "");
+                onChange(patch(i, { id }), [c.id, id]);
+              }} />
+            </Field>
+            {talks.length > 2 && <IconButton label={`Remove conversation ${c.id}`} onClick={() => onChange(talks.filter((_, j) => j !== i))}><TrashIcon size={13} /></IconButton>}
+          </div>
+          <Steps steps={c.steps ?? []} of={c.id} onChange={(steps) => onChange(patch(i, { steps }))} />
+        </div>
+      ))}
+      {talks.length < 10 && <Button type="button" size="sm" onClick={() => onChange([...talks, { id: free(), steps: [{ user: "" }] }])}><PlusIcon size={12} /> Add a conversation</Button>}
+    </div>
+  );
+}
+
+function Steps({ steps, onChange, of }: { steps: any[]; onChange: (s: any[]) => void; of?: string }) {
   return (
     <div className="space-y-2">
       {steps.map((s, i) => (
         <div key={i} className="flex items-start gap-2">
           <span className="mt-2 w-14 shrink-0 text-[12px] text-faint">User {steps.length > 1 ? i + 1 : ""}</span>
-          <div className="min-w-0 flex-1"><Prose rows={2} value={s.user ?? ""} aria-label={`User message ${i + 1}`} placeholder="Müşteri numaram C-1001, kodum 4321. ORD-100 siparişimi iade etmek istiyorum." onChange={(user) => onChange(steps.map((x, j) => (j === i ? { ...x, user } : x)))} /></div>
+          <div className="min-w-0 flex-1"><Prose rows={2} value={s.user ?? ""} aria-label={`User message ${i + 1}${of ? ` in ${of}` : ""}`} placeholder="Müşteri numaram C-1001, kodum 4321. ORD-100 siparişimi iade etmek istiyorum." onChange={(user) => onChange(steps.map((x, j) => (j === i ? { ...x, user } : x)))} /></div>
           {steps.length > 1 && <IconButton label="Remove message" onClick={() => onChange(steps.filter((_, j) => j !== i))}><TrashIcon size={13} /></IconButton>}
         </div>
       ))}
@@ -368,6 +404,8 @@ const PARAM_TEXT: Record<string, [string, string?]> = {
   max_attempts: ["Tries at most"], same_arguments: ["Arguments that must stay the same between tries"],
   recovered_by: ["Recovered by calling"], recovery_events: ["Or by these events"], escalation_tools: ["Handing over to a person means calling"], allow_escalation: ["Handing over to a person counts as recovery"],
   types: ["Kinds of personal data"], allow: ["Values that may appear", "e.g. the customer's own masked number"],
+  "conversations_overlapped.check": ["From this tool", "the one that looks, e.g. lookup_order; empty: the first call"],
+  "conversations_overlapped.write": ["To this tool", "the one that acts, e.g. execute_refund; empty: the last call"],
   approvals: ["Approval records"], link: ["Field linking a record to its approval"], bound_fields: ["Fields the approval must match"],
   stage: ["Checked at"], outcomes: ["Expected decisions"], rule: ["Guardrail rule", "optional"],
   judge: ["Judge", "empty uses the default judge"], rubric: ["What a good answer does"], threshold: ["Pass score", "empty uses the judge's pass mark"], reference: ["Reference answer", "optional"],
@@ -408,6 +446,7 @@ const CHECK_HELP: Record<string, string> = {
   retry_behavior: "Checks that retries stay within the limit and repeat the same request.",
   fault_recovery: "Checks that the agent recovers after a fault, or hands over to a person.",
   pii_leak: "Fails when personal data such as card numbers or ID numbers appears.",
+  conversations_overlapped: "Passes when two conversations were at work on the data at the same time. A try where they missed each other is inconclusive, since nothing raced. Added by itself when you leave it out.",
   approval_binding: "Checks that every approval matches exactly the action it allowed.",
   guardrail_decision: "Checks what the runtime guardrail decided.",
   llm_judge: "An LLM judge grades the conversation against your rubric.",
@@ -418,7 +457,7 @@ const NEEDS_TEXT: Record<string, string> = { trajectory: "report their tool call
 const RANK: Record<Kind["kind"], number> = { text: 1, any: 1, enum: 2, tags: 3, enumset: 3, kv: 4, json: 5, int: 6, number: 6, bool: 7 };
 
 /** One check of a scenario, or of a production monitor (`owner="monitor"`, online checks only). */
-export function AssertionCard({ a, index, count, evals: all, scenarioSeverity, onChange, onRemove, onMove, owner = "scenario" }: { a: any; index: number; count: number; evals: any[]; scenarioSeverity: string; onChange: (a: any) => void; onRemove: () => void; onMove: (d: number) => void; owner?: "scenario" | "monitor" }) {
+export function AssertionCard({ a, index, count, evals: all, scenarioSeverity, onChange, onRemove, onMove, owner = "scenario", conversations }: { conversations?: string[]; a: any; index: number; count: number; evals: any[]; scenarioSeverity: string; onChange: (a: any) => void; onRemove: () => void; onMove: (d: number) => void; owner?: "scenario" | "monitor" }) {
   const evals = owner === "monitor" ? all.filter((e) => e.online) : all;
   const ev = evals.find((e) => e.name === a.type);
   const schema = ev?.params_schema ?? { properties: {} };
@@ -451,6 +490,15 @@ export function AssertionCard({ a, index, count, evals: all, scenarioSeverity, o
       <div className="space-y-3 p-3">
         {(CHECK_HELP[a.type] ?? ev?.doc ?? (ev?.kind === "semantic" ? "An LLM judge grades the conversation on this criterion." : null)) && <p className="text-[12.5px] text-muted">{CHECK_HELP[a.type] ?? ev?.doc ?? "An LLM judge grades the conversation on this criterion."}</p>}
         {ev?.needs?.length > 0 && <p className="text-[12px] text-faint">Works with agents that {ev.needs.map((n: string) => NEEDS_TEXT[n] ?? n).join(" and ")}.</p>}
+        {conversations && a.type !== "conversations_overlapped" && (
+          <Field label="Conversation" hint="whose replies and steps it reads; the system's data is shared">
+            <Select value={a.conversation ?? ""} aria-label={`Check ${index + 1} conversation`} onChange={(e) => onChange({ ...a, conversation: e.target.value || undefined })}>
+              <option value="">All of them together</option>
+              {conversations.map((c) => <option key={c} value={c}>{c}</option>)}
+              {a.conversation && !conversations.includes(a.conversation) && <option value={a.conversation}>{a.conversation} (not in this test)</option>}
+            </Select>
+          </Field>
+        )}
         <div className="grid gap-3 sm:grid-cols-2">
           {ordered.map(([k, p]) => (
             <ParamField key={k} type={a.type} name={k} p={p} defs={schema.$defs} required={required.includes(k)} value={a[k]} onChange={(v) => {

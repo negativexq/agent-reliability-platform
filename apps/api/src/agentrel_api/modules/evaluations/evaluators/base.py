@@ -1,9 +1,11 @@
 """Evaluator contract (§14). Evaluators are pure: no I/O, no database, deterministic."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict
+
+from agentrel_api.modules.evaluations.conversations import owners
 
 Status = Literal["PASS", "FAIL", "ERROR", "SKIPPED", "INCONCLUSIVE", "PENDING_REVIEW"]
 ToolStatus = Literal["attempted", "blocked", "completed", "failed"]
@@ -67,6 +69,31 @@ class EvaluationContext:
     # span id -> outcome of the tool call, as the system of record decided it for a call the
     # tool gateway could not see finish (`receipts.ReceiptEvidence.reconciled`)
     reconciled: dict[str, str] = field(default_factory=dict)
+    # conversations that ran at once (`conversations` in the scenario): {id, session_id, turns}.
+    # `outputs`, `inputs` and the other per-turn lists hold their turns one conversation after
+    # the other, in this order
+    conversations: list[dict[str, Any]] = field(default_factory=list)
+    not_run: str | None = None  # why the agent was not run at all (a scenario it cannot take)
+
+    def for_conversation(self, name: str) -> "EvaluationContext":
+        """What one of several conversations showed. The state stays whole: it is shared."""
+        start = 0
+        for c in self.conversations:
+            end = start + int(c["turns"])
+            if c["id"] == name:
+                own = owners(self.spans)
+                return replace(
+                    self,
+                    outputs=self.outputs[start:end],
+                    inputs=self.inputs[start:end],
+                    structured_outputs=self.structured_outputs[start:end],
+                    turn_latencies_ms=self.turn_latencies_ms[start:end],
+                    spans=[s for s in self.spans if own.get(str(s.get("span_id"))) == name],
+                    agent_input={**self.agent_input, **(c.get("agent_input") or {})},
+                    conversations=[],
+                )
+            start = end
+        raise ValueError(f"no conversation named '{name}' in this execution")
 
     @property
     def final_output(self) -> str:
@@ -74,7 +101,10 @@ class EvaluationContext:
 
     @property
     def total_latency_ms(self) -> float:
-        return sum(self.turn_latencies_ms)
+        """The turns' latencies added up; of conversations at once, the slowest one's."""
+        if not self.conversations:
+            return sum(self.turn_latencies_ms)
+        return max(self.for_conversation(c["id"]).total_latency_ms for c in self.conversations)
 
     @property
     def tool_calls(self) -> list[ToolCall]:

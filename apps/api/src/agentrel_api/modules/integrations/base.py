@@ -31,6 +31,7 @@ class AgentRequest:
     turn_index: int
     history: list[dict[str, str]] = field(default_factory=list)
     input: dict[str, Any] = field(default_factory=dict)
+    sandbox_id: str | None = None  # whose data it works on; the session's own when None
 
 
 @dataclass

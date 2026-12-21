@@ -223,6 +223,7 @@ def _evidence(ex: ScenarioExecution, spans: list[dict[str, Any]]) -> Evidence:
         turn_latencies_ms=[],  # not stored per turn; latency assertions use the recorded total
         fixture=(ex.case_snapshot or {}).get("fixture") or {},
         simulation=out.get("simulation"),
+        conversations=out.get("conversations") or [],
         faults=out.get("faults"),
         capabilities=ex.capabilities or {},
         trace_id=ex.trace_id,

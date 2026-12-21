@@ -35,6 +35,7 @@ class Evidence:
     faults: dict[str, Any] | None = None
     capabilities: dict[str, Any] = field(default_factory=dict)
     trace_id: str | None = None
+    conversations: list[dict[str, Any]] = field(default_factory=list)
 
     def context(self) -> EvaluationContext:
         return EvaluationContext(
@@ -49,6 +50,7 @@ class Evidence:
             fixture=self.fixture,
             inputs=self.inputs,
             simulation=self.simulation,
+            conversations=self.conversations,
             faults=self.faults,
         )
 

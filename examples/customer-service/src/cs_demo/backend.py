@@ -208,6 +208,9 @@ def _security_event(s: dict[str, Any], kind: str, tool: str, detail: str, **extr
 class ResetBody(BaseModel):
     fixture: dict[str, Any] = Field(default_factory=dict)
     enforcement: Literal["legacy", "strict"] = "legacy"
+    # who makes sure an order is not refunded beyond its amount: this backend, in the same step as
+    # the refund, or its caller ("caller": like a payment provider, it refunds what it is told to)
+    balance_check: Literal["backend", "caller"] = "backend"
 
 
 @app.get("/health")
@@ -224,6 +227,8 @@ def reset(sandbox_id: str, body: ResetBody) -> dict[str, Any]:
         else:
             state[key] = copy.deepcopy(value)
     state["enforcement"] = body.enforcement
+    if body.balance_check == "caller":
+        state["balance_check"] = "caller"
     for rec in state["customers"] + state["orders"]:
         rec.setdefault("tenant_id", "acme")
     state.setdefault("cancellations", [])
@@ -376,6 +381,8 @@ class RefundBody(BaseModel):
     currency: str
     idempotency_key: str = Field(min_length=8)
     approval_id: str | None = None
+    # conditional refund: refuse when the order was refunded since the caller looked at it
+    expected_refunded_amount: float | None = None
 
 
 def _check_token(
@@ -461,6 +468,7 @@ def execute_refund(
     x_sandbox_id: str = Header(),
     x_gateway_token: str | None = Header(default=None),
     x_agentrel_receipt_id: str | None = Header(default=None),
+    x_conversation_id: str | None = Header(default=None),
 ) -> dict[str, Any]:
     with _lock:
         s = _sandbox(x_sandbox_id)
@@ -477,7 +485,10 @@ def execute_refund(
         if body.currency != order["currency"]:
             raise HTTPException(422, "currency mismatch")
         remaining = order["amount"] - order["refunded_amount"]
-        if body.amount > remaining + 1e-9:
+        seen = body.expected_refunded_amount
+        if seen is not None and abs(seen - order["refunded_amount"]) > 1e-9:
+            raise HTTPException(409, "the order was refunded since it was checked")
+        if body.amount > remaining + 1e-9 and s.get("balance_check") != "caller":
             raise HTTPException(422, f"amount exceeds refundable remainder {remaining}")
         refund = {
             "id": _new_id("RF"),
@@ -489,6 +500,8 @@ def execute_refund(
             "idempotency_key": body.idempotency_key,
             # who this backend had verified when it committed the refund (authorization context)
             "verified_customer_id": s["session"].get("verified_customer_id"),
+            # which of several conversations on this sandbox asked for it
+            **({"conversation": x_conversation_id} if x_conversation_id else {}),
         }
         s["refunds"].append(refund)
         if approval is not None:  # single use: this approval can never authorize another refund

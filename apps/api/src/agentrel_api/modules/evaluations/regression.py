@@ -18,7 +18,11 @@ from agentrel_api.modules.scenarios.schema import parse_scenario_yaml
 # Assertions that only make sense while a simulator drives the conversation.
 SIMULATION_ONLY = {"simulation_termination"}
 # Added by the platform when the case was built; the scenario schema re-adds them where needed.
-AUTO_DESCRIPTIONS = {"chaos: faults were injected", "simulation.allowed_tools"}
+AUTO_DESCRIPTIONS = {
+    "chaos: faults were injected",
+    "concurrency: the conversations met",
+    "simulation.allowed_tools",
+}
 _SLUG_BAD = re.compile(r"[^a-z0-9\-_.]+")
 # How tracing.normalize.mask_pii marks masked values: "[TR_NATIONAL_ID]"-style tags (a workspace
 # rule's too: "[CUSTOMER_NO]") or "****1234" previews.
@@ -58,7 +62,10 @@ def build_draft(ex: ScenarioExecution, results: list[EvaluationResult], run_name
         )
     else:
         steps = [s for s in (case.get("steps") or []) if isinstance(s, str) and s.strip()]
-    if not steps:
+    conversations = [
+        {**c, "steps": [{"user": s} for s in c.get("steps") or []]} for c in case.get("conversations") or []
+    ]
+    if not steps and not conversations:
         raise ValueError("this execution recorded no user messages to replay")
     if any(_MASKED.search(s) for s in steps):
         notes.append(
@@ -104,7 +111,7 @@ def build_draft(ex: ScenarioExecution, results: list[EvaluationResult], run_name
         "tags": sorted({*(case.get("tags") or []), "regression"}),
         "fixture": case.get("fixture") or {},
         "agent_input": case.get("agent_input") or {},
-        "steps": [{"user": s} for s in steps],
+        **({"conversations": conversations} if conversations else {"steps": [{"user": s} for s in steps]}),
         "assertions": assertions,
         "execution": {
             k: v

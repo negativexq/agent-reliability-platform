@@ -27,8 +27,12 @@ immutable snapshot; its digest is the release artifact identity.
 
 - **Templates** support only `{{path}}` lookups (no expressions). Context: `request`
   (`message`, `session_id`, `turn_index`, `history`, `input`), `input`, `session.id`,
-  `config` (the version's `config` object), and `fixture` for reset. A template that is a
+  `sandbox.id`, `config` (the version's `config` object), and `fixture` for reset. A template that is a
   single placeholder keeps the value's JSON type.
+- **Session and sandbox**: `session.id` names the conversation, `sandbox.id` the data it works
+  on, which `reset` loaded. They are equal unless a scenario runs
+  [several conversations at once](scenario-yaml.md#several-conversations-at-once); for those, send
+  `"sandbox_id": "{{sandbox.id}}"` in the request and have the agent use it for its tools.
 - **Secrets**: header values for `Authorization`/token-like headers must be `secret:NAME`
   references, resolved at call time from env `AGENTREL_SECRET_<NAME>`. Secrets are never
   stored in the database or shown in the UI.

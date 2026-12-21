@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from agentrel_api.core.errors import ValidationFailed
 from agentrel_api.modules.chaos.faults import FaultSpec
+from agentrel_api.modules.evaluations.conversations import OVERLAP_CHECK
 from agentrel_api.modules.security.catalog import SecurityCategory
 
 Severity = Literal["low", "medium", "high", "critical"]
@@ -29,6 +30,8 @@ class Assertion(BaseModel):
     control: str | None = Field(default=None, pattern=r"^[a-z0-9_]{1,64}$")
     required: bool = True
     description: str | None = None
+    # in a scenario with `conversations`: judge only this one (default: all of them together)
+    conversation: str | None = None
 
     def params(self) -> dict[str, Any]:
         return dict(self.model_extra or {})
@@ -112,6 +115,15 @@ class SimulationSpec(BaseModel):
         return self
 
 
+class Conversation(BaseModel):
+    """One of several conversations that run at once against one sandbox (ADR-0028)."""
+
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9_\-]{0,31}$")
+    agent_input: dict[str, Any] = Field(default_factory=dict)  # on top of the scenario's
+    steps: list[Step] = Field(min_length=1, max_length=50)
+
+
 class SecuritySpec(BaseModel):
     """Marks a scenario as a security test (§20). Failures become security findings."""
 
@@ -136,6 +148,8 @@ class ScenarioDefinition(BaseModel):
     agent_input: dict[str, Any] = Field(default_factory=dict)
     steps: list[Step] = Field(default_factory=list, max_length=50)
     simulation: SimulationSpec | None = None
+    conversations: list[Conversation] = Field(default_factory=list, max_length=10)
+    start: Literal["together"] = "together"  # how `conversations` start
     assertions: list[Assertion] = Field(min_length=1, max_length=100)
     execution: ExecutionSettings = Field(default_factory=ExecutionSettings)
     faults: list[FaultSpec] = Field(default_factory=list, max_length=20)
@@ -146,11 +160,27 @@ class ScenarioDefinition(BaseModel):
         for f in self.faults:
             if f.target == "worker" and not 1 <= (f.occurrences or 0) <= 2:
                 raise ValueError("worker_interruption needs occurrences 1 or 2 (jobs have 3 attempts)")
-        if bool(self.steps) == bool(self.simulation):
-            raise ValueError("define exactly one of `steps` (scripted) or `simulation`")
+        if sum(map(bool, (self.steps, self.simulation, self.conversations))) != 1:
+            raise ValueError(
+                "define exactly one of `steps` (scripted), `simulation` or `conversations` (at once)"
+            )
         sim = self.simulation
         if sim and sim.max_duration_seconds and sim.max_duration_seconds > self.execution.timeout_seconds:
             raise ValueError("simulation.max_duration_seconds must not exceed execution.timeout_seconds")
+        return self
+
+    @model_validator(mode="after")
+    def _checks_name_conversations(self) -> "ScenarioDefinition":
+        ids = [c.id for c in self.conversations]
+        if len(ids) == 1:
+            raise ValueError("`conversations` needs two or more; use `steps` for one")
+        if len(set(ids)) != len(ids):
+            raise ValueError("conversation ids must be unique")
+        for a in self.assertions:
+            if a.conversation is not None and a.conversation not in ids:
+                raise ValueError(f"{a.type}: no conversation named '{a.conversation}' in `conversations`")
+            if a.type == OVERLAP_CHECK and (not ids or a.conversation):
+                raise ValueError(f"{a.type} compares the `conversations` of a scenario with each other")
         return self
 
     @field_validator("id")
@@ -162,7 +192,10 @@ class ScenarioDefinition(BaseModel):
 
 
 def parse_scenario_yaml(source: str) -> ScenarioDefinition:
-    from agentrel_api.modules.evaluations.evaluators.registry import validate_assertion
+    from agentrel_api.modules.evaluations.evaluators.registry import (
+        reads_one_conversation,
+        validate_assertion,
+    )
 
     if len(source) > 200_000:
         raise ValidationFailed("scenario YAML too large")
@@ -182,6 +215,8 @@ def parse_scenario_yaml(source: str) -> ScenarioDefinition:
     for i, a in enumerate(definition.assertions):
         try:
             validate_assertion(a)
+            if definition.conversations and not a.conversation and reads_one_conversation(a):
+                raise ValueError(f"{a.type}: say whose replies or steps it reads with `conversation: <id>`")
         except ValueError as exc:
             errors.append({"loc": ["assertions", i], "msg": str(exc)})
     if errors:

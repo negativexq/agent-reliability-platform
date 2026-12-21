@@ -2,7 +2,8 @@
 
     GET  /agentrel/v1/health
     GET  /agentrel/v1/capabilities
-    POST /agentrel/v1/invoke                    {message, session_id, turn_index, history, input, config}
+    POST /agentrel/v1/invoke                    {message, session_id, sandbox_id, turn_index, history,
+                                                 input, config}
     POST /agentrel/v1/sessions/{id}/reset       {fixture}        (StatefulAgentAdapter only)
     GET  /agentrel/v1/sessions/{id}/state                        (StatefulAgentAdapter only)
 
@@ -80,6 +81,7 @@ def create_app(adapter: AgentAdapter, *, token: str | None = None, mask: TextMas
             turn_index=int(data.get("turn_index") or 0),
             history=list(data.get("history") or []),
             input=dict(data.get("input") or {}),
+            sandbox_id=str(data.get("sandbox_id") or data["session_id"]),
         )
         with recording(request.headers.get("traceparent")) as rec:
             ctx = ExecutionContext(

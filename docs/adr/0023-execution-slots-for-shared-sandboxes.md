@@ -44,6 +44,7 @@ adapters). Before an execution talks to the agent it takes one of `limit` slots:
   concurrency. A run against it takes as long as its executions in sequence.
 - A deferred job is claimed again after two seconds; with a long queue for one group, workers
   poll it. That is cheap (one claim, one failed try-lock) and bounded by the worker count.
+- A scenario with several conversations at once (ADR-0028) is one execution and takes one slot.
 - Only scenario executions take slots. Health checks and deployments do not reset state.
 - The slot is not a fairness mechanism: deferred jobs of one group are not ordered among
   themselves beyond the queue's usual order.

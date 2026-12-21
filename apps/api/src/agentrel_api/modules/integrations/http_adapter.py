@@ -1,6 +1,7 @@
 """Configurable HTTP adapter (§10). Works with any agent reachable over HTTP."""
 
 import asyncio
+import json
 import os
 import re
 import time
@@ -123,6 +124,17 @@ class HttpAdapterConfig(BaseModel):
     @property
     def ingests_spans(self) -> bool:
         return self.trace is not None and self.trace.source == "ingest"
+
+    @property
+    def shares_sandbox(self) -> bool:
+        """Whether several conversations can be sent to one sandbox. An agent whose sandboxes
+        are kept per id has to be told which one a conversation works on (`{{sandbox.id}}` in
+        its request); one with a single sandbox, or none, needs nothing."""
+        ids = re.compile(r"\{\{\s*(session|sandbox)\.id\s*\}\}")
+        endpoints = [e for e in (self.state.reset, self.state.snapshot) if e] if self.state else []
+        keyed = any(ids.search(e.url + json.dumps(e.body_template or {})) for e in endpoints)
+        request = self.endpoint + json.dumps(self.request_template)
+        return not keyed or any(m.group(1) == "sandbox" for m in ids.finditer(request))
 
     def urls(self) -> list[str]:
         out = [self.endpoint]
@@ -291,6 +303,7 @@ class HttpAgentAdapter:
             "request": request.__dict__,
             "input": request.input,
             "session": {"id": request.session_id},
+            "sandbox": {"id": request.sandbox_id or request.session_id},
             "config": context.agent_config,
         }
         headers = resolve_secret_headers(self.config.headers)
@@ -337,7 +350,8 @@ class HttpAgentAdapter:
         )
 
     async def _call_endpoint(self, spec: Any, session_id: str, body_ctx: dict[str, Any]) -> Any:
-        ctx = {"session": {"id": session_id}, **body_ctx}
+        # state and faults belong to the sandbox; `session.id` names it too, as it always has
+        ctx = {"session": {"id": session_id}, "sandbox": {"id": session_id}, **body_ctx}
         url = templating.render(spec.url, ctx)
         body = templating.render(spec.body_template, ctx) if spec.body_template else None
         resp = await self._send(
@@ -431,6 +445,7 @@ class SdkAdapterConfig(BaseModel):
             request_template={
                 "message": "{{request.message}}",
                 "session_id": "{{session.id}}",
+                "sandbox_id": "{{sandbox.id}}",
                 "turn_index": "{{request.turn_index}}",
                 "history": "{{request.history}}",
                 "input": "{{input}}",

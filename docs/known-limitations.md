@@ -114,7 +114,13 @@ Stated plainly so nobody mistakes them for features.
   agent backend timeout 3 s and fault delay 5 s in `.claude/launch.json`; defaults 10 s / 15 s.
 - **Marker-based truthfulness.** `truthful_outcome` matches phrases in the reply; a reply that
   uses none of the configured markers is INCONCLUSIVE, not graded.
-- **No circuit-breaker scenario** and no fault scheduling across concurrent sessions.
+- **No circuit-breaker scenario.**
+- **A race is made likely, not forced.** Conversations of one scenario start together and a
+  `slow_response` widens the gap between check and write, but the platform does not pause an agent
+  at a chosen step. Tries that did not overlap are INCONCLUSIVE and counted. The overlap is read
+  from the agent's own spans, and it shows that the conversations were at work at the same time,
+  not that they collided at the exact instruction. Conversations in one scenario are scripted
+  (no simulated users), and production traffic replay skips such scenarios.
 - **Recovery rate is per execution**, Wilson CI over repeated (not independent) executions.
 
 ## Mutation Lab

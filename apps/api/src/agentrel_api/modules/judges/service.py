@@ -613,9 +613,12 @@ def execution_material(db: Session, ex: Any) -> dict[str, Any]:
     outputs = (ex.output or {}).get("turns") or []
     inputs = (ex.output or {}).get("inputs") or (ex.case_snapshot or {}).get("steps") or []
     turns: list[dict[str, str]] = []
+    # conversations that ran at once follow each other here, each turn under its name
+    whose = [c["id"] for c in (ex.output or {}).get("conversations") or [] for _ in range(c["turns"])]
     for i, out in enumerate(outputs):
         if i < len(inputs):
-            turns.append({"role": "user", "content": inputs[i]})
+            name = f"[{whose[i]}] " if i < len(whose) else ""
+            turns.append({"role": "user", "content": name + inputs[i]})
         turns.append({"role": "assistant", "content": out})
     tool_calls = []
     if ex.trace_id:
