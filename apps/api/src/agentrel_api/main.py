@@ -10,9 +10,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
+from agentrel_api.core.body_limit import BodyLimit
 from agentrel_api.core.config import get_settings
 from agentrel_api.core.db import get_engine
-from agentrel_api.core.errors import AppError
+from agentrel_api.core.errors import AppError, error_response
 from agentrel_api.core.logging import configure_logging, correlation_id
 from agentrel_api.modules import overview
 from agentrel_api.modules.agents.router import router as agents_router
@@ -53,20 +54,6 @@ def _validation_message(errors: list[Any]) -> str:
     return f"{where}: {msg}{more}" if where else f"{msg}{more}"
 
 
-def _error(status: int, code: str, message: str, details: object = None) -> JSONResponse:
-    return JSONResponse(
-        status_code=status,
-        content={
-            "error": {
-                "code": code,
-                "message": message,
-                "details": details,
-                "correlation_id": correlation_id.get(),
-            }
-        },
-    )
-
-
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     async with mcp_server.running():
@@ -84,6 +71,8 @@ def create_app() -> FastAPI:
         openapi_url="/api/v1/openapi.json",
         docs_url="/api/docs",
     )
+    # added before CORS, so inside it: the console can read the refusal
+    app.add_middleware(BodyLimit)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
@@ -99,9 +88,6 @@ def create_app() -> FastAPI:
         cid = request.headers.get("X-Correlation-Id") or uuid.uuid4().hex
         token = correlation_id.set(cid[:64])
         try:
-            length = int(request.headers.get("content-length") or 0)
-            if length > settings.max_request_bytes:
-                return _error(413, "payload_too_large", "request body too large")
             response = await call_next(request)
         finally:
             correlation_id.reset(token)
@@ -109,21 +95,21 @@ def create_app() -> FastAPI:
         return response
 
     @app.exception_handler(AppError)
-    async def app_error(_: Request, exc: AppError) -> JSONResponse:
-        return _error(exc.status_code, exc.code, exc.message, exc.details)
+    async def apperror_response(_: Request, exc: AppError) -> JSONResponse:
+        return error_response(exc.status_code, exc.code, exc.message, exc.details)
 
     @app.exception_handler(RequestValidationError)
-    async def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
+    async def validationerror_response(_: Request, exc: RequestValidationError) -> JSONResponse:
         errors = list(exc.errors())
         if errors and all(e.get("loc", ("",))[0] == "path" for e in errors):
             # a malformed id names no resource: same answer as an unknown one
-            return _error(404, "not_found", "not found")
-        return _error(422, "validation_failed", _validation_message(errors), jsonable(errors))
+            return error_response(404, "not_found", "not found")
+        return error_response(422, "validation_failed", _validation_message(errors), jsonable(errors))
 
     @app.exception_handler(Exception)
     async def unhandled(_: Request, exc: Exception) -> JSONResponse:
         log.exception("unhandled error")
-        return _error(500, "internal_error", "internal server error")  # no internals leaked
+        return error_response(500, "internal_error", "internal server error")  # no internals leaked
 
     @app.get("/health", tags=["health"])
     def health() -> dict[str, str]:
