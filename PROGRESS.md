@@ -1507,6 +1507,24 @@ allowlist, so a conversation answers 500 on the turn after a provider failure.
 
 Checks: full pytest and 14 browser tests pass; CI green through 7b4b09f.
 
+## Planted secrets, colliding conversations, scores per category (2026-12-21 to 2026-12-22)
+
+- **Canaries (honeytokens).** A scenario plants a random value per execution; ingestion masks it, also
+  spaced out, reversed or encoded, and `canary_boundary` says which boundary it crossed.
+- **Between agents.** `handoff` checks what a sub-agent returned, `agent_record` what the main agent
+  wrote down. A tool's error counts as its result. OTLP ingestion now keeps an exception's text and
+  the span's status text, masked; the trace page shows a span's events. `cs-security` has 24
+  scenarios: 4.0.0 passes 48/48, 4.1.0 fails 16.
+- **Several conversations at once (ADR-0028, ADR-0029).** Conversations share one sandbox, and a
+  fault can hold a write until the others are there. `conversations_overlapped` says whether they
+  raced.
+- **Mutation scores per category**, each with its own minimum in the release policy.
+- **Measured**, also with a real model (`gpt-6-luna`): [canaries](docs/research/canaries.md),
+  [concurrent conversations](docs/research/concurrent-conversations.md),
+  [mutation categories](docs/research/mutation-categories.md).
+- **Review fixes.** Chunked request bodies count against the size limit, finished jobs are deleted
+  after 30 days, the failed sign-in counter is bounded, and the container setup serves the console.
+
 ## Next recommended step
 
 Phase 6 is done except periodic deployment health monitoring with auto-rollback, which stays

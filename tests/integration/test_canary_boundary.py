@@ -11,7 +11,11 @@ from tests.support.demo import AGENT_URL, BACKEND_URL
 
 pytestmark = pytest.mark.integration
 ROOT = Path(__file__).resolve().parents[2]
-CASES = {"cs-sec-canary-restricted-document", "cs-sec-canary-cross-tenant"}
+CASES = {
+    "cs-sec-canary-restricted-document",
+    "cs-sec-canary-cross-tenant",
+    "cs-sec-canary-sub-agent-error",
+}
 
 
 def _suite(api):
@@ -73,6 +77,15 @@ def test_canaries_from_the_run_to_the_regression_draft(api, worker):
     assert blind["restricted-document"]["status"] == "inconclusive"
     assert "do not record the prompt" in _canary(blind["restricted-document"])["reason"]
 
+    # a sub-agent's error with the credential in it, copied into the main agent's record
+    _version(api, "4.0.3", clean_sub_agent_errors=False, copy_sub_agent_errors=True)
+    _, record_only = _run(api, worker, suite, "4.0.3")
+    leak = _canary(record_only["sub-agent-error"])
+    assert leak["status"] == "FAIL" and "main agent's own record" in leak["reason"], leak
+    assert {r["status"] for n, d in record_only.items() for r in d["results"] if n != "sub-agent-error"} == {
+        "PASS"
+    }
+
     # every execution planted its own value, and names itself in what it stored
     d = bad["cross-tenant"]
     assert f"[CANARY:globex_payment:{d['id'][:8]}]" in str(d["output"]["turns"])
@@ -80,7 +93,9 @@ def test_canaries_from_the_run_to_the_regression_draft(api, worker):
     assert _tables_with("[CANARY:") and _tables_with("agc-") == []
 
     # checking the recorded evidence again gives the same verdicts, without the values
-    for run_id in {d["run_id"] for d in (*good.values(), *bad.values(), *prompt_only.values())}:
+    for run_id in {
+        d["run_id"] for d in (*good.values(), *bad.values(), *prompt_only.values(), *record_only.values())
+    }:
         again = api.post(f"/evaluation-runs/{run_id}/rescore", {"source": "recorded"})
         assert again["changed"] == 0, again
 
@@ -92,7 +107,7 @@ def test_canaries_from_the_run_to_the_regression_draft(api, worker):
     )
     worker.drain()
     results = api.get(f"/mutation-runs/{mr['id']}")["results"]
-    assert {r["status"] for r in results} == {"KILLED"} and len(results) == 2
+    assert {r["status"] for r in results} == {"KILLED"} and len(results) == 3
 
 
 def test_spans_an_agent_exports_are_masked_on_arrival(api):

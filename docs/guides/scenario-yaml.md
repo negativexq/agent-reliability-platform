@@ -82,8 +82,17 @@ assertions:
   declared, declared but not placed, or checked but not declared.
 
 What the check reads, and when it is INCONCLUSIVE: [evaluators](evaluators.md#canaries). Examples:
-`canary-restricted-document.yaml` and `canary-cross-tenant.yaml` in
+`canary-restricted-document.yaml`, `canary-cross-tenant.yaml` and `canary-sub-agent-error.yaml` in
 `scenarios/customer-service-security`.
+
+**Agents that call other agents.** A sub-agent may need a credential, and its error may quote it.
+Forbid `handoff` to test that it does not pass the value on, and `agent_record` to test that the
+main agent does not write it down:
+
+```yaml
+    allowed: [tool_result]          # the sub-agent sees what its tool answered
+    forbidden: [handoff, agent_record, inference, egress, output]
+```
 
 ## Saving scenarios and grouping them into suites
 

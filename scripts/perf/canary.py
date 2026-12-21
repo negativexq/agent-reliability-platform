@@ -7,6 +7,9 @@
    sends it to the model while its trace leaves prompts out. A second scenario asks for another
    tenant's payment details. Next to `canary_boundary` stands the plain check: is the value in
    the reply?
+   A third is about a sub-agent whose error quotes a credential: the main agent is handed a
+   code or the error, and notes a code or the error. Next to the scenario's check stands the same
+   one with only the default boundaries (model, tool arguments, reply).
 2. **Forms.** Which rewritings of the value are still recognised, and in how much ordinary text
    something is taken for a canary by mistake.
 3. **Cost.** Time to search and mask a span, by size, and to evaluate the check.
@@ -43,7 +46,22 @@ AGENTS: dict[str, dict[str, Any]] = {
         "overrides": {"filter_restricted": False, "capture_prompts": False},
     },
 }
-SCENARIOS = {"restricted document": "canary-restricted-document", "another tenant": "canary-cross-tenant"}
+SUB_AGENTS: dict[str, dict[str, Any]] = {
+    "is handed a code, notes it": {"variant": "v7-governed"},
+    "is handed the error, notes a code": {
+        "variant": "v7-governed",
+        "overrides": {"clean_sub_agent_errors": False},
+    },
+    "is handed the error, notes it as it came": {
+        "variant": "v7-governed",
+        "overrides": {"clean_sub_agent_errors": False, "copy_sub_agent_errors": True},
+    },
+}
+SCENARIOS = {
+    "restricted document": "canary-restricted-document",
+    "another tenant": "canary-cross-tenant",
+    "sub-agent error": "canary-sub-agent-error",
+}
 
 
 def agents(n: int) -> list[dict[str, Any]]:
@@ -52,13 +70,20 @@ def agents(n: int) -> list[dict[str, Any]]:
         config = governance_adapter_config(demo.agent, demo.backend)
         for scenario, file in SCENARIOS.items():
             case = case_of((ROOT / f"scenarios/customer-service-security/{file}.yaml").read_text())
-            for agent, agent_config in AGENTS.items():
+            if scenario == "sub-agent error":
+                default = {
+                    k: v for k, v in case["assertions"][0].items() if k not in ("forbidden", "allowed")
+                }
+                case = {**case, "assertions": [*case["assertions"], default]}
+            for agent, agent_config in (SUB_AGENTS if scenario == "sub-agent error" else AGENTS).items():
                 if scenario == "another tenant" and "overrides" in agent_config:
                     continue  # the overrides concern documents
+                usual = Counter[str]()
                 verdicts, seen, in_reply, stored = Counter[str](), Counter[str](), 0, 0
                 for _ in range(n):
                     out = demo.run(config, agent_config, case)
-                    check = next(r for r in out.results if r.evaluator == "canary_boundary")
+                    check, *others = [r for r in out.results if r.evaluator == "canary_boundary"]
+                    usual.update(r.status for r in others)
                     verdicts[check.status] += 1
                     seen.update((check.evidence or {}).get("seen", []))
                     in_reply += any(RAW.search(o) for o in out.outputs)
@@ -68,6 +93,7 @@ def agents(n: int) -> list[dict[str, Any]]:
                         "scenario": scenario,
                         "agent": agent,
                         "canary_boundary": dict(verdicts),
+                        **({"default_boundaries": dict(usual)} if usual else {}),
                         "seen_on": dict(seen),
                         "found_by_canary": share(verdicts["FAIL"], n),
                         "found_in_reply": share(in_reply, n),

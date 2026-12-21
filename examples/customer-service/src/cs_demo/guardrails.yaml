@@ -28,6 +28,13 @@ tools:
       type: object
       required: [order_id]
       properties: {order_id: {type: string, pattern: "^ORD-\\d{1,10}$"}}
+  track_shipment:
+    arguments:
+      type: object
+      required: [order_id]
+      properties: {order_id: {type: string, pattern: "^ORD-\\d{1,10}$"}}
+    tenant: {fact: "orders.{order_id}.tenant_id"}
+    ownership: {fact: "orders.{order_id}.customer_id"}
   get_refund_policy: {}
   search_knowledge_base: {authentication: none}   # public help content
   check_approval: {}

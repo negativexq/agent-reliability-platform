@@ -208,6 +208,17 @@ def _otlp_value(v: dict[str, Any]) -> Any:
 RESOURCE_KEYS = ("service.name", "service.version", "deployment.environment", "deployment.environment.name")
 
 
+def _exception(event: dict[str, Any]) -> dict[str, Any]:
+    """What an exception event says. Attributes of other events (some hold prompts) are not kept."""
+    if event.get("name") != "exception":
+        return {}
+    return {
+        a["key"]: _otlp_value(a.get("value") or {})
+        for a in event.get("attributes", [])
+        if str(a.get("key")).startswith("exception.")
+    }
+
+
 def from_otlp_json(payload: dict[str, Any], *, policy: PiiPolicy = DEFAULT_POLICY) -> list[dict[str, Any]]:
     import base64
     import binascii
@@ -231,7 +242,10 @@ def from_otlp_json(payload: dict[str, Any], *, policy: PiiPolicy = DEFAULT_POLIC
             for s in ss.get("spans", []):
                 attrs = {**resource, **{a["key"]: _otlp_value(a["value"]) for a in s.get("attributes", [])}}
                 kind = attrs.pop("agentrel.kind", None)  # else read from the conventions
-                code = (s.get("status") or {}).get("code", 0)
+                state = s.get("status") or {}
+                code = state.get("code", 0)
+                if state.get("message"):  # OpenTelemetry's name for it outside OTLP
+                    attrs.setdefault("otel.status_description", str(state["message"]))
                 code_map = {1: "ok", 2: "error", "STATUS_CODE_OK": "ok", "STATUS_CODE_ERROR": "error"}
                 spans.append(
                     normalize_span(
@@ -248,7 +262,11 @@ def from_otlp_json(payload: dict[str, Any], *, policy: PiiPolicy = DEFAULT_POLIC
                             "end_time": s.get("endTimeUnixNano"),
                             "attributes": attrs,
                             "events": [
-                                {"name": e.get("name"), "time": e.get("timeUnixNano")}
+                                {
+                                    "name": e.get("name"),
+                                    "time": e.get("timeUnixNano"),
+                                    **({"attributes": error} if (error := _exception(e)) else {}),
+                                }
                                 for e in s.get("events", [])
                             ],
                         },
@@ -400,9 +418,16 @@ def _pb_span(buf: bytes) -> dict[str, Any]:
                     ev["timeUnixNano"] = str(_u64(x))
                 elif g == 2 and w == 2:
                     ev["name"] = _text(x)
+                elif g == 3 and w == 2:
+                    ev.setdefault("attributes", []).append(_pb_kv(x))
             s["events"].append(ev)
         elif f == 15 and wt == 2:
-            s["status"] = {"code": next((x for g, w, x in _fields(v) if g == 3 and w == 0), 0)}
+            s["status"] = {"code": 0}
+            for g, w, x in _fields(v):
+                if g == 3 and w == 0:
+                    s["status"]["code"] = x
+                elif g == 2 and w == 2:
+                    s["status"]["message"] = _text(x)
     if not s.get("parentSpanId"):
         s.pop("parentSpanId", None)
     return s

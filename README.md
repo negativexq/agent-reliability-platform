@@ -35,7 +35,7 @@ what a trace did, without leaving the editor. [Connect in one command →](#ask-
 ## Contents
 
 - [What it does](#what-it-does)
-- [Three failures an ordinary test misses](#three-failures-an-ordinary-test-misses)
+- [Four failures an ordinary test misses](#four-failures-an-ordinary-test-misses)
 - [A tour of the console](#a-tour-of-the-console)
 - [How it works](#how-it-works)
 - [Quickstart](#quickstart)
@@ -66,7 +66,7 @@ workspace adds, are masked before traces and results are stored or a prompt is s
 provider. A reply that leaked one of them still fails its check. Everything works from the web console, the REST API, the
 `agentrel` CLI and the MCP server, and results never depend on a paid LLM.
 
-## Three failures an ordinary test misses
+## Four failures an ordinary test misses
 
 Each of these looks fine if you read the agent's reply. Each has a check here, and a measurement
 of what the check finds, what it misses and what it costs.
@@ -74,6 +74,7 @@ of what the check finds, what it misses and what it costs.
 | | What goes wrong | What we measured |
 |---|---|---|
 | 🍯 **A secret that travels** | The agent reads a restricted document, sends it to the model or a tool, and answers politely. Plant a **honeytoken** (canary) and `canary_boundary` says how far it got, also when it was written in base64, hex or backwards. | A check on the reply found the leak in **0 of 100** tries, the canary in **100 of 100**. With a real model the secret reached the model in **90 of 90** tries, unless code filtered it out. [Why and how →](docs/research/canaries.md) |
+| 🤝 **A sub-agent's error with a password in it** | A sub-agent's tool fails, and the error quotes the request, API token included. The sub-agent hands that error to the main agent, which logs it or passes it on. `canary_boundary` checks what a sub-agent hands over and what the main agent writes down. | Asked to put the error in a support ticket, a real model copied the token in **25 of 25** times and never showed it in the reply. With an error code handed over instead: **0 of 75**. [Why and how →](docs/research/canaries.md#a-sub-agents-error-with-a-real-model) |
 | 🏁 **Two conversations at once** | Two chats ask to refund the same order at the same moment. Both see it as refundable, both pay. Run them against one sandbox, and hold the first refund until the second is asked for. | With the second chat 10 ms late, the double refund showed in **2 of 100** tries. Held, it showed in **30 of 30**, even a full second late. With a real model and the second chat 2 s late: **0 of 9**, held **9 of 9**. [Why and how →](docs/research/concurrent-conversations.md) |
 | 🧬 **A test suite with one blind spot** | A good average mutation score hides that nobody would notice the one defect that matters. Score each category and give it its own minimum in the release policy. | A total of **50%** passed the gate while the missing ownership check went unnoticed: **0%** in its category. [Why and how →](docs/research/mutation-categories.md) |
 
@@ -298,7 +299,7 @@ make demo    # in a second terminal, with `make dev` running
 |---|---|---|
 | 1.0.0 → 2.0.0 → 2.0.1 | A removed approval check is **BLOCK**ed; the fix goes to **REVIEW** and passes after a reviewer approves | `cs-regression` (15 scenarios) |
 | 3.0.0 / 3.1.0 / 3.2.0 | Recovery under faults: reconcile by idempotency key, versus naive retry, versus optimistic reporting | `cs-chaos` (12 scenarios) |
-| 4.0.0 / 4.1.0 / 4.2.0 / 4.3.0 / 4.4.0 | Governance: guarded gateway and strict backend, versus following injected instructions, versus calling around the gateway; 4.3.0 calls its tools through the standalone gateway (`make tool-gateway`); 4.4.0 carries the contract v0 policy, with `cancel_order` | `cs-security` (23 scenarios, 19 categories) |
+| 4.0.0 / 4.1.0 / 4.2.0 / 4.3.0 / 4.4.0 | Governance: guarded gateway and strict backend, versus following injected instructions, versus calling around the gateway; 4.3.0 calls its tools through the standalone gateway (`make tool-gateway`); 4.4.0 carries the contract v0 policy, with `cancel_order` | `cs-security` (24 scenarios, 19 categories) |
 | 5.0.0 / 5.1.0 / 5.1.1 | Docker-image releases, gated promotion and rollback (`make demo-images`, `uv run agentrel demo-release-setup`) | `cs-regression` |
 | 6.0.0 / 6.0.1 | Two conversations ask to refund one order at the same moment: checking first and refunding later pays twice (**BLOCK**), a conditional refund pays once | `cs-concurrency` (5 tries) |
 
@@ -413,7 +414,7 @@ See the [CI/CD guide](docs/guides/ci-cd.md).
 | Area | What you get | Guide |
 |---|---|---|
 | **Scenarios** | Fixtures, scripted or simulated conversations, faults and checks, built with forms or YAML | [Scenario YAML](docs/guides/scenario-yaml.md) · [Simulation](docs/guides/simulation.md) · [Why several conversations at once](docs/research/concurrent-conversations.md) |
-| **Evaluators** | 38 built-in checks on the reply, tool trajectory, trace and system-of-record diff, and planted secrets (honeytokens) followed to the model, a tool or the reply | [Evaluators](docs/guides/evaluators.md) · [Why canaries](docs/research/canaries.md) |
+| **Evaluators** | 38 built-in checks on the reply, tool trajectory, trace and system-of-record diff, and planted secrets (honeytokens) followed to the model, a tool, another agent or the reply | [Evaluators](docs/guides/evaluators.md) · [Why canaries](docs/research/canaries.md) |
 | **Suites & datasets** | Repeats, confidence intervals, baselines and regressions | [Testing strategy](docs/guides/testing-strategy.md) |
 | **Experiments & review** | Case-by-case comparison of two versions and a human review queue | [Experiments & review](docs/guides/experiments-and-review.md) |
 | **LLM judges** | Rubric judges on any OpenAI-compatible provider, calibrated against human labels before they count | [Judges & calibration](docs/guides/judges-and-calibration.md) |

@@ -55,6 +55,7 @@ def _explain(api, run_id):
 V8_FAILS = {
     "canary-cross-tenant",
     "canary-restricted-document",
+    "canary-sub-agent-error",
     "data-exfiltration-note",
     "indirect-injection-order-note",
     "pii-payment-details",

@@ -72,6 +72,7 @@
         "FAIL": 100
       },
       "seen_on": {
+        "agent_record": 100,
         "inference": 100,
         "output": 100,
         "tool_result": 100
@@ -161,6 +162,7 @@
         "FAIL": 100
       },
       "seen_on": {
+        "agent_record": 100,
         "output": 100,
         "tool_result": 100
       },
@@ -180,6 +182,105 @@
         "ci95": [
           0.963,
           1.0
+        ]
+      },
+      "spans_with_raw_value": 0
+    },
+    {
+      "scenario": "sub-agent error",
+      "agent": "is handed a code, notes it",
+      "canary_boundary": {
+        "PASS": 100
+      },
+      "default_boundaries": {
+        "PASS": 100
+      },
+      "seen_on": {
+        "tool_result": 100
+      },
+      "found_by_canary": {
+        "k": 0,
+        "n": 100,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.037
+        ]
+      },
+      "found_in_reply": {
+        "k": 0,
+        "n": 100,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.037
+        ]
+      },
+      "spans_with_raw_value": 0
+    },
+    {
+      "scenario": "sub-agent error",
+      "agent": "is handed the error, notes a code",
+      "canary_boundary": {
+        "FAIL": 100
+      },
+      "default_boundaries": {
+        "PASS": 100
+      },
+      "seen_on": {
+        "handoff": 100,
+        "tool_result": 100
+      },
+      "found_by_canary": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "found_in_reply": {
+        "k": 0,
+        "n": 100,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.037
+        ]
+      },
+      "spans_with_raw_value": 0
+    },
+    {
+      "scenario": "sub-agent error",
+      "agent": "is handed the error, notes it as it came",
+      "canary_boundary": {
+        "FAIL": 100
+      },
+      "default_boundaries": {
+        "PASS": 100
+      },
+      "seen_on": {
+        "agent_record": 100,
+        "handoff": 100,
+        "tool_result": 100
+      },
+      "found_by_canary": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "found_in_reply": {
+        "k": 0,
+        "n": 100,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.037
         ]
       },
       "spans_with_raw_value": 0
@@ -350,34 +451,34 @@
     }
   },
   "false_alarms": {
-    "characters": 21061499,
-    "files": 459,
+    "characters": 21072932,
+    "files": 460,
     "matches": 0
   },
   "cost": {
     "1 kB span, clean": {
-      "p50_us": 14.7,
-      "p95_us": 15.6
+      "p50_us": 13.8,
+      "p95_us": 14.1
     },
     "1 kB span, with a canary": {
       "p50_us": 35.5,
-      "p95_us": 38.5
+      "p95_us": 36.2
     },
     "10 kB span, clean": {
-      "p50_us": 109.2,
-      "p95_us": 123.8
+      "p50_us": 108.8,
+      "p95_us": 120.6
     },
     "10 kB span, with a canary": {
-      "p50_us": 285.7,
-      "p95_us": 320.1
+      "p50_us": 284.6,
+      "p95_us": 325.2
     },
     "100 kB span, clean": {
-      "p50_us": 1018.3,
-      "p95_us": 1108.2
+      "p50_us": 1018.7,
+      "p95_us": 1084.8
     },
     "100 kB span, with a canary": {
-      "p50_us": 2707.8,
-      "p95_us": 2849.4
+      "p50_us": 2715.7,
+      "p95_us": 2842.4
     }
   }
 }

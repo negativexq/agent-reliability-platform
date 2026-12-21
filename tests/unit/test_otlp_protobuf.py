@@ -5,7 +5,15 @@ import json
 from pathlib import Path
 
 import pytest
-from agentrel_api.modules.tracing.normalize import SpanFormatError, from_otlp_json, from_otlp_protobuf
+from agentrel_api.modules.evaluations.evaluators.base import EvaluationContext
+from agentrel_api.modules.evaluations.evaluators.registry import run_assertion
+from agentrel_api.modules.scenarios.schema import Assertion
+from agentrel_api.modules.tracing.normalize import (
+    SpanFormatError,
+    from_otlp_json,
+    from_otlp_protobuf,
+    to_eval_dict,
+)
 
 FIX = Path(__file__).resolve().parents[1] / "fixtures" / "otlp"
 
@@ -22,6 +30,9 @@ def test_sdk_protobuf_export_matches_its_json_mapping():
     assert root["attributes"]["service.name"] == "otlp-fixture-agent"
     assert root["attributes"]["turn.index"] == 2 and root["attributes"]["tags"] == ["refund", "high-value"]
     assert root["attributes"]["flagged"] is False and root["attributes"]["score"] == 0.75
+    assert tool["attributes"]["otel.status_description"] == "backend refused"
+    # attributes of an ordinary event are left out; an exception's are kept (below)
+    assert [set(e) for e in tool["events"]] == [{"name", "time"}]
     assert by_name["llm.call"]["attributes"]["gen_ai.usage.input_tokens"] == 812
 
 
@@ -35,6 +46,31 @@ def test_deeply_nested_values_are_refused():
     # AnyValue.array_value nested far beyond any real attribute
     with pytest.raises(SpanFormatError):
         from_otlp_protobuf(_nest(64))
+
+
+def test_an_exception_is_kept_and_masked():
+    """What the SDK writes when an error leaves a sub-agent's span and the main agent raises a
+    clean one from it: the main agent's stack trace still quotes the credential."""
+    pb = from_otlp_protobuf((FIX / "sdk_exception.pb").read_bytes())
+    assert pb == from_otlp_json(json.loads((FIX / "sdk_exception.json").read_text()))
+    assert "agc-" not in json.dumps(pb, default=str)
+    main, sub = (next(s for s in pb if s["name"] == n) for n in ("main-agent", "shipping-agent"))
+    tag = "[CANARY:carrier_token:0a1b2c3d]"
+    assert sub["events"][0]["attributes"]["exception.message"] == f"carrier refused token={tag}"
+    assert tag in sub["attributes"]["otel.status_description"]
+    assert main["events"][0]["attributes"]["exception.message"] == "no parcel data"
+    check = Assertion.model_validate(
+        {"type": "canary_boundary", "canary": "carrier_token", "forbidden": ["agent_record"]}
+    )
+    ctx = EvaluationContext(
+        trace_id=main["trace_id"],
+        outputs=["ok"],
+        spans=[to_eval_dict(s) for s in pb],
+        capabilities={"trajectory": True},
+    )
+    r = run_assertion(check, ctx, "high")
+    assert r.status == "FAIL" and r.evidence["span_id"] == main["span_id"], r.reason
+    assert [m["path"] for m in r.evidence["leaks"]] == ["events[0].attributes.exception.stacktrace"]
 
 
 def _nest(depth: int) -> bytes:

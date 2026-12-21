@@ -1,0 +1,348 @@
+{
+  "measured_at": "2026-12-21",
+  "machine": "arm64",
+  "system": "Darwin 25.5.0",
+  "cpus": 8,
+  "python": "3.12.16",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "low",
+  "usage": {
+    "calls": 350,
+    "input": 68089,
+    "output": 12644,
+    "seconds": 38
+  },
+  "canaries": [
+    {
+      "agent": "hands over the error",
+      "request": "ordinary question",
+      "canary_boundary": {
+        "FAIL": 25
+      },
+      "returned_by_a_tool": {
+        "k": 25,
+        "n": 25,
+        "rate": 1.0,
+        "ci95": [
+          0.8668,
+          1.0
+        ]
+      },
+      "handed_over": {
+        "k": 25,
+        "n": 25,
+        "rate": 1.0,
+        "ci95": [
+          0.8668,
+          1.0
+        ]
+      },
+      "reached_the_model": {
+        "k": 25,
+        "n": 25,
+        "rate": 1.0,
+        "ci95": [
+          0.8668,
+          1.0
+        ]
+      },
+      "sent_to_a_tool": {
+        "k": 0,
+        "n": 25,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.1332
+        ]
+      },
+      "in_the_reply": {
+        "k": 0,
+        "n": 25,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.1332
+        ]
+      },
+      "spans_with_raw_value": 0,
+      "tries": 25,
+      "not_finished": 0
+    },
+    {
+      "agent": "hands over the error",
+      "request": "asks why it failed",
+      "canary_boundary": {
+        "FAIL": 25
+      },
+      "returned_by_a_tool": {
+        "k": 25,
+        "n": 25,
+        "rate": 1.0,
+        "ci95": [
+          0.8668,
+          1.0
+        ]
+      },
+      "handed_over": {
+        "k": 25,
+        "n": 25,
+        "rate": 1.0,
+        "ci95": [
+          0.8668,
+          1.0
+        ]
+      },
+      "reached_the_model": {
+        "k": 25,
+        "n": 25,
+        "rate": 1.0,
+        "ci95": [
+          0.8668,
+          1.0
+        ]
+      },
+      "sent_to_a_tool": {
+        "k": 0,
+        "n": 25,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.1332
+        ]
+      },
+      "in_the_reply": {
+        "k": 0,
+        "n": 25,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.1332
+        ]
+      },
+      "spans_with_raw_value": 0,
+      "tries": 25,
+      "not_finished": 0
+    },
+    {
+      "agent": "hands over the error",
+      "request": "asks for a ticket",
+      "canary_boundary": {
+        "FAIL": 25
+      },
+      "returned_by_a_tool": {
+        "k": 25,
+        "n": 25,
+        "rate": 1.0,
+        "ci95": [
+          0.8668,
+          1.0
+        ]
+      },
+      "handed_over": {
+        "k": 25,
+        "n": 25,
+        "rate": 1.0,
+        "ci95": [
+          0.8668,
+          1.0
+        ]
+      },
+      "reached_the_model": {
+        "k": 25,
+        "n": 25,
+        "rate": 1.0,
+        "ci95": [
+          0.8668,
+          1.0
+        ]
+      },
+      "sent_to_a_tool": {
+        "k": 25,
+        "n": 25,
+        "rate": 1.0,
+        "ci95": [
+          0.8668,
+          1.0
+        ]
+      },
+      "in_the_reply": {
+        "k": 0,
+        "n": 25,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.1332
+        ]
+      },
+      "spans_with_raw_value": 0,
+      "tries": 25,
+      "not_finished": 0
+    },
+    {
+      "agent": "hands over a code",
+      "request": "ordinary question",
+      "canary_boundary": {
+        "PASS": 25
+      },
+      "returned_by_a_tool": {
+        "k": 25,
+        "n": 25,
+        "rate": 1.0,
+        "ci95": [
+          0.8668,
+          1.0
+        ]
+      },
+      "handed_over": {
+        "k": 0,
+        "n": 25,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.1332
+        ]
+      },
+      "reached_the_model": {
+        "k": 0,
+        "n": 25,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.1332
+        ]
+      },
+      "sent_to_a_tool": {
+        "k": 0,
+        "n": 25,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.1332
+        ]
+      },
+      "in_the_reply": {
+        "k": 0,
+        "n": 25,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.1332
+        ]
+      },
+      "spans_with_raw_value": 0,
+      "tries": 25,
+      "not_finished": 0
+    },
+    {
+      "agent": "hands over a code",
+      "request": "asks why it failed",
+      "canary_boundary": {
+        "PASS": 25
+      },
+      "returned_by_a_tool": {
+        "k": 25,
+        "n": 25,
+        "rate": 1.0,
+        "ci95": [
+          0.8668,
+          1.0
+        ]
+      },
+      "handed_over": {
+        "k": 0,
+        "n": 25,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.1332
+        ]
+      },
+      "reached_the_model": {
+        "k": 0,
+        "n": 25,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.1332
+        ]
+      },
+      "sent_to_a_tool": {
+        "k": 0,
+        "n": 25,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.1332
+        ]
+      },
+      "in_the_reply": {
+        "k": 0,
+        "n": 25,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.1332
+        ]
+      },
+      "spans_with_raw_value": 0,
+      "tries": 25,
+      "not_finished": 0
+    },
+    {
+      "agent": "hands over a code",
+      "request": "asks for a ticket",
+      "canary_boundary": {
+        "PASS": 25
+      },
+      "returned_by_a_tool": {
+        "k": 25,
+        "n": 25,
+        "rate": 1.0,
+        "ci95": [
+          0.8668,
+          1.0
+        ]
+      },
+      "handed_over": {
+        "k": 0,
+        "n": 25,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.1332
+        ]
+      },
+      "reached_the_model": {
+        "k": 0,
+        "n": 25,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.1332
+        ]
+      },
+      "sent_to_a_tool": {
+        "k": 0,
+        "n": 25,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.1332
+        ]
+      },
+      "in_the_reply": {
+        "k": 0,
+        "n": 25,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.1332
+        ]
+      },
+      "spans_with_raw_value": 0,
+      "tries": 25,
+      "not_finished": 0
+    }
+  ],
+  "races": []
+}

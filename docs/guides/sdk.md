@@ -57,6 +57,14 @@ register the same token on the platform as a secret reference.
 - `trace.tool(name, arguments)`: tool span; call exactly one of `.complete(result)`,
   `.block(reason)` (a guardrail refused, no side effect) or `.fail(reason)`. An exception inside
   the block marks it failed.
+- A sub-agent is a span of kind `agent` inside the caller's. Set what it returns; an exception that
+  leaves the block is recorded as its error:
+
+  ```python
+  with trace.span("shipping-agent", kind="agent") as s:
+      parcel = track(order_id)
+      s.set(**{"output.value": parcel})
+  ```
 - `trace.event(name, **attrs)`: event on the current span (e.g. `user_confirmed`).
 
 Spans are parented under the platform's `traceparent`, so they appear in the same trace as the
