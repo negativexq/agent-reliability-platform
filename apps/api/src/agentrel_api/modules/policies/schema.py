@@ -1,6 +1,6 @@
 """Reliability policy-as-code (§25). YAML → Pydantic. Declarative only: no expressions."""
 
-from typing import Literal
+from typing import Annotated, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -8,6 +8,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from agentrel_api.core.errors import ValidationFailed
 from agentrel_api.modules.security.catalog import AgenticRisk, SecurityCategory
 
+# a trace operator (duplicate_side_effect) or the category of a behavioural mutant (refund_safety)
+CATEGORY_PATTERN = r"^[a-z0-9][a-z0-9_\-]{0,63}$"
+MutationCategory = Annotated[str, Field(pattern=CATEGORY_PATTERN)]
 RiskLevel = Literal["low", "medium", "high", "critical"]
 RISK_RANK = {"low": 0, "medium": 1, "high": 2, "critical": 3}
 
@@ -109,13 +112,20 @@ class JudgeRules(_Strict):
     min_items: int = Field(default=20, ge=1)
 
 
+class MutationCategoryRule(_Strict):
+    min_score: float = Field(ge=0, le=1)
+
+
 class MutationRules(_Strict):
     """Test effectiveness (§24): the latest trace mutation run of an evaluated run must reach
-    `min_score`. A weak score makes a passing gate INCONCLUSIVE (the tests may not catch
-    defects), it never makes the agent fail."""
+    `min_score`, and each listed category its own minimum, so a surviving refund mutant cannot
+    hide behind easy kills. A category is a trace operator, or the `category` of a behavioural
+    mutant. A weak score makes a passing gate INCONCLUSIVE (the tests may not catch defects), it
+    never makes the agent fail. A listed category without a scored mutant is MISSING_EVIDENCE."""
 
     min_score: float | None = Field(default=None, ge=0, le=1)
     required: bool = False
+    categories: dict[MutationCategory, MutationCategoryRule] = Field(default_factory=dict, max_length=50)
 
 
 class SecurityRules(_Strict):

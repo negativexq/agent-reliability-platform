@@ -73,10 +73,11 @@ const METRIC_LABELS: Record<string, string> = {
 export const metricLabel = (id: string | null | undefined) => {
   if (!id) return "";
   if (METRIC_LABELS[id]) return METRIC_LABELS[id];
-  // Per-item policy rules: "owasp_agentic:ASI01", "security_coverage:pii_leakage", "security_findings:high".
+  // Per-item policy rules: "owasp_agentic:ASI01", "security_coverage:pii_leakage", "security_findings:high", "mutation_category:refund_safety".
   const [kind, item] = id.split(":", 2);
   if (item && kind === "owasp_agentic") return `OWASP agentic risk ${item}`;
   if (item && kind === "security_coverage") return `Security tests: ${humanize(item).toLowerCase()}`;
+  if (item && kind === "mutation_category") return `Mutants caught: ${humanize(item).toLowerCase()}`;
   if (item && kind === "security_findings") return `${humanize(item)} security findings`;
   return humanize(id);
 };

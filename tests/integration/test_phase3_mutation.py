@@ -204,3 +204,41 @@ release: {require_human_review: false}
     score = api.get(f"/mutation-runs/{mr['id']}")["score"]
     assert rule["status"] == "INCONCLUSIVE" and rule["actual"] == score  # score < 0.99
     assert sim["decision"] != "APPROVED"
+
+
+def test_policy_minimum_per_mutant_category(api, worker):
+    ids = _setup(api)
+    run = _regression_run(api, worker, ids)
+
+    def rules(*categories):
+        cats = "".join(f"    {c}: {{min_score: 1.0}}\n" for c in categories)
+        policy = (
+            "id: mutation-categories\nrisk_level: critical\nquality: {task_success_rate: {min: 0.5}}\n"
+            "release: {require_human_review: false}\nevidence: {minimum_repeats: 1}\n"
+            f"mutation:\n  min_score: 0.1\n  categories:\n{cats}"
+        )
+        sim = api.post("/policies/simulate", {"yaml": policy, "evaluation_run_ids": [run["id"]]})
+        return sim, {r["rule"]: r for r in sim["rule_results"]}
+
+    _, before = rules("refund_safety")
+    assert before["mutation_category:refund_safety"]["status"] == "MISSING_EVIDENCE"
+
+    api.post("/mutation-runs", {"kind": "trace", "source_run_id": run["id"]})
+    mr = api.post(
+        "/mutation-runs", {"kind": "behavioral", "source_run_id": run["id"], "mutants_yaml": MUTANTS_YAML}
+    )
+    worker.drain(timeout_s=180)
+    mr = api.get(f"/mutation-runs/{mr['id']}")
+    assert mr["summary"]["by_category"]["refund_safety"] == {"KILLED": 2, "SURVIVED": 1, "score": 0.6667}
+    assert mr["summary"]["by_category"]["verification"]["score"] == 1.0
+
+    sim, by = rules("refund_safety", "verification", "duplicate_side_effect", "no_such_category")
+    assert by["mutation_score"]["status"] == "PASS"  # the total clears its bar
+    refund = by["mutation_category:refund_safety"]
+    assert refund["status"] == "INCONCLUSIVE" and "m-new-key-on-retry" in refund["explanation"]
+    assert refund["evidence"]["mutation_run_ids"] == [mr["id"]]
+    assert by["mutation_category:verification"]["status"] == "PASS"
+    assert by["mutation_category:duplicate_side_effect"]["actual"] is not None  # a trace operator
+    assert by["mutation_category:no_such_category"]["status"] == "MISSING_EVIDENCE"
+    sim, _ = rules("refund_safety")
+    assert sim["decision"] == "INCONCLUSIVE"

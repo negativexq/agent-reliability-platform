@@ -87,6 +87,10 @@ release:
 - `mutation: {min_score, required}` adds the `mutation_score` rule from the latest completed
   trace mutation run of the evaluated runs: missing → `MISSING_EVIDENCE` (required) or
   `NOT_APPLICABLE`; below `min_score` → `INCONCLUSIVE`, never `FAIL` ([mutation-lab.md](mutation-lab.md)).
+- `mutation.categories: {refund_safety: {min_score: 1.0}}` adds a `mutation_category:<name>` rule
+  per category, a trace operator or the `category` of behavioural mutants, over the latest trace
+  and behavioural mutation runs of the evaluated runs: below its minimum → `INCONCLUSIVE`, naming
+  the survivors; no killed or surviving mutant → `MISSING_EVIDENCE`.
 - `cost_per_run_usd` is the mean cost of one execution, in USD, over the evaluated runs. Each
   execution's cost comes from its trace: the cost its spans report (`agentrel.cost_usd`,
   `gen_ai.usage.cost`, `llm.cost.total`), or their tokens (OpenTelemetry GenAI or OpenInference)

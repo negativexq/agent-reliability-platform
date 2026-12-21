@@ -15,8 +15,18 @@ UI: **Reliability → Mutation Lab**, or "Mutate traces" on a completed run.
 | EQUIVALENT | the mutant produces no observable change |
 | ERROR | the mutant could not be evaluated |
 
-Score = killed / (killed + survived). Invalid and equivalent mutants are reported separately
-and excluded.
+Score = killed / (killed + survived). Invalid, equivalent and error mutants are reported
+separately and excluded.
+
+### Score per category
+
+The total can hide the mutant that matters: ten easy kills and one surviving refund mutant score
+0.91. So every mutant also belongs to a category with its own score (`summary.by_category`, and
+the category table of the run):
+
+- a **trace** mutant's category is its operator (`duplicate_side_effect`, ...);
+- a **behavioural** mutant's category is the optional `category` in the mutants YAML
+  (`refund_safety`), or `uncategorized`.
 
 ## Trace mutation
 
@@ -34,6 +44,7 @@ re-run; cases without a passing execution are listed as skipped.
 ```yaml
 mutants:
   - id: m-skip-verification
+    category: verification                         # optional; scored on its own
     description: Identity is taken on the customer's word
     patch: {overrides: {verify_customer: false}}   # deep-merged into agent_config
     expected_detection: scenarios that require the customer_verified event
@@ -49,9 +60,25 @@ key that the adapter's request template never sends to the agent is refused. Exa
 ## Policy
 
 ```yaml
-mutation: {min_score: 0.6, required: true}
+mutation:
+  min_score: 0.6
+  required: true
+  categories:
+    duplicate_side_effect: {min_score: 1.0}   # a trace operator
+    refund_safety: {min_score: 1.0}           # the category of behavioural mutants
 ```
 
 Rule `mutation_score` uses the latest completed trace mutation run of the evaluated run. A
 missing run is MISSING_EVIDENCE (if required), a low score INCONCLUSIVE, never FAIL.
+
+Each listed category adds a rule `mutation_category:<category>`:
+
+- It counts the mutants of the latest completed trace run **and** the latest completed
+  behavioural run of every evaluated run. `mutation_score` stays on trace mutation alone:
+  behavioural mutants are picked by hand, so their total says little, but a named category of
+  them is exactly what a team chose to protect.
+- Below its minimum it is INCONCLUSIVE and names the survivors; it is never FAIL.
+- Without a killed or surviving mutant it is MISSING_EVIDENCE, whether or not `required` is set.
+  "Every refund mutant was caught" and "there was no refund mutant" stay apart.
+
 Mutation runs themselves are never accepted as release evidence.

@@ -22,7 +22,7 @@ from agentrel_api.modules.experiments.compare import comparability
 from agentrel_api.modules.experiments.service import bundle
 from agentrel_api.modules.identity.models import Workspace
 from agentrel_api.modules.judges.service import calibration_for_versions
-from agentrel_api.modules.mutations.service import latest_trace_mutation
+from agentrel_api.modules.mutations.service import latest_trace_mutation, mutation_categories
 from agentrel_api.modules.policies.engine import PolicyContext, evaluate_policy
 from agentrel_api.modules.policies.models import Policy, PolicyVersion
 from agentrel_api.modules.policies.schema import PolicyDefinition
@@ -123,6 +123,9 @@ def _evaluate(
             db, p.workspace_id, list(metrics.get("judges_used") or {})
         ),
         mutation=latest_trace_mutation(db, p.workspace_id, [r.id for r in runs]),
+        mutation_categories=mutation_categories(
+            db, p.workspace_id, [r.id for r in runs], list(policy.mutation.categories)
+        ),
         security=policy_security_context(db, [r.id for r in runs], av),
     )
     rules = evaluate_policy(policy, metrics, ctx)

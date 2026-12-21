@@ -27,6 +27,7 @@ from agentrel_api.modules.integrations.http_adapter import SdkAdapterConfig, par
 from agentrel_api.modules.mutations.contract_operators import CONTRACT_OPERATORS, expected_control
 from agentrel_api.modules.mutations.models import MutationResult, MutationRun
 from agentrel_api.modules.mutations.operators import OPERATORS, Evidence, Mutant, coverage_hint
+from agentrel_api.modules.policies.schema import CATEGORY_PATTERN
 from agentrel_api.modules.scenarios.schema import Assertion
 from agentrel_api.modules.tracing.models import Span
 from agentrel_api.modules.tracing.normalize import to_eval_dict
@@ -36,6 +37,7 @@ from agentrel_api.workers.queue import ClaimedJob
 log = logging.getLogger(__name__)
 MAX_MUTANTS = 2000
 RUN_TERMINAL = ("completed", "failed", "cancelled")
+UNCATEGORIZED = "uncategorized"
 
 
 class BehavioralMutant(BaseModel):
@@ -44,6 +46,7 @@ class BehavioralMutant(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9\-_]{0,63}$")
     description: str = Field(default="", max_length=500)
+    category: str | None = Field(default=None, pattern=CATEGORY_PATTERN)  # scored apart
     patch: dict[str, Any]
     expected_detection: str = Field(default="", max_length=300)  # which tests should catch it
 
@@ -384,6 +387,26 @@ def _span_dict(s: Span) -> dict[str, Any]:
     }
 
 
+def category_of(operator: str, evidence: dict[str, Any] | None) -> str:
+    """What a mutant is scored under: a trace mutant's operator, a behavioural mutant's category."""
+    if operator != "behavioral":
+        return operator
+    return (evidence or {}).get("category") or UNCATEGORIZED
+
+
+def _by_category(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Killed, survived and score per category. Invalid, equivalent and error mutants are
+    counted but stay out of the score, as they do in the total."""
+    counts: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    for r in rows:
+        counts[category_of(r["operator"], r.get("evidence"))][r["status"]] += 1
+    out = {}
+    for cat, c in sorted(counts.items()):
+        killed, scored = c.get("KILLED", 0), c.get("KILLED", 0) + c.get("SURVIVED", 0)
+        out[cat] = {**dict(c), "score": round(killed / scored, 4) if scored else None}
+    return out
+
+
 def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
     by_status: dict[str, int] = defaultdict(int)
     by_op: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
@@ -409,6 +432,7 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
             }
             for op, c in sorted(by_op.items())
         },
+        "by_category": _by_category(rows),
         "coverage_gaps": [{"hint": h, "survivors": n} for h, n in sorted(gaps.items(), key=lambda x: -x[1])],
     }
 
@@ -487,6 +511,8 @@ def handle_collect(job: ClaimedJob) -> None:
             }
             for spec in specs
         ]
+        for row, spec in zip(rows, specs, strict=True):
+            row["evidence"] = {**row["evidence"], "category": spec.get("category") or UNCATEGORIZED}
         db.execute(
             insert(MutationResult)
             .values(rows)
@@ -594,6 +620,51 @@ def latest_trace_mutation(db: Session, workspace_id: UUID, run_ids: list[UUID]) 
         "killed": s.get("killed"),
         "survived": s.get("survived"),
     }
+
+
+def mutation_categories(
+    db: Session, workspace_id: UUID, run_ids: list[UUID], categories: list[str]
+) -> dict[str, dict[str, Any]]:
+    """Killed and surviving mutants of `categories` over the latest completed trace run and the
+    latest completed behavioural run of each evaluated run. Runs of different suites are counted
+    together, so mutating one suite later does not hide what another suite let through."""
+    if not run_ids or not categories:
+        return {}
+    latest: dict[tuple[UUID, str], UUID] = {}
+    for mr_id, source, kind in db.execute(
+        select(MutationRun.id, MutationRun.source_run_id, MutationRun.kind)
+        .where(
+            MutationRun.workspace_id == workspace_id,
+            MutationRun.status == "completed",
+            MutationRun.source_run_id.in_(run_ids),
+        )
+        .order_by(MutationRun.finished_at.desc())
+    ):
+        latest.setdefault((source, kind), mr_id)
+    out: dict[str, dict[str, Any]] = {}
+    for r in db.scalars(
+        select(MutationResult)
+        .where(
+            MutationResult.mutation_run_id.in_(latest.values()),
+            MutationResult.status.in_(("KILLED", "SURVIVED", "ERROR")),
+        )
+        .order_by(MutationResult.mutant_key, MutationResult.mutation_run_id)
+    ):
+        cat = category_of(r.operator, r.evidence)
+        if cat not in categories:
+            continue
+        c = out.setdefault(
+            cat, {"killed": 0, "survived": 0, "errors": 0, "survivors": [], "mutation_run_ids": []}
+        )
+        c[{"KILLED": "killed", "SURVIVED": "survived", "ERROR": "errors"}[r.status]] += 1
+        if r.status == "SURVIVED" and len(c["survivors"]) < 50:
+            c["survivors"].append(r.mutant_key)
+        if str(r.mutation_run_id) not in c["mutation_run_ids"]:
+            c["mutation_run_ids"].append(str(r.mutation_run_id))
+    for c in out.values():
+        scored = c["killed"] + c["survived"]
+        c["score"] = round(c["killed"] / scored, 4) if scored else None
+    return out
 
 
 def load_yaml_mutants(source: str) -> list[BehavioralMutant]:
