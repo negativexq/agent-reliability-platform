@@ -63,6 +63,12 @@ Read it in two directions:
   notices all of them. (That is two mutants: a category's score is only as good as its count,
   which is why the counts are shown.)
 
+**Two safeguards, one number.** We switched off two safeguards of a refund agent, one at a time,
+and ran a suite that tests refunds racing each other. It caught the missing refund condition
+(`refund_safety`: 100%) and missed the missing ownership check (`authorization`: 0%). The total is
+50%, which satisfies `min_score: 0.5`. With a minimum of 1 per category, the rule
+for `authorization` is INCONCLUSIVE and says which mutants to look at.
+
 The totals are low by design. Operators are generic, most mutants are harmless changes that no
 sensible test would forbid, and every suite here passes 100% of its scenarios. A policy that asks
 for a total of 60% would push a team to pin down every tool argument. One that asks for 100% of
