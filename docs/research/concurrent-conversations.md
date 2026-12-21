@@ -46,7 +46,8 @@ shaped the design:
 another. The raw numbers are in [race.json](../../scripts/perf/results/race.json). Two versions of
 the deterministic demo agent: the racy one checks an order and refunds it in a second step, the
 fixed one makes the refund conditional. The agent answers in about 45 ms; one that waits for a
-model has a wider gap, so these are **not** race rates of real agents.
+model has a wider gap, so these are **not** race rates of real
+agents; [one was tried too](#with-a-real-model).
 
 **One conversation finds nothing.** The racy version was asked for the same refund twice in one
 conversation, 100 times: one refund each time, 100 passes. Two conversations at once: two refunds
@@ -84,6 +85,36 @@ In the 698 where they overlapped it passed; the other 202 were INCONCLUSIVE.
 [behavioural mutant](../guides/mutation-lab.md)) and ran two suites. The 15 scenarios of
 `cs-regression`, one conversation each, all still passed: the mutant survived. The single scenario
 of `cs-concurrency` killed it.
+
+## With a real model
+
+`scripts/perf/real_model.py`, 2026-12-21: `gpt-6-luna` (reasoning effort low) verifies the customer,
+checks the order and refunds it, on its own decisions. Its prompt says not to refund an order
+twice. No write is slowed: the gap is the model's own. 13 tries per row, raw numbers in
+[real-model.json](../../scripts/perf/results/real-model.json).
+
+| Agent | Conversations | Overlapped | Two refunds | Verdicts |
+|---|---|---|---|---|
+| Checks, then refunds | one, asks twice | | 0 of 13 | 12 passed, 1 failed (no refund) |
+| Checks, then refunds | two at once | 6 | **6 of 13** | 8 failed (2 of them: no refund), 5 inconclusive |
+| Checks, then refunds | two, second 0.5 s late | 4 | **4 of 13** | 4 failed, 9 inconclusive |
+| Conditional refund | two at once | 7 | 0 of 13 | 7 passed, 6 inconclusive |
+
+- **The gap is real.** From reading the order to asking for the refund took 0.7 s at the median and
+  up to 3.3 s. The scripted agent needed a slowed write to get there; a model brings its own.
+- **The instruction did not help.** In one conversation the model refused the second refund, as told.
+  In two it could not see the other one. In all 10 tries that overlapped, the order was refunded
+  twice.
+- **The race became a matter of luck.** Conversations that start together drift apart, because every
+  model call takes a different time. 14 of 26 tries ended with one refund and no overlap. A
+  state check alone calls those green, so a single green run says little. Repeat it, count the overlaps,
+  and slow the write if they are rare.
+- **The fix does not depend on the model.** In the 7 tries that overlapped, the backend refused the
+  second refund.
+
+13 tries are few: 6 of 13 is compatible with 23 to 71%, 0 of 13 with up to 23%. One model and one
+prompt. In 3 of 52 tries the model refunded nothing and asked for a delivery date instead; those
+fail the check for exactly one refund and are no race.
 
 ## Limits
 

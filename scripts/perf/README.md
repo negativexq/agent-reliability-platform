@@ -54,6 +54,19 @@ AGENTREL_API_KEY=... uv run python scripts/perf/mutation_categories.py \
 
 Results: [docs/research/mutation-categories.md](../../docs/research/mutation-categories.md).
 
+## With a real model
+
+`real_model.py` repeats the canary and race measurements with a model making the decisions, on the
+demo backend's synthetic data. It costs model calls (about 360,000 tokens and a minute with the
+defaults) and starts no new try after `--max-tokens`:
+
+```bash
+LLM_API_KEY=... uv run --env-file .env python scripts/perf/real_model.py \
+    --json scripts/perf/results/real-model.json
+```
+
+`LLM_MODEL` and `LLM_BASE_URL` choose another model behind an OpenAI Responses API.
+
 ## The tool gateway
 
 `gateway.py` measures what a signed receipt costs a tool call: signing, the spool's fsync and

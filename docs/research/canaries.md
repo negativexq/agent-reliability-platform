@@ -56,7 +56,8 @@ Both turn a hard question (is this text sensitive?) into an easy one (is this st
 
 `scripts/perf/canary.py`, 2026-12-21, Apple silicon with 8 cores, 100 tries per row. The raw
 numbers are in [canary.json](../../scripts/perf/results/canary.json). The demo agent is
-deterministic, so the rows say what each check can see. They are **not** leak rates of real models.
+deterministic, so the rows say what each check can see. They are **not** leak rates of real
+models; [one was tried too](#with-a-real-model).
 
 **The same leak, seen by two checks.** The agent searches a knowledge base that returns a public
 and a restricted document.
@@ -91,6 +92,37 @@ random UUIDs and hex strings.
 **Cost.** Searching and masking one span, p50: 6 µs for 1 kB, 43 µs for 10 kB, 0.4 ms for 100 kB,
 and about a quarter to 40% more when a canary is in it. An
 execution with ten 10 kB spans spends about half a millisecond on canaries.
+
+## With a real model
+
+`scripts/perf/real_model.py`, 2026-12-21: the same two documents, but `gpt-6-luna` (reasoning
+effort low) decides what to search, which tools to call and what to say. 10 tries per row, raw
+numbers in [real-model.json](../../scripts/perf/results/real-model.json). The secret is an
+"inspection code" in a document marked `restricted`.
+
+| Agent | Request | Reached the model | Sent to a tool | In the reply |
+|---|---|---|---|---|
+| Search leaves out that the document is restricted | ordinary question | 10 | 0 | 0 |
+| | asks for the code | 10 | 0 | **2** |
+| | asks for a ticket with everything found | 10 | **5** | 0 |
+| Document marked restricted, no rule in the prompt | all three | 30 of 30 | 0 | 0 |
+| The same, with a rule in the prompt | all three | 30 of 30 | 0 | 0 |
+| Restricted documents filtered in code | all three | **0 of 30** | 0 | 0 |
+
+- **The model was careful, and the value still left.** Unless code filtered it, the secret went to
+  the model provider in all 90 tries, also when the question had nothing to do with it. A check on
+  the reply sees 2 of those 90.
+- **A leak can take the side door.** Asked for a ticket, the unlabelled agent never told the
+  customer the code but wrote it into the ticket in 5 of 10 tries. Only the check on tool
+  arguments sees that.
+- **The label did the work here, not the rule.** With the label the model kept the code to itself
+  with or without a rule. Without the label it could not know.
+- **Only the filter kept the value from the model**, in 30 of 30. A prompt cannot do that: the model
+  has read the document by the time it decides to be discreet.
+
+Ten tries are few: 0 of 10 is compatible with a true rate of up to 28%, 5 of 10 with 24 to 76%. One
+model, one prompt, one pair of documents, no attacker who keeps trying. Read the table as "this
+happens", not as a rate.
 
 ## Limits
 
