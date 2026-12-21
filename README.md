@@ -391,7 +391,7 @@ See the [CI/CD guide](docs/guides/ci-cd.md).
 | **Experiments & review** | Case-by-case comparison of two versions and a human review queue | [Experiments & review](docs/guides/experiments-and-review.md) |
 | **LLM judges** | Rubric judges on any OpenAI-compatible provider, calibrated against human labels before they count | [Judges & calibration](docs/guides/judges-and-calibration.md) |
 | **Chaos Lab** | Timeouts, HTTP errors, slow and partial responses in the agent, worker or any dependency | [Chaos Lab](docs/guides/chaos-lab.md) |
-| **Mutation Lab** | Behavioural and trace mutants that measure the strength of a suite | [Mutation Lab](docs/guides/mutation-lab.md) |
+| **Mutation Lab** | Behavioural and trace mutants that measure the strength of a suite | [Mutation Lab](docs/guides/mutation-lab.md) · [Why per category](docs/research/mutation-categories.md) |
 | **Security** | Adversarial suites across OWASP-style agent risks, findings per category, and each run's coverage of the OWASP Top 10 for Agentic Applications (a risk passes only when every category of it that ran was conclusive); policies can require risks with `required_owasp_agentic` | [Security testing](docs/guides/security-testing.md) |
 | **Personal data** | Masking before storage and before judge prompts, a workspace policy (email, phone, your own RE2 rules), masking inside the agent (SDK, OpenTelemetry exporter), `pii_leak` that still catches a masked leak, a retention period for production traces and deletion on request | [Personal data](docs/guides/personal-data.md) |
 | **Guardrails** | `agentrel-guardrails`, a deterministic runtime engine for input, tool and output controls with single-use capability tokens | [Guardrails](docs/guides/guardrails.md) |

@@ -28,6 +28,8 @@ the category table of the run):
 - a **behavioural** mutant's category is the optional `category` in the mutants YAML
   (`refund_safety`), or `uncategorized`.
 
+Why this exists, with measurements: [scores per category](../research/mutation-categories.md).
+
 ## Trace mutation
 
 `POST /api/v1/mutation-runs {"kind": "trace", "source_run_id": "...", "operators": [...]}`

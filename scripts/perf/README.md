@@ -42,6 +42,18 @@ uv run alembic upgrade head
 uv run python scripts/perf/pipeline.py --json pipeline-report.json
 ```
 
+## Mutation scores per category
+
+`mutation_categories.py` mutates the traces of three demo suites and prints each total next to its
+scores per category. It needs a running platform with the demo set up:
+
+```bash
+AGENTREL_API_KEY=... uv run python scripts/perf/mutation_categories.py \
+    --json scripts/perf/results/mutation-categories.json
+```
+
+Results: [docs/research/mutation-categories.md](../../docs/research/mutation-categories.md).
+
 ## The tool gateway
 
 `gateway.py` measures what a signed receipt costs a tool call: signing, the spool's fsync and
