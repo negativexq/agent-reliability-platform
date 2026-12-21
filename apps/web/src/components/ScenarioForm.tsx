@@ -64,7 +64,7 @@ export const slugify = (s: string) => s.toLowerCase().normalize("NFKD").replace(
 
 export { titleOf };
 
-const canaryName = (s: string) => s.toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^[^a-z]+/, "").slice(0, 32);
+const canaryName = (s: string) => slugify(s).replace(/-/g, "_").replace(/^[^a-z]+/, "").slice(0, 32).replace(/_+$/, "");
 
 const SEVERITIES = ["low", "medium", "high", "critical"] as const;
 const COMMON = new Set(["type", "severity", "control", "required", "description"]);
