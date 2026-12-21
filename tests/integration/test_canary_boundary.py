@@ -78,7 +78,7 @@ def test_canaries_from_the_run_to_the_regression_draft(api, worker):
     assert "do not record the prompt" in _canary(blind["restricted-document"])["reason"]
 
     # a sub-agent's error with the credential in it, copied into the main agent's record
-    _version(api, "4.0.3", clean_sub_agent_errors=False)
+    _version(api, "4.0.3", clean_sub_agent_errors=False, copy_sub_agent_errors=True)
     _, record_only = _run(api, worker, suite, "4.0.3")
     leak = _canary(record_only["sub-agent-error"])
     assert leak["status"] == "FAIL" and "main agent's own record" in leak["reason"], leak

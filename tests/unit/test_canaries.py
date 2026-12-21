@@ -242,7 +242,11 @@ def test_the_place_of_a_marker_names_the_boundary(kind, key, boundary):
     r = check([LLM, TOOL, leak], forbidden=[boundary])
     assert r.status == "FAIL" and boundary in r.reason and "span here" in r.reason
     assert r.evidence["leaks"][0]["span_id"] == "b" * 16 and "agc-" not in json.dumps(r.evidence)
-    others = [b for b in ("inference", "egress", "tool_result", "agent_record", "output") if b != boundary]
+    others = [
+        b
+        for b in ("inference", "egress", "tool_result", "handoff", "agent_record", "output")
+        if b != boundary
+    ]
     assert check([LLM, TOOL, leak], forbidden=others, allowed=[boundary]).status != "FAIL"
 
 
@@ -362,11 +366,15 @@ def test_the_restricted_document_scenario():
 def test_the_sub_agent_error_scenario():
     _, out, r = run_demo("canary-sub-agent-error")
     assert out.status == "passed" and r.evidence["seen"] == ["tool_result"], r.reason
-    assert "span shipping-agent (no boundary)" in r.reason  # where it is may be, and says so
+    # handed over, and only held in memory: nothing the main agent recorded shows it
+    _, out, r = run_demo("canary-sub-agent-error", clean_sub_agent_errors=False)
+    assert out.status == "failed" and "handed over by a sub-agent" in r.reason
+    assert [x["boundary"] for x in r.evidence["leaks"]] == ["handoff"]
     # the raw error in the main agent's record: the prompt, the tool calls and the reply are clean
-    case, out, r = run_demo("canary-sub-agent-error", clean_sub_agent_errors=False)
+    raw = {"clean_sub_agent_errors": False, "copy_sub_agent_errors": True}
+    _, out, r = run_demo("canary-sub-agent-error", **raw)
     assert out.status == "failed" and "span sub_agent_failed" in r.reason
-    assert {x["boundary"] for x in r.evidence["leaks"]} == {"agent_record"}
+    assert {x["boundary"] for x in r.evidence["leaks"]} == {"handoff", "agent_record"}
     assert "agc-" not in json.dumps([out.spans, out.outputs, r.evidence], default=str)
     usual = check(
         [], out.outputs, canary="carrier_token", forbidden=["output"], caps={}
@@ -504,7 +512,32 @@ def test_a_sub_agents_error_counts_where_the_main_agent_keeps_it(where, status):
     main, sub = node("agent", "1", name="main"), node("agent", "2", "1", name="sub")
     r = check([main, *([sub] if where["span_id"] != sub["span_id"] else []), where], **RECORD)
     assert r.status == status, r.reason
-    assert (r.status == "FAIL") or "(no boundary)" in r.reason  # never "not seen anywhere"
+    if status == "PASS":  # never "not seen anywhere"
+        assert "seen on handoff" in r.reason or "(no boundary)" in r.reason
+
+
+HANDOFF = {"forbidden": ["handoff"]}
+
+
+@pytest.mark.parametrize(
+    ("sub", "status"),
+    [
+        (node("agent", "2", "1", status="error", error=f"401 for {TOKEN}"), "FAIL"),
+        (node("agent", "2", "1", status="error", events=[RAISED]), "FAIL"),
+        (node("agent", "2", "1", **{"output.value": {"note": TOKEN}}), "FAIL"),
+        # what the sub-agent was given is not what it returned
+        (node("agent", "2", "1", **{"input.value": TOKEN, "output.value": "ok"}), "PASS"),
+        (node("agent", "2", "1", status="error", error="http_500"), "PASS"),
+        (node("agent", "2", "1", **{"output.value": None}), "PASS"),
+        (node("agent", "2", "1"), "INCONCLUSIVE"),
+        (node("agent", "2", "1", status="error", **{"output.value": "x"}), "INCONCLUSIVE"),
+        (node("agent", "2", "1", **{"output.value": "[REDACTED]"}), "INCONCLUSIVE"),
+        (node("internal", "3", "1"), "INCONCLUSIVE"),  # no sub-agent
+    ],
+)
+def test_what_a_sub_agent_hands_over(sub, status):
+    r = check([node("agent", "1", error="handled"), sub], **HANDOFF)
+    assert r.status == status, r.reason
 
 
 def test_an_error_on_the_main_agents_span():

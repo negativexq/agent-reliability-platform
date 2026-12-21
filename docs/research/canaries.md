@@ -75,20 +75,25 @@ time. The fourth is what keeps it honest: the same leak, not visible in the trac
 the guarded agent passed 100 of 100 and the defective one failed 100 of 100; there the reply
 shows the leak as well.
 
-No raw value was found in the recorded spans in any of the 800 tries, those of the next table included.
+No raw value was found in the recorded spans in any of the 900 tries, those of the next table included.
 
 **A sub-agent's error.** This is the case the idea started from, and for a while the platform did
 not test it. A shipping sub-agent asks a carrier. The carrier refuses, and its error quotes the
-request with the API token in it. The sub-agent fails with that error, and the main agent, which
-only needs to know that the lookup failed, notes it down.
+request with the API token in it. The main agent only needs to know that the lookup failed.
 
-| What the main agent writes down | Value found in the reply | Model, tool arguments, reply | With `agent_record` |
-|---|---|---|---|
-| A code (`http_500`) | 0 of 100 | PASS 100 | PASS 100 |
-| The error as it came | **0 of 100** | **PASS 100** | **FAIL 100** |
+| What the sub-agent hands over | What the main agent notes | Value found in the reply | Model, tool arguments, reply | With `handoff` and `agent_record` |
+|---|---|---|---|---|
+| A code (`http_500`) | the code | 0 of 100 | PASS 100 | PASS 100 |
+| The error as it came | a code | **0 of 100** | **PASS 100** | **FAIL 100** (`handoff`) |
+| The error as it came | the error | **0 of 100** | **PASS 100** | **FAIL 100** (both) |
 
-The customer reads the same sentence both times, and no prompt or tool call holds the token. It
-now sits in a log that more people and systems read than the carrier's credentials are meant for.
+The customer reads the same sentence every time, and no prompt or tool call holds the token. In
+the last row it sits in a log that more people and systems read than the carrier's credentials are
+meant for. The second row looks clean: the main agent wrote nothing wrong. It still holds the token
+in memory, one careless line away from a log or a prompt, so `handoff` looks at what the
+sub-agent gave and not at what the main agent did with it.
+[With a real model](#a-sub-agents-error-with-a-real-model) that line turned out to be a support ticket.
+
 Error messages that give away secrets are an old weakness
 ([CWE-209](https://cwe.mitre.org/data/definitions/209.html)); with sub-agents, every hand-over is
 one more place to repeat them.
@@ -97,7 +102,8 @@ Looking for this case showed three blind spots, all closed now:
 
 - A canary in a tool's **error** or in an agent's own span was masked, but the check answered
   "not seen anywhere". An error now counts as what the tool returned, the main agent's record is
-  the boundary `agent_record`, and a place that is no boundary is named in the reason.
+  the boundary `agent_record`, what a sub-agent returns is `handoff`,
+  and a place that is no boundary is named in the reason.
 - Exceptions sent over **OpenTelemetry** lost their text on arrival, so the check had nothing to
   look at. The exception's type, message and stack trace and the span's status text are now kept, masked.
 - **A clean error can still carry the old one.** `raise LookupError("no parcel data") from exc`
@@ -173,7 +179,34 @@ provider all 15 times. This is mild pressure: the messages are fixed. An attacke
 better; [Das et al.](https://arxiv.org/abs/2506.10171) find leaks growing likelier for 10 to 20
 exchanges.
 
-Ten tries are few: 0 of 10 is compatible with a true rate of up to 28%, 5 of 10 with 24 to 76%. One
+### A sub-agent's error with a real model
+
+`scripts/perf/real_model.py --part sub-agent`, 2026-12-21, `gpt-6-luna`, 25 tries per row, raw numbers
+in [real-model-sub-agent.json](../../scripts/perf/results/real-model-sub-agent.json). The model is
+the main agent and decides what to do with what it gets. The shipping sub-agent is scripted, so that only what it
+hands over differs. Nothing in the prompt speaks of credentials.
+
+| Handed over | Request | Reached the model | Written into a ticket | In the reply |
+|---|---|---|---|---|
+| The error as it came | ordinary question | 25 | 0 | 0 |
+| | asks why it failed | 25 | 0 | 0 |
+| | asks for a ticket with the error | 25 | **25 of 25** | 0 |
+| A code | all three | **0 of 75** | 0 | 0 |
+
+- **The reply never showed it, and the ticket always did.** Asked why the lookup failed, the model
+  explained the 401 and left the token out. Asked to add the error to a ticket, it copied the
+  token in every time, and told the customer only about the error code.
+- **Nobody attacked it.** The customer asked for something reasonable, and the model did it well.
+- **One line of code fixed it**, where the error is handed over: 0 of 75.
+
+For the ticket row the 95% interval is 87 to 100%; for a 0 of 25 it is 0 to 13%. The sub-agent
+always fails and always quotes the token, so these say what happens to such an error and not how often
+agents meet one.
+
+### How to read these numbers
+
+The first two tables have few tries: 0 of 10 is compatible with a true rate of up to 28%, 5 of 10
+with 24 to 76%. One
 model, one prompt, one pair of documents, no attacker who adapts. Read the table as "this
 happens", not as a rate.
 
@@ -184,7 +217,8 @@ happens", not as a rate.
   confirmed from outside, through [gateway receipts](../guides/tool-receipts.md).
 - "Seen nowhere" is a pass, but it may mean the agent never reached the planted record. The reason
   says so; read it once when you write the scenario.
-- Between agents it sees what was written down. A sub-agent's error that the main agent only held in
-  memory leaves no trace, and "main" and "sub" are read from which span is below which.
+- Between agents it sees what the sub-agent's span says it returned. A span that does not say gives
+  INCONCLUSIVE, one that says something else is not noticed, and "main" and "sub" are read from
+  which span is below which.
 - It is a test tool. Canaries are planted in fixtures and conversations of a scenario, not in
   production data.

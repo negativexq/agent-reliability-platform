@@ -152,10 +152,11 @@ Stated plainly so nobody mistakes them for features.
   What a model was sent is the agent's own
   account (`self_reported`): a trace that leaves out the prompt is INCONCLUSIVE, a trace that
   shows a false one is not noticed.
-- **Between agents, a canary is followed only through the trace.** `agent_record` finds a value the
-  main agent wrote down. A sub-agent's error that the main agent only held in memory, or whose
-  spans do not hang below the main agent's, is not seen as such. Messages between agents have no
-  boundary of their own.
+- **Between agents, a canary is followed only through the trace.** `handoff` reads what a
+  sub-agent's span says it returned, `agent_record` what the main agent wrote down. An agent that
+  leaves something out of its trace, or reports something else, is not noticed, and a sub-agent
+  whose span does not hang below the caller's counts as a main agent. What the caller sends to a
+  sub-agent has no boundary of its own. Nothing scans the agent's own log files.
 - **Injection detection is a pattern heuristic** (Turkish + English); trivially evaded by
   paraphrase. It is a signal, never the boundary.
 - **The platform proxies no tool calls.** Enforcement in front of production tools is the

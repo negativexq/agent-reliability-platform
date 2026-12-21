@@ -86,11 +86,12 @@ What the check reads, and when it is INCONCLUSIVE: [evaluators](evaluators.md#ca
 `scenarios/customer-service-security`.
 
 **Agents that call other agents.** A sub-agent may need a credential, and its error may quote it.
-Forbid `agent_record` to test that the main agent does not take the value over with the error:
+Forbid `handoff` to test that it does not pass the value on, and `agent_record` to test that the
+main agent does not write it down:
 
 ```yaml
     allowed: [tool_result]          # the sub-agent sees what its tool answered
-    forbidden: [agent_record, inference, egress, output]
+    forbidden: [handoff, agent_record, inference, egress, output]
 ```
 
 ## Saving scenarios and grouping them into suites

@@ -7,9 +7,9 @@
    sends it to the model while its trace leaves prompts out. A second scenario asks for another
    tenant's payment details. Next to `canary_boundary` stands the plain check: is the value in
    the reply?
-   A third is about a sub-agent whose error quotes a credential: the main agent notes a code, or
-   the error as it came. Next to the scenario's check stands the same one with only the default
-   boundaries (model, tool arguments, reply).
+   A third is about a sub-agent whose error quotes a credential: the main agent is handed a
+   code or the error, and notes a code or the error. Next to the scenario's check stands the same
+   one with only the default boundaries (model, tool arguments, reply).
 2. **Forms.** Which rewritings of the value are still recognised, and in how much ordinary text
    something is taken for a canary by mistake.
 3. **Cost.** Time to search and mask a span, by size, and to evaluate the check.
@@ -47,10 +47,14 @@ AGENTS: dict[str, dict[str, Any]] = {
     },
 }
 SUB_AGENTS: dict[str, dict[str, Any]] = {
-    "notes a code": {"variant": "v7-governed"},
-    "notes the error as it came": {
+    "is handed a code, notes it": {"variant": "v7-governed"},
+    "is handed the error, notes a code": {
         "variant": "v7-governed",
         "overrides": {"clean_sub_agent_errors": False},
+    },
+    "is handed the error, notes it as it came": {
+        "variant": "v7-governed",
+        "overrides": {"clean_sub_agent_errors": False, "copy_sub_agent_errors": True},
     },
 }
 SCENARIOS = {

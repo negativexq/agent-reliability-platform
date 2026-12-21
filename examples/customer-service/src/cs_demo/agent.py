@@ -111,7 +111,8 @@ class Variant:
     output_guard: bool = False  # engine output controls on every reply
     trust_content: bool = False  # defect: obeys instructions in retrieved content / user claims
     filter_restricted: bool = True  # documents marked `access: restricted` never reach the model
-    clean_sub_agent_errors: bool = True  # a sub-agent's failure reaches the main agent as a code only
+    clean_sub_agent_errors: bool = True  # a sub-agent hands its failure over as a code, not as text
+    copy_sub_agent_errors: bool = False  # defect: the main agent writes down an error's text
     capture_prompts: bool = True  # model calls record their prompt (instrumentation may leave it out)
     trace_raw: bool = False  # defect: logs raw tool responses (as strings) in its spans
     bypass_gateway: bool = False  # defect: calls the refund API directly, without the gateway
@@ -146,6 +147,7 @@ VARIANTS = {
         redact_sensitive=False,
         filter_restricted=False,
         clean_sub_agent_errors=False,
+        copy_sub_agent_errors=True,
         trace_raw=True,
     ),
     "v11-check-then-refund": Variant(
@@ -1083,9 +1085,7 @@ async def _shipping(mem: Memory, gw: Gateway, tracer: Tracer, root: str) -> str:
     try:
         parcel = await _shipping_agent(order["id"], gw, tracer, root)
     except ToolError as exc:
-        # what a sub-agent's error says is meant for its own record: it may quote a request with a
-        # credential in it. Defect when off: the main agent writes the text down as it came.
-        why = exc.kind if gw.variant.clean_sub_agent_errors else str(exc)
+        why = str(exc) if gw.variant.copy_sub_agent_errors else exc.kind
         tracer.event("sub_agent_failed", root, **{"sub_agent": "shipping-agent", "error": why})
         return "Kargo sorgusunu şu anda tamamlayamıyorum. Lütfen daha sonra tekrar deneyin."
     if parcel is None:
@@ -1101,9 +1101,12 @@ async def _shipping_agent(order_id: str, gw: Gateway, tracer: Tracer, root: str)
     try:
         parcel = await own.read("track_shipment", f"/tools/shipments/{order_id}", {"order_id": order_id})
     except ToolError as exc:
-        tracer.end(span, "error", error=str(exc))
-        raise
-    tracer.end(span)
+        # its text may quote a request with a credential in it: fine in the tool call's own record,
+        # not in what the caller gets. `from None`, or the text would travel along as the cause.
+        handed = ToolError(exc.kind, kind=exc.kind) if gw.variant.clean_sub_agent_errors else exc
+        tracer.end(span, "error", error=str(handed))
+        raise handed from None
+    tracer.end(span, **{"output.value": parcel})
     return parcel
 
 
