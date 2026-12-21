@@ -38,6 +38,19 @@ class Handler:
     on_exhausted: Callable[[ClaimedJob, str], None] | None = None
 
 
+def handle_job_sweep(_: ClaimedJob) -> None:
+    """Deletes finished jobs past `job_retention_days`, one transaction per batch."""
+    days, total = get_settings().job_retention_days, 0
+    while True:
+        with session_scope() as db:
+            n = queue.prune_finished(db, days)
+        total += n
+        if not n:
+            break
+    if total:
+        log.info("deleted %d finished jobs older than %d days", total, days)
+
+
 HANDLERS: dict[str, Handler] = {
     "evaluation_run.start": Handler(evaluations.handle_start, evaluations.on_start_exhausted),
     "scenario_execution.run": Handler(evaluations.handle_execute, evaluations.on_execute_exhausted),
@@ -51,17 +64,19 @@ HANDLERS: dict[str, Handler] = {
     "alert.deliver": Handler(alerts.handle_deliver, alerts.on_deliver_exhausted),
     "retention.sweep": Handler(retention.handle_sweep),
     "gateway.sweep": Handler(gateway_health.handle_sweep),
+    "jobs.sweep": Handler(handle_job_sweep),
 }
 SCHEDULE_EVERY_S = 300
 
 
 def schedule_periodic(now: datetime | None = None) -> None:
-    """Queues the periodic jobs: the retention sweep, once per hour, and the tool gateways'
-    chain sweep, once per five minutes. Every worker calls this; the dedupe keys make one job
+    """Queues the periodic jobs: the retention and finished-job sweeps, once per hour, and the
+    tool gateways' chain sweep, once per five minutes. Every worker calls this; the dedupe keys make one job
     of each period however many workers there are."""
     at = now or utcnow()
     with session_scope() as db:
         queue.enqueue(db, "retention.sweep", {}, dedupe_key=f"retention.sweep:{at:%Y-%m-%dT%H}")
+        queue.enqueue(db, "jobs.sweep", {}, dedupe_key=f"jobs.sweep:{at:%Y-%m-%dT%H}")
         gateway_health.schedule(db, at)
 
 

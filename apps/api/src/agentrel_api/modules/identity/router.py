@@ -7,8 +7,9 @@ People sign in with an email and password, or with an API key they already have.
 
 import contextlib
 import secrets
+import threading
 import time
-from collections import defaultdict, deque
+from collections import deque
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -64,8 +65,31 @@ def key_out(
 
 
 # Failed sign-ins per email in this process: after MAX_FAILURES within WINDOW seconds, wait.
-MAX_FAILURES, WINDOW = 10, 600
-_failures: dict[str, deque[float]] = defaultdict(deque)
+# Ordered by the latest failure and bounded: anyone can send any number of made-up emails.
+MAX_FAILURES, WINDOW, MAX_TRACKED = 10, 600, 10_000
+_failures: dict[str, deque[float]] = {}
+_failures_lock = threading.Lock()
+
+
+def _recent_failures(email: str, now: float) -> int:
+    with _failures_lock:
+        return sum(now - t <= WINDOW for t in _failures.get(email, ()))
+
+
+def _note_failure(email: str, now: float) -> None:
+    with _failures_lock:
+        times = _failures.pop(email, None) or deque(maxlen=MAX_FAILURES)
+        times.append(now)
+        _failures[email] = times
+        while len(_failures) > MAX_TRACKED or now - next(iter(_failures.values()))[-1] > WINDOW:
+            del _failures[next(iter(_failures))]
+
+
+def _forget_failures(email: str) -> None:
+    with _failures_lock:
+        _failures.pop(email, None)
+
+
 # Expired or revoked sessions are kept this long (for `/me` and the audit trail), then deleted
 # when their user next signs in.
 SESSION_RETENTION = timedelta(days=1)
@@ -156,11 +180,8 @@ def sign_in(
 ) -> dict[str, Any]:
     _refuse_foreign_origin(request)
     email = body.email.strip().lower()
-    recent = _failures[email]
     now = time.monotonic()
-    while recent and now - recent[0] > WINDOW:
-        recent.popleft()
-    if len(recent) >= MAX_FAILURES:
+    if _recent_failures(email, now) >= MAX_FAILURES:
         raise TooManyAttempts("Too many failed sign-ins for this email. Try again in a few minutes.")
     user = db.scalar(select(User).where(func.lower(User.email) == email))
     membership = (
@@ -169,9 +190,9 @@ def sign_in(
         else None
     )
     if not verify_password(body.password, user.password_hash if user else None) or membership is None:
-        recent.append(now)
+        _note_failure(email, now)
         raise Unauthorized("Wrong email or password.")
-    recent.clear()
+    _forget_failures(email)
     assert user is not None  # verify_password fails without a stored hash
     session = _open_session(db, request, response, membership.workspace_id, user.id)
     p = Principal(membership.workspace_id, user.id, user.email, membership.role, None, session_id=session.id)
@@ -342,6 +363,12 @@ LIMITS: list[tuple[str, str, str, str]] = [
         "Attempts per background job",
         "count",
         "How often a failed job is retried before it is marked failed.",
+    ),
+    (
+        "job_retention_days",
+        "Finished jobs kept",
+        "days",
+        "Background jobs that ended longer ago are deleted. Runs, results and the audit log stay.",
     ),
     (
         "worker_concurrency",

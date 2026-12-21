@@ -272,6 +272,9 @@ Stated plainly so nobody mistakes them for features.
   password link themselves. A person belongs to one workspace. Removing a member revokes every
   API key they own in it, including telemetry and gateway keys: issue those under a service
   member if they must outlive a person.
+- **Sign-in throttling is per email and per API process.** Ten failures in ten minutes lock an email
+  for the rest of that window. The count is kept in memory, for the 10,000 emails that failed last:
+  a restart forgets it, and two replicas count separately. There is no limit per address.
 - **Single-node worker scheduling**: no autoscaling and no per-workspace quotas. Claims are
   fair between workspaces at the same priority (the one with fewest running jobs goes next), but
   one workspace can still use every worker while no other workspace has work queued, and a
