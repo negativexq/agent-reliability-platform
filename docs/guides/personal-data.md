@@ -38,7 +38,9 @@ Presidio). Use a workspace rule for identifiers with a fixed shape.
 
 ## Where the platform masks
 
-- **Ingested traces**, native and OTLP: span names, attributes and events.
+- **Ingested traces**, native and OTLP: span names, attributes and events. Over OTLP an exception's
+  type, message and stack trace and the span's status text are kept; other events keep only their
+  name and time.
 - **Test runs**: the spans of each execution, the stored replies, inputs and structured
   outputs, the state snapshots read from the system of record, check results and their
   evidence. Checks run on the values as read; what is stored, shown and exported is masked.

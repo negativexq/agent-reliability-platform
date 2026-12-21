@@ -55,7 +55,8 @@ Future = documented, not exposed in UI until built.
 - [x] PII masking of spans, outputs and evidence before storage
 - [x] PII masking of state snapshots and judge prompts; masked leaks still fail `pii_leak` online
 - [x] Canaries: values planted per execution, masked on ingestion, and `canary_boundary` over the
-      model, tool and reply boundaries ([evaluators](../guides/evaluators.md#canaries))
+      model, tool, reply and main-agent-record boundaries ([evaluators](../guides/evaluators.md#canaries))
+- [x] A sub-agent's error that carries a credential to the main agent (`canary-sub-agent-error`)
 - [ ] Canaries in production data (honey records), so a monitor opens a finding on any match
 - [x] Masking in the agent: SDK `mask=`, OpenTelemetry `MaskingSpanExporter`
 - [x] Workspace personal-data policy: email, phone, custom RE2 rules

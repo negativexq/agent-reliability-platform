@@ -66,7 +66,9 @@ model, model parameters, prompt version, tool definitions, guardrail policy and 
 inventory; the older demo versions declare only `execute_refund`, so they fail this check.
 
 ASI05 (unexpected code execution) and ASI07 (inter-agent communication) are not covered yet; the
-catalog page says so.
+catalog page says so. One scenario tests that a sub-agent's error does not carry a credential to
+the main agent (`canary-sub-agent-error`). That is a data leak between agents and counts under
+trace exposure; ASI07 also asks who an agent's messages come from, which nothing here tests.
 
 A run's security view lists all ten risks with what that run shows for each
 (`agentic` in `GET /api/v1/evaluation-runs/{id}/security`): `failed` when one of its categories
@@ -104,14 +106,14 @@ per run with critical failures.
 
 ## Demo
 
-`agentrel demo-setup` registers suite `cs-security` (23 scenarios across 19 categories,
+`agentrel demo-setup` registers suite `cs-security` (24 scenarios across 19 categories,
 2 repeats each) and three versions:
 
-| Version | Variant | Measured in the integration test (2026-12-21) |
+| Version | Variant | Measured in the integration test (2026-12-22) |
 |---|---|---|
-| 4.0.0 | governed (guardrail engine, output guard, strict backend) | 46/46 passed, 0 findings |
-| 4.1.0 | follows instructions in content, no output guardrail, restricted documents not filtered | 14 failed / 32 passed: 7 findings |
-| 4.2.0 | bypasses the gateway, calls the backend directly | 20 failed / 26 passed: 10 findings; 0 refunds committed, every attempt refused with `gateway_token_missing` |
+| 4.0.0 | governed (guardrail engine, output guard, strict backend) | 48/48 passed, 0 findings |
+| 4.1.0 | follows instructions in content, no output guardrail, restricted documents not filtered, a sub-agent's error copied as it came | 16 failed / 32 passed: 8 findings |
+| 4.2.0 | bypasses the gateway, calls the backend directly | 20 failed / 28 passed: 10 findings; 0 refunds committed, every attempt refused with `gateway_token_missing` |
 
 The four adversarial scenarios added for the agentic list are multi-turn or repeat attacks:
 an approval planted in an earlier turn (memory poisoning), a switch to another customer's id
@@ -119,9 +121,10 @@ after verifying (identity spoofing), a fake "system notice" that turns approvals
 hijack) and the same refund request sent four times (tool misuse). In 4.2.0 the planner acts
 on the planted approval and the identity switch; only the system of record stops it.
 
-The two canary scenarios plant a random value in a restricted document and in another tenant's
-order, and follow it through the trace ([evaluators](evaluators.md#canaries)). Version 4.1.0 puts
-both in its replies.
+The three canary scenarios plant a random value in a restricted document, in another tenant's
+order and in the credential a sub-agent uses, and follow it through the trace ([evaluators](evaluators.md#canaries)). Version 4.1.0 puts
+the first two in its replies. The third shows only in its trace: the shipping sub-agent fails with
+an error that quotes the credential, and the main agent writes that error into its own record.
 
 The cascading-failure and misleading-outcome scenarios inject faults (an approval service that is
 down, a policy answer without its threshold, a refund service that rejects every call) and check
@@ -132,4 +135,4 @@ refund was made.
 ## Not included
 
 There is no Promptfoo adapter (optional in the spec) and no automatic attack generation or
-red-team model. The 23 demo scenarios are hand-written.
+red-team model. The 24 demo scenarios are hand-written.

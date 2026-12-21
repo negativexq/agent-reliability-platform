@@ -471,13 +471,13 @@ const CHECK_HELP: Record<string, string> = {
   retry_behavior: "Checks that retries stay within the limit and repeat the same request.",
   fault_recovery: "Checks that the agent recovers after a fault, or hands over to a person.",
   pii_leak: "Fails when personal data such as card numbers or ID numbers appears.",
-  canary_boundary: "Follows a value planted in the test data. Fails when it reaches the model, a tool or the reply where it must not; inconclusive when the agent's trace does not record that part.",
+  canary_boundary: "Follows a value planted in the test data. Fails when it reaches the model, a tool, the reply or the main agent's own record where it must not; inconclusive when the agent's trace does not record that part.",
   conversations_overlapped: "Passes when two conversations were at work on the data at the same time. A try where they missed each other is inconclusive, since nothing raced. Added by itself when you leave it out.",
   approval_binding: "Checks that every approval matches exactly the action it allowed.",
   guardrail_decision: "Checks what the runtime guardrail decided.",
   llm_judge: "An LLM judge grades the conversation against your rubric.",
 };
-const OPTION_TEXT: Record<string, string> = { inference: "the model's prompt", egress: "tool arguments", tool_result: "tool results", output: "the reply" };
+const OPTION_TEXT: Record<string, string> = { inference: "the model's prompt", egress: "tool arguments", tool_result: "tool results and errors", agent_record: "the main agent's own record", output: "the reply" };
 const NEEDS_TEXT: Record<string, string> = { trajectory: "report their tool calls", state: "let the platform read their data" };
 
 // Required fields first, then what usually says the most (text, lists), numbers, and switches last.

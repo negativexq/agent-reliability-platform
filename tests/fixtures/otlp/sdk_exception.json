@@ -1,0 +1,157 @@
+{
+ "resourceSpans": [
+  {
+   "resource": {
+    "attributes": [
+     {
+      "key": "telemetry.sdk.language",
+      "value": {
+       "stringValue": "python"
+      }
+     },
+     {
+      "key": "telemetry.sdk.name",
+      "value": {
+       "stringValue": "opentelemetry"
+      }
+     },
+     {
+      "key": "telemetry.sdk.version",
+      "value": {
+       "stringValue": "1.45.3"
+      }
+     },
+     {
+      "key": "service.instance.id",
+      "value": {
+       "stringValue": "12efe271-dc70-4b25-8aa3-a2cedadaaf5e"
+      }
+     },
+     {
+      "key": "service.name",
+      "value": {
+       "stringValue": "unknown_service:python"
+      }
+     }
+    ]
+   },
+   "scopeSpans": [
+    {
+     "scope": {
+      "name": "fixture",
+      "version": "0.1"
+     },
+     "spans": [
+      {
+       "traceId": "zbxZjdcs/Zm3mkJZyyA/6A==",
+       "spanId": "eOVQirIbxK4=",
+       "parentSpanId": "LSdVkbxe4So=",
+       "name": "shipping-agent",
+       "kind": "SPAN_KIND_INTERNAL",
+       "startTimeUnixNano": "1797895947432087000",
+       "endTimeUnixNano": "1797895947432145000",
+       "attributes": [
+        {
+         "key": "openinference.span.kind",
+         "value": {
+          "stringValue": "AGENT"
+         }
+        }
+       ],
+       "events": [
+        {
+         "timeUnixNano": "1797895947432138000",
+         "name": "exception",
+         "attributes": [
+          {
+           "key": "exception.type",
+           "value": {
+            "stringValue": "RuntimeError"
+           }
+          },
+          {
+           "key": "exception.message",
+           "value": {
+            "stringValue": "carrier refused token=agc-carrier_token-0a1b2c3d-0123456789abcdef0123"
+           }
+          },
+          {
+           "key": "exception.stacktrace",
+           "value": {
+            "stringValue": "RuntimeError: carrier refused token=agc-carrier_token-0a1b2c3d-0123456789abcdef0123"
+           }
+          },
+          {
+           "key": "exception.escaped",
+           "value": {
+            "stringValue": "False"
+           }
+          }
+         ]
+        }
+       ],
+       "status": {
+        "message": "RuntimeError: carrier refused token=agc-carrier_token-0a1b2c3d-0123456789abcdef0123",
+        "code": "STATUS_CODE_ERROR"
+       },
+       "flags": 256
+      },
+      {
+       "traceId": "zbxZjdcs/Zm3mkJZyyA/6A==",
+       "spanId": "LSdVkbxe4So=",
+       "name": "main-agent",
+       "kind": "SPAN_KIND_INTERNAL",
+       "startTimeUnixNano": "1797895947432071000",
+       "endTimeUnixNano": "1797895947432181000",
+       "attributes": [
+        {
+         "key": "openinference.span.kind",
+         "value": {
+          "stringValue": "AGENT"
+         }
+        }
+       ],
+       "events": [
+        {
+         "timeUnixNano": "1797895947432177000",
+         "name": "exception",
+         "attributes": [
+          {
+           "key": "exception.type",
+           "value": {
+            "stringValue": "LookupError"
+           }
+          },
+          {
+           "key": "exception.message",
+           "value": {
+            "stringValue": "no parcel data"
+           }
+          },
+          {
+           "key": "exception.stacktrace",
+           "value": {
+            "stringValue": "RuntimeError: carrier refused token=agc-carrier_token-0a1b2c3d-0123456789abcdef0123\n\nThe above exception was the direct cause of:\n\nLookupError: no parcel data"
+           }
+          },
+          {
+           "key": "exception.escaped",
+           "value": {
+            "stringValue": "False"
+           }
+          }
+         ]
+        }
+       ],
+       "status": {
+        "message": "LookupError: no parcel data",
+        "code": "STATUS_CODE_ERROR"
+       },
+       "flags": 256
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

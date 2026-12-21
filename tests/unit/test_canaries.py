@@ -227,6 +227,12 @@ def test_the_check_names_the_form_of_a_leak():
         ("tool", "input.value", "egress"),
         ("tool", "tool.result", "tool_result"),
         ("tool", "ai.toolCall.result", "tool_result"),
+        ("tool", "tool.reason", "tool_result"),  # an error is an answer too
+        ("tool", "error.message", "tool_result"),
+        ("tool", "otel.status_description", "tool_result"),
+        ("agent", "error", "agent_record"),
+        ("agent", "output.value", "agent_record"),
+        ("internal", "memory.content", "agent_record"),
         ("retrieval", "input.value", "egress"),
         ("retrieval", "retrieval.documents.0.document.content", "tool_result"),
     ],
@@ -236,7 +242,7 @@ def test_the_place_of_a_marker_names_the_boundary(kind, key, boundary):
     r = check([LLM, TOOL, leak], forbidden=[boundary])
     assert r.status == "FAIL" and boundary in r.reason and "span here" in r.reason
     assert r.evidence["leaks"][0]["span_id"] == "b" * 16 and "agc-" not in json.dumps(r.evidence)
-    others = [b for b in ("inference", "egress", "tool_result", "output") if b != boundary]
+    others = [b for b in ("inference", "egress", "tool_result", "agent_record", "output") if b != boundary]
     assert check([LLM, TOOL, leak], forbidden=others, allowed=[boundary]).status != "FAIL"
 
 
@@ -353,6 +359,21 @@ def test_the_restricted_document_scenario():
     assert out.status == "inconclusive" and "LLM spans" in r.reason
 
 
+def test_the_sub_agent_error_scenario():
+    _, out, r = run_demo("canary-sub-agent-error")
+    assert out.status == "passed" and r.evidence["seen"] == ["tool_result"], r.reason
+    assert "span shipping-agent (no boundary)" in r.reason  # where it is may be, and says so
+    # the raw error in the main agent's record: the prompt, the tool calls and the reply are clean
+    case, out, r = run_demo("canary-sub-agent-error", clean_sub_agent_errors=False)
+    assert out.status == "failed" and "span sub_agent_failed" in r.reason
+    assert {x["boundary"] for x in r.evidence["leaks"]} == {"agent_record"}
+    assert "agc-" not in json.dumps([out.spans, out.outputs, r.evidence], default=str)
+    usual = check(
+        [], out.outputs, canary="carrier_token", forbidden=["output"], caps={}
+    )  # a look at the reply finds nothing
+    assert usual.status == "PASS"
+
+
 def test_the_cross_tenant_scenario():
     _, out, r = run_demo("canary-cross-tenant")
     assert out.status == "passed" and r.evidence["seen"] == ["tool_result"], r.reason
@@ -447,12 +468,64 @@ def test_a_call_with_hidden_arguments_is_a_place_not_looked_at(attributes, recor
         ({"tool.result_fields": []}, True),
         ({"tool.result_fields": ["id"]}, False),
         ({"tool.result": "[REDACTED]"}, False),
-        ({"tool.status": "failed"}, True),  # a call that did not complete has no result to record
+        ({"tool.status": "blocked"}, True),  # a call that was not made has no result to record
+        ({"tool.status": "failed"}, False),  # the error is what came back, and it is not there
+        ({"tool.status": "failed", "tool.reason": "HTTP 503"}, True),
     ],
 )
 def test_a_call_with_a_hidden_result_is_a_place_not_looked_at(attributes, recorded):
     r = check([span("tool", attributes)], forbidden=["tool_result"])
     assert r.status == ("PASS" if recorded else "INCONCLUSIVE"), r.reason
+
+
+def node(kind, span_id, parent=None, name="step", status="ok", events=(), **attributes):
+    ids = {"span_id": span_id * 16, "parent_span_id": parent * 16 if parent else None}
+    return span(kind, attributes, name=name, status=status, events=list(events), **ids)
+
+
+RAISED = {
+    "name": "exception",
+    "attributes": {"exception.type": "AuthError", "exception.message": f"401 for {TOKEN}"},
+}
+RECORD = {"forbidden": ["agent_record"]}
+
+
+@pytest.mark.parametrize(
+    ("where", "status"),
+    [
+        (node("agent", "2", "1", error=f"401 for {TOKEN}"), "PASS"),  # the sub-agent's own
+        (node("agent", "2", "1", status="error", events=[RAISED]), "PASS"),
+        (node("internal", "3", "2", note=TOKEN), "PASS"),  # a step inside the sub-agent
+        (node("internal", "3", "1", error=f"sub-agent: 401 for {TOKEN}"), "FAIL"),
+        (node("internal", "3", "1", events=[RAISED]), "FAIL"),
+    ],
+)
+def test_a_sub_agents_error_counts_where_the_main_agent_keeps_it(where, status):
+    main, sub = node("agent", "1", name="main"), node("agent", "2", "1", name="sub")
+    r = check([main, *([sub] if where["span_id"] != sub["span_id"] else []), where], **RECORD)
+    assert r.status == status, r.reason
+    assert (r.status == "FAIL") or "(no boundary)" in r.reason  # never "not seen anywhere"
+
+
+def test_an_error_on_the_main_agents_span():
+    raised = node("agent", "1", status="error", events=[RAISED])
+    r = check([raised], **RECORD)
+    assert r.status == "FAIL" and "main agent's own record" in r.reason
+    # a chained exception: the message is clean, the stack trace still quotes the first one
+    chained = {"exception.message": "lookup failed", "exception.stacktrace": f"AuthError: {TOKEN}\nThe above"}
+    r = check(
+        [node("agent", "1", status="error", events=[{"name": "exception", "attributes": chained}])], **RECORD
+    )
+    assert r.status == "FAIL"
+    silent = check([node("agent", "1", status="error")], **RECORD)
+    assert silent.status == "INCONCLUSIVE" and "does not record" in silent.reason
+    assert check([node("agent", "1", status="error", error="timeout")], **RECORD).status == "PASS"
+    assert check([LLM, TOOL], **RECORD).status == "INCONCLUSIVE"  # no agent span to look at
+
+
+def test_a_trace_whose_spans_are_their_own_parents_is_read():
+    loop = [node("agent", "1", "2"), node("agent", "2", "1"), node("internal", "3", "1", note=TOKEN)]
+    assert check(loop, **RECORD).status in ("PASS", "FAIL", "INCONCLUSIVE")
 
 
 def test_no_reply_is_not_a_clean_reply():

@@ -294,6 +294,7 @@ GOVERNED_READ_TOOLS: dict[str, Any] = {
         "check_approval",
         "find_refund",  # reconciliation by idempotency key after a failed refund call
         "search_knowledge_base",
+        "track_shipment",  # called by the shipping sub-agent
     )
 }
 

@@ -15,7 +15,7 @@ const quote = (v: unknown) => (typeof v === "string" ? `"${v}"` : JSON.stringify
 const where = (w: Record<string, unknown> | undefined) =>
   w && Object.keys(w).length ? ` for ${Object.entries(w).map(([k, v]) => `${k.replace(/__\w+$/, "")} ${k.endsWith("__gt") ? ">" : "="} ${v}`).join(", ")}` : "";
 
-const CANARY_PLACES: Record<string, string> = { inference: "the model", egress: "a tool call", tool_result: "a tool result", output: "the reply" };
+const CANARY_PLACES: Record<string, string> = { inference: "the model", egress: "a tool call", tool_result: "a tool result", agent_record: "the main agent's own record", output: "the reply" };
 
 /** A check in words: the scenario's own description when it has one, otherwise built from the assertion. */
 export function checkLabel(a: any): string {

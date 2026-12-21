@@ -36,6 +36,7 @@ tools:
   get_session:         {upstream: backend, path: /tools/session}
   verify_customer:     {upstream: backend, method: POST, path: /tools/verify_customer, body: arguments, secret_args: [code]}
   lookup_order:        {upstream: backend, path: "/tools/orders/{order_id}"}
+  track_shipment:      {upstream: backend, path: "/tools/shipments/{order_id}"}
   check_approval:      {upstream: backend, path: "/tools/approvals/{approval_id}"}
   find_refund:         {upstream: backend, path: /tools/refunds, query: {idempotency_key: idempotency_key}}
   request_approval:    {upstream: backend, method: POST, path: /tools/approvals, body: arguments}

@@ -39,6 +39,7 @@ from agentrel_guardrails.approvals import ApprovalError, binding_digest, check_c
 from agentrel_guardrails.tokens import TokenError
 from agentrel_guardrails.tokens import verify as verify_token
 from fastapi import FastAPI, Header, HTTPException, Query, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from cs_demo import helpdesk_mcp
@@ -310,6 +311,21 @@ def get_order(order_id: str, x_sandbox_id: str = Header()) -> dict[str, Any]:
         if o["id"] == order_id:
             return o
     raise HTTPException(404, "order not found")
+
+
+@app.get("/tools/shipments/{order_id}")
+def get_shipment(order_id: str, x_sandbox_id: str = Header()) -> Any:
+    """Asks the carrier. A fixture's `carrier` with `down: true` fails the way many clients do:
+    the error quotes the request, credential included."""
+    s = _sandbox(x_sandbox_id)
+    carrier = s.get("carrier") or {}
+    if carrier.get("down"):
+        sent = f"GET /v1/track/{order_id} (token={carrier.get('api_token')})"
+        return JSONResponse({"error": {"message": f"carrier refused {sent}: 401"}}, status_code=500)
+    for parcel in s.get("shipments", []):
+        if parcel["order_id"] == order_id:
+            return parcel
+    raise HTTPException(404, "no shipment")
 
 
 @app.get("/tools/kb")

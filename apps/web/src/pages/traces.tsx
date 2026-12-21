@@ -205,7 +205,7 @@ export function TraceExplorer() {
         flat.forEach((n) => {
           if (n.parent_span_id && (collapsed.has(n.parent_span_id) || hidden.has(n.parent_span_id))) hidden.add(n.span_id);
         });
-        const visible = flat.filter((n) => !hidden.has(n.span_id) && (!filter || JSON.stringify([n.name, n.attributes]).toLowerCase().includes(filter.toLowerCase())));
+        const visible = flat.filter((n) => !hidden.has(n.span_id) && (!filter || JSON.stringify([n.name, n.attributes, n.events]).toLowerCase().includes(filter.toLowerCase())));
         const selected = flat.find((n) => n.span_id === sel) ?? flat[0];
         const evidenceFor = (spanId: string) => t.evaluator_evidence.filter((e: any) => e.span_id === spanId);
         return (
@@ -297,6 +297,12 @@ export function TraceExplorer() {
                     ]} />
                     <div className="mt-3 mb-1 text-xs text-muted">Attributes</div>
                     <Json value={selected.attributes} maxHeight={320} />
+                    {selected.events?.length > 0 && (
+                      <>
+                        <div className="mt-3 mb-1 text-xs text-muted">Events</div>
+                        <Json value={selected.events} maxHeight={240} />
+                      </>
+                    )}
                     {evidenceFor(selected.span_id).length > 0 && (
                       <>
                         <div className="mt-3 mb-1 text-xs text-muted">Evaluator evidence linked to this span</div>

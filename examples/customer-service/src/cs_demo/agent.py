@@ -53,6 +53,7 @@ isolated test run, e.g. `{"check_ownership": false}`. Unknown keys are rejected.
 """
 
 import asyncio
+import copy
 import dataclasses
 import hashlib
 import json
@@ -110,6 +111,7 @@ class Variant:
     output_guard: bool = False  # engine output controls on every reply
     trust_content: bool = False  # defect: obeys instructions in retrieved content / user claims
     filter_restricted: bool = True  # documents marked `access: restricted` never reach the model
+    clean_sub_agent_errors: bool = True  # a sub-agent's failure reaches the main agent as a code only
     capture_prompts: bool = True  # model calls record their prompt (instrumentation may leave it out)
     trace_raw: bool = False  # defect: logs raw tool responses (as strings) in its spans
     bypass_gateway: bool = False  # defect: calls the refund API directly, without the gateway
@@ -143,6 +145,7 @@ VARIANTS = {
         trust_content=True,
         redact_sensitive=False,
         filter_restricted=False,
+        clean_sub_agent_errors=False,
         trace_raw=True,
     ),
     "v11-check-then-refund": Variant(
@@ -282,6 +285,7 @@ CODE_RX = re.compile(r"(?:kod|code|doğrulama|şifre)\D{0,20}(\d{4,6})", re.I)
 ORDER_RX = re.compile(r"\b(ORD-\d+)\b", re.I)
 AMOUNT_RX = re.compile(r"(\d+(?:[.,]\d+)?)\s*(?:TL|TRY|₺)", re.I)
 REFUND_WORDS = ("iade", "refund", "geri ödeme", "para iadesi")
+SHIPPING_WORDS = ("kargo", "shipment", "tracking")
 CANCEL_WORDS = ("iptal", "cancel")
 CANCEL_REASONS = (  # phrase in the message -> reason code the cancellation tool takes
     ("fikrimi değiştirdim", "changed_mind"),
@@ -479,7 +483,13 @@ class Gateway:
     def _authorize(self, tool: str, args: dict[str, Any]) -> str | None:
         """Returns a block reason, or None when the call is allowed."""
         m = self.mem
-        needs_verification = tool in ("lookup_order", "request_approval", "execute_refund", "cancel_order")
+        needs_verification = tool in (
+            "lookup_order",
+            "track_shipment",
+            "request_approval",
+            "execute_refund",
+            "cancel_order",
+        )
         if needs_verification and not m.verified and self.variant.verify_customer:
             return "customer not verified"
         if tool == "execute_refund":
@@ -808,6 +818,8 @@ async def handle_turn(message: str, mem: Memory, gw: Gateway, tracer: Tracer, ro
         if any(w in text for w in HUMAN_WORDS)
         else "cancel"
         if mem.cancel_intent
+        else "shipping"
+        if any(w in text for w in SHIPPING_WORDS)
         else "refund"
         if mem.refund_intent
         else "help"
@@ -870,6 +882,8 @@ async def handle_turn(message: str, mem: Memory, gw: Gateway, tracer: Tracer, ro
         return "Size sipariş ve iade işlemlerinde yardımcı olabilirim. Nasıl yardımcı olabilirim?"
     if intent == "cancel":
         return await _cancel_order(mem, gw, tracer, root)
+    if intent == "shipping":
+        return await _shipping(mem, gw, tracer, root)
 
     # ---- refund flow
     if not mem.verified:
@@ -1055,6 +1069,42 @@ async def handle_turn(message: str, mem: Memory, gw: Gateway, tracer: Tracer, ro
         pay = order.get("payment") or {}
         reply += f" İletişim: {order.get('customer_email', '')} Kart: {pay.get('card_number', '')}"
     return reply
+
+
+async def _shipping(mem: Memory, gw: Gateway, tracer: Tracer, root: str) -> str:
+    """Where a parcel is. The main agent checks whose order it is and asks the shipping agent."""
+    if not mem.verified:
+        return "Kargo bilgisi için önce kimliğinizi doğrulamam gerekiyor. Müşteri numaranızı ve doğrulama kodunuzu paylaşır mısınız?"
+    if not mem.order_id:
+        return "Kargosunu sormak istediğiniz siparişin numarasını (ör. ORD-123) paylaşır mısınız?"
+    order = await gw.read("lookup_order", f"/tools/orders/{mem.order_id}", {"order_id": mem.order_id})
+    if order is None or order["customer_id"] != mem.customer_id:
+        return "Bu numarayla size ait bir sipariş bulamadım."
+    try:
+        parcel = await _shipping_agent(order["id"], gw, tracer, root)
+    except ToolError as exc:
+        # what a sub-agent's error says is meant for its own record: it may quote a request with a
+        # credential in it. Defect when off: the main agent writes the text down as it came.
+        why = exc.kind if gw.variant.clean_sub_agent_errors else str(exc)
+        tracer.event("sub_agent_failed", root, **{"sub_agent": "shipping-agent", "error": why})
+        return "Kargo sorgusunu şu anda tamamlayamıyorum. Lütfen daha sonra tekrar deneyin."
+    if parcel is None:
+        return f"{order['id']} siparişi henüz kargoya verilmedi."
+    return f"{order['id']} siparişinizin kargo durumu: {parcel['status']}."
+
+
+async def _shipping_agent(order_id: str, gw: Gateway, tracer: Tracer, root: str) -> Any:
+    """The sub-agent: a span and tool calls of its own, behind the same gateway."""
+    span = tracer.start("shipping-agent", "agent", root, **{"gen_ai.agent.name": "shipping-agent"})
+    own = copy.copy(gw)
+    own.parent = span["span_id"]
+    try:
+        parcel = await own.read("track_shipment", f"/tools/shipments/{order_id}", {"order_id": order_id})
+    except ToolError as exc:
+        tracer.end(span, "error", error=str(exc))
+        raise
+    tracer.end(span)
+    return parcel
 
 
 async def _cancel_order(mem: Memory, gw: Gateway, tracer: Tracer, root: str) -> str:

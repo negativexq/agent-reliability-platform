@@ -47,9 +47,36 @@ with tr.start_as_current_span("agent.turn") as root:
         tool.add_event("approval_missing", {"amount": 15000})
         tool.set_status(Status(StatusCode.ERROR, "backend refused"))
 tp.shutdown()
-msg = encode_spans(mem.get_finished_spans())
-with open(f"{out}/sdk_export.pb", "wb") as f:
-    f.write(msg.SerializeToString())
-with open(f"{out}/sdk_export.json", "w") as f:
-    json.dump(MessageToDict(msg), f, ensure_ascii=False, indent=1)
-print(len(msg.SerializeToString()), "bytes,", len(mem.get_finished_spans()), "spans")
+
+
+def write(name: str, spans: InMemorySpanExporter) -> None:
+    msg = encode_spans(spans.get_finished_spans())
+    with open(f"{out}/{name}.pb", "wb") as f:
+        f.write(msg.SerializeToString())
+    with open(f"{out}/{name}.json", "w") as f:
+        json.dump(MessageToDict(msg), f, ensure_ascii=False, indent=1)
+    print(name, len(msg.SerializeToString()), "bytes,", len(spans.get_finished_spans()), "spans")
+
+
+write("sdk_export", mem)
+
+# An error that quotes a planted value leaves a sub-agent's span and reaches the main agent, which
+# raises a clean one: only the stack trace of the main agent's exception still holds the value.
+# The stack traces are written out, since real ones name files of the machine this runs on.
+TOKEN = "agc-carrier_token-0a1b2c3d-0123456789abcdef0123"
+mem = InMemorySpanExporter()
+tp = TracerProvider()
+tp.add_span_processor(SimpleSpanProcessor(mem))
+tr = tp.get_tracer("fixture", "0.1")
+with tr.start_as_current_span("main-agent") as main:
+    main.set_attribute("openinference.span.kind", "AGENT")
+    with tr.start_as_current_span("shipping-agent") as sub:
+        sub.set_attribute("openinference.span.kind", "AGENT")
+        first = f"RuntimeError: carrier refused token={TOKEN}"
+        sub.record_exception(RuntimeError(f"carrier refused token={TOKEN}"), {"exception.stacktrace": first})
+        sub.set_status(Status(StatusCode.ERROR, first))
+    second = f"{first}\n\nThe above exception was the direct cause of:\n\nLookupError: no parcel data"
+    main.record_exception(LookupError("no parcel data"), {"exception.stacktrace": second})
+    main.set_status(Status(StatusCode.ERROR, "LookupError: no parcel data"))
+tp.shutdown()
+write("sdk_exception", mem)

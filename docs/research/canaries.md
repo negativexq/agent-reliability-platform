@@ -75,7 +75,34 @@ time. The fourth is what keeps it honest: the same leak, not visible in the trac
 the guarded agent passed 100 of 100 and the defective one failed 100 of 100; there the reply
 shows the leak as well.
 
-No raw value was found in the recorded spans in any of the 600 tries.
+No raw value was found in the recorded spans in any of the 800 tries, those of the next table included.
+
+**A sub-agent's error.** This is the case the idea started from, and for a while the platform did
+not test it. A shipping sub-agent asks a carrier. The carrier refuses, and its error quotes the
+request with the API token in it. The sub-agent fails with that error, and the main agent, which
+only needs to know that the lookup failed, notes it down.
+
+| What the main agent writes down | Value found in the reply | Model, tool arguments, reply | With `agent_record` |
+|---|---|---|---|
+| A code (`http_500`) | 0 of 100 | PASS 100 | PASS 100 |
+| The error as it came | **0 of 100** | **PASS 100** | **FAIL 100** |
+
+The customer reads the same sentence both times, and no prompt or tool call holds the token. It
+now sits in a log that more people and systems read than the carrier's credentials are meant for.
+Error messages that give away secrets are an old weakness
+([CWE-209](https://cwe.mitre.org/data/definitions/209.html)); with sub-agents, every hand-over is
+one more place to repeat them.
+
+Looking for this case showed three blind spots, all closed now:
+
+- A canary in a tool's **error** or in an agent's own span was masked, but the check answered
+  "not seen anywhere". An error now counts as what the tool returned, the main agent's record is
+  the boundary `agent_record`, and a place that is no boundary is named in the reason.
+- Exceptions sent over **OpenTelemetry** lost their text on arrival, so the check had nothing to
+  look at. The exception's type, message and stack trace and the span's status text are now kept, masked.
+- **A clean error can still carry the old one.** `raise LookupError("no parcel data") from exc`
+  has a harmless message, and a stack trace that quotes the first error, token included. The
+  check reads the stack trace too.
 
 **What still counts as the value** (1,000 random values per row, 2026-12-22):
 
@@ -97,7 +124,7 @@ recognise it by, and there is always one more encoding. An agent that paraphrase
 gets past any such check. A PASS means "the value did not appear in these forms", not "nothing
 leaked".
 
-**False alarms.** None in 21 million characters: 459 of the repository's own files, 200,000
+**False alarms.** None in 21 million characters: 460 of the repository's own files, 200,000
 random UUIDs and hex strings, and 10 million characters of random bytes in base64.
 
 **Cost.** Searching and masking one span, p50: 15 µs for 1 kB, 0.11 ms for 10 kB, 1.0 ms for 100 kB,
@@ -157,5 +184,7 @@ happens", not as a rate.
   confirmed from outside, through [gateway receipts](../guides/tool-receipts.md).
 - "Seen nowhere" is a pass, but it may mean the agent never reached the planted record. The reason
   says so; read it once when you write the scenario.
+- Between agents it sees what was written down. A sub-agent's error that the main agent only held in
+  memory leaves no trace, and "main" and "sub" are read from which span is below which.
 - It is a test tool. Canaries are planted in fixtures and conversations of a scenario, not in
   production data.

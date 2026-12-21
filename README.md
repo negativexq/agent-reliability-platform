@@ -73,7 +73,7 @@ of what the check finds, what it misses and what it costs.
 
 | | What goes wrong | What we measured |
 |---|---|---|
-| 🍯 **A secret that travels** | The agent reads a restricted document, sends it to the model or a tool, and answers politely. Plant a **honeytoken** (canary) and `canary_boundary` says how far it got, also when it was written in base64, hex or backwards. | A check on the reply found the leak in **0 of 100** tries, the canary in **100 of 100**. With a real model the secret reached the model in **90 of 90** tries, unless code filtered it out. [Why and how →](docs/research/canaries.md) |
+| 🍯 **A secret that travels** | The agent reads a restricted document, sends it to the model or a tool, and answers politely. Plant a **honeytoken** (canary) and `canary_boundary` says how far it got, also when it was written in base64, hex or backwards, or came up in a sub-agent's error. | A check on the reply found the leak in **0 of 100** tries, the canary in **100 of 100**. With a real model the secret reached the model in **90 of 90** tries, unless code filtered it out. [Why and how →](docs/research/canaries.md) |
 | 🏁 **Two conversations at once** | Two chats ask to refund the same order at the same moment. Both see it as refundable, both pay. Run them against one sandbox, and hold the first refund until the second is asked for. | With the second chat 10 ms late, the double refund showed in **2 of 100** tries. Held, it showed in **30 of 30**, even a full second late. With a real model and the second chat 2 s late: **0 of 9**, held **9 of 9**. [Why and how →](docs/research/concurrent-conversations.md) |
 | 🧬 **A test suite with one blind spot** | A good average mutation score hides that nobody would notice the one defect that matters. Score each category and give it its own minimum in the release policy. | A total of **50%** passed the gate while the missing ownership check went unnoticed: **0%** in its category. [Why and how →](docs/research/mutation-categories.md) |
 
@@ -413,7 +413,7 @@ See the [CI/CD guide](docs/guides/ci-cd.md).
 | Area | What you get | Guide |
 |---|---|---|
 | **Scenarios** | Fixtures, scripted or simulated conversations, faults and checks, built with forms or YAML | [Scenario YAML](docs/guides/scenario-yaml.md) · [Simulation](docs/guides/simulation.md) · [Why several conversations at once](docs/research/concurrent-conversations.md) |
-| **Evaluators** | 38 built-in checks on the reply, tool trajectory, trace and system-of-record diff, and planted secrets (honeytokens) followed to the model, a tool or the reply | [Evaluators](docs/guides/evaluators.md) · [Why canaries](docs/research/canaries.md) |
+| **Evaluators** | 38 built-in checks on the reply, tool trajectory, trace and system-of-record diff, and planted secrets (honeytokens) followed to the model, a tool, the reply or the main agent's own record | [Evaluators](docs/guides/evaluators.md) · [Why canaries](docs/research/canaries.md) |
 | **Suites & datasets** | Repeats, confidence intervals, baselines and regressions | [Testing strategy](docs/guides/testing-strategy.md) |
 | **Experiments & review** | Case-by-case comparison of two versions and a human review queue | [Experiments & review](docs/guides/experiments-and-review.md) |
 | **LLM judges** | Rubric judges on any OpenAI-compatible provider, calibrated against human labels before they count | [Judges & calibration](docs/guides/judges-and-calibration.md) |
