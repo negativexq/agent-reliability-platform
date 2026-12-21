@@ -10,7 +10,7 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -273,6 +273,23 @@ def defer(db: Session, j: ClaimedJob, reason: str, delay_s: float) -> bool:
         )
     )
     return bool(res.rowcount)  # type: ignore[attr-defined]
+
+
+FINISHED = ("succeeded", "failed", "cancelled")
+
+
+def prune_finished(db: Session, days: int, limit: int = 5000) -> int:
+    """Deletes one batch of jobs that ended more than `days` ago. Their dedupe keys go with them,
+    which is safe because delivery is at-least-once anyway: a handler that gets the same work
+    again finds it done."""
+    old = (
+        select(Job.id)
+        .where(Job.status.in_(FINISHED), Job.finished_at < utcnow() - timedelta(days=days))
+        .limit(limit)
+        .with_for_update(skip_locked=True)
+    )
+    res = db.execute(delete(Job).where(Job.id.in_(old)).execution_options(synchronize_session=False))
+    return res.rowcount or 0  # type: ignore[attr-defined]
 
 
 def cancel_where(db: Session, payload_key: str, value: str, kinds: tuple[str, ...]) -> int:

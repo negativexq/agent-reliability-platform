@@ -62,6 +62,10 @@ class Settings(BaseSettings):
     # twice and rely on a third attempt to finish.
     job_max_attempts: int = Field(default=3, ge=3, le=10)
 
+    # Finished jobs older than this are deleted by an hourly sweep. They are bookkeeping, not
+    # evidence: what a job did is recorded on its run, delivery or deployment.
+    job_retention_days: int = Field(default=30, ge=1, le=3650)
+
     # Hard ceilings for model usage (§17: no uncontrolled token usage).
     max_judge_calls_per_execution: int = 40
     # Ceiling on simulated-user turns. Scenarios may ask for fewer; the scenario schema already

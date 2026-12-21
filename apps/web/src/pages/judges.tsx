@@ -704,23 +704,23 @@ export function CalibrationRunDetail() {
               <FilterChips label="Item filter" options={["disagree", "inconclusive", "all"]} value={filter} onChange={setFilter} render={(k) => ({ disagree: "Disagreements", inconclusive: "Inconclusive", all: "All" } as Record<string, string>)[k]} />
             }>
               <div className="divide-y divide-line">
-                  <div className="grid w-full grid-cols-[5rem_6rem_4.5rem_7rem_minmax(0,1fr)_5.5rem] items-center gap-2 bg-subtle/50 px-3 py-1.5 text-[11.5px] font-medium text-muted" aria-hidden>
+                  <div className="grid w-full grid-cols-[minmax(0,1fr)_3.5rem_7rem_4.5rem] md:grid-cols-[5rem_6rem_4.5rem_7rem_minmax(0,1fr)_5.5rem] items-center gap-2 bg-subtle/50 px-3 py-1.5 text-[11.5px] font-medium text-muted" aria-hidden>
                     <span>Item</span>
-                    <span className="text-center">Human label</span>
-                    <span className="text-center" title="Score the judge gave, out of the top of its scale">Judge score</span>
+                    <span className="text-center">Human<span className="max-md:hidden"> label</span></span>
+                    <span className="text-center max-md:hidden" title="Score the judge gave, out of the top of its scale">Judge score</span>
                     <span className="text-center">Judge verdict</span>
-                    <span>Judge rationale</span>
+                    <span className="max-md:hidden">Judge rationale</span>
                     <span className="text-right">Agreement</span>
                   </div>
                   {rows.length === 0 && <Empty title={r.status !== "completed" && !(r.results ?? []).length ? (r.status === "failed" ? "No verdicts: the run failed before judging any item" : "No verdicts yet") : filter === "disagree" ? "The judge agrees with every human label" : filter === "inconclusive" ? "No inconclusive verdicts" : "No items in this run"} />}
                   {rows.map((x: any) => (
                     <div key={x.item_id}>
-                      <button className="grid w-full grid-cols-[5rem_6rem_4.5rem_7rem_minmax(0,1fr)_5.5rem] items-center gap-2 px-3 py-1.5 text-left hover:bg-subtle" onClick={() => setOpen(open === x.item_id ? null : x.item_id)}>
+                      <button className="grid w-full grid-cols-[minmax(0,1fr)_3.5rem_7rem_4.5rem] md:grid-cols-[5rem_6rem_4.5rem_7rem_minmax(0,1fr)_5.5rem] items-center gap-2 px-3 py-1.5 text-left hover:bg-subtle" onClick={() => setOpen(open === x.item_id ? null : x.item_id)}>
                         <span className="mono truncate">{x.external_id}</span>
                         <span className="text-center text-xs font-medium">{x.human_verdict}</span>
-                        <span className="text-center tabular-nums text-xs text-muted" title={x.score != null ? `Judge score ${x.score}${x.evidence?.scale ? ` of ${x.evidence.scale[1]}` : ""}` : undefined}>{x.score ?? ""}{x.score != null && x.evidence?.scale && <span className="text-faint">/{x.evidence.scale[1]}</span>}</span>
+                        <span className="text-center tabular-nums text-xs text-muted max-md:hidden" title={x.score != null ? `Judge score ${x.score}${x.evidence?.scale ? ` of ${x.evidence.scale[1]}` : ""}` : undefined}>{x.score ?? ""}{x.score != null && x.evidence?.scale && <span className="text-faint">/{x.evidence.scale[1]}</span>}</span>
                         <span className="flex justify-center"><Status value={x.status} /></span>
-                        <span className="truncate text-xs text-muted">{x.rationale}</span>
+                        <span className="truncate text-xs text-muted max-md:hidden">{x.rationale}</span>
                         <span className="flex justify-end">{x.agrees === false && <Badge tone="fail">disagrees</Badge>}</span>
                       </button>
                       {open === x.item_id && (

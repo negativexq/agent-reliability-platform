@@ -1,0 +1,44 @@
+server {
+    listen 8080;
+    root /usr/share/nginx/html;
+    server_tokens off;
+
+    # nobody may frame the console: a page around it could steer clicks on "approve" or "deploy"
+    add_header X-Frame-Options DENY always;
+    add_header Content-Security-Policy "frame-ancestors 'none'" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy same-origin always;
+
+    gzip on;
+    gzip_types text/css application/javascript application/json image/svg+xml;
+
+    # looked up per request, so the console starts before the API and survives its restarts
+    resolver ${NGINX_LOCAL_RESOLVERS} valid=10s;
+    set $api ${API_UPSTREAM};
+
+    location ~ ^/(api/|health$) {
+        proxy_pass $api;
+        # the API compares the browser's Origin with Host before it accepts the session cookie
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_http_version 1.1;
+        # the API limits the size itself and says so in its own words
+        client_max_body_size 0;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_read_timeout 300s;
+    }
+
+    location /assets/ {
+        # the file names carry a content hash
+        expires 1y;
+        try_files $uri =404;
+    }
+
+    location / {
+        # pages are routes of the app; index.html must be fresh to name the current assets
+        expires -1;
+        try_files $uri /index.html;
+    }
+}

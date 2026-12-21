@@ -2,6 +2,24 @@
 
 from typing import Any
 
+from fastapi.responses import JSONResponse
+
+from agentrel_api.core.logging import correlation_id
+
+
+def error_response(status: int, code: str, message: str, details: object = None) -> JSONResponse:
+    return JSONResponse(
+        status_code=status,
+        content={
+            "error": {
+                "code": code,
+                "message": message,
+                "details": details,
+                "correlation_id": correlation_id.get(),
+            }
+        },
+    )
+
 
 class AppError(Exception):
     status_code = 400

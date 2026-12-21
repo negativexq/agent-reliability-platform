@@ -195,6 +195,21 @@ def test_repeated_failures_are_throttled(client):
     assert sign_in(client).status_code == 200
 
 
+def test_failures_of_made_up_emails_do_not_pile_up(monkeypatch):
+    monkeypatch.setattr(identity, "MAX_TRACKED", 3)
+    identity._failures.clear()
+    try:
+        for i in range(50):
+            identity._note_failure(f"nobody-{i}@example.test", now=float(i))
+        assert list(identity._failures) == [f"nobody-{i}@example.test" for i in (47, 48, 49)]
+        # what is past the window goes too, and no longer counts
+        assert identity._recent_failures("nobody-49@example.test", 49.0 + identity.WINDOW + 1) == 0
+        identity._note_failure("late@example.test", now=49.0 + identity.WINDOW + 1)
+        assert list(identity._failures) == ["late@example.test"]
+    finally:
+        identity._failures.clear()
+
+
 def test_sign_in_and_out_are_audited(client, api):
     sign_in(client)
     client.post("/api/v1/auth/sign-out", headers={"Origin": CONSOLE})

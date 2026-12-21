@@ -171,3 +171,38 @@ def test_jobs_of_one_workspace_keep_their_order(db):
         for i in range(5):
             queue.enqueue(s, "noop", {"i": i}, workspace_id=a, delay_s=-10 + i)
     assert [j.payload["i"] for j in _claims(5)] == [0, 1, 2, 3, 4]
+
+
+def test_finished_jobs_are_deleted_after_the_retention_period(db, worker):
+    from agentrel_api.workers.runner import schedule_periodic
+
+    ended = {"succeeded": 31, "failed": 31, "cancelled": 31, "recent": 29}
+    for name, days in ended.items():
+        _enqueue(dedupe_key=name)
+        with session_scope() as s:
+            s.execute(
+                update(Job)
+                .where(Job.dedupe_key == name)
+                .values(
+                    status="succeeded" if name == "recent" else name,
+                    finished_at=utcnow() - timedelta(days=days),
+                )
+            )
+    with session_scope() as s:  # an old job that has not ended is work, not bookkeeping
+        queue.enqueue(s, "noop", {}, dedupe_key="waiting", delay_s=3600)
+        s.execute(
+            update(Job).where(Job.dedupe_key == "waiting").values(created_at=utcnow() - timedelta(days=90))
+        )
+    schedule_periodic()
+    worker.drain()
+    with session_scope() as s:
+        left = set(s.scalars(select(Job.dedupe_key).where(Job.kind == "noop")))
+    assert left == {"recent", "waiting"}
+
+
+def test_pruning_stops_at_the_batch_size(db):
+    _enqueue(5)
+    with session_scope() as s:
+        s.execute(update(Job).values(status="succeeded", finished_at=utcnow() - timedelta(days=40)))
+    with session_scope() as s:
+        assert [queue.prune_finished(s, 30, limit=3) for _ in range(3)] == [3, 2, 0]

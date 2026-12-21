@@ -74,7 +74,7 @@ export function OverviewPage() {
                           <span className="w-11 text-right text-[12px] tabular-nums text-muted">{pct(row.original.pass_rate)}</span>
                         </div>
                       ) },
-                      { header: "", accessorKey: "created_at", meta: { width: "6rem" }, cell: (c) => <span className="block text-right whitespace-nowrap text-faint">{ago(c.getValue())}</span> },
+                      { header: "Started", accessorKey: "created_at", meta: { width: "6rem" }, cell: (c) => <span className="whitespace-nowrap text-faint">{ago(c.getValue())}</span> },
                     ]}
                   />
                 </Panel>

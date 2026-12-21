@@ -522,7 +522,7 @@ export function GuardrailsPage() {
                   </div>
                 ) },
                 { header: "Version", meta: { width: "6rem", hideBelow: "lg" }, accessorKey: "agent_version", cell: (c) => <span className="mono text-muted">{c.getValue() ?? "—"}</span> },
-                { header: "", meta: { width: "6rem" }, accessorKey: "at", cell: (c) => <span className="block text-right whitespace-nowrap text-[12px] text-muted">{ago(c.getValue())}</span> },
+                { header: "When", meta: { width: "6rem" }, accessorKey: "at", cell: (c) => <span className="whitespace-nowrap text-[12px] text-muted">{ago(c.getValue())}</span> },
               ]} />
             )}
           </Query>
