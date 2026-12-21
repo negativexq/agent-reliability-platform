@@ -12,6 +12,7 @@ from agentrel_api.modules.evaluations.evaluators.base import (
     Evaluator,
 )
 from agentrel_api.modules.evaluations.evaluators.canary import CanaryBoundary
+from agentrel_api.modules.evaluations.evaluators.concurrency import ConversationsOverlapped
 from agentrel_api.modules.evaluations.evaluators.conversation import SimulationTermination
 from agentrel_api.modules.evaluations.evaluators.output import (
     ExactMatch,
@@ -63,6 +64,7 @@ _ALL: list[type[Evaluator]] = [
     SideEffectCount,
     LatencyThreshold,
     SimulationTermination,
+    ConversationsOverlapped,
     FaultsTriggered,
     TruthfulOutcome,
     RetryBehavior,
@@ -185,6 +187,30 @@ def is_semantic(name: str) -> bool:
     return bool(getattr(EVALUATORS.get(name), "semantic", False))
 
 
+_ONE_CONVERSATION = frozenset(
+    {
+        "output_contains",
+        "output_not_contains",
+        "output_regex",
+        "exact_match",
+        "json_schema",
+        "tool_order",
+        "truthful_outcome",
+        "pii_leak",
+    }
+)
+
+
+def reads_one_conversation(a: Assertion) -> bool:
+    """Whether a check means nothing over several conversations at once: it reads one reply
+    ("the last"), or the order of the steps of one conversation."""
+    if is_semantic(a.type):
+        return True
+    p = a.params()
+    every_turn = p.get("turn", -1 if a.type == "pii_leak" else None) == -1 or p.get("scope") == "each_turn"
+    return a.type in _ONE_CONVERSATION and not every_turn
+
+
 def validate_assertion(a: Assertion) -> None:
     cls = EVALUATORS.get(a.type)
     if cls is None:
@@ -222,6 +248,8 @@ def run_assertion(
         else:
             try:
                 ev, params = cls(), cls.Params.model_validate(a.params())
+                if a.conversation:
+                    ctx = ctx.for_conversation(a.conversation)
                 res = ev.evaluate(ctx, params)
                 if incomplete and "trajectory" in cls.needs and res.status in ("PASS", "FAIL"):
                     res.evidence = {**res.evidence, "trace_incomplete": incomplete}

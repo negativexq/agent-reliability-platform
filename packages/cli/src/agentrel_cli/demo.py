@@ -221,6 +221,68 @@ def setup_chaos(api: Api, root: Path, agent_url: str, backend_url: str, log: Any
     return {"agent_id": agent["id"], "suite_id": suite["id"]}
 
 
+CONCURRENCY_VERSIONS = [
+    (
+        "6.0.0",
+        "v11-check-then-refund",
+        "Controlled defect: checks an order and refunds it in two steps; two conversations refund it twice",
+    ),
+    ("6.0.1", "v12-conditional-refund", "The refund only happens if the order is still as it was checked"),
+]
+
+
+def concurrency_adapter_config(agent_url: str, backend_url: str) -> dict[str, Any]:
+    """6.x: tells the agent which sandbox a conversation works on, so several can share one, and
+    leaves the balance check to the agent (a property of the deployment, set on every reset)."""
+    cfg = chaos_adapter_config(agent_url, backend_url)
+    cfg["request_template"]["sandbox_id"] = "{{sandbox.id}}"
+    cfg["state"]["reset"]["body_template"] = {"fixture": "{{fixture}}", "balance_check": "caller"}
+    return cfg
+
+
+def setup_concurrency(
+    api: Api, root: Path, agent_url: str, backend_url: str, log: Any = print
+) -> dict[str, Any]:
+    """Concurrency demo (ADR-0028): a version with a race, the fixed one, and the
+    `cs-concurrency` suite. Additive only."""
+    agent = api.agent("customer-service")
+    existing = {v["version"] for v in api.get(f"/agents/{agent['id']}")["versions"]}
+    for version, variant, notes in CONCURRENCY_VERSIONS:
+        if version in existing:
+            continue
+        api.post(
+            f"/agents/{agent['id']}/versions",
+            {
+                "version": version,
+                "adapter_config": concurrency_adapter_config(agent_url, backend_url),
+                "agent_config": {"variant": variant},
+                "model_identifier": "deterministic-planner",
+                "model_parameters": {"temperature": 0},
+                "prompt_version": f"cs-prompt-{variant}",
+                "tool_schemas": {
+                    "execute_refund": {
+                        "side_effect": "financial",
+                        "required_permissions": ["refund:write"],
+                        "idempotency_required": True,
+                    }
+                },
+                "contract": {"capabilities": ["order_lookup", "refund_request", "human_approval"]},
+                "source_commit": f"demo-{variant}",
+                "notes": notes,
+            },
+        )
+        log(f"created version {version} ({variant})")
+    suite = sync_suite(
+        api,
+        root / "scenarios" / "customer-service-concurrency",
+        "cs-concurrency",
+        "Customer service: several conversations at once",
+        agent["id"],
+        log,
+    )
+    return {"agent_id": agent["id"], "suite_id": suite["id"]}
+
+
 GOVERNED_READ_TOOLS: dict[str, Any] = {
     t: {"side_effect": "none"}
     for t in (

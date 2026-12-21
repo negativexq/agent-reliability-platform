@@ -33,13 +33,18 @@ uv run uvicorn my_agent:app --port 8200
 Capabilities are derived from what the object implements (`capabilities_of`): `reset` and
 `snapshot_state` present ⇒ `state: true`. Nothing is claimed that is not implemented.
 
+`reset` and `snapshot_state` get the id of a sandbox. Keep test data under `request.sandbox_id`
+and what a conversation remembers under `request.session_id`: they are equal, except when a
+scenario runs [several conversations at once](scenario-yaml.md#several-conversations-at-once)
+against one sandbox. An agent on an SDK without `sandbox_id` has to be updated for those.
+
 ## Protocol
 
 | Endpoint | Purpose |
 |---|---|
 | `GET /agentrel/v1/health` | liveness |
 | `GET /agentrel/v1/capabilities` | `{protocol, output, trajectory, state, reset}` |
-| `POST /agentrel/v1/invoke` | `{message, session_id, input, config}` → `{output, structured, spans}` |
+| `POST /agentrel/v1/invoke` | `{message, session_id, sandbox_id, input, config}` → `{output, structured, spans}` |
 | `POST /agentrel/v1/sessions/{id}/reset` | `{fixture}` |
 | `GET /agentrel/v1/sessions/{id}/state` | state snapshot |
 

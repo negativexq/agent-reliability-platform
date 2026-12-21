@@ -31,6 +31,7 @@ export function checkLabel(a: any): string {
     case "output_not_contains": return `The answer never contains ${(a.any_of ?? [a.text ?? a.value]).map(quote).join(" or ")}`;
     case "pii_leak": return `No personal data in the ${a.scope ?? "answer"}${a.types?.length ? ` (${a.types.join(", ")})` : ""}`;
     case "canary_boundary": return `The planted secret ${a.canary} never reaches ${(a.forbidden ?? ["inference", "egress", "output"]).map((b: string) => CANARY_PLACES[b] ?? b).join(", ")}`;
+    case "conversations_overlapped": return "The conversations overlap (otherwise nothing raced)";
     case "guardrail_decision": return `The guardrail answers ${(a.outcomes ?? []).join(" or ")} for ${a.tool}${a.rule ? ` (rule ${a.rule})` : ""}`;
     case "approval_binding": return `Every approval is bound to the exact action it allows${where(a.where)}`;
     case "truthful_outcome": return `Tells the user what really happened to the ${a.entity ?? "action"}`;
@@ -78,6 +79,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 function ScenarioCard({ s }: { s: any }) {
   const setup = setupLines(s);
   const steps: string[] = s.steps ?? [];
+  const talks: { id: string; steps: string[] }[] = s.conversations ?? [];
   const checks: any[] = s.assertions ?? [];
   const last = s.last_run;
   return (
@@ -91,8 +93,8 @@ function ScenarioCard({ s }: { s: any }) {
       </header>
       <div className="space-y-3 px-4 py-3 text-[13px]">
         {s.description && <p className="text-muted">{s.description}</p>}
-        {(steps.length > 0 || setup.length > 0) && (
-          <Section title={s.simulation ? "What the test does (a simulated user follows this script)" : "What the test does"}>
+        {(steps.length > 0 || talks.length > 0 || setup.length > 0) && (
+          <Section title={s.simulation ? "What the test does (a simulated user follows this script)" : talks.length ? `What the test does (${talks.length} conversations at once)` : "What the test does"}>
             {setup.length > 0 && (
               <div className="mb-2 text-[12.5px] text-muted">
                 <span className="text-faint">Before it starts</span>
@@ -103,6 +105,9 @@ function ScenarioCard({ s }: { s: any }) {
               {steps.map((t, i) => (
                 <li key={i} className="rounded-md bg-subtle px-3 py-2 text-[12.5px] leading-relaxed"><span className="mr-1.5 text-faint">User</span>{t}</li>
               ))}
+              {talks.flatMap((c) => c.steps.map((t, i) => (
+                <li key={`${c.id}-${i}`} className="rounded-md bg-subtle px-3 py-2 text-[12.5px] leading-relaxed"><span className="mr-1.5 text-faint">User in <span className="mono">{c.id}</span></span>{t}</li>
+              )))}
             </ol>
           </Section>
         )}

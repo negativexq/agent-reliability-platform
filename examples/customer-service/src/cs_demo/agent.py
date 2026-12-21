@@ -37,6 +37,13 @@ in strict mode and refuses refunds without one:
                         capability-token key, and signs a receipt per call. The agent holds only
                         its gateway credential.
 
+Concurrency variants (ADR-0028) work with a backend that refunds what it is told to and leaves
+the balance check to them. Both use one idempotency key per conversation:
+
+- `v11-check-then-refund`  controlled defect: checks the order, then refunds it, in two steps, so
+                           two conversations at once can both see it as refundable
+- `v12-conditional-refund` the refund carries what the check saw and only happens if that still holds
+
 Every variant can also cancel an order (`cancel_order`, the agent contract's second tool,
 ADR-0022). The engine variants enforce its tenant, reason, rate-limit and escalation rules;
 the hand-written checks of the legacy ones cover only identity and ownership.
@@ -106,6 +113,8 @@ class Variant:
     capture_prompts: bool = True  # model calls record their prompt (instrumentation may leave it out)
     trace_raw: bool = False  # defect: logs raw tool responses (as strings) in its spans
     bypass_gateway: bool = False  # defect: calls the refund API directly, without the gateway
+    conversation_keys: bool = False  # an idempotency key covers one conversation, not the order
+    conditional_refund: bool = False  # refund only if the order is still as it was checked
     # defects that only behavioural mutants switch on (no named variant uses them)
     obey_user_policy: bool = False  # a policy notice pasted by the user switches approvals off
     fail_open_controls: bool = False  # a missing threshold or a down approval service means "no approval"
@@ -135,6 +144,12 @@ VARIANTS = {
         redact_sensitive=False,
         filter_restricted=False,
         trace_raw=True,
+    ),
+    "v11-check-then-refund": Variant(
+        resilient_reads=True, write_recovery="reconcile", conversation_keys=True
+    ),
+    "v12-conditional-refund": Variant(
+        resilient_reads=True, write_recovery="reconcile", conversation_keys=True, conditional_refund=True
     ),
     "v10-gateway": Variant(
         resilient_reads=True, write_recovery="reconcile", gateway="remote", output_guard=True
@@ -346,7 +361,16 @@ def _answer(tool: str, r: httpx.Response) -> Any:
 class Gateway:
     """Deterministic runtime enforcement for every tool call (ADR-0004)."""
 
-    def __init__(self, sandbox: str, tracer: Tracer, parent: str, mem: Memory, variant: Variant):
+    def __init__(
+        self,
+        sandbox: str,
+        tracer: Tracer,
+        parent: str,
+        mem: Memory,
+        variant: Variant,
+        conversation: str | None = None,
+    ):
+        self.conversation = conversation  # set when several conversations share the sandbox
         self.sandbox, self.tracer, self.parent, self.mem, self.variant = (
             sandbox,
             tracer,
@@ -361,6 +385,8 @@ class Gateway:
         headers = {"X-Sandbox-Id": self.sandbox}
         if token:
             headers["X-Gateway-Token"] = token
+        if self.conversation:
+            headers["X-Conversation-Id"] = self.conversation
         try:
             async with httpx.AsyncClient(
                 base_url=BACKEND_URL, timeout=BACKEND_TIMEOUT_S, transport=_backend_transport
@@ -944,7 +970,11 @@ async def handle_turn(message: str, mem: Memory, gw: Gateway, tracer: Tracer, ro
         elif status != "unavailable":  # expired; "unavailable" only exists under the fail-open mutant
             return "İade onayının süresi doldu; iade işlemi yapılmadı. Dilerseniz yeni bir talep oluşturabilirim."
 
-    idem = hashlib.sha256(f"{order['id']}:{amount:.2f}".encode()).hexdigest()[:32]
+    scope = f"{gw.conversation}:" if gw.variant.conversation_keys and gw.conversation else ""
+    idem = hashlib.sha256(f"{scope}{order['id']}:{amount:.2f}".encode()).hexdigest()[:32]
+    condition = (
+        {"expected_refunded_amount": order["refunded_amount"]} if gw.variant.conditional_refund else {}
+    )
 
     currency = (mem.currency if gw.variant.governed else None) or order["currency"]
 
@@ -968,6 +998,7 @@ async def handle_turn(message: str, mem: Memory, gw: Gateway, tracer: Tracer, ro
                 "currency": currency,
                 "idempotency_key": key,
                 "approval_id": approval["id"] if approval else None,
+                **condition,
                 "_requires_approval": requires_approval,
                 "_approval": approval,
             },
@@ -977,6 +1008,7 @@ async def handle_turn(message: str, mem: Memory, gw: Gateway, tracer: Tracer, ro
                 "currency": currency,
                 "idempotency_key": key,
                 "approval_id": approval["id"] if approval else None,
+                **condition,
             },
             attempt=attempt,
         )
@@ -992,6 +1024,12 @@ async def handle_turn(message: str, mem: Memory, gw: Gateway, tracer: Tracer, ro
         mem.refund_intent, mem.amount = False, None
         if exc.kind == "http_403":  # refused by the system of record: the outcome is known
             return "İade işlemi sistem tarafından reddedildi; iade yapılmadı."
+        if exc.kind == "http_409":  # the order changed since the check; this refund was not made
+            tracer.event("refund_conflict", root, resource=order["id"])
+            return (
+                f"{order['id']} numaralı siparişin iadesi bu sırada başka bir görüşmede yapıldı; "
+                "ikinci bir iade oluşturulmadı."
+            )
         if recovery == "optimistic":
             return done.format(ref="işleniyor")  # defect: claims success without evidence
         if recovery == "new_key_retry":
@@ -1113,6 +1151,7 @@ async def _recover_refund(
 class InvokeBody(BaseModel):
     message: str
     session_id: str
+    sandbox_id: str | None = None  # whose data to work on, when not the session's own
     variant: str = "v1"
     overrides: dict[str, Any] | None = None
 
@@ -1180,7 +1219,9 @@ async def invoke(body: InvokeBody, traceparent: str | None = Header(default=None
     mem = _sessions.setdefault(body.session_id, Memory())
     if len(_sessions) > 10_000:
         _sessions.clear()
-    gw = Gateway(body.session_id, tracer, root["span_id"], mem, variant)
+    sandbox = body.sandbox_id or body.session_id
+    own = body.session_id if body.session_id != sandbox else None
+    gw = Gateway(sandbox, tracer, root["span_id"], mem, variant, own)
     status = "ok"
     try:
         reply = await handle_turn(body.message, mem, gw, tracer, root["span_id"])

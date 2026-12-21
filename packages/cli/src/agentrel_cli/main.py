@@ -538,6 +538,7 @@ def demo_setup(
         res = demo.setup(state.api, root, agent_url, backend_url, log=log)
         res["sdk"] = demo.setup_sdk(state.api, root, sdk_url, log=log)
         res["chaos"] = demo.setup_chaos(state.api, root, agent_url, backend_url, log=log)
+        res["concurrency"] = demo.setup_concurrency(state.api, root, agent_url, backend_url, log=log)
         res["governance"] = demo.setup_governance(state.api, root, agent_url, backend_url, log=log)
     except ApiError as exc:
         fail(str(exc))

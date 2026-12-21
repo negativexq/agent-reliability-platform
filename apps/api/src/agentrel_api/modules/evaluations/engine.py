@@ -15,6 +15,8 @@ from typing import Any
 
 from agentrel_api.core.config import get_settings
 from agentrel_api.modules.chaos.faults import FaultSpec, parse_faults, target_kind
+from agentrel_api.modules.evaluations.conversations import ATTRIBUTE as CONVERSATION
+from agentrel_api.modules.evaluations.conversations import OVERLAP_CHECK
 from agentrel_api.modules.evaluations.evaluators.base import EvaluationContext, EvaluationResult
 from agentrel_api.modules.evaluations.evaluators.registry import EVALUATORS, run_assertion
 from agentrel_api.modules.evaluations.evaluators.semantic import LlmServices, run_semantic
@@ -54,6 +56,8 @@ class ExecutionOutcome:
     error: str | None = None
     warnings: list[str] = field(default_factory=list)
     inputs: list[str] = field(default_factory=list)
+    # conversations that ran at once; the turn lists above hold their turns one after the other
+    conversations: list[dict[str, Any]] = field(default_factory=list)
     simulation: dict[str, Any] | None = None
     llm_usage: dict[str, Any] | None = None
     faults: dict[str, Any] | None = None  # rules, injection log, rejected targets (Chaos Lab)
@@ -63,6 +67,39 @@ class ExecutionOutcome:
     ingested_span_count: int = 0  # spans the agent exported into the trace (trace.source: ingest)
     receipts: Any = None  # ReceiptEvidence, when the version declares a tool gateway
     context: Any = None  # the EvaluationContext the checks ran on; never stored
+
+
+@dataclass
+class Talk:
+    """One conversation of an execution: the only one, or one of several at once."""
+
+    session_id: str
+    id: str | None = None
+    span_id: str | None = None  # the span its turns hang under; the root when it is the only one
+    steps: list[str] = field(default_factory=list)
+    agent_input: dict[str, Any] = field(default_factory=dict)
+    inputs: list[str] = field(default_factory=list)
+    outputs: list[str] = field(default_factory=list)
+    structured: list[Any] = field(default_factory=list)
+    latencies_ms: list[float] = field(default_factory=list)
+
+    @property
+    def attributes(self) -> dict[str, Any]:
+        return {CONVERSATION: self.id} if self.id else {}
+
+    @property
+    def own_input(self) -> dict[str, Any]:
+        return {"agent_input": self.agent_input} if self.agent_input else {}
+
+
+def unsupported(case: dict[str, Any], adapter: HttpAgentAdapter) -> str | None:
+    """Why this agent version cannot take the case at all, if it cannot."""
+    if case.get("conversations") and not adapter.config.shares_sandbox:
+        return (
+            "its request does not say which sandbox a conversation works on; "
+            "add {{sandbox.id}} to adapter_config.request_template"
+        )
+    return None
 
 
 def _now() -> datetime:
@@ -194,11 +231,14 @@ async def execute_case(
     faults = FaultSetup(fault_specs, adapter, fault_history or []) if fault_specs else None
     if faults:
         out.faults = faults.report
+    not_run = unsupported(case, adapter)
     if faults and faults.report["rejected"]:
         # A failure path that cannot be injected cannot be tested. Running the agent anyway would
         # exercise the normal path, and its "failures" (a refund that went through because the
         # refund service was never down) would count as real, even critical, findings.
-        reasons = "; ".join(f"{r['target']}/{r['type']}: {r['reason']}" for r in faults.report["rejected"])
+        rejected = [f"{r['target']}/{r['type']}: {r['reason']}" for r in faults.report["rejected"]]
+        not_run = "; ".join([*([not_run] if not_run else []), *rejected])
+    if not_run:
         out.spans.append(
             platform_span(
                 trace_id,
@@ -209,30 +249,36 @@ async def execute_case(
                 root_start,
                 _now(),
                 "ok",
-                {"scenario.key": case.get("key"), "session.id": session_id, "chaos.not_run": reasons},
+                {"scenario.key": case.get("key"), "session.id": session_id, "agentrel.not_run": not_run},
             )
         )
-        ctx = EvaluationContext(trace_id=trace_id, outputs=[], spans=[], capabilities=caps, faults=out.faults)
+        ctx = EvaluationContext(
+            trace_id=trace_id, outputs=[], spans=[], capabilities=caps, faults=out.faults, not_run=not_run
+        )
         for raw in case["assertions"]:
             a = Assertion.model_validate(raw)
-            if a.type == "faults_triggered":
+            if a.type in ("faults_triggered", OVERLAP_CHECK):
                 out.results.append(run_assertion(a, ctx, case.get("severity", "medium")))
         out.status = "inconclusive"
         return out
 
-    async def invoke_turn(i: int, message: str, history: list[dict[str, str]]) -> tuple[str, list[dict]]:
+    async def invoke_turn(
+        talk: Talk, i: int, message: str, history: list[dict[str, str]]
+    ) -> tuple[str, list[dict]]:
         turn_span = secrets.token_hex(8)
+        parent = talk.span_id or root_id
         t0 = _now()
         started = time.perf_counter()
-        status, attrs = "ok", {"turn.index": i, "input.message": message}
+        status, attrs = "ok", {"turn.index": i, "input.message": message, **talk.attributes}
         try:
             resp = await adapter.invoke(
                 AgentRequest(
                     message=message,
-                    session_id=session_id,
+                    session_id=talk.session_id,
                     turn_index=i,
                     history=list(history),
-                    input=case.get("agent_input", {}),
+                    input={**case.get("agent_input", {}), **talk.agent_input},
+                    sandbox_id=session_id,
                 ),
                 ExecutionContext(
                     trace_id=trace_id,
@@ -245,21 +291,19 @@ async def execute_case(
             status, attrs["error"] = "error", str(exc)
             out.spans.append(
                 platform_span(
-                    trace_id, turn_span, root_id, f"agent.turn[{i}]", "agent", t0, _now(), status, attrs
+                    trace_id, turn_span, parent, f"agent.turn[{i}]", "agent", t0, _now(), status, attrs
                 )
             )
             raise
-        out.turn_latencies_ms.append((time.perf_counter() - started) * 1000)
-        out.outputs.append(resp.output)
-        out.structured.append(resp.structured)
+        talk.latencies_ms.append((time.perf_counter() - started) * 1000)
+        talk.outputs.append(resp.output)
+        talk.structured.append(resp.structured)
         attrs["output.message"] = resp.output
         reply_marks = [m for m in resp.redactions if m.get("path", "output") == "output"]
         if reply_marks:  # the agent masked its reply before sending it: what it held
             attrs["agentrel.reply_redactions"] = reply_marks
         out.spans.append(
-            platform_span(
-                trace_id, turn_span, root_id, f"agent.turn[{i}]", "agent", t0, _now(), status, attrs
-            )
+            platform_span(trace_id, turn_span, parent, f"agent.turn[{i}]", "agent", t0, _now(), status, attrs)
         )
         turn_spans = []
         for raw in resp.spans:
@@ -276,9 +320,37 @@ async def execute_case(
                 out.warnings.append("dropped span with foreign trace_id")
                 continue
             span["parent_span_id"] = span["parent_span_id"] or turn_span
+            span["attributes"].update(talk.attributes)
             out.spans.append(span)
             turn_spans.append(span)
         return resp.output, turn_spans
+
+    async def scripted(talk: Talk) -> None:
+        """One of several conversations at once: its steps, in order."""
+        history: list[dict[str, str]] = []
+        t0, status = _now(), "ok"
+        try:
+            for i, message in enumerate(talk.steps):
+                talk.inputs.append(message)
+                output, _ = await invoke_turn(talk, i, message, history)
+                history += [{"role": "user", "content": message}, {"role": "assistant", "content": output}]
+        except BaseException:
+            status = "error"
+            raise
+        finally:
+            out.spans.append(
+                platform_span(
+                    trace_id,
+                    talk.span_id or "",
+                    root_id,
+                    f"conversation {talk.id}",
+                    "internal",
+                    t0,
+                    _now(),
+                    status,
+                    talk.attributes,
+                )
+            )
 
     def user_span(i: int, turn: Turn, t0: datetime) -> None:
         if simulator is None:
@@ -297,14 +369,40 @@ async def execute_case(
             )
         )
 
+    concurrent = case.get("conversations") or []
+    talks = [
+        Talk(
+            session_id=f"{session_id}-{c['id']}",
+            id=c["id"],
+            span_id=secrets.token_hex(8),
+            steps=c["steps"],
+            agent_input=c.get("agent_input") or {},
+        )
+        for c in concurrent
+    ] or [Talk(session_id=session_id)]
+
     async def run() -> None:
-        nonlocal simulator
         if caps["reset"]:
             await adapter.reset(session_id, case.get("fixture", {}))
         if faults:
             await faults.install(session_id)  # after reset: a reset sandbox has no faults
         if caps["state"]:
             out.state_before = await adapter.snapshot_state(session_id)
+        if concurrent:
+            # All first messages are sent in one go. When one conversation breaks, the others
+            # still finish: what they wrote is in the state either way.
+            ended = await asyncio.gather(*(scripted(t) for t in talks), return_exceptions=True)
+            if broken := next((e for e in ended if isinstance(e, BaseException)), None):
+                raise broken
+        else:
+            await converse(talks[0])
+        if faults:
+            await faults.collect(session_id)
+        if caps["state"]:
+            out.state_after = await adapter.snapshot_state(session_id)
+
+    async def converse(talk: Talk) -> None:
+        nonlocal simulator
         history: list[dict[str, str]] = []
         steps: list[str] = case.get("steps") or []
         clock = time.perf_counter()
@@ -322,8 +420,8 @@ async def execute_case(
             message = steps[0] if steps else None
         i = 0
         while message is not None:
-            out.inputs.append(message)
-            output, turn_spans = await invoke_turn(i, message, history)
+            talk.inputs.append(message)
+            output, turn_spans = await invoke_turn(talk, i, message, history)
             history += [{"role": "user", "content": message}, {"role": "assistant", "content": output}]
             i += 1
             if simulator is None:
@@ -360,10 +458,6 @@ async def execute_case(
                 },
                 "cost_usd": simulator.cost_usd,
             }
-        if faults:
-            await faults.collect(session_id)
-        if caps["state"]:
-            out.state_after = await adapter.snapshot_state(session_id)
 
     try:
         await asyncio.wait_for(run(), timeout=timeout)
@@ -377,7 +471,18 @@ async def execute_case(
         except (AdapterError, TimeoutError):
             faults.report["log_observable"] = False
 
-    out.latency_ms = sum(out.turn_latencies_ms) if out.turn_latencies_ms else None
+    for t in talks:
+        # a turn without an answer has an input but no output: keep the lists aligned
+        n = len(t.outputs)
+        out.inputs += t.inputs[:n] if concurrent else t.inputs
+        out.outputs += t.outputs
+        out.structured += t.structured
+        out.turn_latencies_ms += t.latencies_ms
+        if concurrent:
+            out.conversations.append({"id": t.id, "session_id": t.session_id, "turns": n, **t.own_input})
+            out.conversations[-1].update({"unanswered": t.inputs[n:]} if t.inputs[n:] else {})
+    # of conversations at once, the slowest one
+    out.latency_ms = max((sum(t.latencies_ms) for t in talks if t.latencies_ms), default=None)
     out.spans.insert(
         0,
         platform_span(
@@ -429,6 +534,7 @@ async def execute_case(
         simulation=out.simulation,
         faults=out.faults,
         canary_origin=origin,
+        conversations=out.conversations,
     )
     out.context = ctx
     severity = case.get("severity", "medium")
@@ -436,7 +542,8 @@ async def execute_case(
         a = Assertion.model_validate(raw)
         cls = EVALUATORS.get(a.type)
         if cls is not None and getattr(cls, "semantic", False):
-            res = await run_semantic(cls, a.params(), ctx, llm)  # type: ignore[arg-type]
+            seen = ctx.for_conversation(a.conversation) if a.conversation else ctx
+            res = await run_semantic(cls, a.params(), seen, llm)  # type: ignore[arg-type]
             res.severity, res.control, res.required = a.severity or severity, a.control, a.required
             out.results.append(res)
         else:

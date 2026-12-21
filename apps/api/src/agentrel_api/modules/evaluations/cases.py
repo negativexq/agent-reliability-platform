@@ -3,11 +3,20 @@
 from typing import Any
 
 from agentrel_api.modules.datasets.models import DatasetItem
+from agentrel_api.modules.evaluations.conversations import OVERLAP_CHECK
 from agentrel_api.modules.scenarios.models import ScenarioVersion
 
 
 def case_from_scenario(sv: ScenarioVersion, slug: str) -> dict[str, Any]:
     d = sv.definition
+    conversations = [
+        {
+            "id": c["id"],
+            "steps": [s["user"] for s in c["steps"]],
+            **({"agent_input": c["agent_input"]} if c.get("agent_input") else {}),
+        }
+        for c in d.get("conversations") or []
+    ]
     case = {
         "key": f"scenario:{slug}",
         "name": d["name"],
@@ -19,7 +28,8 @@ def case_from_scenario(sv: ScenarioVersion, slug: str) -> dict[str, Any]:
         "agent_input": d.get("agent_input", {}),
         "steps": [s["user"] for s in d.get("steps", [])],
         "simulation": d.get("simulation"),
-        "assertions": _with_simulation_controls(d),
+        **({"conversations": conversations} if conversations else {}),
+        "assertions": _with_overlap(_with_simulation_controls(d), bool(conversations)),
         "execution": d.get("execution", {}),
         "faults": [],
         **({"security": d["security"]} if d.get("security") else {}),
@@ -45,6 +55,17 @@ def apply_faults(case: dict[str, Any], faults: list[dict[str, Any]], source: str
             {"type": "faults_triggered", "severity": "high", "description": "chaos: faults were injected"},
         ]
     return case
+
+
+def _with_overlap(assertions: list[dict[str, Any]], concurrent: bool) -> list[dict[str, Any]]:
+    """Conversations that never met cannot race, so a pass would prove nothing. A visible,
+    required `conversations_overlapped` makes such a try INCONCLUSIVE."""
+    if not concurrent or any(a.get("type") == OVERLAP_CHECK for a in assertions):
+        return assertions
+    return [
+        *assertions,
+        {"type": OVERLAP_CHECK, "severity": "high", "description": "concurrency: the conversations met"},
+    ]
 
 
 def _with_simulation_controls(d: dict[str, Any]) -> list[dict[str, Any]]:

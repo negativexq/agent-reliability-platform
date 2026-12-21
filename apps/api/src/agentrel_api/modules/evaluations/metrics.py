@@ -3,6 +3,7 @@
 from collections import defaultdict
 from typing import Any, Protocol
 
+from agentrel_api.modules.evaluations.conversations import OVERLAP_CHECK
 from agentrel_api.modules.evaluations.evaluators.registry import evidence_trust, trust_rank
 from agentrel_api.modules.evaluations.evaluators.semantic import SEMANTIC_NAMES
 from agentrel_api.modules.evaluations.models import EXEC_TERMINAL
@@ -237,6 +238,7 @@ def aggregate(
         "per_case": sorted(per_case.values(), key=lambda c: (c["rate"] or 0, c["case_key"])),
         "cost": cost_summary(counted, trace_usage or {}),
         **({"resilience": res} if (res := resilience(counted, results)) else {}),
+        **({"concurrency": con} if (con := concurrency(counted, results)) else {}),
     }
 
 
@@ -311,6 +313,27 @@ def control_trust(
     return {
         k: {"level": v["level"], "by_level": dict(v["by_level"]), "unenforced": v["unenforced"]}
         for k, v in out.items()
+    }
+
+
+def concurrency(executions: list[Any], results: list[Any]) -> dict[str, Any] | None:
+    """How many tries of the scenarios with several conversations raced (None without any): a
+    race that did not happen was not tested, whatever the state says."""
+    at_once = {e.id: e for e in executions if (getattr(e, "case_snapshot", None) or {}).get("conversations")}
+    if not at_once:
+        return None
+    met = {r.execution_id: r for r in results if r.evaluator == OVERLAP_CHECK and r.execution_id in at_once}
+    overlaps = [
+        float((getattr(r, "evidence", None) or {}).get("overlap_ms") or 0)
+        for r in met.values()
+        if r.status == "PASS"
+    ]
+    raced = [e for i, e in at_once.items() if i in met and met[i].status == "PASS"]
+    return {
+        "executions": len(at_once),
+        "overlapped": len(raced),
+        "failed_overlapped": sum(e.status == "failed" for e in raced),
+        "overlap_ms": {"min": min(overlaps), "max": max(overlaps)} if overlaps else None,
     }
 
 

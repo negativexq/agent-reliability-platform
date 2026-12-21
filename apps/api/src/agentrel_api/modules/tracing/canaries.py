@@ -85,7 +85,7 @@ def plant(case: dict[str, Any], origin: str) -> dict[str, Any]:
     return {**case, **places}
 
 
-PLACES = ("fixture", "agent_input", "steps", "simulation")
+PLACES = ("fixture", "agent_input", "steps", "simulation", "conversations")
 
 
 def mask_text(text: str) -> tuple[str, list[tuple[str, str]]]:

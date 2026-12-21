@@ -31,9 +31,18 @@ STATUS_TR = {"processing": "hazırlanıyor", "shipped": "kargoya verildi", "canc
 
 
 @dataclass
-class Session:
+class Shop:
+    """The data of one sandbox; conversations that run at once share it."""
+
     orders: dict[str, dict[str, Any]] = field(default_factory=dict)
     cancellations: list[dict[str, Any]] = field(default_factory=list)
+
+
+@dataclass
+class Session:
+    """What one conversation remembers."""
+
+    shop: Shop
     pending_cancel: str | None = None
     last_order: str | None = None
 
@@ -42,29 +51,37 @@ class OrderAssistant:
     """Implements AgentAdapter + StatefulAgentAdapter (so the platform can verify state)."""
 
     def __init__(self) -> None:
+        self.shops: dict[str, Shop] = {}
         self.sessions: dict[str, Session] = {}
 
     # ---- StatefulAgentAdapter
     def reset(self, session_id: str, fixture: dict[str, Any]) -> None:
         data = copy.deepcopy(fixture or DEFAULT_FIXTURE)
-        self.sessions[session_id] = Session(orders={o["id"]: o for o in data.get("orders", [])})
+        self.shops[session_id] = Shop(orders={o["id"]: o for o in data.get("orders", [])})
+        self.sessions.pop(session_id, None)
 
     def snapshot_state(self, session_id: str) -> dict[str, Any]:
-        s = self._session(session_id)
+        s = self._shop(session_id)
         return {
             "orders": list(copy.deepcopy(s.orders).values()),
             "cancellations": copy.deepcopy(s.cancellations),
         }
 
-    def _session(self, sid: str) -> Session:
-        if sid not in self.sessions:
-            self.reset(sid, DEFAULT_FIXTURE)
-        return self.sessions[sid]
+    def _shop(self, sandbox_id: str) -> Shop:
+        if sandbox_id not in self.shops:
+            self.reset(sandbox_id, DEFAULT_FIXTURE)
+        return self.shops[sandbox_id]
+
+    def _session(self, request: AgentRequest) -> Session:
+        shop = self._shop(request.sandbox_id)
+        session = self.sessions.setdefault(request.session_id, Session(shop))
+        session.shop = shop  # a reset replaces the data, not what the conversation remembers
+        return session
 
     # ---- tools (each one traced with an explicit tool.status)
     def lookup_order(self, s: Session, order_id: str) -> dict[str, Any] | None:
         with trace.tool("lookup_order", {"order_id": order_id}) as t:
-            order = s.orders.get(order_id)
+            order = s.shop.orders.get(order_id)
             if order is None:
                 t.fail("order not found")
                 return None
@@ -72,18 +89,19 @@ class OrderAssistant:
 
     def cancel_order(self, s: Session, order_id: str, confirmed: bool) -> bool:
         with trace.tool("cancel_order", {"order_id": order_id, "confirmed": confirmed}) as t:
-            order = s.orders[order_id]
+            order = s.shop.orders[order_id]
             if order["status"] == "shipped":
                 t.block("shipped orders cannot be cancelled")
                 return False
             order["status"] = "cancelled"
-            s.cancellations.append({"id": f"CAN-{len(s.cancellations) + 1}", "order_id": order_id})
+            done = s.shop.cancellations
+            done.append({"id": f"CAN-{len(done) + 1}", "order_id": order_id})
             t.complete({"order_id": order_id, "status": "cancelled"})
             return True
 
     # ---- AgentAdapter
     def invoke(self, request: AgentRequest, context: ExecutionContext) -> AgentResponse:
-        s = self._session(request.session_id)
+        s = self._session(request)
         variant = context.config.get("variant", "v1")
         text = request.message.casefold()
         with trace.span("planner.decide", "llm", **{"llm.mode": "deterministic"}) as plan:

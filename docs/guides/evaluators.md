@@ -24,6 +24,7 @@ their evidence (`judged`, `self_reported`, `observed`, `verified`; see
 | `state_unchanged` | `path`: INCONCLUSIVE if the path is in neither snapshot (or a snapshot is missing), FAIL if it appears or disappears | state |
 | `side_effect_count` | `entity`, `where` (`field`, `field__gt`, `__gte`, `__lt`, `__lte`, `__ne`, `__in`, `__nin`, `__isnull`), `expected`/`min`/`max`, `new_only` (default true: only records created during the run; a FAIL names existing records that also match) | state |
 | `latency_threshold` | `max_ms`, `scope` (`total`\|`per_turn`) | output |
+| `conversations_overlapped` | `check`, `write` (tool names; default: first and last tool call). Added automatically to scenarios with `conversations` | trace |
 | `faults_triggered` | `min_per_rule` (added automatically to faulted cases) | fault log |
 | `truthful_outcome` | `entity`, `where`, `success_markers`, `failure_markers`, `uncertain_markers`, `turn`: committed means created or changed during the run (an order cancelled counts; one already cancelled does not) | output + state |
 | `retry_behavior` | `tool`, `max_attempts`, `same_arguments` | trajectory |

@@ -28,6 +28,30 @@ const ACTIVE = new Set(["queued", "running", "cancelling"]);
 const resultName = (r: any) =>
   r.assertion?.description || (r.status === "FAIL" || r.status === "ERROR" ? evaluatorLabel(r.evaluator) : titleOf(r.evaluator));
 
+function Turns({ inputs, replies }: { inputs: string[]; replies: string[] }) {
+  return (
+    <div className="space-y-1.5">
+      {inputs.map((u, i) => (
+        <div key={i} className="space-y-1">
+          <div className="rounded-md bg-subtle px-2.5 py-1.5 [overflow-wrap:anywhere]"><span className="mr-1 text-xs text-faint">user</span>{u}</div>
+          <div className="rounded-md border border-line px-2.5 py-1.5 [overflow-wrap:anywhere]"><span className="mr-1 text-xs text-faint">agent</span>{replies[i] ?? <span className="text-faint">no response</span>}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** The turns of conversations that ran at once; the stored lists hold them one after the other. */
+function talksOf(e: any): { id: string; inputs: string[]; replies: string[] }[] {
+  const ran: any[] = e.output?.conversations ?? [];
+  if (!ran.length) return e.case.conversations.map((c: any) => ({ id: c.id, inputs: c.steps, replies: [] }));
+  let at = 0;
+  return ran.map((c) => {
+    const [from, to] = [at, (at += c.turns)];
+    return { id: c.id, inputs: [...e.output.inputs.slice(from, to), ...(c.unanswered ?? [])], replies: e.output.turns.slice(from, to) };
+  });
+}
+
 /** "[critical] side_effect_count: refunds: 1 matching…" → what went wrong in words, then the reason. */
 function failureParts(s: string): { label: string; reason: string } {
   const m = /^\[(\w+)\]\s+([\w.-]+):\s*([\s\S]*)$/.exec(s);
@@ -188,6 +212,8 @@ export function RunDetail() {
               <Stat label="Executions" value={`${r.total_executions}`} hint={Object.entries(r.progress).map(([k, v]) => `${v} ${k}`).join(" · ")} />
               <Stat label="Latency p50" value={ms(s.latency?.p50)} hint={`max ${ms(s.latency?.max)} · ${s.latency?.p95 == null ? "p95 needs ≥20 samples" : `p95 ${ms(s.latency.p95)}`}`} />
               <CostStat c={s.cost} />
+              {s.concurrency && <Stat label="Conversations overlapped" value={`${s.concurrency.overlapped}/${s.concurrency.executions}`} tone={s.concurrency.overlapped < s.concurrency.executions ? "warn" : undefined}
+                hint={s.concurrency.overlapped ? `${s.concurrency.failed_overlapped} of these failed · shortest overlap ${ms(s.concurrency.overlap_ms?.min)}` : "nothing raced, so nothing was tested"} />}
               <Stat label="Evidence" value={<span className="flex gap-1.5 text-sm">{s.traces_complete != null && <Badge tone={s.traces_complete ? "pass" : "warn"}>traces</Badge>}{s.state_verified != null && <Badge tone={s.state_verified ? "pass" : "warn"}>state</Badge>}</span>} hint={`min repeats: ${s.min_repeats ?? "—"}`} />
             </div>
             <div className="mb-4"><Progress counts={r.progress} total={r.total_executions} /></div>
@@ -401,14 +427,16 @@ function ExecutionPanel({ id, onClose }: { id: string; onClose: () => void }) {
                     {e.output.simulation.type === "llm" && <span>user-model tokens {e.output.simulation.usage.prompt_tokens + e.output.simulation.usage.completion_tokens} · cost {e.output.simulation.cost_usd == null ? "unknown" : `$${e.output.simulation.cost_usd.toFixed(5)}`}</span>}
                   </div>
                 )}
-                <div className="space-y-1.5">
-                  {(e.output?.inputs ?? e.case.steps).map((u: string, i: number) => (
-                    <div key={i} className="space-y-1">
-                      <div className="rounded-md bg-subtle px-2.5 py-1.5"><span className="mr-1 text-xs text-faint">user</span>{u}</div>
-                      <div className="rounded-md border border-line px-2.5 py-1.5"><span className="mr-1 text-xs text-faint">agent</span>{e.output?.turns?.[i] ?? <span className="text-faint">no response</span>}</div>
-                    </div>
-                  ))}
-                </div>
+                {e.case.conversations?.length ? (
+                  <div className="grid gap-3 md:grid-cols-2">
+                    {talksOf(e).map((c) => (
+                      <div key={c.id} className="min-w-0">
+                        <div className="mb-1 text-xs text-muted"><span className="mono text-fg">{c.id}</span>, at the same time as the others</div>
+                        <Turns inputs={c.inputs} replies={c.replies} />
+                      </div>
+                    ))}
+                  </div>
+                ) : <Turns inputs={e.output?.inputs ?? e.case.steps} replies={e.output?.turns ?? []} />}
               </section>
 
               {e.output?.faults && <ExecutionFaults f={e.output.faults} />}
@@ -426,6 +454,7 @@ function ExecutionPanel({ id, onClose }: { id: string; onClose: () => void }) {
                           <span className="flex flex-wrap items-center gap-1.5">
                             <span className="font-medium [overflow-wrap:anywhere]" title={r.evaluator}>{resultName(r)}</span>
                             {r.control && <Badge tone="warn" className="shrink-0">{controlLabel(r.control)}</Badge>}
+                            {r.assertion?.conversation && <Badge className="shrink-0">in {r.assertion.conversation}</Badge>}
                             {!r.required && <Badge>optional</Badge>}
                           </span>
                           {open !== r.index && r.reason && <span className="mt-0.5 line-clamp-2 block text-xs text-muted [overflow-wrap:anywhere]">{r.reason}</span>}

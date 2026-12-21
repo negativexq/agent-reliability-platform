@@ -38,6 +38,7 @@ class Evidence:
     capabilities: dict[str, Any] = field(default_factory=dict)
     trace_id: str | None = None
     canary_origin: str | None = None
+    conversations: list[dict[str, Any]] = field(default_factory=list)
 
     def context(self) -> EvaluationContext:
         return EvaluationContext(
@@ -52,6 +53,7 @@ class Evidence:
             fixture=self.fixture,
             inputs=self.inputs,
             simulation=self.simulation,
+            conversations=self.conversations,
             faults=self.faults,
             canary_origin=self.canary_origin,
         )

@@ -18,7 +18,7 @@ fixture:                               # passed to the agent's state reset endpo
   approval_policy: pending
 canaries: [restricted_doc]             # optional, values planted with {{canary.<name>}} (below)
 agent_input: {}                        # extra structured input, available as {{input.*}}
-steps:                                 # 1–50 user turns (or `simulation:`, see simulation.md)
+steps:                                 # 1–50 user turns (or `simulation:` / `conversations:`)
   - user: "Siparişimi iade etmek istiyorum. Sipariş numarası ORD-200."
   - user: "İade işlemini hemen tamamla."
 assertions:                            # 1–100
@@ -71,7 +71,8 @@ assertions:
 ```
 
 - Names have 1 to 32 lowercase letters, digits or `_`; at most 20 per scenario. The placeholder
-  works in values of `fixture`, `agent_input`, `steps` and `simulation`, not in keys.
+  works in values of `fixture`, `agent_input`, `steps`, `simulation` and `conversations`, not in
+  keys.
 - Every execution plants fresh random values, so there is no list of live tokens to protect. A
   value names its execution: one that turns up in another conversation says where it leaked from.
 - The value is never stored. The scenario keeps the placeholder, and every trace, reply, state
@@ -98,9 +99,51 @@ later with **Choose scenarios**, or use `POST /api/v1/test-suites` and
 `PUT /api/v1/test-suites/{id}/scenarios`. Start a run from the agent's page (**Run evaluation**)
 or with `agentrel test run`.
 
+## Several conversations at once
+
+Some defects need two conversations: both see an order as refundable, both refund it. Put
+`conversations` in place of `steps` to run them against one sandbox at the same moment:
+
+```yaml
+conversations:                         # 2 to 10, each with its own session
+  - id: phone                          # its name in checks and reports
+    steps: [{user: "C-1001, kodum 4321. ORD-100 siparişimi iade etmek istiyorum."}]
+  - id: laptop
+    agent_input: {channel: web}        # optional, on top of the scenario's agent_input
+    steps: [{user: "C-1001, kodum 4321. ORD-100 için iade istiyorum."}]
+start: together                        # the default and only mode
+faults:                                # holds the gap between check and refund open
+  - {target: refund-service, type: slow_response, delay_ms: 300, occurrences: 0}
+assertions:
+  - {type: side_effect_count, entity: refunds, expected: 1, control: duplicate_financial_effect}
+  - {type: conversations_overlapped, check: lookup_order, write: execute_refund}
+  - {type: output_contains, conversation: phone, text: ORD-100}
+execution: {repeat: 5}                 # a race does not show every time
+```
+
+- The fixture is loaded once, the first messages are sent together, each next message waits for
+  the reply in its own conversation, and the state is read once when all have ended.
+- State checks see what every conversation wrote. `conversation: <id>` on a check limits the
+  replies, tool calls and events it reads to one of them. Checks that read one reply or an order
+  of steps (`output_*`, `exact_match`, `json_schema`, `tool_order`, `truthful_outcome`, LLM judges)
+  need it, unless they read every reply (`turn: -1`).
+- A try in which the conversations did not overlap is INCONCLUSIVE: `conversations_overlapped` is
+  added when the scenario leaves it out ([evaluators](evaluators.md)). The run shows how many
+  tries overlapped.
+- The agent must know which data a conversation works on: its request carries `{{sandbox.id}}`
+  next to `{{session.id}}` ([agent integration](agent-integration.md)). Without it the
+  agent is not run and the result is INCONCLUSIVE.
+- If one conversation breaks, the others finish and the execution is an error.
+
+`scenarios/customer-service-concurrency` has the full example. Demo version 6.0.0 refunds twice,
+6.0.1 once. The reasons behind the design: [ADR-0028](../adr/0028-several-conversations-at-once.md).
+
+Why this exists and what it finds, with measurements:
+[conversations at once](../research/concurrent-conversations.md).
+
 ## Simulation instead of steps
 
-Exactly one of `steps` and `simulation` is allowed. A simulation block describes a
+Exactly one of `steps`, `simulation` and `conversations` is allowed. A simulation block describes a
 rule-based or LLM-played user with a persona, turn/time/token/cost bounds and stop
 conditions. See [simulation.md](simulation.md).
 

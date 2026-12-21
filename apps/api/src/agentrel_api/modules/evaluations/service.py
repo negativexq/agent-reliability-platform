@@ -614,6 +614,7 @@ def persist_outcome(
                 "inputs": mask(o.inputs),
                 "structured": mask(o.structured),
                 "warnings": mask(o.warnings),
+                **({"conversations": mask(o.conversations)} if o.conversations else {}),
                 **({"simulation": mask(o.simulation)} if o.simulation else {}),
                 **({"llm_usage": o.llm_usage} if o.llm_usage else {}),
                 **({"faults": mask(o.faults)} if o.faults else {}),

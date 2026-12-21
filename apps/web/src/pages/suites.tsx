@@ -136,7 +136,7 @@ function ScenarioTable({ rows, onClick }: { rows: any[]; onClick: (r: any) => vo
       { header: "Scenario", accessorKey: "name", cell: ({ row }) => <div className="min-w-0"><div className="truncate" title={row.original.name}>{row.original.name}</div><div className="truncate text-[11.5px] text-faint"><span className="mono">{row.original.slug}</span> · {row.original.category}</div></div> },
       { header: "Severity", accessorKey: "severity", meta: { width: "8rem" }, cell: (c) => <Status value={c.getValue()} slot="md" /> },
       { header: "Tags", accessorKey: "tags", meta: { width: "11rem" }, cell: (c) => <span className="flex flex-wrap gap-1">{(c.getValue() as string[]).map((t) => <Badge key={t}>{t}</Badge>)}</span> },
-      { header: "Steps", accessorKey: "step_count", meta: { width: "4.5rem" }, cell: (c) => (c.getValue() === 0 ? <span className="text-muted" title="A simulated user plays the conversation">sim</span> : c.getValue()) },
+      { header: "Steps", accessorKey: "step_count", meta: { width: "4.5rem" }, cell: (c) => (c.getValue() === 0 ? <span className="text-muted" title="A simulated user plays the conversation">sim</span> : c.row.original.conversation_count ? <span title={`${c.getValue()} messages in ${c.row.original.conversation_count} conversations at once`}>{c.getValue() as number} <span className="text-muted">/ {c.row.original.conversation_count}</span></span> : c.getValue()) },
       { header: "Assertions", accessorKey: "assertion_count", meta: { width: "6.5rem" } },
       { header: "Repeat", accessorKey: "repeat", meta: { width: "5rem" } },
       { header: "Version", accessorKey: "latest_version", meta: { width: "5.5rem" }, cell: (c) => <span className="mono">v{c.getValue()}</span> },
