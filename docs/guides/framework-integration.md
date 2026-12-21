@@ -59,6 +59,10 @@ arrived with named arguments, model calls with token counts, and the same `appro
 monitor passed version 0.1.0 and failed version 0.2.0 of each. "No" means the framework writes
 the same vocabularies, but no run against a real agent of that framework has been checked here.
 
+These examples have one agent each. How a framework's sub-agents and hand-overs show up in a trace
+has not been checked with a real run; what the platform needs to tell them apart is under
+[agents that call other agents](agent-integration.md#agents-that-call-other-agents).
+
 Set the provider up once, before the agent is built (Python shown; the
 [Vercel AI SDK example](../../examples/vercel-ai-agent/src/telemetry.ts) does the same in
 TypeScript with `@opentelemetry/sdk-trace` and `@opentelemetry/exporter-trace-otlp-proto`):

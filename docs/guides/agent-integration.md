@@ -208,7 +208,21 @@ authorization/password/secret/api_key/token/card_number/iban are redacted before
 strings over 16 KiB are truncated. Agent-reported spans are marked as self-reported; the
 platform's own spans (`agentrel.source = platform`) are the observer's record.
 
-The demo agent in `examples/customer-service` is a complete reference implementation.
+### Agents that call other agents
+
+Give each sub-agent a span of kind `agent` below the agent that called it, and put its own tool and
+model calls under that span. On the sub-agent's span record what it returned: `output.value`, or,
+when it failed, `status: error` with `error.message`. Over OpenTelemetry the recorded exception or
+the span's status text does the same. With that, `canary_boundary` can tell what a sub-agent handed
+over (`handoff`) from what the main agent wrote down (`agent_record`); without it, a check on
+`handoff` is INCONCLUSIVE ([evaluators](evaluators.md#canaries)).
+
+Hand over a code and not the error's text: errors of HTTP clients often quote the request,
+credentials included. In Python, end with `raise CarrierUnavailable() from None`; with `from exc` the
+old text travels along in the stack trace.
+
+The demo agent in `examples/customer-service` is a complete reference implementation; its shipping
+agent is a sub-agent.
 
 ## Fault endpoints (Chaos Lab)
 
