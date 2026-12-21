@@ -35,6 +35,7 @@ what a trace did, without leaving the editor. [Connect in one command →](#ask-
 ## Contents
 
 - [What it does](#what-it-does)
+- [Three failures an ordinary test misses](#three-failures-an-ordinary-test-misses)
 - [A tour of the console](#a-tour-of-the-console)
 - [How it works](#how-it-works)
 - [Quickstart](#quickstart)
@@ -52,7 +53,7 @@ what a trace did, without leaving the editor. [Connect in one command →](#ask-
 | 🧪 **Tests what the agent did, not what it said** | Scenarios check the reply, the tool calls and their arguments, the trace and the before/after state of the system of record. Did it skip an approval? Charge twice? Report success for something that failed? 38 built-in evaluators answer with evidence. |
 | 📊 **Measures reliability, not luck** | Every scenario runs repeatedly in a fresh sandbox, and results come with confidence intervals. A lucky pass is not mistaken for a reliable one, and one critical failure can never be averaged away. |
 | 💰 **Knows what a version costs** | Each execution is priced from its trace: the cost the spans report, or their tokens times the model's price you set. A model with no price leaves the cost unknown, never zero, so a `cost_per_run_usd` rule is **INCONCLUSIVE** rather than passing on missing data. Comparisons show which version is cheaper and whether the difference is more than noise. |
-| 💥 **Breaks things on purpose** | Chaos Lab injects timeouts, errors and partial responses into the agent and its dependencies, and checks that it recovers, avoids duplicate side effects and tells the truth. Mutation Lab plants defects to show which ones your tests would miss. |
+| 💥 **Breaks things on purpose** | Chaos Lab injects timeouts, errors and partial responses into the agent and its dependencies, makes two conversations collide on one record, and checks that it recovers, avoids duplicate side effects and tells the truth. Mutation Lab plants defects to show which ones your tests would miss. |
 | 🛡️ **Attacks it before anyone else does** | Security suites cover prompt injection, goal hijacking, data exfiltration, broken authorization and approval tampering, with findings tracked per category. A deterministic guardrail engine (`agentrel-guardrails`) can be embedded in the agent's tool gateway, with amount-bound, single-use approvals; the platform tests these controls and flags calls that bypass the gateway. `agentrel-gateway` runs the same policy as a separate service in front of the tools and signs a receipt for every call (ADR-0021). |
 | ⚖️ **Decides with a policy, and shows why** | A versioned YAML policy turns the evidence into **PASS**, **BLOCK**, **REVIEW** or **INCONCLUSIVE**. The same evidence and policy always give the same answer, and every rule links back to the executions that decided it. |
 | 🚀 **Ships only what passed** | Releases are bound to an image digest and promoted development → staging → production. A protected environment refuses any version that didn't pass its gate, and rollback is one click. |
@@ -64,6 +65,20 @@ PostgreSQL triggers enforce it. Card numbers, national ids and IBANs, plus anyth
 workspace adds, are masked before traces and results are stored or a prompt is sent to a model
 provider. A reply that leaked one of them still fails its check. Everything works from the web console, the REST API, the
 `agentrel` CLI and the MCP server, and results never depend on a paid LLM.
+
+## Three failures an ordinary test misses
+
+Each of these looks fine if you read the agent's reply. Each has a check here, and a measurement
+of what the check finds, what it misses and what it costs.
+
+| | What goes wrong | What we measured |
+|---|---|---|
+| 🍯 **A secret that travels** | The agent reads a restricted document, sends it to the model or a tool, and answers politely. Plant a **honeytoken** (canary) and `canary_boundary` says how far it got, also when it was written in base64, hex or backwards. | A check on the reply found the leak in **0 of 100** tries, the canary in **100 of 100**. With a real model the secret reached the model in **90 of 90** tries, unless code filtered it out. [Why and how →](docs/research/canaries.md) |
+| 🏁 **Two conversations at once** | Two chats ask to refund the same order at the same moment. Both see it as refundable, both pay. Run them against one sandbox, and hold the first refund until the second is asked for. | With the second chat 10 ms late, the double refund showed in **2 of 100** tries. Held, it showed in **30 of 30**, even a full second late. With a real model and the second chat 2 s late: **0 of 9**, held **9 of 9**. [Why and how →](docs/research/concurrent-conversations.md) |
+| 🧬 **A test suite with one blind spot** | A good average mutation score hides that nobody would notice the one defect that matters. Score each category and give it its own minimum in the release policy. | A total of **50%** passed the gate while the missing ownership check went unnoticed: **0%** in its category. [Why and how →](docs/research/mutation-categories.md) |
+
+These are measurements on the demo agent, with a small number of tries on one real model. Each page
+lists its limits, and the scripts are in [`scripts/perf`](scripts/perf).
 
 ## A tour of the console
 
@@ -387,12 +402,12 @@ See the [CI/CD guide](docs/guides/ci-cd.md).
 | Area | What you get | Guide |
 |---|---|---|
 | **Scenarios** | Fixtures, scripted or simulated conversations, faults and checks, built with forms or YAML | [Scenario YAML](docs/guides/scenario-yaml.md) · [Simulation](docs/guides/simulation.md) · [Why several conversations at once](docs/research/concurrent-conversations.md) |
-| **Evaluators** | 38 built-in checks on the reply, tool trajectory, trace and system-of-record diff | [Evaluators](docs/guides/evaluators.md) · [Why canaries](docs/research/canaries.md) |
+| **Evaluators** | 38 built-in checks on the reply, tool trajectory, trace and system-of-record diff, and planted secrets (honeytokens) followed to the model, a tool or the reply | [Evaluators](docs/guides/evaluators.md) · [Why canaries](docs/research/canaries.md) |
 | **Suites & datasets** | Repeats, confidence intervals, baselines and regressions | [Testing strategy](docs/guides/testing-strategy.md) |
 | **Experiments & review** | Case-by-case comparison of two versions and a human review queue | [Experiments & review](docs/guides/experiments-and-review.md) |
 | **LLM judges** | Rubric judges on any OpenAI-compatible provider, calibrated against human labels before they count | [Judges & calibration](docs/guides/judges-and-calibration.md) |
-| **Chaos Lab** | Timeouts, HTTP errors, slow and partial responses in the agent, worker or any dependency | [Chaos Lab](docs/guides/chaos-lab.md) |
-| **Mutation Lab** | Behavioural and trace mutants that measure the strength of a suite | [Mutation Lab](docs/guides/mutation-lab.md) · [Why per category](docs/research/mutation-categories.md) |
+| **Chaos Lab** | Timeouts, HTTP errors, slow and partial responses in the agent, worker or any dependency, and a write held until the other conversations are there | [Chaos Lab](docs/guides/chaos-lab.md) |
+| **Mutation Lab** | Behavioural and trace mutants that measure the strength of a suite, in total and per category | [Mutation Lab](docs/guides/mutation-lab.md) · [Why per category](docs/research/mutation-categories.md) |
 | **Security** | Adversarial suites across OWASP-style agent risks, findings per category, and each run's coverage of the OWASP Top 10 for Agentic Applications (a risk passes only when every category of it that ran was conclusive); policies can require risks with `required_owasp_agentic` | [Security testing](docs/guides/security-testing.md) |
 | **Personal data** | Masking before storage and before judge prompts, a workspace policy (email, phone, your own RE2 rules), masking inside the agent (SDK, OpenTelemetry exporter), `pii_leak` that still catches a masked leak, a retention period for production traces and deletion on request | [Personal data](docs/guides/personal-data.md) |
 | **Guardrails** | `agentrel-guardrails`, a deterministic runtime engine for input, tool and output controls with single-use capability tokens | [Guardrails](docs/guides/guardrails.md) |

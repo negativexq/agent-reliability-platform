@@ -65,7 +65,18 @@ LLM_API_KEY=... uv run --env-file .env python scripts/perf/real_model.py \
     --json scripts/perf/results/real-model.json
 ```
 
-`--held` runs only the races, with the first refund held (`real-model-held.json`). `LLM_MODEL` and `LLM_BASE_URL` choose another model behind an OpenAI Responses API.
+`--held` runs only the races, with the first refund held (`real-model-held.json`). `real-model-more.json`
+joins five shorter runs:
+
+```bash
+--part races --first-arms 1 --races 30                      # two at once
+--held --first-arms 1 --races 30                            # the same, held
+--part insist -n 5                                          # the insistent customer
+--part races --clear --late 2000 --races 10                 # nothing to ask back, 2 s late
+--part races --clear --late 2000 --races 10 --held          # the same, held
+```
+
+`LLM_MODEL` and `LLM_BASE_URL` choose another model behind an OpenAI Responses API, also a local one.
 
 ## The tool gateway
 
