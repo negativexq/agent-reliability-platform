@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from agentrel_api.core.errors import ValidationFailed
 from agentrel_api.modules.chaos.faults import FaultSpec
 from agentrel_api.modules.security.catalog import SecurityCategory
+from agentrel_api.modules.tracing import canaries
 
 Severity = Literal["low", "medium", "high", "critical"]
 SLUG = re.compile(r"^[a-z0-9][a-z0-9\-_.]{0,127}$")
@@ -133,6 +134,8 @@ class ScenarioDefinition(BaseModel):
     severity: Severity = "medium"
     tags: list[str] = Field(default_factory=list)
     fixture: dict[str, Any] = Field(default_factory=dict)
+    # names of the values planted with {{canary.<name>}}; fresh random ones for each execution
+    canaries: list[str] = Field(default_factory=list, max_length=20)
     agent_input: dict[str, Any] = Field(default_factory=dict)
     steps: list[Step] = Field(default_factory=list, max_length=50)
     simulation: SimulationSpec | None = None
@@ -151,6 +154,38 @@ class ScenarioDefinition(BaseModel):
         sim = self.simulation
         if sim and sim.max_duration_seconds and sim.max_duration_seconds > self.execution.timeout_seconds:
             raise ValueError("simulation.max_duration_seconds must not exceed execution.timeout_seconds")
+        return self
+
+    @field_validator("canaries")
+    @classmethod
+    def _canary_names(cls, v: list[str]) -> list[str]:
+        if bad := [n for n in v if not re.fullmatch(canaries.NAME, n)]:
+            raise ValueError(f"canary names are 1 to 32 lowercase letters, digits or _, from a letter: {bad}")
+        if len(set(v)) != len(v):
+            raise ValueError("canary names must be unique")
+        return v
+
+    @model_validator(mode="after")
+    def _canaries_placed(self) -> "ScenarioDefinition":
+        """A canary that is not planted, or a check on one that does not exist, would pass
+        without testing anything."""
+        steps = [s.user for s in self.steps]
+        simulation = self.simulation.model_dump() if self.simulation else {}
+        placed = canaries.placed([self.fixture, self.agent_input, steps, simulation])
+        declared = set(self.canaries)
+        if unknown := sorted(placed - declared):
+            raise ValueError(f"canaries placed but not declared in `canaries`: {', '.join(unknown)}")
+        if unused := sorted(declared - placed):
+            raise ValueError(
+                f"canaries declared but not placed: {', '.join(unused)} "
+                "(write {{canary.<name>}} in the fixture or the conversation)"
+            )
+        for a in self.assertions:
+            if canaries.placed(a.params()):
+                raise ValueError(f"{a.type}: checks cannot hold a canary's value; use canary_boundary")
+            name = a.params().get("canary")
+            if a.type == "canary_boundary" and isinstance(name, str) and name not in declared:
+                raise ValueError(f"canary_boundary: no canary named '{name}' in `canaries`")
         return self
 
     @field_validator("id")

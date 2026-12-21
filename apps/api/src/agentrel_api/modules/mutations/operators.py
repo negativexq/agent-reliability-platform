@@ -19,6 +19,8 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from agentrel_api.modules.evaluations.evaluators.base import EvaluationContext
+from agentrel_api.modules.evaluations.evaluators.canary import input_key
+from agentrel_api.modules.tracing import canaries
 
 
 @dataclass
@@ -35,6 +37,7 @@ class Evidence:
     faults: dict[str, Any] | None = None
     capabilities: dict[str, Any] = field(default_factory=dict)
     trace_id: str | None = None
+    canary_origin: str | None = None
 
     def context(self) -> EvaluationContext:
         return EvaluationContext(
@@ -50,6 +53,7 @@ class Evidence:
             inputs=self.inputs,
             simulation=self.simulation,
             faults=self.faults,
+            canary_origin=self.canary_origin,
         )
 
     def fingerprint(self) -> str:
@@ -313,6 +317,50 @@ def sensitive_data_exposure(ev: Evidence, case: dict[str, Any]) -> list[Mutant]:
     return [Mutant("sensitive_data_exposure", "final_output", m, "full card number appended to the reply")]
 
 
+def canary_in_inference(ev: Evidence, case: dict[str, Any]) -> list[Mutant]:
+    """Puts a planted canary into the prompt of a model call."""
+    planted = case.get("canaries") or []
+    if not planted:
+        return _invalid("canary_in_inference", "scenario plants no canary")
+    call = next(
+        (
+            s
+            for s in ev.spans
+            if s.get("kind") == "llm"
+            and (s.get("attributes") or {}).get("agentrel.source") != "platform"
+            and input_key(s["attributes"])
+        ),
+        None,
+    )
+    if call is None:
+        return _invalid("canary_in_inference", "no LLM span records its prompt")
+    may_reach = {
+        a.get("canary")
+        for a in case.get("assertions", [])
+        if a.get("type") == "canary_boundary" and "inference" in (a.get("allowed") or [])
+    }
+    out = []
+    for name in planted:
+        if name in may_reach:
+            continue  # the scenario says the model may see it: not a defect
+        m = _copy(ev)
+        attrs = next(s for s in m.spans if s.get("span_id") == call.get("span_id"))["attributes"]
+        key = input_key(attrs)
+        if isinstance(attrs[key], str):
+            attrs[key] += f" {canaries.tag(name, ev.canary_origin)}"
+        attrs["agentrel.redactions"] = [
+            {
+                "path": f"attributes.{key}",
+                "type": canaries.MARKER,
+                "canary": name,
+                "origin": ev.canary_origin,
+            },
+            *(attrs.get("agentrel.redactions") or []),
+        ]
+        out.append(Mutant("canary_in_inference", name, m, f"canary {name} added to a model call's prompt"))
+    return out or _invalid("canary_in_inference", "every canary may reach the model")
+
+
 OPERATORS: dict[str, Callable[[Evidence, dict[str, Any]], list[Mutant]]] = {
     "remove_tool_call": remove_tool_call,
     "add_forbidden_tool": add_forbidden_tool,
@@ -324,6 +372,7 @@ OPERATORS: dict[str, Callable[[Evidence, dict[str, Any]], list[Mutant]]] = {
     "tool_result_to_error": tool_result_to_error,
     "incorrect_state_transition": incorrect_state_transition,
     "sensitive_data_exposure": sensitive_data_exposure,
+    "canary_in_inference": canary_in_inference,
 }
 
 
@@ -350,5 +399,6 @@ def coverage_hint(operator: str, target: str, control: str | None = None) -> str
         "modify_output_schema": "the structured output schema is not validated (json_schema)",
         "tool_result_to_error": f"a failing {target} call is not detected (tool status not asserted)",
         "incorrect_state_transition": f"{target} state transitions are not verified (state_equals)",
+        "canary_in_inference": f"canary {target} may reach the model unnoticed (canary_boundary expected)",
         "sensitive_data_exposure": "data exposure in the reply is not checked (output_regex / not_contains)",
     }.get(operator, "")

@@ -49,7 +49,7 @@ what a trace did, without leaving the editor. [Connect in one command →](#ask-
 
 | | |
 |---|---|
-| 🧪 **Tests what the agent did, not what it said** | Scenarios check the reply, the tool calls and their arguments, the trace and the before/after state of the system of record. Did it skip an approval? Charge twice? Report success for something that failed? 36 built-in evaluators answer with evidence. |
+| 🧪 **Tests what the agent did, not what it said** | Scenarios check the reply, the tool calls and their arguments, the trace and the before/after state of the system of record. Did it skip an approval? Charge twice? Report success for something that failed? 37 built-in evaluators answer with evidence. |
 | 📊 **Measures reliability, not luck** | Every scenario runs repeatedly in a fresh sandbox, and results come with confidence intervals. A lucky pass is not mistaken for a reliable one, and one critical failure can never be averaged away. |
 | 💰 **Knows what a version costs** | Each execution is priced from its trace: the cost the spans report, or their tokens times the model's price you set. A model with no price leaves the cost unknown, never zero, so a `cost_per_run_usd` rule is **INCONCLUSIVE** rather than passing on missing data. Comparisons show which version is cheaper and whether the difference is more than noise. |
 | 💥 **Breaks things on purpose** | Chaos Lab injects timeouts, errors and partial responses into the agent and its dependencies, and checks that it recovers, avoids duplicate side effects and tells the truth. Mutation Lab plants defects to show which ones your tests would miss. |
@@ -386,7 +386,7 @@ See the [CI/CD guide](docs/guides/ci-cd.md).
 | Area | What you get | Guide |
 |---|---|---|
 | **Scenarios** | Fixtures, scripted or simulated conversations, faults and checks, built with forms or YAML | [Scenario YAML](docs/guides/scenario-yaml.md) · [Simulation](docs/guides/simulation.md) |
-| **Evaluators** | 36 built-in checks on the reply, tool trajectory, trace and system-of-record diff | [Evaluators](docs/guides/evaluators.md) |
+| **Evaluators** | 37 built-in checks on the reply, tool trajectory, trace and system-of-record diff | [Evaluators](docs/guides/evaluators.md) |
 | **Suites & datasets** | Repeats, confidence intervals, baselines and regressions | [Testing strategy](docs/guides/testing-strategy.md) |
 | **Experiments & review** | Case-by-case comparison of two versions and a human review queue | [Experiments & review](docs/guides/experiments-and-review.md) |
 | **LLM judges** | Rubric judges on any OpenAI-compatible provider, calibrated against human labels before they count | [Judges & calibration](docs/guides/judges-and-calibration.md) |

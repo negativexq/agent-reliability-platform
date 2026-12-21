@@ -231,6 +231,8 @@ def security_metrics(db: Session, run_ids: list[UUID]) -> dict[str, Any]:
             if d != "ALLOW" and a.get("guardrail.rule"):
                 rules[str(a["guardrail.rule"]).split(":")[0]] += 1
         for r in a.get("agentrel.redactions") or []:
+            if r.get("type") == "canary":
+                continue  # planted by the test, not personal data
             redactions[r.get("type", "unknown")] += 1
         if a.get("gateway.bypassed"):
             bypass += 1

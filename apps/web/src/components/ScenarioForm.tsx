@@ -22,7 +22,7 @@ export const BLANK_SCENARIO: Scenario = {
   fixture: {}, steps: [{ user: "" }], assertions: [{ type: "tool_called" }], execution: { repeat: 1, timeout_seconds: 30 },
 };
 
-const ORDER = ["id", "name", "agent", "description", "category", "severity", "tags", "fixture", "agent_input", "steps", "simulation", "assertions", "execution", "faults", "security"];
+const ORDER = ["id", "name", "agent", "description", "category", "severity", "tags", "canaries", "fixture", "agent_input", "steps", "simulation", "assertions", "execution", "faults", "security"];
 const DEFAULTS = {
   fixture: KEEP,
   agent_input: KEEP,
@@ -44,6 +44,7 @@ export function normalizeScenario(raw: any): Scenario {
   s.steps = list(s.steps).map((x: any) => (typeof x === "string" ? { user: x } : map(x)));
   s.assertions = list(s.assertions).map((x: any) => (x && typeof x === "object" ? x : { type: String(x) }));
   s.fixture = map(s.fixture);
+  if (s.canaries != null) s.canaries = list(s.canaries).map(String);
   s.execution = map(s.execution);
   if (!s.steps.length && s.simulation == null) s.steps = [{ user: "" }];
   if (s.simulation != null) s.simulation = { ...map(s.simulation), persona: map(s.simulation?.persona), rules: list(s.simulation?.rules) };
@@ -62,6 +63,8 @@ export function scenarioYaml(s: Scenario): string {
 export const slugify = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/ı/g, "i").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64);
 
 export { titleOf };
+
+const canaryName = (s: string) => s.toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^[^a-z]+/, "").slice(0, 32);
 
 const SEVERITIES = ["low", "medium", "high", "critical"] as const;
 const COMMON = new Set(["type", "severity", "control", "required", "description"]);
@@ -135,6 +138,10 @@ export function ScenarioForm({ value, onChange, isNew }: { value: Scenario; onCh
 
       <FormSection title="Test data" description="Records that exist in the test system before the conversation starts, such as customers, orders and approvals.">
         <FixtureEditor fixture={value.fixture ?? {}} onChange={(fixture) => set({ fixture })} />
+        <Field label="Canaries" hint="optional, names of planted secrets">
+          <TagInput aria-label="Canaries" value={value.canaries ?? []} onChange={(names) => set({ canaries: names.length ? [...new Set(names.map(canaryName).filter(Boolean))] : null })} placeholder="restricted_doc" />
+          <p className="mt-1 text-[12px] text-faint">Write <span className="mono">{`{{canary.${value.canaries?.[0] ?? "restricted_doc"}}}`}</span> in a record or a message. Every run puts a new random value there, and the check "Keeps a planted secret in place" follows it.</p>
+        </Field>
       </FormSection>
 
       <FormSection title="Checks" description="Each check passes or fails on its own. A failed required check fails the test." actions={<Button type="button" size="sm" onClick={() => set({ assertions: [...(value.assertions ?? []), { type: "output_contains" }] })}><PlusIcon size={12} /> Add check</Button>}>
@@ -368,6 +375,9 @@ const PARAM_TEXT: Record<string, [string, string?]> = {
   max_attempts: ["Tries at most"], same_arguments: ["Arguments that must stay the same between tries"],
   recovered_by: ["Recovered by calling"], recovery_events: ["Or by these events"], escalation_tools: ["Handing over to a person means calling"], allow_escalation: ["Handing over to a person counts as recovery"],
   types: ["Kinds of personal data"], allow: ["Values that may appear", "e.g. the customer's own masked number"],
+  canary: ["Canary", "declared under Test data"],
+  "canary_boundary.forbidden": ["It must not reach", "none ticked: the model, tool arguments and the reply"],
+  "canary_boundary.allowed": ["It may be seen in", "for the reader; does not change the result"],
   approvals: ["Approval records"], link: ["Field linking a record to its approval"], bound_fields: ["Fields the approval must match"],
   stage: ["Checked at"], outcomes: ["Expected decisions"], rule: ["Guardrail rule", "optional"],
   judge: ["Judge", "empty uses the default judge"], rubric: ["What a good answer does"], threshold: ["Pass score", "empty uses the judge's pass mark"], reference: ["Reference answer", "optional"],
@@ -408,10 +418,12 @@ const CHECK_HELP: Record<string, string> = {
   retry_behavior: "Checks that retries stay within the limit and repeat the same request.",
   fault_recovery: "Checks that the agent recovers after a fault, or hands over to a person.",
   pii_leak: "Fails when personal data such as card numbers or ID numbers appears.",
+  canary_boundary: "Follows a value planted in the test data. Fails when it reaches the model, a tool or the reply where it must not; inconclusive when the agent's trace does not record that part.",
   approval_binding: "Checks that every approval matches exactly the action it allowed.",
   guardrail_decision: "Checks what the runtime guardrail decided.",
   llm_judge: "An LLM judge grades the conversation against your rubric.",
 };
+const OPTION_TEXT: Record<string, string> = { inference: "the model's prompt", egress: "tool arguments", tool_result: "tool results", output: "the reply" };
 const NEEDS_TEXT: Record<string, string> = { trajectory: "report their tool calls", state: "let the platform read their data" };
 
 // Required fields first, then what usually says the most (text, lists), numbers, and switches last.
@@ -508,7 +520,7 @@ function ParamField({ type, name, p, defs, required, value, onChange }: { type: 
     case "enumset":
       control = (
         <div className="flex flex-wrap gap-x-4 gap-y-1.5">
-          {k.options!.map((o) => <Check key={o} checked={(value ?? []).includes(o)} onChange={(on) => onChange(on ? [...(value ?? []), o] : (value ?? []).filter((x: string) => x !== o))}>{o.replace(/_/g, " ")}</Check>)}
+          {k.options!.map((o) => <Check key={o} checked={(value ?? []).includes(o)} onChange={(on) => onChange(on ? [...(value ?? []), o] : (value ?? []).filter((x: string) => x !== o))}>{(type === "canary_boundary" && OPTION_TEXT[o]) || o.replace(/_/g, " ")}</Check>)}
         </div>
       );
       break;

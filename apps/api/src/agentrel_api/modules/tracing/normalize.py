@@ -15,7 +15,7 @@ from typing import Any
 from agentrel_guardrails import pii
 from agentrel_guardrails import receipts as rc
 
-from agentrel_api.modules.tracing import genai
+from agentrel_api.modules.tracing import canaries, genai
 from agentrel_api.modules.tracing.models import SPAN_KINDS
 from agentrel_api.modules.tracing.pii_policy import DEFAULT_POLICY, PiiPolicy
 
@@ -71,13 +71,17 @@ def mask_pii(
     workspace's `policy` adds, inside string values and in integers that hold an identifier,
     recursively, before persistence (P-5) and before anything is sent to a model provider.
     `found` collects {path, type, preview} markers so evaluators can report the exposure without
-    the raw value ever being stored."""
+    the raw value ever being stored. Canary values (`tracing.canaries`) are masked everywhere too."""
     if found is None:
         found = []
     if isinstance(value, dict):
-        return {
-            k: mask_pii(v, f"{path}.{k}" if path else str(k), found, policy=policy) for k, v in value.items()
-        }
+        out = {}
+        for key, v in value.items():
+            k = canaries.mask_text(key)[0] if isinstance(key, str) else key
+            out[k] = mask_pii(v, f"{path}.{k}" if path else str(k), found, policy=policy)
+        return out
+    if isinstance(value, str):
+        value = canaries.mask(value, path, found)
     if isinstance(value, list):
         return [mask_pii(v, f"{path}[{i}]", found, policy=policy) for i, v in enumerate(value)]
     if isinstance(value, int) and not isinstance(value, bool) and value >= 10**10:
@@ -139,11 +143,15 @@ def normalize_span(
     status = str(raw.get("status") or "unset").lower()
     if status not in ("ok", "error", "unset"):
         status = "unset"
+    # canaries first: a prompt cut to its stored size, or a value dropped for its key, would
+    # otherwise hide one
+    planted: list[dict[str, Any]] = []
+    name = canaries.mask(str(raw.get("name") or "span"), "name", planted)
+    attributes = canaries.mask(raw_attrs, "attributes", planted)
+    events = canaries.mask(raw.get("events") or [], "events", planted)
     found: list[dict[str, Any]] = []
-    name = mask_pii(
-        str(raw.get("name") or "span")[:200], "name", found, policy=policy
-    )  # names carry data too
-    attributes = mask_pii(redact(raw_attrs), "attributes", found, policy=policy)
+    name = mask_pii(name[:200], "name", found, policy=policy)  # names carry data too
+    attributes = mask_pii(redact(attributes), "attributes", found, policy=policy)
     # markers the sender left (it masked before sending: SDK, masking exporter) are kept, in
     # their masked form: a marker is never a way to store a raw value
     earlier = attributes.get("agentrel.redactions")
@@ -158,9 +166,9 @@ def normalize_span(
     attributes.pop(ARGS_DIGEST, None)
     if kind == "tool" and (digest := args_digest(raw_attrs)):
         attributes[ARGS_DIGEST] = digest
-    events = mask_pii(redact(raw.get("events") or []), "events", found, policy=policy)
-    if found:
-        attributes["agentrel.redactions"] = found[:50]
+    events = mask_pii(redact(events), "events", found, policy=policy)
+    if planted or found:
+        attributes["agentrel.redactions"] = planted + found[:50]
     use = genai.usage(attributes)
     return {
         "trace_id": trace_id,

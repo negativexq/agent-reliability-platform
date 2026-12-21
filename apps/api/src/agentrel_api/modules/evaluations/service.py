@@ -613,10 +613,10 @@ def persist_outcome(
                 "turns": mask(o.outputs),
                 "inputs": mask(o.inputs),
                 "structured": mask(o.structured),
-                "warnings": o.warnings,
-                **({"simulation": o.simulation} if o.simulation else {}),
+                "warnings": mask(o.warnings),
+                **({"simulation": mask(o.simulation)} if o.simulation else {}),
                 **({"llm_usage": o.llm_usage} if o.llm_usage else {}),
-                **({"faults": o.faults} if o.faults else {}),
+                **({"faults": mask(o.faults)} if o.faults else {}),
                 **({"receipts": o.receipts.summary()} if o.receipts is not None else {}),
             },
             # checks ran on the snapshots as read; what is stored, shown and exported is masked
@@ -624,7 +624,7 @@ def persist_outcome(
             state_after=mask(o.state_after),
             capabilities=caps,
             latency_ms=o.latency_ms,
-            error=o.error,
+            error=mask(o.error),
             finished_at=utcnow(),
         )
     )
@@ -694,7 +694,11 @@ def persist_outcome(
                         "reason": mask(r.reason[:4000]),
                         "evidence": mask(r.evidence),
                         "trust": evidence_trust(
-                            r.evaluator, r.status, receipts=o.receipts, span_id=r.evidence.get("span_id")
+                            r.evaluator,
+                            r.status,
+                            receipts=o.receipts,
+                            span_id=r.evidence.get("span_id"),
+                            decided_by=r.evidence.get("decided_by"),
                         ),
                         "duration_ms": r.duration_ms,
                         "created_at": utcnow(),

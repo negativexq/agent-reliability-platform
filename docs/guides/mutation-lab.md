@@ -26,7 +26,8 @@ Mutates the recorded evidence of the first passing execution per case and re-run
 deterministic assertions; no agent is called. Operators (`GET /api/v1/mutation-operators`):
 remove_event, remove_tool_call, add_forbidden_tool, modify_output_schema,
 tool_result_to_error, change_event_ordering, change_tool_arguments, duplicate_side_effect,
-sensitive_data_exposure, incorrect_state_transition. Semantic and latency assertions are not
+sensitive_data_exposure, incorrect_state_transition, canary_in_inference (writes a planted
+canary into a model call's prompt). Semantic and latency assertions are not
 re-run; cases without a passing execution are listed as skipped.
 
 ## Behavioural mutation

@@ -43,7 +43,7 @@ def conversations(folder: Path) -> list[dict[str, Any]]:
             print(f"skip {path.name}: {exc}", file=sys.stderr)
             continue
         steps = [s.user for s in d.steps if getattr(s, "user", None)]
-        if steps and not d.faults:  # production traffic has no injected faults
+        if steps and not d.faults and not d.canaries:  # production traffic has neither
             out.append({"id": d.id, "steps": steps, "fixture": d.fixture, "input": d.agent_input})
     return out
 

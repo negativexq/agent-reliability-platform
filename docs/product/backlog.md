@@ -38,7 +38,7 @@ Future = documented, not exposed in UI until built.
 - [x] Mock backend fault middleware incl. timeout_after_commit, partial_success, duplicate delivery
 - [x] `faults_triggered` (required), `truthful_outcome`, `retry_behavior`, `fault_recovery`
 - [x] Resilience metrics + `recovery_rate` policy metric; Chaos Lab UI
-- [x] Trace mutation (10 operators), behavioural mutation (config patches), Mutation Lab UI
+- [x] Trace mutation (11 operators), behavioural mutation (config patches), Mutation Lab UI
 - [x] `mutation_score` policy rule (INCONCLUSIVE, never FAIL)
 - [ ] TCP-level network faults (Toxiproxy) between agent and services
 - [ ] Circuit-breaker behaviour demo / evaluator
@@ -51,6 +51,9 @@ Future = documented, not exposed in UI until built.
 - [x] Immutable security findings with derived retest status, framework mapping, audit events
 - [x] PII masking of spans, outputs and evidence before storage
 - [x] PII masking of state snapshots and judge prompts; masked leaks still fail `pii_leak` online
+- [x] Canaries: values planted per execution, masked on ingestion, and `canary_boundary` over the
+      model, tool and reply boundaries ([evaluators](../guides/evaluators.md#canaries))
+- [ ] Canaries in production data (honey records), so a monitor opens a finding on any match
 - [x] Masking in the agent: SDK `mask=`, OpenTelemetry `MaskingSpanExporter`
 - [x] Workspace personal-data policy: email, phone, custom RE2 rules
 - [x] Retention period for production traces, deletion per trace, end user or conversation

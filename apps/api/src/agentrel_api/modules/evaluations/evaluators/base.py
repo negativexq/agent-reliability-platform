@@ -68,6 +68,9 @@ class EvaluationContext:
     # tool gateway could not see finish (`receipts.ReceiptEvidence.reconciled`)
     reconciled: dict[str, str] = field(default_factory=dict)
 
+    # the execution part of the canaries this execution planted (`tracing.canaries`)
+    canary_origin: str | None = None
+
     @property
     def final_output(self) -> str:
         return self.outputs[-1] if self.outputs else ""
