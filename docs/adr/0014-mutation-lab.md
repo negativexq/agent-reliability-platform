@@ -38,6 +38,12 @@ may require test effectiveness: `mutation: {min_score, required}` → rule `muta
 using the latest trace mutation run of the evaluated run. A low or missing score makes the
 gate INCONCLUSIVE / MISSING_EVIDENCE, never FAIL: weak tests do not prove a bad agent.
 
+**Score per category** (2026-12-21). One number lets easy kills hide the survivor that matters, so
+mutants are also scored per category (trace: the operator; behavioural: `category` in the YAML),
+and `mutation.categories` sets a minimum for each. Separate minimums were preferred to weights in
+one combined score: they say the same thing and stay readable. Category rules also read behavioural
+runs, which `mutation_score` does not.
+
 ## Consequences
 
 - Behavioural mutation is limited to what the agent exposes as config. Source-code mutation

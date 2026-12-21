@@ -125,6 +125,7 @@ function PolicyRules({ def }: { def: any }) {
     ...(def.security?.require_guardrail_policy ? [["security", "guardrail policy", "required"] as [string, string, string]] : []),
     ...(def.judges?.require_calibration ? [["judges", "calibration", [def.judges.min_agreement != null && `agreement ≥ ${def.judges.min_agreement}`, def.judges.min_kappa != null && `κ ≥ ${def.judges.min_kappa}`, def.judges.max_false_pass_rate != null && `false passes ≤ ${def.judges.max_false_pass_rate}`, `${def.judges.min_items}+ labelled items`].filter(Boolean).join(", ")] as [string, string, string]] : []),
     ...(def.mutation?.required || def.mutation?.min_score != null ? [["mutation", "mutation run", `${def.mutation.required ? "required" : "optional"}${def.mutation.min_score != null ? `, mutants caught ≥ ${def.mutation.min_score}` : ""}`] as [string, string, string]] : []),
+    ...Object.entries(def.mutation?.categories ?? {}).map(([k, v]: any) => ["mutation", `mutants: ${k}`, `caught ≥ ${v.min_score}`] as [string, string, string]),
     ["evidence", "minimum_repeats", `≥ ${def.evidence.minimum_repeats}`],
     ...(def.evidence.minimum_executions > 1 ? [["evidence", "minimum_executions", `≥ ${def.evidence.minimum_executions}`] as [string, string, string]] : []),
     ["evidence", "complete traces", def.evidence.require_complete_traces ? "required" : "optional"],

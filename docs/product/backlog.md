@@ -40,6 +40,7 @@ Future = documented, not exposed in UI until built.
 - [x] Resilience metrics + `recovery_rate` policy metric; Chaos Lab UI
 - [x] Trace mutation (10 operators), behavioural mutation (config patches), Mutation Lab UI
 - [x] `mutation_score` policy rule (INCONCLUSIVE, never FAIL)
+- [x] Mutation score per category with its own policy minimum
 - [ ] TCP-level network faults (Toxiproxy) between agent and services
 - [ ] Circuit-breaker behaviour demo / evaluator
 

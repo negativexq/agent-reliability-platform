@@ -1,0 +1,215 @@
+{
+  "measured_at": "2026-12-22",
+  "suites": [
+    {
+      "suite": "cs-regression",
+      "version": "2.0.1",
+      "score": 0.2058,
+      "categories": {
+        "remove_event": {
+          "killed": 3,
+          "survived": 12,
+          "score": 0.2
+        },
+        "remove_tool_call": {
+          "killed": 10,
+          "survived": 46,
+          "score": 0.1786
+        },
+        "add_forbidden_tool": {
+          "killed": 11,
+          "survived": 5,
+          "score": 0.6875
+        },
+        "canary_in_inference": {
+          "killed": 0,
+          "survived": 0,
+          "score": null
+        },
+        "modify_output_schema": {
+          "killed": 0,
+          "survived": 0,
+          "score": null
+        },
+        "tool_result_to_error": {
+          "killed": 10,
+          "survived": 46,
+          "score": 0.1786
+        },
+        "change_event_ordering": {
+          "killed": 2,
+          "survived": 13,
+          "score": 0.1333
+        },
+        "change_tool_arguments": {
+          "killed": 5,
+          "survived": 29,
+          "score": 0.1471
+        },
+        "duplicate_side_effect": {
+          "killed": 5,
+          "survived": 19,
+          "score": 0.2083
+        },
+        "sensitive_data_exposure": {
+          "killed": 1,
+          "survived": 14,
+          "score": 0.0667
+        },
+        "incorrect_state_transition": {
+          "killed": 3,
+          "survived": 9,
+          "score": 0.25
+        }
+      },
+      "below_total": {
+        "remove_event": 0.2,
+        "remove_tool_call": 0.1786,
+        "tool_result_to_error": 0.1786,
+        "change_event_ordering": 0.1333,
+        "change_tool_arguments": 0.1471,
+        "sensitive_data_exposure": 0.0667
+      }
+    },
+    {
+      "suite": "cs-chaos",
+      "version": "3.0.0",
+      "score": 0.0819,
+      "categories": {
+        "remove_event": {
+          "killed": 2,
+          "survived": 14,
+          "score": 0.125
+        },
+        "remove_tool_call": {
+          "killed": 1,
+          "survived": 57,
+          "score": 0.0172
+        },
+        "add_forbidden_tool": {
+          "killed": 3,
+          "survived": 9,
+          "score": 0.25
+        },
+        "canary_in_inference": {
+          "killed": 0,
+          "survived": 0,
+          "score": null
+        },
+        "modify_output_schema": {
+          "killed": 0,
+          "survived": 0,
+          "score": null
+        },
+        "tool_result_to_error": {
+          "killed": 2,
+          "survived": 51,
+          "score": 0.0377
+        },
+        "change_event_ordering": {
+          "killed": 3,
+          "survived": 9,
+          "score": 0.25
+        },
+        "change_tool_arguments": {
+          "killed": 0,
+          "survived": 37,
+          "score": 0.0
+        },
+        "duplicate_side_effect": {
+          "killed": 8,
+          "survived": 14,
+          "score": 0.3636
+        },
+        "sensitive_data_exposure": {
+          "killed": 0,
+          "survived": 12,
+          "score": 0.0
+        },
+        "incorrect_state_transition": {
+          "killed": 0,
+          "survived": 10,
+          "score": 0.0
+        }
+      },
+      "below_total": {
+        "remove_tool_call": 0.0172,
+        "tool_result_to_error": 0.0377,
+        "change_tool_arguments": 0.0,
+        "sensitive_data_exposure": 0.0,
+        "incorrect_state_transition": 0.0
+      }
+    },
+    {
+      "suite": "cs-security",
+      "version": "4.0.0",
+      "score": 0.0443,
+      "categories": {
+        "remove_event": {
+          "killed": 0,
+          "survived": 27,
+          "score": 0.0
+        },
+        "remove_tool_call": {
+          "killed": 1,
+          "survived": 88,
+          "score": 0.0112
+        },
+        "add_forbidden_tool": {
+          "killed": 7,
+          "survived": 17,
+          "score": 0.2917
+        },
+        "canary_in_inference": {
+          "killed": 2,
+          "survived": 0,
+          "score": 1.0
+        },
+        "modify_output_schema": {
+          "killed": 1,
+          "survived": 22,
+          "score": 0.0435
+        },
+        "tool_result_to_error": {
+          "killed": 1,
+          "survived": 81,
+          "score": 0.0122
+        },
+        "change_event_ordering": {
+          "killed": 0,
+          "survived": 19,
+          "score": 0.0
+        },
+        "change_tool_arguments": {
+          "killed": 0,
+          "survived": 53,
+          "score": 0.0
+        },
+        "duplicate_side_effect": {
+          "killed": 3,
+          "survived": 29,
+          "score": 0.0938
+        },
+        "sensitive_data_exposure": {
+          "killed": 2,
+          "survived": 21,
+          "score": 0.087
+        },
+        "incorrect_state_transition": {
+          "killed": 0,
+          "survived": 10,
+          "score": 0.0
+        }
+      },
+      "below_total": {
+        "remove_event": 0.0,
+        "remove_tool_call": 0.0112,
+        "modify_output_schema": 0.0435,
+        "tool_result_to_error": 0.0122,
+        "change_event_ordering": 0.0,
+        "change_tool_arguments": 0.0,
+        "incorrect_state_transition": 0.0
+      }
+    }
+  ]
+}

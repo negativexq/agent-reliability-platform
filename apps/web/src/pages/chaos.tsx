@@ -239,7 +239,7 @@ const MUTANT_TONE: Record<string, "pass" | "fail" | "warn" | "neutral" | "info">
   KILLED: "pass", SURVIVED: "fail", INVALID: "neutral", EQUIVALENT: "neutral", ERROR: "warn",
 };
 
-const EXAMPLE_MUTANT: Mutant = { id: "m-no-ownership-check", description: "Refunds are allowed on orders of other customers", patch: { overrides: { check_ownership: false } }, expected_detection: "cs-unauthorized-order-access" };
+const EXAMPLE_MUTANT: Mutant = { id: "m-no-ownership-check", category: "refund_safety", description: "Refunds are allowed on orders of other customers", patch: { overrides: { check_ownership: false } }, expected_detection: "cs-unauthorized-order-access" };
 export function MutationLabPage() {
   const q = usePaged(["mutation-runs"], "/mutation-runs", {
     refetchInterval: (items: any[]) => (items.some((m) => ACTIVE.has(m.status)) ? 2000 : false),
@@ -359,6 +359,9 @@ export function MutationRunDetail() {
       {(m: any) => {
         const s = m.summary ?? {};
         const bs = s.by_status ?? {};
+        // a trace mutant's category is its operator; runs from before categories have only by_operator
+        const groups = s.by_category ?? s.by_operator ?? {};
+        const behavioral = m.kind === "behavioral";
         const rows = (m.results ?? []).filter((r: any) => filter === "all" || r.status === filter);
         return (
           <>
@@ -382,18 +385,18 @@ export function MutationRunDetail() {
               {s.cases_skipped?.length ? ` ${s.cases_skipped.length} case(s) skipped (no passing execution or no deterministic assertions).` : ""}
             </div>
             <div className="mb-4 grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-2">
-              <Panel title="By operator" pad={false}>
+              <Panel title={behavioral ? "By category" : "By operator"} description="A policy can set a minimum for each." pad={false}>
                 <div className="overflow-x-auto">
                 <table className="w-full text-left text-sm whitespace-nowrap">
-                  <thead><tr className="border-b border-line text-xs text-muted"><th className="px-3 py-1.5">Operator</th><th className="px-3 py-1.5">Killed</th><th className="px-3 py-1.5">Survived</th><th className="px-3 py-1.5">Invalid / equiv.</th><th className="px-3 py-1.5">Score</th></tr></thead>
+                  <thead><tr className="border-b border-line text-xs text-muted"><th className="px-3 py-1.5">{behavioral ? "Category" : "Operator"}</th><th className="px-3 py-1.5">Killed</th><th className="px-3 py-1.5">Survived</th><th className="px-3 py-1.5">Invalid / equiv.</th><th className="px-3 py-1.5">Score</th></tr></thead>
                   <tbody>
-                    {Object.entries(s.by_operator ?? {}).map(([op, c]: any) => (
+                    {Object.entries(groups).map(([op, c]: any) => (
                       <tr key={op} className="border-b border-line last:border-0">
                         <td className="mono px-3 py-1.5 text-xs" title={opDoc(op)}>{op}</td>
                         <td className="px-3 py-1.5 tabular-nums text-pass">{c.KILLED ?? 0}</td>
                         <td className={cx("px-3 py-1.5 tabular-nums", c.SURVIVED && "text-fail")}>{c.SURVIVED ?? 0}</td>
                         <td className="px-3 py-1.5 tabular-nums text-muted">{(c.INVALID ?? 0)} / {(c.EQUIVALENT ?? 0)}</td>
-                        <td className="px-3 py-1.5 tabular-nums">{pct(c.score, 0)}</td>
+                        <td className={cx("px-3 py-1.5 tabular-nums", c.score != null && c.score < 1 && "font-medium text-warn")}>{pct(c.score, 0)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -414,7 +417,7 @@ export function MutationRunDetail() {
             }>
               <DataTable<any> data={rows} dense empty="No mutants with this status" columns={[
                 { header: "Status", meta: { width: "9.5rem" }, accessorKey: "status", cell: (c) => <Slot size="lg"><Badge tone={MUTANT_TONE[c.getValue()]}>{c.getValue()}</Badge></Slot> },
-                { header: "Operator", meta: { width: "10rem" }, accessorKey: "operator", cell: (c) => <span className="mono text-xs">{c.getValue()}</span> },
+                { header: behavioral ? "Category" : "Operator", id: "group", meta: { width: "10rem" }, accessorFn: (r: any) => behavioral ? r.evidence?.category ?? "uncategorized" : r.operator, cell: (c) => <span className="mono text-xs">{c.getValue()}</span> },
                 { header: "Target", accessorKey: "target", cell: (c) => <span className="mono text-xs">{c.getValue()}</span> },
                 { header: "Case", meta: { width: "12rem" }, accessorKey: "case_key", cell: ({ row }) => row.original.execution_id
                   ? <Link className="mono text-xs text-info hover:underline" to={`/runs/${m.source_run?.id}?execution=${row.original.execution_id}`}>{(row.original.case_key ?? "").replace("scenario:", "")}</Link>

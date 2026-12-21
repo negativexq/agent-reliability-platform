@@ -43,6 +43,9 @@ class PolicyContext:
     judge_calibration: dict[str, dict[str, Any]] = field(default_factory=dict)
     # latest completed trace mutation run over the evaluated runs: {id, score, killed, survived}
     mutation: dict[str, Any] | None = None
+    # the categories the policy lists, over the latest trace and behavioural mutation run of every
+    # evaluated run: {category: {killed, survived, errors, score, survivors, mutation_run_ids}}
+    mutation_categories: dict[str, dict[str, Any]] = field(default_factory=dict)
     # {"coverage": {category: status}, "findings": {severity: n}, "guardrail_policy": digest}
     security: dict[str, Any] | None = None
 
@@ -57,6 +60,28 @@ def _rate(metrics: dict[str, Any], name: str) -> dict[str, Any] | None:
     if name == "recovery_rate":
         return (metrics.get("resilience") or {}).get("recovery_rate")
     return (metrics.get("semantic") or {}).get(name)
+
+
+def _mutation_category(cat: str, minimum: float, c: dict[str, Any] | None) -> RuleResult:
+    """One category of mutants against its own minimum. No scored mutant is MISSING_EVIDENCE:
+    "every refund mutant was caught" and "there was no refund mutant" are different answers."""
+    rule, expected = f"mutation_category:{cat}", f"mutation score >= {minimum}"
+    c = c or {}
+    evidence = {k: v for k, v in c.items() if k != "score" and v}
+    errors = f"; {c['errors']} could not be evaluated" if c.get("errors") else ""
+    if c.get("score") is None:
+        why = f"no killed or surviving mutant of category '{cat}' in the latest mutation runs{errors}"
+        return RuleResult(rule, "evidence", "MISSING_EVIDENCE", "medium", expected, None, why, evidence)
+    # compared as counts: a rounded score must not lift 9999.6/10000 to a full 1.0
+    ok = c["killed"] / (c["killed"] + c["survived"]) >= minimum
+    why = f"{c['killed']} killed / {c['survived']} survived{errors}"
+    if not ok:
+        names = c["survivors"]
+        more = f" and {c['survived'] - 5} more" if c["survived"] > 5 else ""
+        why += f"; nothing caught {', '.join(names[:5])}{more}, so a pass is weak evidence"
+    return RuleResult(
+        rule, "evidence", "PASS" if ok else "INCONCLUSIVE", "medium", expected, c["score"], why, evidence
+    )
 
 
 def _consistency(m: dict[str, Any], k: int, minimum: float) -> RuleResult:
@@ -858,6 +883,8 @@ def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) 
                     {"mutation_run_id": mut.get("id")},
                 )
             )
+    for cat, cat_rule in sorted(mr.categories.items()):
+        add(_mutation_category(cat, cat_rule.min_score, ctx.mutation_categories.get(cat)))
     return out
 
 

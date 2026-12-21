@@ -11,10 +11,10 @@ import { Button, Input } from "./ui";
  * (overrides.check_ownership = false) and sent as the nested `patch` the API expects.
  */
 
-export type Mutant = { id: string; description: string; patch: Record<string, any>; expected_detection: string };
+export type Mutant = { id: string; description: string; patch: Record<string, any>; expected_detection: string; category?: string | null };
 
 const ID = /^[a-z0-9][a-z0-9\-_]{0,63}$/;
-export const mutantsReady = (ms: Mutant[]) => ms.length > 0 && ms.every((m) => ID.test(m.id) && Object.keys(m.patch).length > 0) && new Set(ms.map((m) => m.id)).size === ms.length;
+export const mutantsReady = (ms: Mutant[]) => ms.length > 0 && ms.every((m) => ID.test(m.id) && (!m.category || ID.test(m.category)) && Object.keys(m.patch).length > 0) && new Set(ms.map((m) => m.id)).size === ms.length;
 
 /** {overrides: {a: false}} → {"overrides.a": false}. Lists and empty maps stay whole. */
 function flatten(o: Record<string, any>, prefix = ""): Record<string, any> {
@@ -58,9 +58,12 @@ export function MutantEditor({ value, onChange }: { value: Mutant[]; onChange: (
             <Field label="Agent settings it changes" hint="a dotted path the agent reads from its config, e.g. overrides.check_ownership">
               <KeyValueEditor value={flatten(m.patch)} onChange={(flat) => set(i, { patch: unflatten(flat) })} keyLabel="overrides.check_ownership" valueLabel="false" addLabel="Add a setting" minRows={1} />
             </Field>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Test that should catch it" hint="optional, for the report">
+            <div className="grid gap-3 sm:grid-cols-3">
+              <Field label="Test that should catch it" hint="optional">
                 <Input value={m.expected_detection} list="mutant-scenarios" onChange={(e) => set(i, { expected_detection: e.target.value })} />
+              </Field>
+              <Field label="Category" hint="optional, own score">
+                <Input className="mono" value={m.category ?? ""} placeholder="refund_safety" list="mutant-categories" onChange={(e) => set(i, { category: e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, "_") || null })} />
               </Field>
               <Field label="ID" hint={dup ? "already used by another defect" : "lowercase, shown in results"}>
                 <Input className="mono" value={m.id} onChange={(e) => set(i, { id: e.target.value.toLowerCase() })} />
@@ -70,6 +73,7 @@ export function MutantEditor({ value, onChange }: { value: Mutant[]; onChange: (
         );
       })}
       <datalist id="mutant-scenarios">{((scenarios.data as any[]) ?? []).map((s) => <option key={s.slug} value={s.slug} />)}</datalist>
+      <datalist id="mutant-categories">{[...new Set(value.map((m) => m.category).filter(Boolean))].map((c) => <option key={c} value={c!} />)}</datalist>
       <Button type="button" size="sm" variant="ghost" onClick={() => onChange([...value, { id: "", description: "", patch: {}, expected_detection: "" }])}><PlusIcon size={12} /> Add a defect</Button>
     </div>
   );

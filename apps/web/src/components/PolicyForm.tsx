@@ -85,6 +85,8 @@ export function PolicyForm({ value, onChange, isNew }: { value: Policy; onChange
   const suites = useQuery({ queryKey: ["suites"], queryFn: () => api("/test-suites") });
   const scenarios = useQuery({ queryKey: ["scenarios"], queryFn: () => api("/scenarios") });
   const catalog = useQuery({ queryKey: ["security-catalog"], queryFn: () => api("/security/catalog") });
+  const operators = useQuery({ queryKey: ["mutation-operators"], queryFn: () => api("/mutation-operators") });
+  const mutantCats: string[] = ((operators.data as any[]) ?? []).map((o) => o.name);
   const [idTouched, setIdTouched] = useState(!isNew || !!value.id);
   const cats: any[] = (catalog.data as any)?.categories ?? [];
   const asi: Record<string, string> = (catalog.data as any)?.owasp_agentic_top10_2026 ?? {};
@@ -243,6 +245,18 @@ export function PolicyForm({ value, onChange, isNew }: { value: Policy; onChange
           <div className="flex items-end pb-1.5"><Check checked={!!value.mutation?.required} onChange={(v) => sub("mutation", { required: v })}>A mutation run is required</Check></div>
           <Field label="Mutants caught" hint="at least, optional"><PercentInput value={value.mutation?.min_score} onChange={(v) => sub("mutation", { min_score: v })} /></Field>
         </div>
+        <Field label="Per mutant category" hint="optional: a surviving refund mutant must not hide behind easy kills">
+          <MapRows value={value.mutation?.categories} onChange={(categories) => sub("mutation", { categories })} addLabel="Add a category minimum" empty="No per-category minimum."
+            add={() => [mutantCats.find((c) => !(c in (value.mutation?.categories ?? {}))) ?? "", { min_score: 1 }]}
+            render={(k, r, setKey, setRule) => (
+              <>
+                <Input className="mono" list="mutation-categories" value={k} placeholder="refund_safety" aria-label="Mutant category" onChange={(e) => setKey(e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, "_"))} />
+                <PercentInput aria-label="Mutants caught at least" value={r.min_score} onChange={(min_score) => setRule({ ...r, min_score: min_score ?? 0 })} />
+              </>
+            )} />
+          <datalist id="mutation-categories">{mutantCats.map((c) => <option key={c} value={c} />)}</datalist>
+        </Field>
+        <p className="text-[12px] text-faint">A category is a trace operator, or the category written on a behavioural mutant. A listed category with no killed or surviving mutant counts as missing evidence.</p>
       </FormSection>
 
       <FormSection title="Release">

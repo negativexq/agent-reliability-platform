@@ -361,6 +361,67 @@ def test_mutation_policy_rule_never_fails_the_agent():
     assert not [r for r in evaluate_policy(no_rule, m, PolicyContext(**ctx)) if r.rule == "mutation_score"]
 
 
+def test_mutation_score_per_category():
+    def beh(status, category=None):
+        ev = {"category": category} if category else {}
+        return {"status": status, "operator": "behavioral", "hint": None, "evidence": ev}
+
+    rows = [beh("KILLED", "verification") for _ in range(10)]
+    rows += [beh("SURVIVED", "refund_safety"), beh("ERROR", "refund_safety"), beh("KILLED")]
+    rows.append({"status": "INVALID", "operator": "duplicate_side_effect", "hint": None})
+    by = summarize(rows)["by_category"]
+    assert by["verification"]["score"] == 1.0
+    assert by["refund_safety"] == {"SURVIVED": 1, "ERROR": 1, "score": 0.0}
+    assert by["uncategorized"]["score"] == 1.0
+    assert by["duplicate_side_effect"] == {"INVALID": 1, "score": None}  # nothing scored
+
+
+def test_mutation_category_rule_does_not_let_a_survivor_hide():
+    from agentrel_api.modules.evaluations.metrics import aggregate
+
+    pol = PolicyDefinition.model_validate(
+        {
+            "id": "p",
+            "risk_level": "low",
+            "mutation": {"min_score": 0.6, "categories": {"refund_safety": {"min_score": 1.0}}},
+        }
+    )
+
+    def rules(cats):
+        ctx = PolicyContext(
+            agent_risk_level="low",
+            release_artifact_digest="d",
+            version_artifact_digest="d",
+            release_agent_version_id="v",
+            runs=[],
+            mutation={"id": "x", "score": 0.91, "killed": 10, "survived": 1},
+            mutation_categories=cats,
+        )
+        return {r.rule: r for r in evaluate_policy(pol, aggregate([], []), ctx)}
+
+    def cat(killed, survived, survivors=(), errors=0):
+        n = killed + survived
+        score = round(killed / n, 4) if n else None
+        return {
+            "refund_safety": {
+                "killed": killed, "survived": survived, "errors": errors, "score": score,
+                "survivors": list(survivors), "mutation_run_ids": ["r"],
+            }
+        }  # fmt: skip
+
+    rs = rules(cat(10, 1, ["m-new-key-on-retry"]))
+    assert rs["mutation_score"].status == "PASS"
+    low = rs["mutation_category:refund_safety"]
+    assert low.status == "INCONCLUSIVE" and "m-new-key-on-retry" in low.explanation
+    assert rules(cat(2, 0))["mutation_category:refund_safety"].status == "PASS"
+    # a score that rounds to 1.0 is still below 1.0
+    assert rules(cat(99_999, 1, ["m"]))["mutation_category:refund_safety"].status == "INCONCLUSIVE"
+    # no mutant, or only broken ones, is missing evidence even though the policy says no `required`
+    assert rules({})["mutation_category:refund_safety"].status == "MISSING_EVIDENCE"
+    broken = rules(cat(0, 0, errors=2))["mutation_category:refund_safety"]
+    assert broken.status == "MISSING_EVIDENCE" and "2 could not be evaluated" in broken.explanation
+
+
 # ----------------------------------------------------------------------------- sandbox faults
 
 
