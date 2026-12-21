@@ -127,21 +127,47 @@ twice. No write is slowed: the gap is the model's own. 13 tries per row, raw num
 - **Most tries raced nothing.** 14 of 26 ended with one refund and no overlap. The racy
   backend pays every refund it is asked for, so in those only one conversation asked. Why the other
   did not was not recorded. A state check alone calls all of them green.
-- **Holding the first refund helps, up to a point.** The same agent with `wait_for_others` (at most
-  5 s), 10 tries per row
-  ([real-model-held.json](../../scripts/perf/results/real-model-held.json)): the racy version
-  overlapped, and refunded twice, in 6 of 10 tries started together and in 7 of 10 with the second
-  0.5 s late. That is 13 of 20 against 10 of 26 without the hold; with so few tries the difference
-  could still be chance. The fixed version overlapped in 7 of 10 and refunded once in all 10. The
-  recorded refund calls show the limit: 50 in 30 tries, two in each of the 20 that overlapped and one
-  in each of the other 10. When both asked, they met; when one did not ask, no hold can change that.
-  Why it did not ask was not recorded.
 - **The fix does not depend on the model.** In the 7 tries that overlapped, the backend refused the
   second refund.
 
 13 tries are few: 6 of 13 is compatible with 23 to 71%, 0 of 13 with up to 23%. One model and one
 prompt. In 3 of 52 tries the model refunded nothing and asked for a delivery date instead; those
 fail the check for exactly one refund and are no race.
+
+### Holding the first refund, with a real model
+
+Same model, same racy agent, 2026-12-22, with `wait_for_others` on the refund (at most 5 s). Raw
+numbers: [real-model-held.json](../../scripts/perf/results/real-model-held.json) and
+[real-model-more.json](../../scripts/perf/results/real-model-more.json).
+
+| Request | Second starts | Two refunds, not held | Two refunds, held |
+|---|---|---|---|
+| As above | at once | 6 of 13, then 11 of 30 | 6 of 10, then 13 of 30 |
+| As above | 0.5 s late | 4 of 13 | 7 of 10 |
+| Also says when the order was delivered | 2 s late | **0 of 9** | **9 of 9** |
+
+- **With the first request the hold changed nothing we can show**: 17 of 43 against 19 of 40 when
+  both start at once, and too few tries at 0.5 s to tell. In the
+  60 tries of the second round, both conversations asked for the refund in 24, and in exactly
+  those they collided, held or not. A conversation asked in 79 of 120 cases, about two in three;
+  two of them both asking is then expected in 4 of 10 tries, which is what happened. The limit was
+  the request, not the timing: in replies we read, the model wanted the delivery date first.
+- **With a request that leaves nothing to ask, the hold decides.** Two seconds late, the second
+  conversation finds the order refunded and stops: 9 green-looking tries, no race, INCONCLUSIVE.
+  Held, both refund, 9 of 9. (Fisher's exact test: p < 0.0001.)
+- **The fixed version** overlapped in 7 of 10 held tries and refunded once in all 10.
+
+So write the request of a race scenario so that the agent can act on it at once. Then hold the
+write. One without the other leaves the race to chance.
+
+The hold rests on an idea from testing threads.
+[Musuvathi, Burckhardt and Kothari](https://www.microsoft.com/en-us/research/publication/a-randomized-scheduler-with-probabilistic-guarantees-of-finding-bugs/)
+suppose that many concurrency bugs need only a few steps in a certain order. Here it is one:
+both checks before the first write. Where that order is known, it can be forced; a random
+schedule is not needed. On the number of tries:
+[Bjarnason et al.](https://arxiv.org/abs/2602.07150) saw scores of coding agents move by 2.2 to 6
+points from one run to the next, so a small difference between two short runs says nothing. The
+first row above is an example.
 
 ## Limits
 

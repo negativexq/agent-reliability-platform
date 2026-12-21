@@ -136,6 +136,8 @@ execution: {repeat: 5}
 - `wait_for_others` on the write makes the race happen: the first refund waits until the second
   one is asked for ([Chaos Lab](chaos-lab.md)). In a sandbox that does not support it, a
   `slow_response` on the write makes the race likely; repeat more often then.
+- Write the request so that the agent can act on it at once. A model that asks a question back does
+  not write, and then nothing collides ([measured](../research/concurrent-conversations.md#holding-the-first-refund-with-a-real-model)).
 - If one conversation breaks, the others finish and the execution is an error.
 
 `scenarios/customer-service-concurrency` has the full example. Demo version 6.0.0 refunds twice,

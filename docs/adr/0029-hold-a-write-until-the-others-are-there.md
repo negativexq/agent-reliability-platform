@@ -34,7 +34,8 @@ The sandbox backend already has one: the fault endpoint.
 - The longest wait has to be shorter than the agent's own timeout, or the agent gives up first.
 - An agent that handles one conversation at a time, or locks the order before checking it, never
   meets: the wait runs out and the try is INCONCLUSIVE.
-- A conversation that decides not to write cannot be made to. With a real model that was 10 of 30
-  tries ([measurements](../research/concurrent-conversations.md#with-a-real-model)).
+- A conversation that decides not to write cannot be made to. With a real model that was the
+  limit, until the request left it nothing to ask back
+  ([measurements](../research/concurrent-conversations.md#holding-the-first-refund-with-a-real-model)).
 - A sandbox has to implement the fault. One that refuses it leaves the try INCONCLUSIVE with the
   reason, and its scenarios can keep `slow_response`.
