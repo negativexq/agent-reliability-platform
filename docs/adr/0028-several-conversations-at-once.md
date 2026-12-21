@@ -1,6 +1,6 @@
 # ADR-0028: Several conversations at once against one sandbox
 
-**Status:** accepted · **Date:** 2026-12-21
+**Status:** accepted, amended by [ADR-0029](0029-hold-a-write-until-the-others-are-there.md) (holding a write) · **Date:** 2026-12-21
 
 ## Context
 

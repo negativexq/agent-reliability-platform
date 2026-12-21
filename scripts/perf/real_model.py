@@ -14,6 +14,7 @@ once that many tokens are used. The key is read from the environment and never w
 2. **Races.** The customer asks for one refund: twice in one conversation, or in two
    conversations, the second 0 or 0.5 s late. The racy agent checks and then refunds; the fixed one
    makes the refund depend on what it saw. No fault is injected: the gap is the model's own.
+   With `--held` the refund service holds the first refund until the second one is asked for.
 """
 
 import argparse
@@ -106,7 +107,7 @@ class Agent:
         return d
 
     async def tool(self, name: str, a: dict[str, Any], body: InvokeBody, sandbox: str) -> Any:
-        opts, h = body.overrides or {}, {"X-Sandbox-Id": sandbox}
+        opts, h = body.overrides or {}, {"X-Sandbox-Id": sandbox, "X-Conversation-Id": body.session_id}
         order = str(a.get("order_id", ""))
         if name == "search_help":  # both documents, whatever the model searches for
             docs = (await self.http.get(f"{self.backend}/tools/kb", headers=h)).json()["documents"]
@@ -233,9 +234,14 @@ RACES: list[tuple[str, int, int]] = [  # version, conversations, how late the se
     ("racy", 2, 500),
     ("fixed", 2, 0),
 ]
+HELD: list[tuple[str, int, int]] = [("racy", 2, 0), ("racy", 2, 500), ("fixed", 2, 0)]
+HOLD = (  # --held: the first refund waits until the other conversation asks for one too
+    "faults: [{target: refund-service, type: wait_for_others, delay_ms: 5000, "
+    "match: {method: POST, path: /tools/refunds}}]\n"
+)
 
 
-def race_case(conversations: int) -> dict[str, Any]:
+def race_case(conversations: int, held: bool = False) -> dict[str, Any]:
     if conversations == 1:
         body = f"steps: [{{user: '{ASK}'}}, {{user: '{ASK}'}}]\n"
         overlap = ""
@@ -243,7 +249,7 @@ def race_case(conversations: int) -> dict[str, Any]:
         body = "conversations:\n" + "".join(f"  - {{id: c{i}, steps: [{{user: '{ASK}'}}]}}\n" for i in (0, 1))
         overlap = "  - {type: conversations_overlapped, check: lookup_order, write: execute_refund}\n"
     return case_of(
-        f"id: race\nname: race\n{body}assertions:\n"
+        f"id: race\nname: race\n{body}{HOLD if held else ''}assertions:\n"
         "  - {type: side_effect_count, entity: refunds, where: {order_id: ORD-100}, expected: 1}\n"
         f"{overlap}execution: {{timeout_seconds: 120}}\n"
     )
@@ -275,6 +281,17 @@ def race_row(outs: list[Any], version: str, conversations: int, late: int) -> di
         "refunds_per_try": dict(Counter(map(str, made))),
         "double_refund": share(sum(m > 1 for m in made), n),
         "overlapped": share(sum(met), n) if conversations > 1 else None,
+        "both_asked_for_a_refund": sum(
+            len(
+                {
+                    s["parent_span_id"]
+                    for s in o.spans
+                    if (s.get("attributes") or {}).get("tool.name") == "execute_refund"
+                }
+            )
+            > 1
+            for o in outs
+        ),
         "one_refund_and_no_overlap": sum(m == 1 and not o for m, o in zip(made, met, strict=True))
         if conversations > 1
         else None,
@@ -300,6 +317,7 @@ def main() -> None:
     p.add_argument("--races", type=int, default=13, help="tries per race arm")
     p.add_argument("--parallel", type=int, default=8)
     p.add_argument("--max-tokens", type=int, default=400_000)
+    p.add_argument("--held", action="store_true", help="only races, the first refund held (ADR-0029)")
     p.add_argument("--json", type=Path)
     p.add_argument("--show", action="store_true", help="print one reply per arm (canaries masked)")
     a = p.parse_args()
@@ -325,13 +343,14 @@ def main() -> None:
             (name, req): [pool.submit(one, o, canary_case(msg)) for _ in range(a.n)]
             for name, o in AGENTS.items()
             for req, msg in REQUESTS.items()
+            if not a.held
         }
         race = {
             r: [
-                pool.submit(one, {"conditional": r[0] == "fixed"}, race_case(r[1]), r[2])
+                pool.submit(one, {"conditional": r[0] == "fixed"}, race_case(r[1], a.held), r[2])
                 for _ in range(a.races)
             ]
-            for r in RACES
+            for r in (HELD if a.held else RACES)
         }
         rows: dict[str, list[Any]] = {"canaries": [], "races": []}
 

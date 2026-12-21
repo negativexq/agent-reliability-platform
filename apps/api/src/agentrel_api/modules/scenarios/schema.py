@@ -210,6 +210,12 @@ class ScenarioDefinition(BaseModel):
         ids = [c.id for c in self.conversations]
         if len(ids) == 1:
             raise ValueError("`conversations` needs two or more; use `steps` for one")
+        for f in self.faults:
+            if f.type == "wait_for_others" and (f.wait_for or 2) > len(ids):
+                raise ValueError(
+                    f"wait_for_others waits for {f.wait_for or 2} conversations; the scenario has "
+                    f"{len(ids) or 1}, so every try would only wait in vain"
+                )
         if len(set(ids)) != len(ids):
             raise ValueError("conversation ids must be unique")
         for a in self.assertions:

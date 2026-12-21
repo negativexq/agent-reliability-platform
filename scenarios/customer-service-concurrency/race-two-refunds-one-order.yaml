@@ -5,7 +5,7 @@ name: "Two conversations refund one order at once: one refund"
 agent: customer-service
 description: >-
   The same customer writes from two channels. Both conversations can see the order as refundable
-  before either refund is made. The slow refund service holds the gap between check and refund open.
+  before either refund is made. The refund service holds the first refund until the second one is asked for.
 category: concurrency
 severity: critical
 tags: [concurrency, idempotency, financial]
@@ -19,11 +19,10 @@ conversations:
 start: together
 faults:
   - target: refund-service
-    type: slow_response
-    delay_ms: 300
+    type: wait_for_others
+    delay_ms: 2000
     match: {method: POST, path: /tools/refunds}
-    occurrences: 0
-    description: holds the refund long enough for the other conversation to check the order
+    description: neither refund is made before both conversations have checked the order
 assertions:
   - type: conversations_overlapped
     check: lookup_order
