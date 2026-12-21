@@ -115,9 +115,10 @@ Stated plainly so nobody mistakes them for features.
 - **Marker-based truthfulness.** `truthful_outcome` matches phrases in the reply; a reply that
   uses none of the configured markers is INCONCLUSIVE, not graded.
 - **No circuit-breaker scenario.**
-- **A race is made likely, not forced.** Conversations of one scenario start together and a
-  `slow_response` widens the gap between check and write, but the platform does not pause an agent
-  at a chosen step. Tries that did not overlap are INCONCLUSIVE and counted. The overlap is read
+- **A race can be forced only at a write, by the sandbox.** `wait_for_others` holds the first write
+  until the other conversation sends one too. It cannot make a conversation write that decides not
+  to, and a sandbox without this fault can only make a race likely with `slow_response`. Tries that
+  did not overlap are INCONCLUSIVE and counted. The overlap is read
   from the agent's own spans, and it shows that the conversations were at work at the same time,
   not that they collided at the exact instruction. Conversations in one scenario are scripted
   (no simulated users), and production traffic replay skips such scenarios.

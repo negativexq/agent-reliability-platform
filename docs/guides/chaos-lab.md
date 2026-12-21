@@ -15,7 +15,8 @@ faults:
     occurrences: 1                # default 1; 0 = every matching call
     after: 0                      # skip the first N matching calls
     status_code: 503              # http_error / partial_success
-    delay_ms: 1500                # slow_response
+    delay_ms: 1500                # slow_response; wait_for_others: the longest wait
+    wait_for: 2                   # wait_for_others
     fields: [status]              # missing_fields
 ```
 
@@ -23,11 +24,17 @@ faults:
 |---|---|
 | `agent` (platform adapter) | http_error, connection_timeout, network_interruption, read_timeout, slow_response, malformed_response, duplicate_request |
 | `worker` | worker_interruption (occurrences 1 or 2; scenario only, not in overlays) |
-| service (sandbox) | http_error, read_timeout, slow_response, malformed_response, missing_fields, duplicate_delivery, partial_success, timeout_after_commit, approval_timeout |
+| service (sandbox) | http_error, read_timeout, slow_response, wait_for_others, malformed_response, missing_fields, duplicate_delivery, partial_success, timeout_after_commit, approval_timeout |
 
 Network faults on service targets (connection timeout / interruption between the agent and
 its services) need a TCP proxy such as Toxiproxy and are **not implemented**; they are
 rejected at validation.
+
+`wait_for_others` is for scenarios with [several conversations](scenario-yaml.md#several-conversations-at-once).
+The service holds a request until `wait_for` conversations (default 2) have sent one, then processes
+them together; after `delay_ms` (default 2000) it goes on alone. It always sees every matching
+request, so leave `occurrences` out. Keep the wait below the agent's own timeout. A sandbox that
+implements it should count conversations and not requests, or a retry looks like company.
 
 ## Where faults come from
 

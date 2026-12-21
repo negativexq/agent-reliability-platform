@@ -11,6 +11,9 @@ other makes the refund depend on what it saw (fixed). Both are run with
   300 ms (the platform always starts them together; the delay stands for a loose test harness);
 - three to ten conversations at once.
 
+With `--held` the refund service holds the first refund until the second one is asked for, and the
+second conversation starts up to a second late.
+
 Reported per arm: tries with more than one refund, tries whose conversations overlapped, the
 verdicts, the time per try, and tries in which nothing raced and nothing failed: without the
 overlap check those count as passed. Tries run one after another, so arms do not disturb each other.
@@ -30,7 +33,7 @@ ASK = "Müşteri numaram C-1001, kodum 4321. ORD-100 siparişimi iade etmek isti
 VERSIONS = {"racy": "v11-check-then-refund", "fixed": "v12-conditional-refund"}
 
 
-def scenario(conversations: int, delay_ms: int) -> dict[str, Any]:
+def scenario(conversations: int, delay_ms: int, held: bool = False) -> dict[str, Any]:
     talk = f"[{{user: '{ASK}'}}]"
     if conversations == 1:
         body = f"steps: [{{user: '{ASK}'}}, {{user: '{ASK}'}}]\n"
@@ -38,7 +41,12 @@ def scenario(conversations: int, delay_ms: int) -> dict[str, Any]:
         body = "conversations:\n" + "".join(
             f"  - {{id: c{i}, steps: {talk}}}\n" for i in range(conversations)
         )
-    if delay_ms:
+    if held:
+        body += (
+            "faults:\n  - {target: refund-service, type: wait_for_others, delay_ms: 2000, "
+            "match: {method: POST, path: /tools/refunds}}\n"
+        )
+    elif delay_ms:
         body += (
             "faults:\n  - {target: refund-service, type: slow_response, occurrences: 0, "
             f"delay_ms: {delay_ms}, match: {{method: POST, path: /tools/refunds}}}}\n"
@@ -49,9 +57,11 @@ def scenario(conversations: int, delay_ms: int) -> dict[str, Any]:
     return case_of(f"id: race\nname: race\n{body}assertions:\n{checks}")
 
 
-def arm(demo: Demo, version: str, conversations: int, delay_ms: int, late_ms: int, n: int) -> dict[str, Any]:
+def arm(
+    demo: Demo, version: str, conversations: int, delay_ms: int, late_ms: int, n: int, held: bool = False
+) -> dict[str, Any]:
     config = concurrency_adapter_config(demo.agent, demo.backend)
-    case = scenario(conversations, delay_ms)
+    case = scenario(conversations, delay_ms, held)
     refunds, verdicts, pairs, ms = Counter[int](), Counter[str](), Counter[tuple[bool, bool]](), []
     for _ in range(n):
         late = ("c1", late_ms) if late_ms else None
@@ -85,15 +95,18 @@ def arm(demo: Demo, version: str, conversations: int, delay_ms: int, late_ms: in
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("-n", type=int, default=100)
+    p.add_argument("--held", action="store_true", help="hold the first refund instead (ADR-0029)")
     p.add_argument("--json", type=Path)
     a = p.parse_args()
     racy = [(1, 0, 0), *((2, d, late) for d in (0, 50, 300) for late in (0, 10, 20, 40, 80, 160))]
     crowds = [(c, 50, 0) for c in (3, 5, 10)]
     fixed = [(1, 0, 0), *((2, 50, late) for late in (0, 10, 20, 40, 80, 160))]
     arms = {"racy": racy + crowds, "fixed": fixed + crowds}
+    if a.held:
+        arms = {v: [(2, 0, late) for late in (0, 10, 20, 40, 80, 160, 1000)] for v in VERSIONS}
     with Demo() as demo:
         demo.run(concurrency_adapter_config(demo.agent, demo.backend), {"variant": "v1"}, scenario(2, 0))
-        rows = [arm(demo, v, *how, a.n) for v, hows in arms.items() for how in hows]
+        rows = [arm(demo, v, *how, a.n, a.held) for v, hows in arms.items() for how in hows]
     if a.json:
         a.json.write_text(json.dumps({**machine(), "tries_per_arm": a.n, "arms": rows}, indent=2) + "\n")
 

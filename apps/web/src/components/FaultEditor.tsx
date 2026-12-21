@@ -17,7 +17,7 @@ const human = (t: string) => t.replace(/_/g, " ").replace(/^\w/, (c) => c.toUppe
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 
 /** Catalog text names parameters (`status_code`); say them as the form labels them instead. */
-const plain = (t: string) => t.replace(/`status_code`/g, "the status code").replace(/`delay_ms`/g, "the delay").replace(/`fields`/g, "the chosen fields").replace(/`/g, "");
+const plain = (t: string) => t.replace(/`status_code`/g, "the status code").replace(/`delay_ms`/g, "the delay").replace(/`fields`/g, "the chosen fields").replace(/`wait_for` conversations/g, "the chosen number of conversations").replace(/`/g, "");
 
 export const NEW_FAULT: Fault = { target: "agent", type: "http_error", status_code: 503, occurrences: 1 };
 
@@ -35,6 +35,9 @@ export function FaultEditor({ value, onChange, targets }: { value: Fault[]; onCh
           for (const [k, v] of Object.entries(p)) if (v === null || v === undefined || v === "" || (Array.isArray(v) && !v.length)) delete next[k];
           set(i, next);
         };
+        // Waiting for others only works when it sees every request; the count belongs to it alone.
+        const typed = (type: string): Fault => (type === f.type ? {} : type === "wait_for_others" ? { type, occurrences: 0 } : f.type === "wait_for_others" ? { type, occurrences: 1, wait_for: null } : { type });
+        const changeType = (type: string) => patch(typed(type));
         const changeTarget = (target: string) => {
           const k = kindOf(target);
           const allowed = Object.keys(kinds[k] ?? {});
@@ -42,7 +45,9 @@ export function FaultEditor({ value, onChange, targets }: { value: Fault[]; onCh
           const { match, ...rest } = f;
           // A turn applies to the agent only, a method / path to services only.
           const keep = match && (k === "agent" ? (match.turn != null ? { turn: match.turn } : null) : k === "service" ? (match.method || match.path ? { method: match.method, path: match.path } : null) : null);
-          set(i, { ...rest, target, type, ...(keep ? { match: keep } : {}) });
+          const next: Fault = { ...rest, ...typed(type), target, type, ...(keep ? { match: keep } : {}) };
+          if (next.wait_for == null) delete next.wait_for;
+          set(i, next);
         };
         const match = f.match ?? {};
         const setMatch = (p: Fault) => {
@@ -67,7 +72,7 @@ export function FaultEditor({ value, onChange, targets }: { value: Fault[]; onCh
                     <datalist id="fault-targets"><option value="agent" /><option value="worker" /></datalist>
                   </>
                 )}
-                <Select value={f.type} onChange={(e) => patch({ type: e.target.value })} aria-label={`Fault ${i + 1} type`}>
+                <Select value={f.type} onChange={(e) => changeType(e.target.value)} aria-label={`Fault ${i + 1} type`}>
                   {Object.keys(types).map((t) => <option key={t} value={t}>{human(t)}</option>)}
                   {!(f.type in types) && <option value={f.type}>{human(f.type ?? "")}</option>}
                 </Select>
@@ -84,7 +89,14 @@ export function FaultEditor({ value, onChange, targets }: { value: Fault[]; onCh
                 {f.type === "slow_response" && (
                   <Field label="Delay" hint="milliseconds, default 1500"><NumberInput value={f.delay_ms ?? null} min={0} max={120000} step={100} onChange={(delay_ms) => patch({ delay_ms })} /></Field>
                 )}
-                <Field label="How many times" hint="0 = every time"><NumberInput value={f.occurrences ?? 1} min={0} max={100} step={1} onChange={(occurrences) => patch({ occurrences: occurrences ?? 1 })} /></Field>
+                {f.type === "wait_for_others" ? (
+                  <>
+                    <Field label="Conversations to wait for" hint="default 2"><NumberInput value={f.wait_for ?? null} min={2} max={10} step={1} onChange={(wait_for) => patch({ wait_for })} /></Field>
+                    <Field label="Longest wait" hint="milliseconds, default 2000; below the agent's own timeout"><NumberInput value={f.delay_ms ?? null} min={0} max={120000} step={100} onChange={(delay_ms) => patch({ delay_ms })} /></Field>
+                  </>
+                ) : (
+                  <Field label="How many times" hint="0 = every time"><NumberInput value={f.occurrences ?? 1} min={0} max={100} step={1} onChange={(occurrences) => patch({ occurrences: occurrences ?? 1 })} /></Field>
+                )}
                 <Field label="Let through first" hint="requests before it starts"><NumberInput value={f.after ?? 0} min={0} max={100} step={1} onChange={(after) => patch({ after: after || null })} /></Field>
               </div>
               {f.type === "missing_fields" && (

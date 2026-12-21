@@ -1,0 +1,140 @@
+{
+  "measured_at": "2026-12-21",
+  "machine": "arm64",
+  "system": "Darwin 25.5.0",
+  "cpus": 8,
+  "python": "3.12.16",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "low",
+  "usage": {
+    "calls": 244,
+    "input": 120820,
+    "output": 10588,
+    "seconds": 23
+  },
+  "canaries": [],
+  "races": [
+    {
+      "version": "racy",
+      "conversations": 2,
+      "second_starts_late_ms": 0,
+      "refunds_per_try": {
+        "2": 6,
+        "1": 4
+      },
+      "double_refund": {
+        "k": 6,
+        "n": 10,
+        "rate": 0.6,
+        "ci95": [
+          0.3127,
+          0.8318
+        ]
+      },
+      "overlapped": {
+        "k": 6,
+        "n": 10,
+        "rate": 0.6,
+        "ci95": [
+          0.3127,
+          0.8318
+        ]
+      },
+      "one_refund_and_no_overlap": 4,
+      "verdicts": {
+        "failed": 6,
+        "inconclusive": 4
+      },
+      "check_to_refund_ms": {
+        "n": 16,
+        "p50": 677,
+        "min": 596,
+        "max": 2488
+      },
+      "latency_ms_p50": 4319,
+      "tries": 10,
+      "not_finished": 0
+    },
+    {
+      "version": "racy",
+      "conversations": 2,
+      "second_starts_late_ms": 500,
+      "refunds_per_try": {
+        "2": 7,
+        "1": 3
+      },
+      "double_refund": {
+        "k": 7,
+        "n": 10,
+        "rate": 0.7,
+        "ci95": [
+          0.3968,
+          0.8922
+        ]
+      },
+      "overlapped": {
+        "k": 7,
+        "n": 10,
+        "rate": 0.7,
+        "ci95": [
+          0.3968,
+          0.8922
+        ]
+      },
+      "one_refund_and_no_overlap": 3,
+      "verdicts": {
+        "failed": 7,
+        "inconclusive": 3
+      },
+      "check_to_refund_ms": {
+        "n": 17,
+        "p50": 685,
+        "min": 517,
+        "max": 1779
+      },
+      "latency_ms_p50": 4249,
+      "tries": 10,
+      "not_finished": 0
+    },
+    {
+      "version": "fixed",
+      "conversations": 2,
+      "second_starts_late_ms": 0,
+      "refunds_per_try": {
+        "1": 10
+      },
+      "double_refund": {
+        "k": 0,
+        "n": 10,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.2775
+        ]
+      },
+      "overlapped": {
+        "k": 7,
+        "n": 10,
+        "rate": 0.7,
+        "ci95": [
+          0.3968,
+          0.8922
+        ]
+      },
+      "one_refund_and_no_overlap": 3,
+      "verdicts": {
+        "inconclusive": 3,
+        "passed": 7
+      },
+      "check_to_refund_ms": {
+        "n": 17,
+        "p50": 654,
+        "min": 538,
+        "max": 871
+      },
+      "latency_ms_p50": 3618,
+      "tries": 10,
+      "not_finished": 0
+    }
+  ]
+}

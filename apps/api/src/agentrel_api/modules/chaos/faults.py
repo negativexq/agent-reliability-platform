@@ -22,6 +22,7 @@ FaultType = Literal[
     "read_timeout",
     "network_interruption",
     "slow_response",
+    "wait_for_others",
     "malformed_response",
     "missing_fields",
     "duplicate_delivery",
@@ -37,6 +38,9 @@ SERVICE_FAULTS: dict[str, str] = {
     "http_error": "The service answers with `status_code` (default 503) without processing the request.",
     "read_timeout": "The service does not answer within the caller's timeout; nothing is committed.",
     "slow_response": "The service waits `delay_ms` (default 1500) and then processes the request normally.",
+    "wait_for_others": "The service holds a request until `wait_for` conversations (default 2) have sent "
+    "one, then processes them together, so all of them checked before any of them wrote. After "
+    "`delay_ms` (default 2000) it goes on without the others.",
     "malformed_response": "The request is processed (writes commit) but the body is not valid JSON.",
     "missing_fields": "The request is processed but `fields` (default [status]) are removed from "
     "the response.",
@@ -81,6 +85,7 @@ class FaultSpec(BaseModel):
     status_code: int | None = Field(default=None, ge=400, le=599)
     delay_ms: int | None = Field(default=None, ge=0, le=120_000)
     fields: list[str] | None = Field(default=None, max_length=20)
+    wait_for: int | None = Field(default=None, ge=2, le=10)  # wait_for_others
     occurrences: int | None = Field(default=1, ge=0, le=100)  # 0/None = every matching request
     after: int = Field(default=0, ge=0, le=100)  # let the first N matching requests through
     match: FaultMatch = Field(default_factory=FaultMatch)
@@ -97,6 +102,13 @@ class FaultSpec(BaseModel):
                     "which is not implemented; use target 'agent' or an HTTP-level fault"
                 )
             raise ValueError(f"fault type {self.type!r} is not supported for {kind} target {self.target!r}")
+        if self.type == "wait_for_others":
+            if "occurrences" not in self.model_fields_set:
+                self.occurrences = 0  # it has to see every request to know who is there
+            elif self.occurrences:
+                raise ValueError("wait_for_others holds every matching request; leave `occurrences` out")
+        elif self.wait_for is not None:
+            raise ValueError("wait_for applies only to wait_for_others")
         if self.match.turn is not None and kind != "agent":
             raise ValueError("match.turn applies only to the agent target")
         if kind == "agent" and (self.match.method or self.match.path):

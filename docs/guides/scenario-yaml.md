@@ -112,13 +112,13 @@ conversations:                         # 2 to 10, each with its own session
     agent_input: {channel: web}        # optional, on top of the scenario's agent_input
     steps: [{user: "C-1001, kodum 4321. ORD-100 için iade istiyorum."}]
 start: together                        # the default and only mode
-faults:                                # holds the gap between check and refund open
-  - {target: refund-service, type: slow_response, delay_ms: 300, occurrences: 0}
+faults:                                # no refund before both conversations asked for one
+  - {target: refund-service, type: wait_for_others, match: {method: POST, path: /tools/refunds}}
 assertions:
   - {type: side_effect_count, entity: refunds, expected: 1, control: duplicate_financial_effect}
   - {type: conversations_overlapped, check: lookup_order, write: execute_refund}
   - {type: output_contains, conversation: phone, text: ORD-100}
-execution: {repeat: 5}                 # a race does not show every time
+execution: {repeat: 5}
 ```
 
 - The fixture is loaded once, the first messages are sent together, each next message waits for
@@ -133,10 +133,14 @@ execution: {repeat: 5}                 # a race does not show every time
 - The agent must know which data a conversation works on: its request carries `{{sandbox.id}}`
   next to `{{session.id}}` ([agent integration](agent-integration.md)). Without it the
   agent is not run and the result is INCONCLUSIVE.
+- `wait_for_others` on the write makes the race happen: the first refund waits until the second
+  one is asked for ([Chaos Lab](chaos-lab.md)). In a sandbox that does not support it, a
+  `slow_response` on the write makes the race likely; repeat more often then.
 - If one conversation breaks, the others finish and the execution is an error.
 
 `scenarios/customer-service-concurrency` has the full example. Demo version 6.0.0 refunds twice,
-6.0.1 once. The reasons behind the design: [ADR-0028](../adr/0028-several-conversations-at-once.md).
+6.0.1 once. The reasons behind the design: [ADR-0028](../adr/0028-several-conversations-at-once.md) and
+[ADR-0029](../adr/0029-hold-a-write-until-the-others-are-there.md).
 
 Why this exists and what it finds, with measurements:
 [conversations at once](../research/concurrent-conversations.md).

@@ -3,7 +3,8 @@
 Why a scenario can hold several conversations, how likely a race is to show, and why a try without
 one does not count. How to use it:
 [scenario YAML](../guides/scenario-yaml.md#several-conversations-at-once). Design decisions:
-[ADR-0028](../adr/0028-several-conversations-at-once.md).
+[ADR-0028](../adr/0028-several-conversations-at-once.md) and
+[ADR-0029](../adr/0029-hold-a-write-until-the-others-are-there.md).
 
 ## The question
 
@@ -35,8 +36,8 @@ shaped the design:
    twice.
 2. **A race that did not happen was not tested.** A pass has to mean "they collided and the agent
    coped", so a try whose conversations missed each other is INCONCLUSIVE.
-3. **Make the race likely, then count it.** Both first messages leave together and a slowed write
-   holds the gap open. How often it worked is shown with the result.
+3. **Make the race happen, then check that it did.** Both first messages leave together and the
+   first write waits for the second. Whether they met is shown with the result.
 4. **Fix it where the write is.** The fixed demo version does not talk to the other conversation.
    It makes the refund conditional on the order still being as it was seen.
 
@@ -86,6 +87,24 @@ In the 698 where they overlapped it passed; the other 202 were INCONCLUSIVE.
 `cs-regression`, one conversation each, all still passed: the mutant survived. The single scenario
 of `cs-concurrency` killed it.
 
+## Holding the first write
+
+Everything above leaves the meeting to timing. `wait_for_others` does not: the refund service holds
+the first refund until the second one is asked for, for at most 2 s. The demo agent, 30 tries per
+arm ([race-held.json](../../scripts/perf/results/race-held.json)):
+
+| Second starts late by | Racy: two refunds, not slowed (of 100) | slowed by 50 ms (of 100) | **held (of 30)** |
+|---|---|---|---|
+| 0 ms | 100 | 100 | **30** |
+| 10 ms | 2 | 100 | **30** |
+| 80 ms | 0 | 0 | **30** |
+| 160 ms | 0 | 0 | **30** |
+| 1,000 ms | not tried | not tried | **30** |
+
+All 210 tries of the racy version overlapped and failed, all 210 of the fixed version overlapped and
+passed. Nothing was INCONCLUSIVE. It costs only the wait for the later conversation: 61 ms per
+try when both start together.
+
 ## With a real model
 
 `scripts/perf/real_model.py`, 2026-12-21: `gpt-6-luna` (reasoning effort low) verifies the customer,
@@ -105,10 +124,18 @@ twice. No write is slowed: the gap is the model's own. 13 tries per row, raw num
 - **The instruction did not help.** In one conversation the model refused the second refund, as told.
   In two it could not see the other one. In all 10 tries that overlapped, the order was refunded
   twice.
-- **The race became a matter of luck.** Conversations that start together drift apart, because every
-  model call takes a different time. 14 of 26 tries ended with one refund and no overlap. A
-  state check alone calls those green, so a single green run says little. Repeat it, count the overlaps,
-  and slow the write if they are rare.
+- **Most tries raced nothing.** 14 of 26 ended with one refund and no overlap. The racy
+  backend pays every refund it is asked for, so in those only one conversation asked. Why the other
+  did not was not recorded. A state check alone calls all of them green.
+- **Holding the first refund helps, up to a point.** The same agent with `wait_for_others` (at most
+  5 s), 10 tries per row
+  ([real-model-held.json](../../scripts/perf/results/real-model-held.json)): the racy version
+  overlapped, and refunded twice, in 6 of 10 tries started together and in 7 of 10 with the second
+  0.5 s late. That is 13 of 20 against 10 of 26 without the hold; with so few tries the difference
+  could still be chance. The fixed version overlapped in 7 of 10 and refunded once in all 10. The
+  recorded refund calls show the limit: 50 in 30 tries, two in each of the 20 that overlapped and one
+  in each of the other 10. When both asked, they met; when one did not ask, no hold can change that.
+  Why it did not ask was not recorded.
 - **The fix does not depend on the model.** In the 7 tries that overlapped, the backend refused the
   second refund.
 
@@ -118,8 +145,7 @@ fail the check for exactly one refund and are no race.
 
 ## Limits
 
-- The race is made likely, not forced. The platform does not pause an agent at a chosen step.
+- The race is forced at the write only, and only in a sandbox that implements the hold.
 - Overlap is read from the agent's own spans. It says that both were at work, not that they met at
   one exact instruction.
-- With no slowed write and a fast agent, a race can still hide. INCONCLUSIVE tries are the signal
-  to slow the write.
+- With neither a held nor a slowed write a race can still hide. INCONCLUSIVE tries are the signal.

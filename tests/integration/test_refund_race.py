@@ -49,6 +49,9 @@ def test_the_racy_version_refunds_twice_and_the_fixed_one_does_not(api, worker):
     assert len(d["output"]["turns"]) == len(d["output"]["inputs"]) == 2
     met = _result(d, "conversations_overlapped")
     assert met["status"] == "PASS" and met["evidence"]["overlap_ms"] > 0
+    # the refund service held the first refund until the second one was asked for
+    held = d["output"]["faults"]["log"]
+    assert [e["type"] for e in held] == ["wait_for_others"] * 2 and all(e["met"] for e in held), held
 
     # one trace holds both conversations, each under its own span
     spans = api.get(f"/traces/{d['trace_id']}")["spans"]

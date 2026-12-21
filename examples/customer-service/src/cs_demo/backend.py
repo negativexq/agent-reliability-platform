@@ -244,6 +244,7 @@ def reset(sandbox_id: str, body: ResetBody) -> dict[str, Any]:
         if len(_sandboxes) > 5000:  # bounded memory for long demo sessions
             for old in list(_sandboxes)[:1000]:
                 _sandboxes.pop(old, None)
+                _meetings.pop(old, None)
         _sandboxes[sandbox_id] = state
         _faults.pop(sandbox_id, None)  # a reset sandbox starts without faults
     return {"sandbox_id": sandbox_id, "status": "reset"}
@@ -596,6 +597,7 @@ SUPPORTED_FAULTS = {
     "http_error",
     "read_timeout",
     "slow_response",
+    "wait_for_others",
     "malformed_response",
     "missing_fields",
     "duplicate_delivery",
@@ -604,6 +606,8 @@ SUPPORTED_FAULTS = {
     "approval_timeout",
 }
 _faults: dict[str, dict[str, Any]] = {}
+# wait_for_others, per sandbox and rule: who has arrived, and whether it holds nobody any more
+_meetings: dict[str, dict[int, dict[str, Any]]] = {}
 
 
 def _target_for(path: str) -> str | None:
@@ -629,6 +633,7 @@ def install_faults(sandbox_id: str, body: FaultsBody) -> dict[str, Any]:
             raise HTTPException(422, f"fault {i}: approval_timeout applies to approval-service")
     with _lock:
         _sandbox(sandbox_id)
+        _meetings.pop(sandbox_id, None)
         _faults[sandbox_id] = {
             "rules": [dict(r) for r in body.faults],
             "seen": [0] * len(body.faults),
@@ -684,6 +689,30 @@ def _log(sandbox: str, idx: int, rule: dict[str, Any], method: str, path: str, *
                     **extra,
                 }
             )
+
+
+async def _meet(sandbox: str, idx: int, rule: dict[str, Any], who: str) -> tuple[int, int]:
+    """Holds a request until enough conversations are at the same rule, or the wait is over.
+    Returns how many were there and the milliseconds waited. Once it has let someone go it
+    holds nobody: whoever comes later has nobody left to meet."""
+    began = time.monotonic()
+    raw = rule.get("delay_ms")
+    until = began + (int(raw) if raw is not None else 2000) / 1000
+    with _lock:
+        m = _meetings.setdefault(sandbox, {}).setdefault(idx, {"here": set(), "open": False})
+        if not m["open"]:
+            # a retry of the same conversation is not another one; without a name, count requests
+            m["here"].add(who or object())
+    while True:
+        with _lock:
+            m["open"] = (
+                m["open"] or len(m["here"]) >= int(rule.get("wait_for") or 2) or time.monotonic() >= until
+            )
+            if m["open"]:
+                here = len(m["here"])
+                break
+        await asyncio.sleep(0.005)
+    return here, round(1000 * (time.monotonic() - began))
 
 
 def _replay(body: bytes) -> Any:
@@ -770,6 +799,14 @@ class FaultMiddleware:
             delay = int(raw_delay) if raw_delay is not None else 1500
             _log(sandbox, idx, rule, method, path, processed=True, returned=f"delayed {delay} ms")
             await asyncio.sleep(delay / 1000)
+            await self.inner(scope, _replay(body), send)
+            return
+        if ftype == "wait_for_others":
+            who = dict(scope["headers"]).get(b"x-conversation-id", b"").decode()
+            here, waited = await _meet(sandbox, idx, rule, who)
+            met = here >= int(rule.get("wait_for") or 2)
+            how = f"{here} conversations met" if met else "nobody else came"
+            _log(sandbox, idx, rule, method, path, processed=True, met=met, returned=f"{how}, {waited} ms")
             await self.inner(scope, _replay(body), send)
             return
         status, headers, out = await _call(self.inner, scope, body)

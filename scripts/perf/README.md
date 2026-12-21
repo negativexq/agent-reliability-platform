@@ -65,7 +65,7 @@ LLM_API_KEY=... uv run --env-file .env python scripts/perf/real_model.py \
     --json scripts/perf/results/real-model.json
 ```
 
-`LLM_MODEL` and `LLM_BASE_URL` choose another model behind an OpenAI Responses API.
+`--held` runs only the races, with the first refund held (`real-model-held.json`). `LLM_MODEL` and `LLM_BASE_URL` choose another model behind an OpenAI Responses API.
 
 ## The tool gateway
 
@@ -100,5 +100,7 @@ agent and backend itself and needs no database. 100 tries per arm take about ten
 ```bash
 uv run --env-file .env python scripts/perf/race.py --json scripts/perf/results/race.json
 ```
+
+`--held` holds the first refund until the second one is asked for (`race-held.json`).
 
 Results: [docs/research/concurrent-conversations.md](../../docs/research/concurrent-conversations.md).
