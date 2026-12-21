@@ -477,10 +477,10 @@ export function DeploymentDetail() {
                 <Panel title="Lifecycle" pad={false}>
                   <ol className="divide-y divide-line">
                     {(d.events ?? []).map((e: any) => (
-                      <li key={e.id} className="flex items-start gap-3 px-3 py-1.5">
-                        <span className="w-40 shrink-0 text-xs text-faint">{dt(e.at)}</span>
-                        <span className="w-32 shrink-0"><Status value={e.to} /></span>
-                        <span className="min-w-0 text-muted">{e.reason}<span className="text-faint"> · {e.actor}</span></span>
+                      <li key={e.id} className="flex flex-wrap items-start gap-x-3 gap-y-1 px-3 py-1.5 md:flex-nowrap">
+                        <span className="shrink-0 text-xs text-faint md:w-40">{dt(e.at)}</span>
+                        <span className="shrink-0 md:w-32"><Status value={e.to} /></span>
+                        <span className="min-w-0 text-muted max-md:basis-full">{e.reason}<span className="text-faint"> · {e.actor}</span></span>
                       </li>
                     ))}
                   </ol>
