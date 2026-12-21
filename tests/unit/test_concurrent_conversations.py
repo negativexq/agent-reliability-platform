@@ -218,3 +218,80 @@ def test_an_agent_with_sandboxes_must_be_told_which_one():
 def test_the_sandbox_defaults_to_the_session():
     assert AgentRequest(message="m", session_id="s").sandbox_id == "s"
     assert AgentRequest(message="m", session_id="s-a", sandbox_id="s").sandbox_id == "s"
+
+
+# ---------------------------------------------- gaps found by mutating the check itself
+
+
+def test_the_reason_says_why_nothing_raced():
+    assert "was not run: no sandbox" in check(context(not_run="no sandbox")).reason
+    alone = context()
+    alone.conversations = []
+    r = check(alone)
+    assert r.status == "INCONCLUSIVE" and "not a scenario with several" in r.reason
+    one = context(span("a", owner="a"), span("x", "a", tool="look", at=(0, 5)))
+    assert "b made no calls from look to pay" in check(one, check="look", write="pay").reason
+    assert "from a tool call to a tool call" in check(one).reason
+
+
+def test_windows_are_shown_from_the_first_one_on():
+    ctx = context(
+        span("a", owner="a"),
+        span("b", owner="b"),
+        span("x", "a", tool="look", at=(100, 200)),
+        span("y", "b", tool="look", at=(150, 260)),
+    )
+    r = check(ctx)
+    assert r.status == "PASS" and r.evidence["overlap_ms"] == 50.0
+    assert r.evidence["windows_ms"] == {"a": [0.0, 100.0], "b": [50.0, 160.0]}
+    assert (r.evidence["from"], r.evidence["to"]) == ("first tool call", "last tool call")
+
+
+def test_windows_that_only_touch_did_not_overlap():
+    assert cv.widest_overlap({"a": (0.0, 5.0), "b": (5.0, 9.0)}) is None
+    assert cv.widest_overlap({"a": (0.0, 5.0), "b": (4.5, 9.0)}) == (["a", "b"], 0.5)
+
+
+def test_a_partial_trace_can_prove_an_overlap_but_not_its_absence():
+    from agentrel_api.modules.evaluations.evaluators.concurrency import ConversationsOverlapped
+
+    met = context(
+        span("a", owner="a"),
+        span("b", owner="b"),
+        span("x", "a", tool="look", at=(0, 9)),
+        span("y", "b", tool="look", at=(3, 9)),
+    )
+    e, p = ConversationsOverlapped(), ConversationsOverlapped.Params()
+    assert e.on_partial(met, p, e.evaluate(met, p)) is True
+    apart = context(span("a", owner="a"))
+    assert e.on_partial(apart, p, e.evaluate(apart, p)) is False
+
+
+def test_every_reason_for_not_running_is_given():
+    """An old agent version may lack both the fault endpoints and the sandbox id."""
+    import asyncio
+
+    from agentrel_api.modules.evaluations.engine import execute_case
+    from agentrel_api.modules.integrations.http_adapter import build_adapter
+
+    adapter = build_adapter(
+        {
+            "type": "http",
+            "endpoint": "http://localhost:1/invoke",
+            "request_template": {"message": "{{request.message}}", "session": "{{session.id}}"},
+            "response_mapping": {"output": "message", "spans": "spans"},
+            "state": {
+                "reset": {"url": "http://localhost:1/{{session.id}}/reset", "method": "POST"},
+                "snapshot": {"url": "http://localhost:1/{{session.id}}"},
+            },
+        }
+    )
+    case = {
+        "key": "x",
+        "conversations": [{"id": "a", "steps": ["hi"]}, {"id": "b", "steps": ["hi"]}],
+        "faults": [{"target": "refund-service", "type": "slow_response"}],
+        "assertions": [{"type": "conversations_overlapped"}],
+    }
+    out = asyncio.run(execute_case(case, adapter, {}, "s"))
+    assert out.status == "inconclusive"
+    assert "{{sandbox.id}}" in out.results[0].reason and "refund-service" in out.results[0].reason

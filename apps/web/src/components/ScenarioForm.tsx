@@ -88,10 +88,11 @@ export function ScenarioForm({ value, onChange, isNew }: { value: Scenario; onCh
     if (next === mode) return;
     last.current[mode] = value[mode];
     const kept = last.current[next];
+    const said: any[] = mode === "conversations" ? talks[0].steps ?? [] : value.steps ?? [];
     const patch: Scenario = { steps: [], simulation: null, conversations: null };
-    if (next === "steps") patch.steps = kept?.length ? kept : [{ user: "" }];
-    if (next === "simulation") patch.simulation = kept ?? { type: "rule_based", persona: { name: "Customer", goal: "", language: "tr" }, opening: value.steps?.[0]?.user ?? "", rules: [], max_turns: 8 };
-    if (next === "conversations") patch.conversations = kept ?? [{ id: "first", steps: value.steps?.length ? value.steps : [{ user: "" }] }, { id: "second", steps: [{ user: "" }] }];
+    if (next === "steps") patch.steps = kept?.length ? kept : said.length ? said : [{ user: "" }];
+    if (next === "simulation") patch.simulation = kept ?? { type: "rule_based", persona: { name: "Customer", goal: "", language: "tr" }, opening: said[0]?.user ?? "", rules: [], max_turns: 8 };
+    if (next === "conversations") patch.conversations = kept ?? [{ id: "first", steps: said.length ? said : [{ user: "" }] }, { id: "second", steps: [{ user: "" }] }];
     // a check can only name a conversation, or compare them, where there are several
     if (mode === "conversations") patch.assertions = (value.assertions ?? []).filter((a: any) => a.type !== "conversations_overlapped").map(({ conversation: _, ...a }: any) => a);
     set(patch);
@@ -214,10 +215,7 @@ function Conversations({ talks, onChange }: { talks: any[]; onChange: (c: any[],
         <div key={i} className="space-y-3 rounded-lg border border-line p-3">
           <div className="flex items-end gap-2">
             <Field label="Conversation" hint="its name in checks and reports" className="min-w-0 flex-1">
-              <Input className="mono" aria-label={`Conversation ${i + 1} name`} value={c.id ?? ""} maxLength={32} onChange={(e) => {
-                const id = e.target.value.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^[-_]+/, "");
-                onChange(patch(i, { id }), [c.id, id]);
-              }} />
+              <ConversationName key={c.id} n={i + 1} value={c.id ?? ""} taken={talks.filter((_, j) => j !== i).map((t) => t.id)} onRename={(id) => onChange(patch(i, { id }), [c.id, id])} />
             </Field>
             {talks.length > 2 && <IconButton label={`Remove conversation ${c.id}`} onClick={() => onChange(talks.filter((_, j) => j !== i))}><TrashIcon size={13} /></IconButton>}
           </div>
@@ -226,6 +224,23 @@ function Conversations({ talks, onChange }: { talks: any[]; onChange: (c: any[],
       ))}
       {talks.length < 10 && <Button type="button" size="sm" onClick={() => onChange([...talks, { id: free(), steps: [{ user: "" }] }])}><PlusIcon size={12} /> Add a conversation</Button>}
     </div>
+  );
+}
+
+/** Takes effect when the field is left. While typing, a name can equal another conversation's for
+ * a moment, and the checks of the two could no longer be told apart. */
+function ConversationName({ n, value, taken, onRename }: { n: number; value: string; taken: string[]; onRename: (id: string) => void }) {
+  const [draft, setDraft] = useState(value);
+  const commit = () => {
+    const wanted = draft || value;
+    let id = wanted;
+    for (let k = 2; taken.includes(id); k++) id = `${wanted.slice(0, 29)}-${k}`;
+    setDraft(id);
+    if (id !== value) onRename(id);
+  };
+  return (
+    <Input className="mono" aria-label={`Conversation ${n} name`} value={draft} maxLength={32} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && commit()}
+      onChange={(e) => setDraft(e.target.value.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^[-_]+/, ""))} />
   );
 }
 

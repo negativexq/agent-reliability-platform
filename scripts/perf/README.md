@@ -53,3 +53,15 @@ uv run python scripts/perf/gateway.py --dir /path/on/the/spool/disk --json gatew
 ```
 
 Results and what they mean: [docs/guides/performance.md](../../docs/guides/performance.md).
+
+## Races
+
+`race.py` asks two versions of the demo agent for one refund from several conversations at once,
+and varies how late the second one starts and how much the refund is slowed. It starts the demo
+agent and backend itself and needs no database. 100 tries per arm take about ten minutes:
+
+```bash
+uv run --env-file .env python scripts/perf/race.py --json scripts/perf/results/race.json
+```
+
+Results: [docs/research/concurrent-conversations.md](../../docs/research/concurrent-conversations.md).

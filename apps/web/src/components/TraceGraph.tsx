@@ -19,6 +19,28 @@ export function stepsOf(spans: any[]) {
   return spans.filter((s) => STEP_KINDS.has(s.kind)).sort((a, b) => a.start_time.localeCompare(b.start_time));
 }
 
+/** The steps of each conversation. Of conversations that ran at once, the calls are mixed in time;
+ * an arrow from one's call to the other's would show a repeat or an order that no one made. */
+function threadsOf(spans: any[]): any[][] {
+  const byId = new Map(spans.map((s) => [s.span_id, s]));
+  const conversationOf = (s: any) => {
+    const seen = new Set();
+    for (let at = s; at && !seen.has(at.span_id); at = byId.get(at.parent_span_id)) {
+      if (at.attributes?.["agentrel.conversation"]) return at.attributes["agentrel.conversation"];
+      seen.add(at.span_id);
+    }
+    return "";
+  };
+  const threads = new Map<string, any[]>();
+  for (const s of stepsOf(spans)) {
+    const c = conversationOf(s);
+    threads.set(c, [...(threads.get(c) ?? []), s]);
+  }
+  return [...threads.values()];
+}
+
+const toolOf = (s: any): string => s.attributes?.["tool.name"] ?? s.name.replace(/^tool:/, "");
+
 export function TraceGraph({ spans, evidence, selected, onSelect }: { spans: any[]; evidence: any[]; selected?: string; onSelect: (spanId: string) => void }) {
   const { nodes, edges, height, sequence } = useMemo(() => layout(spans, evidence), [spans, evidence]);
   if (nodes.length <= 2) return <p className="px-4 py-10 text-center text-[13px] text-muted">This trace has no tool calls to draw.</p>;
@@ -31,7 +53,7 @@ export function TraceGraph({ spans, evidence, selected, onSelect }: { spans: any
   return (
     <div className="max-h-[70vh] overflow-auto py-2">
       <div className="relative mx-auto" style={{ width, height }}>
-        <svg width={width} height={height} className="absolute inset-0" role="img" aria-label={`Tool call order: ${sequence.join(", then ")}`}>
+        <svg width={width} height={height} className="absolute inset-0" role="img" aria-label={`Tool call order: ${sequence}`}>
           <defs>
             <marker id="tg-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
               <path d="M0,0 L8,4 L0,8 z" className="fill-faint" />
@@ -107,7 +129,7 @@ function layout(spans: any[], evidence: any[]) {
   const order: string[] = [];
   const byKey = new Map<string, any[]>();
   for (const s of steps) {
-    const key = s.attributes?.["tool.name"] ?? s.name.replace(/^tool:/, "");
+    const key = toolOf(s);
     if (!byKey.has(key)) { byKey.set(key, []); order.push(key); }
     byKey.get(key)!.push(s);
   }
@@ -124,13 +146,16 @@ function layout(spans: any[], evidence: any[]) {
   nodes.push({ key: "__end", label: "End", kind: "", spans: [], problem: null, y, h: END_H, terminal: true });
 
   const index = new Map(nodes.map((n, i) => [n.key, i]));
-  const path = [0, ...steps.map((s) => index.get(s.attributes?.["tool.name"] ?? s.name.replace(/^tool:/, ""))!), nodes.length - 1];
+  const threads = threadsOf(spans);
   const counts = new Map<string, { from: number; to: number; count: number }>();
-  for (let i = 1; i < path.length; i++) {
-    const k = `${path[i - 1]}-${path[i]}`;
-    const e = counts.get(k) ?? { from: path[i - 1]!, to: path[i]!, count: 0 };
-    e.count++;
-    counts.set(k, e);
+  for (const thread of threads) {
+    const path = [0, ...thread.map((s) => index.get(toolOf(s))!), nodes.length - 1];
+    for (let i = 1; i < path.length; i++) {
+      const k = `${path[i - 1]}-${path[i]}`;
+      const e = counts.get(k) ?? { from: path[i - 1]!, to: path[i]!, count: 0 };
+      e.count++;
+      counts.set(k, e);
+    }
   }
-  return { nodes, edges: [...counts.values()], height: y + END_H + PAD, sequence: steps.map((s) => s.attributes?.["tool.name"] ?? s.name) };
+  return { nodes, edges: [...counts.values()], height: y + END_H + PAD, sequence: threads.map((t) => t.map(toolOf).join(", then ")).join("; at the same time: ") };
 }

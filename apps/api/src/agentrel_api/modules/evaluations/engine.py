@@ -233,7 +233,8 @@ async def execute_case(
         # A failure path that cannot be injected cannot be tested. Running the agent anyway would
         # exercise the normal path, and its "failures" (a refund that went through because the
         # refund service was never down) would count as real, even critical, findings.
-        not_run = "; ".join(f"{r['target']}/{r['type']}: {r['reason']}" for r in faults.report["rejected"])
+        rejected = [f"{r['target']}/{r['type']}: {r['reason']}" for r in faults.report["rejected"]]
+        not_run = "; ".join([*([not_run] if not_run else []), *rejected])
     if not_run:
         out.spans.append(
             platform_span(

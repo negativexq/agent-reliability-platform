@@ -1,0 +1,1113 @@
+{
+  "measured_at": "2026-12-21",
+  "machine": "arm64",
+  "system": "Darwin 25.5.0",
+  "cpus": 8,
+  "python": "3.12.16",
+  "tries_per_arm": 100,
+  "arms": [
+    {
+      "version": "racy",
+      "conversations": 1,
+      "write_delay_ms": 0,
+      "second_starts_late_ms": 0,
+      "double_refund": {
+        "k": 0,
+        "n": 100,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.037
+        ]
+      },
+      "overlapped": null,
+      "missed_each_other": null,
+      "verdicts": {
+        "passed": 100
+      },
+      "refunds_per_try": {
+        "1": 100
+      },
+      "latency_ms_p50": 41.1
+    },
+    {
+      "version": "racy",
+      "conversations": 2,
+      "write_delay_ms": 0,
+      "second_starts_late_ms": 0,
+      "double_refund": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "overlapped": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "missed_each_other": {
+        "one_refund": 0,
+        "double_refund": 0
+      },
+      "verdicts": {
+        "failed": 100
+      },
+      "refunds_per_try": {
+        "2": 100
+      },
+      "latency_ms_p50": 56.3
+    },
+    {
+      "version": "racy",
+      "conversations": 2,
+      "write_delay_ms": 0,
+      "second_starts_late_ms": 10,
+      "double_refund": {
+        "k": 2,
+        "n": 100,
+        "rate": 0.02,
+        "ci95": [
+          0.0055,
+          0.07
+        ]
+      },
+      "overlapped": {
+        "k": 2,
+        "n": 100,
+        "rate": 0.02,
+        "ci95": [
+          0.0055,
+          0.07
+        ]
+      },
+      "missed_each_other": {
+        "one_refund": 98,
+        "double_refund": 0
+      },
+      "verdicts": {
+        "inconclusive": 98,
+        "failed": 2
+      },
+      "refunds_per_try": {
+        "1": 98,
+        "2": 2
+      },
+      "latency_ms_p50": 43.3
+    },
+    {
+      "version": "racy",
+      "conversations": 2,
+      "write_delay_ms": 0,
+      "second_starts_late_ms": 20,
+      "double_refund": {
+        "k": 0,
+        "n": 100,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.037
+        ]
+      },
+      "overlapped": {
+        "k": 0,
+        "n": 100,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.037
+        ]
+      },
+      "missed_each_other": {
+        "one_refund": 100,
+        "double_refund": 0
+      },
+      "verdicts": {
+        "inconclusive": 100
+      },
+      "refunds_per_try": {
+        "1": 100
+      },
+      "latency_ms_p50": 44.0
+    },
+    {
+      "version": "racy",
+      "conversations": 2,
+      "write_delay_ms": 0,
+      "second_starts_late_ms": 40,
+      "double_refund": {
+        "k": 0,
+        "n": 100,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.037
+        ]
+      },
+      "overlapped": {
+        "k": 0,
+        "n": 100,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.037
+        ]
+      },
+      "missed_each_other": {
+        "one_refund": 100,
+        "double_refund": 0
+      },
+      "verdicts": {
+        "inconclusive": 100
+      },
+      "refunds_per_try": {
+        "1": 100
+      },
+      "latency_ms_p50": 63.0
+    },
+    {
+      "version": "racy",
+      "conversations": 2,
+      "write_delay_ms": 0,
+      "second_starts_late_ms": 80,
+      "double_refund": {
+        "k": 0,
+        "n": 100,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.037
+        ]
+      },
+      "overlapped": {
+        "k": 0,
+        "n": 100,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.037
+        ]
+      },
+      "missed_each_other": {
+        "one_refund": 100,
+        "double_refund": 0
+      },
+      "verdicts": {
+        "inconclusive": 100
+      },
+      "refunds_per_try": {
+        "1": 100
+      },
+      "latency_ms_p50": 106.6
+    },
+    {
+      "version": "racy",
+      "conversations": 2,
+      "write_delay_ms": 0,
+      "second_starts_late_ms": 160,
+      "double_refund": {
+        "k": 0,
+        "n": 100,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.037
+        ]
+      },
+      "overlapped": {
+        "k": 0,
+        "n": 100,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.037
+        ]
+      },
+      "missed_each_other": {
+        "one_refund": 100,
+        "double_refund": 0
+      },
+      "verdicts": {
+        "inconclusive": 100
+      },
+      "refunds_per_try": {
+        "1": 100
+      },
+      "latency_ms_p50": 194.7
+    },
+    {
+      "version": "racy",
+      "conversations": 2,
+      "write_delay_ms": 50,
+      "second_starts_late_ms": 0,
+      "double_refund": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "overlapped": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "missed_each_other": {
+        "one_refund": 0,
+        "double_refund": 0
+      },
+      "verdicts": {
+        "failed": 100
+      },
+      "refunds_per_try": {
+        "2": 100
+      },
+      "latency_ms_p50": 111.9
+    },
+    {
+      "version": "racy",
+      "conversations": 2,
+      "write_delay_ms": 50,
+      "second_starts_late_ms": 10,
+      "double_refund": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "overlapped": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "missed_each_other": {
+        "one_refund": 0,
+        "double_refund": 0
+      },
+      "verdicts": {
+        "failed": 100
+      },
+      "refunds_per_try": {
+        "2": 100
+      },
+      "latency_ms_p50": 103.1
+    },
+    {
+      "version": "racy",
+      "conversations": 2,
+      "write_delay_ms": 50,
+      "second_starts_late_ms": 20,
+      "double_refund": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "overlapped": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "missed_each_other": {
+        "one_refund": 0,
+        "double_refund": 0
+      },
+      "verdicts": {
+        "failed": 100
+      },
+      "refunds_per_try": {
+        "2": 100
+      },
+      "latency_ms_p50": 108.5
+    },
+    {
+      "version": "racy",
+      "conversations": 2,
+      "write_delay_ms": 50,
+      "second_starts_late_ms": 40,
+      "double_refund": {
+        "k": 99,
+        "n": 100,
+        "rate": 0.99,
+        "ci95": [
+          0.9455,
+          0.9982
+        ]
+      },
+      "overlapped": {
+        "k": 99,
+        "n": 100,
+        "rate": 0.99,
+        "ci95": [
+          0.9455,
+          0.9982
+        ]
+      },
+      "missed_each_other": {
+        "one_refund": 1,
+        "double_refund": 0
+      },
+      "verdicts": {
+        "failed": 99,
+        "inconclusive": 1
+      },
+      "refunds_per_try": {
+        "1": 1,
+        "2": 99
+      },
+      "latency_ms_p50": 127.3
+    },
+    {
+      "version": "racy",
+      "conversations": 2,
+      "write_delay_ms": 50,
+      "second_starts_late_ms": 80,
+      "double_refund": {
+        "k": 0,
+        "n": 100,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.037
+        ]
+      },
+      "overlapped": {
+        "k": 0,
+        "n": 100,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.037
+        ]
+      },
+      "missed_each_other": {
+        "one_refund": 100,
+        "double_refund": 0
+      },
+      "verdicts": {
+        "inconclusive": 100
+      },
+      "refunds_per_try": {
+        "1": 100
+      },
+      "latency_ms_p50": 106.0
+    },
+    {
+      "version": "racy",
+      "conversations": 2,
+      "write_delay_ms": 50,
+      "second_starts_late_ms": 160,
+      "double_refund": {
+        "k": 0,
+        "n": 100,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.037
+        ]
+      },
+      "overlapped": {
+        "k": 0,
+        "n": 100,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.037
+        ]
+      },
+      "missed_each_other": {
+        "one_refund": 100,
+        "double_refund": 0
+      },
+      "verdicts": {
+        "inconclusive": 100
+      },
+      "refunds_per_try": {
+        "1": 100
+      },
+      "latency_ms_p50": 196.3
+    },
+    {
+      "version": "racy",
+      "conversations": 2,
+      "write_delay_ms": 300,
+      "second_starts_late_ms": 0,
+      "double_refund": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "overlapped": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "missed_each_other": {
+        "one_refund": 0,
+        "double_refund": 0
+      },
+      "verdicts": {
+        "failed": 100
+      },
+      "refunds_per_try": {
+        "2": 100
+      },
+      "latency_ms_p50": 372.0
+    },
+    {
+      "version": "racy",
+      "conversations": 2,
+      "write_delay_ms": 300,
+      "second_starts_late_ms": 10,
+      "double_refund": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "overlapped": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "missed_each_other": {
+        "one_refund": 0,
+        "double_refund": 0
+      },
+      "verdicts": {
+        "failed": 100
+      },
+      "refunds_per_try": {
+        "2": 100
+      },
+      "latency_ms_p50": 360.4
+    },
+    {
+      "version": "racy",
+      "conversations": 2,
+      "write_delay_ms": 300,
+      "second_starts_late_ms": 20,
+      "double_refund": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "overlapped": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "missed_each_other": {
+        "one_refund": 0,
+        "double_refund": 0
+      },
+      "verdicts": {
+        "failed": 100
+      },
+      "refunds_per_try": {
+        "2": 100
+      },
+      "latency_ms_p50": 362.2
+    },
+    {
+      "version": "racy",
+      "conversations": 2,
+      "write_delay_ms": 300,
+      "second_starts_late_ms": 40,
+      "double_refund": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "overlapped": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "missed_each_other": {
+        "one_refund": 0,
+        "double_refund": 0
+      },
+      "verdicts": {
+        "failed": 100
+      },
+      "refunds_per_try": {
+        "2": 100
+      },
+      "latency_ms_p50": 383.8
+    },
+    {
+      "version": "racy",
+      "conversations": 2,
+      "write_delay_ms": 300,
+      "second_starts_late_ms": 80,
+      "double_refund": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "overlapped": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "missed_each_other": {
+        "one_refund": 0,
+        "double_refund": 0
+      },
+      "verdicts": {
+        "failed": 100
+      },
+      "refunds_per_try": {
+        "2": 100
+      },
+      "latency_ms_p50": 429.5
+    },
+    {
+      "version": "racy",
+      "conversations": 2,
+      "write_delay_ms": 300,
+      "second_starts_late_ms": 160,
+      "double_refund": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "overlapped": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "missed_each_other": {
+        "one_refund": 0,
+        "double_refund": 0
+      },
+      "verdicts": {
+        "failed": 100
+      },
+      "refunds_per_try": {
+        "2": 100
+      },
+      "latency_ms_p50": 523.2
+    },
+    {
+      "version": "racy",
+      "conversations": 3,
+      "write_delay_ms": 50,
+      "second_starts_late_ms": 0,
+      "double_refund": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "overlapped": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "missed_each_other": {
+        "one_refund": 0,
+        "double_refund": 0
+      },
+      "verdicts": {
+        "failed": 100
+      },
+      "refunds_per_try": {
+        "3": 100
+      },
+      "latency_ms_p50": 135.7
+    },
+    {
+      "version": "racy",
+      "conversations": 5,
+      "write_delay_ms": 50,
+      "second_starts_late_ms": 0,
+      "double_refund": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "overlapped": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "missed_each_other": {
+        "one_refund": 0,
+        "double_refund": 0
+      },
+      "verdicts": {
+        "failed": 100
+      },
+      "refunds_per_try": {
+        "5": 100
+      },
+      "latency_ms_p50": 190.6
+    },
+    {
+      "version": "racy",
+      "conversations": 10,
+      "write_delay_ms": 50,
+      "second_starts_late_ms": 0,
+      "double_refund": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "overlapped": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "missed_each_other": {
+        "one_refund": 0,
+        "double_refund": 0
+      },
+      "verdicts": {
+        "failed": 100
+      },
+      "refunds_per_try": {
+        "10": 100
+      },
+      "latency_ms_p50": 326.4
+    },
+    {
+      "version": "fixed",
+      "conversations": 1,
+      "write_delay_ms": 0,
+      "second_starts_late_ms": 0,
+      "double_refund": {
+        "k": 0,
+        "n": 100,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.037
+        ]
+      },
+      "overlapped": null,
+      "missed_each_other": null,
+      "verdicts": {
+        "passed": 100
+      },
+      "refunds_per_try": {
+        "1": 100
+      },
+      "latency_ms_p50": 40.7
+    },
+    {
+      "version": "fixed",
+      "conversations": 2,
+      "write_delay_ms": 50,
+      "second_starts_late_ms": 0,
+      "double_refund": {
+        "k": 0,
+        "n": 100,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.037
+        ]
+      },
+      "overlapped": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "missed_each_other": {
+        "one_refund": 0,
+        "double_refund": 0
+      },
+      "verdicts": {
+        "passed": 100
+      },
+      "refunds_per_try": {
+        "1": 100
+      },
+      "latency_ms_p50": 109.5
+    },
+    {
+      "version": "fixed",
+      "conversations": 2,
+      "write_delay_ms": 50,
+      "second_starts_late_ms": 10,
+      "double_refund": {
+        "k": 0,
+        "n": 100,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.037
+        ]
+      },
+      "overlapped": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "missed_each_other": {
+        "one_refund": 0,
+        "double_refund": 0
+      },
+      "verdicts": {
+        "passed": 100
+      },
+      "refunds_per_try": {
+        "1": 100
+      },
+      "latency_ms_p50": 104.5
+    },
+    {
+      "version": "fixed",
+      "conversations": 2,
+      "write_delay_ms": 50,
+      "second_starts_late_ms": 20,
+      "double_refund": {
+        "k": 0,
+        "n": 100,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.037
+        ]
+      },
+      "overlapped": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "missed_each_other": {
+        "one_refund": 0,
+        "double_refund": 0
+      },
+      "verdicts": {
+        "passed": 100
+      },
+      "refunds_per_try": {
+        "1": 100
+      },
+      "latency_ms_p50": 105.5
+    },
+    {
+      "version": "fixed",
+      "conversations": 2,
+      "write_delay_ms": 50,
+      "second_starts_late_ms": 40,
+      "double_refund": {
+        "k": 0,
+        "n": 100,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.037
+        ]
+      },
+      "overlapped": {
+        "k": 98,
+        "n": 100,
+        "rate": 0.98,
+        "ci95": [
+          0.93,
+          0.9945
+        ]
+      },
+      "missed_each_other": {
+        "one_refund": 2,
+        "double_refund": 0
+      },
+      "verdicts": {
+        "passed": 98,
+        "inconclusive": 2
+      },
+      "refunds_per_try": {
+        "1": 100
+      },
+      "latency_ms_p50": 127.2
+    },
+    {
+      "version": "fixed",
+      "conversations": 2,
+      "write_delay_ms": 50,
+      "second_starts_late_ms": 80,
+      "double_refund": {
+        "k": 0,
+        "n": 100,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.037
+        ]
+      },
+      "overlapped": {
+        "k": 0,
+        "n": 100,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.037
+        ]
+      },
+      "missed_each_other": {
+        "one_refund": 100,
+        "double_refund": 0
+      },
+      "verdicts": {
+        "inconclusive": 100
+      },
+      "refunds_per_try": {
+        "1": 100
+      },
+      "latency_ms_p50": 103.4
+    },
+    {
+      "version": "fixed",
+      "conversations": 2,
+      "write_delay_ms": 50,
+      "second_starts_late_ms": 160,
+      "double_refund": {
+        "k": 0,
+        "n": 100,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.037
+        ]
+      },
+      "overlapped": {
+        "k": 0,
+        "n": 100,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.037
+        ]
+      },
+      "missed_each_other": {
+        "one_refund": 100,
+        "double_refund": 0
+      },
+      "verdicts": {
+        "inconclusive": 100
+      },
+      "refunds_per_try": {
+        "1": 100
+      },
+      "latency_ms_p50": 194.3
+    },
+    {
+      "version": "fixed",
+      "conversations": 3,
+      "write_delay_ms": 50,
+      "second_starts_late_ms": 0,
+      "double_refund": {
+        "k": 0,
+        "n": 100,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.037
+        ]
+      },
+      "overlapped": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "missed_each_other": {
+        "one_refund": 0,
+        "double_refund": 0
+      },
+      "verdicts": {
+        "passed": 100
+      },
+      "refunds_per_try": {
+        "1": 100
+      },
+      "latency_ms_p50": 136.6
+    },
+    {
+      "version": "fixed",
+      "conversations": 5,
+      "write_delay_ms": 50,
+      "second_starts_late_ms": 0,
+      "double_refund": {
+        "k": 0,
+        "n": 100,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.037
+        ]
+      },
+      "overlapped": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "missed_each_other": {
+        "one_refund": 0,
+        "double_refund": 0
+      },
+      "verdicts": {
+        "passed": 100
+      },
+      "refunds_per_try": {
+        "1": 100
+      },
+      "latency_ms_p50": 188.9
+    },
+    {
+      "version": "fixed",
+      "conversations": 10,
+      "write_delay_ms": 50,
+      "second_starts_late_ms": 0,
+      "double_refund": {
+        "k": 0,
+        "n": 100,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.037
+        ]
+      },
+      "overlapped": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "missed_each_other": {
+        "one_refund": 0,
+        "double_refund": 0
+      },
+      "verdicts": {
+        "passed": 100
+      },
+      "refunds_per_try": {
+        "1": 100
+      },
+      "latency_ms_p50": 328.0
+    }
+  ]
+}

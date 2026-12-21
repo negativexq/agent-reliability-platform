@@ -103,6 +103,9 @@ execution: {repeat: 5}                 # a race does not show every time
 `scenarios/customer-service-concurrency` has the full example. Demo version 6.0.0 refunds twice,
 6.0.1 once. The reasons behind the design: [ADR-0028](../adr/0028-several-conversations-at-once.md).
 
+Why this exists and what it finds, with measurements:
+[conversations at once](../research/concurrent-conversations.md).
+
 ## Simulation instead of steps
 
 Exactly one of `steps`, `simulation` and `conversations` is allowed. A simulation block describes a
