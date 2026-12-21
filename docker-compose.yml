@@ -4,6 +4,7 @@ x-api-env: &api-env
   AGENTREL_DATABASE_URL: postgresql+psycopg://agentrel:agentrel@postgres:5432/agentrel
   AGENTREL_ALLOWED_AGENT_HOSTS: localhost,127.0.0.1,demo-agent,demo-backend
   AGENTREL_BOOTSTRAP_ADMIN_KEY: ${AGENTREL_BOOTSTRAP_ADMIN_KEY:-}
+  AGENTREL_BOOTSTRAP_ADMIN_PASSWORD: ${AGENTREL_BOOTSTRAP_ADMIN_PASSWORD:-}
   AGENTREL_BOOTSTRAP_REVIEWER_KEY: ${AGENTREL_BOOTSTRAP_REVIEWER_KEY:-}
   AGENTREL_CORS_ORIGINS: http://localhost:5173
 
@@ -34,6 +35,13 @@ services:
     build: { context: ., dockerfile: infra/python.Dockerfile }
     command: python -m agentrel_api.workers.runner
     environment: *api-env
+    depends_on: { api: { condition: service_started } }
+    profiles: [full]
+
+  # The console on the port of the dev server; it passes /api to the API service.
+  web:
+    build: { context: ., dockerfile: infra/web.Dockerfile }
+    ports: ["5173:8080"]
     depends_on: { api: { condition: service_started } }
     profiles: [full]
 

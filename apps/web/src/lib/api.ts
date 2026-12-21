@@ -9,7 +9,9 @@ export class ApiError extends Error {
   }
 }
 
-const DEFAULT_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? "http://localhost:8000";
+const BUILT_FOR = (import.meta.env.VITE_API_URL as string | undefined) ?? "http://localhost:8000";
+// "same-origin": the server of the console passes /api on (infra/web.Dockerfile)
+const DEFAULT_URL = BUILT_FOR === "same-origin" ? location.origin : BUILT_FOR;
 
 // Earlier versions kept an API key here. Forget it: the session replaces it, and the key was
 // revoked when the server moved to sessions.

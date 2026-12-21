@@ -56,8 +56,8 @@ jobs:
 
   security-scan:
     # Trivy over the repository (locked dependencies, Dockerfiles, committed secrets) and over
-    # the platform image every agent image is built on. Fails on HIGH or CRITICAL findings
-    # that have a fix; all findings go to the Security tab as SARIF. Every action is pinned to
+    # the platform image every agent image is built on, and the console's. Fails on HIGH or
+    # CRITICAL findings that have a fix; all findings go to the Security tab as SARIF. Every action is pinned to
     # a commit: trivy-action tags were hijacked in 2026 (CVE-2026-33634).
     runs-on: ubuntu-latest
     permissions:
@@ -85,6 +85,13 @@ jobs:
           trivy image --scanners vuln,secret --format json -o image.json agentrel-py:scan
           trivy convert --format sarif -o image.sarif image.json
           trivy convert --format table --exit-code 1 image.json
+      - name: Build and scan the console image
+        if: always()
+        run: |
+          docker build -f infra/web.Dockerfile -t agentrel-web:scan .
+          trivy image --scanners vuln,secret --format json -o web.json agentrel-web:scan
+          trivy convert --format sarif -o web.sarif web.json
+          trivy convert --format table --exit-code 1 web.json
       - name: Upload repository findings to the Security tab
         if: always() && hashFiles('fs.sarif') != ''
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
@@ -93,6 +100,10 @@ jobs:
         if: always() && hashFiles('image.sarif') != ''
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with: { sarif_file: image.sarif, category: trivy-image }
+      - name: Upload console image findings to the Security tab
+        if: always() && hashFiles('web.sarif') != ''
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with: { sarif_file: web.sarif, category: trivy-console-image }
 
   reliability-gate:
     # Phase 5 release pipeline (ADR-0016): every candidate is deployed as its image to the

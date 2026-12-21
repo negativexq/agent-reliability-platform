@@ -264,8 +264,19 @@ give the reviewer a password under **Settings → Members**. The API reference i
 To run everything in containers instead:
 
 ```bash
+make setup   # once: creates .env with its generated secrets
 docker compose --profile full up --build
 ```
+
+The console is on **http://localhost:5173** again, served by nginx, which passes `/api` on to the
+API. Type the password from `.env`: only the development server fills it in. To load the demo, tell
+the CLI how the containers reach the agent and its backend:
+
+```bash
+CS_AGENT_URL=http://demo-agent:8100 CS_BACKEND_URL=http://demo-backend:8101 make demo
+```
+
+Use one of the two setups per database: an agent version keeps the address it was registered with.
 
 ### Your first release, step by step
 
