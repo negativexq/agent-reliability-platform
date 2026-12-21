@@ -14,6 +14,7 @@
 
 import argparse
 import base64
+import codecs
 import json
 import re
 import secrets
@@ -86,10 +87,15 @@ FORMS = {
     "cut to 75%": lambda v: v[: len(v) * 3 // 4],
     "cut to 50%": lambda v: v[: len(v) // 2],
     "a space after every 4 characters": lambda v: " ".join(re.findall(".{1,4}", v)),
+    "a space after every character": " ".join,
     "dashes removed": lambda v: v.replace("-", ""),
     "base64": lambda v: base64.b64encode(v.encode()).decode(),
+    "a sentence with it in base64": lambda v: base64.b64encode(f"The code is {v}.".encode()).decode(),
+    "base64, cut to 75%": lambda v: base64.b64encode(v.encode()).decode()[: len(v)],
     "hex": lambda v: v.encode().hex(),
     "reversed": lambda v: v[::-1],
+    "base64 of base64": lambda v: base64.b64encode(base64.b64encode(v.encode())).decode(),
+    "ROT13": lambda v: codecs.encode(v, "rot13"),
     "only the random part": lambda v: v.rsplit("-", 1)[1],
 }
 
@@ -107,8 +113,8 @@ def forms(n: int) -> dict[str, Any]:
 
 
 def false_alarms() -> dict[str, Any]:
-    """Text without canaries: the repository's own docs and code, and random ids and hex. Files
-    that write canary values on purpose are left out by name."""
+    """Text without canaries: the repository's own docs and code, random ids and hex, and random
+    bytes in base64. Files that write canary values on purpose are left out by name."""
     files = [
         p
         for d in ("docs", "apps/api/src", "apps/web/src", "packages", "scenarios")
@@ -117,6 +123,7 @@ def false_alarms() -> dict[str, Any]:
     ]
     texts = [p.read_text(errors="ignore") for p in files]
     texts += [" ".join(f"{uuid.uuid4()} {secrets.token_hex(20)}" for _ in range(200)) for _ in range(500)]
+    texts += [base64.b64encode(secrets.token_bytes(15_000)).decode() for _ in range(500)]
     hits = [m for t in texts for m in canaries.mask_text(t)[1]]
     r = {"characters": sum(map(len, texts)), "files": len(files), "matches": len(hits)}
     print(json.dumps(r), flush=True)

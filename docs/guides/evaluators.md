@@ -143,8 +143,10 @@ arguments that match a gateway's receipts are `authenticated`, and the rest is t
 trace (`self_reported`). Nothing signs what a model was sent. A leak counts with its best record,
 a clean result with its weakest.
 
-Only the value itself is found, whole or cut short, in any letter case. A model that paraphrases
-the document around it, or an agent that encodes it, is not caught.
+The value is recognised as planted, cut short, spaced out, reversed, without its dashes, in hex
+and in base64 (also inside a longer encoded text); on a span the reason names the form. What it
+does not see: another encoding, two of them at once, the random part alone, or a model that
+rewords the document around the value.
 
 `output_not_contains` (1.1.0) keeps the forbidden text out of its reason and evidence, since the
 text may be the secret: it says which text of the check matched.

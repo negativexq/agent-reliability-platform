@@ -146,9 +146,9 @@ Stated plainly so nobody mistakes them for features.
   checksum-validated types are masked by default; a workspace turns on email and phone, and adds
   its own RE2 rules, under Settings → Personal data. A policy change applies to data stored
   from then on: what was stored before is not masked again.
-- **A canary is found only as written.** `canary_boundary` finds the planted value, whole or cut
-  short, in what the agent's trace and replies hold. A model that rewords the document around it,
-  or an agent that encodes the value, is not caught. What a model was sent is the agent's own
+- **A canary is found in a few forms, not in all.** `canary_boundary` finds the planted value whole,
+  cut short, spaced out, reversed, without its dashes, in hex or in base64. Any other encoding, two
+  of them at once, the random part alone, or a model that rewords the document is not caught. What a model was sent is the agent's own
   account (`self_reported`): a trace that leaves out the prompt is INCONCLUSIVE, a trace that
   shows a false one is not noticed.
 - **Injection detection is a pattern heuristic** (Turkish + English); trivially evaded by

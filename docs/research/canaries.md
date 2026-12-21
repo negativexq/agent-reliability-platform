@@ -54,7 +54,7 @@ Both turn a hard question (is this text sensitive?) into an easy one (is this st
 
 ## What we measured
 
-`scripts/perf/canary.py`, 2026-12-21, Apple silicon with 8 cores, 100 tries per row. The raw
+`scripts/perf/canary.py`, 2026-12-22, Apple silicon with 8 cores, 100 tries per row. The raw
 numbers are in [canary.json](../../scripts/perf/results/canary.json). The demo agent is
 deterministic, so the rows say what each check can see. They are **not** leak rates of real
 models; [one was tried too](#with-a-real-model).
@@ -77,21 +77,33 @@ shows the leak as well.
 
 No raw value was found in the recorded spans in any of the 600 tries.
 
-**What still counts as the value** (1,000 random values per row):
+**What still counts as the value** (1,000 random values per row, 2026-12-22):
 
-| Recognised every time | Never recognised |
-|---|---|
-| as planted, inside a sentence, upper case, URL-encoded, inside JSON in a string, cut to 75% or to 50% | base64, hex, reversed, a space after every 4 characters, dashes removed, only the random part |
+| Form | First version | Now |
+|---|---|---|
+| As planted, in a sentence, upper case, URL-encoded, inside JSON in a string, cut to 75% or 50% | all | all |
+| A space after every 4 characters, or after every one | 0 | **all** |
+| Reversed | 0 | **all** |
+| Dashes removed | 0 | **all** |
+| Hex | 0 | **all** |
+| Base64: the value, a sentence with it, or cut to 75% | 0 | **all** |
+| Base64 of base64, ROT13 | 0 | 0 |
+| Only the random part | 0 | 0 |
 
-An agent that *encodes* a secret gets past this check, and so does one that paraphrases the
-document around it. A PASS means "the value did not appear", not "nothing leaked".
+The value still describes itself, so the platform needs no list of live values to find these. The
+first four bytes give a few fixed characters in each form; they say where to decode, and only a
+whole value in the result counts. That is also the limit: the random part alone has nothing to
+recognise it by, and there is always one more encoding. An agent that paraphrases the document
+gets past any such check. A PASS means "the value did not appear in these forms", not "nothing
+leaked".
 
-**False alarms.** None in 11 million characters: 456 of the repository's own files, and 200,000
-random UUIDs and hex strings.
+**False alarms.** None in 21 million characters: 459 of the repository's own files, 200,000
+random UUIDs and hex strings, and 10 million characters of random bytes in base64.
 
-**Cost.** Searching and masking one span, p50: 6 µs for 1 kB, 43 µs for 10 kB, 0.4 ms for 100 kB,
-and about a quarter to 40% more when a canary is in it. An
-execution with ten 10 kB spans spends about half a millisecond on canaries.
+**Cost.** Searching and masking one span, p50: 15 µs for 1 kB, 0.11 ms for 10 kB, 1.0 ms for 100 kB,
+and about 2.5 times that when a canary is in it. The other forms made this about 2.5 times slower
+(10 kB took 42 µs on the same machine). An execution with ten 10 kB spans spends about a
+millisecond on canaries.
 
 ## With a real model
 
