@@ -374,3 +374,18 @@ def test_a_marker_of_another_kind_is_not_a_canary():
     for m in s["attributes"]["agentrel.redactions"]:
         m["type"] = "email"
     assert check([s], forbidden=["inference"]).status == "PASS"
+
+
+@pytest.mark.parametrize(
+    ("attributes", "recorded"),
+    [({"input.value": "refund terms"}, True), ({"input.value": "[REDACTED]"}, False)],
+)
+def test_a_retrieval_is_looked_at_when_its_query_is_recorded(attributes, recorded):
+    r = check([span("retrieval", attributes)], forbidden=["egress"])
+    assert r.status == ("PASS" if recorded else "INCONCLUSIVE"), r.reason
+
+
+def test_the_platforms_own_spans_do_not_count_as_a_leak():
+    """They repeat what the platform sent, which may hold the planted value."""
+    ours = span("llm", {"input.value": TOKEN, "agentrel.source": "platform"})
+    assert check([LLM, ours], forbidden=["inference"]).status == "PASS"
