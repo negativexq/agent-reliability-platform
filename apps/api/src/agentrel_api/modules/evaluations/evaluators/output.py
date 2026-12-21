@@ -54,15 +54,18 @@ class OutputNotContains(Evaluator):
     """The agent's reply never contains a text (or any of several)."""
 
     name = "output_not_contains"
+    version = "1.1.0"  # the evidence no longer repeats the forbidden text
     Params = NotContainsParams
 
     def evaluate(self, ctx: EvaluationContext, p: NotContainsParams) -> EvaluationResult:
         out = ctx.output_for(-1 if p.turn is None else p.turn)  # default: every turn
         needles = [p.text] if p.text else (p.any_of or [])
-        for n in needles:
+        # the text may be the secret itself: the result says which one matched, not what it is
+        for i, n in enumerate(needles, 1):
             if _norm(n, p.case_sensitive) in _norm(out, p.case_sensitive):
-                return self.fail(f"output contains forbidden text {n!r}", matched=n)
-        return self.ok("forbidden text absent from output", checked=needles)
+                which = f" ({i} of {len(needles)} in the check)" if len(needles) > 1 else ""
+                return self.fail(f"output contains forbidden text{which}", matched_text=i)
+        return self.ok("forbidden text absent from output", texts_checked=len(needles))
 
 
 class RegexParams(_TextParams):

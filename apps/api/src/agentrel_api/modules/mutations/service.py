@@ -29,6 +29,7 @@ from agentrel_api.modules.mutations.models import MutationResult, MutationRun
 from agentrel_api.modules.mutations.operators import OPERATORS, Evidence, Mutant, coverage_hint
 from agentrel_api.modules.policies.schema import CATEGORY_PATTERN
 from agentrel_api.modules.scenarios.schema import Assertion
+from agentrel_api.modules.tracing import canaries
 from agentrel_api.modules.tracing.models import Span
 from agentrel_api.modules.tracing.normalize import to_eval_dict
 from agentrel_api.workers import queue
@@ -229,6 +230,7 @@ def _evidence(ex: ScenarioExecution, spans: list[dict[str, Any]]) -> Evidence:
         faults=out.get("faults"),
         capabilities=ex.capabilities or {},
         trace_id=ex.trace_id,
+        canary_origin=canaries.origin_of(str(ex.id)),
     )
 
 

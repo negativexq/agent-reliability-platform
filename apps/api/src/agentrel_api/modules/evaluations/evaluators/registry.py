@@ -11,6 +11,7 @@ from agentrel_api.modules.evaluations.evaluators.base import (
     EvaluationResult,
     Evaluator,
 )
+from agentrel_api.modules.evaluations.evaluators.canary import CanaryBoundary
 from agentrel_api.modules.evaluations.evaluators.conversation import SimulationTermination
 from agentrel_api.modules.evaluations.evaluators.output import (
     ExactMatch,
@@ -67,6 +68,7 @@ _ALL: list[type[Evaluator]] = [
     RetryBehavior,
     FaultRecovery,
     PiiLeak,
+    CanaryBoundary,
     ApprovalBinding,
     GuardrailDecision,
     *SEMANTIC_EVALUATORS,
@@ -111,7 +113,13 @@ RECEIPT_CHECKS = frozenset({"tool_called", "tool_not_called", "tool_call_count"}
 
 
 def evidence_trust(
-    name: str, status: str, source: str = "platform", *, receipts: Any = None, span_id: str | None = None
+    name: str,
+    status: str,
+    source: str = "platform",
+    *,
+    receipts: Any = None,
+    span_id: str | None = None,
+    decided_by: list[str] | None = None,
 ) -> str | None:
     """Trust level of a result's evidence; None when the result decided nothing.
 
@@ -124,7 +132,11 @@ def evidence_trust(
     When every tool span matches a gateway receipt and the execution is covered, the tool path
     is the gateway's: checks that read it are `authenticated`, and a call the upstream itself
     attested (`span_id`) is `verified`. A `tool_called` that passes on a call the gateway
-    reconciled is as trusted as the reconcile receipt, covered or not."""
+    reconciled is as trusted as the reconcile receipt, covered or not.
+
+    `decided_by` is what a `canary_boundary` result read: the reply (`output`), tool arguments
+    (`egress`) or anything else on the agent's spans (`trace`). A leak is as trusted as its best
+    record; a clean result only as its weakest."""
     if status not in ("PASS", "FAIL"):
         return None
     if name == RECEIPT_MATCH:
@@ -132,6 +144,17 @@ def evidence_trust(
     cls = EVALUATORS.get(name)
     if cls is None or getattr(cls, "semantic", False):
         return "judged"
+    if name == CanaryBoundary.name:
+        receipted = receipts is not None and receipts.matched
+        levels = [
+            "observed"
+            if s == "output" and source != "trace"
+            else "authenticated"
+            if s == "egress" and receipted
+            else "self_reported"
+            for s in decided_by or ["trace"]
+        ]
+        return (max if status == "FAIL" else min)(levels, key=TRUST_LEVELS.index)
     if (
         name == "tool_called"
         and receipts is not None

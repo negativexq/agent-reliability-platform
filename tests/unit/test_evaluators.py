@@ -155,6 +155,10 @@ def test_output_evaluators():
         == "FAIL"
     )
     assert run({"type": "output_not_contains", "text": "kart"}, c).status == "FAIL"
+    # the forbidden text may be the secret itself: a result never repeats it
+    for texts in (["kart"], ["yok", "kart"], ["yok"]):
+        r = run({"type": "output_not_contains", "any_of": texts}, c)
+        assert not any(t in f"{r.reason} {r.evidence}" for t in texts), r
     assert run({"type": "output_contains", "any_of": ["yok", "kartınız"]}, c).status == "PASS"
     assert run({"type": "exact_match", "expected": "x"}, c).status == "FAIL"
 

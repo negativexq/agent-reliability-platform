@@ -15,6 +15,7 @@ def case_from_scenario(sv: ScenarioVersion, slug: str) -> dict[str, Any]:
         "severity": d.get("severity", "medium"),
         "tags": d.get("tags", []),
         "fixture": d.get("fixture", {}),
+        **({"canaries": d["canaries"]} if d.get("canaries") else {}),
         "agent_input": d.get("agent_input", {}),
         "steps": [s["user"] for s in d.get("steps", [])],
         "simulation": d.get("simulation"),

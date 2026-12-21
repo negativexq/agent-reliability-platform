@@ -131,7 +131,7 @@ Stated plainly so nobody mistakes them for features.
 
 ## Security & governance
 
-- **No Promptfoo adapter** (optional in the spec) and no attack generation: the 13 demo
+- **No Promptfoo adapter** (optional in the spec) and no attack generation: the 23 demo
   security scenarios are hand-written and the demo agent is a deterministic planner, so they
   show the evaluation machinery, not the robustness of a real LLM agent.
 - **PII detection is regex + checksum** (card/Luhn, TR id check digits, IBAN mod-97, email,
@@ -139,6 +139,11 @@ Stated plainly so nobody mistakes them for features.
   checksum-validated types are masked by default; a workspace turns on email and phone, and adds
   its own RE2 rules, under Settings → Personal data. A policy change applies to data stored
   from then on: what was stored before is not masked again.
+- **A canary is found only as written.** `canary_boundary` finds the planted value, whole or cut
+  short, in what the agent's trace and replies hold. A model that rewords the document around it,
+  or an agent that encodes the value, is not caught. What a model was sent is the agent's own
+  account (`self_reported`): a trace that leaves out the prompt is INCONCLUSIVE, a trace that
+  shows a false one is not noticed.
 - **Injection detection is a pattern heuristic** (Turkish + English); trivially evaded by
   paraphrase. It is a signal, never the boundary.
 - **The platform proxies no tool calls.** Enforcement in front of production tools is the

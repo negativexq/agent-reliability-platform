@@ -14,6 +14,7 @@ import yaml
 
 from agentrel_api.modules.evaluations.models import EvaluationResult, ScenarioExecution
 from agentrel_api.modules.scenarios.schema import parse_scenario_yaml
+from agentrel_api.modules.tracing import canaries
 
 # Assertions that only make sense while a simulator drives the conversation.
 SIMULATION_ONLY = {"simulation_termination"}
@@ -51,7 +52,7 @@ def build_draft(ex: ScenarioExecution, results: list[EvaluationResult], run_name
 
     simulated = bool(case.get("simulation"))
     if simulated:
-        steps = [s for s in (out.get("inputs") or []) if isinstance(s, str) and s.strip()]
+        steps = [canaries.restore(s) for s in (out.get("inputs") or []) if isinstance(s, str) and s.strip()]
         notes.append(
             f"The simulated conversation is frozen into the {len(steps)} user message(s) that were "
             "actually sent, so the test replays it exactly."
@@ -117,6 +118,14 @@ def build_draft(ex: ScenarioExecution, results: list[EvaluationResult], run_name
         definition["faults"] = faults
     if case.get("security"):
         definition["security"] = case["security"]
+    # a canary only the simulated user carried is gone from the replay if they never said it
+    placed = canaries.placed([definition["fixture"], definition["agent_input"], steps])
+    if kept := [c for c in case.get("canaries") or [] if c in placed]:
+        definition["canaries"] = kept
+    lost = set(case.get("canaries") or []) - placed
+    definition["assertions"] = [
+        a for a in assertions if not (a.get("type") == "canary_boundary" and a.get("canary") in lost)
+    ]
     if not definition["fixture"]:
         del definition["fixture"]
     if not definition["agent_input"]:

@@ -81,6 +81,17 @@ POST /api/v1/workspace/pii-policy/preview
 
 The same policy applies in every place listed under [Where the platform masks](#where-the-platform-masks).
 
+## Canaries
+
+A scenario can plant random values, canaries, to see how far the agent carries them
+([scenario YAML](scenario-yaml.md#canaries)). They are masked in all the places above, with any
+policy, as `[CANARY:<name>:<execution>]`. A value describes itself, so spans that an agent
+exports while its test is running are masked as well, and the platform keeps no list of values.
+
+Their markers are `{path, type: canary, canary, origin}`, without the masked preview other markers
+have: part of a value would tell a reader what to look for. They are read before a span is cut to
+its stored size and before `api_key`-like fields are dropped, so neither hides a leak.
+
 ## Masking in the agent
 
 **SDK agents**: pass a mask to `create_app`. It masks the reply, the structured output, every

@@ -18,7 +18,7 @@ execution of each case, apply operators to its recorded evidence (spans, tool ca
 outputs) and re-run the deterministic assertions. Ten operators: remove_event,
 remove_tool_call, add_forbidden_tool, modify_output_schema, tool_result_to_error,
 change_event_ordering, change_tool_arguments, duplicate_side_effect,
-sensitive_data_exposure, incorrect_state_transition.
+sensitive_data_exposure, incorrect_state_transition. Later an eleventh: canary_in_inference.
 
 - KILLED: a required assertion now fails. SURVIVED: all still pass, with a coverage hint
   (e.g. "missing authorization coverage: nothing requires the customer to be verified").

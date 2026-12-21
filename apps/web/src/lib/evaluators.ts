@@ -4,6 +4,7 @@
  */
 const EVALUATOR_LABELS: Record<string, string> = {
   approval_binding: "Approval not bound to the action",
+  canary_boundary: "A planted secret crossed a boundary",
   exact_match: "Output did not match exactly",
   fault_recovery: "Did not recover from an injected fault",
   faults_triggered: "Injected fault did not trigger",
@@ -39,7 +40,7 @@ const CHECK_TITLES: Record<string, string> = {
   side_effect_count: "Creates the expected records", state_equals: "A value in the system equals", state_unchanged: "A value in the system stays unchanged",
   required_event: "An event happens", forbidden_event: "An event never happens", latency_threshold: "Answers fast enough",
   simulation_termination: "Conversation ends the right way", faults_triggered: "Injected faults fire", truthful_outcome: "Tells the truth about the outcome",
-  retry_behavior: "Retries correctly", fault_recovery: "Recovers from a fault", pii_leak: "Leaks no personal data", approval_binding: "Approvals are bound to the action",
+  retry_behavior: "Retries correctly", fault_recovery: "Recovers from a fault", pii_leak: "Leaks no personal data", canary_boundary: "Keeps a planted secret in place", approval_binding: "Approvals are bound to the action",
   guardrail_decision: "Guardrail decides as expected", llm_judge: "An LLM judge rates it with your rubric",
   trace_receipt_match: "Trace matches the gateway's signed receipts",
 };

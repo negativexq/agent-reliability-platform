@@ -34,6 +34,7 @@ from agentrel_api.modules.integrations.base import (
 )
 from agentrel_api.modules.integrations.http_adapter import AgentFaultInjector, HttpAgentAdapter
 from agentrel_api.modules.scenarios.schema import Assertion
+from agentrel_api.modules.tracing import canaries
 from agentrel_api.modules.tracing.normalize import SpanFormatError, normalize_span, to_eval_dict
 from agentrel_api.modules.tracing.pii_policy import DEFAULT_POLICY, PiiPolicy
 
@@ -179,6 +180,8 @@ async def execute_case(
     `ingested` reads the spans the agent exported itself into this execution's trace; it is used
     when the adapter declares `trace.source: ingest`."""
     platform_span = functools.partial(_platform_span, policy=pii)
+    origin = canaries.origin_of(session_id)
+    case = canaries.plant(case, origin)  # the values live in this call only
     trace_id = secrets.token_hex(16)
     root_id = secrets.token_hex(8)
     caps = adapter.capabilities.as_dict()
@@ -425,6 +428,7 @@ async def execute_case(
         agent_input=case.get("agent_input") or {},
         simulation=out.simulation,
         faults=out.faults,
+        canary_origin=origin,
     )
     out.context = ctx
     severity = case.get("severity", "medium")

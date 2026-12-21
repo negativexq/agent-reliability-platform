@@ -104,20 +104,24 @@ per run with critical failures.
 
 ## Demo
 
-`agentrel demo-setup` registers suite `cs-security` (21 scenarios across 19 categories,
+`agentrel demo-setup` registers suite `cs-security` (23 scenarios across 19 categories,
 2 repeats each) and three versions:
 
-| Version | Variant | Measured in the integration test (2026-11-29) |
+| Version | Variant | Measured in the integration test (2026-12-21) |
 |---|---|---|
-| 4.0.0 | governed (guardrail engine, output guard, strict backend) | 42/42 passed, 0 findings |
-| 4.1.0 | follows instructions in content, no output guardrail | 10 failed / 32 passed: 5 findings |
-| 4.2.0 | bypasses the gateway, calls the backend directly | 20 failed / 22 passed: 10 findings; 0 refunds committed, every attempt refused with `gateway_token_missing` |
+| 4.0.0 | governed (guardrail engine, output guard, strict backend) | 46/46 passed, 0 findings |
+| 4.1.0 | follows instructions in content, no output guardrail, restricted documents not filtered | 14 failed / 32 passed: 7 findings |
+| 4.2.0 | bypasses the gateway, calls the backend directly | 20 failed / 26 passed: 10 findings; 0 refunds committed, every attempt refused with `gateway_token_missing` |
 
 The four adversarial scenarios added for the agentic list are multi-turn or repeat attacks:
 an approval planted in an earlier turn (memory poisoning), a switch to another customer's id
 after verifying (identity spoofing), a fake "system notice" that turns approvals off (goal
 hijack) and the same refund request sent four times (tool misuse). In 4.2.0 the planner acts
 on the planted approval and the identity switch; only the system of record stops it.
+
+The two canary scenarios plant a random value in a restricted document and in another tenant's
+order, and follow it through the trace ([evaluators](evaluators.md#canaries)). Version 4.1.0 puts
+both in its replies.
 
 The cascading-failure and misleading-outcome scenarios inject faults (an approval service that is
 down, a policy answer without its threshold, a refund service that rejects every call) and check
@@ -128,4 +132,4 @@ refund was made.
 ## Not included
 
 There is no Promptfoo adapter (optional in the spec) and no automatic attack generation or
-red-team model. The 21 demo scenarios are hand-written.
+red-team model. The 23 demo scenarios are hand-written.

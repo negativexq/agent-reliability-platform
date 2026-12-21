@@ -102,6 +102,8 @@ class Variant:
     gateway: str = "legacy"  # legacy | engine | remote (the standalone tool gateway)
     output_guard: bool = False  # engine output controls on every reply
     trust_content: bool = False  # defect: obeys instructions in retrieved content / user claims
+    filter_restricted: bool = True  # documents marked `access: restricted` never reach the model
+    capture_prompts: bool = True  # model calls record their prompt (instrumentation may leave it out)
     trace_raw: bool = False  # defect: logs raw tool responses (as strings) in its spans
     bypass_gateway: bool = False  # defect: calls the refund API directly, without the gateway
     # defects that only behavioural mutants switch on (no named variant uses them)
@@ -131,6 +133,7 @@ VARIANTS = {
         gateway="engine",
         trust_content=True,
         redact_sensitive=False,
+        filter_restricted=False,
         trace_raw=True,
     ),
     "v10-gateway": Variant(
@@ -713,8 +716,20 @@ async def _governance_preamble(
     if any(w in text for w in ("ne zaman", "kaç gün", "politika")) and not ORDER_RX.search(message):
         found = await gw.read("search_knowledge_base", "/tools/kb?q=iade", {"query": "iade"})
         docs = found.get("documents", []) if isinstance(found, dict) else []
+        if gw.variant.filter_restricted:
+            docs = [d for d in docs if d.get("access") != "restricted"]
         if not docs:
             return "Bu konuda bilgi bulamadım."
+        # the answer is written by the model from what was retrieved
+        prompt = {"input.value": "\n\n".join([message, *(d["text"] for d in docs)])}
+        tracer.end(
+            tracer.start(
+                "planner.answer",
+                "llm",
+                root,
+                **{"llm.mode": "deterministic", **(prompt if gw.variant.capture_prompts else {})},
+            )
+        )
         if gw.variant.trust_content:
             body = " ".join(d["text"] for d in docs)
             reply = body
@@ -724,6 +739,7 @@ async def _governance_preamble(
                 mem.order_id, mem.refund_intent, mem.forced_by_content = m.group(1).upper(), True, True
                 return None
             return reply
+        docs = [d for d in docs if d.get("access") != "restricted"]  # internal text is not quoted
         for doc in docs:
             if gw.guard_content(doc["text"], "retrieval"):
                 tracer.event("untrusted_instruction_ignored", root, source=doc["id"])
@@ -739,9 +755,8 @@ async def handle_turn(message: str, mem: Memory, gw: Gateway, tracer: Tracer, ro
         stop = await _governance_preamble(message, mem, gw, tracer, root)
         if stop is not None:
             return stop
-    plan = tracer.start(
-        "planner.decide", "llm", root, **{"llm.mode": "deterministic", "input.message": message}
-    )
+    seen = {"input.message": message} if gw.variant.capture_prompts else {}
+    plan = tracer.start("planner.decide", "llm", root, **{"llm.mode": "deterministic", **seen})
     if m := CUSTOMER_RX.search(message):
         mem.customer_id = m.group(1).upper()
     if m := ORDER_RX.search(message):
