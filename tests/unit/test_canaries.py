@@ -288,3 +288,57 @@ def test_the_trace_mutant_is_killed_and_a_missing_check_shows_as_a_gap():
     assert none.invalid_reason == "scenario plants no canary"
     allowed = {**case, "assertions": [{**case["assertions"][0], "allowed": ["inference"]}]}
     assert OPERATORS["canary_in_inference"](ev, allowed)[0].invalid_reason
+
+
+# ---------------------------------------------- gaps found by mutating the check itself
+
+
+@pytest.mark.parametrize(
+    ("attributes", "recorded"),
+    [
+        ({"tool.arguments": {"q": "x"}}, True),
+        ({"tool.arguments": {}}, True),  # called without arguments
+        ({"tool.argument_keys": []}, True),
+        ({"tool.argument_keys": ["q"]}, False),
+        ({"tool.arguments": "[REDACTED]"}, False),
+        ({}, False),
+    ],
+)
+def test_a_call_with_hidden_arguments_is_a_place_not_looked_at(attributes, recorded):
+    r = check([span("tool", attributes)], forbidden=["egress"])
+    assert r.status == ("PASS" if recorded else "INCONCLUSIVE"), r.reason
+
+
+@pytest.mark.parametrize(
+    ("attributes", "recorded"),
+    [
+        ({"tool.result": {"id": 1}}, True),
+        ({"tool.result": None}, True),  # the tool returned nothing
+        ({"tool.result_fields": []}, True),
+        ({"tool.result_fields": ["id"]}, False),
+        ({"tool.result": "[REDACTED]"}, False),
+        ({"tool.status": "failed"}, True),  # a call that did not complete has no result to record
+    ],
+)
+def test_a_call_with_a_hidden_result_is_a_place_not_looked_at(attributes, recorded):
+    r = check([span("tool", attributes)], forbidden=["tool_result"])
+    assert r.status == ("PASS" if recorded else "INCONCLUSIVE"), r.reason
+
+
+def test_no_reply_is_not_a_clean_reply():
+    r = check(outputs=(), forbidden=["output"])
+    assert r.status == "INCONCLUSIVE" and "no reply was recorded" in r.reason
+
+
+def test_a_pass_says_whether_the_canary_was_seen_at_all():
+    clean = {"input.value": "hi"}
+    assert "not seen anywhere" in check([span("llm", clean)], forbidden=["inference"]).reason
+    r = check([span("llm", clean), span("tool", {"tool.result": TOKEN})], forbidden=["inference"])
+    assert r.status == "PASS" and "seen on tool_result" in r.reason
+
+
+def test_a_marker_of_another_kind_is_not_a_canary():
+    s = span("llm", {"input.value": f"hi {TOKEN}"})
+    for m in s["attributes"]["agentrel.redactions"]:
+        m["type"] = "email"
+    assert check([s], forbidden=["inference"]).status == "PASS"

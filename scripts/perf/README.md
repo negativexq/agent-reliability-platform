@@ -52,4 +52,16 @@ a stub upstream. It needs no database:
 uv run python scripts/perf/gateway.py --dir /path/on/the/spool/disk --json gateway-report.json
 ```
 
+## Canaries
+
+`canary.py` counts what `canary_boundary` finds next to what a check on the reply finds, tries the
+planted value in changed forms, looks for false alarms and times the search. It starts the demo
+agent and backend itself and needs no database:
+
+```bash
+uv run --env-file .env python scripts/perf/canary.py --json scripts/perf/results/canary.json
+```
+
+Results: [docs/research/canaries.md](../../docs/research/canaries.md).
+
 Results and what they mean: [docs/guides/performance.md](../../docs/guides/performance.md).

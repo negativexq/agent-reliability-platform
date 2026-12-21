@@ -386,7 +386,7 @@ See the [CI/CD guide](docs/guides/ci-cd.md).
 | Area | What you get | Guide |
 |---|---|---|
 | **Scenarios** | Fixtures, scripted or simulated conversations, faults and checks, built with forms or YAML | [Scenario YAML](docs/guides/scenario-yaml.md) · [Simulation](docs/guides/simulation.md) |
-| **Evaluators** | 37 built-in checks on the reply, tool trajectory, trace and system-of-record diff | [Evaluators](docs/guides/evaluators.md) |
+| **Evaluators** | 37 built-in checks on the reply, tool trajectory, trace and system-of-record diff | [Evaluators](docs/guides/evaluators.md) · [Why canaries](docs/research/canaries.md) |
 | **Suites & datasets** | Repeats, confidence intervals, baselines and regressions | [Testing strategy](docs/guides/testing-strategy.md) |
 | **Experiments & review** | Case-by-case comparison of two versions and a human review queue | [Experiments & review](docs/guides/experiments-and-review.md) |
 | **LLM judges** | Rubric judges on any OpenAI-compatible provider, calibrated against human labels before they count | [Judges & calibration](docs/guides/judges-and-calibration.md) |

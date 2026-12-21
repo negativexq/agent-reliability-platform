@@ -148,6 +148,9 @@ the document around it, or an agent that encodes it, is not caught.
 `output_not_contains` (1.1.0) keeps the forbidden text out of its reason and evidence, since the
 text may be the secret: it says which text of the check matched.
 
+Why this exists, what it finds and what it misses, with measurements:
+[canaries](../research/canaries.md).
+
 ## Writing an evaluator
 
 ```python

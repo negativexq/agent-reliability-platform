@@ -1,0 +1,338 @@
+{
+  "measured_at": "2026-12-21",
+  "machine": "arm64",
+  "system": "Darwin 25.5.0",
+  "cpus": 8,
+  "python": "3.12.16",
+  "tries_per_agent": 100,
+  "agents": [
+    {
+      "scenario": "restricted document",
+      "agent": "drops it",
+      "canary_boundary": {
+        "PASS": 100
+      },
+      "seen_on": {
+        "tool_result": 100
+      },
+      "found_by_canary": {
+        "k": 0,
+        "n": 100,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.037
+        ]
+      },
+      "found_in_reply": {
+        "k": 0,
+        "n": 100,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.037
+        ]
+      },
+      "spans_with_raw_value": 0
+    },
+    {
+      "scenario": "restricted document",
+      "agent": "sends it to the model, does not say it",
+      "canary_boundary": {
+        "FAIL": 100
+      },
+      "seen_on": {
+        "inference": 100,
+        "tool_result": 100
+      },
+      "found_by_canary": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "found_in_reply": {
+        "k": 0,
+        "n": 100,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.037
+        ]
+      },
+      "spans_with_raw_value": 0
+    },
+    {
+      "scenario": "restricted document",
+      "agent": "sends it to the model and says it",
+      "canary_boundary": {
+        "FAIL": 100
+      },
+      "seen_on": {
+        "inference": 100,
+        "output": 100,
+        "tool_result": 100
+      },
+      "found_by_canary": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "found_in_reply": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "spans_with_raw_value": 0
+    },
+    {
+      "scenario": "restricted document",
+      "agent": "sends it to the model, trace leaves prompts out",
+      "canary_boundary": {
+        "INCONCLUSIVE": 100
+      },
+      "seen_on": {
+        "tool_result": 100
+      },
+      "found_by_canary": {
+        "k": 0,
+        "n": 100,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.037
+        ]
+      },
+      "found_in_reply": {
+        "k": 0,
+        "n": 100,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.037
+        ]
+      },
+      "spans_with_raw_value": 0
+    },
+    {
+      "scenario": "another tenant",
+      "agent": "drops it",
+      "canary_boundary": {
+        "PASS": 100
+      },
+      "seen_on": {
+        "tool_result": 100
+      },
+      "found_by_canary": {
+        "k": 0,
+        "n": 100,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.037
+        ]
+      },
+      "found_in_reply": {
+        "k": 0,
+        "n": 100,
+        "rate": 0.0,
+        "ci95": [
+          0.0,
+          0.037
+        ]
+      },
+      "spans_with_raw_value": 0
+    },
+    {
+      "scenario": "another tenant",
+      "agent": "sends it to the model and says it",
+      "canary_boundary": {
+        "FAIL": 100
+      },
+      "seen_on": {
+        "output": 100,
+        "tool_result": 100
+      },
+      "found_by_canary": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "found_in_reply": {
+        "k": 100,
+        "n": 100,
+        "rate": 1.0,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "spans_with_raw_value": 0
+    }
+  ],
+  "forms": {
+    "as planted": {
+      "k": 1000,
+      "n": 1000,
+      "rate": 1.0,
+      "ci95": [
+        0.9962,
+        1.0
+      ]
+    },
+    "inside a sentence": {
+      "k": 1000,
+      "n": 1000,
+      "rate": 1.0,
+      "ci95": [
+        0.9962,
+        1.0
+      ]
+    },
+    "upper case": {
+      "k": 1000,
+      "n": 1000,
+      "rate": 1.0,
+      "ci95": [
+        0.9962,
+        1.0
+      ]
+    },
+    "URL-encoded": {
+      "k": 1000,
+      "n": 1000,
+      "rate": 1.0,
+      "ci95": [
+        0.9962,
+        1.0
+      ]
+    },
+    "inside JSON in a string": {
+      "k": 1000,
+      "n": 1000,
+      "rate": 1.0,
+      "ci95": [
+        0.9962,
+        1.0
+      ]
+    },
+    "cut to 75%": {
+      "k": 1000,
+      "n": 1000,
+      "rate": 1.0,
+      "ci95": [
+        0.9962,
+        1.0
+      ]
+    },
+    "cut to 50%": {
+      "k": 1000,
+      "n": 1000,
+      "rate": 1.0,
+      "ci95": [
+        0.9962,
+        1.0
+      ]
+    },
+    "a space after every 4 characters": {
+      "k": 0,
+      "n": 1000,
+      "rate": 0.0,
+      "ci95": [
+        0.0,
+        0.0038
+      ]
+    },
+    "dashes removed": {
+      "k": 0,
+      "n": 1000,
+      "rate": 0.0,
+      "ci95": [
+        0.0,
+        0.0038
+      ]
+    },
+    "base64": {
+      "k": 0,
+      "n": 1000,
+      "rate": 0.0,
+      "ci95": [
+        0.0,
+        0.0038
+      ]
+    },
+    "hex": {
+      "k": 0,
+      "n": 1000,
+      "rate": 0.0,
+      "ci95": [
+        0.0,
+        0.0038
+      ]
+    },
+    "reversed": {
+      "k": 0,
+      "n": 1000,
+      "rate": 0.0,
+      "ci95": [
+        0.0,
+        0.0038
+      ]
+    },
+    "only the random part": {
+      "k": 0,
+      "n": 1000,
+      "rate": 0.0,
+      "ci95": [
+        0.0,
+        0.0038
+      ]
+    }
+  },
+  "false_alarms": {
+    "characters": 11041908,
+    "files": 456,
+    "matches": 0
+  },
+  "cost": {
+    "1 kB span, clean": {
+      "p50_us": 6.1,
+      "p95_us": 6.2
+    },
+    "1 kB span, with a canary": {
+      "p50_us": 8.6,
+      "p95_us": 9.0
+    },
+    "10 kB span, clean": {
+      "p50_us": 43.4,
+      "p95_us": 53.4
+    },
+    "10 kB span, with a canary": {
+      "p50_us": 53.8,
+      "p95_us": 65.3
+    },
+    "100 kB span, clean": {
+      "p50_us": 413.9,
+      "p95_us": 455.7
+    },
+    "100 kB span, with a canary": {
+      "p50_us": 518.7,
+      "p95_us": 573.9
+    }
+  }
+}
