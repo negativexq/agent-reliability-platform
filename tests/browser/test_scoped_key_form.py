@@ -23,12 +23,16 @@ def test_a_key_for_a_coding_agent(admin_page, api):
     _choose(page, "Access", "MCP: read only")
     expect(form.get_by_text("opens nothing in the REST API")).to_be_visible()
     expect(form.get_by_label("Expires")).to_contain_text("In 90 days")
+    ends = re.compile(r"works until \w{3} \d{1,2}, 20\d\d", re.I)  # the day itself, not only "in 90 days"
+    expect(form.get_by_text(ends)).to_be_visible()
     form.get_by_role("button", name="Create key").click()
+    expect(form.get_by_text(ends)).to_be_visible()
     expect(form.get_by_text(re.compile(r"^ar_[\w-]+$"))).to_be_visible()
     form.get_by_role("button", name="I've copied it").click()
     row = page.get_by_role("row").filter(has_text="my editor")
     expect(row.get_by_text("MCP, read only")).to_be_visible()
-    expect(row.get_by_text("ends in 90 days")).to_be_visible()
+    expect(row.get_by_text("in 90 days")).to_be_visible()
+    expect(row.get_by_text(re.compile(r"^\w{3} \d{1,2}, 20\d\d$"))).to_be_visible()
     key = next(k for k in api.get("/api-keys") if k["name"] == "my editor")
     assert key["use"] == "mcp:read" and key["expires_at"]
 

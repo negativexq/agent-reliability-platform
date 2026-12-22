@@ -56,7 +56,7 @@ def test_sign_in_with_an_api_key_does_not_keep_the_key(open_as):
     assert ADMIN not in stored
     assert "agentrel.key" not in stored  # a key an older console left behind is forgotten
     page.goto("/settings?tab=keys")
-    expect(page.get_by_text("your session")).to_be_visible()
+    expect(page.get_by_text("your session", exact=True)).to_be_visible()
 
 
 def test_a_person_signs_out_their_other_browsers_from_settings(open_as):
