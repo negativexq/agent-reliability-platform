@@ -39,6 +39,9 @@ decision.intoto.json` saves it, and `agentrel attestation verify decision.intoto
 <id>=<public key> --artifact <digest>` exits 0 only for a PASS about that artifact, 1 otherwise
 ([signed release decisions](deployments.md#signed-release-decisions)).
 
+A nightly job can also keep a signed checkpoint of the audit log, so that a rewritten log is noticed:
+`agentrel audit checkpoint -o audit-checkpoint.json` ([why](audit-log.md#keep-a-checkpoint-somewhere-else)).
+
 `.github/workflows/ci.yml` has three jobs:
 
 1. **test** — ruff, the full pytest suite against a PostgreSQL service container, and the

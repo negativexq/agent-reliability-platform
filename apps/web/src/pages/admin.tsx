@@ -3,6 +3,7 @@ import { type Icon, BuildingsIcon as Buildings, ClockCounterClockwiseIcon as Clo
 import { type ReactNode, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Badge, Button, cx, DataTable, Dialog, ErrorState, FilterChips, Input, Json, Label, Mono, PageHeader, Panel, Query, Select, Sheet, confirmAction, Slot, LoadMore, toast } from "../components/ui";
+import { AuditChain } from "../components/AuditChain";
 import { PiiPolicySettings } from "../components/PiiPolicy";
 import { RetentionSettings } from "../components/Retention";
 import { usePaged } from "../lib/paging";
@@ -26,8 +27,9 @@ export function AuditPage() {
   const [sel, setSel] = useState<any>(null);
   return (
     <>
-      <PageHeader title="Audit logs" subtitle="Every change made in this workspace, who made it and when. Entries cannot be edited or deleted."
+      <PageHeader title="Audit logs" subtitle="Every change made in this workspace, who made it and when. Entries cannot be edited or deleted here, and a change made in the database shows."
         actions={<Select value={type} onChange={(e) => setType(e.target.value)} className="w-44" aria-label="Resource type"><option value="">All resources</option>{["agent", "agent_version", "dataset", "scenario", "test_suite", "evaluation_run", "policy", "release", "deployment", "environment"].map((t) => <option key={t}>{t}</option>)}</Select>} />
+      <AuditChain />
       <Panel pad={false}>
         <Query q={q}>
           {(d: any) => (
@@ -51,6 +53,8 @@ export function AuditPage() {
               <Field label="Resource id"><Mono copy={sel.resource_id}>{short(sel.resource_id)}</Mono></Field>
               <Field label="Correlation id">{sel.correlation_id ? <Mono copy={sel.correlation_id}>{short(sel.correlation_id)}</Mono> : <span className="text-faint">—</span>}</Field>
               <Field label="Event id"><Mono copy={sel.id}>{short(sel.id)}</Mono></Field>
+              <Field label="Place in the log">{sel.seq ? `Entry ${sel.seq.toLocaleString(LOCALE)}` : <span className="text-fail">none: not written by the platform</span>}</Field>
+              <Field label="Hash">{sel.hash ? <Mono copy={sel.hash}>{short(sel.hash)}</Mono> : <span className="text-faint">—</span>}</Field>
             </dl>
             <section>
               <h3 className="mb-2 text-[13px] font-semibold">Event data</h3>

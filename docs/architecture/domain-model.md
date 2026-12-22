@@ -19,7 +19,7 @@ Only tables for implemented modules exist (§33). All workspace-owned rows carry
 | `releases` | Candidate: agent version, artifact digest, policy version, run ids, baseline. | frozen after creation |
 | `release_decisions` | Decision, per-rule results, evidence document, evidence digest. | **immutable** (append-only) |
 | `release_reviews` | Human approval/rejection bound to release + decision + artifact digest. | **immutable** |
-| `audit_events` | actor, action, resource, version, correlation id, data. | **append-only** (DB trigger) |
+| `audit_events` | actor, action, resource, version, correlation id, data. | **append-only** (DB trigger), hash-chained in `audit_chain`, signed in `audit_checkpoints` (ADR-0033) |
 | `jobs` | Durable queue: status, attempts, lease, heartbeat, dedupe key. | worker-owned |
 
 ### Tool call semantics (§15)

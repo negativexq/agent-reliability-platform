@@ -80,9 +80,10 @@ class Settings(BaseSettings):
     docker_binary: str = "docker"
     deploy_manifest_dir: str = "artifacts/deployments"
 
-    # Signed release attestations (ADR-0025). The key is the base64 32-byte Ed25519 seed; without
-    # it decisions are not signed. Keys that signed earlier decisions stay listed as retired
-    # (`id=base64 public key`, comma separated) so their attestations still verify.
+    # Signs release attestations (ADR-0025) and the audit log's checkpoints (ADR-0033). The key is the
+    # base64 32-byte Ed25519 seed; without it neither is signed. Keys that signed earlier
+    # stay listed as retired (`id=base64 public key`, comma separated), so what they signed still
+    # verifies.
     attestation_key: str | None = None
     attestation_key_id: str = Field(default="agentrel-release-1", pattern=r"^[A-Za-z0-9._:/-]{1,128}$")
     attestation_retired_keys: str = ""

@@ -1,0 +1,118 @@
+{
+  "machine": {
+    "measured_at": "2026-12-22",
+    "machine": "arm64",
+    "system": "Darwin 25.5.0",
+    "cpus": 8,
+    "python": "3.12.16"
+  },
+  "tries": 100,
+  "noticed": [
+    {
+      "what": "an entry is changed",
+      "noticed": {
+        "chain": 100,
+        "platform": 100,
+        "kept": 100
+      }
+    },
+    {
+      "what": "an entry is removed",
+      "noticed": {
+        "chain": 100,
+        "platform": 100,
+        "kept": 100
+      }
+    },
+    {
+      "what": "an entry is put in",
+      "noticed": {
+        "chain": 0,
+        "platform": 100,
+        "kept": 0
+      }
+    },
+    {
+      "what": "the end is cut off",
+      "noticed": {
+        "chain": 0,
+        "platform": 100,
+        "kept": 100
+      }
+    },
+    {
+      "what": "changed, and the chain computed anew",
+      "noticed": {
+        "chain": 0,
+        "platform": 100,
+        "kept": 100
+      }
+    },
+    {
+      "what": "the same, and the platform's checkpoints deleted",
+      "noticed": {
+        "chain": 0,
+        "platform": 0,
+        "kept": 100
+      }
+    },
+    {
+      "what": "cut off, and the platform's checkpoints deleted",
+      "noticed": {
+        "chain": 0,
+        "platform": 0,
+        "kept": 100
+      }
+    },
+    {
+      "what": "nothing",
+      "noticed": {
+        "chain": 0,
+        "platform": 0,
+        "kept": 0
+      }
+    }
+  ],
+  "commit": {
+    "1 writers, chained": {
+      "per_second": 756,
+      "p50_ms": 1.05,
+      "p95_ms": 2.49
+    },
+    "8 writers, chained": {
+      "per_second": 1586,
+      "p50_ms": 4.36,
+      "p95_ms": 8.64
+    },
+    "1 writers, not chained": {
+      "per_second": 955,
+      "p50_ms": 0.89,
+      "p95_ms": 1.88
+    },
+    "8 writers, not chained": {
+      "per_second": 2699,
+      "p50_ms": 2.42,
+      "p95_ms": 5.45
+    }
+  },
+  "check": [
+    {
+      "entries": 1000,
+      "check_s": 0.016,
+      "state_ms": 4.3,
+      "insert_and_chain_s": 0.1
+    },
+    {
+      "entries": 10000,
+      "check_s": 0.114,
+      "state_ms": 5.5,
+      "insert_and_chain_s": 0.97
+    },
+    {
+      "entries": 100000,
+      "check_s": 1.638,
+      "state_ms": 8.9,
+      "insert_and_chain_s": 9.9
+    }
+  ]
+}

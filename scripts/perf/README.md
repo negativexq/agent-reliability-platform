@@ -131,6 +131,15 @@ uv run python scripts/perf/tool_definitions.py --json scripts/perf/results/tool-
 
 Results: [docs/research/tool-definitions.md](../../docs/research/tool-definitions.md).
 
+`audit_chain.py` changes the audit log in the database and asks whether it is noticed, and measures what
+the chain costs. It needs a database ending in `_perf` and takes about two minutes:
+
+```bash
+uv run python scripts/perf/audit_chain.py --json scripts/perf/results/audit-chain.json
+```
+
+Results: [docs/research/audit-chain.md](../../docs/research/audit-chain.md).
+
 Results and what they mean: [docs/guides/performance.md](../../docs/guides/performance.md).
 
 ## Races

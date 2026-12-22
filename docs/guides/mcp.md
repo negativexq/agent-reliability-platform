@@ -48,7 +48,7 @@ and headers needs the same two values: the endpoint URL and `Authorization: Bear
 
 ## Tools
 
-Read (18, on both endpoints):
+Read (20, on both endpoints):
 
 | Tool | Answers |
 |---|---|
