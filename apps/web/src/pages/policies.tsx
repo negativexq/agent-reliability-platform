@@ -132,6 +132,7 @@ function PolicyRules({ def }: { def: any }) {
     ...(def.evidence.minimum_executions > 1 ? [["evidence", "minimum_executions", `≥ ${def.evidence.minimum_executions}`] as [string, string, string]] : []),
     ["evidence", "complete traces", def.evidence.require_complete_traces ? "required" : "optional"],
     ["evidence", "state verification", def.evidence.require_state_verification ? "required" : "optional"],
+    ...(def.evidence.require_all_runs ? [["evidence", "runs of the version", "none left out"] as [string, string, string]] : []),
     ["release", "human review", def.release.require_human_review ? "required" : "not required"],
     ["release", "missing evidence", def.release.block_on_missing_required_evidence ? "BLOCK" : "INCONCLUSIVE"],
     ...(def.release.require_artifact_provenance ? [["release", "artifact provenance", "required"] as [string, string, string]] : []),

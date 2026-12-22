@@ -142,7 +142,7 @@ def test_dated_snapshots_take_the_base_models_price_and_prices_are_audited(api, 
     listed = api.get("/model-prices")
     assert [(p["model"], p["source"]) for p in listed] == [("agent-model", "price_list")]
     event = api.get("/audit-events?action=model_price.set")["items"][0]
-    assert event["data"] == {"model": "agent-model", "before": None, "after": [1.0, 1.0]}
+    assert event["data"].items() >= {"model": "agent-model", "before": None, "after": [1.0, 1.0]}.items()
 
 
 def test_only_admins_set_prices(reviewer_api, client):

@@ -9,6 +9,7 @@ import {
 import { api, post } from "../lib/api";
 import { metricLabel } from "../lib/evaluators";
 import { ReleaseDeployments } from "./deployments";
+import { EvidenceGaps } from "../components/EvidenceGaps";
 import { ToolDrift } from "../components/ToolDrift";
 import { ComponentsPanel } from "../components/ComponentsPanel";
 import { ago, download, dt, pct, short, versionLabel } from "../lib/format";
@@ -435,6 +436,7 @@ export function ReleaseDetail() {
             <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
               <div className="min-w-0 space-y-4">
                 {d && <PolicyChecklist rules={d.rule_results} />}
+                {d && <EvidenceGaps gaps={d.completeness} />}
                 <ToolDrift releaseId={r.id} hasBaseline={!!r.baseline_run_id} />
                 <ComponentsPanel releaseId={r.id} />
               </div>

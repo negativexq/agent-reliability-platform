@@ -1,7 +1,7 @@
 # The audit log, and checking it
 
-Every change in a workspace leaves an entry: who, what, when, and `via: mcp` when a coding agent's
-tool did it. The console lists them under **Administration → Audit log**.
+Every change in a workspace leaves an entry: who, what and when. A change made with an API key names the
+key, with `via: mcp` when a coding agent's tool did it and `via: ci` for a pipeline's key. The console lists them under **Administration → Audit log**.
 
 ![The audit log's chain: each entry is bound to the one before it, a checkpoint signs the last hash, and a copy of the checkpoint kept elsewhere shows also a log that was computed anew](../diagrams/audit-chain.svg)
 

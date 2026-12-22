@@ -83,7 +83,7 @@ def test_only_an_admin_sets_how_long_traces_are_kept(api, reviewer_api):
     assert api.put("/workspace/retention", {"trace_retention_days": 30}) == {"trace_retention_days": 30}
     assert reviewer_api.get("/workspace/retention") == {"trace_retention_days": 30}
     (ev,) = _audit(api, "workspace.retention")
-    assert ev["data"] == {"trace_retention_days": 30}
+    assert ev["data"].items() >= {"trace_retention_days": 30}.items()
     assert api.put("/workspace/retention", {"trace_retention_days": None}) == {"trace_retention_days": None}
 
 
@@ -113,7 +113,7 @@ def test_expired_production_traces_are_deleted_and_evidence_stays(api, worker, o
     (e,) = api.get("/online-evaluations", params={"trace_id": old})["items"]
     assert e["status"] == "failed" and "4111111111111111" not in str(e)
     (ev,) = _audit(api, "traces.expire")
-    assert ev["data"] == {"trace_retention_days": 30, "traces": 1, "spans": 1}
+    assert ev["data"].items() >= {"trace_retention_days": 30, "traces": 1, "spans": 1}.items()
 
 
 def test_the_sweep_is_queued_once_an_hour(db):
@@ -162,7 +162,7 @@ def test_an_admin_deletes_one_production_trace(api, reviewer_api, worker, online
     (s,) = [x for x in api.get("/sessions")["items"] if x["session_id"] == "s-one"]
     assert s["trace_count"] == 1
     (ev,) = _audit(api, "traces.delete")
-    assert ev["data"] == {"by": "trace_id", "traces": 1, "spans": 1}
+    assert ev["data"].items() >= {"by": "trace_id", "traces": 1, "spans": 1}.items()
 
 
 def test_a_test_run_trace_cannot_be_deleted(api):
@@ -200,7 +200,7 @@ def test_everything_of_one_end_user_is_deleted_on_request(api, worker, online):
     assert api.get(f"/traces/{other}")
     assert "conv-1" not in {x["session_id"] for x in api.get("/sessions")["items"]}
     (ev,) = _audit(api, "traces.delete")
-    assert ev["data"] == {"by": "user_id", "traces": 3, "spans": 3}
+    assert ev["data"].items() >= {"by": "user_id", "traces": 3, "spans": 3}.items()
     assert "u-42" not in str(_audit(api, "traces.delete"))  # the request is not a new copy
 
     assert api.post("/traces/deletions", {"session_id": "conv-2"})["traces"] == 1

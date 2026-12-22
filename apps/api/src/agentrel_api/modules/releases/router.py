@@ -49,6 +49,23 @@ def decision_out(d: ReleaseDecision, full: bool = False) -> dict[str, Any]:
     return out
 
 
+def completeness(d: ReleaseDecision) -> dict[str, Any]:
+    """What the decision's evidence leaves out, whatever the policy made of it. None: the decision is
+    from before this was recorded."""
+    m = (d.evidence or {}).get("metrics") or {}
+    judges = m.get("judge_evidence")
+    return {
+        "other_runs": (d.evidence or {}).get("other_runs"),
+        "judges": judges
+        and {k: v if isinstance(v, int) else {"total": len(v), "first": v[:20]} for k, v in judges.items()},
+        "undecided": {
+            "total": len(m.get("undecided_results") or []),
+            "first": (m.get("undecided_results") or [])[:20],
+        },
+        "incomplete_traces": len(m.get("incomplete_traces") or []),
+    }
+
+
 _UNSET: Any = object()
 
 
@@ -81,6 +98,8 @@ def release_out(
         "decision": decision_out(latest) if latest else None,
     }
     if detail:
+        if latest:
+            out["decision"]["completeness"] = completeness(latest)
         from agentrel_api.modules.evaluations.models import EvaluationRun
 
         ids = [UUID(str(r)) for r in rel.evaluation_run_ids] + (

@@ -30,6 +30,7 @@ evidence:
   require_state_verification: true
   min_critical_trust: observed   # optional: self_reported | observed | authenticated | verified
   require_enforced_gateway: false  # receipts count only on routes the upstream enforces
+  require_all_runs: false        # no completed run of the version over the same tests is left out
 release:
   require_human_review: true
   block_on_critical_failure: true          # cannot be set to false
@@ -76,6 +77,15 @@ release:
   3 scenarios + `authorization` for `unauthorized_action`, 2 + `human_approval` for
   `approval_bypass`, 2 + `idempotency` for `duplicate_financial_effect` and
   2 + `data_protection` for `pii_leak`.
+- `evidence.require_all_runs` adds the rule `all_runs_included`. Somebody picks the runs of a release,
+  and an agent that passes one time in three passes sooner or later. With the rule, a completed run of
+  the same version over the same tests (the same scenario or dataset versions, the same faults) that
+  is not in the release makes it `MISSING_EVIDENCE`, and one that has not finished `INCONCLUSIVE`. A
+  cancelled run cannot be added, so it is named and does not decide. A run over scenarios that have been
+  corrected since does not count. Without the rule nothing changes in the decision, but it still
+  records these runs with their results (`other_runs` in the evidence), and the release page shows them
+  under *What the evidence leaves out*, next to conversations a judge did not read whole, quotes
+  nobody said and checks without a verdict.
 - `required_suites` are matched against the union of executed scenario `tags` and `category`.
 - `p95_latency_ms` needs ≥ 20 samples, `p99_latency_ms` ≥ 100; otherwise the rule is
   `MISSING_EVIDENCE`, not a guessed value.
@@ -119,7 +129,8 @@ Of the candidate runs, the one that matches the baseline best is used:
 The drop is measured against that run only, not against all candidate runs together. When no
 candidate run matches, the rule is `MISSING_EVIDENCE` (`require_baseline: true`) or
 `INCONCLUSIVE`, and lists why. The baseline is not comparable, so its difference would not be a
-regression of the agent. ASI10 counts only a comparable baseline.
+regression of the agent. ASI10 counts only a comparable baseline. A baseline or candidate in which no
+execution reached a verdict is treated the same way: that is not a success rate of 0.
 
 ## Evidence trust
 

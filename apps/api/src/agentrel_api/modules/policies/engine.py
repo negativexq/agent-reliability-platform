@@ -51,6 +51,9 @@ class PolicyContext:
     #  "canary_scans": [{run_id, planted, scans}], only when the policy requires them,
     #  "tool_definitions": `model_proxy.tools.policy_context`, likewise}
     security: dict[str, Any] | None = None
+    # runs of the version that are not part of the release (`releases.service.other_runs`), only
+    # when the policy requires them all
+    other_runs: dict[str, Any] | None = None
 
 
 def _rate(metrics: dict[str, Any], name: str) -> dict[str, Any] | None:
@@ -186,6 +189,44 @@ def _canary_log_scan(runs: list[dict[str, Any]]) -> RuleResult:
         f"no planted secret in {lines} log lines over {len(scans)} scan(s)",
         evidence,
     )
+
+
+def _all_runs(others: dict[str, Any] | None) -> RuleResult:
+    """Every run of the version over the same tests is part of the release. A cancelled run cannot be,
+    so it is named for the reader and does not decide."""
+    rule, expected = "all_runs_included", "no completed run left out"
+
+    def result(
+        status: RuleStatus, actual: Any, why: str, runs: list[dict[str, Any]] | None = None
+    ) -> RuleResult:
+        return RuleResult(
+            rule, "evidence", status, "high", expected, actual, why, {"runs": runs} if runs else {}
+        )
+
+    def named(runs: list[dict[str, Any]]) -> str:
+        more = f" and {len(runs) - 5} more" if len(runs) > 5 else ""
+        return (
+            ", ".join(f"{r['name'] or r['id']} ({r['passed']}/{r['verdicts']} passed)" for r in runs[:5])
+            + more
+        )
+
+    if others is None:
+        return result("MISSING_EVIDENCE", None, "the other runs of this version were not looked up")
+    same = [r for r in others["runs"] if r["same_tests"] is not False]
+    left_out = [r for r in same if r["status"] == "completed"]
+    going = [r for r in same if r["status"] in ("queued", "running", "cancelling")]
+    stopped = [r for r in same if r["status"] in ("cancelled", "failed")]
+    if left_out:
+        why = f"{len(left_out)} completed run(s) over the same tests are left out: {named(left_out)}"
+        return result("MISSING_EVIDENCE", len(left_out), why, left_out[:20])
+    if others["more"]:
+        return result("INCONCLUSIVE", None, "the version has more other runs than were looked up")
+    if going:
+        return result("INCONCLUSIVE", 0, f"not finished yet: {named(going)}", going[:20])
+    why = "every completed run of this version over the same tests is part of this release"
+    if stopped:
+        why += f"; stopped before the end: {named(stopped)}"
+    return result("PASS", 0, why, stopped[:20])
 
 
 def _consistency(m: dict[str, Any], k: int, minimum: float) -> RuleResult:
@@ -676,6 +717,8 @@ def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) 
             "every case must be repeated at least this often (stochastic behaviour)",
         )
     )
+    if ev.require_all_runs:
+        add(_all_runs(ctx.other_runs))
     if ev.require_complete_traces:
         add(
             RuleResult(
@@ -736,11 +779,24 @@ def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) 
                     {k: cmp.get(k) for k in ("baseline_run_id", "candidate_run_id", "reasons")},
                 )
             )
+        # measured against the candidate run over the same cases, not every candidate run
+        elif (base := ctx.baseline["task_success"]["rate"]) is None or (
+            cur := (cmp["candidate"] if cmp is not None else m)["task_success"]["rate"]
+        ) is None:
+            # no execution with a verdict is not a success rate of 0
+            side = "candidate" if base is not None else "baseline"
+            add(
+                RuleResult(
+                    "max_task_success_drop",
+                    "regression",
+                    "MISSING_EVIDENCE" if reg.require_baseline else "INCONCLUSIVE",
+                    "high",
+                    f"<= {reg.max_task_success_drop}",
+                    None,
+                    f"no execution of the {side} reached a verdict",
+                )
+            )
         else:
-            base = ctx.baseline["task_success"]["rate"] or 0.0
-            # measured against the candidate run over the same cases, not every candidate run
-            cur_m = cmp["candidate"] if cmp is not None else m
-            cur = cur_m["task_success"]["rate"] or 0.0
             drop = base - cur
             add(
                 RuleResult(

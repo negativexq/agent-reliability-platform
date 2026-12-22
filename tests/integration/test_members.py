@@ -26,7 +26,7 @@ def test_a_new_role_applies_to_the_next_request(api, client):
     agent = {"slug": "role-agent", "name": "r", "risk_level": "low", "agent_type": "conversational"}
     assert client.post("/api/v1/agents", json=agent, headers=_auth(REVIEWER)).status_code == 403
     events = api.get("/audit-events?action=member.role_change")["items"]
-    assert events[0]["data"] == {"from": "reviewer", "to": "viewer"}
+    assert events[0]["data"].items() >= {"from": "reviewer", "to": "viewer"}.items()
 
 
 def test_an_open_password_link_follows_the_new_role(api, client):
@@ -79,7 +79,10 @@ def test_removing_a_member_stops_their_keys_sessions_and_links(api, client):
     signed = client.post("/api/v1/auth/sign-in", json={"email": REV, "password": PASSWORD})
     assert signed.status_code == 401
     event = api.get("/audit-events?action=member.remove")["items"][0]
-    assert event["data"] == {"email": REV, "role": "reviewer", "keys_revoked": 1, "sessions_ended": 1}
+    assert (
+        event["data"].items()
+        >= {"email": REV, "role": "reviewer", "keys_revoked": 1, "sessions_ended": 1}.items()
+    )
     browser.close()
 
 

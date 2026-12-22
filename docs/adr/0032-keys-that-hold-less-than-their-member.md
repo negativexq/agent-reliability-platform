@@ -65,3 +65,7 @@ nothing gets safer by itself either: replace the key in each editor and pipeline
 - `mcp:write` can start runs, which may cost money, and can resolve findings.
 - A `ci` key can write scenarios and policies, as pipelines do that keep them in git. Whoever takes the
   pipeline over can therefore weaken a policy; its versions and author are in the audit log.
+  What that means in full (tried 2026-12-22): a version that needed a review passes under a new version
+  of its policy that asks for none, and the decision is signed. The decision names the policy version,
+  and since that day the audit log names the key (`via: ci`, `api_key_id`). Whether an environment
+  should accept only policies a reviewer approved is not decided.

@@ -4,7 +4,7 @@ from dataclasses import asdict
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from agentrel_api.core.auth import Principal
@@ -16,7 +16,7 @@ from agentrel_api.modules.agents.service import ensure_active
 from agentrel_api.modules.audit.service import record
 from agentrel_api.modules.datasets.models import DatasetVersion
 from agentrel_api.modules.deployments.service import run_provenance
-from agentrel_api.modules.evaluations.models import EvaluationRun
+from agentrel_api.modules.evaluations.models import EvaluationRun, ScenarioExecution
 from agentrel_api.modules.evaluations.service import run_metrics
 from agentrel_api.modules.experiments.compare import comparability
 from agentrel_api.modules.experiments.service import bundle
@@ -55,6 +55,82 @@ def _run_info(db: Session, r: EvaluationRun) -> dict[str, Any]:
         "total": s.get("total", r.total_executions),
         "terminal": s.get("terminal", 0),
         "provenance": run_provenance(db, r),
+    }
+
+
+OTHER_RUNS = 200
+
+
+def other_runs(
+    db: Session, av_id: UUID, runs: list[EvaluationRun], baseline_run_id: UUID | None
+) -> dict[str, Any]:
+    """The version's runs over the same suite or dataset that are not part of the release, newest
+    first. Somebody chose the release's runs; this says what they chose from. `same_tests`: all its
+    cases, in the same versions, are in the release's runs too (None: it has no cases yet)."""
+    used = [r.id for r in runs] + ([baseline_run_id] if baseline_run_id else [])
+    suites = {r.suite_id for r in runs if r.suite_id}
+    datasets = {r.dataset_version_id for r in runs if r.dataset_version_id}
+    rows = db.scalars(
+        select(EvaluationRun)
+        .where(
+            EvaluationRun.workspace_id == runs[0].workspace_id,
+            EvaluationRun.agent_version_id == av_id,
+            EvaluationRun.mode != "mutation",
+            EvaluationRun.id.not_in(used),
+            or_(EvaluationRun.suite_id.in_(suites), EvaluationRun.dataset_version_id.in_(datasets)),
+        )
+        .order_by(EvaluationRun.created_at.desc(), EvaluationRun.id)
+        .limit(OTHER_RUNS + 1)
+    ).all()
+    more, rows = len(rows) > OTHER_RUNS, rows[:OTHER_RUNS]
+    if not rows:
+        return {"runs": [], "more": False}
+    ids = [r.id for r in rows]
+    counts: dict[UUID, dict[str, int]] = {}
+    for run_id, status, n in db.execute(
+        select(ScenarioExecution.run_id, ScenarioExecution.status, func.count())
+        .where(ScenarioExecution.run_id.in_(ids))
+        .group_by(ScenarioExecution.run_id, ScenarioExecution.status)
+    ):
+        counts.setdefault(run_id, {})[status] = n
+    src = ScenarioExecution.case_snapshot["source"]
+    cases: dict[UUID, set[tuple[str, str | None]]] = {}
+    for run_id, key, version in db.execute(
+        select(
+            ScenarioExecution.run_id,
+            ScenarioExecution.case_key,
+            func.coalesce(
+                src["digest"].astext, src["dataset_item_id"].astext, src["scenario_version_id"].astext
+            ),
+        ).where(
+            ScenarioExecution.run_id.in_([*ids, *(r.id for r in runs)]), ScenarioExecution.repeat_index == 0
+        )
+    ):
+        cases.setdefault(run_id, set()).add((key, version))
+    released = [((r.config or {}).get("faults") or [], cases.get(r.id, set())) for r in runs]
+
+    def same(r: EvaluationRun) -> bool | None:
+        if not (mine := cases.get(r.id)):
+            return None
+        faults = (r.config or {}).get("faults") or []
+        return mine <= set().union(*(c for f, c in released if f == faults))
+
+    return {
+        "runs": [
+            {
+                "id": str(r.id),
+                "name": r.name,
+                "status": r.status,
+                "passed": (c := counts.get(r.id, {})).get("passed", 0),
+                "verdicts": c.get("passed", 0) + c.get("failed", 0),
+                "executions": sum(c.values()),
+                "same_tests": same(r),
+                "created_by": r.created_by,
+                "created_at": r.created_at.isoformat(),
+            }
+            for r in rows
+        ],
+        "more": more,
     }
 
 
@@ -106,8 +182,9 @@ def _evaluate(
     run_ids: list[UUID],
     baseline_run_id: UUID | None,
     reviews: list[Review],
-) -> tuple[GateDecision, dict[str, Any], list[EvaluationRun]]:
+) -> tuple[GateDecision, dict[str, Any], list[EvaluationRun], dict[str, Any]]:
     runs = _runs(db, p, run_ids)
+    others = other_runs(db, release_av_id, runs, baseline_run_id)
     metrics = run_metrics(db, run_ids)
     baseline = comparison = None
     if baseline_run_id:
@@ -142,10 +219,17 @@ def _evaluate(
                 else {}
             ),
         },
+        # likewise: otherwise a run started after the review would undo it
+        other_runs=others if policy.evidence.require_all_runs else None,
     )
     rules = evaluate_policy(policy, metrics, ctx)
-    bound = {"policy": sha256_digest(policy.model_dump(mode="json")), "context": asdict(ctx)}
-    return decide(policy, rules, release_digest, reviews, bound=bound), metrics, runs
+    # without what the policy leaves at its default and what was not looked at: a new setting that
+    # nobody uses is no reason to ask a reviewer again
+    bound = {
+        "policy": sha256_digest(policy.model_dump(mode="json", exclude_defaults=True)),
+        "context": {k: v for k, v in asdict(ctx).items() if v is not None},
+    }
+    return decide(policy, rules, release_digest, reviews, bound=bound), metrics, runs, others
 
 
 def simulate(
@@ -156,7 +240,7 @@ def simulate(
     assert av is not None
     agent = db.get(Agent, av.agent_id)
     assert agent is not None
-    gd, metrics, _ = _evaluate(
+    gd, metrics, _, others = _evaluate(
         db,
         p,
         policy,
@@ -174,6 +258,7 @@ def simulate(
         "simulated": True,
         "rule_results": [r.as_dict() for r in gd.rules],
         "metrics": {k: v for k, v in metrics.items() if k != "per_case"},
+        "other_runs": others,
     }
 
 
@@ -255,7 +340,7 @@ def evaluate_release(db: Session, p: Principal, rel: Release) -> ReleaseDecision
     policy = PolicyDefinition.model_validate(pv.definition)
     run_ids = [UUID(r) for r in rel.evaluation_run_ids]
     reviews = _reviews(db, rel)
-    gd, metrics, runs = _evaluate(
+    gd, metrics, runs, others = _evaluate(
         db,
         p,
         policy,
@@ -300,6 +385,7 @@ def evaluate_release(db: Session, p: Principal, rel: Release) -> ReleaseDecision
         policy={"id": str(pol.id), "slug": pol.slug, "version": pv.version, "digest": pv.digest},
         evaluation_runs=run_evidence,
         baseline_run_id=str(rel.baseline_run_id) if rel.baseline_run_id else None,
+        other_runs=others,
         metrics={k: v for k, v in metrics.items() if k != "per_case"},
         per_case=metrics["per_case"],
         reviews=[r.__dict__ for r in reviews],
