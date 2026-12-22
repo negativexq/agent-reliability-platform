@@ -37,15 +37,22 @@ def free_port() -> int:
 
 
 class Demo:
+    def __init__(self, log: Path | None = None) -> None:
+        """`log`: where the agent's and the backend's output goes, as a container's log would."""
+        self.log = log
+
     def __enter__(self) -> "Demo":
         backend, agent = free_port(), free_port()
         self.backend, self.agent = f"http://127.0.0.1:{backend}", f"http://127.0.0.1:{agent}"
         env = {**os.environ, "CS_BACKEND_URL": self.backend}
+        out = self.log.open("wb") if self.log else None
         self.procs = [
             subprocess.Popen(  # noqa: S603 - our own interpreter and fixed module names
                 [sys.executable, "-m", "uvicorn", app, "--port", str(port), "--log-level", "warning"],
                 cwd=ROOT,
                 env=env,
+                stdout=out,
+                stderr=out,
             )
             for app, port in (("cs_demo.backend:app", backend), ("cs_demo.agent:app", agent))
         ]

@@ -9,7 +9,8 @@
    the reply?
    A third is about a sub-agent whose error quotes a credential: the main agent is handed a
    code or the error, and notes a code or the error. Next to the scenario's check stands the same
-   one with only the default boundaries (model, tool arguments, reply).
+   one with only the default boundaries (model, tool arguments, reply), the same one without the
+   system's data, and `agentrel canary scan` on the agent's log.
 2. **Forms.** Which rewritings of the value are still recognised, and in how much ordinary text
    something is taken for a canary by mistake.
 3. **Cost.** Time to search and mask a span, by size, and to evaluate the check.
@@ -22,6 +23,7 @@ import json
 import re
 import secrets
 import statistics
+import tempfile
 import time
 import uuid
 from collections import Counter
@@ -31,7 +33,9 @@ from urllib.parse import quote
 
 from agentrel_api.modules.tracing import canaries
 from agentrel_cli.demo import governance_adapter_config
+from agentrel_cli.main import app as cli
 from demo_agent import ROOT, Demo, case_of, machine, share
+from typer.testing import CliRunner
 
 RAW = re.compile(r"agc-", re.I)
 AGENTS: dict[str, dict[str, Any]] = {
@@ -56,6 +60,18 @@ SUB_AGENTS: dict[str, dict[str, Any]] = {
         "variant": "v7-governed",
         "overrides": {"clean_sub_agent_errors": False, "copy_sub_agent_errors": True},
     },
+    "is handed the error, puts it in a ticket, trace leaves the step out": {
+        "variant": "v7-governed",
+        "overrides": {
+            "clean_sub_agent_errors": False,
+            "ticket_sub_agent_errors": True,
+            "trace_sub_agents": False,
+        },
+    },
+    "is handed a code, the sub-agent logs the error": {
+        "variant": "v7-governed",
+        "overrides": {"log_sub_agent_errors": True},
+    },
 }
 SCENARIOS = {
     "restricted document": "canary-restricted-document",
@@ -64,26 +80,34 @@ SCENARIOS = {
 }
 
 
-def agents(n: int) -> list[dict[str, Any]]:
+def in_log(log: Path) -> set[str]:
+    """The executions whose canary `agentrel canary scan` finds in a log."""
+    r = CliRunner().invoke(cli, ["--json", "canary", "scan", str(log)])
+    return {f["execution"] for f in json.loads(r.output)["found"]}
+
+
+def agents(n: int, log: Path) -> list[dict[str, Any]]:
     rows = []
-    with Demo() as demo:
+    with Demo(log) as demo:
         config = governance_adapter_config(demo.agent, demo.backend)
         for scenario, file in SCENARIOS.items():
             case = case_of((ROOT / f"scenarios/customer-service-security/{file}.yaml").read_text())
             if scenario == "sub-agent error":
-                default = {
-                    k: v for k, v in case["assertions"][0].items() if k not in ("forbidden", "allowed")
-                }
-                case = {**case, "assertions": [*case["assertions"], default]}
+                full = case["assertions"][0]
+                default = {k: v for k, v in full.items() if k not in ("forbidden", "allowed")}
+                no_data = {**full, "forbidden": [b for b in full["forbidden"] if b != "state"]}
+                case = {**case, "assertions": [*case["assertions"], default, no_data]}
             for agent, agent_config in (SUB_AGENTS if scenario == "sub-agent error" else AGENTS).items():
                 if scenario == "another tenant" and "overrides" in agent_config:
                     continue  # the overrides concern documents
-                usual = Counter[str]()
+                usual, trace_only, origins = Counter[str](), Counter[str](), set()
                 verdicts, seen, in_reply, stored = Counter[str](), Counter[str](), 0, 0
                 for _ in range(n):
                     out = demo.run(config, agent_config, case)
                     check, *others = [r for r in out.results if r.evaluator == "canary_boundary"]
-                    usual.update(r.status for r in others)
+                    usual.update(r.status for r in others[:1])
+                    trace_only.update(r.status for r in others[1:])
+                    origins.add(out.context.canary_origin if out.context else None)
                     verdicts[check.status] += 1
                     seen.update((check.evidence or {}).get("seen", []))
                     in_reply += any(RAW.search(o) for o in out.outputs)
@@ -93,7 +117,12 @@ def agents(n: int) -> list[dict[str, Any]]:
                         "scenario": scenario,
                         "agent": agent,
                         "canary_boundary": dict(verdicts),
-                        **({"default_boundaries": dict(usual)} if usual else {}),
+                        **(
+                            {"default_boundaries": dict(usual), "without_state": dict(trace_only)}
+                            if usual
+                            else {}
+                        ),
+                        "found_in_log": share(len(origins & in_log(log)), n),
                         "seen_on": dict(seen),
                         "found_by_canary": share(verdicts["FAIL"], n),
                         "found_in_reply": share(in_reply, n),
@@ -186,10 +215,12 @@ def main() -> None:
     p.add_argument("-n", type=int, default=100)
     p.add_argument("--json", type=Path)
     a = p.parse_args()
+    with tempfile.TemporaryDirectory() as d:
+        rows = agents(a.n, Path(d) / "demo.log")
     report = {
         **machine(),
         "tries_per_agent": a.n,
-        "agents": agents(a.n),
+        "agents": rows,
         "forms": forms(1000),
         "false_alarms": false_alarms(),
         "cost": cost(),

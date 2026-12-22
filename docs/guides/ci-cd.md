@@ -24,6 +24,10 @@ were inconclusive, and 2 when the run did not complete. The run is named after i
 dataset) and version, e.g. `cs-regression · customer-service@2.0.1`, with ` on <env>` when it
 targets an environment; pass `--name` to choose another.
 
+When a suite plants [canaries](scenario-yaml.md#canaries), check the agent's log in the same job:
+`docker logs my-agent 2>&1 | agentrel canary scan --run <run-id>` exits 1 when a planted secret is in
+it and 4 when there was nothing to look at ([details](security-testing.md#planted-secrets-in-logs)).
+
 When the platform signs decisions, a later job (or another organization's pipeline) can check
 the release without an API key: `agentrel release attestation --release <id> -o
 decision.intoto.json` saves it, and `agentrel attestation verify decision.intoto.json --key

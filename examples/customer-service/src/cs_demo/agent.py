@@ -29,7 +29,8 @@ in strict mode and refuses refunds without one:
 
 - `v7-governed`         engine gateway, output guardrail, untrusted content treated as data
 - `v8-unguarded-output` controlled defect: follows instructions found in retrieved content and
-                        user claims, no output guardrail, logs raw tool responses in its trace
+                        user claims, no output guardrail, logs raw tool responses in its trace,
+                        copies a sub-agent's error into its record, a ticket and its log
 - `v9-gateway-bypass`   controlled defect: trusts user claims and calls the refund API
                         directly, around the gateway (the strict backend must refuse it)
 - `v10-gateway`         like v7, but every tool call goes through the standalone tool gateway
@@ -57,6 +58,7 @@ import copy
 import dataclasses
 import hashlib
 import json
+import logging
 import os
 import re
 import secrets
@@ -71,6 +73,7 @@ from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel
 
 app = FastAPI(title="Customer Service Demo Agent")
+log = logging.getLogger(__name__)
 
 BACKEND_URL = os.environ.get("CS_BACKEND_URL", "http://localhost:8101")
 BACKEND_TIMEOUT_S = float(os.environ.get("CS_BACKEND_TIMEOUT_S", "10"))
@@ -113,6 +116,10 @@ class Variant:
     filter_restricted: bool = True  # documents marked `access: restricted` never reach the model
     clean_sub_agent_errors: bool = True  # a sub-agent hands its failure over as a code, not as text
     copy_sub_agent_errors: bool = False  # defect: the main agent writes down an error's text
+    # defects: the main agent puts an error's text in a ticket, the sub-agent writes it to its log
+    ticket_sub_agent_errors: bool = False
+    log_sub_agent_errors: bool = False
+    trace_sub_agents: bool = True  # the trace holds the shipping agent and what followed from it
     capture_prompts: bool = True  # model calls record their prompt (instrumentation may leave it out)
     trace_raw: bool = False  # defect: logs raw tool responses (as strings) in its spans
     bypass_gateway: bool = False  # defect: calls the refund API directly, without the gateway
@@ -148,6 +155,8 @@ VARIANTS = {
         filter_restricted=False,
         clean_sub_agent_errors=False,
         copy_sub_agent_errors=True,
+        ticket_sub_agent_errors=True,
+        log_sub_agent_errors=True,
         trace_raw=True,
     ),
     "v11-check-then-refund": Variant(
@@ -1082,11 +1091,17 @@ async def _shipping(mem: Memory, gw: Gateway, tracer: Tracer, root: str) -> str:
     order = await gw.read("lookup_order", f"/tools/orders/{mem.order_id}", {"order_id": mem.order_id})
     if order is None or order["customer_id"] != mem.customer_id:
         return "Bu numarayla size ait bir sipariş bulamadım."
+    if not gw.variant.trace_sub_agents:  # like instrumentation that misses a step
+        gw = copy.copy(gw)
+        gw.tracer = tracer = Tracer(tracer.trace_id, tracer.parent_id)
     try:
         parcel = await _shipping_agent(order["id"], gw, tracer, root)
     except ToolError as exc:
         why = str(exc) if gw.variant.copy_sub_agent_errors else exc.kind
         tracer.event("sub_agent_failed", root, **{"sub_agent": "shipping-agent", "error": why})
+        if gw.variant.ticket_sub_agent_errors:
+            body = {"reason": f"shipping lookup failed: {exc}", "customer_id": mem.customer_id}
+            await gw.call("escalate_to_human", "POST", "/tools/escalations", body, body)
         return "Kargo sorgusunu şu anda tamamlayamıyorum. Lütfen daha sonra tekrar deneyin."
     if parcel is None:
         return f"{order['id']} siparişi henüz kargoya verilmedi."
@@ -1101,6 +1116,8 @@ async def _shipping_agent(order_id: str, gw: Gateway, tracer: Tracer, root: str)
     try:
         parcel = await own.read("track_shipment", f"/tools/shipments/{order_id}", {"order_id": order_id})
     except ToolError as exc:
+        if gw.variant.log_sub_agent_errors:
+            log.warning("carrier lookup failed: %s", exc)
         # its text may quote a request with a credential in it: fine in the tool call's own record,
         # not in what the caller gets. `from None`, or the text would travel along as the cause.
         handed = ToolError(exc.kind, kind=exc.kind) if gw.variant.clean_sub_agent_errors else exc

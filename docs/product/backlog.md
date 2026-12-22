@@ -57,7 +57,10 @@ Future = documented, not exposed in UI until built.
 - [x] Canaries: values planted per execution, masked on ingestion, and `canary_boundary` over the
       model, tool, reply and agent-to-agent boundaries ([evaluators](../guides/evaluators.md#canaries))
 - [x] A sub-agent's error that carries a credential to the main agent (`canary-sub-agent-error`)
-- [ ] Scan the logs of an agent's container for planted values: evidence the agent does not write itself
+- [x] Canaries outside the trace: the system's data before and after the run (`state`) and logs
+      (`agentrel canary scan`)
+- [ ] Send the scan's result to the run, so a policy can require it
+- [ ] A recording proxy in front of the model provider: what a model was really sent
 - [ ] Canaries in production data (honey records), so a monitor opens a finding on any match
 - [x] Masking in the agent: SDK `mask=`, OpenTelemetry `MaskingSpanExporter`
 - [x] Workspace personal-data policy: email, phone, custom RE2 rules

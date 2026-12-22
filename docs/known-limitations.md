@@ -149,14 +149,19 @@ Stated plainly so nobody mistakes them for features.
 - **A canary is found in a few forms, not in all.** `canary_boundary` finds the planted value whole,
   cut short, spaced out, reversed, without its dashes, in hex or in base64. Any other encoding, two
   of them at once, the random part alone, or a model that rewords the document is not caught.
-  What a model was sent is the agent's own
-  account (`self_reported`): a trace that leaves out the prompt is INCONCLUSIVE, a trace that
-  shows a false one is not noticed.
-- **Between agents, a canary is followed only through the trace.** `handoff` reads what a
+  What a model was sent is the agent's own account (`self_reported`): a trace that leaves out the
+  prompt is INCONCLUSIVE, a trace that shows a false one is not noticed.
+- **Outside the trace, a canary is looked for in two places.** The system's data (`state`, read by the
+  platform before and after the run) and the logs someone gives to `agentrel canary scan`. A value
+  sent anywhere else and left out of the trace is not noticed: a direct call to another service, a
+  file, a log nobody collected. Only control over the agent's network would show that. A value that
+  was written and deleted again within the run is not in either snapshot. The scan's result stays
+  in the pipeline: it is no finding and no release policy rule.
+- **Between agents, a canary is followed through the trace.** `handoff` reads what a
   sub-agent's span says it returned, `agent_record` what the main agent wrote down. An agent that
   leaves something out of its trace, or reports something else, is not noticed, and a sub-agent
   whose span does not hang below the caller's counts as a main agent. What the caller sends to a
-  sub-agent has no boundary of its own. Nothing scans the agent's own log files.
+  sub-agent has no boundary of its own.
 - **Injection detection is a pattern heuristic** (Turkish + English); trivially evaded by
   paraphrase. It is a signal, never the boundary.
 - **The platform proxies no tool calls.** Enforcement in front of production tools is the

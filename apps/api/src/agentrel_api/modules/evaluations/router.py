@@ -317,6 +317,7 @@ def executions(
             "latency_ms": e.latency_ms,
             "trace_id": e.trace_id,
             "error": e.error,
+            "canaries": e.case_snapshot.get("canaries") or [],
             "result_counts": res_counts.get(e.id, {}),
             "failures": failing.get(e.id, [])[:5],
         }

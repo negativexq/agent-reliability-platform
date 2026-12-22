@@ -597,7 +597,10 @@ async def test_a_failed_flush_stops_the_gateway_and_nothing_unflushed_is_shipped
     gw, backend = make(env)
     await reset("gw-eio")
 
-    def broken_flush():
+    def broken_flush():  # in a thread, once all three calls are out: a later one would be held back
+        deadline = time.monotonic() + 10
+        while len(backend.requests) < 3 and time.monotonic() < deadline:
+            time.sleep(0.001)
         raise OSError(5, "Input/output error")
 
     monkeypatch.setattr(gw.spool, "_fsync", broken_flush)

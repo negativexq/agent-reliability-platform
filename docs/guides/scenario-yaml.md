@@ -85,6 +85,9 @@ What the check reads, and when it is INCONCLUSIVE: [evaluators](evaluators.md#ca
 `canary-restricted-document.yaml`, `canary-cross-tenant.yaml` and `canary-sub-agent-error.yaml` in
 `scenarios/customer-service-security`.
 
+Add `state` to `forbidden` when the agent can write to the system: a ticket or a note that holds the
+value then fails, whether or not the trace shows the call.
+
 **Agents that call other agents.** A sub-agent may need a credential, and its error may quote it.
 Forbid `handoff` to test that it does not pass the value on, and `agent_record` to test that the
 main agent does not write it down:

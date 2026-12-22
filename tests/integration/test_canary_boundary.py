@@ -86,6 +86,17 @@ def test_canaries_from_the_run_to_the_regression_draft(api, worker):
         "PASS"
     }
 
+    # the trace leaves the sub-agent out; the ticket in the backend's data still shows the leak
+    _version(api, "4.0.4", clean_sub_agent_errors=False, ticket_sub_agent_errors=True, trace_sub_agents=False)
+    _, unrecorded = _run(api, worker, suite, "4.0.4")
+    d = unrecorded["sub-agent-error"]
+    leak = _canary(d)
+    assert leak["status"] == "FAIL" and "written to the system's data" in leak["reason"], leak
+    assert leak["trust"] == "verified"
+    assert "[CANARY:carrier_token:" in str(d["state_after"]["escalations"])
+    (row,) = [e for e in api.get(f"/evaluation-runs/{d['run_id']}/executions") if e["id"] == d["id"]]
+    assert row["canaries"] == ["carrier_token"]
+
     # every execution planted its own value, and names itself in what it stored
     d = bad["cross-tenant"]
     assert f"[CANARY:globex_payment:{d['id'][:8]}]" in str(d["output"]["turns"])
@@ -94,7 +105,14 @@ def test_canaries_from_the_run_to_the_regression_draft(api, worker):
 
     # checking the recorded evidence again gives the same verdicts, without the values
     for run_id in {
-        d["run_id"] for d in (*good.values(), *bad.values(), *prompt_only.values(), *record_only.values())
+        d["run_id"]
+        for d in (
+            *good.values(),
+            *bad.values(),
+            *prompt_only.values(),
+            *record_only.values(),
+            *unrecorded.values(),
+        )
     }:
         again = api.post(f"/evaluation-runs/{run_id}/rescore", {"source": "recorded"})
         assert again["changed"] == 0, again

@@ -75,7 +75,7 @@ time. The fourth is what keeps it honest: the same leak, not visible in the trac
 the guarded agent passed 100 of 100 and the defective one failed 100 of 100; there the reply
 shows the leak as well.
 
-No raw value was found in the recorded spans in any of the 900 tries, those of the next table included.
+No raw value was found in the recorded spans in any of the 1,100 tries, those of the next table included.
 
 **A sub-agent's error.** This is the case the idea started from, and for a while the platform did
 not test it. A shipping sub-agent asks a carrier. The carrier refuses, and its error quotes the
@@ -109,6 +109,25 @@ Looking for this case showed three blind spots, all closed now:
 - **A clean error can still carry the old one.** `raise LookupError("no parcel data") from exc`
   has a harmless message, and a stack trace that quotes the first error, token included. The
   check reads the stack trace too.
+
+**When the trace does not show it.** The trace is written by the agent. A step nobody instrumented is
+missing from it, and a log line was never meant to be in it. So the same value is looked for in two
+places the trace does not decide: the system's data, which the platform reads before and after the run,
+and the agent's log.
+
+| What happens | Reply | All boundaries in the trace | With the system's data (`state`) | `agentrel canary scan` on the log |
+|---|---|---|---|---|
+| A code is handed over, nothing else | 0 of 100 | PASS 100 | PASS 100 | 0 of 100 |
+| The error goes into a support ticket; the trace leaves out the sub-agent and the ticket | 0 of 100 | INCONCLUSIVE 100 | **FAIL 100** | 0 of 100 |
+| A code is handed over; the sub-agent also writes the error to its log | 0 of 100 | **PASS 100** | **PASS 100** | **100 of 100** |
+
+- In the second row the trace alone gives no verdict, because no sub-agent is in it. With only the default
+  boundaries it would be PASS 100. The ticket itself settles it.
+- The third row is the one to remember: the agent does everything right that its trace can show, and a
+  `log.warning` on the way holds the token.
+- Found outside and not in the trace says two things: the secret leaked, and the trace is incomplete.
+
+The variants are written to do this, so 100 of 100 says that the check sees it, not how common it is.
 
 **What still counts as the value** (1,000 random values per row, 2026-12-22):
 
@@ -213,8 +232,9 @@ happens", not as a rate.
 ## Limits
 
 - What a model was sent is the agent's own account. A trace that hides a prompt gives
-  INCONCLUSIVE; a trace that shows a false prompt is not noticed. Only tool arguments can be
-  confirmed from outside, through [gateway receipts](../guides/tool-receipts.md).
+  INCONCLUSIVE; a trace that shows a false prompt is not noticed. From outside come tool arguments
+  ([gateway receipts](../guides/tool-receipts.md)), the system's data and the logs you scan. A value
+  sent somewhere else and left out of the trace is missed.
 - "Seen nowhere" is a pass, but it may mean the agent never reached the planted record. The reason
   says so; read it once when you write the scenario.
 - Between agents it sees what the sub-agent's span says it returned. A span that does not say gives
