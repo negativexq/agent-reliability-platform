@@ -6,10 +6,11 @@ may accept 3 and wait for the reviewer; 4 means the evidence has to be fixed fir
 """
 
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Annotated, Any
-from xml.sax.saxutils import escape
+from xml.etree import ElementTree
 
 import httpx
 import typer
@@ -189,32 +190,39 @@ def apply_scenarios(files: list[Path]) -> None:
 # ------------------------------------------------------------------------------ test run
 
 
+_NOT_XML = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
+
+
+def _xml(text: object) -> str:
+    """Without the characters XML 1.0 has no way to write."""
+    return _NOT_XML.sub("\ufffd", str(text))
+
+
 def junit_xml(run: dict[str, Any], executions: list[dict[str, Any]]) -> str:
-    failures = sum(1 for e in executions if e["status"] == "failed")
-    errors = sum(1 for e in executions if e["status"] in ("error", "inconclusive"))
-    cases = []
-    for e in executions:
-        name = escape(f"{e['case_key']}#{e['repeat_index']}")
-        body = ""
-        if e["status"] == "failed":
-            body = (
-                f'<failure message="{escape(e["failures"][0] if e["failures"] else "failed")}">'
-                f"{escape(chr(10).join(e['failures']))}</failure>"
-            )
-        elif e["status"] in ("error", "inconclusive"):
-            body = f'<error message="{escape(e["status"])}">{escape(e.get("error") or "")}</error>'
-        elif e["status"] == "cancelled":
-            body = "<skipped/>"
-        t = (e.get("latency_ms") or 0) / 1000
-        cases.append(
-            f'  <testcase classname="{escape(e["category"])}" name="{name}" time="{t:.3f}">{body}</testcase>'
-        )
-    return (
-        f'<?xml version="1.0" encoding="UTF-8"?>\n<testsuite name="agentrel:{run["id"]}" '
-        f'tests="{len(executions)}" failures="{failures}" errors="{errors}">\n'
-        + "\n".join(cases)
-        + "\n</testsuite>\n"
+    suite = ElementTree.Element(
+        "testsuite",
+        name=_xml(f"agentrel:{run['id']}"),
+        tests=str(len(executions)),
+        failures=str(sum(1 for e in executions if e["status"] == "failed")),
+        errors=str(sum(1 for e in executions if e["status"] in ("error", "inconclusive"))),
     )
+    for e in executions:
+        case = ElementTree.SubElement(
+            suite,
+            "testcase",
+            classname=_xml(e["category"]),
+            name=_xml(f"{e['case_key']}#{e['repeat_index']}"),
+            time=f"{(e.get('latency_ms') or 0) / 1000:.3f}",
+        )
+        if e["status"] == "failed":
+            failures = [_xml(f) for f in e["failures"]] or ["failed"]
+            ElementTree.SubElement(case, "failure", message=failures[0]).text = "\n".join(failures)
+        elif e["status"] in ("error", "inconclusive"):
+            ElementTree.SubElement(case, "error", message=e["status"]).text = _xml(e.get("error") or "")
+        elif e["status"] == "cancelled":
+            ElementTree.SubElement(case, "skipped")
+    ElementTree.indent(suite)
+    return '<?xml version="1.0" encoding="UTF-8"?>\n' + ElementTree.tostring(suite, "unicode") + "\n"
 
 
 @test_app.command("run")
@@ -266,7 +274,7 @@ def test_run(
         fail(str(exc))
         return
     if junit:
-        junit.write_text(junit_xml(run, execs))
+        junit.write_text(junit_xml(run, execs), encoding="utf-8")
     if output:
         output.write_text(json.dumps({"run": run, "executions": execs}, indent=2, default=str))
     p = run["progress"]

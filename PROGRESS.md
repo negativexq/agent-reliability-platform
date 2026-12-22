@@ -1530,6 +1530,10 @@ Checks: full pytest and 14 browser tests pass; CI green through 7b4b09f.
   approve a release, whoever it belongs to. A review of the MCP server also closed three holes: ids that
   led to other routes, hidden characters in replies, and a rate limit that a changed header went around.
   Compose now binds to `127.0.0.1`, and production refuses development values.
+- **What is not known never allows.** The first part of a review of the whole platform (ADR-0021, last
+  section): an approval threshold nobody read blocks instead of allowing, a judge that did not read the
+  whole conversation cannot pass it, an erasure request finds people whose id is stored masked or says
+  that it cannot, and one bad record no longer stops the model proxy. The tool gateway is open again.
 - **An audit log that shows changes (ADR-0033).** Every entry is bound to the one before it, the end is
   signed hourly, and `agentrel audit verify` checks it without trusting the platform. With a checkpoint
   kept elsewhere, all 600 changes to existing entries were noticed, also a complete rewrite

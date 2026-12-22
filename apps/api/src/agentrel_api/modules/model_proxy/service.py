@@ -19,7 +19,7 @@ from typing import Any, Literal
 from uuid import UUID, uuid4
 
 from agentrel_guardrails import canaries
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 from agentrel_api.core.auth import Principal
 from agentrel_api.core.db import session_scope
 from agentrel_api.core.errors import Forbidden
+from agentrel_api.core.text import storable
 from agentrel_api.modules.model_proxy.models import ModelProxy, ModelRequest, ModelToolSet
 from agentrel_api.modules.tracing.normalize import mask_pii
 
@@ -39,6 +40,13 @@ STATUS_OF = 2000  # the newest requests a status counts, so its cost does not gr
 
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _text(cls, v: Any) -> Any:
+        if isinstance(v, str) and not storable(v):
+            raise ValueError("holds a character that cannot be stored")
+        return v
 
 
 class FoundIn(_Strict):

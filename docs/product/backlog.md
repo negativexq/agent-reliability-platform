@@ -69,6 +69,14 @@ Future = documented, not exposed in UI until built.
       ([ADR-0032](../adr/0032-keys-that-hold-less-than-their-member.md))
 - [x] An audit log that shows changes: hash chain, signed checkpoints, `agentrel audit verify`
       ([ADR-0033](../adr/0033-an-audit-log-that-shows-changes.md))
+- [x] What is not known never allows (2026-12-22 review, first part): approval thresholds, receipts after
+      a failed hook, erasure of masked ids, refused model proxy records, long conversations for judges,
+      unknown environment names, JUnit reports
+- [ ] The rest of that review: a rule with a baseline that has no result, runs left out of a release, a
+      deployment whose health check was cut short, runs that never finish, one bad span in a batch,
+      markers that hide the platform's own, text in a reply that looks like evidence; and one test that
+      calls every rule with missing evidence
+- [ ] A verified end user and delegated rights at the tool gateway (ADR-0034)
 - [ ] Signed decisions that can be revoked; the signing key in a KMS
 - [ ] Retention for the model proxy's records; other providers' APIs
 - [ ] Canaries in production data (honey records), so a monitor opens a finding on any match

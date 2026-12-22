@@ -6,6 +6,7 @@ dotless i to plain "i" on both sides makes matching work for Turkish and English
 """
 
 import json
+import math
 import unicodedata
 
 _TABLE = str.maketrans({"ı": "i", "̇": None})
@@ -43,3 +44,22 @@ def visible(text: str, *, as_json: bool = False) -> str:
 
 def fold(text: str) -> str:
     return text.casefold().translate(_TABLE)
+
+
+def storable(text: str) -> bool:
+    """Whether the text can be stored and sent: PostgreSQL takes no NUL, and half of a surrogate pair
+    has no UTF-8 form. JSON can carry both."""
+    return "\x00" not in text and not any("\ud800" <= c <= "\udfff" for c in text)
+
+
+def printable(value: object) -> object:
+    """The same JSON value with what cannot be sent replaced, for an error that quotes its input."""
+    if isinstance(value, str):
+        return value.encode("utf-8", "replace").decode()
+    if isinstance(value, dict):
+        return {printable(k): printable(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [printable(v) for v in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    return value

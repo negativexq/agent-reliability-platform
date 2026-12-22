@@ -87,9 +87,17 @@ unknown), latency and attempts. The stored `score` is normalised to 0–1.
 | score ≥ threshold | PASS |
 | score < threshold | FAIL |
 | invalid JSON after one repair attempt | INCONCLUSIVE (raw output kept) |
+| score ≥ threshold, but the conversation was too long to be read whole (`turns_left_out`) | INCONCLUSIVE |
+| score ≥ threshold, but none of the judge's quotes is in what it was given | INCONCLUSIVE |
+| the turn to judge is longer than the prompt may be (24,000 characters) | INCONCLUSIVE (no call) |
 | no provider / no judge configured | INCONCLUSIVE |
 | provider error or timeout | ERROR |
 | more than `AGENTREL_MAX_JUDGE_CALLS_PER_EXECUTION` calls | INCONCLUSIVE |
+
+A judge reads up to 24,000 characters of the conversation. In a longer one the turn being judged, the
+turns just before it and the first turn stay, and the prompt says where turns are missing. A FAIL
+counts even then: a fault the judge saw is there. With `scope: each_turn` the other turns are only
+context, so a long conversation can pass turn by turn.
 
 ## 4. Calibration
 

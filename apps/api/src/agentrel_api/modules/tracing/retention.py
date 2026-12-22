@@ -22,12 +22,13 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import ColumnElement, delete, func, or_, select, true
 from sqlalchemy.orm import Session
 
+from agentrel_api.core.config import get_settings
 from agentrel_api.core.db import session_scope, utcnow
 from agentrel_api.modules.audit.service import record
-from agentrel_api.modules.tracing import sessions
+from agentrel_api.modules.tracing import end_users, sessions
 from agentrel_api.modules.tracing.models import Span, Trace
 from agentrel_api.workers.queue import ClaimedJob
 
@@ -60,17 +61,41 @@ def traces_of(db: Session, workspace_id: UUID, *, user_id: str | None, session_i
     """Production traces of an end user (with their whole conversations) or of one conversation."""
     q = select(Trace.trace_id).where(Trace.workspace_id == workspace_id, Trace.source == PRODUCTION)
     if user_id is not None:
+        theirs: ColumnElement[bool] = Trace.user_id == user_id
+        if (key := end_users.key_of(user_id)) is not None:
+            theirs = or_(theirs, Trace.user_key == key)
         conversations = (
             select(Trace.session_id)
             .where(
-                Trace.workspace_id == workspace_id, Trace.user_id == user_id, Trace.session_id.is_not(None)
+                Trace.workspace_id == workspace_id,
+                theirs,
+                Trace.session_id.is_not(None),
+                # a masked conversation id is shared with other people's conversations
+                Trace.session_id.regexp_match(end_users.MASKED).is_(False),
             )
             .scalar_subquery()
         )
-        q = q.where(or_(Trace.user_id == user_id, Trace.session_id.in_(conversations)))
+        q = q.where(or_(theirs, Trace.session_id.in_(conversations)))
     else:
         q = q.where(Trace.session_id == session_id)
     return list(db.scalars(q))
+
+
+def not_told_apart(db: Session, workspace_id: UUID, masked: str) -> int:
+    """Production traces that hold this masked id and no key that says whose it was (without a key
+    of its own the platform can read none of them)."""
+    unknown = Trace.user_key.is_(None) if get_settings().identity_key else true()
+    return (
+        db.scalar(
+            select(func.count()).where(
+                Trace.workspace_id == workspace_id,
+                Trace.source == PRODUCTION,
+                Trace.user_id == masked[: end_users.MAX_ID],
+                unknown,
+            )
+        )
+        or 0
+    )
 
 
 def expire(db: Session, workspace_id: UUID, days: int, now: datetime | None = None) -> dict[str, int]:

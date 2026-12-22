@@ -43,7 +43,7 @@ class CustomJudgeParams(SemanticParams):
 class SemanticEvaluator(Evaluator):
     semantic: ClassVar[bool] = True
     criterion: ClassVar[str]
-    version = "1.0.0"
+    version = "1.1.0"  # a pass needs the whole conversation read, and a quote that exists
     Params: ClassVar[type[SemanticParams]] = SemanticParams  # type: ignore[assignment]
 
     def evaluate(self, ctx: EvaluationContext, params: Any) -> EvaluationResult:

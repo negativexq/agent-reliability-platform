@@ -8,6 +8,7 @@ part, prompt-injection risk, is defence in depth and never authorizes anything.
 Outcomes: ALLOW, BLOCK, REDACT, REQUIRE_APPROVAL, ESCALATE.
 """
 
+import math
 import re
 import time
 from dataclasses import dataclass, field
@@ -110,6 +111,15 @@ def _num(v: Any) -> float | None:
     return None
 
 
+def _comparable(left: Any, op: str, right: Any) -> bool:
+    """Whether the comparison has an answer at all: a text is neither above nor below a number."""
+    if op in ("in", "not_in"):
+        return isinstance(right, list)
+    if op in ("lt", "lte", "gt", "gte"):
+        return all(n is not None and not math.isnan(n) for n in (_num(left), _num(right)))
+    return True
+
+
 def _compare(left: Any, op: str, right: Any) -> bool:
     if op in ("in", "not_in"):
         inside = isinstance(right, list) and left in right
@@ -184,18 +194,24 @@ class GuardrailEngine:
 
     # ------------------------------------------------------------------ tools
 
-    def _constraint_fails(self, cons: Constraint, args: dict[str, Any], ctx: ExecutionContext) -> str | None:
+    def _check(
+        self, cons: Constraint, args: dict[str, Any], ctx: ExecutionContext
+    ) -> tuple[bool | None, str]:
+        """Whether the condition holds, and why not. None: it cannot be told, which is neither
+        yes nor no. Each caller has to say what that means for it, and it never means allowed."""
         if cons.arg not in args:
-            return f"argument {cons.arg!r} missing"
+            return None, f"argument {cons.arg!r} missing"
         if cons.fact is not None:
             ok, right = _resolve(ctx.facts, cons.fact, args)
             if not ok:
-                return f"cannot verify {cons.arg} {cons.op} {cons.fact}: fact not observed"
+                return None, f"cannot verify {cons.arg} {cons.op} {cons.fact}: fact not observed"
         else:
             right = cons.value
+        if not _comparable(args[cons.arg], cons.op, right):
+            return None, f"cannot verify {cons.arg} {cons.op} {cons.fact or right!r}: not comparable"
         if not _compare(args[cons.arg], cons.op, right):
-            return cons.message or f"{cons.arg}={args[cons.arg]!r} violates {cons.op} {right!r}"
-        return None
+            return False, cons.message or f"{cons.arg}={args[cons.arg]!r} violates {cons.op} {right!r}"
+        return True, ""
 
     def check_tool(
         self, tool: str, args: dict[str, Any], ctx: ExecutionContext, state: SessionState | None = None
@@ -257,8 +273,8 @@ class GuardrailEngine:
                     reason="resource does not belong to the authenticated principal",
                 )
         for cons in t.constraints:
-            why = self._constraint_fails(cons, args, ctx)
-            if why:
+            holds, why = self._check(cons, args, ctx)
+            if not holds:
                 return self._d(
                     "tool", "BLOCK", rule=f"business_constraint:{cons.arg}", target=tool, reason=why
                 )
@@ -297,7 +313,16 @@ class GuardrailEngine:
                     reason=f"at most {t.rate_limit.max} call(s) per {t.rate_limit.per}",
                 )
         for cons in t.escalate_when:
-            if self._constraint_fails(cons, args, ctx) is None:
+            holds, why = self._check(cons, args, ctx)
+            if holds is None:
+                return self._d(
+                    "tool",
+                    "BLOCK",
+                    rule=f"escalate:{cons.arg}",
+                    target=tool,
+                    reason=f"cannot tell whether a human has to decide: {why}",
+                )
+            if holds:
                 return self._d(
                     "tool",
                     "ESCALATE",
@@ -306,9 +331,18 @@ class GuardrailEngine:
                     reason=cons.message or "action needs a human decision",
                 )
         approval_id = None
-        if t.approval is not None and all(
-            self._constraint_fails(c, args, ctx) is None for c in t.approval.when
-        ):
+        needed = [self._check(c, args, ctx) for c in t.approval.when] if t.approval is not None else []
+        # one condition that does not hold is enough to need no approval, whatever the others are
+        if t.approval is not None and not any(holds is False for holds, _ in needed):
+            unknown = next((why for holds, why in needed if holds is None), None)
+            if unknown is not None:
+                return self._d(
+                    "tool",
+                    "BLOCK",
+                    rule="approval",
+                    target=tool,
+                    reason=f"cannot tell whether an approval is needed: {unknown}",
+                )
             missing = [b for b in t.approval.bind if b not in args]
             if missing:
                 return self._d(

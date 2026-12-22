@@ -36,6 +36,26 @@ def test_production_does_not_start_on_development_values(change, says):
     check_production(Settings(**{**SAFE, **change, "environment": "development"}, _env_file=None))
 
 
+@pytest.mark.parametrize("name", ["prod", "Production-eu", "live", ""])
+def test_an_environment_nobody_knows_stops_the_start(name):
+    with pytest.raises(ValueError, match="environment"):
+        Settings(environment=name, _env_file=None)
+
+
+@pytest.mark.parametrize("name", ["PRODUCTION", " production ", "Production"])
+def test_production_is_recognized_however_it_is_written(name):
+    with pytest.raises(UnsafeSettings):
+        check_production(
+            Settings(**{**SAFE, "environment": name, "bootstrap_admin_key": "ar_x"}, _env_file=None)
+        )
+
+
+def test_an_identity_key_is_long_enough_or_not_set():
+    assert Settings(identity_key="", _env_file=None).identity_key is None  # what compose passes on
+    with pytest.raises(ValueError, match="16"):
+        Settings(identity_key="short", _env_file=None)
+
+
 @pytest.mark.parametrize(
     "path",
     [

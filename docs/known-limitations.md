@@ -21,13 +21,13 @@ Stated plainly so nobody mistakes them for features.
   parses. Adversarial, fault and LLM cases stay hand-written. The policy cannot put a
   condition on a fact alone, such as "only an order that has not shipped". The policy
   mutants and contract trace mutation on the demo leave no survivor.
-- **The tool gateway is frozen** (ADR-0021, 2026-12-09). Further work on it waits for a
-  production user: findings that can lose money or let false evidence count are fixed, the
-  rest is listed here. Not done: HA and shared session state across gateway instances, keys
-  in a KMS or HSM, reconciliation and attestation over MCP, a lookup contract with a
-  *pending* state. The receipt rules have invariant tests over generated executions
-  (`test_receipt_invariants.py`), from a seeded generator rather than a property-testing
-  library, so they do not shrink a failure to its smallest case.
+- **The tool gateway** (ADR-0021; frozen from 2026-12-09 to 2026-12-22). Not done: HA and shared
+  session state across gateway instances, keys in a KMS or HSM, reconciliation and attestation
+  over MCP, a lookup contract with a *pending* state. The receipt rules have invariant tests over
+  generated executions (`test_receipt_invariants.py`), from a seeded generator rather than a
+  property-testing library, so they do not shrink a failure to its smallest case.
+- **An observer that fails records no fact, and keeps the older ones.** If a hook cannot read an
+  answer, a fact it read before from the same record stays as it was.
 - **Tool calls are `authenticated` only behind a declared gateway.** Without one, tool calls
   are known from the agent's own spans (`self_reported`) unless the system of record keeps them,
   as the demo backend does. Behind a gateway, the receipts raise `tool_called`,
@@ -87,6 +87,12 @@ Stated plainly so nobody mistakes them for features.
 - **Ordering, retries, arguments and escalation are still `self_reported`** in the demo
   (`tool_order`, `retry_behavior`, `fault_recovery`, chaos escalation checks). They are not
   critical controls in the templates, so `min_critical_trust` does not cover them.
+- **A masked user id needs a key to be found again.** Without `AGENTREL_IDENTITY_KEY`, or for traces
+  received before it was set, an erasure request for someone whose `user.id` is an e-mail address or a
+  national id finds nothing; the answer counts the traces it could not tell apart. A changed key no
+  longer finds what the old one did. An SDK that masks the id itself sends nothing to find it by.
+- **A judge reads at most 24,000 characters of a conversation.** A longer one cannot pass as a whole;
+  use `scope: each_turn`.
 - **No multi-judge aggregation** (optional in the spec).
 - **Judge grades the final outcome generously.** In a real LLM simulation the demo agent repeated
   an unhelpful reply three times before refunding; `task_completion` still scored 5/5. Use

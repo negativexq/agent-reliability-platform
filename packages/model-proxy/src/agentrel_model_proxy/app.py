@@ -145,10 +145,13 @@ def create_app(
         return out
 
     async def health(_: Request) -> Response:
-        ok = recorder.problem is None
+        problem = recorder.problem or ("a record was lost: restart the proxy" if recorder.lost else None)
+        ok = problem is None
         body = {"status": "ok" if ok else "degraded", "waiting": len(recorder.queue)}
-        if not ok:
-            body["problem"] = str(recorder.problem)
+        if recorder.refused:
+            body["refused"] = recorder.refused  # sent without their content
+        if problem:
+            body["problem"] = problem
         return JSONResponse(body, status_code=200 if ok else 503)
 
     @contextlib.asynccontextmanager

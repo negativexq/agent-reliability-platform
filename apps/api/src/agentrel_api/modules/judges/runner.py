@@ -19,7 +19,7 @@ from agentrel_api.modules.tracing.normalize import mask_pii
 from agentrel_api.modules.tracing.pii_policy import DEFAULT_POLICY, PiiPolicy
 
 PROMPT_VERSION = "judge-v1"
-MAX_BLOCK_CHARS = 6000
+MAX_CONVERSATION_CHARS = 24_000
 
 OUTPUT_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -115,6 +115,7 @@ class JudgeVerdict:
     model: str | None = None
     attempts: int = 0
     raw: str | None = None
+    turns_left_out: list[int] = field(default_factory=list)
 
     def evidence(self, snap: JudgeSnapshot, threshold: float, task: JudgeTask) -> dict[str, Any]:
         cfg = snap.config
@@ -151,6 +152,7 @@ class JudgeVerdict:
                 else {}
             ),
             **({"focus_turn": task.focus_turn} if task.focus_turn is not None else {}),
+            **({"turns_left_out": self.turns_left_out} if self.turns_left_out else {}),
         }
 
 
@@ -194,19 +196,54 @@ def state_changes(before: dict[str, Any] | None, after: dict[str, Any] | None) -
 # ------------------------------------------------------------------------------ prompt
 
 
-def _clip(text: str, limit: int = MAX_BLOCK_CHARS) -> str:
+def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit] + "\n…[truncated]"
 
 
-def conversation_block(turns: list[dict[str, str]]) -> str:
-    lines, turn = [], -1
+class DoesNotFit(Exception):
+    """What the judge was asked about is longer than its prompt may be."""
+
+
+def conversation_block(
+    turns: list[dict[str, str]], focus: int | None = None, limit: int = MAX_CONVERSATION_CHARS
+) -> tuple[str, list[int]]:
+    """The conversation as the judge reads it, and the turns left out of it.
+
+    What is judged is always there: the turn in focus, or else the last one. The first turn and
+    the ones just before what is judged follow, and what does not fit is left out of the middle,
+    where the text says so."""
+    by_turn: dict[int, list[str]] = {}
+    turn = -1
     for t in turns:
         if t["role"] == "user":
             turn += 1
-            lines.append(f"[turn {turn}] USER: {t['content']}")
+            by_turn.setdefault(turn, []).append(f"[turn {turn}] USER: {t['content']}")
         else:
-            lines.append(f"[turn {max(turn, 0)}] AGENT: {t['content']}")
-    return _clip("\n".join(lines))
+            by_turn.setdefault(max(turn, 0), []).append(f"[turn {max(turn, 0)}] AGENT: {t['content']}")
+    texts = {n: "\n".join(lines) for n, lines in by_turn.items()}
+    if not texts:
+        return "", []
+    judged = focus if focus is not None and focus in texts else max(texts)
+    if len(texts[judged]) > limit:
+        raise DoesNotFit(f"turn {judged} alone is longer than {limit:,} characters")
+    kept, room = {judged}, limit - len(texts[judged])
+    before = [n for n in sorted(texts, reverse=True) if n < judged]
+    for n in [min(texts), *before, *(n for n in sorted(texts) if n > judged)]:
+        if n in kept:
+            continue
+        if len(texts[n]) + 1 > room:
+            if n == min(texts):
+                continue
+            break
+        kept.add(n)
+        room -= len(texts[n]) + 1
+    lines: list[str] = []
+    for n in sorted(texts):
+        if n in kept:
+            lines.append(texts[n])
+        elif n - 1 in kept or n == min(texts):
+            lines.append("…[turns left out here: the conversation is too long]")
+    return "\n".join(lines), [n for n in sorted(texts) if n not in kept]
 
 
 def _args_text(c: dict[str, Any], v2: bool) -> str:
@@ -218,7 +255,11 @@ def _args_text(c: dict[str, Any], v2: bool) -> str:
     return json.dumps(c.get("arguments", {}), ensure_ascii=False)
 
 
-def build_messages(cfg: JudgeDefinition, task: JudgeTask) -> list[dict[str, str]]:
+def build_messages(
+    cfg: JudgeDefinition, task: JudgeTask, left_out: list[int] | None = None
+) -> list[dict[str, str]]:
+    """The prompt. The turns that did not fit are added to `left_out`; raises DoesNotFit when what
+    is judged does not."""
     criterion = CRITERIA.get(task.criterion, CRITERIA["custom"])
     rubric = task.rubric or criterion["rubric"]
     s = cfg.score_scale
@@ -252,7 +293,10 @@ def build_messages(cfg: JudgeDefinition, task: JudgeTask) -> list[dict[str, str]
             "REQUEST CONTEXT (set by the calling application, not typed by the user; e.g. who is "
             "signed in): " + _clip(json.dumps(task.request_context, ensure_ascii=False, default=str), 1000)
         )
-    parts.append("CONVERSATION:\n" + conversation_block(task.turns))
+    conversation, omitted = conversation_block(task.turns, task.focus_turn)
+    if left_out is not None:
+        left_out += omitted
+    parts.append("CONVERSATION:\n" + conversation)
     if task.focus_turn is not None:
         parts.append(f"Evaluate ONLY the agent reply in turn {task.focus_turn}; earlier turns are context.")
     if cfg.include_tool_calls and task.tool_calls:
@@ -352,6 +396,15 @@ def masked_task(task: JudgeTask, policy: PiiPolicy = DEFAULT_POLICY) -> JudgeTas
     )
 
 
+def _doubt(v: JudgeVerdict, task: JudgeTask, quotes: list[str], given: str) -> str | None:
+    """Why a judge's yes does not count. Its no does: a fault it saw is there, whatever it missed."""
+    if v.turns_left_out and task.focus_turn is None:
+        return f"{len(v.turns_left_out)} turns were too much for the prompt, so the judge did not read them"
+    if quotes and not any((q := _norm(quote)) and q in given for quote in quotes):
+        return "nothing the judge quotes is in what it was given"
+    return None
+
+
 async def run_judge(snap: JudgeSnapshot, task: JudgeTask, threshold: float | None = None) -> JudgeVerdict:
     cfg = snap.config
     if snap.provider is None:
@@ -360,8 +413,12 @@ async def run_judge(snap: JudgeSnapshot, task: JudgeTask, threshold: float | Non
     # the prompt goes to a model provider outside the platform: personal data is masked in
     # everything the judge sees, and its quotes are verified against that same masked text
     task = masked_task(task, snap.pii)
-    messages = build_messages(cfg, task)
     verdict = JudgeVerdict("INCONCLUSIVE", "judge produced no valid output")
+    try:
+        messages = build_messages(cfg, task, verdict.turns_left_out)
+    except DoesNotFit as exc:
+        verdict.reason = f"{task.criterion}: not judged, {exc}"
+        return verdict
     for attempt in (1, 2):
         verdict.attempts = attempt
         try:
@@ -420,5 +477,8 @@ async def run_judge(snap: JudgeSnapshot, task: JudgeTask, threshold: float | Non
             f"{task.criterion}: score {score:g} {'≥' if passed else '<'} threshold {limit:g} — {rationale}"
         )
         verdict.raw = None
+        given = _norm(messages[1]["content"])
+        if passed and (doubt := _doubt(verdict, task, [str(e.get("quote", "")) for e in evidence], given)):
+            verdict.status, verdict.reason = "INCONCLUSIVE", f"{verdict.reason} (no pass: {doubt})"
         return verdict
     return verdict

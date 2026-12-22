@@ -7,6 +7,8 @@ import secrets
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from agentrel_api.core.config import get_settings
+from agentrel_api.core.db import get_engine
 from agentrel_cli.client import ApiError
 from sqlalchemy import text
 
@@ -203,3 +205,56 @@ def test_everything_of_one_end_user_is_deleted_on_request(api, worker, online):
 
     assert api.post("/traces/deletions", {"session_id": "conv-2"})["traces"] == 1
     assert _gone(api, other)
+
+
+TCKN, OTHER = "10000000146", "12345678950"  # valid check digits, nobody's
+
+
+def test_someone_whose_id_is_stored_masked_can_still_be_deleted(api, worker, online, monkeypatch):
+    """A national id is masked before it is stored, and then everyone with one looks the same."""
+    version = online["2.0.0"]
+    before = _ingest(api, version, user=TCKN)  # no key yet: whose it is cannot be told any more
+    monkeypatch.setattr(get_settings(), "identity_key", "an identity key for this test")
+    mine = _ingest(api, version, session="conv-a", user=TCKN)
+    turn = _ingest(api, version, session="conv-a")
+    theirs = _ingest(api, version, session="conv-b", user=OTHER)
+    assert api.get("/sessions?user_id=[TR_NATIONAL_ID]")["items"]  # both are stored under one text
+    with get_engine().connect() as c:
+        rows = str(c.execute(text("SELECT user_id, user_key FROM traces")).all())
+    assert TCKN not in rows and OTHER not in rows
+
+    # the masked text is nobody's name
+    with pytest.raises(ApiError, match="masked id"):
+        api.post("/traces/deletions", {"user_id": "[TR_NATIONAL_ID]"})
+    out = api.post("/traces/deletions", {"user_id": TCKN})
+    assert out == {"traces": 2, "spans": 2, "sessions_updated": 1, "not_told_apart": 1}
+    assert _gone(api, mine) and _gone(api, turn)
+    assert api.get(f"/traces/{theirs}") and api.get(f"/traces/{before}")
+
+    # without the key: nothing is found, and the answer says that something is there
+    monkeypatch.setattr(get_settings(), "identity_key", None)
+    out = api.post("/traces/deletions", {"user_id": OTHER})
+    assert out["traces"] == 0 and out["not_told_apart"] == 2
+
+
+def test_a_masked_conversation_id_does_not_pull_in_other_people(api, worker, online, monkeypatch):
+    monkeypatch.setattr(get_settings(), "identity_key", "an identity key for this test")
+    mine = _ingest(api, online["2.0.0"], session=TCKN, user=TCKN)
+    theirs = _ingest(api, online["2.0.0"], session=OTHER, user=OTHER)  # one conversation, as stored
+    with pytest.raises(ApiError, match="end user"):
+        api.post("/traces/deletions", {"session_id": TCKN})
+    assert api.post("/traces/deletions", {"user_id": TCKN})["traces"] == 1
+    assert _gone(api, mine) and api.get(f"/traces/{theirs}")
+
+
+def test_a_sender_cannot_say_whose_key_a_trace_has(api, worker, online, monkeypatch):
+    from agentrel_api.modules.tracing.normalize import normalize_span
+
+    span = {
+        "trace_id": "a" * 32,
+        "span_id": "b" * 16,
+        "name": "x",
+        "start_time": "2026-01-01T00:00:00Z",
+        "attributes": {"user.id": "u-1", "agentrel.user_key": "forged"},
+    }
+    assert "agentrel.user_key" not in normalize_span(span)["attributes"]

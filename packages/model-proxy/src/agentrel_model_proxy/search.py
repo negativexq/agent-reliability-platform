@@ -19,7 +19,9 @@ _TRACEPARENT = re.compile(r"^[0-9a-f]{2}-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{
 
 
 def _short(text: str, limit: int) -> str:
-    return canaries.mask_text(text)[0][:limit]
+    # an agent, or text that got into its request, decides what is in here: a character the
+    # platform cannot store must not keep the record, and all after it, from arriving
+    return canaries.mask_text(text)[0][:limit].encode("utf-8", "replace").decode().replace("\x00", "")
 
 
 def _walk(value: Any, path: str, found: list[dict[str, Any]]) -> None:

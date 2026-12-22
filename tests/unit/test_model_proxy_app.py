@@ -358,3 +358,81 @@ def test_one_of_several_conversations():
     assert (of("a", leak_in_b), of("b", leak_in_b)) == ("PASS", "FAIL")
     # a request that names neither conversation could be of either
     assert of("a", [_seen(1), _seen(7)]) == "INCONCLUSIVE"
+
+
+@pytest.mark.parametrize("bad", ["m\x00", "m\ud800"])
+def test_what_an_agent_writes_cannot_stop_the_records(bad):
+    r = _examine(json.dumps({"model": bad}).encode(), path=f"files/{bad}")
+    assert "\x00" not in r["model"] + r["path"] and (r["model"] + r["path"]).encode()
+    # and the platform says no to it instead of failing on it
+    for field in ("model", "path", "not_searched"):
+        with pytest.raises(ValueError, match="cannot be stored"):
+            RequestIn.model_validate({**r, field: bad})
+
+
+class Picky(Platform):
+    """Refuses reports that hold a request for a model it does not like."""
+
+    outline = True
+
+    async def handle_async_request(self, request):
+        body = json.loads(request.content)
+        bad = [x for x in body["requests"] if x.get("model") == "bad" or (not self.outline and not x["path"])]
+        if bad or any(s["digest"] == "bad" for s in body["tool_sets"]):
+            return httpx.Response(422, json={})
+        return await super().handle_async_request(request)
+
+
+def _record(model="m", **kw):
+    r = examine(
+        path="chat/completions", query="", body=json.dumps({"model": model}).encode(),
+        content_type="application/json", encoding="", traceparent=PARENT,
+    )  # fmt: skip
+    return {**r, **kw}
+
+
+def test_a_refused_record_goes_as_a_gap_and_holds_nothing_up():
+    async def go():
+        platform = Picky()
+        r = Recorder("http://platform", "k", transport=platform)
+        await r.flush()
+        for i in range(300):
+            r.add(_record("bad" if i in (7, 250) else "m"))
+        assert await r.flush() and not r.queue and r.problem is None and r.refused == 2
+        sent = [x for report in platform.reports for x in report["requests"]]
+        assert len({x["id"] for x in sent}) == 300 == len(sent)
+        gaps = [x for x in sent if x["not_searched"]]
+        assert len(gaps) == 2 and all("refused" in x["not_searched"] and x["trace_id"] == TRACE for x in gaps)
+        for x in gaps:
+            RequestIn.model_validate(x)
+        assert platform.reports[-1]["complete_to"]  # nothing is missing: the gaps say so themselves
+
+    asyncio.run(go())
+
+
+def test_a_record_lost_for_good_ends_every_claim_of_completeness():
+    async def go():
+        platform = Picky()
+        platform.outline = False
+        r = Recorder("http://platform", "k", transport=platform)
+        await r.flush()
+        r.add(_record("bad"))
+        r.add(_record())
+        assert await r.flush() and not r.queue and r.lost
+        await r.close()
+        assert platform.reports[-1]["complete_to"] is None and not platform.reports[-1]["closing"]
+
+    asyncio.run(go())
+
+
+def test_refused_tool_definitions_do_not_hold_up_the_requests():
+    async def go():
+        platform = Picky()
+        r = Recorder("http://platform", "k", transport=platform)
+        r.add(_record(tool_set="bad", tools=[{"name": "x"}]))
+        r.add(_record())
+        assert await r.flush() and not r.queue and not r.tool_sets
+        sent = [x for report in platform.reports for x in report["requests"]]
+        assert [x["tool_set"] is None for x in sent][0] and len(sent) == 2
+
+    asyncio.run(go())

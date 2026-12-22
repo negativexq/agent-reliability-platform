@@ -14,10 +14,10 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from agentrel_api.core.db import utcnow
+from agentrel_api.modules.tracing.end_users import USER_KEY, USER_KEYS
 from agentrel_api.modules.tracing.models import Span, Trace, TraceSession
 
 SESSION_KEYS = ("session.id", "gen_ai.conversation.id")
-USER_KEYS = ("user.id", "enduser.id")
 # Where a turn's input and output text live, most specific first.
 INPUT_KEYS = ("input.value", "gen_ai.input.messages", "gen_ai.prompt", "input.message")
 OUTPUT_KEYS = ("output.value", "gen_ai.output.messages", "gen_ai.completion", "output.message")
@@ -40,17 +40,18 @@ def identity(spans: list[dict[str, Any]]) -> dict[str, str | None]:
 
 
 def stored_identity(db: Session, workspace_id: UUID, trace_id: str) -> dict[str, str | None]:
-    def first(keys: tuple[str, ...]) -> str | None:
+    def first(keys: tuple[str, ...]) -> tuple[str | None, str | None]:
         expr = func.coalesce(*(Span.attributes[k].astext for k in keys))
-        v = db.scalar(
-            select(expr)
+        row = db.execute(
+            select(expr, Span.attributes[USER_KEY].astext)
             .where(Span.workspace_id == workspace_id, Span.trace_id == trace_id, expr.is_not(None))
             .order_by(Span.start_time)
             .limit(1)
-        )
-        return v[:200] if v else None
+        ).first()
+        return (row[0][:200], row[1]) if row and row[0] else (None, None)
 
-    return {"session_id": first(SESSION_KEYS), "user_id": first(USER_KEYS)}
+    user_id, user_key = first(USER_KEYS)
+    return {"session_id": first(SESSION_KEYS)[0], "user_id": user_id, "user_key": user_key}
 
 
 def refresh(db: Session, workspace_id: UUID, session_id: str | None) -> None:

@@ -1,4 +1,5 @@
 import json
+import re
 import zlib
 from collections import defaultdict
 from dataclasses import dataclass
@@ -21,13 +22,14 @@ from agentrel_api.modules.agents.models import Agent, AgentVersion
 from agentrel_api.modules.audit.service import record
 from agentrel_api.modules.evaluations.models import EvaluationResult, ScenarioExecution
 from agentrel_api.modules.monitoring import service as monitoring
-from agentrel_api.modules.tracing import metrics, pii_policy, retention, sessions, usage
+from agentrel_api.modules.tracing import end_users, metrics, pii_policy, retention, sessions, usage
 from agentrel_api.modules.tracing import span_cursor as span_cursor_lib
 from agentrel_api.modules.tracing.models import Span, Trace, TraceSession
 from agentrel_api.modules.tracing.normalize import (
     SpanFormatError,
     from_otlp_json,
     from_otlp_protobuf,
+    mask_pii,
     normalize_span,
 )
 
@@ -247,6 +249,7 @@ def _store(
             before = trace.session_id
             ident = sessions.stored_identity(db, p.workspace_id, trace_id)
             trace.session_id, trace.user_id = ident["session_id"], ident["user_id"]
+            trace.user_key = ident["user_key"]
             db.flush()
             touched_sessions.update(x for x in (before, trace.session_id) if x)
         stored.append((trace_id, version))
@@ -785,11 +788,24 @@ class TraceDeletion(BaseModel):
 @router.post("/traces/deletions")
 def delete_traces_of(
     body: TraceDeletion, db: Session = Depends(get_db), p: Principal = Depends(require("admin"))
-) -> dict[str, int]:
+) -> dict[str, Any]:
     """An erasure request: deletes the production traces of an end user or a conversation. The
-    audit log records how many were deleted, never the id that was named."""
+    audit log records how many were deleted, never the id that was named. `not_told_apart` counts
+    traces that hold only the masked form of the id: they may be this person's or another's, and stay."""
+    policy = pii_policy.load(db, p.workspace_id)
+    named = body.user_id or body.session_id or ""
+    masked = str(mask_pii(named, policy=policy))
+    if re.search(end_users.MASKED, named):
+        raise ValidationFailed("this is a masked id: other people share it, so nothing was deleted")
+    if body.session_id is not None and masked != named:
+        raise ValidationFailed(
+            "conversation ids like this one are stored masked, and others share that form: nothing was "
+            "deleted. Name the end user instead"
+        )
     ids = retention.traces_of(db, p.workspace_id, user_id=body.user_id, session_id=body.session_id)
-    out = retention.delete_traces(db, p.workspace_id, ids)
+    out: dict[str, Any] = dict(retention.delete_traces(db, p.workspace_id, ids))
+    if masked != named and (rest := retention.not_told_apart(db, p.workspace_id, masked)):
+        out["not_told_apart"] = rest
     by = "user_id" if body.user_id is not None else "session_id"
     record(
         db, p, "traces.delete", "workspace", p.workspace_id,

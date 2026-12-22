@@ -4,8 +4,8 @@ signs a receipt for every call, whatever the decision. A tool is an HTTP route o
 MCP server (`mcp_servers`); the agent may call either over HTTP (`POST /tools/{tool}`) or MCP
 (`/mcp`), and both go through `invoke`.
 
-Order of a call: authenticate → read the approval from the system of record (if the tool has
-one) → decide → call upstream (unless refused in `enforce` mode) → record facts from the
+Order of a call: authenticate → decide → if only an approval is missing, read it from the system
+of record and decide again → call upstream (unless refused in `enforce` mode) → record facts from the
 answer → sign the receipt and write it to the spool → answer the agent. If the spool cannot be
 written the gateway stops taking calls: no call may happen without a receipt.
 
@@ -34,6 +34,7 @@ import httpx
 import httpx2
 import mcp_types as types
 from agentrel_guardrails import (
+    Decision,
     ExecutionContext,
     GuardrailEngine,
     SessionState,
@@ -42,10 +43,11 @@ from agentrel_guardrails import (
     policy_digest,
 )
 from agentrel_guardrails import receipts as rc
+from agentrel_guardrails.approvals import effective_status
 from agentrel_guardrails.tokens import issue as issue_token
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from agentrel_gateway.config import ApprovalLookup, GatewayConfig, McpTool, Route, resolve
+from agentrel_gateway.config import ApprovalLookup, ConfigError, GatewayConfig, McpTool, Route, resolve
 from agentrel_gateway.intents import Intents, Unresolved
 from agentrel_gateway.mcp_client import McpUpstream, UpstreamError
 from agentrel_gateway.spool import Record, Spool, SpoolError
@@ -88,6 +90,10 @@ _UPSTREAM_ERRORS = {
     "auth": (502, "upstream_auth", "upstream authorization failed"),
     "protocol": (502, "upstream_protocol", "upstream protocol error"),
 }
+
+
+class _BadPath(KeyError):
+    """An argument that would change which address a route calls."""
 
 
 class KeyFileError(ValueError):
@@ -250,7 +256,10 @@ class ToolGateway:
         self.config = config
         self.upstream_transport, self.platform_transport = upstream_transport, platform_transport
         raw_token_key = resolve(config.token_key).encode() if config.token_key else None
-        self.token_key = raw_token_key if raw_token_key and len(raw_token_key) >= 16 else None
+        if raw_token_key is not None and len(raw_token_key) < 16:
+            # without a key critical calls would go out with no token, and nobody would be told
+            raise ConfigError("token_key is shorter than 16 bytes")
+        self.token_key = raw_token_key
         self.engine = GuardrailEngine(
             load_policy(config.path(config.policy).read_text()), token_key=self.token_key
         )
@@ -354,6 +363,9 @@ class ToolGateway:
             return quote(str(args[m.group(1)]), safe="")
 
         path = _PLACEHOLDER.sub(fill, route.path)
+        if any(part in (".", "..") for part in path.split("/")):
+            # the HTTP client would resolve it: a call to another address than the route's
+            raise _BadPath("an argument makes the path leave its route")
         params = {p: args[a] for p, a in route.query.items() if args.get(a) is not None}
         out = dict(self.upstream_headers[route.upstream])
         for h in up.forward_headers:
@@ -389,11 +401,15 @@ class ToolGateway:
         lookup = self.config.tools[spec.tool]
         try:
             r = await self._upstream(lookup, {spec.id_arg: args[spec.id_arg]}, headers, None)
-        except (httpx.HTTPError, KeyError):
+            if r.status_code != 200:
+                return None
+            a = r.json()
+            if not isinstance(a, dict):
+                return None
+            effective_status("APPROVED", a.get("expires_at"))  # a date that can be read, or none
+        except (httpx.HTTPError, KeyError, ValueError, TypeError) as exc:
+            log.warning("the approval could not be read: %s", type(exc).__name__)
             return None
-        if r.status_code != 200:
-            return None
-        a = r.json()
         return {
             "id": a.get("id"),
             "status": a.get("state") or str(a.get("status", "")).upper(),
@@ -643,21 +659,34 @@ class ToolGateway:
         sid = _text(meta.get(META_SESSION)) or headers.get("x-session-id")
         if not sid:
             return Outcome(error=(400, "session_required", "send X-Session-Id"))
+        secret_args = self._secret_args(tool)
+        try:
+            rc.args_digest({k: v for k, v in arguments.items() if k not in secret_args})
+        except rc.ReceiptError as exc:  # NaN, a broken character: nothing a receipt could state
+            return Outcome(error=(400, "invalid_arguments", str(exc)))
         session = self._session(cred, sid)
         route = self.config.tools.get(tool)
         mcp = self.mcp_tools.get(tool)
         spec: Route | McpTool | None = route or (mcp[1] if mcp else None)
-        secret = spec.secret_args if spec else []
-        approval = await self._approval(spec.approval, arguments, headers) if spec else None
-        ctx = ExecutionContext(
-            session=sid,
-            tenant=session.tenant or "unknown",
-            authenticated=session.authenticated,
-            principal=dict(session.principal),
-            facts=session.facts,
-            approval=approval,
-        )
-        decision = self.engine.check_tool(tool, arguments, ctx, session.guard)
+        approval = None
+
+        def decide() -> Decision:
+            ctx = ExecutionContext(
+                session=sid,
+                tenant=session.tenant or "unknown",
+                authenticated=session.authenticated,
+                principal=dict(session.principal),
+                facts=session.facts,
+                approval=approval,
+            )
+            return self.engine.check_tool(tool, arguments, ctx, session.guard)
+
+        decision = decide()
+        if spec and decision.outcome == "REQUIRE_APPROVAL":
+            # looked up only for a call that is allowed but for its approval
+            approval = await self._approval(spec.approval, arguments, headers)
+            if approval is not None:
+                decision = decide()
         outcome, rule, reason = decision.outcome, decision.rule, decision.reason
         if spec is None and outcome == "ALLOW":
             outcome, rule, reason = "BLOCK", "no_route", f"no upstream route for {tool!r}"
@@ -670,8 +699,8 @@ class ToolGateway:
             "sub": self._sub(headers, session, meta),
             "context": context,
             "tool": tool,
-            "args_digest": rc.args_digest({k: v for k, v in arguments.items() if k not in secret}),
-            "args_preview": _preview(arguments, secret),
+            "args_digest": rc.args_digest({k: v for k, v in arguments.items() if k not in secret_args}),
+            "args_preview": _preview(arguments, secret_args),
             "policy_digest": self.policy_digest,
             "decision": outcome,
             "reason": (f"{rule}: {reason}" if rule else reason)[:1000],
@@ -716,13 +745,21 @@ class ToolGateway:
                 self.intents.done(rid)
                 return Outcome(error=(503, "gateway_stopped", STOPPED))
             sent_at = time.time()
-            if route is not None:
-                done = await self._call_route(route, tool, arguments, headers, token, receipt, session, rid)
-            else:
-                assert mcp is not None
-                done = await self._call_mcp(
-                    mcp[0], tool, arguments, headers, token, context, receipt, session
-                )
+            began = time.monotonic()
+            try:
+                if route is not None:
+                    done = await self._call_route(
+                        route, tool, arguments, headers, token, receipt, session, rid
+                    )
+                else:
+                    assert mcp is not None
+                    done = await self._call_mcp(
+                        mcp[0], tool, arguments, headers, token, context, receipt, session
+                    )
+            except Exception as exc:  # noqa: BLE001 - whatever it was, the call may have gone out
+                log.exception("call to %s failed inside the gateway", tool)
+                _unknown(receipt, f"gateway error: {type(exc).__name__}", began)
+                done = Outcome(error=(502, "gateway_error", "the call failed inside the gateway"))
             if lookup is not None and receipt["upstream"].get("unknown"):
                 # sent, and no answer: looked up in the system of record like a call a crash
                 # cut short; listed before its receipt is signed, as on restart
@@ -764,6 +801,9 @@ class ToolGateway:
         started = time.monotonic()
         try:
             r = await self._upstream(route, arguments, headers, token, receipt_id)
+        except _BadPath as exc:
+            receipt["decision"], receipt["reason"] = "BLOCK", f"argument_invalid: {exc.args[0]}"
+            return Outcome(error=(400, "argument_invalid", str(exc.args[0])))
         except KeyError as exc:
             receipt["decision"], receipt["reason"] = "BLOCK", f"argument_missing: {exc.args[0]}"
             return Outcome(error=(400, "argument_missing", f"{exc.args[0]} is required"))
@@ -785,8 +825,9 @@ class ToolGateway:
             "attestation": _attestation(r.headers.get(ATTESTATION_HEADER)),
         }
         if r.is_success and self.observer is not None:
-            with contextlib.suppress(ValueError):
-                self.observer(tool, arguments, r.json(), session)
+            with contextlib.suppress(ValueError):  # not JSON: nothing to observe
+                payload = r.json()
+                self._observe(tool, arguments, payload, session)
         kind = r.headers.get("content-type", "application/json")
         return Outcome(answer=Answer(r.status_code, content, {"content-type": kind}))
 
@@ -828,8 +869,22 @@ class ToolGateway:
             said = "the tool reported an error"
             receipt["reason"] = (f"{receipt['reason']}; {said}" if receipt["reason"] else said)[:1000]
         elif self.observer is not None and (payload := _result_payload(result)) is not None:
-            self.observer(tool, arguments, payload, session)
+            self._observe(tool, arguments, payload, session)
         return Outcome(result=result)
+
+    def _observe(self, tool: str, arguments: dict[str, Any], payload: Any, session: Session) -> None:
+        """Lets the deployment's hook read facts from an answer. A hook that fails has observed
+        nothing, and a check that needs the fact then blocks: the call it read is still receipted."""
+        assert self.observer is not None
+        try:
+            self.observer(tool, arguments, payload, session)
+        except Exception:  # noqa: BLE001 - the deployment's own code
+            log.exception("the observer failed on the answer of %s: no fact was recorded", tool)
+
+    def _secret_args(self, tool: str) -> list[str]:
+        if (route := self.config.tools.get(tool)) is not None:
+            return route.secret_args
+        return self.mcp_tools[tool][1].secret_args if tool in self.mcp_tools else []
 
     async def close(self, sid: str, headers: Mapping[str, str]) -> Answer:
         headers = {k.lower(): v for k, v in headers.items()}

@@ -145,6 +145,13 @@ POST /api/v1/traces/deletions                 {"user_id": "u-42"}  or  {"session
 - **An erasure request:** `POST /traces/deletions` with exactly one of `user_id` (the
   `user.id` / `enduser.id` the agent reported) or `session_id`. An end user's conversations
   are deleted in full, including turns that did not repeat the user id.
+- **When the id itself is masked** (an e-mail address with email masking on, a national id), it is stored
+  as `[EMAIL]` or `[TR_NATIONAL_ID]`, which many people share. Set `AGENTREL_IDENTITY_KEY` (16
+  characters or more, for example `openssl rand -base64 32`) and the platform keeps a keyed hash beside
+  it, which finds the person again. The key is not in the database, because a national id has few enough
+  values to try out a plain hash. `not_told_apart` in the answer counts traces that hold only the
+  masked form: they may be someone else's, so they stay. A request that names the masked form, or a
+  conversation id that is stored masked, gets 422. Better still, send an opaque `user.id`.
 - Deleting and changing the period both need the admin role. Each one is recorded in the audit
   log (`traces.delete`, `traces.expire`, `workspace.retention`) with counts only. The audit
   log never stores the user id that a request named, so it does not become a new copy of it.

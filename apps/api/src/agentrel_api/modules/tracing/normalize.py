@@ -15,7 +15,7 @@ from typing import Any
 from agentrel_guardrails import pii
 from agentrel_guardrails import receipts as rc
 
-from agentrel_api.modules.tracing import canaries, genai
+from agentrel_api.modules.tracing import canaries, end_users, genai
 from agentrel_api.modules.tracing.models import SPAN_KINDS
 from agentrel_api.modules.tracing.pii_policy import DEFAULT_POLICY, PiiPolicy
 
@@ -164,6 +164,10 @@ def normalize_span(
         found = [m for m in earlier if isinstance(m, dict) and isinstance(m.get("type"), str)] + found
     attributes = genai.enrich(kind, status, attributes)
     attributes.pop(ARGS_DIGEST, None)
+    attributes.pop(end_users.USER_KEY, None)
+    user = end_users.reported(raw_attrs)
+    if user is not None and user != end_users.reported(attributes) and (key := end_users.key_of(user)):
+        attributes[end_users.USER_KEY] = key
     if kind == "tool" and (digest := args_digest(raw_attrs)):
         attributes[ARGS_DIGEST] = digest
     events = mask_pii(redact(events), "events", found, policy=policy)

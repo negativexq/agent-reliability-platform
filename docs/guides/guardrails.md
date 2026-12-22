@@ -57,6 +57,9 @@ check decides the outcome. Operators: `eq ne lt lte gt gte in not_in`.
 
 **Facts** are values your gateway observed from system-of-record responses. Never fill them
 from planner output. A fact that was not observed makes the check fail closed.
+This holds for `approval.when` and `escalate_when` too: when it cannot be told whether a human has
+to decide (the threshold was never read, the argument is missing or is no number), the call is
+blocked and the reason names what is missing.
 
 ## Outcomes
 

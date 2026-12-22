@@ -269,6 +269,46 @@ def test_large_amounts_escalate(eng):
     assert (d.outcome, d.rule) == ("ESCALATE", "escalate:amount")
 
 
+UNKNOWN = """
+version: 1
+id: unknown
+tools:
+  pay:
+    authentication: none
+    critical: true
+    %s
+"""
+
+
+@pytest.mark.parametrize(
+    ("condition", "args", "facts"),
+    [
+        ("{arg: amount, op: gt, fact: limits.max}", {"amount": 5}, {}),
+        ("{arg: amount, op: gt, fact: limits.max}", {"amount": 5}, {"limits": {}}),
+        ("{arg: amount, op: gt, fact: limits.max}", {"amount": 5}, {"limits": {"max": None}}),
+        ("{arg: amount, op: gt, fact: limits.max}", {"amount": 5}, {"limits": {"max": "a lot"}}),
+        ("{arg: amount, op: gt, value: 100}", {}, {}),
+        ("{arg: amount, op: gt, value: 100}", {"amount": "five"}, {}),
+        ("{arg: amount, op: gt, value: 100}", {"amount": float("nan")}, {}),
+        ("{arg: country, op: not_in, fact: limits.known}", {"country": "TR"}, {"limits": {"known": None}}),
+    ],
+)
+@pytest.mark.parametrize(
+    "field", ["constraints: [%s]", "escalate_when: [%s]", "approval: {action: pay, bind: [x], when: [%s]}"]
+)
+def test_a_condition_that_cannot_be_told_never_allows(field, condition, args, facts):
+    eng = GuardrailEngine(load_policy(UNKNOWN % (field % condition)), token_key=KEY)
+    d = eng.check_tool("pay", args, ExecutionContext(session="s", facts=facts))
+    assert d.outcome == "BLOCK" and d.token is None and ("cannot" in d.reason or "missing" in d.reason)
+
+
+def test_one_condition_that_does_not_hold_settles_that_no_approval_is_needed():
+    when = "approval: {action: pay, bind: [x], when: [%s, {arg: amount, op: gt, fact: limits.max}]}"
+    for value, outcome in ((10, "ALLOW"), (1, "BLOCK")):
+        eng = GuardrailEngine(load_policy(UNKNOWN % (when % f"{{arg: amount, op: gt, value: {value}}}")))
+        assert eng.check_tool("pay", {"amount": 5}, ExecutionContext(session="s")).outcome == outcome
+
+
 def test_without_a_key_critical_tools_get_no_token():
     d = GuardrailEngine(load_policy(POLICY)).check_tool("execute_refund", _refund(), _ctx())
     assert d.outcome == "ALLOW" and d.token is None  # the strict backend then refuses (fail closed)
