@@ -19,6 +19,7 @@ from agentrel_api.core.config import check_production, get_settings
 from agentrel_api.core.db import session_scope, utcnow
 from agentrel_api.core.logging import configure_logging
 from agentrel_api.modules.alerts import service as alerts
+from agentrel_api.modules.audit import chain as audit_chain
 from agentrel_api.modules.deployments import service as deployments
 from agentrel_api.modules.evaluations import service as evaluations
 from agentrel_api.modules.gateways import health as gateway_health
@@ -65,18 +66,21 @@ HANDLERS: dict[str, Handler] = {
     "retention.sweep": Handler(retention.handle_sweep),
     "gateway.sweep": Handler(gateway_health.handle_sweep),
     "jobs.sweep": Handler(handle_job_sweep),
+    "audit.checkpoint": Handler(lambda job: audit_chain.sweep()),
 }
 SCHEDULE_EVERY_S = 300
 
 
 def schedule_periodic(now: datetime | None = None) -> None:
-    """Queues the periodic jobs: the retention and finished-job sweeps, once per hour, and the
+    """Queues the periodic jobs: the retention and finished-job sweeps and the
+    audit log's checkpoint, once per hour, and the
     tool gateways' chain sweep, once per five minutes. Every worker calls this; the dedupe keys make one job
     of each period however many workers there are."""
     at = now or utcnow()
     with session_scope() as db:
         queue.enqueue(db, "retention.sweep", {}, dedupe_key=f"retention.sweep:{at:%Y-%m-%dT%H}")
         queue.enqueue(db, "jobs.sweep", {}, dedupe_key=f"jobs.sweep:{at:%Y-%m-%dT%H}")
+        queue.enqueue(db, "audit.checkpoint", {}, dedupe_key=f"audit.checkpoint:{at:%Y-%m-%dT%H}")
         gateway_health.schedule(db, at)
 
 

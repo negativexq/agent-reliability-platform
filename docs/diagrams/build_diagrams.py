@@ -728,6 +728,82 @@ def tool_definitions() -> str:
     )
 
 
+# --- the audit log's chain --------------------------------------------------------------------------
+
+
+def audit_chain() -> str:
+    b: list[str] = []
+    W, H = 1240, 500
+
+    b += [
+        text(40, 48, "An audit log that shows changes", size=20, weight=650, cls="t"),
+        text(40, 70, "Each entry is bound to the one before it, and the end is signed."),
+    ]
+    entries = [
+        ("1", "policy.update", "5f0c", PASS),
+        ("2", "release.create", "a91e", PASS),
+        ("3", "release.review", "77d2", FAIL),
+        ("4", "deployment.create", "e4b8", WARN),
+    ]
+    for i, (n, action, digest, color) in enumerate(entries):
+        x = 40 + i * 210
+        b += [box(x, 110, 170, 100), dot(x + 19, 134, color)]
+        b.append(text(x + 31, 138.5, f"Entry {n}", size=14, weight=600, cls="t"))
+        b.append(text(x + 16, 162, action, cls="m"))
+        b.append(text(x + 16, 192, f"hash {digest}", cls="m mut"))
+        if i:
+            b += beam(f"M{x - 40},160 L{x},160", BRAND, 2, arrow="brand")
+    b.append(text(476, 236, "changed in the database:", fill=FAIL))
+    b.append(text(476, 253, "its hash no longer fits", fill=FAIL))
+
+    b += node(
+        900,
+        110,
+        300,
+        100,
+        "Signed checkpoint",
+        '"entry 4 has the hash e4b8"\nsigned with a key the database\ndoes not hold',
+        color=VIOLET,
+        pulse=True,
+    )
+    b += beam("M840,160 L900,160", VIOLET, 2.5, arrow="violet")
+
+    rows = [
+        ("Change an entry", "the chain", PASS),
+        ("Compute the whole chain anew", "the platform's checkpoint", PASS),
+        ("Delete the checkpoints too", "the copy kept elsewhere", PASS),
+    ]
+    b += [box(40, 300, 800, 160, rx=14)]
+    b.append(text(60, 328.5, "What someone with the database password does", size=14, weight=600, cls="t"))
+    b.append(text(824, 328.5, "what notices it", anchor="end"))
+    for i, (did, sees, color) in enumerate(rows):
+        b += row(60, 344 + i * 36, 764, did, color, sees)
+
+    b += node(
+        900,
+        300,
+        300,
+        160,
+        "A copy kept elsewhere",
+        "in a pipeline's artifacts, for example.\n"
+        "It is the only thing that notices a\nlog that was rewritten completely.\n\n"
+        "agentrel audit verify --checkpoint",
+        color=CYAN,
+    )
+    b += beam("M1050,210 L1050,300", VIOLET, 2.5, speed="slow", arrow="violet")
+    b += beam("M900,417 L840,417", CYAN, 2, arrow="cyan")
+
+    return svg(
+        W,
+        H,
+        b,
+        "The audit log's chain: every entry holds a hash over the one before it, so a changed entry no "
+        "longer fits; a checkpoint signs the last hash with a key the database does not hold; whoever "
+        "computes the chain anew and deletes the platform's checkpoints is noticed only by the copy of a "
+        "checkpoint kept elsewhere",
+    )
+
+
 # --- planted secrets ----------------------------------------------------------------------------
 
 
@@ -1288,6 +1364,7 @@ def main() -> None:
         ("tool-gateway", tool_gateway),
         ("model-proxy", model_proxy),
         ("tool-definitions", tool_definitions),
+        ("audit-chain", audit_chain),
         ("planted-secrets", planted_secrets),
         ("conversations", conversations),
         ("mutation-categories", mutation_categories),

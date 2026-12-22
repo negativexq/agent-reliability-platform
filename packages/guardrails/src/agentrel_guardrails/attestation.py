@@ -103,11 +103,18 @@ class Verification:
         return (self.statement or {}).get("predicate") or {}
 
 
-def _open(envelope: Any, keys: Mapping[str, Ed25519PublicKey]) -> tuple[dict[str, Any], str]:
+class UnknownKey(ValueError):
+    pass
+
+
+def open_signed(
+    envelope: Any, keys: Mapping[str, Ed25519PublicKey], payload_type: str = PAYLOAD_TYPE
+) -> tuple[dict[str, Any], str]:
+    """The signed document and the id of the key that signed it, or ValueError saying what is wrong."""
     if not isinstance(envelope, dict) or set(envelope) != {"payloadType", "payload", "signatures"}:
         raise ValueError("not a DSSE envelope: payloadType, payload and signatures expected")
-    if envelope["payloadType"] != PAYLOAD_TYPE:
-        raise ValueError(f"payload type is '{envelope['payloadType']}', not {PAYLOAD_TYPE}")
+    if envelope["payloadType"] != payload_type:
+        raise ValueError(f"payload type is '{envelope['payloadType']}', not {payload_type}")
     sigs = envelope["signatures"]
     if not isinstance(sigs, list) or len(sigs) != 1 or not isinstance(sigs[0], dict):
         raise ValueError("exactly one signature is expected")
@@ -116,7 +123,7 @@ def _open(envelope: Any, keys: Mapping[str, Ed25519PublicKey]) -> tuple[dict[str
         raise ValueError("a signature has a keyid and a sig")
     key = keys.get(key_id)
     if key is None:
-        raise ValueError(f"signed with key '{key_id}', which is not one you trust")
+        raise UnknownKey(f"signed with key '{key_id}', which is not one you trust")
     try:
         payload = base64.b64decode(envelope["payload"], validate=True)
         sig = base64.b64decode(sig_b64, validate=True)
@@ -125,7 +132,7 @@ def _open(envelope: Any, keys: Mapping[str, Ed25519PublicKey]) -> tuple[dict[str
     if len(payload) > MAX_PAYLOAD_BYTES:
         raise ValueError(f"payload over {MAX_PAYLOAD_BYTES} bytes")
     try:
-        key.verify(sig, pae(PAYLOAD_TYPE, payload))
+        key.verify(sig, pae(payload_type, payload))
     except InvalidSignature as exc:
         raise ValueError(
             f"the signature does not verify with key '{key_id}': the file was changed or forged"
@@ -155,7 +162,7 @@ def verify(
     passed. `signature_only` asks only who signed what (an audit of a file, not a deployment
     gate), and says so in `Verification.scope`."""
     try:
-        stmt, key_id = _open(envelope, keys)
+        stmt, key_id = open_signed(envelope, keys)
     except ValueError as exc:
         return Verification(False, [str(exc)])
     v = Verification(True, [], stmt, key_id, scope="signature" if signature_only else "deployment")

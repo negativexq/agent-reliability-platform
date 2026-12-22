@@ -28,7 +28,9 @@ repository. To serve others:
 3. Put a proxy with TLS in front of the console, and set `AGENTREL_SESSION_COOKIE_SECURE=true` and
    `AGENTREL_CORS_ORIGINS`.
 4. Set `AGENTREL_ALLOWED_AGENT_HOSTS` and `AGENTREL_ALLOWED_MODEL_HOSTS` to the hosts you mean.
-5. Run the deployment worker only where you accept that it controls Docker on that machine.
+5. Set `AGENTREL_ATTESTATION_KEY`, keep it away from the database, and store a checkpoint of the audit log
+   outside the platform ([how](docs/guides/audit-log.md)).
+6. Run the deployment worker only where you accept that it controls Docker on that machine.
 
 ## Keys
 

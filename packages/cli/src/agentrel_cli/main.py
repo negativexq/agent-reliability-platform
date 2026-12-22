@@ -34,6 +34,8 @@ app.add_typer(env_app, name="env")
 app.add_typer(release_app, name="release")
 app.add_typer(artifact_app, name="artifact")
 app.add_typer(attestation_app, name="attestation")
+audit_app = typer.Typer(help="The audit log's hash chain (ADR-0033): sign it, take it along, check it")
+app.add_typer(audit_app, name="audit")
 app.add_typer(agents_app, name="agents")
 app.add_typer(dataset_app, name="dataset")
 app.add_typer(test_app, name="test")
@@ -68,7 +70,12 @@ def main(
 ) -> None:
     state.json = json_output
     state.api_url, state.api_key = api_url, api_key
-    if ctx.invoked_subcommand in ("contract", "attestation", "canary"):  # work on files; connect when needed
+    if ctx.invoked_subcommand in (
+        "contract",
+        "attestation",
+        "canary",
+        "audit",
+    ):  # work on files; connect when needed
         return
     if not api_key:
         typer.echo("error: set AGENTREL_API_KEY or pass --api-key", err=True)
@@ -955,6 +962,110 @@ def attestation_verify(
         "\n".join(lines),
     )
     raise typer.Exit(EXIT_PASS if v.ok else EXIT_BLOCK)
+
+
+# ------------------------------------------------------------------------------ audit log
+
+
+def _audit_log(api: Api) -> dict[str, Any]:
+    rows: list[dict[str, Any]] = []
+    # first: a checkpoint made while the entries are read would be about entries not read
+    signed = api.get("/audit-chain/checkpoints")
+    while True:
+        part = api.get(
+            "/audit-chain/entries", params={"after": rows[-1]["seq"] if rows else 0, "limit": 5000}
+        )
+        rows += part
+        if len(part) < 5000:
+            break
+    return {"workspace": api.get("/audit-chain")["workspace_id"], "checkpoints": signed, "entries": rows}
+
+
+@audit_app.command("checkpoint")
+def audit_checkpoint(
+    output: Annotated[Path | None, typer.Option("-o", "--output", help="write it here")] = None,
+) -> None:
+    """Sign the audit log as it is now, and keep the result outside the platform."""
+    try:
+        envelope = _connected().post("/audit-chain/checkpoints")
+    except ApiError as exc:
+        fail(str(exc))
+        return
+    text = json.dumps(envelope, indent=2) + "\n"
+    if output:
+        output.write_text(text)
+        typer.echo(f"wrote {output}", err=True)
+    else:
+        typer.echo(text, nl=False)
+
+
+@audit_app.command("export")
+def audit_export(
+    output: Annotated[Path, typer.Option("-o", "--output", help="write the log here")],
+) -> None:
+    """Save the whole audit log with its chain and checkpoints, to check it later or elsewhere."""
+    try:
+        doc = _audit_log(_connected())
+    except ApiError as exc:
+        fail(str(exc))
+        return
+    output.write_text(json.dumps(doc) + "\n")
+    typer.echo(f"wrote {output} ({len(doc['entries'])} entries)", err=True)
+
+
+@audit_app.command("verify")
+def audit_verify(
+    file: Annotated[Path | None, typer.Argument(help="a saved log (default: the platform's, now)")] = None,
+    checkpoint: Annotated[
+        list[Path] | None, typer.Option(help="a checkpoint you kept yourself (repeatable)")
+    ] = None,
+    key: Annotated[
+        list[str] | None, typer.Option(help="a trusted key, id=base64 public key (repeatable)")
+    ] = None,
+) -> None:
+    """Compute the audit log's chain here, without trusting the platform's own answer. Exit 0 when
+    nothing was changed, 1 when something was, 4 when a checkpoint was signed with a key you did not
+    give. A checkpoint of your own also shows a log that was computed anew or cut off."""
+    from agentrel_guardrails import attestation as att
+    from agentrel_guardrails import audit_chain
+
+    try:
+        keys = att.parse_keys(",".join(key or []))
+        own = [json.loads(p.read_text()) for p in checkpoint or []]
+        if own and not keys:
+            fail("a checkpoint needs the key it was signed with: --key id=public key")
+        doc = json.loads(file.read_text()) if file else _audit_log(_connected())
+        entries = [audit_chain.Entry(e["seq"], e["hash"], e["payload"]) for e in doc["entries"]]
+        workspace, stored = doc["workspace"], doc["checkpoints"]
+    except (OSError, ValueError, KeyError, TypeError, ApiError) as exc:
+        fail(f"{type(exc).__name__}: {exc}" if isinstance(exc, KeyError | TypeError) else str(exc))
+        return
+    r = audit_chain.verify(entries, [*own, *(stored if keys else [])], keys, workspace)
+    lines = [f"{r.status}: {r.entries} entries"]
+    lines += [f"  {p['message']}" for p in r.problems]
+    if r.problem_count > len(r.problems):
+        lines.append(f"  and {r.problem_count - len(r.problems)} more")
+    if r.unknown_keys:
+        lines.append(f"  checkpoints signed with {', '.join(r.unknown_keys)} were not checked: give --key")
+    if not keys:
+        lines.append("  no signature was checked (no --key): a log computed anew would look the same")
+    elif r.signed_seq:
+        lines.append(f"  signed up to entry {r.signed_seq} ({r.signed_at})")
+    elif not r.problem_count:
+        lines.append("  no checkpoint: a log computed anew would look the same")
+    out(
+        {
+            "status": r.status,
+            "entries": r.entries,
+            "head": r.head,
+            "signed_seq": r.signed_seq,
+            "problems": r.problems,
+            "problem_count": r.problem_count,
+            "unknown_keys": r.unknown_keys,
+        },
+        "\n".join(lines),
+    )
+    raise typer.Exit({"broken": EXIT_BLOCK, "incomplete": EXIT_INCONCLUSIVE}.get(r.status, EXIT_PASS))
 
 
 if __name__ == "__main__":

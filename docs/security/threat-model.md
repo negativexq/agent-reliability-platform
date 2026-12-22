@@ -24,7 +24,7 @@ the ability to promote a release.
 | T4 | Privilege escalation | Roles viewer < engineer < reviewer/admin; release review requires reviewer/admin and a different principal than the release creator | implemented |
 | T5 | Secret leakage | Agent configs hold `secret:NAME` references resolved from env at call time; never persisted or returned; header values redacted in traces/logs | implemented |
 | T6 | Approving a different artifact (TOCTOU) | Release binds `artifact_digest`; decision fails if digest ≠ agent version digest or runs target another version; reviews bind to decision + digest | implemented |
-| T7 | Evidence tampering via API | No update endpoints; DB triggers block UPDATE/DELETE on versions, decisions, reviews, audit | implemented (superuser can bypass) |
+| T7 | Evidence tampering via API | No update endpoints; DB triggers block UPDATE/DELETE on versions, decisions, reviews, audit | implemented; a superuser can go around it, which the audit log's chain shows for the log itself (T38) |
 | T8 | Incomplete evaluation approves release | Gate requires completed runs with all executions terminal and no infra errors | implemented + tested |
 | T9 | Unbounded execution / cost | Per-scenario timeout, max repeats, request size limit, max dataset import size | partial (token/cost budgets: Phase 2) |
 | T10 | Unsafe YAML deserialization | `yaml.safe_load` only | implemented |
@@ -56,6 +56,7 @@ the ability to promote a release.
 | T35 | Text no person can see, planted in a trace for the model that reads it | Hidden and control characters are written out as escapes in every MCP reply, beside the untrusted-data markers | implemented + tested |
 | T36 | A leaked key that nobody notices | Keys can end by themselves (the console proposes 90 days), and a session opened with a key ends with it; last use is shown | implemented + tested; no alert on unusual use |
 | T37 | An installation others can reach that still runs on development values | Compose binds every port to `127.0.0.1`; with `AGENTREL_ENVIRONMENT=production` the API and the worker do not start on known passwords, bootstrap keys, an insecure cookie or open CORS | implemented + tested; the operator has to set it |
+| T38 | Someone with the database changing the audit log: an entry, its end, or all of it (ADR-0033) | Every entry is chained to the one before by the database at commit; the platform signs the last hash hourly with a key the database does not hold; anyone can fetch the texts and compute the chain; a checkpoint kept elsewhere shows also a complete rewrite | implemented + tested + [measured](../research/audit-chain.md); needs the signing key, and the last hour is not signed |
 
 ## Known limitations
 - Deployment worker has root-equivalent Docker access; no image signature verification;
@@ -63,4 +64,4 @@ the ability to promote a release.
 - No SSO (OIDC/SAML not planned). Sign-in is throttled; there is no general rate limiting.
 - The release signing key comes from the environment (no KMS/HSM), and signed decisions cannot
   be revoked.
-- Audit storage is append-only at application/DB-trigger level, not tamper-evident.
+- The audit log is tamper-evident, not tamper-proof (ADR-0033). Runs, results and releases are not chained.

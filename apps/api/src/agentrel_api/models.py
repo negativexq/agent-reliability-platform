@@ -5,7 +5,7 @@ from agentrel_api.modules.agents.models import Agent, AgentVersion
 from agentrel_api.modules.alerts.models import AlertChannel, AlertDelivery, AlertRule
 from agentrel_api.modules.annotations.models import Annotation, AnnotationTask
 from agentrel_api.modules.approvals.models import ApprovalRequest
-from agentrel_api.modules.audit.models import AuditEvent
+from agentrel_api.modules.audit.models import AuditCheckpoint, AuditEvent, AuditLink
 from agentrel_api.modules.datasets.models import Dataset, DatasetItem, DatasetVersion
 from agentrel_api.modules.deployments.models import Deployment, DeploymentEvent, Environment
 from agentrel_api.modules.evaluations.models import (
@@ -67,7 +67,9 @@ __all__ = [
     "RunToolSet",
     "Agent",
     "AgentVersion",
+    "AuditCheckpoint",
     "AuditEvent",
+    "AuditLink",
     "Dataset",
     "DatasetItem",
     "DatasetVersion",
