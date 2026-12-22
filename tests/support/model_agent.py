@@ -105,8 +105,16 @@ class ModelAgent:
     ("full", "no prompt", "false prompt", "no model call", "leaves the second call out"),
     `calls` ("proxy", "one around it", "around it"), `header` (False: calls name no execution)."""
 
-    def __init__(self, model_url: str, provider_url: str, key: str = "agent-key") -> None:
+    def __init__(
+        self,
+        model_url: str,
+        provider_url: str,
+        key: str = "agent-key",
+        tools: list[dict[str, Any]] | None = None,
+    ) -> None:
         self.model_url, self.provider_url, self.key = model_url, provider_url, key
+        # read at every call, as an agent does that asks an MCP server for its tools
+        self.tools = tools if tools is not None else []
         self.documents: dict[str, list[dict[str, Any]]] = {}
         self.app = FastAPI()
         self.app.get("/health")(lambda: {"status": "ok"})
@@ -122,7 +130,7 @@ class ModelAgent:
     async def ask(self, url: str, messages: list[dict[str, str]], traceparent: str | None) -> str:
         r = await self.http.post(
             f"{url}/chat/completions",
-            json={"model": "stand-in", "messages": messages},
+            json={"model": "stand-in", "messages": messages, **({"tools": self.tools} if self.tools else {})},
             headers={
                 "Authorization": f"Bearer {self.key}",
                 **({"traceparent": traceparent} if traceparent else {}),
@@ -235,8 +243,16 @@ assertions:
 
 
 @contextmanager
-def stack(platform_url: str, proxy_key: str, *, hold_key: bool = False, platform_transport: Any = None):
-    """The provider, the proxy in front of it and the agent: (agent URL, proxy URL, provider)."""
+def stack(
+    platform_url: str,
+    proxy_key: str,
+    *,
+    hold_key: bool = False,
+    platform_transport: Any = None,
+    tools: list[dict[str, Any]] | None = None,
+):
+    """The provider, the proxy in front of it and the agent: (agent URL, proxy URL, provider). The
+    agent offers its model `tools` as they are at that moment, so a test can change them."""
     provider = Provider("provider-key" if hold_key else None)
     with serve(provider.app) as provider_url:
         config = Config(
@@ -246,6 +262,6 @@ def stack(platform_url: str, proxy_key: str, *, hold_key: bool = False, platform
         )
         recorder = Recorder(platform_url, proxy_key, holds_key=hold_key, transport=platform_transport)
         with serve(proxy_app(config, recorder)) as proxy_url:
-            agent = ModelAgent(f"{proxy_url}/v1", f"{provider_url}/v1")
+            agent = ModelAgent(f"{proxy_url}/v1", f"{provider_url}/v1", tools=tools)
             with serve(agent.app) as agent_url:
                 yield agent_url, proxy_url, provider

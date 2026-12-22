@@ -1520,8 +1520,12 @@ Checks: full pytest and 14 browser tests pass; CI green through 7b4b09f.
   `--record` the result is kept with the run, and `security.require_canary_log_scan` holds a release
   whose logs were not searched or held a planted secret.
 - **What the model was really sent (ADR-0030).** `agentrel-model-proxy` stands in front of the model and
-  reports planted secrets, never text. `canary_boundary` 1.4.0 uses it: with a real model whose agent
+  reports planted secrets, never a prompt. `canary_boundary` 1.4.0 uses it: with a real model whose agent
   removes secrets from its telemetry, the trace alone passed 20 of 20 leaks and the proxy found all 20.
+- **Tools that change under the agent (ADR-0031).** The proxy also records which tool definitions the
+  model was offered. A second definition of a tool under one agent version fails
+  `tool_definitions_stable`, and the release page shows both texts
+  ([measured](docs/research/tool-definitions.md)).
 - **Several conversations at once (ADR-0028, ADR-0029).** Conversations share one sandbox, and a
   fault can hold a write until the others are there. `conversations_overlapped` says whether they
   raced.

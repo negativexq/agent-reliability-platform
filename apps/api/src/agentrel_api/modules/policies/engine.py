@@ -1,5 +1,6 @@
 """Deterministic policy evaluation: (policy, metrics, context) -> per-rule results."""
 
+from collections import Counter
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
@@ -47,7 +48,8 @@ class PolicyContext:
     # evaluated run: {category: {killed, survived, errors, score, survivors, mutation_run_ids}}
     mutation_categories: dict[str, dict[str, Any]] = field(default_factory=dict)
     # {"coverage": {category: status}, "findings": {severity: n}, "guardrail_policy": digest,
-    #  "canary_scans": [{run_id, planted, scans}], only when the policy requires them}
+    #  "canary_scans": [{run_id, planted, scans}], only when the policy requires them,
+    #  "tool_definitions": `model_proxy.tools.policy_context`, likewise}
     security: dict[str, Any] | None = None
 
 
@@ -83,6 +85,59 @@ def _mutation_category(cat: str, minimum: float, c: dict[str, Any] | None) -> Ru
     return RuleResult(
         rule, "evidence", "PASS" if ok else "INCONCLUSIVE", "medium", expected, c["score"], why, evidence
     )
+
+
+_TOOL_GAPS = {
+    "not_recorded": "have no record: the version does not declare the model proxy",
+    "errored": "ended in an error before their record was read",
+    "incomplete": "have an incomplete record: the model proxy was not running or had not delivered",
+    "no_model_call": "sent no model call through the proxy",
+    "calls_without_traceparent": "ran beside model calls that name no execution (no traceparent header)",
+    "unreadable": "sent a request whose tools could not be read",
+}
+
+
+def _tool_definitions(d: dict[str, Any]) -> RuleResult:
+    """One tool name with two definitions under one agent version: a change nobody released. It
+    stands whatever else is missing."""
+    rule, expected = "tool_definitions_stable", "one definition per tool"
+    changed, gaps = d.get("changed") or [], d.get("gaps") or {}
+    since = d.get("since_baseline") or {}
+    evidence = {k: v for k in ("changed", "gaps", "remote", "since_baseline") if (v := d.get(k))}
+
+    def result(status: RuleStatus, actual: Any, why: str) -> RuleResult:
+        return RuleResult(rule, "security", status, "high", expected, actual, why, evidence)
+
+    if changed:
+        named = "; ".join(f"{c['tool']} ({', '.join(c['parts'])})" for c in changed[:5])
+        more = f" and {len(changed) - 5} more" if len(changed) > 5 else ""
+        return result(
+            "FAIL",
+            len(changed),
+            f"changed under the same agent version: {named}{more}. Its results are of more than one agent; "
+            "review the change and register a new version",
+        )
+    total: Counter[str] = Counter()
+    for g in gaps.values():
+        total.update(g)
+    if total:
+        why = "; ".join(f"{n} execution(s) {_TOOL_GAPS[k]}" for k, n in total.items())
+        return result("MISSING_EVIDENCE" if total["not_recorded"] else "INCONCLUSIVE", None, why)
+    if d.get("not_all_compared"):
+        return result(
+            "INCONCLUSIVE", None, "the version offered more different sets of tools than can be compared"
+        )
+    if d.get("remote"):
+        servers = ", ".join(d["remote"][:5])
+        return result(
+            "INCONCLUSIVE", None, f"the provider fetches the tools of {servers} itself, so they were not seen"
+        )
+    if not d.get("tools"):
+        return result("MISSING_EVIDENCE", None, "no model call offered a tool")
+    why = f"{len(d['tools'])} tool(s), each with one definition in every run of the version"
+    if since:
+        why += "; different from the baseline version, for the reviewer: " + ", ".join(list(since)[:5])
+    return result("PASS", 0, why)
 
 
 def _canary_log_scan(runs: list[dict[str, Any]]) -> RuleResult:
@@ -889,6 +944,8 @@ def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) 
 
     if sr.require_canary_log_scan:
         add(_canary_log_scan(sec.get("canary_scans") or []))
+    if sr.require_stable_tool_definitions:
+        add(_tool_definitions(sec.get("tool_definitions") or {}))
 
     # ---- test effectiveness (§24) ----------------------------------------------------------
     mr = p.mutation

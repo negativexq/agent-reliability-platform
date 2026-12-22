@@ -42,6 +42,7 @@ from agentrel_api.modules.integrations.concurrency import execution_slot
 from agentrel_api.modules.integrations.http_adapter import build_adapter
 from agentrel_api.modules.judges.service import llm_services, pin_judges
 from agentrel_api.modules.model_proxy import service as model_proxy
+from agentrel_api.modules.model_proxy import tools as proxy_tools
 from agentrel_api.modules.scenarios.models import (
     Scenario,
     ScenarioVersion,
@@ -639,6 +640,8 @@ def persist_outcome(
     if not res.rowcount:  # type: ignore[attr-defined]
         log.warning("stale execution attempt discarded", extra={"execution_id": str(execution_id)})
         return False
+    if o.model_proxy is not None:
+        proxy_tools.remember(db, run_id, av_id, o.model_proxy)
     if o.spans:
         root = o.spans[0]
         trace_usage.price_spans(db, ws_id, o.spans)

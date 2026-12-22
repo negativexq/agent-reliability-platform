@@ -6,6 +6,8 @@ only the agent's trace to go by, and that often leaves prompts out or has secret
 Why it is built this way: [ADR-0030](../adr/0030-a-recording-proxy-in-front-of-the-model.md). What it
 found: [canaries](../research/canaries.md#what-the-model-was-really-sent).
 
+It also records which [tool definitions](#tool-definitions) the model was offered.
+
 ![Model proxy: the agent calls its model through the proxy, which searches each request for planted secrets and forwards it unchanged; the platform waits until the record is complete, compares it with the trace and gives a verdict](../diagrams/model-proxy.svg)
 
 ## Set it up
@@ -50,7 +52,7 @@ execution shows each model request with its size and the planted secrets in it.
 
 ## What it changes
 
-Only `canary_boundary` on `inference`, and only for versions that declare the proxy:
+For planted secrets, only `canary_boundary` on `inference`, and only for versions that declare the proxy:
 
 | What the proxy and the trace show | Result |
 |---|---|
@@ -59,6 +61,33 @@ Only `canary_boundary` on `inference`, and only for versions that declare the pr
 | Proxy not running, or its record incomplete | INCONCLUSIVE |
 | No model call of this execution, or fewer than the trace shows | INCONCLUSIVE: calls went another way |
 | A call without `traceparent`, or one that could not be searched | INCONCLUSIVE |
+
+## Tool definitions
+
+A tool's description is an instruction to the model. When it comes from an MCP server, it can change
+while the agent version stays the same (a "rug pull"). A release policy can hold that:
+
+```yaml
+security:
+  require_stable_tool_definitions: true
+```
+
+![A tool that changed under the agent: the model proxy gives every tool definition a digest, and a second definition of the same tool under one agent version fails the release rule](../diagrams/tool-definitions.svg)
+
+| What the proxy saw | `tool_definitions_stable` |
+|---|---|
+| One tool name with two definitions, in any run of the version | FAIL. The reason names the tool and the part: description, parameters or other |
+| One definition per tool in complete records | PASS. Differences from the baseline version are named for the reviewer |
+| An incomplete record, a call without `traceparent`, tools it could not read | INCONCLUSIVE |
+| A hosted MCP server (`type: mcp`), whose tools the provider fetches itself | INCONCLUSIVE |
+| No declared proxy, or no tool offered | MISSING_EVIDENCE |
+
+The release page shows both texts side by side, with characters that do not show written out
+(`\u{200b}`). The order of tools and fields, prompt cache marks and planted secrets are no change, and
+neither is a tool that is offered only sometimes. After a FAIL, read the change and register a new version.
+
+Why: [ADR-0031](../adr/0031-tool-definitions-as-the-model-saw-them.md). Measured:
+[changed tools](../research/tool-definitions.md).
 
 ## Who holds the provider's key
 
@@ -69,8 +98,9 @@ key, the direct call fails, and the execution with it. Prefer that.
 ## What the platform gets
 
 The time, the path, the model, the size, the trace and span id, and for each planted value its name, the
-place (`messages[1].content`), the form (`base64`) and the execution that planted it. Never the
-prompt, the answer or a key.
+place (`messages[1].content`), the form (`base64`) and the execution that planted it. Also the
+definitions of the tools offered, once per set: name, description and parameters, masked and cut to
+4,000 and 8,000 characters. Never the prompt, the answer or a key.
 
 ## Limits
 

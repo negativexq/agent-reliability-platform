@@ -63,6 +63,8 @@ Future = documented, not exposed in UI until built.
       (`security.require_canary_log_scan`)
 - [x] A recording proxy in front of the model provider: what a model was really sent
       ([ADR-0030](../adr/0030-a-recording-proxy-in-front-of-the-model.md))
+- [x] A tool that changes under an agent version, as the model proxy saw it
+      ([ADR-0031](../adr/0031-tool-definitions-as-the-model-saw-them.md))
 - [ ] Retention for the model proxy's records; other providers' APIs
 - [ ] Canaries in production data (honey records), so a monitor opens a finding on any match
 - [x] Masking in the agent: SDK `mask=`, OpenTelemetry `MaskingSpanExporter`

@@ -192,6 +192,7 @@ def tool_drift(release_id: UUID, db: Session = Depends(get_db), p: Principal = D
 def components(release_id: UUID, db: Session = Depends(get_db), p: Principal = Depends(reader)):
     """Declared vs used tools of the candidate, and components changed since the baseline version."""
     from agentrel_api.modules.evaluations.models import EvaluationRun
+    from agentrel_api.modules.model_proxy.tools import compared
     from agentrel_api.modules.security.components import component_changes, tool_inventory
 
     rel = service.get_release(db, p, release_id)
@@ -199,7 +200,11 @@ def components(release_id: UUID, db: Session = Depends(get_db), p: Principal = D
     if av is None:
         raise NotFound("agent version not found")
     run_ids = [UUID(str(r)) for r in rel.evaluation_run_ids]
-    out: dict[str, Any] = {"inventory": tool_inventory(db, p.workspace_id, run_ids, av), "baseline": None}
+    out: dict[str, Any] = {
+        "inventory": tool_inventory(db, p.workspace_id, run_ids, av),
+        "tool_definitions": compared(db, av, run_ids, rel.baseline_run_id),
+        "baseline": None,
+    }
     base_run = db.get(EvaluationRun, rel.baseline_run_id) if rel.baseline_run_id else None
     base_av = (
         db.get(AgentVersion, base_run.agent_version_id)

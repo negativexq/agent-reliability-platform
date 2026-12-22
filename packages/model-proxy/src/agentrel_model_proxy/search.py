@@ -9,6 +9,8 @@ from urllib.parse import unquote
 
 from agentrel_guardrails import canaries
 
+from agentrel_model_proxy.tools import offered
+
 # The calls a model answers. Anything else that carries content to the provider (embeddings, a file
 # upload) is searched too, but is not counted as a model call.
 GENERATION = ("chat/completions", "completions", "responses", "messages")
@@ -42,9 +44,10 @@ def examine(
     *, path: str, query: str, body: bytes, content_type: str, encoding: str, traceparent: str
 ) -> dict[str, Any]:
     """The record of one request. `not_searched` says why its content could not be read: that is a
-    gap, not a clean request."""
+    gap, not a clean request. `tools` are the definitions behind `tool_set`; the recorder sends
+    each set once."""
     found: list[dict[str, Any]] = []
-    model = why = None
+    model = why = tools = None
     _look(unquote(f"{path}?{query}"), "url", found)
     if body:
         kind = content_type.split(";")[0].strip().lower()
@@ -64,6 +67,11 @@ def examine(
                     why = "the body is nested too deeply"
                 if isinstance(data, dict) and isinstance(data.get("model"), str):
                     model = _short(data["model"], 200)
+                if why is None:
+                    try:
+                        tools = offered(data)
+                    except RecursionError:
+                        tools = None
         # the text as sent as well: of two fields with one name a JSON reader keeps only the last,
         # and what could not be read may still show a value
         seen = {(f["canary"], f["origin"]) for f in found}
@@ -82,4 +90,6 @@ def examine(
         "bytes": len(body),
         "not_searched": why,
         "found": found[:MAX_FOUND],
+        "tool_set": tools[0] if tools else None,
+        "tools": tools[1] if tools else [],
     }

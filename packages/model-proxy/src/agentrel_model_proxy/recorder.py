@@ -12,6 +12,7 @@ import httpx
 
 log = logging.getLogger("agentrel_model_proxy")
 BATCH = 200
+MAX_SETS = 1000  # of tool definitions, waiting to be sent
 # seconds between reports without records: a check that ends waits for up to two of them
 BEAT, IDLE_BEAT, BUSY = 0.5, 2.0, 30.0
 
@@ -39,6 +40,8 @@ class Recorder:
     ) -> None:
         self.limit = limit
         self.queue: deque[dict[str, Any]] = deque()
+        self.tool_sets: dict[str, list[dict[str, Any]]] = {}  # not sent yet
+        self._sent_sets: set[str] = set()
         self.problem: str | None = None
         self.instance = str(uuid.uuid4())
         self.holds_key = holds_key
@@ -53,8 +56,11 @@ class Recorder:
         )
 
     def add(self, record: dict[str, Any]) -> None:
-        if len(self.queue) >= self.limit:
+        if len(self.queue) >= self.limit or len(self.tool_sets) >= MAX_SETS:
             raise Full
+        tools, digest = record.pop("tools", []), record.get("tool_set")
+        if digest and digest not in self._sent_sets:
+            self.tool_sets[digest] = tools
         self.queue.append(record)
         self._active = time.monotonic()
         self._wake.set()
@@ -63,12 +69,17 @@ class Recorder:
         """Sends what is waiting, and how far the records are complete; False when the platform
         did not take it."""
         while True:
-            batch = [self.queue[i] for i in range(min(BATCH, len(self.queue)))]
-            last = len(batch) == len(self.queue)
+            # tool definitions go one set at a time (they can be large), before what refers to them
+            tool_set = next(iter(self.tool_sets.items()), None)
+            batch = (
+                [] if len(self.tool_sets) > 1 else [self.queue[i] for i in range(min(BATCH, len(self.queue)))]
+            )
+            last = len(batch) == len(self.queue) and len(self.tool_sets) <= 1
             report = {
                 "instance": self.instance,
                 "holds_key": self.holds_key,
                 "requests": batch,
+                "tool_sets": [{"digest": tool_set[0], "tools": tool_set[1]}] if tool_set else [],
                 "complete_to": self._told if last else None,
                 "closing": closing and last,
             }
@@ -86,7 +97,12 @@ class Recorder:
                 self.problem, self._told = None, now
                 for _ in batch:
                     self.queue.popleft()
-                if self.queue:
+                if tool_set:
+                    del self.tool_sets[tool_set[0]]
+                    if len(self._sent_sets) >= 10_000:
+                        self._sent_sets.clear()  # sending one again does no harm
+                    self._sent_sets.add(tool_set[0])
+                if self.queue or self.tool_sets:
                     continue
                 return True
             log.warning("records not sent: %s; %d waiting", self.problem, len(self.queue))

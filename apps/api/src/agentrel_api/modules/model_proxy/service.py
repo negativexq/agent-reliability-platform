@@ -27,12 +27,13 @@ from sqlalchemy.orm import Session
 from agentrel_api.core.auth import Principal
 from agentrel_api.core.db import session_scope
 from agentrel_api.core.errors import Forbidden
-from agentrel_api.modules.model_proxy.models import ModelProxy, ModelRequest
+from agentrel_api.modules.model_proxy.models import ModelProxy, ModelRequest, ModelToolSet
 from agentrel_api.modules.tracing.normalize import mask_pii
 
 MAX_REQUESTS = 2000  # of one execution, read and kept as its evidence
 ALIVE = timedelta(seconds=30)  # a proxy that has been silent for longer counts as gone
 FORGET = timedelta(days=7)
+SHA = r"^[0-9a-f]{64}$"
 STATUS_OF = 2000  # the newest requests a status counts, so its cost does not grow with the table
 
 
@@ -58,12 +59,36 @@ class RequestIn(_Strict):
     bytes: int = Field(ge=0, le=2**40)
     not_searched: str | None = Field(default=None, max_length=300)
     found: list[FoundIn] = Field(default_factory=list, max_length=100)
+    tool_set: str | None = Field(default=None, pattern=SHA)  # None: its tools could not be told
+
+
+class ToolParts(_Strict):
+    """A digest of each part, so that a change can be named also where the text is cut."""
+
+    description: str = Field(pattern=SHA)
+    parameters: str = Field(pattern=SHA)
+    other: str = Field(pattern=SHA)
+
+
+class ToolIn(_Strict):
+    name: str = Field(max_length=300)
+    digest: str = Field(pattern=SHA)
+    parts: ToolParts
+    description: str = Field(default="", max_length=5000)
+    parameters: str = Field(default="", max_length=10_000)
+    remote: bool = False  # a server whose tools the provider fetches: their definitions are not seen
+
+
+class ToolSetIn(_Strict):
+    digest: str = Field(pattern=SHA)
+    tools: list[ToolIn] = Field(max_length=500)
 
 
 class ReportIn(_Strict):
     instance: UUID
     holds_key: bool = False
     requests: list[RequestIn] = Field(default_factory=list, max_length=500)
+    tool_sets: list[ToolSetIn] = Field(default_factory=list, max_length=10)
     # the `now` of an earlier answer: everything received before it is delivered with this report
     complete_to: AwareDatetime | None = None
     closing: bool = False  # the proxy stops, with nothing left to send
@@ -79,6 +104,31 @@ def add(db: Session, p: Principal, body: ReportIn) -> dict[str, Any]:
     if agent_id is None:
         # an agent's own key must not be able to say what the proxy saw
         raise Forbidden("only a model proxy key can send these records")
+    if body.tool_sets:
+        db.execute(
+            insert(ModelToolSet)
+            .values(
+                [
+                    {
+                        "id": uuid4(),
+                        "workspace_id": p.workspace_id,
+                        "agent_id": agent_id,
+                        "digest": s.digest,
+                        "tools": [
+                            {
+                                **t.model_dump(),
+                                "name": _clean(t.name)[:300],
+                                "description": _clean(t.description)[:5000],
+                                "parameters": _clean(t.parameters)[:10_000],
+                            }
+                            for t in s.tools
+                        ],
+                    }
+                    for s in {s.digest: s for s in body.tool_sets}.values()
+                ]
+            )
+            .on_conflict_do_nothing(index_elements=["agent_id", "digest"])
+        )
     if body.requests:
         db.execute(
             insert(ModelRequest)
@@ -106,6 +156,7 @@ def add(db: Session, p: Principal, body: ReportIn) -> dict[str, Any]:
                             }
                             for f in r.found
                         ],
+                        "tool_set": r.tool_set,
                     }
                     for r in body.requests
                 ]
@@ -153,6 +204,7 @@ def _request_out(r: ModelRequest) -> dict[str, Any]:
         "bytes": r.bytes,
         "not_searched": r.not_searched,
         "found": r.found,
+        "tool_set": r.tool_set,
         "sent_at": r.sent_at.isoformat(),
     }
 

@@ -124,6 +124,7 @@ function PolicyRules({ def }: { def: any }) {
     ...Object.entries(def.security?.max_findings ?? {}).map(([k, v]: any) => ["security", `${k} findings`, `≤ ${v}`] as [string, string, string]),
     ...(def.security?.require_guardrail_policy ? [["security", "guardrail policy", "required"] as [string, string, string]] : []),
     ...(def.security?.require_canary_log_scan ? [["security", "canary log scan", "required, no planted secret found"] as [string, string, string]] : []),
+    ...(def.security?.require_stable_tool_definitions ? [["security", "tool definitions", "unchanged under the version"] as [string, string, string]] : []),
     ...(def.judges?.require_calibration ? [["judges", "calibration", [def.judges.min_agreement != null && `agreement ≥ ${def.judges.min_agreement}`, def.judges.min_kappa != null && `κ ≥ ${def.judges.min_kappa}`, def.judges.max_false_pass_rate != null && `false passes ≤ ${def.judges.max_false_pass_rate}`, `${def.judges.min_items}+ labelled items`].filter(Boolean).join(", ")] as [string, string, string]] : []),
     ...(def.mutation?.required || def.mutation?.min_score != null ? [["mutation", "mutation run", `${def.mutation.required ? "required" : "optional"}${def.mutation.min_score != null ? `, mutants caught ≥ ${def.mutation.min_score}` : ""}`] as [string, string, string]] : []),
     ...Object.entries(def.mutation?.categories ?? {}).map(([k, v]: any) => ["mutation", `mutants: ${k}`, `caught ≥ ${v.min_score}`] as [string, string, string]),

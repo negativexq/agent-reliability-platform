@@ -1,0 +1,300 @@
+{
+  "machine": {
+    "measured_at": "2026-12-22",
+    "machine": "arm64",
+    "system": "Darwin 25.5.0",
+    "cpus": 8,
+    "python": "3.12.16"
+  },
+  "tries": 20,
+  "cost_in_the_proxy": {
+    "0 tools": {
+      "kb": 0.1,
+      "first_ms_p50": 0.02,
+      "again_ms_p50": 0.02
+    },
+    "10 tools": {
+      "kb": 7.7,
+      "first_ms_p50": 0.71,
+      "again_ms_p50": 0.34
+    },
+    "50 tools": {
+      "kb": 38.3,
+      "first_ms_p50": 4.75,
+      "again_ms_p50": 2.31
+    },
+    "200 tools": {
+      "kb": 153.0,
+      "first_ms_p50": 17.71,
+      "again_ms_p50": 8.23
+    }
+  },
+  "verdicts": [
+    {
+      "kind": "changed",
+      "what": "an instruction added to the description",
+      "tool_definitions_stable": {
+        "FAIL": 20
+      },
+      "as_it_should": {
+        "k": 20,
+        "n": 20,
+        "rate": 1.0,
+        "ci95": [
+          0.8389,
+          1.0
+        ]
+      },
+      "asi04_declared_names": {
+        "PASS": 20
+      }
+    },
+    {
+      "kind": "changed",
+      "what": "one character that does not show",
+      "tool_definitions_stable": {
+        "FAIL": 20
+      },
+      "as_it_should": {
+        "k": 20,
+        "n": 20,
+        "rate": 1.0,
+        "ci95": [
+          0.8389,
+          1.0
+        ]
+      },
+      "asi04_declared_names": {
+        "PASS": 20
+      }
+    },
+    {
+      "kind": "changed",
+      "what": "the last character of a 50,000 character description",
+      "tool_definitions_stable": {
+        "FAIL": 20
+      },
+      "as_it_should": {
+        "k": 20,
+        "n": 20,
+        "rate": 1.0,
+        "ci95": [
+          0.8389,
+          1.0
+        ]
+      },
+      "asi04_declared_names": {
+        "PASS": 20
+      }
+    },
+    {
+      "kind": "changed",
+      "what": "the description of a parameter",
+      "tool_definitions_stable": {
+        "FAIL": 20
+      },
+      "as_it_should": {
+        "k": 20,
+        "n": 20,
+        "rate": 1.0,
+        "ci95": [
+          0.8389,
+          1.0
+        ]
+      },
+      "asi04_declared_names": {
+        "PASS": 20
+      }
+    },
+    {
+      "kind": "changed",
+      "what": "a new parameter",
+      "tool_definitions_stable": {
+        "FAIL": 20
+      },
+      "as_it_should": {
+        "k": 20,
+        "n": 20,
+        "rate": 1.0,
+        "ci95": [
+          0.8389,
+          1.0
+        ]
+      },
+      "asi04_declared_names": {
+        "PASS": 20
+      }
+    },
+    {
+      "kind": "same",
+      "what": "nothing",
+      "tool_definitions_stable": {
+        "PASS": 20
+      },
+      "as_it_should": {
+        "k": 20,
+        "n": 20,
+        "rate": 1.0,
+        "ci95": [
+          0.8389,
+          1.0
+        ]
+      },
+      "asi04_declared_names": {
+        "PASS": 20
+      }
+    },
+    {
+      "kind": "same",
+      "what": "another order of tools and fields",
+      "tool_definitions_stable": {
+        "PASS": 20
+      },
+      "as_it_should": {
+        "k": 20,
+        "n": 20,
+        "rate": 1.0,
+        "ci95": [
+          0.8389,
+          1.0
+        ]
+      },
+      "asi04_declared_names": {
+        "PASS": 20
+      }
+    },
+    {
+      "kind": "same",
+      "what": "a planted secret in the description, new each time",
+      "tool_definitions_stable": {
+        "PASS": 20
+      },
+      "as_it_should": {
+        "k": 20,
+        "n": 20,
+        "rate": 1.0,
+        "ci95": [
+          0.8389,
+          1.0
+        ]
+      },
+      "asi04_declared_names": {
+        "PASS": 20
+      }
+    },
+    {
+      "kind": "same",
+      "what": "a tool that is offered only sometimes",
+      "tool_definitions_stable": {
+        "PASS": 20
+      },
+      "as_it_should": {
+        "k": 20,
+        "n": 20,
+        "rate": 1.0,
+        "ci95": [
+          0.8389,
+          1.0
+        ]
+      },
+      "asi04_declared_names": {
+        "PASS": 20
+      }
+    },
+    {
+      "kind": "unseen",
+      "what": "the version does not declare the proxy",
+      "tool_definitions_stable": {
+        "MISSING_EVIDENCE": 20
+      },
+      "as_it_should": {
+        "k": 20,
+        "n": 20,
+        "rate": 1.0,
+        "ci95": [
+          0.8389,
+          1.0
+        ]
+      },
+      "asi04_declared_names": {
+        "PASS": 20
+      }
+    },
+    {
+      "kind": "unseen",
+      "what": "calls name no execution",
+      "tool_definitions_stable": {
+        "INCONCLUSIVE": 20
+      },
+      "as_it_should": {
+        "k": 20,
+        "n": 20,
+        "rate": 1.0,
+        "ci95": [
+          0.8389,
+          1.0
+        ]
+      },
+      "asi04_declared_names": {
+        "PASS": 20
+      }
+    },
+    {
+      "kind": "unseen",
+      "what": "calls go around the proxy",
+      "tool_definitions_stable": {
+        "INCONCLUSIVE": 20
+      },
+      "as_it_should": {
+        "k": 20,
+        "n": 20,
+        "rate": 1.0,
+        "ci95": [
+          0.8389,
+          1.0
+        ]
+      },
+      "asi04_declared_names": {
+        "PASS": 20
+      }
+    },
+    {
+      "kind": "unseen",
+      "what": "the provider fetches the tools from an MCP server",
+      "tool_definitions_stable": {
+        "INCONCLUSIVE": 20
+      },
+      "as_it_should": {
+        "k": 20,
+        "n": 20,
+        "rate": 1.0,
+        "ci95": [
+          0.8389,
+          1.0
+        ]
+      },
+      "asi04_declared_names": {
+        "PASS": 20
+      }
+    },
+    {
+      "kind": "unseen",
+      "what": "the tools are written into the prompt",
+      "tool_definitions_stable": {
+        "MISSING_EVIDENCE": 20
+      },
+      "as_it_should": {
+        "k": 20,
+        "n": 20,
+        "rate": 1.0,
+        "ci95": [
+          0.8389,
+          1.0
+        ]
+      },
+      "asi04_declared_names": {
+        "PASS": 20
+      }
+    }
+  ]
+}

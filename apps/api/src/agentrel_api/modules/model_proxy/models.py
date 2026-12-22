@@ -60,3 +60,31 @@ class ModelRequest(IdMixin, Base):
     bytes: Mapped[int] = mapped_column(BigInteger)
     not_searched: Mapped[str | None] = mapped_column(String(300))  # why its content was not searched
     found: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)  # [{canary, origin, path, form}]
+    # the tool definitions it offered (`ModelToolSet.digest`); None when they could not be told
+    tool_set: Mapped[str | None] = mapped_column(String(64))
+
+
+class ModelToolSet(IdMixin, Base):
+    """The tool definitions of a model request, kept once per agent and digest. Immutable (DB
+    trigger)."""
+
+    __tablename__ = "model_tool_sets"
+    __table_args__ = (UniqueConstraint("agent_id", "digest"),)
+    workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
+    agent_id: Mapped[UUID] = mapped_column(ForeignKey("agents.id", ondelete="CASCADE"))
+    digest: Mapped[str] = mapped_column(String(64))
+    tools: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)  # `service.ToolIn`
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class RunToolSet(Base):
+    """Which tool sets the executions of a run offered their model."""
+
+    __tablename__ = "run_tool_sets"
+    __table_args__ = (Index("ix_run_tool_sets_version", "agent_version_id"),)
+    run_id: Mapped[UUID] = mapped_column(
+        ForeignKey("evaluation_runs.id", ondelete="CASCADE"), primary_key=True
+    )
+    digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    agent_version_id: Mapped[UUID] = mapped_column(ForeignKey("agent_versions.id", ondelete="CASCADE"))
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
