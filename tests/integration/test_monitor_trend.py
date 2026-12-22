@@ -18,18 +18,21 @@ BAD = {"amount": 15000, "approval_id": None}
 def test_a_monitor_trend_buckets_its_checked_traces(api, worker, online):
     m = _monitor(api)
     now = datetime.now(UTC)
+    # Mid-hour: the traces are seconds apart and must not fall on both sides of a full hour.
+    mid = now.replace(minute=30, second=0)
     # three hours ago: 4 good v1 traces; one hour ago: 2 good, 2 bad v2 traces
     for i in range(4):
-        _ingest(api, online["1.0.0"], now - timedelta(hours=3, seconds=-i), GOOD)
+        _ingest(api, online["1.0.0"], mid - timedelta(hours=3, seconds=-i), GOOD)
     for i, refund in enumerate((GOOD, GOOD, BAD, BAD)):
-        _ingest(api, online["2.0.0"], now - timedelta(hours=1, seconds=-i), refund)
+        _ingest(api, online["2.0.0"], mid - timedelta(hours=1, seconds=-i), refund)
     worker.drain()
 
     t = api.get(f"/monitors/{m['slug']}/trend")
     assert t["window"] == "24h" and t["bucket_seconds"] == 3600 and len(t["series"]) == 24
     assert t["monitor_version"] == 1
     starts = [datetime.fromisoformat(b["t"]) for b in t["series"]]
-    assert starts == sorted(starts) and starts[-1] <= now < starts[-1] + timedelta(hours=1)
+    assert starts == sorted(starts)
+    assert starts[-1] <= datetime.now(UTC) and now < starts[-1] + timedelta(hours=1)
 
     filled = [b for b in t["series"] if b["decided"]]
     assert [(b["passed"], b["failed"]) for b in filled] == [(4, 0), (2, 2)]
