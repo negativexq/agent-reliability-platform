@@ -18,7 +18,8 @@ def record(
     resource_version: str | None = None,
     data: dict[str, Any] | None = None,
 ) -> None:
-    """Adds an audit event to the caller's transaction (committed with the change itself)."""
+    """Adds an audit event to the caller's transaction (committed with the change itself). A change
+    made through an MCP tool says so: a person may not have typed it."""
     db.add(
         AuditEvent(
             workspace_id=workspace_id or principal.workspace_id,  # type: ignore[union-attr]
@@ -28,6 +29,6 @@ def record(
             resource_id=str(resource_id),
             resource_version=resource_version,
             correlation_id=correlation_id.get(),
-            data=data or {},
+            data={**(data or {}), **({"via": "mcp"} if principal and principal.via_mcp else {})},
         )
     )

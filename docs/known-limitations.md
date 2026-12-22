@@ -41,6 +41,9 @@ Stated plainly so nobody mistakes them for features.
   decided (a session that went on after it closed): a decision they no longer support becomes
   `INCONCLUSIVE` again. The argument digest is kept on the span after masking: an argument with few
   possible values could be guessed from it.
+- **The gateway passes an MCP server's tool descriptions on as they come.** It does not pin them, so
+  a changed description reaches a live agent. The model proxy and `tool_definitions_stable`
+  (ADR-0031) catch the change in a test run, not in production traffic.
 - **MCP through the gateway covers tool calls only** (ADR-0021 stage 5). Upstream
   attestations, tools that ask the user for input during a call (elicitation, sampling),
   resources and prompts are not passed through. The agent authenticates at the gateway with a
@@ -288,7 +291,10 @@ Stated plainly so nobody mistakes them for features.
 
 - No production guardrail service, red-team generation, SSO or multi-region.
 - **API keys and console sessions only** (both stored as SHA-256; keys shown once,
-  workspace-scoped). No OIDC/SAML, no key expiry or scopes beyond role. The console's session
+  workspace-scoped). No OIDC/SAML. A key may end and may be for one use (MCP, CI, traces,
+  a model proxy; ADR-0032), but there is no finer choice of permissions, no reminder before a key
+  ends, and keys made before have full access until someone replaces them. A full key in an agent's
+  hands can do what its member can, approving a release included. The console's session
   cookie needs the console and the API on the same site (ADR-0026). Admins cannot list or end
   other members' sessions; revoking the member's keys or membership cuts them off.
 - **Members join through links, not email** (ADR-0027): the admin passes on the invite or

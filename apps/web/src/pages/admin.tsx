@@ -387,26 +387,57 @@ function ConnectionForm() {
   );
 }
 
+/** Keys for one use. None can approve a release, sign in or handle keys (core/auth.py). */
+const KEY_USES = [
+  { value: "mcp:read", option: "MCP: read only", short: "MCP, read only", hint: "For a coding agent. It works on the MCP endpoint and opens nothing in the REST API." },
+  { value: "mcp:write", option: "MCP: read, and the write tools", short: "MCP, write tools", hint: "For a coding agent you let save scenarios, start runs and handle findings. It works on the MCP endpoints only and can never approve a release." },
+  { value: "ci", option: "CI: run evaluations and ask the gate", short: "CI", hint: "For a pipeline. It works as an engineer at most, and can never approve a release, sign in or make keys." },
+];
+const expired = (k: any) => !!k.expires_at && new Date(k.expires_at) <= new Date();
+const endDay = (at: string | number) => new Date(at).toLocaleDateString(LOCALE, { month: "short", day: "numeric", year: "numeric" });
+const timeLeft = (at: string) => {
+  const hours = Math.ceil((new Date(at).getTime() - Date.now()) / 3_600_000);
+  return hours <= 0 ? "ended" : hours <= 24 ? `in ${hours} h` : `in ${Math.ceil(hours / 24)} days`;
+};
+/** The day a key stops working, in words; amber in its last week, while it can still be replaced. */
+function KeyEnd({ k }: { k: any }) {
+  if (k.revoked_at) return <span className="text-faint">–</span>;
+  if (!k.expires_at) return <span className="text-muted">Never</span>;
+  const soon = new Date(k.expires_at).getTime() - Date.now() < 7 * 86_400_000;
+  return (
+    <div title={dt(k.expires_at)}>
+      <div className="whitespace-nowrap text-muted">{endDay(k.expires_at)}</div>
+      <div className={cx("text-[11.5px]", soon ? "text-warn" : "text-faint")}>{timeLeft(k.expires_at)}</div>
+    </div>
+  );
+}
+
 function NewKeyButton({ isAdmin }: { isAdmin: boolean }) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
-  // what the key may do: "" (all its member may), or "telemetry:<agent>" or "proxy:<agent>"
+  // what the key may do: "" (all its member may), a use ("mcp:read", "mcp:write", "ci"), or
+  // "telemetry:<agent>" or "proxy:<agent>"
   const [use, setUse] = useState("");
+  // days until the key ends; null: not chosen, so what suits its use
+  const [chosenDays, setDays] = useState<string | null>(null);
   const [what, agent] = [use.split(":")[0], use.slice(use.indexOf(":") + 1)];
+  // a component that sends records would fall silent on the day its key ends
+  const days = chosenDays ?? (what === "telemetry" || what === "proxy" ? "" : "90");
+  const oneUse = KEY_USES.find((u) => u.value === use);
   const qc = useQueryClient();
   const members = useQuery({ queryKey: ["members"], queryFn: () => api("/members"), enabled: isAdmin && open });
   const agents = useQuery({ queryKey: ["agents", "key-form"], queryFn: () => api("/agents"), enabled: open });
   const agentRows: any[] = Array.isArray(agents.data) ? agents.data : (agents.data as any)?.items ?? [];
-  const create = useMutation({ meta: { success: "API key created" }, mutationFn: () => post("/api-keys", { name, email: email || null, telemetry_agent: what === "telemetry" ? agent : null, model_proxy_agent: what === "proxy" ? agent : null }), onSuccess: () => qc.invalidateQueries({ queryKey: ["api-keys"] }) });
-  const close = () => { setOpen(false); setName(""); setEmail(""); setUse(""); create.reset(); };
+  const create = useMutation({ meta: { success: "API key created" }, mutationFn: () => post("/api-keys", { name, email: email || null, telemetry_agent: what === "telemetry" ? agent : null, model_proxy_agent: what === "proxy" ? agent : null, use: oneUse?.value ?? null, expires_in_days: days ? Number(days) : null }), onSuccess: () => qc.invalidateQueries({ queryKey: ["api-keys"] }) });
+  const close = () => { setOpen(false); setName(""); setEmail(""); setUse(""); setDays(null); create.reset(); };
   return (
     <>
       <Button variant="primary" onClick={() => setOpen(true)}>New API key</Button>
       <Dialog open={open} onClose={close} title={create.data ? "Copy your new key" : "New API key"}>
         {create.data ? (
           <div className="space-y-4">
-            <p className="text-[13px] text-muted">{create.data.warning}</p>
+            <p className="text-[13px] text-muted">{create.data.warning} {create.data.expires_at ? <>It works until <span className="font-medium text-fg">{endDay(create.data.expires_at)}</span>.</> : "It does not expire."}</p>
             <div className="rounded-lg border border-warn/40 bg-warn/5 px-3 py-2.5"><Mono copy={create.data.key} className="break-all text-fg">{create.data.key}</Mono></div>
             <div className="flex justify-end"><Button variant="primary" onClick={close}>I've copied it</Button></div>
           </div>
@@ -418,14 +449,25 @@ function NewKeyButton({ isAdmin }: { isAdmin: boolean }) {
                 <Select value={email} onChange={(e) => setEmail(e.target.value)}><option value="">Myself</option>{(members.data ?? []).map((m: any) => <option key={m.email} value={m.email}>{m.email} ({m.role})</option>)}</Select>
               </div>
             )}
-            <div><Label hint="for a component running next to an agent">Access</Label>
-              <Select value={use} onChange={(e) => setUse(e.target.value)}>
+            <div><Label hint="as little as its use needs">Access</Label>
+              <Select aria-label="Access" value={use} onChange={(e) => setUse(e.target.value)}>
                 <option value="">Full access of the member's role</option>
+                {KEY_USES.map((u) => <option key={u.value} value={u.value}>{u.option}</option>)}
                 {agentRows.map((a: any) => <option key={a.id} value={`telemetry:${a.slug}`}>Only send traces of {a.slug}</option>)}
                 {agentRows.map((a: any) => <option key={a.id} value={`proxy:${a.slug}`}>Only the model proxy of {a.slug}</option>)}
               </Select>
+              {oneUse && <p className="mt-1.5 text-[12px] text-muted">{oneUse.hint}</p>}
               {what === "proxy" && <p className="mt-1.5 text-[12px] text-muted">For <span className="mono">agentrel-model-proxy</span> in front of {agent}'s model. It can report what the proxy saw, and nothing else. Keep it from the agent: with it, the agent could report for the proxy.</p>}
               {what === "telemetry" && <p className="mt-1.5 text-[12px] text-muted">This key can send traces that name a version of {agent}, and nothing else: no reading, no other agent.</p>}
+            </div>
+            <div><Label hint="a leaked key stops by itself">Expires</Label>
+              <Select aria-label="Expires" value={days} onChange={(e) => setDays(e.target.value)}>
+                <option value="30">In 30 days</option>
+                <option value="90">In 90 days</option>
+                <option value="365">In a year</option>
+                <option value="">Never, until revoked</option>
+              </Select>
+              {days && <p className="mt-1.5 text-[12px] text-muted">Works until {endDay(Date.now() + Number(days) * 86_400_000)}. Clients using it get 401 after that.</p>}
             </div>
             {create.error && <ErrorState error={create.error} />}
             <div className="flex justify-end gap-2"><Button type="button" onClick={close}>Cancel</Button><Button type="submit" variant="primary" disabled={!name || create.isPending}>{create.isPending ? "Creating…" : "Create key"}</Button></div>
@@ -449,10 +491,11 @@ function ApiKeysTable({ meKeyId }: { meKeyId?: string }) {
         return (
           <div className="overflow-hidden rounded-xl border border-line bg-panel">
             <DataTable data={shown} dense empty="No active keys" columns={[
-              { header: "Name", accessorKey: "name", cell: ({ row }) => <div className="min-w-0"><div className={cx("truncate", row.original.revoked_at ? "text-faint line-through" : "font-medium")} title={row.original.name}>{row.original.name}</div><div className="text-[11.5px] text-faint [overflow-wrap:anywhere]"><span className="mono">{row.original.prefix}…</span>{row.original.telemetry_agent && <span> · traces of {row.original.telemetry_agent.slug ?? "a deleted agent"} only</span>}{row.original.model_proxy_agent && <span> · model proxy of {row.original.model_proxy_agent.slug ?? "a deleted agent"} only</span>}{row.original.gateway && <span> · receipts of gateway {row.original.gateway.name ?? "(deleted)"} only</span>}</div><div className="truncate text-[11.5px] text-faint xl:hidden" title={row.original.user}>{row.original.last_used_at ? `used ${ago(row.original.last_used_at)}` : "never used"} · {row.original.user}</div></div> },
-              { header: "Member", accessorKey: "user", meta: { width: "12rem", hideBelow: "xl" }, cell: (c) => <span className="block truncate text-muted" title={c.getValue()}>{c.getValue()}</span> },
-              { header: "Last used", accessorKey: "last_used_at", meta: { width: "6.5rem", hideBelow: "xl" }, cell: ({ row }) => <span className="text-muted" title={`Created ${dt(row.original.created_at)}`}>{row.original.last_used_at ? ago(row.original.last_used_at) : "never"}</span> },
-              { header: "Status", id: "s", meta: { width: "7.5rem" }, cell: ({ row }) => row.original.revoked_at ? <Badge tone="fail">revoked</Badge> : row.original.id === meKeyId ? <Badge tone="info">your session</Badge> : <Badge tone="pass">active</Badge> },
+              { header: "Name", accessorKey: "name", cell: ({ row }) => <div className="min-w-0"><div className={cx("truncate", row.original.revoked_at ? "text-faint line-through" : "font-medium")} title={row.original.name}>{row.original.name}</div><div className="text-[11.5px] text-faint [overflow-wrap:anywhere]"><span className="mono">{row.original.prefix}…</span>{row.original.use && <span> · {KEY_USES.find((u) => u.value === row.original.use)?.short}</span>}{row.original.telemetry_agent && <span> · traces of {row.original.telemetry_agent.slug ?? "a deleted agent"} only</span>}{row.original.model_proxy_agent && <span> · model proxy of {row.original.model_proxy_agent.slug ?? "a deleted agent"} only</span>}{row.original.gateway && <span> · receipts of gateway {row.original.gateway.name ?? "(deleted)"} only</span>}</div><div className="truncate text-[11.5px] text-faint xl:hidden" title={row.original.user}><span className="lg:hidden">{row.original.revoked_at ? "revoked · " : expired(row.original) ? "expired · " : row.original.id === meKeyId ? "your session · " : ""}</span>{row.original.last_used_at ? `used ${ago(row.original.last_used_at)}` : "never used"} · {row.original.user}</div></div> },
+              { header: "Member", accessorKey: "user", meta: { width: "10.5rem", hideBelow: "xl" }, cell: (c) => <span className="block truncate text-muted" title={c.getValue()}>{c.getValue()}</span> },
+              { header: "Last used", accessorKey: "last_used_at", meta: { width: "5.75rem", hideBelow: "xl" }, cell: ({ row }) => <span className="text-muted" title={`Created ${dt(row.original.created_at)}`}>{row.original.last_used_at ? ago(row.original.last_used_at) : "never"}</span> },
+              { header: "Expires", accessorKey: "expires_at", meta: { width: "7rem", narrow: "6.25rem" }, cell: ({ row }) => <KeyEnd k={row.original} /> },
+              { header: "Status", id: "s", meta: { width: "7rem", hideBelow: "lg" }, cell: ({ row }) => row.original.revoked_at ? <Badge tone="fail">revoked</Badge> : expired(row.original) ? <Badge tone="warn">expired</Badge> : row.original.id === meKeyId ? <Badge tone="info">your session</Badge> : <Badge tone="pass">active</Badge> },
               { header: "", id: "a", meta: { width: "5.5rem" }, cell: ({ row }) => <div className="flex justify-end">{!row.original.revoked_at && row.original.id !== meKeyId && <Button size="sm" variant="danger" disabled={revoke.isPending} onClick={async () => { if (await confirmAction({ title: `Revoke "${row.original.name}"?`, body: "Clients using this key get 401 from now on. A revoked key cannot be restored; create a new one instead.", confirmLabel: "Revoke key" })) revoke.mutate(row.original.id); }}>Revoke</Button>}</div> },
             ]} />
             {revoked > 0 && (

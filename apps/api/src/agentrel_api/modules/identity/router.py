@@ -11,7 +11,7 @@ import threading
 import time
 from collections import deque
 from datetime import timedelta
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from agentrel_guardrails import pii
@@ -31,9 +31,11 @@ from agentrel_api.core.auth import (
     hash_key,
     model_proxy_agent_of,
     origin_allowed,
+    person,
     reader,
     require,
     telemetry_agent_of,
+    use_of,
 )
 from agentrel_api.core.config import get_settings
 from agentrel_api.core.db import get_db, utcnow
@@ -62,7 +64,9 @@ def key_out(
         "telemetry_agent": {"id": agent_id, "slug": agent_slug} if agent_id else None,
         "model_proxy_agent": {"id": proxy_of, "slug": agent_slug} if proxy_of else None,
         "gateway": {"id": gateway_id, "name": gateway_name} if gateway_id else None,
+        "use": use_of(k.scopes),
         "created_at": k.created_at,
+        "expires_at": k.expires_at,
         "last_used_at": k.last_used_at,
         "revoked_at": k.revoked_at,
     }
@@ -207,10 +211,10 @@ def sign_in(
 
 @router.post("/auth/session")
 def open_session_with_key(
-    request: Request, response: Response, p: Principal = Depends(reader), db: Session = Depends(get_db)
+    request: Request, response: Response, p: Principal = Depends(person), db: Session = Depends(get_db)
 ) -> dict[str, Any]:
     """Opens a console session for the API key this request is sent with, so the console never
-    keeps the key. Telemetry and gateway keys are refused by `reader`: they are not people."""
+    keeps the key. Keys for one use are refused by `person`: they are not people."""
     _refuse_foreign_origin(request)
     if p.session_id is not None:
         raise ValidationFailed("send an API key to open a session, not a session")
@@ -231,7 +235,7 @@ def open_session_with_key(
 
 @router.post("/auth/sign-out")
 def sign_out(
-    response: Response, p: Principal = Depends(reader), db: Session = Depends(get_db)
+    response: Response, p: Principal = Depends(person), db: Session = Depends(get_db)
 ) -> dict[str, Any]:
     """Ends the console session this request came with. API keys are left alone: revoke one in
     the API keys list."""
@@ -281,7 +285,7 @@ def list_sessions(p: Principal = Depends(reader), db: Session = Depends(get_db))
 
 @router.delete("/auth/sessions/{session_id}")
 def revoke_session(
-    session_id: UUID, response: Response, p: Principal = Depends(reader), db: Session = Depends(get_db)
+    session_id: UUID, response: Response, p: Principal = Depends(person), db: Session = Depends(get_db)
 ) -> dict[str, Any]:
     """Ends one of the caller's sessions. Ending the current one is signing out."""
     session = db.get(ConsoleSession, session_id, with_for_update=True)
@@ -297,7 +301,7 @@ def revoke_session(
 
 
 @router.post("/auth/sessions/revoke-others")
-def revoke_other_sessions(p: Principal = Depends(reader), db: Session = Depends(get_db)) -> dict[str, Any]:
+def revoke_other_sessions(p: Principal = Depends(person), db: Session = Depends(get_db)) -> dict[str, Any]:
     """Signs the caller out everywhere else: every session but the one this request came with
     (with an API key, every session)."""
     query = _active_sessions(p)
@@ -323,6 +327,7 @@ def me(p: Principal = Depends(reader), db: Session = Depends(get_db)) -> dict[st
         "role": p.role,
         "workspace_id": p.workspace_id,
         "api_key_id": p.api_key_id,
+        "use": p.use,
         "session": _session_out(session, p.email, name, p.role)["session"] if session else None,
     }
 
@@ -409,7 +414,11 @@ def workspace(p: Principal = Depends(reader), db: Session = Depends(get_db)) -> 
         "created_at": ws.created_at,
         "usage": {
             "members": count(Membership),
-            "active_api_keys": count(ApiKey, ApiKey.revoked_at.is_(None)),
+            "active_api_keys": count(
+                ApiKey,
+                ApiKey.revoked_at.is_(None),
+                or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > utcnow()),
+            ),
             "agents": count(Agent, Agent.archived_at.is_(None)),
             "datasets": count(Dataset),
             "test_suites": count(TestSuite),
@@ -493,16 +502,22 @@ class KeyIn(BaseModel):
         description="agent slug or id: a key for the proxy in front of this agent's model provider, which "
         "can only send what the proxy saw (engineer or higher)",
     )
+    use: Literal["mcp:read", "mcp:write", "ci"] | None = Field(
+        default=None,
+        description="a key for one use: the MCP endpoints (to read, or with the write tools), or a CI "
+        "pipeline. It cannot approve a release, decide an approval, sign in or handle keys",
+    )
+    expires_in_days: int | None = Field(default=None, ge=1, le=3650, description="omitted: until revoked")
 
     @model_validator(mode="after")
     def _one_use(self) -> "KeyIn":
-        if self.telemetry_agent and self.model_proxy_agent:
-            raise ValueError("a key sends traces or a model proxy's records, not both")
+        if sum(map(bool, (self.telemetry_agent, self.model_proxy_agent, self.use))) > 1:
+            raise ValueError("a key has one use: telemetry_agent, model_proxy_agent or use")
         return self
 
 
 @router.post("/api-keys", status_code=201)
-def create_key(body: KeyIn, p: Principal = Depends(reader), db: Session = Depends(get_db)) -> dict[str, Any]:
+def create_key(body: KeyIn, p: Principal = Depends(person), db: Session = Depends(get_db)) -> dict[str, Any]:
     target_email = (body.email or p.email).lower()
     if target_email != p.email.lower() and not p.has_role("admin"):
         raise Forbidden("only admins can create keys for other members")
@@ -534,6 +549,8 @@ def create_key(body: KeyIn, p: Principal = Depends(reader), db: Session = Depend
         agent = db.scalar(select(Agent).where(Agent.workspace_id == p.workspace_id, cond))
         if agent is None:
             raise NotFound(f"agent '{ref}' not found")
+    if body.use in ("mcp:write", "ci") and ROLE_RANK[membership.role] < ROLE_RANK["engineer"]:
+        raise Forbidden("this key makes changes, which needs the engineer role or higher")
     raw = generate_key()
     k = ApiKey(
         workspace_id=p.workspace_id,
@@ -541,7 +558,8 @@ def create_key(body: KeyIn, p: Principal = Depends(reader), db: Session = Depend
         name=body.name,
         prefix=raw[:11],
         key_hash=hash_key(raw),
-        scopes=[f"{scope}{agent.id}"] if agent else [],
+        scopes=[f"{scope}{agent.id}"] if agent else [body.use] if body.use else [],
+        expires_at=utcnow() + timedelta(days=body.expires_in_days) if body.expires_in_days else None,
     )
     db.add(k)
     db.flush()
@@ -551,7 +569,13 @@ def create_key(body: KeyIn, p: Principal = Depends(reader), db: Session = Depend
         "api_key.create",
         "api_key",
         k.id,
-        data={"name": body.name, "user": target_email, **({use: agent.slug} if agent else {})},
+        data={
+            "name": body.name,
+            "user": target_email,
+            **({use: agent.slug} if agent else {}),
+            **({"use": body.use} if body.use else {}),
+            **({"expires_in_days": body.expires_in_days} if body.expires_in_days else {}),
+        },
     )
     db.commit()
     return {
@@ -562,7 +586,7 @@ def create_key(body: KeyIn, p: Principal = Depends(reader), db: Session = Depend
 
 
 @router.delete("/api-keys/{key_id}")
-def revoke_key(key_id: UUID, p: Principal = Depends(reader), db: Session = Depends(get_db)) -> dict[str, Any]:
+def revoke_key(key_id: UUID, p: Principal = Depends(person), db: Session = Depends(get_db)) -> dict[str, Any]:
     k = db.get(ApiKey, key_id, with_for_update=True)
     if k is None or k.workspace_id != p.workspace_id:
         raise NotFound("API key not found")

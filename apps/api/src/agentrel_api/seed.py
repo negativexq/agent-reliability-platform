@@ -1,4 +1,4 @@
-"""Idempotent identity bootstrap: `python -m agentrel_api.seed [create-key EMAIL ROLE]`.
+"""Idempotent identity bootstrap: `python -m agentrel_api.seed [create-key EMAIL ROLE ...]`.
 
 Creates the `demo` workspace with an admin and a reviewer. API keys are taken from
 AGENTREL_BOOTSTRAP_ADMIN_KEY / AGENTREL_BOOTSTRAP_REVIEWER_KEY when set (development only),
@@ -6,14 +6,15 @@ otherwise generated and printed once. Keys are stored only as hashes.
 AGENTREL_BOOTSTRAP_ADMIN_PASSWORD, when set, becomes the admin's console sign-in password.
 """
 
-import sys
+import argparse
+from datetime import timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from agentrel_api.core.auth import generate_key, hash_key
+from agentrel_api.core.auth import ROLE_RANK, USE_SCOPES, generate_key, hash_key
 from agentrel_api.core.config import get_settings
-from agentrel_api.core.db import session_scope
+from agentrel_api.core.db import session_scope, utcnow
 from agentrel_api.core.passwords import hash_password, verify_password
 from agentrel_api.modules.identity.models import ApiKey, Membership, User, Workspace
 
@@ -93,7 +94,9 @@ def seed() -> None:
     print("seed complete: workspace 'demo'")
 
 
-def create_key(email: str, role: str, workspace: str = "demo") -> None:
+def create_key(
+    email: str, role: str, workspace: str = "demo", use: str | None = None, days: int | None = None
+) -> None:
     with session_scope() as db:
         ws = ensure_workspace(db, workspace)
         user = ensure_member(db, ws, email, role)
@@ -102,17 +105,27 @@ def create_key(email: str, role: str, workspace: str = "demo") -> None:
             ApiKey(
                 workspace_id=ws.id,
                 user_id=user.id,
-                name=f"cli-{role}",
+                name=f"cli-{use or role}",
                 prefix=raw[:11],
                 key_hash=hash_key(raw),
-                scopes=["*"],
+                scopes=[use] if use else ["*"],
+                expires_at=utcnow() + timedelta(days=days) if days else None,
             )
         )
     print(raw)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) >= 4 and sys.argv[1] == "create-key":
-        create_key(sys.argv[2], sys.argv[3], *(sys.argv[4:5]))
+    parser = argparse.ArgumentParser(prog="python -m agentrel_api.seed")
+    commands = parser.add_subparsers(dest="command")
+    new = commands.add_parser("create-key", help="print a new API key; adds the member if needed")
+    new.add_argument("email")
+    new.add_argument("role", choices=list(ROLE_RANK))
+    new.add_argument("workspace", nargs="?", default="demo")
+    new.add_argument("--use", choices=list(USE_SCOPES), help="a key for one use (ADR-0032)")
+    new.add_argument("--days", type=int, help="days until the key ends (default: until revoked)")
+    args = parser.parse_args()
+    if args.command == "create-key":
+        create_key(args.email, args.role, args.workspace, args.use, args.days)
     else:
         seed()

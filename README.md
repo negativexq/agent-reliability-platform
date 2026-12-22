@@ -57,7 +57,7 @@ what a trace did, without leaving the editor. [Connect in one command →](#ask-
 | 🛡️ **Attacks it before anyone else does** | Security suites cover prompt injection, goal hijacking, data exfiltration, broken authorization and approval tampering, with findings tracked per category. A deterministic guardrail engine (`agentrel-guardrails`) can be embedded in the agent's tool gateway, with amount-bound, single-use approvals; the platform tests these controls and flags calls that bypass the gateway. `agentrel-gateway` runs the same policy as a separate service in front of the tools and signs a receipt for every call (ADR-0021). |
 | ⚖️ **Decides with a policy, and shows why** | A versioned YAML policy turns the evidence into **PASS**, **BLOCK**, **REVIEW** or **INCONCLUSIVE**. The same evidence and policy always give the same answer, and every rule links back to the executions that decided it. |
 | 🚀 **Ships only what passed** | Releases are bound to an image digest and promoted development → staging → production. A protected environment refuses any version that didn't pass its gate, and rollback is one click. |
-| 🔌 **Answers from your editor** | A built-in MCP server lets Claude Code or any MCP client search traces, read the exact tool calls, explain a release gate or a production finding, and draft a regression test. It uses your API key and role, and marks trace text as untrusted. |
+| 🔌 **Answers from your editor** | A built-in MCP server lets Claude Code or any MCP client search traces, read the exact tool calls, explain a release gate or a production finding, and draft a regression test. Its key works for MCP only and can never approve a release, and trace text comes back marked as untrusted. |
 | 🔭 **Keeps watching after release** | Monitors check production traces as they arrive, open findings when a critical rule fails or the failure rate rises, and alert your on-call through webhooks, Slack or e-mail. A failed trace becomes a regression test draft in one click; you add the fixture it needs (production data is never copied) and review it before it joins a suite. |
 
 Evidence is immutable: agent versions, runs and decisions can't be edited after the fact, and
@@ -401,8 +401,9 @@ claude mcp add --transport http agentreliability http://localhost:8000/api/v1/mc
 
 `/api/v1/mcp` has read tools only (traces, findings, runs, gates, comparisons, policies, metrics,
 sessions), and `/api/v1/mcp/write` adds saving scenarios, starting runs, asking for a review and
-resolving findings. The key's role limits both. Recorded trace text comes back marked as
-untrusted data. See the [MCP guide](docs/guides/mcp.md).
+resolving findings. Give the editor a key with the access **MCP: read only** (**Settings → API keys**):
+it opens nothing in the REST API and can never approve a release, whoever it belongs to. Recorded
+trace text comes back marked as untrusted data. See the [MCP guide](docs/guides/mcp.md).
 
 ## Gate releases in CI/CD
 
@@ -454,6 +455,7 @@ See the [CI/CD guide](docs/guides/ci-cd.md).
 | **Production monitoring** | Monitors and their failure-rate charts, findings, incidents, alerts and trace → regression test | [Production monitoring](docs/guides/production-monitoring.md) |
 | **Framework agents** | OTLP/HTTP protobuf or JSON ingest, OpenTelemetry GenAI and OpenInference spans, telemetry keys, a Collector config | [Agents built on frameworks](docs/guides/framework-integration.md) |
 | **MCP server** | Traces, findings, monitors, release gates and comparisons for coding agents, with recorded data marked untrusted | [MCP](docs/guides/mcp.md) |
+| **Keys that hold less** | A key can be for MCP, for CI, for one agent's traces or for a model proxy, and can end by itself. None of these can approve a release, whoever it belongs to (ADR-0032) | [Security](SECURITY.md) |
 | **CI/CD** | `agentrel` CLI with JUnit output and gate exit codes; the repository's pipeline also scans the code and the platform image with Trivy | [CI/CD](docs/guides/ci-cd.md) |
 | **Access** | Console sessions in an HttpOnly cookie with idle and absolute timeouts; each person sees where they are signed in and can end other sessions; admins invite people, hand out single-use password links, change roles and remove members; API keys for the CLI, CI and exporters; roles viewer, engineer, reviewer, admin; every change audited | [ADR-0026](docs/adr/0026-console-sessions.md) · [ADR-0027](docs/adr/0027-invites-and-password-links.md) |
 | **Performance** | Measured ingestion, monitor lag, storage per trace, run throughput, gate latency, crash recovery and workspace fairness | [Pipeline performance](docs/guides/performance.md) |
@@ -486,7 +488,8 @@ make lint        # ruff
 make typecheck   # mypy + tsc
 ```
 
-Scope notes for operators are in [known limitations](docs/known-limitations.md).
+Scope notes for operators are in [known limitations](docs/known-limitations.md). Before others can reach
+an installation, read [SECURITY.md](SECURITY.md); it also says how to report a vulnerability.
 
 ## License
 

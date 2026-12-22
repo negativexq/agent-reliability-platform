@@ -5,11 +5,16 @@ Every MCP tool goes through the same routes the console and the CLI use, with th
 stay where they are, and the MCP server holds no data access of its own.
 """
 
+import re
 from typing import Any
+from urllib.parse import unquote
 
 import httpx
 from mcp.server.mcpserver.exceptions import ToolError
-from starlette.types import ASGIApp
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+from agentrel_api.core.auth import VIA_MCP
+from agentrel_api.core.text import visible
 
 _app: ASGIApp | None = None
 
@@ -20,20 +25,38 @@ def bind(app: ASGIApp) -> None:
     _app = app
 
 
+async def _marked(scope: Scope, receive: Receive, send: Send) -> None:
+    """The app, told that the request is an MCP tool's: only then is an MCP key accepted."""
+    assert _app is not None
+    await _app({**scope, VIA_MCP: True}, receive, send)
+
+
 def client() -> httpx.AsyncClient:
     if _app is None:
         raise RuntimeError("the MCP server is not bound to the API app")
     return httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=_app), base_url="http://agentrel.internal", timeout=60
+        transport=httpx.ASGITransport(app=_marked), base_url="http://agentrel.internal", timeout=60
     )
 
 
 def _message(r: httpx.Response) -> str:
     try:
         err = r.json().get("error") or {}
-        return str(err.get("message") or r.reason_phrase)
+        return visible(str(err.get("message") or r.reason_phrase))
     except ValueError:
         return r.reason_phrase or f"HTTP {r.status_code}"
+
+
+# A tool puts an id it was given into a path. The id must not lead out of it: with "../" or
+# "?" in it, a tool that acknowledges a finding would call another route with the caller's key.
+# "%" only where the tool quoted the id itself (a session id is any text).
+_PATH = re.compile(r"(/[A-Za-z0-9._~@:+-]+)+|/sessions/[A-Za-z0-9._~%-]+")
+
+
+def _checked(path: str) -> str:
+    if not _PATH.fullmatch(path) or any(unquote(s) in (".", "..") for s in path.split("/")):
+        raise ToolError("not found: that is not an id")
+    return path
 
 
 class Platform:
@@ -48,7 +71,7 @@ class Platform:
     async def request(self, method: str, path: str, **kw: Any) -> Any:
         params = {k: v for k, v in (kw.pop("params", None) or {}).items() if v is not None}
         async with client() as c:
-            r = await c.request(method, "/api/v1" + path, params=params, headers=self.headers, **kw)
+            r = await c.request(method, "/api/v1" + _checked(path), params=params, headers=self.headers, **kw)
         if r.status_code == 401:
             raise ToolError("the API key was rejected: check the key the MCP client sends")
         if r.status_code == 403:

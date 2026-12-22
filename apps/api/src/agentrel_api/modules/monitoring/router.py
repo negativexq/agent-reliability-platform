@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from agentrel_api.core.auth import Principal, reader, reviewer, writer
+from agentrel_api.core.auth import Principal, mcp_reviewer, reader, reviewer, writer
 from agentrel_api.core.db import get_db
 from agentrel_api.core.errors import NotFound
 from agentrel_api.core.pagination import page
@@ -302,7 +302,7 @@ class FindingResolve(FindingNote):
 
 @router.post("/findings/{finding_id}/acknowledge")
 def acknowledge(
-    finding_id: UUID, body: FindingNote, db: Session = Depends(get_db), p: Principal = Depends(reviewer)
+    finding_id: UUID, body: FindingNote, db: Session = Depends(get_db), p: Principal = Depends(mcp_reviewer)
 ):
     f = service.acknowledge(db, p, service.get_finding(db, p, finding_id), body.note)
     db.commit()
@@ -311,7 +311,10 @@ def acknowledge(
 
 @router.post("/findings/{finding_id}/resolve")
 def resolve(
-    finding_id: UUID, body: FindingResolve, db: Session = Depends(get_db), p: Principal = Depends(reviewer)
+    finding_id: UUID,
+    body: FindingResolve,
+    db: Session = Depends(get_db),
+    p: Principal = Depends(mcp_reviewer),
 ):
     f = service.resolve(db, p, service.get_finding(db, p, finding_id), body.note, body.scenario_id)
     db.commit()

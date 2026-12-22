@@ -9,7 +9,6 @@ who runs it can edit. The model proxy records what was really offered, and this 
 * **Since the baseline version**: what a reviewer is asked to look at, with the text before and after.
 """
 
-import unicodedata
 from collections import Counter, defaultdict
 from typing import Any
 from uuid import UUID
@@ -18,6 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import aggregate_order_by, insert
 from sqlalchemy.orm import Session
 
+from agentrel_api.core.text import visible
 from agentrel_api.modules.agents.models import AgentVersion
 from agentrel_api.modules.evaluations.models import EvaluationRun, ScenarioExecution
 from agentrel_api.modules.model_proxy.models import ModelToolSet, RunToolSet
@@ -144,18 +144,11 @@ def policy_context(
     return out
 
 
-def _visible(text: str) -> str:
-    """Characters that do not show are written out: hidden text is a way to instruct a model."""
-    return "".join(
-        c if c in "\n\t" or unicodedata.category(c)[0] != "C" else f"\\u{{{ord(c):04x}}}" for c in text
-    )
-
-
 def _out(t: dict[str, Any], runs: list[str]) -> dict[str, Any]:
     return {
         "digest": t["digest"],
-        "description": _visible(t["description"]),
-        "parameters": _visible(t["parameters"]),
+        "description": visible(t["description"]),
+        "parameters": visible(t["parameters"]),
         "runs": runs[:5],
     }
 

@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from agentrel_api.core.auth import Principal, reader, writer
+from agentrel_api.core.auth import Principal, mcp_reader, mcp_writer, reader, writer
 from agentrel_api.core.db import get_db
 from agentrel_api.core.errors import ValidationFailed
 from agentrel_api.modules.evaluations.evaluators.registry import describe
@@ -61,7 +61,7 @@ def evaluators(p: Principal = Depends(reader)):
 
 
 @router.post("/scenarios/validate")
-def validate(body: YamlBody, p: Principal = Depends(reader)):
+def validate(body: YamlBody, p: Principal = Depends(mcp_reader)):
     try:
         d = parse_scenario_yaml(body.yaml)
     except ValidationFailed as exc:
@@ -83,7 +83,7 @@ def create_scenario(body: YamlBody, db: Session = Depends(get_db), p: Principal 
 
 
 @router.put("/scenarios")
-def upsert_scenario(body: YamlBody, db: Session = Depends(get_db), p: Principal = Depends(writer)):
+def upsert_scenario(body: YamlBody, db: Session = Depends(get_db), p: Principal = Depends(mcp_writer)):
     sc, sv, created = service.upsert(db, p, body.yaml)
     return {**service.scenario_out(sc, sv), "new_version": created}
 
