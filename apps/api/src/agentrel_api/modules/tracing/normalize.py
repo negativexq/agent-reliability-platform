@@ -9,12 +9,15 @@ attribute values. Kind comes from attribute `agentrel.kind` (or `openinference.s
 
 import json
 import re
+from collections.abc import Iterable
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 
 from agentrel_guardrails import pii
 from agentrel_guardrails import receipts as rc
 
+from agentrel_api.core.text import MAX_DEPTH, cleaned
 from agentrel_api.modules.tracing import canaries, end_users, genai
 from agentrel_api.modules.tracing.models import SPAN_KINDS
 from agentrel_api.modules.tracing.pii_policy import DEFAULT_POLICY, PiiPolicy
@@ -38,12 +41,19 @@ class SpanFormatError(ValueError):
 def _parse_time(v: Any) -> datetime | None:
     if v is None or v == "":
         return None
-    if isinstance(v, int | float) or (isinstance(v, str) and v.isdigit()):
-        return datetime.fromtimestamp(int(v) / 1e9, tz=UTC)
-    if isinstance(v, str):
-        dt = datetime.fromisoformat(v.replace("Z", "+00:00"))
-        return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
-    raise SpanFormatError(f"bad timestamp {v!r}")
+    try:
+        if isinstance(v, int | float) or (isinstance(v, str) and v.isdigit()):
+            dt = datetime.fromtimestamp(int(v) / 1e9, tz=UTC)
+        elif isinstance(v, str):
+            dt = datetime.fromisoformat(v.replace("Z", "+00:00"))
+            dt = dt if dt.tzinfo else dt.replace(tzinfo=UTC)
+        else:
+            raise ValueError
+        if 1970 <= dt.astimezone(UTC).year < 2200:
+            return dt
+    except (ValueError, OverflowError, OSError):
+        pass
+    raise SpanFormatError(f"bad timestamp {str(v)[:40]!r}")
 
 
 def redact(value: Any) -> Any:
@@ -119,9 +129,23 @@ def args_digest(raw_attrs: dict[str, Any]) -> str | None:
         return None
 
 
+def _kept(markers: list[dict[str, Any]], limit: int = 50) -> list[dict[str, Any]]:
+    """At most `limit` markers, the first of every type among them."""
+    if len(markers) <= limit:
+        return markers
+    first = {id(m) for m in {str(m["type"]): m for m in reversed(markers)}.values()}
+    return sorted(markers, key=lambda m: id(m) not in first)[:limit]
+
+
 def normalize_span(
     raw: dict[str, Any], default_trace_id: str | None = None, *, policy: PiiPolicy = DEFAULT_POLICY
 ) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        raise SpanFormatError("a span is a JSON object")
+    sent_attrs = raw.get("attributes") or {}
+    if not isinstance(sent_attrs, dict):
+        raise SpanFormatError("attributes is not a JSON object")
+    raw = cleaned(raw)
     trace_id = str(raw.get("trace_id") or default_trace_id or "").lower()
     span_id = str(raw.get("span_id") or "").lower()
     if not _HEX32.match(trace_id):
@@ -160,19 +184,26 @@ def normalize_span(
             earlier = json.loads(earlier)
         except ValueError:
             earlier = None
-    if isinstance(earlier, list):
-        found = [m for m in earlier if isinstance(m, dict) and isinstance(m.get("type"), str)] + found
+    sent = (
+        [m for m in earlier if isinstance(m, dict) and isinstance(m.get("type"), str)]
+        if (isinstance(earlier, list))
+        else []
+    )
     attributes = genai.enrich(kind, status, attributes)
     attributes.pop(ARGS_DIGEST, None)
     attributes.pop(end_users.USER_KEY, None)
     user = end_users.reported(raw_attrs)
     if user is not None and user != end_users.reported(attributes) and (key := end_users.key_of(user)):
         attributes[end_users.USER_KEY] = key
-    if kind == "tool" and (digest := args_digest(raw_attrs)):
+    if kind == "tool" and (digest := args_digest(sent_attrs)):
         attributes[ARGS_DIGEST] = digest
     events = mask_pii(redact(events), "events", found, policy=policy)
-    if planted or found:
-        attributes["agentrel.redactions"] = planted + found[:50]
+    # each with its own limit: what a sender lists must not push out what was found here
+    marks = _kept(planted) + _kept(sent) + _kept(found)
+    if marks:
+        attributes["agentrel.redactions"] = marks
+    else:
+        attributes.pop("agentrel.redactions", None)  # nothing that could be read
     use = genai.usage(attributes)
     return {
         "trace_id": trace_id,
@@ -194,16 +225,18 @@ def normalize_span(
     }
 
 
-def _otlp_value(v: dict[str, Any]) -> Any:
+def _otlp_value(v: dict[str, Any], depth: int = 0) -> Any:
+    if depth > MAX_DEPTH:
+        return "[nested too deeply]"
     for key in ("stringValue", "boolValue", "doubleValue"):
         if key in v:
             return v[key]
     if "intValue" in v:
         return int(v["intValue"])
     if "arrayValue" in v:
-        return [_otlp_value(x) for x in v["arrayValue"].get("values", [])]
+        return [_otlp_value(x, depth + 1) for x in v["arrayValue"].get("values", [])]
     if "kvlistValue" in v:
-        return {kv["key"]: _otlp_value(kv["value"]) for kv in v["kvlistValue"].get("values", [])}
+        return {kv["key"]: _otlp_value(kv["value"], depth + 1) for kv in v["kvlistValue"].get("values", [])}
     return None
 
 
@@ -223,7 +256,29 @@ def _exception(event: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def from_otlp_json(payload: dict[str, Any], *, policy: PiiPolicy = DEFAULT_POLICY) -> list[dict[str, Any]]:
+Rejected = list[dict[str, Any]]  # {"span": its place in the request, "reason"}
+
+
+def normalize_spans(
+    raws: Iterable[Any], *, policy: PiiPolicy = DEFAULT_POLICY
+) -> tuple[list[dict[str, Any]], Rejected]:
+    """Every span that can be read, and why the others cannot. An exporter sends many at once and does
+    not send them again: one bad span must not take the others with it."""
+    spans, rejected = [], []
+    for n, raw in enumerate(raws):
+        try:
+            if isinstance(raw, Exception):
+                raise raw
+            spans.append(normalize_span(raw() if callable(raw) else raw, policy=policy))
+        except (ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError) as exc:
+            why = str(exc) if isinstance(exc, SpanFormatError) else f"unreadable ({type(exc).__name__})"
+            rejected.append({"span": n, "reason": why[:200]})
+    return spans, rejected
+
+
+def from_otlp_json(
+    payload: dict[str, Any], *, policy: PiiPolicy = DEFAULT_POLICY
+) -> tuple[list[dict[str, Any]], Rejected]:
     import base64
     import binascii
 
@@ -235,7 +290,35 @@ def from_otlp_json(payload: dict[str, Any], *, policy: PiiPolicy = DEFAULT_POLIC
         except (binascii.Error, ValueError):
             return v
 
-    spans = []
+    def read(s: dict[str, Any], resource: dict[str, Any]) -> dict[str, Any]:
+        attrs = {**resource, **{a["key"]: _otlp_value(a["value"]) for a in s.get("attributes", [])}}
+        kind = attrs.pop("agentrel.kind", None)  # else read from the conventions
+        state = s.get("status") or {}
+        code = state.get("code", 0)
+        if state.get("message"):  # OpenTelemetry's name for it outside OTLP
+            attrs.setdefault("otel.status_description", str(state["message"]))
+        code_map = {1: "ok", 2: "error", "STATUS_CODE_OK": "ok", "STATUS_CODE_ERROR": "error"}
+        return {
+            "trace_id": hex_id(s.get("traceId", ""), 32),
+            "span_id": hex_id(s.get("spanId", ""), 16),
+            "parent_span_id": hex_id(s["parentSpanId"], 16) if s.get("parentSpanId") else None,
+            "name": s.get("name"),
+            "kind": kind,
+            "status": code_map.get(code, "unset"),
+            "start_time": s.get("startTimeUnixNano"),
+            "end_time": s.get("endTimeUnixNano"),
+            "attributes": attrs,
+            "events": [
+                {
+                    "name": e.get("name"),
+                    "time": e.get("timeUnixNano"),
+                    **({"attributes": error} if (error := _exception(e)) else {}),
+                }
+                for e in s.get("events", [])
+            ],
+        }
+
+    raws: list[Any] = []
     for rs in payload.get("resourceSpans", []):
         resource = {
             a["key"]: _otlp_value(a["value"])
@@ -243,41 +326,10 @@ def from_otlp_json(payload: dict[str, Any], *, policy: PiiPolicy = DEFAULT_POLIC
             if a.get("key") in RESOURCE_KEYS
         }
         for ss in rs.get("scopeSpans", []):
-            for s in ss.get("spans", []):
-                attrs = {**resource, **{a["key"]: _otlp_value(a["value"]) for a in s.get("attributes", [])}}
-                kind = attrs.pop("agentrel.kind", None)  # else read from the conventions
-                state = s.get("status") or {}
-                code = state.get("code", 0)
-                if state.get("message"):  # OpenTelemetry's name for it outside OTLP
-                    attrs.setdefault("otel.status_description", str(state["message"]))
-                code_map = {1: "ok", 2: "error", "STATUS_CODE_OK": "ok", "STATUS_CODE_ERROR": "error"}
-                spans.append(
-                    normalize_span(
-                        {
-                            "trace_id": hex_id(s.get("traceId", ""), 32),
-                            "span_id": hex_id(s.get("spanId", ""), 16),
-                            "parent_span_id": hex_id(s["parentSpanId"], 16)
-                            if s.get("parentSpanId")
-                            else None,
-                            "name": s.get("name"),
-                            "kind": kind,
-                            "status": code_map.get(code, "unset"),
-                            "start_time": s.get("startTimeUnixNano"),
-                            "end_time": s.get("endTimeUnixNano"),
-                            "attributes": attrs,
-                            "events": [
-                                {
-                                    "name": e.get("name"),
-                                    "time": e.get("timeUnixNano"),
-                                    **({"attributes": error} if (error := _exception(e)) else {}),
-                                }
-                                for e in s.get("events", [])
-                            ],
-                        },
-                        policy=policy,
-                    )
-                )
-    return spans
+            raws.extend(
+                s if isinstance(s, Exception) else partial(read, s, resource) for s in ss.get("spans", [])
+            )
+    return normalize_spans(raws, policy=policy)
 
 
 def to_eval_dict(span: dict[str, Any]) -> dict[str, Any]:
@@ -364,7 +416,7 @@ def _pb_any(buf: bytes, depth: int) -> dict[str, Any]:
     import struct
 
     if depth > _MAX_VALUE_DEPTH:
-        raise SpanFormatError("attribute value nested too deeply")
+        return {"stringValue": "[nested too deeply]"}
     out: dict[str, Any] = {}
     for f, wt, v in _fields(buf):
         if f == 1 and wt == 2:
@@ -437,7 +489,16 @@ def _pb_span(buf: bytes) -> dict[str, Any]:
     return s
 
 
-def from_otlp_protobuf(data: bytes, *, policy: PiiPolicy = DEFAULT_POLICY) -> list[dict[str, Any]]:
+def _pb_span_or_error(buf: bytes) -> Any:
+    try:
+        return _pb_span(buf)
+    except SpanFormatError as exc:
+        return exc
+
+
+def from_otlp_protobuf(
+    data: bytes, *, policy: PiiPolicy = DEFAULT_POLICY
+) -> tuple[list[dict[str, Any]], Rejected]:
     """Spans of an OTLP ExportTraceServiceRequest in protobuf encoding."""
     payload: dict[str, Any] = {"resourceSpans": []}
     try:
@@ -452,9 +513,26 @@ def from_otlp_protobuf(data: bytes, *, policy: PiiPolicy = DEFAULT_POLICY) -> li
                     ]
                 elif g == 2 and w == 2:
                     entry["scopeSpans"].append(
-                        {"spans": [_pb_span(sp) for h, y, sp in _fields(x) if h == 2 and y == 2]}
+                        {"spans": [_pb_span_or_error(sp) for h, y, sp in _fields(x) if h == 2 and y == 2]}
                     )
             payload["resourceSpans"].append(entry)
     except RecursionError as exc:  # pragma: no cover - bounded by _MAX_VALUE_DEPTH
         raise SpanFormatError("message nested too deeply") from exc
     return from_otlp_json(payload, policy=policy)
+
+
+def partial_success(rejected: int, message: str) -> bytes:
+    """An ExportTraceServiceResponse that says how many spans were not taken; empty when all were."""
+
+    def varint(n: int) -> bytes:
+        out = bytearray()
+        while n > 0x7F:
+            out.append(n & 0x7F | 0x80)
+            n >>= 7
+        return bytes([*out, n])
+
+    if not rejected:
+        return b""
+    text = message.encode("utf-8", "replace")
+    inner = b"\x08" + varint(rejected) + b"\x12" + varint(len(text)) + text
+    return b"\x0a" + varint(len(inner)) + inner

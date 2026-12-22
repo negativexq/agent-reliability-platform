@@ -1,7 +1,6 @@
 from pathlib import Path
 from uuid import UUID
 
-import yaml
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -10,6 +9,7 @@ from sqlalchemy.orm import Session
 from agentrel_api.core.auth import Principal, reader, writer
 from agentrel_api.core.db import get_db
 from agentrel_api.core.errors import ValidationFailed
+from agentrel_api.core.yamls import load_yaml
 from agentrel_api.modules.policies import service
 from agentrel_api.modules.policies.models import Policy
 from agentrel_api.modules.policies.schema import parse_policy_yaml
@@ -20,8 +20,8 @@ router = APIRouter(tags=["policies"])
 
 def _mapping(source: str) -> dict | None:
     try:
-        data = yaml.safe_load(source) if len(source) <= 200_000 else None
-    except yaml.YAMLError:
+        data = load_yaml(source)
+    except ValidationFailed:
         return None
     return data if isinstance(data, dict) else None
 

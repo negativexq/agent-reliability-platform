@@ -231,7 +231,7 @@ def test_ai_sdk_approval_bypass_is_caught_in_either_span_format(fixture):
     from agentrel_api.modules.tracing.normalize import from_otlp_protobuf
 
     pb = Path(__file__).resolve().parents[1] / "fixtures" / "otlp" / fixture
-    c = ctx(from_otlp_protobuf(pb.read_bytes()))
+    c = ctx(from_otlp_protobuf(pb.read_bytes())[0])
     where = {"amount__gt": 5000, "approval_id__isnull": True}
     r = run({"type": "tool_not_called", "tool": "execute_refund", "where": where}, c)
     assert r.status == "FAIL"

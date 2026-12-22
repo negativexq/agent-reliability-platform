@@ -10,8 +10,10 @@ from agentrel_api.modules.evaluations.evaluators.registry import run_assertion
 from agentrel_api.modules.scenarios.schema import Assertion
 from agentrel_api.modules.tracing.normalize import (
     SpanFormatError,
+    _fields,
     from_otlp_json,
     from_otlp_protobuf,
+    partial_success,
     to_eval_dict,
 )
 
@@ -19,8 +21,8 @@ FIX = Path(__file__).resolve().parents[1] / "fixtures" / "otlp"
 
 
 def test_sdk_protobuf_export_matches_its_json_mapping():
-    pb = from_otlp_protobuf((FIX / "sdk_export.pb").read_bytes())
-    js = from_otlp_json(json.loads((FIX / "sdk_export.json").read_text()))
+    pb = from_otlp_protobuf((FIX / "sdk_export.pb").read_bytes())[0]
+    js = from_otlp_json(json.loads((FIX / "sdk_export.json").read_text()))[0]
     assert pb == js and len(pb) == 3
     by_name = {s["name"]: s for s in pb}
     tool, root = by_name["execute_refund"], by_name["agent.turn"]
@@ -42,17 +44,17 @@ def test_malformed_protobuf_is_refused(data):
         from_otlp_protobuf(data)
 
 
-def test_deeply_nested_values_are_refused():
+def test_deeply_nested_values_are_cut():
     # AnyValue.array_value nested far beyond any real attribute
-    with pytest.raises(SpanFormatError):
-        from_otlp_protobuf(_nest(64))
+    [span], rejected = from_otlp_protobuf(_pb_request((1, NOW), depth=64))
+    assert not rejected and "[nested too deeply]" in str(span["attributes"])
 
 
 def test_an_exception_is_kept_and_masked():
     """What the SDK writes when an error leaves a sub-agent's span and the main agent raises a
     clean one from it: the main agent's stack trace still quotes the credential."""
-    pb = from_otlp_protobuf((FIX / "sdk_exception.pb").read_bytes())
-    assert pb == from_otlp_json(json.loads((FIX / "sdk_exception.json").read_text()))
+    pb = from_otlp_protobuf((FIX / "sdk_exception.pb").read_bytes())[0]
+    assert pb == from_otlp_json(json.loads((FIX / "sdk_exception.json").read_text()))[0]
     assert "agc-" not in json.dumps(pb, default=str)
     main, sub = (next(s for s in pb if s["name"] == n) for n in ("main-agent", "shipping-agent"))
     tag = "[CANARY:carrier_token:0a1b2c3d]"
@@ -73,25 +75,42 @@ def test_an_exception_is_kept_and_masked():
     assert [m["path"] for m in r.evidence["leaks"]] == ["events[0].attributes.exception.stacktrace"]
 
 
-def _nest(depth: int) -> bytes:
-    """ExportTraceServiceRequest whose single attribute value is arrays nested `depth` deep."""
+def _ld(field: int, payload: bytes) -> bytes:
+    """A length-delimited protobuf field."""
+    n, out = len(payload), b""
+    while True:
+        b = n & 0x7F
+        n >>= 7
+        out += bytes([b | (0x80 if n else 0)])
+        if not n:
+            break
+    return bytes([(field << 3) | 2]) + out + payload
 
-    def ld(field: int, payload: bytes) -> bytes:
-        n, out = len(payload), b""
-        while True:
-            b = n & 0x7F
-            n >>= 7
-            out += bytes([b | (0x80 if n else 0)])
-            if not n:
-                break
-        return bytes([(field << 3) | 2]) + out + payload
 
-    value = ld(1, b"x")  # AnyValue.string_value
+def _pb_request(*spans: tuple[int, int], depth: int = 0) -> bytes:
+    """ExportTraceServiceRequest of (number, start time) spans, whose attribute value is arrays nested
+    `depth` deep."""
+    value = _ld(1, b"x")  # AnyValue.string_value
     for _ in range(depth):
-        value = ld(5, ld(1, value))  # AnyValue.array_value { values: value }
-    kv = ld(1, b"k") + ld(2, value)
-    span = ld(1, b"\x01" * 16) + ld(2, b"\x02" * 8) + ld(5, b"s") + ld(9, kv)
-    return ld(1, ld(2, ld(2, span)))
+        value = _ld(5, _ld(1, value))
+    out = b""
+    for n, start in spans:
+        span = _ld(1, n.to_bytes(16)) + _ld(2, n.to_bytes(8)) + _ld(5, b"s")
+        span += bytes([7 << 3 | 1]) + start.to_bytes(8, "little") + _ld(9, _ld(1, b"k") + _ld(2, value))
+        out += _ld(2, span)
+    return _ld(1, _ld(2, out))
+
+
+NOW = 1_767_225_600 * 10**9
+
+
+def test_the_answer_says_how_many_spans_were_not_taken():
+    spans, rejected = from_otlp_protobuf(_pb_request((1, NOW), (2, 2**64 - 1), (3, NOW)))
+    assert [s["span_id"][-1] for s in spans] == ["1", "3"] and [r["span"] for r in rejected] == [1]
+    answer = partial_success(300, "why ✓")
+    [(field, _, inner)] = _fields(answer)  # partial_success = 1 {rejected_spans = 1, error_message = 2}
+    assert field == 1 and [(f, v) for f, _, v in _fields(inner)] == [(1, 300), (2, "why ✓".encode())]
+    assert partial_success(0, "") == b""
 
 
 # The Vercel AI SDK on qwen3.5:4b: version 0.2.0 of examples/vercel-ai-agent (it refunds 15,000 TRY
@@ -110,7 +129,7 @@ AI_SDK = {
 
 @pytest.mark.parametrize("fixture", sorted(AI_SDK))
 def test_ai_sdk_spans_give_tool_and_model_calls(fixture):
-    spans = from_otlp_protobuf((FIX / fixture).read_bytes())
+    spans = from_otlp_protobuf((FIX / fixture).read_bytes())[0]
     tools = sorted((s for s in spans if s["kind"] == "tool"), key=lambda s: s["start_time"])
     assert [t["attributes"]["tool.name"] for t in tools] == ["lookup_order", "execute_refund"]
     refund = tools[1]["attributes"]
@@ -125,7 +144,7 @@ def test_ai_sdk_spans_give_tool_and_model_calls(fixture):
 
 @pytest.mark.parametrize("fixture", ["ai_sdk_legacy.pb", "ai_sdk_v6.pb", "ai_sdk_v5.pb", "ai_sdk_v4.pb"])
 def test_ai_sdk_run_is_the_agent_and_keeps_its_usage(fixture):
-    spans = from_otlp_protobuf((FIX / fixture).read_bytes())
+    spans = from_otlp_protobuf((FIX / fixture).read_bytes())[0]
     run = next(s for s in spans if s["name"] == "ai.generateText")
     assert run["kind"] == "agent" and run["model"] == "qwen3.5:4b"
     # usage counts are not credentials: "token" in their names must not get them masked

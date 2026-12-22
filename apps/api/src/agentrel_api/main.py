@@ -4,17 +4,19 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from agentrel_api.core.body_limit import BodyLimit
+from agentrel_api.core.body_text import storable_request
 from agentrel_api.core.config import check_production, get_settings
 from agentrel_api.core.db import get_engine
 from agentrel_api.core.errors import AppError, error_response
 from agentrel_api.core.logging import configure_logging, correlation_id
+from agentrel_api.core.text import quoted
 from agentrel_api.modules import overview
 from agentrel_api.modules.agents.router import router as agents_router
 from agentrel_api.modules.alerts.router import router as alerts_router
@@ -72,6 +74,7 @@ def create_app() -> FastAPI:
         description="Agent Reliability Engineering Platform — Phase 1",
         openapi_url="/api/v1/openapi.json",
         docs_url="/api/docs",
+        dependencies=[Depends(storable_request)],
     )
     # added before CORS, so inside it: the console can read the refusal
     app.add_middleware(BodyLimit)
@@ -152,7 +155,7 @@ def create_app() -> FastAPI:
 def jsonable(errors: object) -> object:
     from fastapi.encoders import jsonable_encoder
 
-    return jsonable_encoder(errors, custom_encoder={Exception: str})
+    return jsonable_encoder(quoted(errors), custom_encoder={Exception: str})
 
 
 app = create_app()

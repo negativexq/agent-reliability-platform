@@ -94,7 +94,7 @@ async def import_items(
 def list_items(
     version_id: UUID,
     limit: int = 100,
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=10**9),
     db: Session = Depends(get_db),
     p: Principal = Depends(reader),
 ):

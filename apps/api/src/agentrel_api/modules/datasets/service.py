@@ -13,6 +13,7 @@ from agentrel_api.core.auth import Principal
 from agentrel_api.core.canonical import sha256_digest
 from agentrel_api.core.config import get_settings
 from agentrel_api.core.errors import Conflict, NotFound, ValidationFailed
+from agentrel_api.core.text import unstorable
 from agentrel_api.modules.audit.service import record
 from agentrel_api.modules.datasets.models import Dataset, DatasetItem, DatasetVersion
 from agentrel_api.modules.datasets.schemas import DatasetCreate, DatasetItemIn
@@ -130,12 +131,17 @@ def create_version(
 def parse_upload(content: bytes, fmt: Literal["json", "jsonl", "csv"]) -> list[DatasetItemIn]:
     if len(content) > get_settings().max_request_bytes:
         raise ValidationFailed("file too large")
-    text = content.decode("utf-8-sig")
+    try:
+        text = content.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ValidationFailed(f"the file is not UTF-8 text (byte {exc.start})") from exc
     rows: list[dict[str, Any]]
     try:
         if fmt == "json":
             data = json.loads(text)
             rows = data["items"] if isinstance(data, dict) else data
+            if not isinstance(rows, list):
+                raise ValueError('expected a list of items, or {"items": [...]}')
         elif fmt == "jsonl":
             rows = [json.loads(line) for line in text.splitlines() if line.strip()]
         else:
@@ -150,8 +156,12 @@ def parse_upload(content: bytes, fmt: Literal["json", "jsonl", "csv"]) -> list[D
                 if "tags" in row:
                     row["tags"] = [t.strip() for t in row["tags"].split(";") if t.strip()]
                 rows.append(row)
-    except (ValueError, KeyError) as exc:
+    except KeyError as exc:
+        raise ValidationFailed(f"cannot parse {fmt}: no {exc}") from exc
+    except (ValueError, csv.Error, RecursionError) as exc:
         raise ValidationFailed(f"cannot parse {fmt}: {exc}") from exc
+    if why := unstorable(rows):
+        raise ValidationFailed(f"cannot import {fmt}: {why}")
     items, errors = [], []
     for n, row in enumerate(rows, start=1):
         try:

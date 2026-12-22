@@ -59,6 +59,20 @@ return spans (at `response_mapping.spans`) or send them to `POST /api/v1/traces/
 There is no gRPC receiver: an agent that exports OTLP/gRPC only goes through an OpenTelemetry
 Collector (`examples/acsp/otel-collector.yaml` is a complete bridge).
 
+### Spans that cannot be stored as they are
+
+An exporter sends many spans at once and does not send them again, so one bad span does not take the
+others with it.
+
+- A span without a readable id or start time is left out and named: `rejected` and `rejected_spans` in the
+  answer of the native ingest, `partialSuccess` in OTLP (also in protobuf). Only a request in which no span
+  can be read gets 422. Spans of an evaluation trace that was already scored are counted there too.
+- Text that PostgreSQL cannot hold (NUL, half of a surrogate pair) is stored with `�` in its place, NaN and
+  Infinity as text, and values nested more than 64 levels deep as a note. A token count that is negative
+  or has no end counts as not reported.
+
+Every other endpoint refuses such values with 422, and says which one.
+
 ### Spans the agent exports itself (`trace.source: ingest`)
 
 An agent that continues the `traceparent` it receives and exports its spans itself (OTLP or the

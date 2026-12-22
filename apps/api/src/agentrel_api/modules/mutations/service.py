@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from agentrel_api.core.auth import Principal
 from agentrel_api.core.db import session_scope, utcnow
 from agentrel_api.core.errors import NotFound, ValidationFailed
+from agentrel_api.core.yamls import load_yaml
 from agentrel_api.modules.agents.models import AgentVersion
 from agentrel_api.modules.audit.service import record
 from agentrel_api.modules.evaluations import service as evaluations
@@ -673,12 +674,7 @@ def mutation_categories(
 
 def load_yaml_mutants(source: str) -> list[BehavioralMutant]:
     """`mutants:` list from a YAML document (safe loader)."""
-    import yaml
-
-    try:
-        data = yaml.safe_load(source)
-    except yaml.YAMLError as exc:
-        raise ValidationFailed(f"invalid YAML: {exc}") from exc
+    data = load_yaml(source, "mutants_yaml")
     items = data.get("mutants") if isinstance(data, dict) else data
     if not isinstance(items, list):
         raise ValidationFailed("expected a `mutants:` list")

@@ -88,15 +88,15 @@ def _first(attrs: dict[str, Any], keys: tuple[str, ...]) -> Any:
 def _count(v: Any) -> int | None:
     try:
         n = int(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
-    return n if n >= 0 else None
+    return n if 0 <= n < 2**31 else None  # beyond that it counts no tokens, and has no column
 
 
 def _amount(v: Any) -> float | None:
     try:
         x = float(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return x if math.isfinite(x) and x >= 0 else None
 

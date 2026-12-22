@@ -3,10 +3,10 @@
 import re
 from typing import Any, Literal
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from agentrel_api.core.errors import ValidationFailed
+from agentrel_api.core.yamls import load_yaml
 from agentrel_api.modules.chaos.faults import FaultSpec
 from agentrel_api.modules.evaluations.conversations import OVERLAP_CHECK
 from agentrel_api.modules.security.catalog import SecurityCategory
@@ -239,12 +239,7 @@ def parse_scenario_yaml(source: str) -> ScenarioDefinition:
         validate_assertion,
     )
 
-    if len(source) > 200_000:
-        raise ValidationFailed("scenario YAML too large")
-    try:
-        data = yaml.safe_load(source)  # safe loader only (threat T10)
-    except yaml.YAMLError as exc:
-        raise ValidationFailed(f"invalid YAML: {exc}") from exc
+    data = load_yaml(source, "scenario YAML")
     if not isinstance(data, dict):
         raise ValidationFailed("scenario YAML must be a mapping")
     try:

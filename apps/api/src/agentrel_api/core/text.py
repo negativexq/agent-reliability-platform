@@ -7,8 +7,11 @@ dotless i to plain "i" on both sides makes matching work for Turkish and English
 
 import json
 import math
+import re
 import unicodedata
+from typing import Any
 
+_REPLACE = re.compile("[\x00\ud800-\udfff]")
 _TABLE = str.maketrans({"ı": "i", "̇": None})
 
 # Shown as nothing, though Unicode files them under marks and letters: variation selectors (a run of
@@ -52,14 +55,70 @@ def storable(text: str) -> bool:
     return "\x00" not in text and not any("\ud800" <= c <= "\udfff" for c in text)
 
 
-def printable(value: object) -> object:
-    """The same JSON value with what cannot be sent replaced, for an error that quotes its input."""
+MAX_DEPTH = 64  # of nested lists and mappings
+MAX_VALUES = 2_000_000
+
+
+def unstorable(value: object) -> str | None:
+    """Why a parsed JSON or YAML value cannot be stored, or None. Not recursive, and it stops at
+    `MAX_VALUES`: YAML aliases can make a small text stand for more values than fit in memory."""
+    todo: list[tuple[object, int]] = [(value, 0)]
+    seen = 0
+    while todo:
+        v, depth = todo.pop()
+        seen += 1
+        if seen > MAX_VALUES:
+            return "too many values"
+        if isinstance(v, str):
+            if not storable(v):
+                return f"{json.dumps(v[:80])} cannot be stored: it holds NUL or half of a surrogate pair"
+        elif isinstance(v, float) and not math.isfinite(v):
+            return f"{v} is not a number JSON can hold"
+        elif isinstance(v, dict | list | tuple):
+            if depth >= MAX_DEPTH:
+                return f"nested more than {MAX_DEPTH} levels deep"
+            if len(v) + len(todo) + seen > MAX_VALUES:
+                return "too many values"
+            children = [*v.keys(), *v.values()] if isinstance(v, dict) else v
+            todo.extend((c, depth + 1) for c in children)
+    return None
+
+
+def cleaned(value: Any, depth: int = 0) -> Any:
+    """The same value as it can be stored, for what an agent sent and nobody can send again: NUL and
+    broken characters become U+FFFD, NaN and Infinity their names, and what is nested too deeply a note."""
     if isinstance(value, str):
-        return value.encode("utf-8", "replace").decode()
-    if isinstance(value, dict):
-        return {printable(k): printable(v) for k, v in value.items()}
-    if isinstance(value, list | tuple):
-        return [printable(v) for v in value]
-    if isinstance(value, float) and not math.isfinite(value):
-        return str(value)
+        return value if storable(value) else _REPLACE.sub("\ufffd", value)
+    if isinstance(value, float):
+        return value if math.isfinite(value) else str(value)
+    if isinstance(value, dict | list):
+        if depth >= MAX_DEPTH:
+            return "[nested too deeply]"
+        if isinstance(value, dict):
+            return {cleaned(k) if isinstance(k, str) else k: cleaned(v, depth + 1) for k, v in value.items()}
+        return [cleaned(v, depth + 1) for v in value]
     return value
+
+
+def quoted(value: object, budget: int = 5_000) -> object:
+    """A value for an error that quotes its input: as it can be sent, long texts and lists cut, and no
+    more than `budget` values in all."""
+    left = budget
+
+    def out(v: object, depth: int) -> object:
+        nonlocal left
+        left -= 1
+        if left < 0 or depth > 12:
+            return "…"
+        if isinstance(v, str):
+            v = v if len(v) <= 2_000 else v[:2_000] + "…"
+            return v.encode("utf-8", "replace").decode()
+        if isinstance(v, dict):
+            return {str(out(str(k), depth)): out(x, depth + 1) for k, x in list(v.items())[:200]}
+        if isinstance(v, list | tuple):
+            return [out(x, depth + 1) for x in v[:200]]
+        if isinstance(v, float) and not math.isfinite(v):
+            return str(v)
+        return v
+
+    return out(value, 0)

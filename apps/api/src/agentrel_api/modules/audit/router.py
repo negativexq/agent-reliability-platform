@@ -24,7 +24,7 @@ def list_events(
     action: str | None = None,
     limit: int = 100,
     cursor: str | None = None,
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=10**9),
     db: Session = Depends(get_db),
     p: Principal = Depends(reader),
 ):

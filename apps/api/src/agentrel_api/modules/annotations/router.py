@@ -157,7 +157,7 @@ def list_tasks(
     mine: bool = False,
     run_id: UUID | None = None,
     limit: int = Query(default=100, ge=1, le=500),
-    offset: int | None = Query(default=None, ge=0),
+    offset: int | None = Query(default=None, ge=0, le=10**9),
     cursor: str | None = None,
     p: Principal = Depends(reader),
     db: Session = Depends(get_db),
