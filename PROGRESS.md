@@ -1544,6 +1544,11 @@ Checks: full pytest and 14 browser tests pass; CI green through 7b4b09f.
   mutation run and a deployment. A version nobody could check is rolled back instead of staying live, and
   what is deployed is looked at every five minutes (`deployment.unhealthy` alerts). A run can really have
   5,000 executions now, and a pattern that never ends is stopped after 2 seconds.
+- **Small gaps closed.** Cards, IBANs and national ids are masked however they are grouped, also as keys and
+  at the end of a long text; an agent cannot name a provider's or channel's secret; end users in receipts are
+  hashed with a key; a log without entries is `empty`, not `intact`; only runs with a verdict count as
+  repeats; the model proxy takes `x-api-key` and `api-key`, and its records follow the retention period;
+  names cannot act in alerts; CI actions are pinned to commits; every page has its own title.
 - **An audit log that shows changes (ADR-0033).** Every entry is bound to the one before it, the end is
   signed hourly, and `agentrel audit verify` checks it without trusting the platform. With a checkpoint
   kept elsewhere, all 600 changes to existing entries were noticed, also a complete rewrite

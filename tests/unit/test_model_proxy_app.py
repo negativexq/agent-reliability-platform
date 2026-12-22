@@ -237,6 +237,19 @@ def test_the_proxy_can_be_the_only_one_with_the_providers_key():
     codes, provider, _ = _through(calls, **config)
     assert codes == [200, 401, 401]
     assert provider.seen[0].headers.get_list("authorization") == ["Bearer sk-real"]
+
+    async def others(c):  # as Anthropic's and Azure's clients send it, and a lower-case scheme
+        sent = [{"x-api-key": "local"}, {"api-key": "local"}, {"authorization": "bearer local"}]
+        sent += [{"x-api-key": "sk-real"}, {"api-key": ""}]
+        return [(await c.post("/v1/messages", json={}, headers=h)).status_code for h in sent]
+
+    codes, provider, _ = _through(others, **config)
+    assert codes == [200, 200, 200, 401, 401]
+    keys = [
+        {k: v for k, v in r.headers.items() if k in ("authorization", "x-api-key", "api-key")}
+        for r in provider.seen
+    ]
+    assert keys == [{"x-api-key": "sk-real"}, {"api-key": "sk-real"}, {"authorization": "Bearer sk-real"}]
     assert "sk-real" not in repr(Config("http://p", **config))
     with pytest.raises(ValueError, match="key for the agent"):
         Config("http://p", upstream_key="sk-real")

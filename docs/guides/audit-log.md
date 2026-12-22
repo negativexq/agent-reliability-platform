@@ -18,6 +18,7 @@ agentrel audit verify --key acme-release-2026=<public key>
 | `intact` | 0 | Nothing was changed, as far as the chain and the signatures given can tell |
 | `broken` | 1 | An entry was changed, removed or put in, or the log is not the one that was signed. It says which |
 | `incomplete` | 4 | Nothing contradicts the log, but a checkpoint was signed with a key you did not give |
+| `empty` | 4 | There is nothing to check. A log that was deleted whole looks the same: check with a checkpoint you kept |
 
 The command computes every hash itself and does not use the platform's own verdict. An entry put into the
 database by hand has no place in the chain: the console reports it, and an exported log does not contain it.

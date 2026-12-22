@@ -8,6 +8,7 @@ const n = (v: number) => v.toLocaleString(LOCALE);
 
 const VERDICT = {
   intact: { icon: SealCheck, tone: "text-pass", title: (r: any) => `Checked ${n(r.entries)} entries: nothing was changed` },
+  empty: { icon: SealQuestion, tone: "text-warn", title: () => "No entries to check: a log that was deleted whole looks the same" },
   incomplete: { icon: SealQuestion, tone: "text-warn", title: () => "Not fully checked" },
   broken: { icon: SealWarning, tone: "text-fail", title: (r: any) => `The log was changed: ${n(r.problem_count)} ${r.problem_count === 1 ? "problem" : "problems"}` },
 } as const;

@@ -35,7 +35,9 @@ immutable snapshot; its digest is the release artifact identity.
   `"sandbox_id": "{{sandbox.id}}"` in the request and have the agent use it for its tools.
 - **Secrets**: header values for `Authorization`/token-like headers must be `secret:NAME`
   references, resolved at call time from env `AGENTREL_SECRET_<NAME>`. Secrets are never
-  stored in the database or shown in the UI.
+  stored in the database or shown in the UI. A secret that a model provider or an alert channel
+  uses is refused: it would be sent to the agent's host. `AGENTREL_AGENT_SECRETS` (optional) names
+  the only ones agents may use; set it when deployment secrets are in the same environment.
 - **SSRF**: endpoint hosts must be in `AGENTREL_ALLOWED_AGENT_HOSTS`; cloud metadata,
   link-local, multicast and unspecified addresses are always refused.
 - **Retries** happen only on connection errors and the configured statuses — never on

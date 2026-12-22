@@ -714,7 +714,7 @@ def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) 
             "high",
             f">= {ev.minimum_repeats}",
             m["min_repeats"],
-            "every case must be repeated at least this often (stochastic behaviour)",
+            "every case needs at least this many runs with a verdict (stochastic behaviour)",
         )
     )
     if ev.require_all_runs:

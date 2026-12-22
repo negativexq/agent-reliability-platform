@@ -1,10 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTheme } from "../lib/theme";
 import { BellIcon as Bell, BellRingingIcon as BellRinging, BinocularsIcon as Binoculars, SirenIcon as Siren, FireIcon as Fire, ChartLineIcon as ChartLine, ChatsCircleIcon as Chats, CheckCircleIcon as CheckCircle, KeyIcon as Key, PlugsConnectedIcon as PlugsConnected, UserCircleIcon as UserCircle, PulseIcon as Activity, RobotIcon as Bot, CubeIcon as Boxes, BugIcon as Bug, CaretRightIcon as ChevronRight, CpuIcon as Cpu, DatabaseIcon as Database, ClockCounterClockwiseIcon as FileClock, FlaskIcon as FlaskConical, GaugeIcon as Gauge, GavelIcon as Gavel, GitDiffIcon as GitCompare, TrayIcon as Inbox, ListChecksIcon as ListChecks, MoonIcon as Moon, SignOutIcon as SignOut, SidebarSimpleIcon as PanelLeft, RocketLaunchIcon as Rocket, ScalesIcon as Scale, MagnifyingGlassIcon as Search, HardDrivesIcon as Server, GearSixIcon as Settings, ShieldWarningIcon as ShieldAlert, ShieldCheckIcon as ShieldCheck, SlidersHorizontalIcon as SlidersHorizontal, StampIcon as Stamp, SealCheckIcon as Seal, SunIcon as Sun, PathIcon as Waypoints, LightningIcon as Zap } from "@phosphor-icons/react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import { api, ApiError, config, post } from "../lib/api";
-import { cx } from "./ui";
+import { cx, pageTitle } from "./ui";
 
 type NavItem = { to: string; label: string; icon: any; hint?: string };
 
@@ -312,6 +312,7 @@ export function Layout() {
     return () => window.removeEventListener("keydown", h);
   }, []);
   useEffect(() => setMobileOpen(false), [loc.pathname]);
+  useLayoutEffect(() => pageTitle(page?.label ?? ""), [loc.pathname]); // until the page gives its own
   useEffect(() => localStorage.setItem("agentrel.sidebar", collapsed ? "collapsed" : "open"), [collapsed]);
 
   const toggleSidebar = () => (window.matchMedia("(min-width: 768px)").matches ? setCollapsed((c) => !c) : setMobileOpen((o) => !o));

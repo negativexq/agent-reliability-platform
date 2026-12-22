@@ -1033,7 +1033,7 @@ def audit_verify(
 ) -> None:
     """Compute the audit log's chain here, without trusting the platform's own answer. Exit 0 when
     nothing was changed, 1 when something was, 4 when a checkpoint was signed with a key you did not
-    give. A checkpoint of your own also shows a log that was computed anew or cut off."""
+    give or the log is empty. A checkpoint of your own also shows a log that was computed anew or cut off."""
     from agentrel_guardrails import attestation as att
     from agentrel_guardrails import audit_chain
 
@@ -1053,6 +1053,8 @@ def audit_verify(
     lines += [f"  {p['message']}" for p in r.problems]
     if r.problem_count > len(r.problems):
         lines.append(f"  and {r.problem_count - len(r.problems)} more")
+    if r.status == "empty":
+        lines.append("  nothing to check: a log that was deleted whole looks the same (give --checkpoint)")
     if r.unknown_keys:
         lines.append(f"  checkpoints signed with {', '.join(r.unknown_keys)} were not checked: give --key")
     if not keys:
@@ -1073,7 +1075,11 @@ def audit_verify(
         },
         "\n".join(lines),
     )
-    raise typer.Exit({"broken": EXIT_BLOCK, "incomplete": EXIT_INCONCLUSIVE}.get(r.status, EXIT_PASS))
+    raise typer.Exit(
+        {"broken": EXIT_BLOCK, "incomplete": EXIT_INCONCLUSIVE, "empty": EXIT_INCONCLUSIVE}.get(
+            r.status, EXIT_PASS
+        )
+    )
 
 
 if __name__ == "__main__":

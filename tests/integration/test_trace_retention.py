@@ -258,3 +258,50 @@ def test_a_sender_cannot_say_whose_key_a_trace_has(api, worker, online, monkeypa
         "attributes": {"user.id": "u-1", "agentrel.user_key": "forged"},
     }
     assert "agentrel.user_key" not in normalize_span(span)["attributes"]
+
+
+def test_what_the_model_proxy_saw_goes_after_the_same_time(api, online):
+    import uuid
+
+    from agentrel_api.core.db import session_scope
+    from agentrel_api.modules.agents.models import Agent, AgentVersion
+    from agentrel_api.modules.model_proxy.models import ModelRequest
+    from agentrel_api.modules.tracing.models import Trace
+    from sqlalchemy import select
+    from sqlalchemy.exc import DBAPIError
+
+    version_id = online["2.0.0"]
+    ids = {}
+    with session_scope() as db:
+        version = db.get(AgentVersion, version_id)
+        agent_id, ws = version.agent_id, db.get(Agent, version.agent_id).workspace_id
+        evaluated = "e" * 32
+        db.add(Trace(workspace_id=ws, trace_id=evaluated, source="evaluation", started_at=datetime.now(UTC)))
+        for name, trace_id, days in (("old", "a" * 32, 40), ("new", "b" * 32, 0), ("run", evaluated, 40)):
+            r = ModelRequest(
+                workspace_id=ws,
+                agent_id=agent_id,
+                instance=uuid.uuid4(),
+                request_id=uuid.uuid4(),
+                sent_at=datetime.now(UTC),
+                received_at=datetime.now(UTC) - timedelta(days=days),
+                trace_id=trace_id,
+                kind="generation",
+                path="chat/completions",
+                bytes=1,
+                found=[],
+            )
+            db.add(r)
+            db.flush()
+            ids[name] = r.id
+    for statement in ("DELETE FROM model_requests", "UPDATE model_requests SET bytes = 2"):
+        with pytest.raises(DBAPIError, match="immutable"), session_scope() as db:
+            db.execute(text(statement))  # a fresh record cannot be made to disappear
+
+    api.put("/workspace/retention", {"trace_retention_days": 30})
+    from agentrel_api.modules.tracing.retention import handle_sweep
+
+    handle_sweep(None)
+    with session_scope() as db:
+        assert set(db.scalars(select(ModelRequest.id))) == {ids["new"], ids["run"]}
+    assert _audit(api, "traces.expire")[0]["data"]["model_requests"] == 1

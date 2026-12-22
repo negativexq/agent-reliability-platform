@@ -83,7 +83,7 @@ Stated plainly so nobody mistakes them for features.
 - **Receipt chains detect, they do not prevent.** A stolen gateway key signs valid receipts until
   it is revoked. A gateway that stops sending opens a `checkpoint_missing` finding, but only
   if it has sent a checkpoint before: one that never started is not flagged. Receipts are kept for good: they hold digests and a
-  hashed end-user id, and are not removed by trace retention or erasure.
+  end-user id hashed with a key made from the gateway's signing key, and are not removed by trace retention or erasure.
 - **Ordering, retries, arguments and escalation are still `self_reported`** in the demo
   (`tool_order`, `retry_behavior`, `fault_recovery`, chaos escalation checks). They are not
   critical controls in the templates, so `min_critical_trust` does not cover them.
@@ -164,7 +164,8 @@ Stated plainly so nobody mistakes them for features.
 - **The model proxy sees only what goes through it.** An agent that has the provider's key, sends a
   call around the proxy and leaves it out of its trace passes. Let only the proxy hold the key. It
   speaks OpenAI-compatible HTTP, searches JSON and not compressed bodies or uploads (these cannot
-  pass), does not sign its records and is meant for tests. Its records have no retention period.
+  pass), does not sign its records and is meant for tests. Its records go with the workspace's trace
+  retention, except those of evaluation runs.
 - **A changed tool is noticed, a bad one is not.** `tool_definitions_stable` compares what the model
   proxy saw. A description that was harmful from the first run passes, and so does one that changed
   between two versions (the release page shows it to the reviewer). Tools written into the prompt text

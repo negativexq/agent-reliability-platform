@@ -85,9 +85,12 @@ def mask_pii(
     if found is None:
         found = []
     if isinstance(value, dict):
-        out = {}
+        out: dict[Any, Any] = {}
         for key, v in value.items():
             k = canaries.mask_text(key)[0] if isinstance(key, str) else key
+            if isinstance(k, str) and any(c.isdigit() or c == "@" for c in k):
+                k = mask_pii(k, path, found, policy=policy)  # records kept by card or national id
+                k = k if k not in out else f"{k} #{len(out) + 1}"  # two can look alike when masked
             out[k] = mask_pii(v, f"{path}.{k}" if path else str(k), found, policy=policy)
         return out
     if isinstance(value, str):

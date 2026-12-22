@@ -90,6 +90,9 @@ class Settings(BaseSettings):
     attestation_key: str | None = None
     attestation_key_id: str = Field(default="agentrel-release-1", pattern=r"^[A-Za-z0-9._:/-]{1,128}$")
     attestation_retired_keys: str = ""
+    # The secrets agents may name in their headers, e.g. "CS_AGENT_TOKEN,BILLING_AGENT_TOKEN". Empty: any
+    # that no model provider or alert channel uses.
+    agent_secrets: str = ""
     # Finds the traces of an end user whose id is masked before it is stored, for an erasure request:
     # any text of 16 characters or more, kept as a secret. Traces received without it cannot be found.
     identity_key: str | None = None
@@ -136,6 +139,10 @@ class Settings(BaseSettings):
         if v and len(v) < 16:
             raise ValueError("needs 16 characters or more")
         return v or None
+
+    @property
+    def agent_secret_list(self) -> list[str]:
+        return [s.strip() for s in self.agent_secrets.split(",") if s.strip()]
 
     @property
     def cors_origin_list(self) -> list[str]:

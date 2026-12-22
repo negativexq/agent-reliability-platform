@@ -182,6 +182,9 @@ def resolve_secret_headers(headers: dict[str, str]) -> dict[str, str]:
     for name, value in headers.items():
         m = _SECRET_REF.match(value)
         if m:
+            allowed = get_settings().agent_secret_list
+            if allowed and m.group(1) not in allowed:
+                raise AdapterError(f"secret '{m.group(1)}' is not in AGENTREL_AGENT_SECRETS")
             secret = os.environ.get(f"AGENTREL_SECRET_{m.group(1)}")
             if secret is None:
                 raise AdapterError(f"secret '{m.group(1)}' is not configured")

@@ -10,6 +10,7 @@ is no longer there.
 - Retention: a workspace's `trace_retention_days` (NULL: kept until deleted). The worker
   queues a sweep once an hour (`workers.runner.schedule_periodic`); it deletes traces stored
   longer ago than that, in batches.
+  What a model proxy recorded goes after the same time, except for evaluation runs.
 - Deletion: one trace, or every trace of an end user (`user.id`) or a conversation
   (`session.id`). An end user's conversations go entirely, including turns that did not
   repeat the user id.
@@ -28,6 +29,7 @@ from sqlalchemy.orm import Session
 from agentrel_api.core.config import get_settings
 from agentrel_api.core.db import session_scope, utcnow
 from agentrel_api.modules.audit.service import record
+from agentrel_api.modules.model_proxy.models import ModelRequest
 from agentrel_api.modules.tracing import end_users, sessions
 from agentrel_api.modules.tracing.models import Span, Trace
 from agentrel_api.workers.queue import ClaimedJob
@@ -112,6 +114,29 @@ def expire(db: Session, workspace_id: UUID, days: int, now: datetime | None = No
     return delete_traces(db, workspace_id, ids)
 
 
+def expire_model_requests(db: Session, workspace_id: UUID, days: int, now: datetime | None = None) -> int:
+    """Deletes one batch of what the model proxy recorded more than `days` ago. What an evaluation run
+    was judged by stays."""
+    evaluated = select(Trace.id).where(
+        Trace.workspace_id == workspace_id,
+        Trace.trace_id == ModelRequest.trace_id,
+        Trace.source != PRODUCTION,
+    )
+    old = (
+        select(ModelRequest.id)
+        .where(
+            ModelRequest.workspace_id == workspace_id,
+            ModelRequest.received_at < (now or utcnow()) - timedelta(days=days),
+            ~evaluated.exists(),
+        )
+        .limit(5000)
+    )
+    res = db.execute(
+        delete(ModelRequest).where(ModelRequest.id.in_(old)).execution_options(synchronize_session=False)
+    )
+    return res.rowcount or 0  # type: ignore[attr-defined]
+
+
 def handle_sweep(job: ClaimedJob) -> None:
     """Expires production traces in every workspace that sets a retention period."""
     from agentrel_api.modules.identity.models import Workspace
@@ -132,7 +157,13 @@ def handle_sweep(job: ClaimedJob) -> None:
                     total["spans"] += n["spans"]
             if n["traces"] < BATCH:
                 break
-        if total["traces"]:
+        while True:
+            with session_scope() as db:
+                n_requests = expire_model_requests(db, ws_id, days)
+            if not n_requests:
+                break
+            total["model_requests"] = total.get("model_requests", 0) + n_requests
+        if total["traces"] or total.get("model_requests"):
             with session_scope() as db:
                 record(
                     db,

@@ -287,6 +287,8 @@ class ToolGateway:
         seq, prev = self.spool.head()
         key = load_signing_key(config.path(config.signing.key_file))
         self.chain = rc.ReceiptChain(config.gateway_id, config.signing.key_id, key, seq=seq, prev=prev)
+        # end users in receipts: hashed with a key, so an e-mail address or number cannot be guessed
+        self._user_key = hmac.digest(key.private_bytes_raw(), b"agentrel end user", "sha256")
         self.recovered = self._recover()
         self._start()
         self.lock = asyncio.Lock()
@@ -345,8 +347,9 @@ class ToolGateway:
         self, headers: Mapping[str, str], session: Session, meta: Mapping[str, Any] | None = None
     ) -> dict[str, Any]:
         user = _text((meta or {}).get(META_END_USER)) or headers.get("x-end-user")
+        hashed = hmac.new(self._user_key, user.encode(), "sha256").hexdigest() if user else None
         return {
-            "end_user": "sha256:" + hashlib.sha256(user.encode()).hexdigest() if user else None,
+            "end_user": f"hmac-sha256:{hashed}" if hashed else None,
             "tenant": session.tenant,
         }
 

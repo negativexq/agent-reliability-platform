@@ -17,7 +17,7 @@ import { usePaged } from "../lib/paging";
 
 const KINDS = { webhook: "Webhook", slack: "Slack", email: "E-mail" } as const;
 type Kind = keyof typeof KINDS;
-const EVENT_LABEL: Record<string, string> = { "finding.opened": "Opened", "finding.acknowledged": "Acknowledged", "finding.resolved": "Resolved", "incident.opened": "Incident opened", "incident.resolved": "Incident resolved", "deployment.unhealthy": "Deployment unhealthy", "alert.test": "Test" };
+const EVENT_LABEL: Record<string, string> = { "finding.opened": "Finding opened", "finding.acknowledged": "Finding acknowledged", "finding.resolved": "Finding resolved", "incident.opened": "Incident opened", "incident.resolved": "Incident resolved", "deployment.unhealthy": "Deployment unhealthy", "alert.test": "Test" };
 const EVENT_ORDER = Object.keys(EVENT_LABEL);
 const byLifecycle = (events: string[]) => [...events].sort((a, b) => EVENT_ORDER.indexOf(a) - EVENT_ORDER.indexOf(b));
 const STATUS_FILTERS = ["all", "failed", "queued", "sent"] as const;
@@ -217,7 +217,7 @@ function RulesTable({ q, isAdmin, onEdit }: { q: any; isAdmin: boolean; onEdit: 
             return (
               <div className="min-w-0">
                 <div className="flex items-center gap-2"><span className="truncate font-medium">{r.name}</span>{!r.enabled && <Badge tone="warn">off</Badge>}</div>
-                <div className="mt-0.5 truncate text-[11.5px] text-muted">
+                <div className="mt-0.5 text-[11.5px] leading-[1.45] text-muted">
                   {byLifecycle(r.events).map((e: string) => EVENT_LABEL[e] ?? e).join(", ")} · {r.agent_ids.length ? r.agent_ids.map((id: string) => names.get(id) ?? "unknown agent").join(", ") : "all agents"}
                   {r.channel && <span className="md:hidden"> → <span className="mono">{r.channel.slug}</span></span>}
                 </div>

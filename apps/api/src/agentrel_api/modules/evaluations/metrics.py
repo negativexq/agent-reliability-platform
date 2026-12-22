@@ -190,7 +190,7 @@ def aggregate(
             schema_total += 1
             schema_pass += r.status == "PASS"
 
-    repeats = [c["n"] for c in per_case.values()]
+    repeats = [c["conclusive"] for c in per_case.values()]  # one without a verdict repeats nothing
     verdicts = [(c["conclusive_passed"], c["conclusive"]) for c in per_case.values()]
     most = max((n for _, n in verdicts), default=0)
     return {

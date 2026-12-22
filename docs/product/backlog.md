@@ -72,13 +72,21 @@ Future = documented, not exposed in UI until built.
 - [x] What is not known never allows (2026-12-22 review, first part): approval thresholds, receipts after
       a failed hook, erasure of masked ids, refused model proxy records, long conversations for judges,
       unknown environment names, JUnit reports
-- [ ] The rest of that review: a rule with a baseline that has no result, runs left out of a release, a
-      deployment whose health check was cut short, runs that never finish, one bad span in a batch,
-      markers that hide the platform's own, text in a reply that looks like evidence; and one test that
-      calls every rule with missing evidence
+- [x] The rest of that review: a rule with a baseline that has no result, a deployment whose health
+      check was cut short, runs that never finish, markers that hide the platform's own, text in a reply
+      that looks like evidence
+- [x] A release says what its evidence leaves out: other runs of the same version, and the traces a
+      policy did not see
+- [x] Malformed input to every route of the API: an answer, never an error; one bad span does not take
+      the good ones with it
+- [x] A crash before and after every write of a deployment, a run and a mutation campaign
+- [x] The health of a deployment is asked again every few minutes, with an alert
+- [x] A log with no entries is not "intact"
+- [ ] One test that calls every rule, evaluator and gateway decision with missing evidence
 - [ ] A verified end user and delegated rights at the tool gateway (ADR-0034)
 - [ ] Signed decisions that can be revoked; the signing key in a KMS
-- [ ] Retention for the model proxy's records; other providers' APIs
+- [x] Retention for the model proxy's records
+- [ ] The model proxy for other providers' APIs
 - [ ] Canaries in production data (honey records), so a monitor opens a finding on any match
 - [x] Masking in the agent: SDK `mask=`, OpenTelemetry `MaskingSpanExporter`
 - [x] Workspace personal-data policy: email, phone, custom RE2 rules

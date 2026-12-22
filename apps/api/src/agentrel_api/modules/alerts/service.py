@@ -212,6 +212,8 @@ def subject_title(payload: dict[str, Any]) -> str:
     if payload.get("incident"):
         i = payload["incident"]
         return f"{i.get('ref', '')} {i.get('title', '')}".strip()
+    if d := payload.get("deployment"):
+        return f"{d['agent']['slug']} {d['version']} in {d['environment']}: {d['reason']}"[:300]
     return str((payload.get("finding") or {}).get("title", ""))
 
 

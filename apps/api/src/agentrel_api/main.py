@@ -71,7 +71,7 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
         title="AgentReliability API",
         version="0.1.0",
-        description="Agent Reliability Engineering Platform — Phase 1",
+        description="Agent Reliability Engineering Platform",
         openapi_url="/api/v1/openapi.json",
         docs_url="/api/docs",
         dependencies=[Depends(storable_request)],

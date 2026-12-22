@@ -307,12 +307,21 @@ export function Panel({ title, description, actions, children, className, pad = 
   );
 }
 
+export const pageTitle = (name: string) => { document.title = name ? `${name} · AgentReliability` : "AgentReliability"; };
+
 export function PageHeader({ title, subtitle, actions, crumbs }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode; crumbs?: ReactNode }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { // the tab says which page it is: the heading without its badges
+    const texts = document.createTreeWalker(heading.current!, NodeFilter.SHOW_TEXT);
+    let name = "";
+    while (!name && texts.nextNode()) name = texts.currentNode.textContent!.trim();
+    pageTitle(name);
+  });
   return (
     <div className="mb-5 flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
       <div className="min-w-0">
         {crumbs && <div className="mb-1.5 text-xs text-faint [&_a:hover]:text-fg">{crumbs}</div>}
-        <h1 className="text-[21px] leading-7 font-semibold tracking-tight [overflow-wrap:anywhere] sm:truncate">{title}</h1>
+        <h1 ref={heading} className="text-[21px] leading-7 font-semibold tracking-tight [overflow-wrap:anywhere] sm:truncate">{title}</h1>
         {subtitle && <div className="mt-1 max-w-3xl text-[13.5px] text-muted">{subtitle}</div>}
       </div>
       <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">{actions}</div>

@@ -1,4 +1,5 @@
 import asyncio
+import json
 import re
 from typing import Any
 from uuid import UUID
@@ -12,6 +13,7 @@ from sqlalchemy.orm import Session, aliased
 
 from agentrel_api.core.auth import Principal
 from agentrel_api.core.canonical import sha256_digest
+from agentrel_api.core.config import get_settings
 from agentrel_api.core.db import utcnow
 from agentrel_api.core.errors import Conflict, Forbidden, NotFound, ValidationFailed, brief_errors
 from agentrel_api.modules.agents.models import Agent, AgentVersion
@@ -149,6 +151,31 @@ def _guardrail_config(cfg: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _check_secrets(db: Session, adapter_config: dict[str, Any]) -> None:
+    """An agent's headers go to the agent's host, so whoever registers one could have another secret
+    of the platform sent there: a model provider's key or an alert channel's address."""
+    from agentrel_api.modules.alerts.models import AlertChannel
+    from agentrel_api.modules.llm.models import ModelProvider
+
+    def refs(value: Any) -> set[str]:
+        return set(re.findall(r'"(secret:[A-Z0-9_]+)"', json.dumps(value)))
+
+    if not (asked := refs(adapter_config)):
+        return
+    if allowed := get_settings().agent_secret_list:
+        if wrong := sorted(asked - {f"secret:{name}" for name in allowed}):
+            raise ValidationFailed(f"{', '.join(wrong)} is not in AGENTREL_AGENT_SECRETS")
+        return
+    taken = {*db.scalars(select(ModelProvider.api_key_ref))} | refs(
+        list(db.scalars(select(AlertChannel.config)))
+    )
+    if wrong := sorted(asked & taken):
+        raise ValidationFailed(
+            f"{', '.join(wrong)} belongs to a model provider or an alert channel; "
+            "give the agent a secret of its own"
+        )
+
+
 def create_version(db: Session, p: Principal, agent: Agent, body: AgentVersionCreate) -> AgentVersion:
     ensure_active(db, agent.id)
     try:
@@ -164,6 +191,7 @@ def create_version(db: Session, p: Principal, agent: Agent, body: AgentVersionCr
     except AdapterError as exc:
         raise ValidationFailed(str(exc)) from exc
     adapter_config = parsed.model_dump(mode="json")
+    _check_secrets(db, adapter_config)
     try:
         check_group_limit(db, p.workspace_id, agent.id, adapter_config)
     except ValueError as exc:
