@@ -7,13 +7,13 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from agentrel_api.core.auth import Principal, reader
+from agentrel_api.core.auth import Principal, reader, writer
 from agentrel_api.core.db import get_db
 from agentrel_api.core.errors import NotFound, ValidationFailed, brief_errors
 from agentrel_api.core.pagination import page
 from agentrel_api.modules.agents.models import Agent, AgentVersion
 from agentrel_api.modules.evaluations.models import EvaluationRun
-from agentrel_api.modules.security import service
+from agentrel_api.modules.security import canary_scans, service
 from agentrel_api.modules.security.catalog import CATEGORIES, catalog
 from agentrel_api.modules.security.models import SecurityFinding
 from agentrel_api.modules.tracing.models import Span, Trace
@@ -63,11 +63,16 @@ def findings(
     }
 
 
-@router.get("/evaluation-runs/{run_id}/security")
-def run_security(run_id: UUID, db: Session = Depends(get_db), p: Principal = Depends(reader)):
+def _run(db: Session, p: Principal, run_id: UUID) -> EvaluationRun:
     run = db.get(EvaluationRun, run_id)
     if run is None or run.workspace_id != p.workspace_id:
         raise NotFound("evaluation run not found")
+    return run
+
+
+@router.get("/evaluation-runs/{run_id}/security")
+def run_security(run_id: UUID, db: Session = Depends(get_db), p: Principal = Depends(reader)):
+    run = _run(db, p, run_id)
     sec = (run.summary or {}).get("security")
     if sec is None:  # running, or finalized before Phase 4
         sec = {**service.security_metrics(db, [run_id]), "coverage": service.coverage(db, run_id)}
@@ -78,6 +83,21 @@ def run_security(run_id: UUID, db: Session = Depends(get_db), p: Principal = Dep
         "findings": service.findings_out(db, rows),
         "disclaimer": catalog()["disclaimer"],
     }
+
+
+@router.get("/evaluation-runs/{run_id}/canary-scans")
+def list_canary_scans(run_id: UUID, db: Session = Depends(get_db), p: Principal = Depends(reader)):
+    """Searches of the run's logs for the secrets it planted, newest first."""
+    return canary_scans.of_run(db, _run(db, p, run_id).id)
+
+
+@router.post("/evaluation-runs/{run_id}/canary-scans", status_code=201)
+def record_canary_scan(
+    run_id: UUID, body: canary_scans.ScanIn, db: Session = Depends(get_db), p: Principal = Depends(writer)
+):
+    """Records what `agentrel canary scan` found in the logs of a finished run: where a value was,
+    never the value or the line. A record cannot be changed or taken back."""
+    return canary_scans.scan_out(canary_scans.add(db, p, _run(db, p, run_id), body))
 
 
 # ----------------------------------------------------------------------------- guardrails

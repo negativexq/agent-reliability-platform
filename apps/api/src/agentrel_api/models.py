@@ -48,12 +48,13 @@ from agentrel_api.modules.scenarios.models import (
     SuiteScenario,
     TestSuite,
 )
-from agentrel_api.modules.security.models import SecurityFinding
+from agentrel_api.modules.security.models import CanaryScan, SecurityFinding
 from agentrel_api.modules.tracing.models import Span, Trace, TraceSession
 from agentrel_api.workers.models import Job
 
 __all__ = [
     "Base",
+    "CanaryScan",
     "ChainEvent",
     "Gateway",
     "GatewayCheckpoint",

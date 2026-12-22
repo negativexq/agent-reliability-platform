@@ -39,7 +39,7 @@ const DEFAULTS = {
   evidence: { minimum_repeats: 1, minimum_executions: 1, require_complete_traces: true, require_state_verification: false },
   judges: { require_calibration: true, min_agreement: 0.8, max_false_pass_rate: 0.1, min_items: 20 },
   mutation: { required: false },
-  security: { require_guardrail_policy: false },
+  security: { require_guardrail_policy: false, require_canary_log_scan: false },
   release: { require_human_review: false, block_on_critical_failure: true, block_on_missing_required_evidence: true, require_artifact_provenance: false },
 };
 
@@ -226,6 +226,7 @@ export function PolicyForm({ value, onChange, isNew }: { value: Policy; onChange
           </div>
         </Field>
         <Check checked={!!sec.require_guardrail_policy} onChange={(v) => sub("security", { require_guardrail_policy: v })} hint="The agent version must declare its runtime guardrail rules.">A guardrail policy is required</Check>
+        <Check checked={!!sec.require_canary_log_scan} onChange={(v) => sub("security", { require_canary_log_scan: v })} hint="Every run that planted secrets needs a recorded, clean scan of its logs: agentrel canary scan --run <id> --record.">The agent's logs were searched for planted secrets</Check>
       </FormSection>
 
       <FormSection title="LLM judges" description="Judge grades only count as evidence when the judge has been checked against human labels.">

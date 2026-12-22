@@ -59,7 +59,8 @@ Future = documented, not exposed in UI until built.
 - [x] A sub-agent's error that carries a credential to the main agent (`canary-sub-agent-error`)
 - [x] Canaries outside the trace: the system's data before and after the run (`state`) and logs
       (`agentrel canary scan`)
-- [ ] Send the scan's result to the run, so a policy can require it
+- [x] Send the scan's result to the run (`--record`), so a policy can require it
+      (`security.require_canary_log_scan`)
 - [ ] A recording proxy in front of the model provider: what a model was really sent
 - [ ] Canaries in production data (honey records), so a monitor opens a finding on any match
 - [x] Masking in the agent: SDK `mask=`, OpenTelemetry `MaskingSpanExporter`

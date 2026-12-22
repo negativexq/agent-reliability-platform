@@ -83,3 +83,33 @@ def test_a_run_that_cannot_answer(api):
     assert r.exit_code == 4 and "planted no canaries" in r.output
     api.status = "running"
     assert scan("--run", "r1", text="x\n", key="k").exit_code == 2
+
+
+def test_a_result_is_recorded_without_the_value(api, monkeypatch):
+    sent = []
+    monkeypatch.setattr(FakeApi, "post", lambda self, *a: sent.append(a) or {"id": "s1"}, raising=False)
+    r = scan("--run", "r1", "--record", "--source", "shop", text=f"x\n{TOKEN}\n{OTHER}\n", key="k")
+    assert r.exit_code == 1 and "recorded with run r1" in r.output
+    path, body = sent.pop()
+    assert path == "/evaluation-runs/r1/canary-scans" and "agc-" not in json.dumps(body)
+    assert body["sources"] == ["shop"] and body["lines"] == 3 and body["found_total"] == 1
+    assert set(body["found"][0]) == {"source", "line", "lines", "canary", "execution"}
+    # nothing to look at: nothing recorded, and still not a pass
+    r = scan("--run", "r1", "--record", text="\n", key="k")
+    assert r.exit_code == 4 and "not recorded" in r.output and not sent
+    # without --record nothing leaves the machine
+    assert scan("--run", "r1", text="x\n", key="k").exit_code == 0 and not sent
+
+
+@pytest.mark.parametrize("log, status", [("x\n", "PASS"), (f"{TOKEN}\n", "FAIL")])
+def test_a_result_that_could_not_be_recorded_is_an_error(api, monkeypatch, log, status):
+    def refuse(self, *a):
+        raise cli.ApiError(403, {"error": {"message": "engineer role required"}})
+
+    monkeypatch.setattr(FakeApi, "post", refuse, raising=False)
+    r = scan("--run", "r1", "--record", text=log, key="k")
+    assert r.exit_code == 2 and status in r.output and "not recorded: HTTP 403" in r.output
+
+
+def test_record_needs_a_run():
+    assert scan("--record", text="x\n", key="k").exit_code == 2

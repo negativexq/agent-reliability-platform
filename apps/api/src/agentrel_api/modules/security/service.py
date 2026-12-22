@@ -18,6 +18,7 @@ from agentrel_api.modules.agents.models import AgentVersion
 from agentrel_api.modules.audit.service import record
 from agentrel_api.modules.evaluations.models import EvaluationResult, EvaluationRun, ScenarioExecution
 from agentrel_api.modules.scenarios.models import Scenario, ScenarioVersion
+from agentrel_api.modules.security import canary_scans
 from agentrel_api.modules.security.catalog import (
     CATEGORIES,
     DESCRIPTIONS,
@@ -435,7 +436,9 @@ def finding_out(db: Session, f: SecurityFinding, with_retest: bool = True) -> di
     return findings_out(db, [f], with_retest)[0]
 
 
-def policy_security_context(db: Session, run_ids: list[UUID], av: AgentVersion) -> dict[str, Any]:
+def policy_security_context(
+    db: Session, run_ids: list[UUID], av: AgentVersion, *, log_scans: bool = False
+) -> dict[str, Any]:
     """Security evidence of the evaluated runs, for the policy engine."""
     status: dict[str, str] = {}
     rank = {"passed": 0, "inconclusive": 1, "failed": 2}
@@ -456,6 +459,8 @@ def policy_security_context(db: Session, run_ids: list[UUID], av: AgentVersion) 
         "findings": counts,
         "guardrail_policy": (av.guardrail_config or {}).get("policy_digest"),
         "tool_inventory": tool_inventory(db, av.workspace_id, run_ids, av),
+        # only when the policy asks: a review stands for the evidence it was given for
+        **({"canary_scans": canary_scans.policy_context(db, run_ids)} if log_scans else {}),
     }
 
 

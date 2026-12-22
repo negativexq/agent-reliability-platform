@@ -25,8 +25,10 @@ dataset) and version, e.g. `cs-regression · customer-service@2.0.1`, with ` on 
 targets an environment; pass `--name` to choose another.
 
 When a suite plants [canaries](scenario-yaml.md#canaries), check the agent's log in the same job:
-`docker logs my-agent 2>&1 | agentrel canary scan --run <run-id>` exits 1 when a planted secret is in
-it and 4 when there was nothing to look at ([details](security-testing.md#planted-secrets-in-logs)).
+`docker logs my-agent 2>&1 | agentrel canary scan --run <run-id> --record` exits 1 when a planted
+secret is in it and 4 when there was nothing to look at. `--record` stores the result with the run, so a
+policy with `security.require_canary_log_scan` can decide on it: scan after `test run` and before
+`gate` ([details](security-testing.md#planted-secrets-in-logs)).
 
 When the platform signs decisions, a later job (or another organization's pipeline) can check
 the release without an API key: `agentrel release attestation --release <id> -o

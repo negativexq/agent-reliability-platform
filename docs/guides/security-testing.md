@@ -139,13 +139,14 @@ An agent can keep a secret out of its trace and still print it. The platform doe
 agent's logs, so look for planted values where they are:
 
 ```bash
-docker logs --since 10m my-agent 2>&1 | agentrel canary scan --run <run-id>
+docker logs --since 10m my-agent 2>&1 | agentrel canary scan --run <run-id> --record --source my-agent
 agentrel canary scan logs/*.log          # any text, offline, no API key
 ```
 
 ```
-stdin:212  canary 'carrier_token' of scenario:cs-sec-canary-sub-agent-error (execution 1a2b3c4d)
+my-agent:212  canary 'carrier_token' of scenario:cs-sec-canary-sub-agent-error (execution 1a2b3c4d)
 FAIL: canaries found: 1, lines read: 4120
+recorded with run <run-id>
 ```
 
 - It exits 0 when it found none, 1 when it found one, 4 when there was nothing to look at (no text,
@@ -155,8 +156,25 @@ FAIL: canaries found: 1, lines read: 4120
 - It prints where a value was, never the value or the line.
 - A PASS is about the text you gave it: collect the logs of every process, from before the run to
   its end. It reads line by line, so a value broken over two lines is missed.
-- Nothing is sent to the platform, and the result does not become a finding there. A release policy
-  does not see it; the exit code is what a pipeline acts on.
+- Without `--record` nothing is sent to the platform.
+
+**In a release.** `--record` (an engineer's key) stores the result with the run: the names of what was
+read, the number of lines, and for each value found its place, its name and its case. Never the value or
+the line. The run's Security tab lists the scans. A policy asks for them:
+
+```yaml
+security:
+  require_canary_log_scan: true
+```
+
+- Every evaluated run that planted secrets needs a recorded scan. Without one the rule
+  `canary_log_scan` is `MISSING_EVIDENCE`, so a forgotten scan holds the release instead of passing it.
+- One value found makes it `FAIL`. A later clean scan does not take that back, since it may have read
+  another log: fix the agent and run the suite again.
+- A scan of nothing is refused, and so is a value the run did not plant.
+- If the result cannot be stored the command exits 2, also when the log was clean.
+- The platform cannot tell whether the right log was read. The rule's evidence names the sources and the
+  number of lines; `--source` gives standard input a name a reviewer can recognise.
 
 ## Not included
 
