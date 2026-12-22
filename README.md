@@ -300,6 +300,15 @@ CS_AGENT_URL=http://demo-agent:8100 CS_BACKEND_URL=http://demo-backend:8101 make
 
 Use one of the two setups per database: an agent version keeps the address it was registered with.
 
+**Optional: sign the records.** Everything works without this. With a signing key, release decisions and
+the audit log are signed, so a rewritten log can be noticed. Run this once, then restart:
+
+```bash
+echo "AGENTREL_ATTESTATION_KEY=$(openssl rand -base64 32)" >> .env
+```
+
+How to check the log: [audit log guide](docs/guides/audit-log.md).
+
 ### Your first release, step by step
 
 Once you are signed in, these ten steps take an agent from registration to production. Each
