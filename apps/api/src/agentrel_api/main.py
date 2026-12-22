@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from agentrel_api.core.body_limit import BodyLimit
-from agentrel_api.core.config import get_settings
+from agentrel_api.core.config import check_production, get_settings
 from agentrel_api.core.db import get_engine
 from agentrel_api.core.errors import AppError, error_response
 from agentrel_api.core.logging import configure_logging, correlation_id
@@ -63,6 +63,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    check_production(settings)
     configure_logging(settings.log_level)
     app = FastAPI(
         lifespan=lifespan,

@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
 
-from agentrel_api.core.auth import Principal, reader, reviewer, writer
+from agentrel_api.core.auth import Principal, labeler, mcp_writer, reader, reviewer, writer
 from agentrel_api.core.db import get_db
 from agentrel_api.core.pagination import page
 from agentrel_api.modules.agents.models import Agent, AgentVersion
@@ -191,7 +191,7 @@ def list_tasks(
 
 @router.post("/annotation-tasks", status_code=201)
 def create_task(
-    body: TaskIn, p: Principal = Depends(writer), db: Session = Depends(get_db)
+    body: TaskIn, p: Principal = Depends(mcp_writer), db: Session = Depends(get_db)
 ) -> dict[str, Any]:
     t = service.create_task(
         db,
@@ -275,7 +275,7 @@ def get_task(task_id: UUID, p: Principal = Depends(reader), db: Session = Depend
 
 @router.post("/annotation-tasks/{task_id}/annotations", status_code=201)
 def annotate(
-    task_id: UUID, body: AnnotationIn, p: Principal = Depends(writer), db: Session = Depends(get_db)
+    task_id: UUID, body: AnnotationIn, p: Principal = Depends(labeler), db: Session = Depends(get_db)
 ) -> dict[str, Any]:
     t = service.annotate(db, p, task_id, body.verdict, body.score, body.comment, body.evidence)
     return task_out(db, t, p)

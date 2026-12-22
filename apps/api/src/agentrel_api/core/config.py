@@ -1,6 +1,7 @@
 """Runtime configuration. All values come from environment variables (prefix AGENTREL_)."""
 
 from functools import lru_cache
+from urllib.parse import urlsplit
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -119,6 +120,29 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip().rstrip("/") for o in self.cors_origins.split(",") if o.strip()]
+
+
+class UnsafeSettings(ValueError):
+    pass
+
+
+def check_production(s: Settings) -> None:
+    """With `AGENTREL_ENVIRONMENT=production`, the API and the worker do not start on the values a
+    development setup comes with: they are in a public repository."""
+    if s.environment.lower() != "production":
+        return
+    wrong = []
+    if urlsplit(s.database_url).password in ("agentrel", "postgres"):
+        wrong.append("AGENTREL_DATABASE_URL has a password everyone knows")
+    for name in ("bootstrap_admin_key", "bootstrap_reviewer_key", "bootstrap_admin_password"):
+        if getattr(s, name):
+            wrong.append(f"AGENTREL_{name.upper()} is set: it is for development")
+    if s.session_cookie_secure is False:
+        wrong.append("AGENTREL_SESSION_COOKIE_SECURE is false")
+    if "*" in s.cors_origin_list:
+        wrong.append("AGENTREL_CORS_ORIGINS allows every site")
+    if wrong:
+        raise UnsafeSettings("not started, unsafe in production: " + "; ".join(wrong))
 
 
 @lru_cache

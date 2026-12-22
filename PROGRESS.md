@@ -1526,6 +1526,10 @@ Checks: full pytest and 14 browser tests pass; CI green through 7b4b09f.
   model was offered. A second definition of a tool under one agent version fails
   `tool_definitions_stable`, and the release page shows both texts
   ([measured](docs/research/tool-definitions.md)).
+- **Keys that hold less (ADR-0032).** A key can be for MCP or for CI, and can end. None of these can
+  approve a release, whoever it belongs to. A review of the MCP server also closed three holes: ids that
+  led to other routes, hidden characters in replies, and a rate limit that a changed header went around.
+  Compose now binds to `127.0.0.1`, and production refuses development values.
 - **Several conversations at once (ADR-0028, ADR-0029).** Conversations share one sandbox, and a
   fault can hold a write until the others are there. `conversations_overlapped` says whether they
   raced.

@@ -29,6 +29,7 @@ from mcp.types import ToolAnnotations
 from pydantic import ConfigDict
 
 from agentrel_api.core.config import get_settings
+from agentrel_api.core.text import visible
 from agentrel_api.modules.mcp.platform import Platform
 from agentrel_api.modules.tracing import span_cursor as span_cursor_lib
 
@@ -79,7 +80,9 @@ def clip(value: Any, limit: int = CLIP) -> Any:
 def reply(data: Any) -> str:
     """JSON for the client, wrapped as untrusted data. Every reply is: besides recorded runs,
     names, descriptions and notes come from people too (an agent's name, a finding note)."""
-    body = json.dumps(data, ensure_ascii=False, indent=1, default=str)
+    # characters that do not show are written as JSON escapes: text a person cannot see in a trace
+    # is a way to instruct the model that reads it
+    body = visible(json.dumps(data, ensure_ascii=False, indent=1, default=str), as_json=True)
     tag = secrets.token_hex(4)
     return f"{NOTICE}\n<agent-data-{tag}>\n{body}\n</agent-data-{tag}>"
 

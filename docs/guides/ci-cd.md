@@ -1,8 +1,11 @@
 # CI/CD integration
 
 The `agentrel` CLI (`packages/cli`) talks only to the public API.
-Configure `AGENTREL_API_URL` and `AGENTREL_API_KEY` (an engineer-role key; create one with
-`uv run python -m agentrel_api.seed create-key ci@example.com engineer`).
+Configure `AGENTREL_API_URL` and `AGENTREL_API_KEY`. Create the key in **Settings → API
+keys** with the access **CI**, or with
+`uv run python -m agentrel_api.seed create-key ci@example.com engineer --use ci --days 90`. It runs
+evaluations and asks the gate, and it can never approve a release
+([ADR-0032](../adr/0032-keys-that-hold-less-than-their-member.md)).
 
 ```bash
 agentrel --json test run --agent customer-service --version 2.0.1 --suite cs-regression \

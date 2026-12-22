@@ -48,6 +48,7 @@ class ApiKey(IdMixin, CreatedMixin, Base):
     key_hash: Mapped[str] = mapped_column(String(64), unique=True)
     scopes: Mapped[list[str]] = mapped_column(JSONB, default=list)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # NULL: until revoked
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 

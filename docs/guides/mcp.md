@@ -15,14 +15,26 @@ API replica with no session store.
 
 ## Connect
 
-Create an API key in **Settings → API keys**. The key's role decides what the tools may do,
-exactly as in the console:
+Create an API key in **Settings → API keys** and choose its access:
 
-- a viewer reads;
+| Access | Works on |
+|---|---|
+| **MCP: read only** | `/api/v1/mcp` |
+| **MCP: read, and the write tools** | `/api/v1/mcp` and `/api/v1/mcp/write` |
+
+Take one of these, not a key with full access. A coding agent can use the key in its configuration
+without the MCP tools, and it reads text strangers wrote. An MCP key opens nothing in the REST API,
+and it can never approve a release, whoever it belongs to
+([ADR-0032](../adr/0032-keys-that-hold-less-than-their-member.md)). It ends after 90 days unless you
+choose otherwise.
+
+The member's role still decides what the write tools may do:
+
+- a viewer reads, and cannot make a key for the write tools;
 - an engineer can also save scenarios and start runs;
 - a reviewer can also resolve findings.
 
-Telemetry keys only send traces, and the MCP endpoints refuse them.
+Keys that only send traces are refused here.
 
 Claude Code:
 
@@ -136,14 +148,19 @@ The id changes with every reply, so recorded text cannot close the block early. 
 values are cut to 1,500 characters, and the cut says how many it left out. `get_trace` returns
 model inputs and outputs only when asked (`include_messages`).
 
-Keep the write tools for keys and clients you trust. The read endpoint cannot change anything,
-whatever a trace says.
+Characters that do not show (zero-width spaces, direction marks, Unicode tags) come as escapes such
+as `\u200b`: text you cannot see in the console is a way to instruct the model that reads it.
+
+Keep the write tools for keys and clients you trust. The read endpoint has no tool that changes
+anything. With an **MCP: read only** key that also holds when the agent calls the API by itself;
+with a full key it does not.
 
 ## How it works
 
 The MCP tools call the REST API in the same process, with the caller's `Authorization` header.
 Roles, workspace scoping, validation and audit work the same way they do for the console and
-the CLI, and the MCP layer has no data access of its own. Before a request reaches the MCP
+the CLI, and the MCP layer has no data access of its own. An id that would lead to another route
+(`../`, `?`, an encoded slash) is refused. The audit log marks a change made here with `via: mcp`. Before a request reaches the MCP
 layer, its key is checked against `/api/v1/me`, and a bad key gets `401` with
 `WWW-Authenticate`. The check runs on every request, not from a cache, so a revoked key stops
 working at once.
@@ -163,4 +180,5 @@ browser cannot send one to another origin. Host-name checks would only break dep
 behind other names.
 
 Code: [`modules/mcp`](../../apps/api/src/agentrel_api/modules/mcp). Tests:
-[`test_mcp.py`](../../tests/integration/test_mcp.py).
+[`test_mcp.py`](../../tests/integration/test_mcp.py),
+[`test_scoped_keys.py`](../../tests/integration/test_scoped_keys.py).

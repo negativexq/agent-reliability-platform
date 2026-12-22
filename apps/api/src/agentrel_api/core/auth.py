@@ -14,6 +14,16 @@ A **gateway key** (scope `gateway:<gateway id>`) only sends that tool gateway's 
 A **model proxy key** (scope `model_proxy:<agent id>`) only sends what the proxy in front of that
 agent's model provider saw (ADR-0030), and is the only key that can.
 
+Keys for one use by a person's tools hold less than the person's role:
+
+- An **MCP key** (`mcp:read`, `mcp:write`) works on the MCP endpoints and nowhere else, so the key
+  in a coding agent's configuration opens nothing when the agent calls the REST API itself. With
+  `mcp:write` it reaches the routes marked `mcp=True` (those of the write tools).
+- A **CI key** (`ci`) has at most the engineer role: it runs evaluations and asks the gate.
+
+None of them can approve a release, decide an approval, open a console session or handle keys,
+whoever they belong to: those are a person's. Any key may have an end (`expires_at`).
+
 The console authenticates with a **session cookie** instead (ADR-0026): a random token in an
 HttpOnly cookie, stored as its SHA-256 in `console_sessions`. A request that carries the cookie
 and changes something must come from the API's own origin or a configured console origin. When
@@ -45,6 +55,11 @@ ROLE_RANK = {role: i for i, role in enumerate(ROLES)}  # viewer < engineer < rev
 TELEMETRY_SCOPE = "telemetry:"
 GATEWAY_SCOPE = "gateway:"
 MODEL_PROXY_SCOPE = "model_proxy:"
+# scope -> the highest role the key can use, whatever its member's
+USE_SCOPES = {"mcp:read": "viewer", "mcp:write": "reviewer", "ci": "engineer"}
+# In the ASGI scope of a request the MCP endpoints make in process (`mcp.platform`). A client
+# cannot set it: only headers, path and body come from the network.
+VIA_MCP = "agentrel.via_mcp"
 SESSION_COOKIE = "agentrel_session"
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
@@ -70,6 +85,10 @@ def model_proxy_agent_of(scopes: list[str] | None) -> UUID | None:
     return None
 
 
+def use_of(scopes: list[str] | None) -> str | None:
+    return next((s for s in scopes or [] if s in USE_SCOPES), None)
+
+
 @dataclass(frozen=True)
 class Principal:
     workspace_id: UUID
@@ -82,6 +101,8 @@ class Principal:
     gateway_id: UUID | None = None  # set for gateway keys: receipts of this gateway only
     model_proxy_agent_id: UUID | None = None  # set for model proxy keys: this agent's calls only
     session_id: UUID | None = None  # set when the request came with the console's session cookie
+    use: str | None = None  # one of USE_SCOPES; `role` is then already the lower one
+    via_mcp: bool = False  # the request is an MCP tool's
 
     def has_role(self, minimum: str) -> bool:
         return ROLE_RANK[self.role] >= ROLE_RANK[minimum]
@@ -95,7 +116,7 @@ def generate_key() -> str:
     return f"ar_{secrets.token_hex(4)}_{secrets.token_urlsafe(32)}"
 
 
-def authenticate(db: Session, raw_key: str) -> Principal:
+def authenticate(db: Session, raw_key: str, *, via_mcp: bool = False) -> Principal:
     row = db.execute(
         select(ApiKey, User, Membership)
         .join(User, User.id == ApiKey.user_id)
@@ -109,6 +130,11 @@ def authenticate(db: Session, raw_key: str) -> Principal:
         raise Unauthorized("invalid or revoked API key")
     key, user, membership = row
     now = utcnow()
+    if key.expires_at is not None and key.expires_at <= now:
+        db.commit()
+        raise Unauthorized("this API key has expired: create a new one")
+    use = use_of(key.scopes)
+    role = min(membership.role, USE_SCOPES[use], key=ROLE_RANK.__getitem__) if use else membership.role
     if key.last_used_at is None or now - key.last_used_at >= LAST_USED_RESOLUTION:
         db.execute(update(ApiKey).where(ApiKey.id == key.id).values(last_used_at=now))
     # Always end the transaction, which hands the connection back to the pool. This dependency
@@ -120,21 +146,24 @@ def authenticate(db: Session, raw_key: str) -> Principal:
         key.workspace_id,
         user.id,
         user.email,
-        membership.role,
+        role,
         key.id,
         telemetry_agent_of(key.scopes),
         gateway_of(key.scopes),
         model_proxy_agent_of(key.scopes),
+        use=use,
+        via_mcp=via_mcp,
     )
 
 
 def authenticate_session(db: Session, token: str) -> Principal:
     """The principal of a console session that is neither revoked, past its absolute lifetime, idle
-    for longer than the idle timeout, nor opened with an API key that has since been revoked."""
+    for longer than the idle timeout, nor opened with an API key that has since been revoked or
+    has expired."""
     settings = get_settings()
     now = utcnow()
     row = db.execute(
-        select(ConsoleSession, User, Membership, ApiKey.revoked_at)
+        select(ConsoleSession, User, Membership, ApiKey.revoked_at, ApiKey.expires_at)
         .join(User, User.id == ConsoleSession.user_id)
         .join(
             Membership,
@@ -149,10 +178,10 @@ def authenticate_session(db: Session, token: str) -> Principal:
             ConsoleSession.last_seen_at > now - timedelta(minutes=settings.session_idle_minutes),
         )
     ).first()
-    if row is None or row[3] is not None:
+    if row is None or row[3] is not None or (row[4] is not None and row[4] <= now):
         db.commit()
         raise Unauthorized("the session has ended: sign in again")
-    session, user, membership, _ = row
+    session, user, membership, *_ = row
     if now - session.last_seen_at >= LAST_USED_RESOLUTION:
         db.execute(update(ConsoleSession).where(ConsoleSession.id == session.id).values(last_seen_at=now))
     db.commit()  # hand the connection back before the handler runs (see `authenticate`)
@@ -181,7 +210,9 @@ def get_principal(
     if authorization:
         if not authorization.lower().startswith("bearer "):
             raise Unauthorized("missing bearer API key")
-        return authenticate(db, authorization.split(" ", 1)[1].strip())
+        return authenticate(
+            db, authorization.split(" ", 1)[1].strip(), via_mcp=bool(request.scope.get(VIA_MCP))
+        )
     token = request.cookies.get(SESSION_COOKIE)
     if not token:
         raise Unauthorized("missing bearer API key or console session")
@@ -191,19 +222,35 @@ def get_principal(
 
 
 def require(
-    minimum: str, *, telemetry: bool = False, gateway: bool = False, model_proxy: bool = False
+    minimum: str,
+    *,
+    telemetry: bool = False,
+    gateway: bool = False,
+    model_proxy: bool = False,
+    mcp: bool = False,
+    person: bool = False,
 ) -> Callable[..., Principal]:
     """`telemetry=True` marks the trace ingest endpoints, the only ones a telemetry key may call;
     `gateway=True` the receipt ingest, the only one a gateway key may call;
-    `model_proxy=True` the same for a model proxy key."""
+    `model_proxy=True` the same for a model proxy key; `mcp=True` a change an MCP key may make;
+    `person=True` what no key for one use may do, whatever its role."""
 
-    def dep(principal: Principal = Depends(get_principal)) -> Principal:
+    def dep(request: Request, principal: Principal = Depends(get_principal)) -> Principal:
         if principal.telemetry_agent_id is not None and not telemetry:
             raise Forbidden("this is a telemetry key: it can only send traces of its agent")
         if principal.gateway_id is not None and not gateway:
             raise Forbidden("this is a gateway key: it can only send its gateway's receipts")
         if principal.model_proxy_agent_id is not None and not model_proxy:
             raise Forbidden("this is a model proxy key: it can only send what the proxy saw")
+        if principal.use and person:
+            raise Forbidden(
+                f"this is a key for one use ({principal.use}): it cannot do what a person signs for"
+            )
+        if principal.use and principal.use.startswith("mcp:"):
+            if not principal.via_mcp:
+                raise Forbidden("this is an MCP key: it works on the MCP endpoints only")
+            if request.method not in SAFE_METHODS and not mcp:
+                raise Forbidden("an MCP key cannot do this")
         if not principal.has_role(minimum):
             raise Forbidden(f"requires role '{minimum}' or higher")
         return principal
@@ -214,6 +261,12 @@ def require(
 reader = require("viewer")
 writer = require("engineer")
 reviewer = require("reviewer")
+person = require("viewer", person=True)
+labeler = require("engineer", person=True)  # a human verdict is a human's
+# what the MCP tools send, beside reading
+mcp_reader = require("viewer", mcp=True)
+mcp_writer = require("engineer", mcp=True)
+mcp_reviewer = require("reviewer", mcp=True)
 ingester = require("engineer", telemetry=True)
 receipt_sender = require("engineer", gateway=True)
 proxy_sender = require("engineer", model_proxy=True)

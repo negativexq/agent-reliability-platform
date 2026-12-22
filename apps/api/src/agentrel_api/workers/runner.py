@@ -15,7 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
-from agentrel_api.core.config import get_settings
+from agentrel_api.core.config import check_production, get_settings
 from agentrel_api.core.db import session_scope, utcnow
 from agentrel_api.core.logging import configure_logging
 from agentrel_api.modules.alerts import service as alerts
@@ -199,6 +199,7 @@ class Worker:
 
 
 def main() -> None:
+    check_production(get_settings())
     configure_logging(get_settings().log_level)
     worker = Worker()
     signal.signal(signal.SIGTERM, lambda *_: worker.stop_event.set())

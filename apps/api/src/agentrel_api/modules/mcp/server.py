@@ -56,12 +56,20 @@ class RateLimit:
     def __init__(self) -> None:
         self.hits: dict[str, deque[float]] = {}
 
+    @staticmethod
+    def _id(key: str) -> str:
+        return hashlib.sha256(key.encode()).hexdigest()
+
+    def forget(self, key: str) -> None:
+        """A key that turned out not to exist: made-up keys must not fill the memory."""
+        self.hits.pop(self._id(key), None)
+
     def wait(self, key: str, per_minute: int) -> int:
         """0 when the request may go ahead (and counts it), else seconds until it may."""
         if per_minute <= 0:
             return 0
         now = time.monotonic()
-        q = self.hits.setdefault(hashlib.sha256(key.encode()).hexdigest(), deque())
+        q = self.hits.setdefault(self._id(key), deque())
         while q and q[0] <= now - 60:
             q.popleft()
         if len(q) >= per_minute:
@@ -80,8 +88,8 @@ class Endpoint:
     """One MCP endpoint: checks the caller's key against the API, then hands the request to
     the session manager of the current lifespan."""
 
-    def __init__(self, server: MCPServer):
-        self.server = server
+    def __init__(self, server: MCPServer, *, write: bool):
+        self.server, self.write = server, write
         self.manager: StreamableHTTPSessionManager | None = None
 
     def new_manager(self) -> StreamableHTTPSessionManager:
@@ -101,12 +109,14 @@ class Endpoint:
             await _refuse(503, "unavailable", "the MCP endpoint is starting")(scope, receive, send)
             return
         auth = Headers(scope=scope).get("authorization", "")
-        if not auth.lower().startswith("bearer ") or not auth[7:].strip():
+        # the key itself is counted: "bearer  <key>" is the same caller as "Bearer <key>"
+        key = auth[7:].strip()
+        if not auth.lower().startswith("bearer ") or not key:
             await _refuse(401, "unauthenticated", "send an API key: Authorization: Bearer <key>")(
                 scope, receive, send
             )
             return
-        retry = limits.wait(auth, get_settings().mcp_requests_per_minute)
+        retry = limits.wait(key, get_settings().mcp_requests_per_minute)
         if retry:
             await _refuse(
                 429,
@@ -118,6 +128,8 @@ class Endpoint:
         # The key is checked on every request (not cached), so a revoked key stops at once.
         async with platform.client() as c:
             me = await c.get("/api/v1/me", headers={"Authorization": auth})
+        if me.status_code == 401:
+            limits.forget(key)
         if me.status_code != 200:
             try:
                 message = me.json()["error"]["message"]
@@ -126,11 +138,15 @@ class Endpoint:
             code = "unauthenticated" if me.status_code == 401 else "forbidden"
             await _refuse(me.status_code, code, message)(scope, receive, send)
             return
+        if self.write and me.json().get("use") == "mcp:read":
+            message = f"this key reads only: use {READ_PATH}, or a key for the write tools"
+            await _refuse(403, "forbidden", message)(scope, receive, send)
+            return
         await self.manager.handle_request(scope, receive, send)
 
 
-read_endpoint = Endpoint(tools.build("agentreliability", write=False))
-write_endpoint = Endpoint(tools.build("agentreliability-write", write=True))
+read_endpoint = Endpoint(tools.build("agentreliability", write=False), write=False)
+write_endpoint = Endpoint(tools.build("agentreliability-write", write=True), write=True)
 
 
 def mount(app: Starlette) -> None:

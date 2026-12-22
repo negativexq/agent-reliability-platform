@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from agentrel_api.core.auth import Principal, reader, writer
+from agentrel_api.core.auth import Principal, mcp_writer, reader, writer
 from agentrel_api.core.db import get_db
 from agentrel_api.core.errors import NotFound, ValidationFailed
 from agentrel_api.core.pagination import page
@@ -171,7 +171,7 @@ def _run_dict(
 
 
 @router.post("/evaluation-runs", status_code=202)
-def create_run(body: RunCreate, db: Session = Depends(get_db), p: Principal = Depends(writer)):
+def create_run(body: RunCreate, db: Session = Depends(get_db), p: Principal = Depends(mcp_writer)):
     extra = None
     if body.deployment_id or body.environment:
         if body.deployment_id and body.environment:
