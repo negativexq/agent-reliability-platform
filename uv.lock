@@ -15,6 +15,7 @@ members = [
     "agentrel-cli",
     "agentrel-gateway",
     "agentrel-guardrails",
+    "agentrel-model-proxy",
     "agentrel-sdk",
     "cs-demo",
     "sdk-demo",
@@ -35,6 +36,7 @@ dev = [
     { name = "agentrel-cli" },
     { name = "agentrel-gateway" },
     { name = "agentrel-guardrails" },
+    { name = "agentrel-model-proxy" },
     { name = "agentrel-sdk" },
     { name = "cs-demo" },
     { name = "mypy" },
@@ -55,6 +57,7 @@ dev = [
     { name = "agentrel-cli", editable = "packages/cli" },
     { name = "agentrel-gateway", editable = "packages/gateway" },
     { name = "agentrel-guardrails", editable = "packages/guardrails" },
+    { name = "agentrel-model-proxy", editable = "packages/model-proxy" },
     { name = "agentrel-sdk", editable = "packages/sdk" },
     { name = "cs-demo", editable = "examples/customer-service" },
     { name = "mypy", specifier = ">=1.13" },
@@ -164,6 +167,25 @@ requires-dist = [
     { name = "jsonschema", specifier = ">=4.23" },
     { name = "pydantic", specifier = ">=2.9" },
     { name = "pyyaml", specifier = ">=6.0" },
+]
+
+[[package]]
+name = "agentrel-model-proxy"
+version = "0.1.0"
+source = { editable = "packages/model-proxy" }
+dependencies = [
+    { name = "agentrel-guardrails" },
+    { name = "httpx" },
+    { name = "starlette" },
+    { name = "uvicorn", extra = ["standard"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "agentrel-guardrails", editable = "packages/guardrails" },
+    { name = "httpx", specifier = ">=0.28" },
+    { name = "starlette", specifier = ">=0.40" },
+    { name = "uvicorn", extras = ["standard"], specifier = ">=0.32" },
 ]
 
 [[package]]

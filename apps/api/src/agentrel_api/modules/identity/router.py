@@ -16,11 +16,12 @@ from uuid import UUID
 
 from agentrel_guardrails import pii
 from fastapi import APIRouter, Depends, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from agentrel_api.core.auth import (
+    MODEL_PROXY_SCOPE,
     ROLE_RANK,
     SESSION_COOKIE,
     TELEMETRY_SCOPE,
@@ -28,6 +29,7 @@ from agentrel_api.core.auth import (
     gateway_of,
     generate_key,
     hash_key,
+    model_proxy_agent_of,
     origin_allowed,
     reader,
     require,
@@ -51,12 +53,14 @@ def key_out(
 ) -> dict[str, Any]:
     agent_id = telemetry_agent_of(k.scopes)
     gateway_id = gateway_of(k.scopes)
+    proxy_of = model_proxy_agent_of(k.scopes)
     return {
         "id": k.id,
         "name": k.name,
         "prefix": k.prefix,
         "user": email,
         "telemetry_agent": {"id": agent_id, "slug": agent_slug} if agent_id else None,
+        "model_proxy_agent": {"id": proxy_of, "slug": agent_slug} if proxy_of else None,
         "gateway": {"id": gateway_id, "name": gateway_name} if gateway_id else None,
         "created_at": k.created_at,
         "last_used_at": k.last_used_at,
@@ -461,7 +465,7 @@ def list_keys(p: Principal = Depends(reader), db: Session = Depends(get_db)) -> 
     if not p.has_role("admin"):
         q = q.where(ApiKey.user_id == p.user_id)
     rows = db.execute(q.order_by(ApiKey.created_at.desc())).all()
-    ids = {a for k, _ in rows if (a := telemetry_agent_of(k.scopes))}
+    ids = {a for k, _ in rows if (a := telemetry_agent_of(k.scopes) or model_proxy_agent_of(k.scopes))}
     slugs = dict(db.execute(select(Agent.id, Agent.slug).where(Agent.id.in_(ids))).all()) if ids else {}
     gids = {g for k, _ in rows if (g := gateway_of(k.scopes))}
     named = select(Gateway.id, Gateway.name).where(Gateway.id.in_(gids))
@@ -470,7 +474,7 @@ def list_keys(p: Principal = Depends(reader), db: Session = Depends(get_db)) -> 
         key_out(
             k,
             e,
-            slugs.get(a) if (a := telemetry_agent_of(k.scopes)) else None,
+            slugs.get(a) if (a := telemetry_agent_of(k.scopes) or model_proxy_agent_of(k.scopes)) else None,
             names.get(g) if (g := gateway_of(k.scopes)) else None,
         )
         for k, e in rows
@@ -484,6 +488,17 @@ class KeyIn(BaseModel):
         default=None,
         description="agent slug or id: a key that can only send traces of this agent (engineer or higher)",
     )
+    model_proxy_agent: str | None = Field(
+        default=None,
+        description="agent slug or id: a key for the proxy in front of this agent's model provider, which "
+        "can only send what the proxy saw (engineer or higher)",
+    )
+
+    @model_validator(mode="after")
+    def _one_use(self) -> "KeyIn":
+        if self.telemetry_agent and self.model_proxy_agent:
+            raise ValueError("a key sends traces or a model proxy's records, not both")
+        return self
 
 
 @router.post("/api-keys", status_code=201)
@@ -502,10 +517,17 @@ def create_key(body: KeyIn, p: Principal = Depends(reader), db: Session = Depend
     if ROLE_RANK[membership.role] > ROLE_RANK[p.role]:
         raise Forbidden("cannot create a key with more privileges than your own")
     agent: Agent | None = None
-    if body.telemetry_agent:
+    use, scope = (
+        ("telemetry_agent", TELEMETRY_SCOPE)
+        if body.telemetry_agent
+        else ("model_proxy_agent", MODEL_PROXY_SCOPE)
+    )
+    if ref := body.telemetry_agent or body.model_proxy_agent:
         if ROLE_RANK[membership.role] < ROLE_RANK["engineer"]:
-            raise Forbidden("a telemetry key sends traces, which needs the engineer role or higher")
-        ref = body.telemetry_agent
+            what = (
+                "a telemetry key sends traces" if body.telemetry_agent else "a model proxy key sends records"
+            )
+            raise Forbidden(f"{what}, which needs the engineer role or higher")
         cond = Agent.slug == ref
         with contextlib.suppress(ValueError):  # a slug, not an id
             cond = cond | (Agent.id == UUID(ref))
@@ -519,7 +541,7 @@ def create_key(body: KeyIn, p: Principal = Depends(reader), db: Session = Depend
         name=body.name,
         prefix=raw[:11],
         key_hash=hash_key(raw),
-        scopes=[f"{TELEMETRY_SCOPE}{agent.id}"] if agent else [],
+        scopes=[f"{scope}{agent.id}"] if agent else [],
     )
     db.add(k)
     db.flush()
@@ -529,7 +551,7 @@ def create_key(body: KeyIn, p: Principal = Depends(reader), db: Session = Depend
         "api_key.create",
         "api_key",
         k.id,
-        data={"name": body.name, "user": target_email, **({"telemetry_agent": agent.slug} if agent else {})},
+        data={"name": body.name, "user": target_email, **({use: agent.slug} if agent else {})},
     )
     db.commit()
     return {

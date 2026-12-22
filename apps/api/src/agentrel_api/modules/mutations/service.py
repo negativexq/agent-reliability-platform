@@ -232,6 +232,7 @@ def _evidence(ex: ScenarioExecution, spans: list[dict[str, Any]]) -> Evidence:
         capabilities=ex.capabilities or {},
         trace_id=ex.trace_id,
         canary_origin=canaries.origin_of(str(ex.id)),
+        model_proxy=out.get("model_proxy"),
     )
 
 

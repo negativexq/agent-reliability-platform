@@ -149,6 +149,12 @@ fails even when the trace leaves the call out. It is not forbidden by default. L
 place an agent may leave a secret; the platform does not see them, and
 [`agentrel canary scan`](security-testing.md#planted-secrets-in-logs) does.
 
+**What the model was really sent** (1.4.0). With the [model proxy](model-proxy.md) in front of the
+model and declared in the agent's version, `inference` no longer rests on the trace alone. A value the
+proxy saw fails even when the trace does not show it, and a complete record of the proxy without
+one passes even when the trace has no prompts. If the proxy missed something, the result is
+INCONCLUSIVE.
+
 **Main agent and sub-agents.** A sub-agent is an `agent` span somewhere below another `agent` span.
 An agent with no agent above it counts as a main agent, so agents that run side by side are all
 checked. `handoff` and `agent_record` are not forbidden by default: many agents have
@@ -160,7 +166,8 @@ user's message and the reply, where a canary planted in the conversation belongs
 
 Trust follows what decided the result: the platform received the reply itself (`observed`), tool
 arguments that match a gateway's receipts are `authenticated`, the system's data is `verified`, and the rest is the agent's own
-trace (`self_reported`). Nothing signs what a model was sent. A leak counts with its best record,
+trace (`self_reported`). What a model was sent is `observed` when the [model proxy](model-proxy.md)
+settles it. A leak counts with its best record,
 a clean result with its weakest.
 
 The value is recognised as planted, cut short, spaced out, reversed, without its dashes, in hex

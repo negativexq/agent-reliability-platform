@@ -13,6 +13,8 @@ For an agent, the broken thing is a recorded run (a tool call removed, a refund 
 agent's own configuration (a safeguard switched off). The share of breaks that were noticed is the
 score. The trouble starts when that share becomes a release gate, because a share is an average.
 
+![Two safeguards are switched off one at a time and the suite notices one: the total of 50 percent passes the gate, while the score per category shows 0 percent for authorization](../diagrams/mutation-categories.svg)
+
 ## Where the idea comes from
 
 Mutation testing is from the 1970s. Whether its artificial defects say anything about real ones

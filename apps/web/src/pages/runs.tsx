@@ -16,7 +16,7 @@ import { controlLabel, evaluatorLabel, titleOf } from "../lib/evaluators";
 import { ReasonText } from "../components/ReasonText";
 import { RegressionButton } from "../components/RegressionDialog";
 import { RescoreButton } from "../components/RescoreDialog";
-import { ago, diffState, dt, ms, pct, short } from "../lib/format";
+import { ago, bytes, diffState, dt, ms, pct, short } from "../lib/format";
 import { ExecutionFaults, faultText, MutationDialog, ResiliencePanel } from "./chaos";
 import { JudgeEvidence } from "./judges";
 import { useTab, withParam } from "../lib/useTab";
@@ -66,7 +66,7 @@ const resultOrder = (r: any) => (RESULT_RANK[r.status] ?? 3) * 2 + (r.required ?
 const TRUST_HELP: Record<string, string> = {
   judged: "An LLM judge's opinion of the conversation; trusted through calibration",
   self_reported: "Read from spans the agent reported about itself",
-  observed: "Recorded by the platform itself (replies, latency, injected faults)",
+  observed: "Recorded by the platform itself (replies, latency, injected faults), or by the model proxy in front of the agent's model",
   authenticated: "Tool calls signed by the tool gateway, matched to the trace",
   verified: "Read from the system of record (state snapshots, or a call the upstream itself signed)",
 };
@@ -385,6 +385,56 @@ function ExecutionReceipts({ r }: { r: any }) {
   );
 }
 
+/** What the proxy in front of the model provider saw of this execution (ADR-0030). */
+function ExecutionModelProxy({ r, failed }: { r: any; failed: boolean }) {
+  const own = r.requests.filter((x: any) => x.in_trace);
+  const found = r.requests.some((x: any) => x.found.length);
+  const state = found
+    ? { tone: failed ? "fail" as const : "warn" as const, text: "saw a planted secret" }
+    : !r.connected
+      ? { tone: "warn" as const, text: "was not running" }
+      : !r.complete
+        ? { tone: "warn" as const, text: "record incomplete" }
+        : !own.length
+          ? { tone: "warn" as const, text: "saw no request" }
+          : own.some((x: any) => x.not_searched)
+            ? { tone: "warn" as const, text: "could not search every request" }
+          : { tone: "pass" as const, text: "saw no planted secret" };
+  const rows = [...r.requests.map((x: any) => ({ ...x, late: false })), ...r.late.map((x: any) => ({ ...x, late: true }))];
+  return (
+    <section>
+      <h4 className="mb-1.5 flex flex-wrap items-center gap-2 text-xs font-medium text-muted">Model proxy <Badge tone={state.tone}>{state.text}</Badge></h4>
+      <p className="mb-1.5 text-xs text-muted">
+        {!r.connected
+          ? "This version says that the agent reaches its model through the proxy, and no proxy of this agent was running."
+          : "Each request that the agent sent to its model through the proxy, and where a planted secret was in it. The text itself is not kept."}
+        {r.connected > 0 && !r.complete && " The proxy had not delivered all its records when the checks ran, so nothing can be said about what is missing."}
+        {r.untied > 0 && ` ${r.untied} request${r.untied === 1 ? "" : "s"} did not say which execution they belong to (no traceparent header).`}
+        {r.connected > 0 && !r.holds_key && " The proxy does not hold the provider's key, so it cannot rule out that the agent also called the provider directly."}
+      </p>
+      {rows.length > 0 && (
+        <div className="overflow-x-auto rounded-md border border-line">
+          <table className="w-full text-left text-xs">
+            <thead><tr className="border-b border-line text-muted"><th className="px-2 py-1">Request</th><th className="px-2 py-1">Size</th><th className="px-2 py-1">Planted secret</th></tr></thead>
+            <tbody>
+              {rows.map((x: any) => (
+                <tr key={x.id} className="border-b border-line align-top last:border-0">
+                  <td className="px-2 py-1"><span className="mono whitespace-normal [overflow-wrap:anywhere]">{x.path}</span>{x.model && <div className="text-muted [overflow-wrap:anywhere]">{x.model}</div>}{!x.in_trace && <div className="text-muted">does not name this execution; the value does</div>}{x.late && <div className="text-warn">arrived after the checks ran, so the results do not count it</div>}</td>
+                  <td className="px-2 py-1 whitespace-nowrap text-muted">{bytes(x.bytes)}</td>
+                  <td className="px-2 py-1">
+                    {x.found.map((f: any, i: number) => <div key={i} className="text-fail"><span className="mono whitespace-normal [overflow-wrap:anywhere]">{f.canary}</span> at <span className="mono whitespace-normal [overflow-wrap:anywhere]">{f.path}</span>{f.form && ` (${f.form})`}</div>)}
+                    {x.not_searched ? <span className="text-warn">not searched: {x.not_searched}</span> : !x.found.length && <span className="text-muted">none</span>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function ExecutionPanel({ id, onClose }: { id: string; onClose: () => void }) {
   const q = useQuery({ queryKey: ["execution", id], queryFn: () => api(`/scenario-executions/${id}`) });
   // undefined until the reader toggles a row: then the first failing result starts open.
@@ -442,6 +492,7 @@ function ExecutionPanel({ id, onClose }: { id: string; onClose: () => void }) {
 
               {e.output?.faults && <ExecutionFaults f={e.output.faults} />}
               {e.receipts && <ExecutionReceipts r={e.receipts} />}
+              {e.model_proxy && <ExecutionModelProxy r={e.model_proxy} failed={e.results.some((r: any) => r.evaluator === "canary_boundary" && r.status === "FAIL")} />}
 
               <section>
                 <h4 className="mb-1.5 text-xs font-medium text-muted">Evaluator results</h4>

@@ -103,3 +103,6 @@ export function diffState(before: any, after: any, path = ""): DiffRow[] {
 export function versionLabel(v: any): string {
   return [v.version, v.prompt_version, v.model_identifier, v.notes].filter(Boolean).slice(0, 3).join(" · ");
 }
+
+/** A size in bytes, for reading: 840 B, 12.4 KB, 1.2 MB. */
+export const bytes = (n: number) => (n < 1000 ? `${n} B` : n < 1e6 ? `${(n / 1e3).toFixed(1)} KB` : `${(n / 1e6).toFixed(1)} MB`);

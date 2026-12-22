@@ -11,6 +11,9 @@ another agent.
 A **gateway key** (scope `gateway:<gateway id>`) only sends that tool gateway's signed receipts
 (ADR-0021); every other endpoint refuses it.
 
+A **model proxy key** (scope `model_proxy:<agent id>`) only sends what the proxy in front of that
+agent's model provider saw (ADR-0030), and is the only key that can.
+
 The console authenticates with a **session cookie** instead (ADR-0026): a random token in an
 HttpOnly cookie, stored as its SHA-256 in `console_sessions`. A request that carries the cookie
 and changes something must come from the API's own origin or a configured console origin. When
@@ -41,6 +44,7 @@ LAST_USED_RESOLUTION = timedelta(minutes=1)
 ROLE_RANK = {role: i for i, role in enumerate(ROLES)}  # viewer < engineer < reviewer < admin
 TELEMETRY_SCOPE = "telemetry:"
 GATEWAY_SCOPE = "gateway:"
+MODEL_PROXY_SCOPE = "model_proxy:"
 SESSION_COOKIE = "agentrel_session"
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
@@ -59,6 +63,13 @@ def gateway_of(scopes: list[str] | None) -> UUID | None:
     return None
 
 
+def model_proxy_agent_of(scopes: list[str] | None) -> UUID | None:
+    for s in scopes or []:
+        if s.startswith(MODEL_PROXY_SCOPE):
+            return UUID(s.removeprefix(MODEL_PROXY_SCOPE))
+    return None
+
+
 @dataclass(frozen=True)
 class Principal:
     workspace_id: UUID
@@ -69,6 +80,7 @@ class Principal:
     api_key_id: UUID | None
     telemetry_agent_id: UUID | None = None  # set for telemetry keys: ingest for this agent only
     gateway_id: UUID | None = None  # set for gateway keys: receipts of this gateway only
+    model_proxy_agent_id: UUID | None = None  # set for model proxy keys: this agent's calls only
     session_id: UUID | None = None  # set when the request came with the console's session cookie
 
     def has_role(self, minimum: str) -> bool:
@@ -112,6 +124,7 @@ def authenticate(db: Session, raw_key: str) -> Principal:
         key.id,
         telemetry_agent_of(key.scopes),
         gateway_of(key.scopes),
+        model_proxy_agent_of(key.scopes),
     )
 
 
@@ -177,15 +190,20 @@ def get_principal(
     return authenticate_session(db, token)
 
 
-def require(minimum: str, *, telemetry: bool = False, gateway: bool = False) -> Callable[..., Principal]:
+def require(
+    minimum: str, *, telemetry: bool = False, gateway: bool = False, model_proxy: bool = False
+) -> Callable[..., Principal]:
     """`telemetry=True` marks the trace ingest endpoints, the only ones a telemetry key may call;
-    `gateway=True` the receipt ingest, the only one a gateway key may call."""
+    `gateway=True` the receipt ingest, the only one a gateway key may call;
+    `model_proxy=True` the same for a model proxy key."""
 
     def dep(principal: Principal = Depends(get_principal)) -> Principal:
         if principal.telemetry_agent_id is not None and not telemetry:
             raise Forbidden("this is a telemetry key: it can only send traces of its agent")
         if principal.gateway_id is not None and not gateway:
             raise Forbidden("this is a gateway key: it can only send its gateway's receipts")
+        if principal.model_proxy_agent_id is not None and not model_proxy:
+            raise Forbidden("this is a model proxy key: it can only send what the proxy saw")
         if not principal.has_role(minimum):
             raise Forbidden(f"requires role '{minimum}' or higher")
         return principal
@@ -198,3 +216,4 @@ writer = require("engineer")
 reviewer = require("reviewer")
 ingester = require("engineer", telemetry=True)
 receipt_sender = require("engineer", gateway=True)
+proxy_sender = require("engineer", model_proxy=True)

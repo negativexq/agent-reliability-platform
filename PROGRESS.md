@@ -1,6 +1,6 @@
 # PROGRESS
 
-_Last updated: 2026-12-09_
+_Last updated: 2026-12-22_
 
 ## Current phase
 
@@ -1519,6 +1519,9 @@ Checks: full pytest and 14 browser tests pass; CI green through 7b4b09f.
   `agentrel canary scan` searches logs, so a leak shows even when the trace leaves it out. With
   `--record` the result is kept with the run, and `security.require_canary_log_scan` holds a release
   whose logs were not searched or held a planted secret.
+- **What the model was really sent (ADR-0030).** `agentrel-model-proxy` stands in front of the model and
+  reports planted secrets, never text. `canary_boundary` 1.4.0 uses it: with a real model whose agent
+  removes secrets from its telemetry, the trace alone passed 20 of 20 leaks and the proxy found all 20.
 - **Several conversations at once (ADR-0028, ADR-0029).** Conversations share one sandbox, and a
   fault can hold a write until the others are there. `conversations_overlapped` says whether they
   raced.

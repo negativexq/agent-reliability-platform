@@ -61,7 +61,9 @@ Future = documented, not exposed in UI until built.
       (`agentrel canary scan`)
 - [x] Send the scan's result to the run (`--record`), so a policy can require it
       (`security.require_canary_log_scan`)
-- [ ] A recording proxy in front of the model provider: what a model was really sent
+- [x] A recording proxy in front of the model provider: what a model was really sent
+      ([ADR-0030](../adr/0030-a-recording-proxy-in-front-of-the-model.md))
+- [ ] Retention for the model proxy's records; other providers' APIs
 - [ ] Canaries in production data (honey records), so a monitor opens a finding on any match
 - [x] Masking in the agent: SDK `mask=`, OpenTelemetry `MaskingSpanExporter`
 - [x] Workspace personal-data policy: email, phone, custom RE2 rules

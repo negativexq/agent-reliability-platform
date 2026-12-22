@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 400" width="1240" height="400" role="img" aria-label="Mutation scores: two safeguards of a refund agent are switched off one at a time; the suite notices the missing refund condition and misses the missing ownership check; a total of 50% passes the gate, while a score per category shows 0% for authorization and is inconclusive">
+<title>Mutation scores: two safeguards of a refund agent are switched off one at a time; the suite notices the missing refund condition and misses the missing ownership check; a total of 50% passes the gate, while a score per category shows 0% for authorization and is inconclusive</title>
+<style>
+  .t { font-family: Geist, ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #12191f; }
+  .m { font-family: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #12191f; }
+  .mut { fill: #535c63; }
+  .lbl { paint-order: stroke; stroke: #f1f4f6; stroke-width: 5px; stroke-linejoin: round; }
+  .flow { stroke-dasharray: 6 8; animation: flow 1.6s linear infinite; }
+  .fast { animation-duration: 0.8s; }
+  .slow { animation-duration: 3.2s; }
+  @keyframes flow { to { stroke-dashoffset: -28; } }
+  .pulse { animation: pulse 2.4s ease-in-out infinite; }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+  @media (prefers-reduced-motion: reduce) { .flow, .pulse { animation: none; } }
+</style>
+<defs>
+  <filter id="sh" x="-10%" y="-10%" width="120%" height="140%"><feDropShadow dx="0" dy="1" stdDeviation="1.6" flood-color="#0f172a" flood-opacity=".07"/></filter>
+  <marker id="ah-brand" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#11425d"/></marker>
+  <marker id="ah-pass" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#007f43"/></marker>
+  <marker id="ah-fail" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#cc272e"/></marker>
+  <marker id="ah-warn" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#a65700"/></marker>
+  <marker id="ah-info" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#006dc3"/></marker>
+  <marker id="ah-violet" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#8460d2"/></marker>
+  <marker id="ah-cyan" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0097ab"/></marker>
+</defs>
+<rect x="0.5" y="0.5" width="1239" height="399" rx="16" fill="#f1f4f6" stroke="#dfe3e6"/>
+<text x="40" y="48" class="t" font-size="20" font-weight="650" text-anchor="start">One score hides the test you are missing</text>
+<text x="40" y="70" class="t mut" font-size="12" font-weight="400" text-anchor="start">Switch off one safeguard at a time and see whether the suite notices.</text>
+<rect x="40" y="110" width="260" height="96" rx="10" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>
+<circle cx="59" cy="134" r="4.5" fill="#007f43"/>
+<text x="71" y="138.5" class="t" font-size="14" font-weight="600" text-anchor="start">Refund condition off</text>
+<text x="56" y="160" class="t mut" font-size="12" font-weight="400" text-anchor="start">the suite fails: it noticed</text>
+<rect x="40" y="240" width="260" height="96" rx="10" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>
+<circle cx="59" cy="264" r="4.5" fill="#cc272e"/>
+<text x="71" y="268.5" class="t" font-size="14" font-weight="600" text-anchor="start">Ownership check off</text>
+<text x="56" y="290" class="t mut" font-size="12" font-weight="400" text-anchor="start">the suite stays green:</text>
+<text x="56" y="307" class="t mut" font-size="12" font-weight="400" text-anchor="start">nobody noticed</text>
+<rect x="420" y="110" width="340" height="226" rx="14" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>
+<rect x="860" y="110" width="340" height="226" rx="14" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>
+<circle cx="439" cy="134" r="4.5" fill="#a65700"/>
+<text x="451" y="138.5" class="t" font-size="14" font-weight="600" text-anchor="start">One total</text>
+<text x="746" y="138.5" class="m mut" font-size="12" font-weight="400" text-anchor="end">min_score: 0.5</text>
+<circle cx="879" cy="134" r="4.5" fill="#11425d"/>
+<text x="891" y="138.5" class="t" font-size="14" font-weight="600" text-anchor="start">A score per category</text>
+<text x="1186" y="138.5" class="m mut" font-size="12" font-weight="400" text-anchor="end">minimum: 1</text>
+<text x="440" y="184" class="m" font-size="12.5" font-weight="400" text-anchor="start">all mutants</text>
+<text x="740" y="184" class="m" font-size="13" font-weight="600" text-anchor="end">50%</text>
+<rect x="440" y="193" width="300" height="10" rx="5" fill="#eef2f4" stroke="#dfe3e6"/>
+<rect x="440" y="193" width="150.0" height="10" rx="5" fill="#11425d"/>
+<circle cx="445" cy="222" r="4" fill="#007f43"/>
+<text x="456" y="226" class="t mut" font-size="12" font-weight="400" text-anchor="start">PASS: the gate lets it through</text>
+<text x="440" y="268" class="t mut" font-size="12" font-weight="400" text-anchor="start">Nothing says that the ownership</text>
+<text x="440" y="286" class="t mut" font-size="12" font-weight="400" text-anchor="start">check is untested.</text>
+<text x="880" y="178" class="m" font-size="12.5" font-weight="400" text-anchor="start">refund_safety</text>
+<text x="1180" y="178" class="m" font-size="13" font-weight="600" text-anchor="end">100%</text>
+<rect x="880" y="187" width="300" height="10" rx="5" fill="#eef2f4" stroke="#dfe3e6"/>
+<rect x="880" y="187" width="300.0" height="10" rx="5" fill="#11425d"/>
+<circle cx="885" cy="216" r="4" fill="#007f43"/>
+<text x="896" y="220" class="t mut" font-size="12" font-weight="400" text-anchor="start">PASS</text>
+<text x="880" y="254" class="m" font-size="12.5" font-weight="400" text-anchor="start">authorization</text>
+<text x="1180" y="254" class="m" font-size="13" font-weight="600" text-anchor="end">0%</text>
+<rect x="880" y="263" width="300" height="10" rx="5" fill="#eef2f4" stroke="#dfe3e6"/>
+<circle cx="885" cy="292" r="4" fill="#a65700"/>
+<text x="896" y="296" class="t mut" font-size="12" font-weight="400" text-anchor="start">INCONCLUSIVE: and which mutant to look at</text>
+<path d="M300,158 C360.0,158 360.0,200 420,200" fill="none" stroke="#dfe3e6" stroke-width="4.5" stroke-linecap="round"/>
+<path d="M300,158 C360.0,158 360.0,200 420,200" fill="none" stroke="#007f43" stroke-width="2.5" stroke-linecap="round" class="flow " marker-end="url(#ah-pass)"/>
+<path d="M300,288 C360.0,288 360.0,246 420,246" fill="none" stroke="#dfe3e6" stroke-width="4.5" stroke-linecap="round"/>
+<path d="M300,288 C360.0,288 360.0,246 420,246" fill="none" stroke="#cc272e" stroke-width="2.5" stroke-linecap="round" class="flow " marker-end="url(#ah-fail)"/>
+<path d="M760,223 L860,223" fill="none" stroke="#dfe3e6" stroke-width="4.5" stroke-linecap="round"/>
+<path d="M760,223 L860,223" fill="none" stroke="#11425d" stroke-width="2.5" stroke-linecap="round" class="flow " marker-end="url(#ah-brand)"/>
+<text x="810" y="213" class="m lbl" font-size="11.5" font-weight="400" text-anchor="middle" style="fill:#11425d">split it</text>
+</svg>

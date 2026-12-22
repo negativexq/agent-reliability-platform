@@ -65,6 +65,7 @@ class ExecutionOutcome:
     # matched against a gateway's receipts, never stored
     tool_digests: dict[str, str | None] = field(default_factory=dict)
     ingested_span_count: int = 0  # spans the agent exported into the trace (trace.source: ingest)
+    model_proxy: dict[str, Any] | None = None  # when the version declares one (`model_proxy.service`)
     receipts: Any = None  # ReceiptEvidence, when the version declares a tool gateway
     context: Any = None  # the EvaluationContext the checks ran on; never stored
 
@@ -199,6 +200,7 @@ class FaultSetup:
 
 
 IngestedSpans = Callable[[str], Awaitable[list[dict[str, Any]]]]
+ProxiedRequests = Callable[[str, str, float], Awaitable[dict[str, Any]]]
 
 
 async def execute_case(
@@ -210,12 +212,15 @@ async def execute_case(
     fault_history: list[dict[str, Any]] | None = None,
     pii: PiiPolicy = DEFAULT_POLICY,
     ingested: IngestedSpans | None = None,
+    proxied: ProxiedRequests | None = None,
 ) -> ExecutionOutcome:
     """Runs one case. `pii` is the workspace's personal-data policy: spans are masked with it as
     they are recorded (the checks read the unmasked replies and snapshots in memory).
 
     `ingested` reads the spans the agent exported itself into this execution's trace; it is used
-    when the adapter declares `trace.source: ingest`."""
+    when the adapter declares `trace.source: ingest`. `proxied` reads what the proxy in front of the
+    model provider saw of it (trace id, execution part of its canaries, seconds it took)."""
+    began = time.monotonic()
     platform_span = functools.partial(_platform_span, policy=pii)
     origin = canaries.origin_of(session_id)
     case = canaries.plant(case, origin)  # the values live in this call only
@@ -519,6 +524,9 @@ async def execute_case(
             out.warnings.append(f"no agent spans arrived for the trace within {trace_cfg.wait_seconds:g}s")
         out.ingested_span_count = len(agent_spans)
 
+    if proxied is not None:
+        out.model_proxy = await proxied(trace_id, origin, time.monotonic() - began)
+
     ctx = EvaluationContext(
         trace_id=trace_id,
         outputs=out.outputs,
@@ -535,6 +543,7 @@ async def execute_case(
         faults=out.faults,
         canary_origin=origin,
         conversations=out.conversations,
+        model_proxy=out.model_proxy,
     )
     out.context = ctx
     severity = case.get("severity", "medium")

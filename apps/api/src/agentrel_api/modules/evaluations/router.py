@@ -26,7 +26,9 @@ from agentrel_api.modules.evaluations.models import (
 )
 from agentrel_api.modules.gateways.models import Gateway, GatewayKey, ToolReceipt
 from agentrel_api.modules.gateways.reconcile import reconciliations
+from agentrel_api.modules.model_proxy import service as model_proxy
 from agentrel_api.modules.scenarios.models import TestSuite
+from agentrel_api.modules.tracing import canaries
 
 router = APIRouter(tags=["evaluations"])
 
@@ -397,7 +399,24 @@ def execution_detail(execution_id: UUID, db: Session = Depends(get_db), p: Princ
             for r in results
         ],
         "receipts": _receipts_out(db, e),
+        "model_proxy": _model_proxy_out(db, e),
     }
+
+
+def _model_proxy_out(db: Session, e: ScenarioExecution) -> dict[str, Any] | None:
+    """What the proxy in front of the model provider saw of this execution (ADR-0030), and what it
+    reported after the checks ran: listed, since the stored results did not see it."""
+    seen = (e.output or {}).get("model_proxy")
+    if not seen or not e.trace_id:
+        return None
+    ws_id, agent_id = db.execute(
+        select(EvaluationRun.workspace_id, AgentVersion.agent_id)
+        .join(AgentVersion, EvaluationRun.agent_version_id == AgentVersion.id)
+        .where(EvaluationRun.id == e.run_id)
+    ).one()
+    known = {r["id"] for r in seen["requests"]}
+    late = model_proxy.late(db, ws_id, agent_id, e.trace_id, canaries.origin_of(str(e.id)), known)
+    return {**seen, "late": late}
 
 
 def _receipts_out(db: Session, e: ScenarioExecution) -> dict[str, Any] | None:

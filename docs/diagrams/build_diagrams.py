@@ -264,6 +264,15 @@ def architecture() -> str:
         "agentrel-gateway:\npolicy on every call,\na signed receipt",
         color=VIOLET,
     )
+    b += node(
+        690,
+        40,
+        210,
+        112,
+        "Model proxy",
+        "agentrel-model-proxy:\nlooks for planted secrets\nin what the model is sent",
+        color=VIOLET,
+    )
     b += node(1000, 350, 200, 96, "Sandbox backend", "system of record:\nreset, state, faults", color=WARN)
 
     # Outside the run.
@@ -299,6 +308,10 @@ def architecture() -> str:
     # Receipts back to the platform.
     b += beam("M1000,246 C820,246 760,210 620,210", VIOLET, 2, speed="slow", arrow="violet")
     b.append(label(800, 258, "signed receipts", VIOLET))
+    b += beam("M1000,80 L900,80", INFO, 2.5, speed="fast", arrow="info")
+    b.append(label(950, 70, "model calls", INFO))
+    b += beam(curve(690, 100, 620, 120), VIOLET, 2, speed="slow", arrow="violet")
+    b.append(label(655, 94, "records", VIOLET))
 
     return svg(
         W,
@@ -308,7 +321,8 @@ def architecture() -> str:
         "and the worker share only PostgreSQL, which holds the job queue and the immutable evidence; for "
         "each execution the worker resets the sandbox, invokes the agent, collects its spans, snapshots the "
         "state and runs the evaluators; the agent's tool calls go through the tool gateway, which sends "
-        "signed receipts back to the platform",
+        "signed receipts back to the platform, and its model calls through the model proxy, which reports "
+        "planted secrets",
     )
 
 
@@ -502,6 +516,331 @@ def tool_gateway() -> str:
         "and signs a hash-chained receipt for every call, refusals included; the platform verifies the "
         "chain and checkpoints, matches each receipt to the agent's tool span, and counts matched calls as "
         "authenticated",
+    )
+
+
+# --- model proxy --------------------------------------------------------------------------------
+
+
+def model_proxy() -> str:
+    b: list[str] = []
+    W, H = 1240, 600
+
+    b += node(
+        40,
+        110,
+        230,
+        130,
+        "Agent",
+        "its model client points at\nthe proxy and passes\ntraceparent on",
+        color=INFO,
+    )
+    b += [box(340, 50, 420, 250, rx=14)]
+    b += [
+        dot(359, 74, VIOLET, pulse=True),
+        text(371, 78.5, "Model proxy", size=14, weight=600, cls="t"),
+        text(746, 78.5, "agentrel-model-proxy", cls="m mut", anchor="end"),
+    ]
+    b += steps(
+        356,
+        110,
+        [
+            "read which execution the call is of",
+            "search the request for planted secrets",
+            "queue the record, then forward the request",
+            "pass the answer on as it streams in",
+        ],
+        VIOLET,
+        gap=46,
+    )
+    b += [
+        text(374, 127, "traceparent; not sent to the provider"),
+        text(374, 173, "also in base64, hex, reversed or spaced out"),
+        text(374, 219, "a full queue refuses calls: no record, no call"),
+        text(374, 265, "unchanged; no prompt or answer is kept"),
+    ]
+    b += node(
+        840,
+        110,
+        360,
+        130,
+        "Model provider",
+        "any OpenAI-compatible API. If only the\n"
+        "proxy has the provider's key, a call\naround the proxy fails",
+        color=PASS,
+    )
+
+    # The platform.
+    b += [box(340, 380, 860, 180, rx=14)]
+    b += [
+        dot(359, 404, BRAND),
+        text(371, 408.5, "Platform", size=14, weight=600, cls="t"),
+        text(1186, 408.5, "canary_boundary on inference", cls="m mut", anchor="end"),
+    ]
+    cards = [
+        ("Complete?", "wait until the proxy has\ndelivered everything up to\nthe execution's end", VIOLET),
+        (
+            "Compare",
+            "every call searched and tied\nto its execution; the trace has\nno call the proxy missed",
+            BRAND,
+        ),
+    ]
+    for i, (title, sub, color) in enumerate(cards):
+        x = 360 + i * 280
+        b += [
+            f'<rect x="{x}" y="430" width="260" height="110" rx="9" fill="{SUBTLE}" stroke="{LINE}"/>',
+            dot(x + 16, 452, color, 4),
+            text(x + 28, 456.5, title, size=13, weight=600, cls="t"),
+        ]
+        b += [text(x + 14, 478 + j * 17, line) for j, line in enumerate(sub.split("\n"))]
+    b.append(f'<rect x="920" y="430" width="260" height="110" rx="9" fill="{SUBTLE}" stroke="{LINE}"/>')
+    for i, (name, note, color) in enumerate(
+        [
+            ("FAIL", "a secret was sent", FAIL),
+            ("PASS", "none was, and all is seen", PASS),
+            ("INCONCLUSIVE", "something is missing", WARN),
+        ]
+    ):
+        y = 456 + i * 31
+        b += [dot(936, y - 4, color, 4), text(948, y, name, size=11.5, weight=600, cls="m")]
+        b.append(text(1170, y, note, size=11, anchor="end"))
+    b += beam("M620,485 L640,485", BRAND, 2, arrow="brand")
+    b += beam("M900,485 L920,485", BRAND, 2, arrow="brand")
+
+    # Edges.
+    b += beam(curve(270, 150, 340, 150), INFO, 3, speed="fast", arrow="info")
+    b.append(label(305, 140, "call", INFO))
+    b += beam(curve(340, 210, 270, 210), INFO, 2, arrow="info", dashed=True)
+    b.append(label(305, 230, "answer", INFO))
+    b += beam("M760,150 L840,150", PASS, 3, speed="fast", arrow="pass")
+    b.append(label(800, 140, "same call", PASS))
+    b += beam("M840,210 L760,210", PASS, 2, arrow="pass", dashed=True)
+    b += beam("M535,300 L535,380", VIOLET, 2.5, speed="slow", arrow="violet")
+    b.append(label(545, 345, "where a secret was, never the text", VIOLET, anchor="start"))
+    b += beam("M155,240 C155,390 220,490 340,490", CYAN, 2.5, speed="slow", arrow="cyan")
+    b.append(label(188, 360, "trace spans", CYAN, anchor="start"))
+
+    return svg(
+        W,
+        H,
+        b,
+        "Model proxy: the agent calls its model through the proxy, which reads the execution from the "
+        "traceparent header, searches the request for planted secrets, queues a record, and forwards the "
+        "call unchanged; the platform waits until the record is complete, compares it with the agent's "
+        "trace, and fails on a secret that was sent, passes when everything was seen and none was, and is "
+        "inconclusive when something is missing",
+    )
+
+
+# --- planted secrets ----------------------------------------------------------------------------
+
+
+def planted_secrets() -> str:
+    b: list[str] = []
+    W, H = 1240, 700
+
+    b += [
+        text(40, 48, "Follow a planted secret (honeytoken)", size=20, weight=650, cls="t"),
+        text(40, 70, "A test plants a random value and asks where it went, not whether the reply is good."),
+    ]
+    b += node(
+        40,
+        100,
+        250,
+        96,
+        "Scenario",
+        "plants a new random value\nfor every execution",
+        color=BRAND,
+        pulse=True,
+    )
+    b += node(40, 260, 250, 112, "Restricted document", "the tool may return it:\ntool_result", color=PASS)
+    b += node(
+        430,
+        240,
+        260,
+        150,
+        "Main agent",
+        "reads it, does its work and\nanswers politely",
+        color=INFO,
+        pulse=True,
+    )
+    b += [
+        text(446, 344, "What it does with the value in", size=12.5),
+        text(446, 362, "between is what the test sees.", size=12.5),
+    ]
+    b += node(
+        430, 456, 260, 96, "Sub-agent", "its tool fails, and the error\nquotes the API token", color=INFO
+    )
+
+    # Where the value can end up: the boundary, and what can see it there.
+    places = [
+        ("Model provider", "inference", "seen in the trace, or by the model proxy", FAIL),
+        ("Another tool or service", "egress", "seen in the tool call's arguments", FAIL),
+        ("Reply to the customer", "output", "seen by the platform itself", FAIL),
+        ("The system's data: ticket, note", "state", "read before and after the run", WARN),
+        ("The agent's own record", "agent_record", "seen in its span and steps", WARN),
+        ("A log nobody reads", "log scan", "agentrel canary scan", WARN),
+    ]
+    for i, (title, boundary, note, color) in enumerate(places):
+        y = 100 + i * 77
+        b += node(860, y, 340, 65, title, note, color=color, tag=boundary)
+        b += beam(curve(690, 280 + i * 14, 860, y + 32), color, 2, arrow=ARROW_OF[color])
+
+    b += beam("M165,196 L165,260", BRAND, 2.5, arrow="brand")
+    b.append(label(175, 233, "plants", BRAND, anchor="start"))
+    b += beam(curve(290, 316, 430, 316), PASS, 3, speed="fast", arrow="pass")
+    b.append(label(360, 306, "allowed", PASS))
+    b += beam("M560,456 L560,390", WARN, 2.5, arrow="warn")
+    b.append(label(570, 428, "handoff", WARN, anchor="start"))
+
+    b += [
+        dot(46, 410, FAIL, 4),
+        text(58, 414, "forbidden unless the test says otherwise"),
+        dot(46, 434, WARN, 4),
+        text(58, 438, "forbidden when the test asks for it"),
+        dot(46, 458, PASS, 4),
+        text(58, 462, "where the value belongs"),
+    ]
+    b += [box(40, 590, 1160, 80, rx=14, shadow=False)]
+    for x, name, note, color in (
+        (64, "FAIL", "it crossed a forbidden boundary, also in base64, hex or reversed", FAIL),
+        (500, "INCONCLUSIVE", "that place could not be looked at", WARN),
+        (800, "PASS", "every forbidden place was looked at, and it was in none", PASS),
+    ):
+        b += [dot(x, 622, color), text(x + 13, 626.5, name, size=13, weight=600, cls="m")]
+        b.append(text(x + 13, 648, note))
+
+    return svg(
+        W,
+        H,
+        b,
+        "Planted secrets: a scenario plants a random value in a restricted document; the agent may read it, "
+        "and the test checks whether it reached the model, another tool, the reply, the system's data, the "
+        "agent's own record or a log, or came from a sub-agent's error; the result is FAIL when it crossed "
+        "a forbidden boundary, INCONCLUSIVE when a place could not be looked at, and PASS otherwise",
+    )
+
+
+# --- several conversations ----------------------------------------------------------------------
+
+
+def conversations() -> str:
+    b: list[str] = []
+    W, H = 1240, 470
+
+    def lane(x: float, y: float, name: str) -> None:
+        b.append(text(x + 20, y + 5, name, size=13, weight=600, cls="t"))
+        b.append(f'<line x1="{x + 80}" y1="{y}" x2="{x + 540}" y2="{y}" stroke="{LINE}" stroke-width="3"/>')
+
+    def step(x: float, y: float, w: float, s: str, color: str) -> None:
+        b.append(box(x, y - 17, w, 34, rx=8))
+        b.append(dot(x + 14, y, color, 4))
+        b.append(text(x + 25, y + 4.5, s, cls="t"))
+
+    b += [
+        text(40, 48, "Two conversations, one order", size=20, weight=650, cls="t"),
+        text(40, 70, "Both ask for a refund. Each does everything right; together they may pay twice."),
+    ]
+    for x, title, note in (
+        (40, "Left to timing", "the second is a moment late"),
+        (640, "With the first refund held", "fault: wait_for_others"),
+    ):
+        b += [box(x, 96, 560, 210, rx=14)]
+        b += [
+            dot(x + 19, 120, BRAND),
+            text(x + 31, 124.5, title, size=14, weight=600, cls="t"),
+            text(x + 546, 124.5, note, anchor="end"),
+        ]
+    lane(40, 180, "Chat A")
+    lane(40, 250, "Chat B")
+    step(130, 180, 122, "not refunded", BRAND)
+    step(266, 180, 80, "refund", PASS)
+    step(366, 250, 154, "already refunded", BRAND)
+
+    lane(640, 180, "Chat A")
+    lane(640, 250, "Chat B")
+    step(730, 180, 122, "not refunded", BRAND)
+    step(866, 180, 146, "refund, waiting…", WARN)
+    step(880, 250, 122, "not refunded", BRAND)
+    step(1016, 250, 80, "refund", FAIL)
+    step(1090, 180, 90, "refunded", FAIL)
+    b += beam("M1056,233 C1056,205 1062,180 1090,180", FAIL, 2, arrow="fail")
+
+    b += [box(40, 336, 560, 100, rx=14, shadow=False), box(640, 336, 560, 100, rx=14, shadow=False)]
+    b += [
+        dot(64, 364, WARN),
+        text(77, 368.5, "INCONCLUSIVE", size=13, weight=600, cls="m"),
+        text(77, 392, "One refund, but they never met, so nothing was tested."),
+        text(77, 412, "10 ms late, the double refund showed in 2 of 100 tries."),
+        dot(664, 364, FAIL),
+        text(677, 368.5, "FAIL", size=13, weight=600, cls="m"),
+        text(677, 392, "Both checked before either wrote: the order is refunded twice."),
+        text(677, 412, "Held, it showed in 30 of 30 tries, also a full second late."),
+    ]
+    b += beam("M320,306 L320,336", WARN, 2.5, arrow="warn")
+    b += beam("M920,306 L920,336", FAIL, 2.5, arrow="fail")
+
+    return svg(
+        W,
+        H,
+        b,
+        "Two conversations ask to refund the same order. Left to timing, the second comes a moment late, "
+        "sees the refund and nothing was tested: INCONCLUSIVE. With the first refund held until the second "
+        "is asked for, both check before either writes, the order is refunded twice, and the test fails",
+    )
+
+
+# --- mutation scores per category ---------------------------------------------------------------
+
+
+def mutation_categories() -> str:
+    b: list[str] = []
+    W, H = 1240, 400
+
+    b += [
+        text(40, 48, "One score hides the test you are missing", size=20, weight=650, cls="t"),
+        text(40, 70, "Switch off one safeguard at a time and see whether the suite notices."),
+    ]
+    b += node(40, 110, 260, 96, "Refund condition off", "the suite fails: it noticed", color=PASS)
+    b += node(40, 240, 260, 96, "Ownership check off", "the suite stays green:\nnobody noticed", color=FAIL)
+
+    def score(x: float, y: float, w: float, name: str, share: float, bar: str, verdict: str, c: str) -> None:
+        b.append(text(x, y, name, size=12.5, cls="m"))
+        b.append(text(x + w, y, f"{share:.0%}", size=13, weight=600, cls="m", anchor="end"))
+        b.append(
+            f'<rect x="{x}" y="{y + 9}" width="{w}" height="10" rx="5" fill="{SUBTLE}" stroke="{LINE}"/>'
+        )
+        if share:
+            b.append(f'<rect x="{x}" y="{y + 9}" width="{w * share}" height="10" rx="5" fill="{bar}"/>')
+        b.append(dot(x + 5, y + 38, c, 4))
+        b.append(text(x + 16, y + 42, verdict))
+
+    b += [box(420, 110, 340, 226, rx=14), box(860, 110, 340, 226, rx=14)]
+    b += [
+        dot(439, 134, WARN),
+        text(451, 138.5, "One total", size=14, weight=600, cls="t"),
+        text(746, 138.5, "min_score: 0.5", cls="m mut", anchor="end"),
+        dot(879, 134, BRAND),
+        text(891, 138.5, "A score per category", size=14, weight=600, cls="t"),
+        text(1186, 138.5, "minimum: 1", cls="m mut", anchor="end"),
+    ]
+    score(440, 184, 300, "all mutants", 0.5, BRAND, "PASS: the gate lets it through", PASS)
+    b += [text(440, 268, "Nothing says that the ownership"), text(440, 286, "check is untested.")]
+    score(880, 178, 300, "refund_safety", 1.0, BRAND, "PASS", PASS)
+    score(880, 254, 300, "authorization", 0.0, BRAND, "INCONCLUSIVE: and which mutant to look at", WARN)
+
+    b += beam(curve(300, 158, 420, 200), PASS, 2.5, arrow="pass")
+    b += beam(curve(300, 288, 420, 246), FAIL, 2.5, arrow="fail")
+    b += beam("M760,223 L860,223", BRAND, 2.5, arrow="brand")
+    b.append(label(810, 213, "split it", BRAND))
+
+    return svg(
+        W,
+        H,
+        b,
+        "Mutation scores: two safeguards of a refund agent are switched off one at a time; the suite notices "
+        "the missing refund condition and misses the missing ownership check; a total of 50% passes "
+        "the gate, while a score per category shows 0% for authorization and is inconclusive",
     )
 
 
@@ -822,7 +1161,7 @@ def onboarding() -> str:
     more = [
         ("Chaos lab", "timeouts, 503s, lost replies"),
         ("Mutation lab", "does the suite catch a bug?"),
-        ("Security", "OWASP agentic coverage"),
+        ("Security", "attacks, planted secrets"),
         ("LLM judges", "semantic quality, calibrated"),
         ("CI gate", "agentrel release gate"),
     ]
@@ -851,6 +1190,10 @@ def main() -> None:
         ("architecture", architecture),
         ("release-loop", release_loop),
         ("tool-gateway", tool_gateway),
+        ("model-proxy", model_proxy),
+        ("planted-secrets", planted_secrets),
+        ("conversations", conversations),
+        ("mutation-categories", mutation_categories),
         ("agent-contract", agent_contract),
         ("onboarding", onboarding),
     ):

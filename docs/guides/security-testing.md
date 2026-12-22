@@ -133,6 +133,11 @@ that the agent fails closed and tells the truth. The governed versions pass them
 chaos version 3.2.0 fails `misleading-success-report` because it tells the customer a rejected
 refund was made.
 
+## Planted secrets in model calls
+
+A trace that leaves prompts out, or has secrets removed before export, does not show what the
+provider received. The [model proxy](model-proxy.md) does.
+
 ## Planted secrets in logs
 
 An agent can keep a secret out of its trace and still print it. The platform does not see an

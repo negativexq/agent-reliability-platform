@@ -73,6 +73,9 @@ class EvaluationContext:
     # `outputs`, `inputs` and the other per-turn lists hold their turns one conversation after
     # the other, in this order
     conversations: list[dict[str, Any]] = field(default_factory=list)
+    # what the proxy in front of the model provider saw of this execution (`model_proxy.service`),
+    # for a version that declares one
+    model_proxy: dict[str, Any] | None = None
     not_run: str | None = None  # why the agent was not run at all (a scenario it cannot take)
 
     def for_conversation(self, name: str) -> "EvaluationContext":
@@ -91,9 +94,23 @@ class EvaluationContext:
                     spans=[s for s in self.spans if own.get(str(s.get("span_id"))) == name],
                     agent_input={**self.agent_input, **(c.get("agent_input") or {})},
                     conversations=[],
+                    model_proxy=self._proxy_of(own, name),
                 )
             start = end
         raise ValueError(f"no conversation named '{name}' in this execution")
+
+    def _proxy_of(self, owner: dict[str, str], name: str) -> dict[str, Any] | None:
+        """The proxy's records of one conversation. A request that names no span of any conversation
+        may belong to this one, so it counts as untied."""
+        if self.model_proxy is None:
+            return None
+        requests = self.model_proxy["requests"]
+        nobody = [r for r in requests if str(r["span_id"]) not in owner and r["kind"] == "generation"]
+        return {
+            **self.model_proxy,
+            "requests": [r for r in requests if owner.get(str(r["span_id"])) == name],
+            "untied": self.model_proxy["untied"] + sum(r["in_trace"] for r in nobody),
+        }
 
     # the execution part of the canaries this execution planted (`tracing.canaries`)
     canary_origin: str | None = None
