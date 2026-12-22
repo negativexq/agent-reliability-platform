@@ -126,7 +126,9 @@ def _evaluate(
         mutation_categories=mutation_categories(
             db, p.workspace_id, [r.id for r in runs], list(policy.mutation.categories)
         ),
-        security=policy_security_context(db, [r.id for r in runs], av),
+        security=policy_security_context(
+            db, [r.id for r in runs], av, log_scans=policy.security.require_canary_log_scan
+        ),
     )
     rules = evaluate_policy(policy, metrics, ctx)
     bound = {"policy": sha256_digest(policy.model_dump(mode="json")), "context": asdict(ctx)}

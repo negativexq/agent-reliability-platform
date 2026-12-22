@@ -160,6 +160,7 @@ export function RunDetail() {
         const passK: any[] = (s.pass_k ?? []).filter((p: any) => p.k > 1 && p.value != null);
         // the largest k that every scenario with a verdict reaches
         const kAll = passK.filter((p) => p.scenarios === s.pass_k[0].scenarios).at(-1);
+        const plants = (execs.data ?? []).some((e: any) => e.canaries?.length);
         const rows = (execs.data ?? []).filter((e: any) => (filter === "all" ? true : filter === "issues" ? e.status !== "passed" : e.status === filter));
         return (
           <>
@@ -236,7 +237,7 @@ export function RunDetail() {
               { id: "causes", label: causes.data ? `Causes (${causes.data.groups.length})` : "Causes" },
               { id: "cases", label: `Per scenario (${s.per_case?.length ?? 0})` },
               { id: "controls", label: "Controls" },
-              ...(s.security?.coverage?.categories?.length ? [{ id: "security", label: "Security" }] : []),
+              ...(s.security?.coverage?.categories?.length || plants ? [{ id: "security", label: "Security" }] : []),
             ]} />
             {tab === "security" && <RunSecurityTab runId={r.id} />}
             {tab === "causes" && <FailureCauses q={causes} active={active} onOpen={(ex) => setParams((p) => withParam(p, "execution", ex))} />}
@@ -599,7 +600,55 @@ function FailureCauses({ q, active, onOpen }: { q: any; active: boolean; onOpen:
 
 function RunSecurityTab({ runId }: { runId: string }) {
   const q = useQuery({ queryKey: ["run-security", runId], queryFn: () => api(`/evaluation-runs/${runId}/security`) });
-  return <div className="mt-4"><Query q={q}>{(d: any) => <RunSecurity d={d} />}</Query></div>;
+  return (
+    <div className="mt-4 space-y-4">
+      <CanaryLogScans runId={runId} />
+      <Query q={q}>{(d: any) => <RunSecurity d={d} />}</Query>
+    </div>
+  );
+}
+
+/** Searches of the agent's logs for the secrets this run planted, recorded by the CLI. */
+function CanaryLogScans({ runId }: { runId: string }) {
+  const q = useQuery({ queryKey: ["run-canary-scans", runId], queryFn: () => api(`/evaluation-runs/${runId}/canary-scans`) });
+  const d = q.data as any;
+  if (q.data && !d.planted) return null;
+  const found = (d?.items ?? []).flatMap((s: any) => s.found.map((f: any) => ({ ...f, scan: s.id })));
+  const leftOut = (d?.items ?? []).reduce((n: number, s: any) => n + s.found_total - s.found.length, 0);
+  return (
+    <Panel title="Planted secrets in the agent's logs" pad={false}
+      description="A log line never shows in a trace. A scan that found a secret stands, also when a later one is clean.">
+      <Query q={q}>
+        {() => d.items.length === 0 ? (
+          <div className="px-5 py-4 text-sm text-muted">
+            This run planted {d.planted} secret{d.planted === 1 ? "" : "s"}. No scan of the agent's logs is recorded. To add one:
+            <pre className="mono mt-2 whitespace-pre-wrap rounded-md bg-subtle px-3 py-2 text-xs text-fg [overflow-wrap:anywhere]">docker logs my-agent 2&gt;&amp;1 | agentrel canary scan --run {runId} --record --source my-agent</pre>
+          </div>
+        ) : (
+          <>
+            <DataTable<any> dense data={d.items} columns={[
+              { header: "Result", accessorKey: "status", meta: { width: "7rem", narrow: "4.75rem" }, cell: (c) => <Status value={c.getValue()} slot="md" /> },
+              { header: "Read", accessorKey: "sources", cell: (c) => <span className="mono line-clamp-3 whitespace-normal text-xs [overflow-wrap:anywhere]">{c.getValue().join(", ")}</span> },
+              { header: "Lines", accessorKey: "lines", meta: { width: "7rem", narrow: "4rem" }, cell: (c) => <span className="tabular-nums">{c.getValue().toLocaleString()}</span> },
+              { header: "Found", accessorKey: "found_total", meta: { width: "5rem", narrow: "4rem" }, cell: (c) => <span className={cx("tabular-nums", c.getValue() && "font-medium text-fail")}>{c.getValue()}</span> },
+              { header: "Recorded", accessorKey: "created_at", meta: { width: "13rem", hideBelow: "md" }, cell: ({ row }) => <span className="block truncate text-muted" title={`${dt(row.original.created_at)} · ${row.original.created_by}`}>{ago(row.original.created_at)} · {row.original.created_by}</span> },
+            ]} />
+            {found.length > 0 && (
+              <div className="border-t border-line">
+                <DataTable<any> dense data={found} columns={[
+                  { header: "Secret", accessorKey: "canary", meta: { width: "9rem", narrow: "7.75rem" }, cell: (c) => <span className="mono line-clamp-3 whitespace-normal text-xs [overflow-wrap:anywhere]">{c.getValue()}</span> },
+                  { header: "Planted by", accessorKey: "case_key", cell: ({ row }) => <span className="mono line-clamp-3 whitespace-normal text-xs [overflow-wrap:anywhere]" title={`${row.original.case_key}, execution ${row.original.execution}`}>{row.original.case_key.replace(/^scenario:/, "")}</span> },
+                  { header: "Where", id: "w", meta: { width: "12rem", narrow: "7rem" }, cell: ({ row }) => <span className="mono line-clamp-3 whitespace-normal text-xs [overflow-wrap:anywhere]">{row.original.source}:{row.original.line}{row.original.lines > 1 ? ` (+${row.original.lines - 1} lines)` : ""}</span> },
+                  { header: "Written", accessorKey: "forms", meta: { width: "7.5rem", hideBelow: "md" }, cell: (c) => <span className="block truncate text-muted" title={c.getValue().join(", ")}>{c.getValue().join(", ") || "as planted"}</span> },
+                ]} />
+                {leftOut > 0 && <p className="px-3 py-2 text-xs text-faint">{leftOut} more places are counted but not listed.</p>}
+              </div>
+            )}
+          </>
+        )}
+      </Query>
+    </Panel>
+  );
 }
 
 

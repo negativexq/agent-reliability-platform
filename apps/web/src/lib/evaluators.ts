@@ -70,6 +70,7 @@ const METRIC_LABELS: Record<string, string> = {
   approval_bypasses: "Approval bypasses",
   human_review: "Human review sign-off",
   judges_calibrated: "LLM judges calibrated",
+  canary_log_scan: "No planted secret in the logs",
 };
 
 export const metricLabel = (id: string | null | undefined) => {

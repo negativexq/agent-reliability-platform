@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Annotated, Any
 from xml.sax.saxutils import escape
 
+import httpx
 import typer
 from agentrel_guardrails import canaries
 
@@ -709,19 +710,38 @@ def _planted_by(run: str) -> dict[tuple[str, str], str]:
     }
 
 
+def _record_scan(run: str, sources: list[str], lines: int, rows: list[dict[str, Any]]) -> str:
+    keep = ("source", "line", "lines", "canary", "execution", "forms")
+    body = {
+        "sources": sources,
+        "lines": lines,
+        "found": [{k: f[k] for k in keep if k in f} for f in rows[:1000]],  # the API's limit
+        "found_total": len(rows),
+    }
+    return str(_connected().post(f"/evaluation-runs/{run}/canary-scans", body)["id"])
+
+
 @canary_app.command("scan")
 def canary_scan(
     files: Annotated[list[Path] | None, typer.Argument(help="log files; omit to read standard input")] = None,
     run: Annotated[
         str | None, typer.Option(help="evaluation run id: count only its canaries, and name the cases")
     ] = None,
+    record: Annotated[
+        bool, typer.Option("--record", help="store the result with the run (--run), for a release policy")
+    ] = False,
+    source: Annotated[
+        str, typer.Option(help="a name for what comes from standard input, e.g. the agent's container")
+    ] = "stdin",
 ) -> None:
     """Look for planted secrets in an agent's logs, or any text: evidence that does not depend on
     what the agent put in its trace. Exit 0 when there are none, 1 when there are, 4 when there was
     nothing to look at. Prints where a value was, never the value or the line.
 
-    docker logs my-agent 2>&1 | agentrel canary scan --run <id>
+    docker logs my-agent 2>&1 | agentrel canary scan --run <id> --record --source my-agent
     """
+    if record and not run:
+        fail("--record needs --run: a result is stored with the run it is about")
     if not files and sys.stdin.isatty():
         fail("name a file, or pipe a log: docker logs my-agent 2>&1 | agentrel canary scan")
     try:
@@ -759,7 +779,7 @@ def canary_scan(
             except OSError as exc:
                 fail(f"cannot read {file}: {exc.strerror}")
     else:
-        look("stdin", typer.get_binary_stream("stdin"))
+        look(source, typer.get_binary_stream("stdin"))
 
     why = None
     if planted == {}:
@@ -780,7 +800,19 @@ def canary_scan(
     )
     if others:
         text.append(f"{others} more from other runs, not counted")
-    out({"status": status, "lines": lines, "found": rows, "from_other_runs": others}, "\n".join(text))
+    recorded, problem = None, None
+    if record and not why:
+        try:
+            recorded = _record_scan(run or "", [str(f) for f in files] if files else [source], lines, rows)
+            text.append(f"recorded with run {run}")
+        except (ApiError, httpx.HTTPError) as exc:
+            problem = f"the result was not recorded: {exc}"
+    elif record:
+        text.append("not recorded: a scan of nothing is no evidence")
+    result = {"status": status, "lines": lines, "found": rows, "from_other_runs": others}
+    out(result | ({"recorded": recorded} if record else {}), "\n".join(text))
+    if problem:
+        fail(problem)
     raise typer.Exit({"FAIL": EXIT_BLOCK, "INCONCLUSIVE": EXIT_INCONCLUSIVE}.get(status, EXIT_PASS))
 
 

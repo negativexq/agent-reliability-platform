@@ -1,7 +1,7 @@
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -34,3 +34,19 @@ class SecurityFinding(IdMixin, CreatedMixin, Base):
     frameworks: Mapped[list[str]] = mapped_column(JSONB, default=list)
     failed_executions: Mapped[int] = mapped_column(Integer, default=0)
     total_executions: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class CanaryScan(IdMixin, CreatedMixin, Base):
+    """One search of a run's logs for the values it planted, done outside the platform by
+    `agentrel canary scan --record`. Immutable (DB trigger): a later clean scan does not take
+    back what an earlier one found."""
+
+    __tablename__ = "canary_scans"
+    workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
+    run_id: Mapped[UUID] = mapped_column(ForeignKey("evaluation_runs.id", ondelete="CASCADE"), index=True)
+    sources: Mapped[list[str]] = mapped_column(JSONB)  # what was read: file names, or a name given for stdin
+    lines: Mapped[int] = mapped_column(BigInteger)
+    # [{source, line, lines, canary, execution, case_key, forms}], at most service.MAX_FOUND of them
+    found: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
+    found_total: Mapped[int] = mapped_column(Integer, default=0)
+    created_by: Mapped[str] = mapped_column(String(320))

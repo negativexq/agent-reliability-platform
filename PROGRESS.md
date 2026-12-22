@@ -1516,7 +1516,9 @@ Checks: full pytest and 14 browser tests pass; CI green through 7b4b09f.
   the span's status text, masked; the trace page shows a span's events. `cs-security` has 24
   scenarios: 4.0.0 passes 48/48, 4.1.0 fails 16.
 - **Outside the trace.** `state` compares the system's data before and after the run, and
-  `agentrel canary scan` searches logs, so a leak shows even when the trace leaves it out.
+  `agentrel canary scan` searches logs, so a leak shows even when the trace leaves it out. With
+  `--record` the result is kept with the run, and `security.require_canary_log_scan` holds a release
+  whose logs were not searched or held a planted secret.
 - **Several conversations at once (ADR-0028, ADR-0029).** Conversations share one sandbox, and a
   fault can hold a write until the others are there. `conversations_overlapped` says whether they
   raced.

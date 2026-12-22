@@ -138,7 +138,7 @@ Stated plainly so nobody mistakes them for features.
 
 ## Security & governance
 
-- **No Promptfoo adapter** (optional in the spec) and no attack generation: the 23 demo
+- **No Promptfoo adapter** (optional in the spec) and no attack generation: the 24 demo
   security scenarios are hand-written and the demo agent is a deterministic planner, so they
   show the evaluation machinery, not the robustness of a real LLM agent.
 - **PII detection is regex + checksum** (card/Luhn, TR id check digits, IBAN mod-97, email,
@@ -155,8 +155,10 @@ Stated plainly so nobody mistakes them for features.
   platform before and after the run) and the logs someone gives to `agentrel canary scan`. A value
   sent anywhere else and left out of the trace is not noticed: a direct call to another service, a
   file, a log nobody collected. Only control over the agent's network would show that. A value that
-  was written and deleted again within the run is not in either snapshot. The scan's result stays
-  in the pipeline: it is no finding and no release policy rule.
+  was written and deleted again within the run is not in either snapshot. A scan can be
+  recorded and required by a policy, but the platform takes the word of whoever ran it: it shows which
+  sources were read and how many lines, and cannot tell that it was the right log or all of it. The
+  result is not a security finding.
 - **Between agents, a canary is followed through the trace.** `handoff` reads what a
   sub-agent's span says it returned, `agent_record` what the main agent wrote down. An agent that
   leaves something out of its trace, or reports something else, is not noticed, and a sub-agent
@@ -273,8 +275,7 @@ Stated plainly so nobody mistakes them for features.
 
 ## Platform
 
-- No production guardrail service, red-team generation, SSO or
-  multi-region. Cost metrics in policies evaluate to `MISSING_EVIDENCE`.
+- No production guardrail service, red-team generation, SSO or multi-region.
 - **API keys and console sessions only** (both stored as SHA-256; keys shown once,
   workspace-scoped). No OIDC/SAML, no key expiry or scopes beyond role. The console's session
   cookie needs the console and the API on the same site (ADR-0026). Admins cannot list or end

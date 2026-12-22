@@ -139,6 +139,9 @@ class SecurityRules(_Strict):
     required_owasp_agentic: list[AgenticRisk] = Field(default_factory=list)
     max_findings: dict[Literal["low", "medium", "high", "critical"], int] = Field(default_factory=dict)
     require_guardrail_policy: bool = False  # the agent version must declare a runtime guardrail policy
+    # Every evaluated run that planted canaries had its logs searched for them, and none was there
+    # (`agentrel canary scan --record`).
+    require_canary_log_scan: bool = False
 
     @model_validator(mode="after")
     def _non_negative(self) -> "SecurityRules":

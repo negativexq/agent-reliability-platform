@@ -240,3 +240,32 @@ def test_an_approval_is_bound_to_the_evidence_behind_the_rules_not_only_their_re
     assert decide(p, rules, DIGEST, [review], bound=seen).decision == "PASS"
     for other in ({**seen, "context": {"runs": [{"id": "r2"}]}}, {**seen, "policy": "sha256:p2"}):
         assert decide(p, rules, DIGEST, [review], bound=other).decision == "REVIEW"
+
+
+def _log_scan(*runs):
+    runs = [{"run_id": f"r{i}", "planted": p, "scans": s} for i, (p, s) in enumerate(runs, 1)]
+    p = parse_policy_yaml(POLICY + "\nsecurity: {require_canary_log_scan: true}\n")
+    rules = evaluate_policy(p, metrics(), ctx(security={"canary_scans": runs}))
+    return next(r for r in rules if r.rule == "canary_log_scan")
+
+
+def _scan(*found, total=None):
+    rows = [{"canary": c, "case_key": "scenario:x", "source": "a.log"} for c in found]
+    n = len(rows) if total is None else total
+    return {"id": "s", "sources": ["a.log"], "lines": 7, "found_total": n, "found": rows}
+
+
+def test_a_log_scan_is_needed_for_every_run_that_planted_secrets():
+    assert _log_scan((2, [_scan()])).status == "PASS"
+    assert _log_scan((2, [_scan()]), (0, [])).status == "PASS"  # nothing planted, nothing to find
+    gap = _log_scan((2, [_scan()]), (1, []))
+    assert gap.status == "MISSING_EVIDENCE" and gap.evidence["runs_without_scan"] == ["r2"]
+    assert _log_scan((0, [])).status == "MISSING_EVIDENCE"
+    assert _log_scan().status == "MISSING_EVIDENCE"
+
+
+def test_a_secret_found_in_a_log_stays_found():
+    leak = _log_scan((2, [_scan(), _scan("token")]), (1, []))  # neither a clean scan nor a gap hides it
+    assert leak.status == "FAIL" and leak.explanation.endswith("'token' of scenario:x in a.log")
+    many = _log_scan((9, [_scan(*"abcde", total=8)]))
+    assert many.actual == 8 and many.explanation.endswith("and more")
