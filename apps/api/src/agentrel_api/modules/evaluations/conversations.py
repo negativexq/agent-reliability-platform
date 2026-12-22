@@ -56,7 +56,7 @@ def windows(
             start = _time(s.get("start_time"))
             end = _time(s.get("end_time")) or start
             if start is not None and end is not None and attrs.get("tool.status") != "blocked":
-                calls.append((str(attrs.get("tool.name", s.get("name"))), start, end))
+                calls.append((str(attrs.get("tool.name") or s.get("name")), start, end))
         starts = [a for tool, a, _ in calls if check in (None, tool)]
         ends = [b for tool, _, b in calls if write in (None, tool)]
         out[name] = (min(starts), max(ends)) if starts and ends and min(starts) <= max(ends) else None

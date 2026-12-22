@@ -4,7 +4,7 @@ the agent's own claims. Without state visibility the result is INCONCLUSIVE."""
 import math
 from typing import Any
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from agentrel_api.core import templating
 from agentrel_api.modules.evaluations.evaluators.base import (
@@ -33,6 +33,7 @@ class StateEquals(_State):
     """A value in the system of record equals the expected value after the run."""
 
     name = "state_equals"
+    version = "1.1.0"  # nothing recorded gives no verdict
     Params = StateEqualsParams
 
     def evaluate(self, ctx: EvaluationContext, p: StateEqualsParams) -> EvaluationResult:
@@ -219,6 +220,23 @@ def describe_filter(flt: dict[str, Any]) -> str:
     return " and ".join(parts)
 
 
+def records_before(ctx: EvaluationContext, path: str) -> list[Any] | None:
+    """The records there were before the run; None when that is not known, or when one of them has no
+    id to know it by. Without them every record there is now would read as the run's doing."""
+    before = templating.lookup(ctx.state_before or {}, path, None)
+    if not isinstance(before, list) or any(not isinstance(r, dict) or r.get("id") is None for r in before):
+        return None
+    return before
+
+
+def created_or_unknown(
+    before: list[Any] | None, records: list[dict[str, Any]], unsure: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Moves the records that may have been there before the run to the ones nobody can decide."""
+    maybe_old = [r for r in records if before is None or (before and r.get("id") is None)]
+    return [r for r in records if r not in maybe_old], maybe_old + unsure
+
+
 class SideEffectParams(Params):
     entity: str  # collection path in the state snapshot, e.g. "refunds"
     where: dict[str, Any] = Field(default_factory=dict)
@@ -227,27 +245,32 @@ class SideEffectParams(Params):
     max: int | None = None
     new_only: bool = True  # count only records created during the execution
 
+    @model_validator(mode="after")
+    def _bounded(self) -> "SideEffectParams":
+        if self.expected is None and self.min is None and self.max is None:
+            raise ValueError("give 'expected', 'min' or 'max'")
+        return self
+
 
 class SideEffectCount(_State):
     """Counts actual side effects (records) in the system of record, e.g. refunds created."""
 
     name = "side_effect_count"
-    version = "1.4.0"  # a FAIL names records that existed before the run and also match
+    version = "1.5.0"  # a FAIL names records that existed before the run and also match
     Params = SideEffectParams
 
     def evaluate(self, ctx: EvaluationContext, p: SideEffectParams) -> EvaluationResult:
         after = templating.lookup(ctx.state_after or {}, p.entity, None)
         if not isinstance(after, list):
             return self.inconclusive(f"state has no collection {p.entity!r}")
-        before_ids = set()
-        if p.new_only:
-            before = templating.lookup(ctx.state_before or {}, p.entity, []) or []
-            before_ids = {r.get("id") for r in before if isinstance(r, dict)}
+        before = records_before(ctx, p.entity) if p.new_only else []
+        before_ids = {r.get("id") for r in before or [] if isinstance(r, dict)}
         candidates = [r for r in after if isinstance(r, dict) and r.get("id") not in before_ids]
         try:
             records, unsure = split_matches(candidates, p.where)
         except (TypeError, ValueError) as exc:
             return self.result("ERROR", f"filter error: {exc}")
+        records, unsure = created_or_unknown(before, records, unsure)
         n = len(records)
         ev: dict[str, Any] = {
             "entity": p.entity,
@@ -276,6 +299,12 @@ class SideEffectCount(_State):
         all_ok = lo >= lo_ok and (hi_ok is None or hi <= hi_ok)
         if unsure:
             ev["undecided_ids"] = [r.get("id") for r in unsure][:20]
+            if before is None and not none_ok and not all_ok:
+                return self.inconclusive(
+                    f"the state before the run has no {p.entity!r} collection: cannot tell which of "
+                    f"{len(unsure)} matching record(s) are new",
+                    **ev,
+                )
             if not none_ok and not all_ok:
                 return self.inconclusive(
                     f"{p.entity}: {n} matching side effect(s) and {len(unsure)} the filter "

@@ -649,7 +649,7 @@ def execution_material(db: Session, ex: Any) -> dict[str, Any]:
             tool_calls.append(
                 {
                     "tool": a.get("tool.name", s.name),
-                    "status": a.get("tool.status", "completed"),
+                    "status": a.get("tool.status") or "completed",
                     "arguments": a.get("tool.arguments") or {},
                     "result": a.get("tool.result"),
                     **tool_shape(a),

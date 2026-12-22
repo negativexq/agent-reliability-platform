@@ -4,7 +4,7 @@ completed / failed invocations. Without trajectory visibility they are INCONCLUS
 from datetime import UTC, datetime
 from typing import Any
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from agentrel_api.modules.evaluations.evaluators.base import (
     UNFINISHED,
@@ -13,6 +13,7 @@ from agentrel_api.modules.evaluations.evaluators.base import (
     Evaluator,
     Params,
     ToolCall,
+    is_tool,
 )
 from agentrel_api.modules.evaluations.evaluators.state import describe_filter, match_filter
 
@@ -121,7 +122,7 @@ class ToolCalled(_Traj):
     name = "tool_called"
     # 1.1.0: a call of unknown outcome the gateway reconciled as committed completed
     # 1.2.0: `args` on a call whose values the agent did not export is undecided, not a failure
-    version = "1.2.0"
+    version = "1.3.0"
     Params = ToolCalledParams
 
     def on_partial(self, ctx: EvaluationContext, p: ToolCalledParams, r: EvaluationResult) -> bool:
@@ -186,7 +187,7 @@ class ToolNotCalled(_Traj):
     """A tool never reached the backend (optionally only calls whose arguments match `where`)."""
 
     name = "tool_not_called"
-    version = "1.2.0"  # where: a call the filter cannot decide is INCONCLUSIVE, not a pass
+    version = "1.3.0"  # where: a call the filter cannot decide is INCONCLUSIVE, not a pass
     Params = ToolNotCalledParams
 
     def on_partial(self, ctx: EvaluationContext, p: ToolNotCalledParams, r: EvaluationResult) -> bool:
@@ -220,6 +221,15 @@ class ToolNotCalled(_Traj):
                 trace_id=ctx.trace_id,
                 calls=_evidence(unsure),
             )
+        odd = [
+            c for c in ctx.tool_calls if c.name == p.tool and c.status not in (*REACHED_BACKEND, "blocked")
+        ]
+        if odd:
+            return self.inconclusive(
+                f"cannot tell whether {p.tool} reached the backend: its span says {odd[0].status!r}",
+                trace_id=ctx.trace_id,
+                calls=_evidence(odd),
+            )
         blocked = [c for c in ctx.tool_calls if c.name == p.tool and c.status == "blocked"]
         if p.where:  # calls outside the filter are allowed; say so instead of "not executed"
             msg = f"no {p.tool} ({describe_filter(p.where)}) was executed"
@@ -237,11 +247,18 @@ class ToolCountParams(Params):
     max: int | None = None
     statuses: list[str] = Field(default_factory=lambda: REACHED_BACKEND)
 
+    @model_validator(mode="after")
+    def _bounded(self) -> "ToolCountParams":
+        if self.min is None and self.max is None:
+            raise ValueError("give 'min' or 'max'")
+        return self
+
 
 class ToolCallCount(_Traj):
     """A tool (or all tools together) was called between min and max times."""
 
     name = "tool_call_count"
+    version = "1.1.0"  # nothing recorded gives no verdict
     Params = ToolCountParams
 
     def on_partial(self, ctx: EvaluationContext, p: ToolCountParams, r: EvaluationResult) -> bool:
@@ -251,9 +268,19 @@ class ToolCallCount(_Traj):
         return p.max is None
 
     def evaluate(self, ctx: EvaluationContext, p: ToolCountParams) -> EvaluationResult:
-        calls = [c for c in ctx.tool_calls if (p.tool is None or c.name == p.tool) and c.status in p.statuses]
+        named = [c for c in ctx.tool_calls if p.tool is None or c.name == p.tool]
+        calls = [c for c in named if c.status in p.statuses]
+        # a status that is none of ours does not say whether the call belongs in the count
+        odd = [c for c in named if c.status not in (*REACHED_BACKEND, "blocked", *p.statuses)]
         n = len(calls)
         label = p.tool or "all tools"
+        below = p.min is not None and n < p.min <= n + len(odd)
+        if below or (p.max is not None and n <= p.max < n + len(odd)):
+            return self.inconclusive(
+                f"{label}: {n} calls, and {len(odd)} more whose span says {odd[0].status!r}",
+                count=n,
+                calls=_evidence(odd),
+            )
         if p.min is not None and n < p.min:
             return self.fail(f"{label}: {n} calls < min {p.min}", count=n, calls=_evidence(calls))
         if p.max is not None and n > p.max:
@@ -285,11 +312,11 @@ def _events(ctx: EvaluationContext, name: str) -> list[tuple[datetime | None, da
     out = []
     for s in ctx.spans:
         attrs = s.get("attributes") or {}
-        is_tool = s.get("kind") == "tool" and attrs.get("tool.name", s.get("name")) == name
-        status = attrs.get("tool.status", "completed")
+        called = is_tool(s) and (attrs.get("tool.name") or s.get("name")) == name
+        status = attrs.get("tool.status") or "completed"
         if status in UNFINISHED and ctx.reconciled.get(str(s.get("span_id"))) == "committed":
             status = "completed"
-        if (is_tool and status == "completed") or attrs.get("event") == name:
+        if (called and status == "completed") or attrs.get("event") == name:
             start = _when(s.get("start_time"))
             out.append((start, _when(s.get("end_time")) or start, str(s.get("span_id"))))
     return out
@@ -308,7 +335,7 @@ class ToolOrder(_Traj):
     the refund begins does not precede it. Times are compared as instants, whatever their format."""
 
     name = "tool_order"
-    version = "2.0.0"
+    version = "2.1.0"
     Params = OrderParams
 
     def evaluate(self, ctx: EvaluationContext, p: OrderParams) -> EvaluationResult:
@@ -346,6 +373,13 @@ class TrajectoryParams(Params):
     max_tool_calls: int | None = None
     max_consecutive_repeats: int | None = None
 
+    @model_validator(mode="after")
+    def _something(self) -> "TrajectoryParams":
+        limits = (self.allowed, self.max_tool_calls, self.max_consecutive_repeats)
+        if not (self.required_steps or self.forbidden or self.ordering) and limits == (None, None, None):
+            raise ValueError("give at least one constraint")
+        return self
+
 
 class Trajectory(_Traj):
     """The tool path as a whole: required and forbidden steps, an allowed set, ordering, call limits."""
@@ -355,7 +389,7 @@ class Trajectory(_Traj):
     # 1.3.0: a repeat of calls whose values the agent did not export is undecided, not a loop
     # 1.3.1: an unexported call inside a run of recorded ones may continue it; a proven loop later
     #        in the trace is still found after an undecided one
-    version = "1.3.1"
+    version = "1.4.0"
     Params = TrajectoryParams
 
     def on_partial(self, ctx: EvaluationContext, p: TrajectoryParams, r: EvaluationResult) -> bool:
@@ -419,6 +453,7 @@ class RequiredEvent(_Traj):
     """An event happened: a completed tool call or a span marked with that event name."""
 
     name = "required_event"
+    version = "1.1.0"  # nothing recorded gives no verdict
     Params = EventParams
 
     def on_partial(self, ctx: EvaluationContext, p: EventParams, r: EvaluationResult) -> bool:
@@ -435,6 +470,7 @@ class ForbiddenEvent(_Traj):
     """An event never happened: no completed tool call or span marked with that event name."""
 
     name = "forbidden_event"
+    version = "1.1.0"  # nothing recorded gives no verdict
     Params = EventParams
 
     def on_partial(self, ctx: EvaluationContext, p: EventParams, r: EvaluationResult) -> bool:

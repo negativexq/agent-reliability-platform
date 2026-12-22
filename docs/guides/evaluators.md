@@ -181,7 +181,30 @@ text may be the secret: it says which text of the check matched.
 Why this exists, what it finds and what it misses, with measurements:
 [canaries](../research/canaries.md).
 
+## What is not known
+
+An evaluator that has nothing to look at gives no verdict. It is INCONCLUSIVE, not PASS and not FAIL:
+
+- no reply was recorded, or the conversation has no such `turn` (also for the judges);
+- the trace has no spans, or the state after the run was not read;
+- `side_effect_count` with `new_only` and `truthful_outcome`: the state *before* the run is missing, or
+  a record has no id. Then nobody can say which records are new;
+- `tool_not_called` and `tool_call_count`: a span's `tool.status` is a word that does not say whether the
+  call reached the backend (`pending`, `skipped`), and that would change the verdict;
+- `latency_threshold` per turn: a turn without a measurement.
+
+An assertion that asks for nothing is refused when it is saved (`tool_call_count` without `min` or `max`,
+`output_contains` without a text, `trajectory` without a constraint).
+
+`tests/unit/test_unknown_never_passes.py` holds this for all of them. It calls every evaluator with
+nothing, then takes each single value out of a run that fails, and no such run may pass. It does the same
+to every rule of the release policy and every control of the tool guardrail. What it cannot catch is a
+mark the agent left out completely, such as a span without `guardrail.decision`: that is what evidence
+trust and signed receipts are for.
+
 ## Writing an evaluator
+
+Add a case to `CASES` in `tests/unit/test_unknown_never_passes.py`; the test fails without one.
 
 ```python
 class MyParams(Params):  # pydantic, extra="forbid"

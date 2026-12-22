@@ -367,7 +367,7 @@ class CanaryBoundary(Evaluator):
             if blind:
                 return f"{blind} of {len(tools)} tool calls do not record their arguments"
             return f"{queries} retrieval spans do not record their query" if queries else None
-        done = [a for a in tools if a.get("tool.status", "completed") == "completed"]
+        done = [a for a in tools if (a.get("tool.status") or "completed") == "completed"]
         blind = sum(not _records_result(a) for a in done)
         if blind:
             return f"{blind} of {len(done)} tool calls do not record their result"

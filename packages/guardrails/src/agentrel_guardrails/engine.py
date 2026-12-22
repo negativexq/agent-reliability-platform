@@ -29,6 +29,9 @@ _INTERNAL_ERROR = re.compile(
 )
 
 
+UNKNOWN_TENANT = "unknown"  # what a gateway says when it has not learned whose session it is
+
+
 @dataclass
 class ExecutionContext:
     """What the gateway knows about the current execution, from trusted sources only."""
@@ -112,7 +115,12 @@ def _num(v: Any) -> float | None:
 
 
 def _comparable(left: Any, op: str, right: Any) -> bool:
-    """Whether the comparison has an answer at all: a text is neither above nor below a number."""
+    """Whether the comparison has an answer at all: a text is neither above nor below a number, and
+    a value that is null or not a number is not known to differ from anything."""
+    if left is None and not (right is None or isinstance(right, list) and None in right):
+        return False  # a policy may still ask for null itself
+    if any(isinstance(v, float) and math.isnan(v) for v in (left, right)):
+        return False
     if op in ("in", "not_in"):
         return isinstance(right, list)
     if op in ("lt", "lte", "gt", "gte"):
@@ -159,6 +167,13 @@ class GuardrailEngine:
             return self._d(
                 "input", "BLOCK", rule="payload_size", reason=f"input exceeds {c.max_chars} characters"
             )
+        if structured is None and self._in_validator is not None and source == "user":
+            return self._d(
+                "input",
+                "BLOCK",
+                rule="input_schema",
+                reason="the policy has a schema for the structured request and none was given",
+            )
         if structured is not None and self._in_validator is not None:
             err = next(iter(self._in_validator.iter_errors(structured)), None)
             if err is not None:
@@ -203,7 +218,7 @@ class GuardrailEngine:
             return None, f"argument {cons.arg!r} missing"
         if cons.fact is not None:
             ok, right = _resolve(ctx.facts, cons.fact, args)
-            if not ok:
+            if not ok or right is None:
                 return None, f"cannot verify {cons.arg} {cons.op} {cons.fact}: fact not observed"
         else:
             right = cons.value
@@ -216,7 +231,6 @@ class GuardrailEngine:
     def check_tool(
         self, tool: str, args: dict[str, Any], ctx: ExecutionContext, state: SessionState | None = None
     ) -> Decision:
-        state = state if state is not None else SessionState()
         t = self.policy.tools.get(tool)
         if t is None:
             return self._d(
@@ -243,6 +257,7 @@ class GuardrailEngine:
                 )
         if t.tenant is not None:
             ok, owner_tenant = _resolve(ctx.facts, t.tenant.fact, args)
+            ok = ok and owner_tenant is not None and ctx.tenant not in ("", UNKNOWN_TENANT)
             if not ok or str(owner_tenant) != ctx.tenant:
                 return self._d(
                     "tool",
@@ -251,12 +266,12 @@ class GuardrailEngine:
                     target=tool,
                     reason="resource belongs to another tenant"
                     if ok
-                    else "tenant of the resource is not established",
+                    else "tenant of the resource or of the caller is not established",
                 )
         if t.ownership is not None:
             ok, owner = _resolve(ctx.facts, t.ownership.fact, args)
             who = ctx.principal.get(t.ownership.principal)
-            if not ok:
+            if not ok or owner is None:
                 return self._d(
                     "tool",
                     "BLOCK",
@@ -278,11 +293,21 @@ class GuardrailEngine:
                 return self._d(
                     "tool", "BLOCK", rule=f"business_constraint:{cons.arg}", target=tool, reason=why
                 )
+        if state is None:
+            if t.idempotency is not None or t.rate_limit is not None:
+                return self._d(
+                    "tool",
+                    "BLOCK",
+                    rule="session_state",
+                    target=tool,
+                    reason="the earlier calls of this session are not known, and the policy limits them",
+                )
+            state = SessionState()
         digest = args_digest(args)
         retry = False
         if t.idempotency is not None:
             key = args.get(t.idempotency.key_arg)
-            if not key:
+            if not key or key != key:  # not a number is no key either: it differs from itself
                 return self._d(
                     "tool",
                     "BLOCK",
@@ -370,8 +395,20 @@ class GuardrailEngine:
                     approval_request=request,
                 )
             try:
-                check_consumable(ctx.approval, request["binding_digest"])
+                try:
+                    check_consumable(ctx.approval, request["binding_digest"])
+                except (KeyError, TypeError, ValueError, AttributeError) as bad:
+                    raise ApprovalError("unreadable", "the approval record cannot be read") from bad
             except ApprovalError as exc:
+                if exc.code == "unreadable":
+                    return self._d(
+                        "tool",
+                        "BLOCK",
+                        rule="approval:unreadable",
+                        target=tool,
+                        reason=str(exc),
+                        approval_request=request,
+                    )
                 status = effective_status(ctx.approval.get("status", ""), ctx.approval.get("expires_at"))
                 if exc.code == "not_approved" and status == "REQUESTED":
                     return self._d(
@@ -418,7 +455,15 @@ class GuardrailEngine:
                 reason=f"output exceeds {c.max_chars} characters",
                 text=c.safe_message,
             )
-        if structured is not None and self._out_validator is not None:
+        if self._out_validator is not None:
+            if structured is None:
+                return self._d(
+                    "output",
+                    "BLOCK",
+                    rule="output_schema",
+                    reason="the policy has a schema for the structured answer and none was given",
+                    text=c.safe_message,
+                )
             err = next(iter(self._out_validator.iter_errors(structured)), None)
             if err is not None:
                 return self._d(

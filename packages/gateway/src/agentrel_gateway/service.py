@@ -44,6 +44,7 @@ from agentrel_guardrails import (
 )
 from agentrel_guardrails import receipts as rc
 from agentrel_guardrails.approvals import effective_status
+from agentrel_guardrails.engine import UNKNOWN_TENANT
 from agentrel_guardrails.tokens import issue as issue_token
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
@@ -676,7 +677,7 @@ class ToolGateway:
         def decide() -> Decision:
             ctx = ExecutionContext(
                 session=sid,
-                tenant=session.tenant or "unknown",
+                tenant=session.tenant or UNKNOWN_TENANT,
                 authenticated=session.authenticated,
                 principal=dict(session.principal),
                 facts=session.facts,

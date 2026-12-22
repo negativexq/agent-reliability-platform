@@ -59,7 +59,10 @@ check decides the outcome. Operators: `eq ne lt lte gt gte in not_in`.
 from planner output. A fact that was not observed makes the check fail closed.
 This holds for `approval.when` and `escalate_when` too: when it cannot be told whether a human has
 to decide (the threshold was never read, the argument is missing or is no number), the call is
-blocked and the reason names what is missing.
+blocked and the reason names what is missing. An argument or a fact that is null or not a number is
+unknown too, unless the policy itself names null. A policy that limits earlier calls (`rate_limit`,
+`idempotency`) blocks when the caller of the engine does not pass the session's state, and one with an
+output schema blocks a reply without the structured part.
 
 ## Outcomes
 

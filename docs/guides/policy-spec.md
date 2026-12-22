@@ -249,8 +249,12 @@ defaults, not standards. The demo uses `policies/high-risk-financial-governed.ya
 2. any MISSING_EVIDENCE → **BLOCK** (or **INCONCLUSIVE** if `block_on_missing_required_evidence: false`)
 3. any other FAIL → **BLOCK**
 4. any INCONCLUSIVE → **INCONCLUSIVE**
-5. human review required and not yet approved for this evidence fingerprint → **REVIEW**
-6. otherwise → **PASS**
+5. no rule gave a PASS (everything was `NOT_APPLICABLE`) → **INCONCLUSIVE**
+6. human review required and not yet approved for this evidence fingerprint → **REVIEW**
+7. otherwise → **PASS**
+
+A rule whose data was never collected is `MISSING_EVIDENCE`, not PASS: findings nobody looked up, a
+control without a trust level, judges that are not named, a log scan that read no lines.
 
 Thresholds in the shipped policies are illustrative defaults, not industry standards.
 `POST /api/v1/policies/simulate` previews a decision without recording it.

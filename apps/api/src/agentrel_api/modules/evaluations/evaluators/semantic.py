@@ -132,6 +132,8 @@ async def run_semantic(
     snap = llm.judges.get(slug)
     if snap is None:
         return result("ERROR", f"judge '{slug}' does not exist in this workspace")
+    if not ctx.outputs:
+        return result("INCONCLUSIVE", "no reply was recorded, so there is nothing to judge")
     cfg = snap.config
     threshold = p.threshold if p.threshold is not None else cfg.pass_threshold
     version = f"{cls.version}+{snap.label}"[:64]

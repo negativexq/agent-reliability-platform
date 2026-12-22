@@ -111,7 +111,8 @@ def test_partial_order_requires_event_before_action():
     res = run(a, bad)
     assert res.status == "FAIL" and res.evidence["span_id"] == "b" * 16
     # vacuous truth when the action never happens
-    assert run(a, ctx([])).status == "PASS"
+    assert run(a, ctx([span("c" * 16, "get_order", t=early)])).status == "PASS"
+    assert run(a, ctx([])).status == "INCONCLUSIVE"  # an empty trace is not an agent that did nothing
 
 
 def test_trajectory_detects_loops_and_forbidden():

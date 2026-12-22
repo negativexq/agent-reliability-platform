@@ -241,6 +241,10 @@ def run_assertion(
         res = EvaluationResult(a.type, "?", "ERROR", f"unknown evaluator '{a.type}'")
     else:
         missing = [c for c in cls.needs if not ctx.capabilities.get(c)]
+        if "trajectory" in cls.needs and not ctx.spans and not ctx.not_run:
+            missing = ["trajectory"]  # an empty trace shows no forbidden call, and no other either
+        if "state" in cls.needs and ctx.state_after is None:
+            missing = ["state"]
         if missing:
             res = EvaluationResult(
                 cls.name,

@@ -225,7 +225,7 @@ def test_the_sandbox_defaults_to_the_session():
 
 def test_the_reason_says_why_nothing_raced():
     assert "was not run: no sandbox" in check(context(not_run="no sandbox")).reason
-    alone = context()
+    alone = context(span("x", tool="look", at=(0, 5)))
     alone.conversations = []
     r = check(alone)
     assert r.status == "INCONCLUSIVE" and "not a scenario with several" in r.reason

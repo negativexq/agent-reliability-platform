@@ -113,6 +113,11 @@ def decide(
         return GateDecision("BLOCK", f"threshold rule(s) failed: {', '.join(failed)}", rules, fp)
     if inconclusive:
         return GateDecision("INCONCLUSIVE", f"inconclusive: {', '.join(inconclusive)}", rules, fp)
+    automated = [r for r in rules if r.category != "review"]
+    unsettled = [r.rule for r in automated if r.status not in ("PASS", "NOT_APPLICABLE")]
+    if unsettled or not any(r.status == "PASS" for r in automated):
+        reason = f"no verdict from: {', '.join(unsettled)}" if unsettled else "no rule was evaluated"
+        return GateDecision("INCONCLUSIVE", reason, rules, fp)
     if policy.release.require_human_review and not approved:
         return GateDecision("REVIEW", "all automated rules passed; human review required", rules, fp)
     return GateDecision("PASS", "all policy rules satisfied", rules, fp)
