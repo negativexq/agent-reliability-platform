@@ -38,6 +38,8 @@ from agentrel_api.modules.deployments.targets import (
     snapshot,
     target_from_snapshot,
 )
+from agentrel_api.modules.policies.models import Policy, PolicyVersion
+from agentrel_api.modules.policies.service import approvals_of
 from agentrel_api.modules.releases.attestation import behavior_evaluated
 from agentrel_api.modules.releases.models import Release, ReleaseDecision
 from agentrel_api.workers import queue
@@ -163,6 +165,9 @@ def create_environment(db: Session, p: Principal, body: dict[str, Any]) -> Envir
     )
     if env.kind in ("staging", "production", "onprem") and env.gate != "release":
         raise ValidationFailed(f"a {env.kind} environment must be gated by a release decision")
+    asked = body.get("require_approved_policy")
+    env.require_approved_policy = env.kind in ("production", "onprem") if asked is None else asked
+    _approval_needs_a_gate(env)
     db.add(env)
     db.flush()
     record(
@@ -171,7 +176,41 @@ def create_environment(db: Session, p: Principal, body: dict[str, Any]) -> Envir
         "environment.create",
         "environment",
         env.id,
-        data={k: v for k, v in body.items() if k != "description"},
+        data={
+            **{k: v for k, v in body.items() if k != "description"},
+            "require_approved_policy": env.require_approved_policy,
+        },
+    )
+    db.commit()
+    return env
+
+
+def _approval_needs_a_gate(env: Environment) -> None:
+    if env.require_approved_policy and env.gate != "release":
+        raise ValidationFailed("an environment without a release gate has no policy to approve")
+
+
+def require_approved_policy(db: Session, p: Principal, ref: str, wanted: bool) -> Environment:
+    """Whether the environment accepts only a release decided under an approved policy version."""
+    env = get_environment(db, p, ref)
+    db.refresh(env, with_for_update=True)
+    before = env.require_approved_policy
+    if before == wanted:
+        return env
+    env.require_approved_policy = wanted
+    _approval_needs_a_gate(env)
+    env.updated_at = utcnow()
+    record(
+        db,
+        p,
+        "environment.update",
+        "environment",
+        env.id,
+        data={
+            "slug": env.slug,
+            "before": {"require_approved_policy": before},
+            "after": {"require_approved_policy": wanted},
+        },
     )
     db.commit()
     return env
@@ -282,6 +321,30 @@ def _or_unset(vals: Any) -> str:
     return " or ".join(sorted({v if v is not None else "(unset)" for v in vals}))
 
 
+def _policy_check(
+    db: Session, release: Release, decision: ReleaseDecision, *, rollback: bool
+) -> dict[str, Any]:
+    """Whether a reviewer approved the policy version the release was decided under, asked now: an
+    approval that was withdrawn since is none (ADR-0035)."""
+    pv = db.get(PolicyVersion, release.policy_version_id)
+    pol = db.get(Policy, pv.policy_id) if pv else None
+    approval = approvals_of(db, [pv.id]).get(pv.id) if pv else None
+    decided = ((decision.evidence or {}).get("policy") or {}).get("digest")
+    name = f"{pol.slug} v{pv.version}" if pol and pv else "the release's policy"
+    data = {"policy_id": str(pol.id), "policy_version_id": str(pv.id)} if pol and pv else {}
+    if approval is not None and decided == approval.digest:
+        return _check("policy_approved", True, f"{name} was approved by {approval.reviewer}", **data)
+    detail = (
+        f"no reviewer has approved {name}, the policy this release was decided under. Someone with the "
+        "reviewer role who did not write it approves it on the policy's page; then deploy again"
+        if approval is None
+        else f"the decision was made under another text of {name} than the one that was approved"
+    )
+    if rollback:  # it restores what was let in before; during an incident that has to work
+        return _check("policy_approved", "WARN", detail + " (not enforced for a rollback)", **data)
+    return _check("policy_approved", False, detail, **data)
+
+
 def gate_checks(
     db: Session,
     env: Environment,
@@ -355,6 +418,8 @@ def gate_checks(
                         else "the decision was made for a different artifact",
                     )
                 )
+                if env.require_approved_policy:
+                    checks.append(_policy_check(db, release, decision, rollback=rollback_of is not None))
                 if behavior is not None:
                     checks.append(_behavior_check(decision, *behavior, rollback=rollback_of is not None))
     elif release is not None:
@@ -1182,6 +1247,7 @@ def environments_out(db: Session, envs: list[Environment]) -> list[dict[str, Any
                 "promote_from": src.slug if src else None,
                 "required_role": env.required_role,
                 "auto_rollback": env.auto_rollback,
+                "require_approved_policy": env.require_approved_policy,
                 "position": env.position,
                 "target": describe(env.target, t) if t else {"name": env.target, "missing": True},
                 "active": deployment_brief(db, active.get(env.id), refs),

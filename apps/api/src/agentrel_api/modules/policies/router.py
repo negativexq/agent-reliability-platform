@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends
@@ -6,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from agentrel_api.core.auth import Principal, reader, writer
+from agentrel_api.core.auth import Principal, reader, require, writer
 from agentrel_api.core.db import get_db
 from agentrel_api.core.errors import ValidationFailed
 from agentrel_api.core.yamls import load_yaml
@@ -47,6 +48,24 @@ def list_policies(db: Session = Depends(get_db), p: Principal = Depends(reader))
 def upsert_policy(body: YamlBody, db: Session = Depends(get_db), p: Principal = Depends(writer)):
     pol, _, created = service.upsert(db, p, body.yaml)
     return {**service.policy_out(db, pol), "new_version": created}
+
+
+class ApprovalBody(BaseModel):
+    verdict: Literal["approve", "withdraw"]
+    comment: str = Field(default="", max_length=2000)
+
+
+@router.post("/policy-versions/{version_id}/approval")
+def decide_approval(
+    version_id: UUID,
+    body: ApprovalBody,
+    db: Session = Depends(get_db),
+    p: Principal = Depends(require("reviewer", person=True)),
+):
+    """Says that a reviewer read this version, or takes that back (ADR-0035). Its author cannot
+    approve it, and no key for one use can."""
+    pv, approval = service.decide_approval(db, p, version_id, body.verdict, body.comment)
+    return service.version_out(pv, approval)
 
 
 TEMPLATES = Path(__file__).with_name("templates")

@@ -17,6 +17,7 @@ from agentrel_cli import demo
 from agentrel_cli.client import ApiError
 from sqlalchemy import text
 
+from tests.conftest import REVIEWER, api_for
 from tests.support.demo import AGENT_URL, BACKEND_URL
 from tests.support.deploy import TARGETS_YAML, FakeDockerAdapter
 
@@ -112,6 +113,9 @@ def _setup(api, monkeypatch):
     monkeypatch.setattr(demo, "DEMO_ENVIRONMENTS", ENVS)
     res = demo.setup_release(api, ROOT, AGENT_URL, BACKEND_URL, log=lambda *_: None)
     pol = api.post("/policies", {"yaml": POLICY})
+    # production and on-premise take only a policy that a second person read (ADR-0035)
+    second = api_for(api.http, REVIEWER)
+    second.post(f"/policy-versions/{pol['latest']['id']}/approval", {"verdict": "approve"})
     suite = api.by_slug("/test-suites", "cs-regression", "suite")
     return res, pol["latest"]["id"], suite["id"]
 

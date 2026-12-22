@@ -1,7 +1,17 @@
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    ForeignKey,
+    Identity,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -28,3 +38,21 @@ class PolicyVersion(IdMixin, CreatedMixin, Base):
     definition: Mapped[dict[str, Any]] = mapped_column(JSONB)
     digest: Mapped[str] = mapped_column(String(80))
     created_by: Mapped[str] = mapped_column(String(320))
+
+
+class PolicyApproval(IdMixin, CreatedMixin, Base):
+    """A reviewer read this version (`approve`) or takes that back (`withdraw`). Append-only: the
+    last row of a version counts (ADR-0035)."""
+
+    __tablename__ = "policy_approvals"
+    __table_args__ = (
+        CheckConstraint("verdict IN ('approve', 'withdraw')", name="verdict_valid"),
+        Index("ix_policy_approvals_version_seq", "policy_version_id", "seq"),
+    )
+    policy_version_id: Mapped[UUID] = mapped_column(ForeignKey("policy_versions.id", ondelete="CASCADE"))
+    workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
+    seq: Mapped[int] = mapped_column(BigInteger, Identity(always=True))
+    digest: Mapped[str] = mapped_column(String(80))
+    verdict: Mapped[str] = mapped_column(String(16))
+    reviewer: Mapped[str] = mapped_column(String(320))
+    comment: Mapped[str] = mapped_column(Text, default="")

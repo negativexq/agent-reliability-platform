@@ -48,6 +48,8 @@ class Environment(IdMixin, CreatedMixin, Base):
     promote_from_id: Mapped[UUID | None] = mapped_column(ForeignKey("environments.id", ondelete="SET NULL"))
     required_role: Mapped[str] = mapped_column(String(16), default="engineer")
     auto_rollback: Mapped[bool] = mapped_column(Boolean, default=True)
+    # only a release decided under a policy version a reviewer approved (ADR-0035)
+    require_approved_policy: Mapped[bool] = mapped_column(Boolean, default=False)
     position: Mapped[int] = mapped_column(default=0)
     created_by: Mapped[str] = mapped_column(String(320))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

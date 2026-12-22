@@ -27,6 +27,7 @@ from agentrel_api.modules.mutations.service import latest_trace_mutation, mutati
 from agentrel_api.modules.policies.engine import PolicyContext, evaluate_policy
 from agentrel_api.modules.policies.models import Policy, PolicyVersion
 from agentrel_api.modules.policies.schema import PolicyDefinition
+from agentrel_api.modules.policies.service import approvals_of
 from agentrel_api.modules.releases.attestation import sign_decision
 from agentrel_api.modules.releases.gate import GateDecision, Review, decide, evidence_document
 from agentrel_api.modules.releases.models import Release, ReleaseDecision, ReleaseReview
@@ -368,6 +369,7 @@ def evaluate_release(db: Session, p: Principal, rel: Release) -> ReleaseDecision
                 "finished_at": r.finished_at.isoformat() if r.finished_at else None,
             }
         )
+    approval = approvals_of(db, [pv.id]).get(pv.id)
     evidence, digest = evidence_document(
         release={"id": str(rel.id), "name": rel.name, "artifact_digest": rel.artifact_digest},
         agent={"id": str(agent.id), "slug": agent.slug, "risk_level": agent.risk_level},
@@ -382,7 +384,16 @@ def evaluate_release(db: Session, p: Principal, rel: Release) -> ReleaseDecision
             "model_parameters": av.model_parameters,
             "agent_config": av.agent_config,
         },
-        policy={"id": str(pol.id), "slug": pol.slug, "version": pv.version, "digest": pv.digest},
+        policy={
+            "id": str(pol.id),
+            "slug": pol.slug,
+            "version": pv.version,
+            "digest": pv.digest,
+            # as it was when this was decided; an environment asks again (ADR-0035)
+            "approval": {"reviewer": approval.reviewer, "at": approval.created_at.isoformat()}
+            if approval
+            else None,
+        },
         evaluation_runs=run_evidence,
         baseline_run_id=str(rel.baseline_run_id) if rel.baseline_run_id else None,
         other_runs=others,

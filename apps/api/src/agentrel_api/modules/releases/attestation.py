@@ -96,7 +96,12 @@ def sign_decision(
         "workspace": workspace,
         "release": {"id": rel["id"], "name": rel["name"], "decisionId": decision_id},
         "agent": {"slug": agent["slug"], "version": av["version"]},
-        "policy": {"slug": pol["slug"], "version": pol["version"], "digest": pol["digest"]},
+        "policy": {
+            "slug": pol["slug"],
+            "version": pol["version"],
+            "digest": pol["digest"],
+            "approvedAt": (pol.get("approval") or {}).get("at"),  # the reviewer is not named
+        },
         "evidence": {"digest": evidence_digest, "fingerprint": evidence["fingerprint"]},
         "rules": [{"rule": r.get("rule"), "status": r.get("status")} for r in rule_results],
         "reviews": {

@@ -9,9 +9,9 @@ from sqlalchemy.orm import Session
 
 from agentrel_api.core.auth import Principal
 from agentrel_api.core.canonical import sha256_digest
-from agentrel_api.core.errors import Conflict, NotFound
+from agentrel_api.core.errors import Conflict, Forbidden, NotFound
 from agentrel_api.modules.audit.service import record
-from agentrel_api.modules.policies.models import Policy, PolicyVersion
+from agentrel_api.modules.policies.models import Policy, PolicyApproval, PolicyVersion
 from agentrel_api.modules.policies.schema import parse_policy_yaml
 
 
@@ -89,6 +89,56 @@ def upsert(db: Session, p: Principal, source: str) -> tuple[Policy, PolicyVersio
     return pol, pv, True
 
 
+def approvals_of(db: Session, version_ids: Sequence[UUID]) -> dict[UUID, PolicyApproval]:
+    """The approval that counts for each of the versions; a version without one is not in it."""
+    if not version_ids:
+        return {}
+    last = db.scalars(
+        select(PolicyApproval)
+        .where(PolicyApproval.policy_version_id.in_(version_ids))
+        .ext(distinct_on(PolicyApproval.policy_version_id))
+        .order_by(PolicyApproval.policy_version_id, PolicyApproval.seq.desc())
+    )
+    return {a.policy_version_id: a for a in last if a.verdict == "approve"}
+
+
+def decide_approval(
+    db: Session, p: Principal, version_id: UUID, verdict: str, comment: str
+) -> tuple[PolicyVersion, PolicyApproval | None]:
+    """A reviewer approves a version they did not write, or an approval is withdrawn (ADR-0035)."""
+    pv = get_version(db, p, version_id)
+    # one at a time per version: two people must not both read "not approved yet"
+    db.execute(select(PolicyVersion.id).where(PolicyVersion.id == pv.id).with_for_update())
+    current = approvals_of(db, [pv.id]).get(pv.id)
+    if verdict == "approve":
+        if pv.created_by == p.email:
+            raise Forbidden("separation of duties: the author of a policy version cannot approve it")
+        if current is not None:
+            raise Conflict(f"version {pv.version} is already approved by {current.reviewer}")
+    elif current is None:
+        raise Conflict(f"version {pv.version} is not approved")
+    row = PolicyApproval(
+        policy_version_id=pv.id,
+        workspace_id=p.workspace_id,
+        digest=pv.digest,
+        verdict=verdict,
+        reviewer=p.email,
+        comment=comment,
+    )
+    db.add(row)
+    record(
+        db,
+        p,
+        f"policy_version.{verdict}",
+        "policy",
+        pv.policy_id,
+        resource_version=str(pv.version),
+        data={"digest": pv.digest, "comment": comment},
+    )
+    db.commit()
+    return pv, row if verdict == "approve" else None
+
+
 def versions(db: Session, pol: Policy) -> list[PolicyVersion]:
     return list(
         db.scalars(
@@ -99,7 +149,13 @@ def versions(db: Session, pol: Policy) -> list[PolicyVersion]:
     )
 
 
-def version_out(pv: PolicyVersion) -> dict[str, Any]:
+def approval_out(a: PolicyApproval | None) -> dict[str, Any] | None:
+    if a is None:
+        return None
+    return {"reviewer": a.reviewer, "at": a.created_at, "comment": a.comment}
+
+
+def version_out(pv: PolicyVersion, approval: PolicyApproval | None) -> dict[str, Any]:
     return {
         "id": pv.id,
         "version": pv.version,
@@ -108,11 +164,12 @@ def version_out(pv: PolicyVersion) -> dict[str, Any]:
         "source_yaml": pv.source_yaml,
         "created_by": pv.created_by,
         "created_at": pv.created_at,
+        "approval": approval_out(approval),
     }
 
 
 def policies_out(db: Session, pols: Sequence[Policy]) -> list[dict[str, Any]]:
-    """Policies with their latest version, in one query for the whole list."""
+    """Policies with their latest version, in the same queries for any number."""
     latest = (
         {
             pv.policy_id: pv
@@ -126,32 +183,28 @@ def policies_out(db: Session, pols: Sequence[Policy]) -> list[dict[str, Any]]:
         if pols
         else {}
     )
-    return [_policy_dict(pol, latest.get(pol.id)) for pol in pols]
+    approvals = approvals_of(db, [pv.id for pv in latest.values()])
+    return [_policy_dict(pol, latest.get(pol.id), approvals) for pol in pols]
 
 
-def _policy_dict(pol: Policy, latest: PolicyVersion | None) -> dict[str, Any]:
+def _policy_dict(
+    pol: Policy, latest: PolicyVersion | None, approvals: dict[UUID, PolicyApproval]
+) -> dict[str, Any]:
     return {
         "id": pol.id,
         "slug": pol.slug,
         "name": pol.name,
         "risk_level": pol.risk_level,
         "latest_version": pol.latest_version,
-        "latest": version_out(latest) if latest else None,
+        "latest": version_out(latest, approvals.get(latest.id)) if latest else None,
         "created_at": pol.created_at,
     }
 
 
 def policy_out(db: Session, pol: Policy, with_versions: bool = False) -> dict[str, Any]:
     vs = versions(db, pol)
-    out: dict[str, Any] = {
-        "id": pol.id,
-        "slug": pol.slug,
-        "name": pol.name,
-        "risk_level": pol.risk_level,
-        "latest_version": pol.latest_version,
-        "latest": version_out(vs[0]) if vs else None,
-        "created_at": pol.created_at,
-    }
+    approvals = approvals_of(db, [v.id for v in vs])
+    out = _policy_dict(pol, vs[0] if vs else None, approvals)
     if with_versions:
-        out["versions"] = [version_out(v) for v in vs]
+        out["versions"] = [version_out(v, approvals.get(v.id)) for v in vs]
     return out
