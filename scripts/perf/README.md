@@ -94,7 +94,8 @@ uv run python scripts/perf/gateway.py --dir /path/on/the/spool/disk --json gatew
 ## Canaries
 
 `canary.py` counts what `canary_boundary` finds next to what a check on the reply finds, tries the
-planted value in changed forms, compares what a sub-agent hands over with what the main agent notes, looks for false alarms and times the search. It starts the demo
+planted value in changed forms, compares what a sub-agent hands over with what the
+main agent notes, stores and logs, looks for false alarms and times the search. It starts the demo
 agent and backend itself and needs no database:
 
 ```bash

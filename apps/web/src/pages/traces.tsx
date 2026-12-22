@@ -320,7 +320,7 @@ export function TraceExplorer() {
                         <button key={i} onClick={() => e.span_id && setSel(e.span_id)} className={cx("flex w-full items-start gap-2 rounded px-1 py-0.5 text-left", e.span_id && "hover:bg-subtle")}>
                           <Status value={e.status} slot />
                           <span className="mono shrink-0">{e.evaluator}</span>
-                          <span className="text-muted">{e.reason}</span>
+                          <span className="min-w-0 text-muted [overflow-wrap:anywhere]">{e.reason}</span>
                         </button>
                       ))}
                     </div>

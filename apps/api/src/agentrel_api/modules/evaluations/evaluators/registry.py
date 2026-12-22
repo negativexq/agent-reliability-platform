@@ -137,8 +137,8 @@ def evidence_trust(
     reconciled is as trusted as the reconcile receipt, covered or not.
 
     `decided_by` is what a `canary_boundary` result read: the reply (`output`), tool arguments
-    (`egress`) or anything else on the agent's spans (`trace`). A leak is as trusted as its best
-    record; a clean result only as its weakest."""
+    (`egress`), the system of record (`state`) or anything else on the agent's spans (`trace`).
+    A leak is as trusted as its best record; a clean result only as its weakest."""
     if status not in ("PASS", "FAIL"):
         return None
     if name == RECEIPT_MATCH:
@@ -153,6 +153,8 @@ def evidence_trust(
             if s == "output" and source != "trace"
             else "authenticated"
             if s == "egress" and receipted
+            else "verified"
+            if s == "state" and source != "trace"
             else "self_reported"
             for s in decided_by or ["trace"]
         ]

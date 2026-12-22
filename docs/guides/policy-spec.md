@@ -132,7 +132,7 @@ The level follows what the evaluator reads:
 | `self_reported` | spans the agent sent about itself | tool, trajectory and event checks, `guardrail_decision`, `retry_behavior`, `fault_recovery`, `conversations_overlapped`, `canary_boundary` on the model's input |
 | `observed` | recorded by the platform | output checks, `latency_threshold`, `faults_triggered`, `pii_leak`, `canary_boundary` on the reply |
 | `authenticated` | a tool gateway's signed receipts, matched to the trace | `trace_receipt_match`; `tool_called`, `tool_not_called`, `tool_call_count` when the match passes; `canary_boundary` on tool arguments then |
-| `verified` | the system of record | `state_*`, `side_effect_count`, `approval_binding`, `truthful_outcome`; `tool_called` on a call the upstream signed |
+| `verified` | the system of record | `state_*`, `side_effect_count`, `approval_binding`, `truthful_outcome`; `tool_called` on a call the upstream signed; `canary_boundary` on the system's data |
 
 For each control, the metrics compute `control_trust`:
 

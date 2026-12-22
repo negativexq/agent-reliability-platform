@@ -1515,6 +1515,8 @@ Checks: full pytest and 14 browser tests pass; CI green through 7b4b09f.
   wrote down. A tool's error counts as its result. OTLP ingestion now keeps an exception's text and
   the span's status text, masked; the trace page shows a span's events. `cs-security` has 24
   scenarios: 4.0.0 passes 48/48, 4.1.0 fails 16.
+- **Outside the trace.** `state` compares the system's data before and after the run, and
+  `agentrel canary scan` searches logs, so a leak shows even when the trace leaves it out.
 - **Several conversations at once (ADR-0028, ADR-0029).** Conversations share one sandbox, and a
   fault can hold a write until the others are there. `conversations_overlapped` says whether they
   raced.
