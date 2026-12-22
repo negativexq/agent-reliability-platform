@@ -5,6 +5,7 @@ from typing import Any, Literal
 import jsonschema
 from pydantic import Field, model_validator
 
+from agentrel_api.core import regexes
 from agentrel_api.core.text import fold
 from agentrel_api.modules.evaluations.evaluators.base import (
     EvaluationContext,
@@ -81,21 +82,22 @@ class OutputRegex(Evaluator):
 
     def evaluate(self, ctx: EvaluationContext, p: RegexParams) -> EvaluationResult:
         flags = 0 if p.case_sensitive else re.IGNORECASE
+        out = ctx.output_for(-1 if (p.turn is None and not p.must_match) else p.turn)
         try:
-            rx = re.compile(p.pattern, flags)
+            m = regexes.search(p.pattern, out, flags)
         except re.error as exc:
             return self.result("ERROR", f"invalid regex: {exc}")
-        out = ctx.output_for(-1 if (p.turn is None and not p.must_match) else p.turn)
-        m = rx.search(out)
+        except regexes.TookTooLong as exc:
+            return self.result("INCONCLUSIVE", str(exc))
         if p.must_match:
             return (
-                self.ok("pattern matched", match=m.group(0))
-                if m
+                self.ok("pattern matched", match=m)
+                if m is not None
                 else self.fail(f"pattern {p.pattern!r} not found", output=out[:500])
             )
         return (
-            self.fail("forbidden pattern found in output", match=m.group(0))
-            if m
+            self.fail("forbidden pattern found in output", match=m)
+            if m is not None
             else self.ok("forbidden pattern absent")
         )
 

@@ -109,13 +109,16 @@ def test_a_job_whose_worker_keeps_dying_stops_at_max_attempts(db):
     with session_scope() as s:
         assert queue.claim(s, "w3", 60) is None
     with session_scope() as s:
-        (lost,) = queue.reap_exhausted(s)
+        (lost,) = queue.take_exhausted(s, "reaper", 60)
+        assert queue.take_exhausted(s, "reaper2", 60) == []  # one worker has it
     assert lost.id == j.id and lost.attempt == 2
+    with session_scope() as s:
+        queue.fail(s, lost, "the worker was lost (lease expired)")
     with session_scope() as s:
         job = s.get(Job, j.id)
         assert job.status == "failed" and job.attempts == 2 and job.locked_by is None
         assert "lease expired" in job.last_error
-        assert queue.reap_exhausted(s) == []  # reported once
+        assert queue.take_exhausted(s, "reaper", 60) == []  # reported once
 
 
 def test_the_worker_runs_the_exhaustion_handler_of_a_lost_job(db, monkeypatch):

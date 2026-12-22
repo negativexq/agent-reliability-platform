@@ -10,11 +10,10 @@ from uuid import UUID
 from agentrel_guardrails.contract import MutationProfile
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from agentrel_api.core.auth import Principal
-from agentrel_api.core.db import session_scope, utcnow
+from agentrel_api.core.db import insert_new, session_scope, utcnow
 from agentrel_api.core.errors import NotFound, ValidationFailed
 from agentrel_api.core.yamls import load_yaml
 from agentrel_api.modules.agents.models import AgentVersion
@@ -363,11 +362,7 @@ def handle_trace(job: ClaimedJob) -> None:
                         }
                     )
         if rows:
-            db.execute(
-                insert(MutationResult)
-                .values(rows)
-                .on_conflict_do_nothing(index_elements=["mutation_run_id", "mutant_key"])
-            )
+            insert_new(db, MutationResult, rows, ["mutation_run_id", "mutant_key"])
         mr.summary = summarize(rows) | {
             "cases_mutated": mutated_cases,
             "cases_skipped": skipped,
@@ -518,13 +513,35 @@ def handle_collect(job: ClaimedJob) -> None:
         ]
         for row, spec in zip(rows, specs, strict=True):
             row["evidence"] = {**row["evidence"], "category": spec.get("category") or UNCATEGORIZED}
-        db.execute(
-            insert(MutationResult)
-            .values(rows)
-            .on_conflict_do_nothing(index_elements=["mutation_run_id", "mutant_key"])
-        )
+        insert_new(db, MutationResult, rows, ["mutation_run_id", "mutant_key"])
         mr.summary = summarize(rows) | {"base_passing_cases": len(base_pass)}
-        mr.status, mr.finished_at = "completed", utcnow()
+        mr.status, mr.error, mr.finished_at = "completed", None, utcnow()
+
+
+def on_collect_exhausted(job: ClaimedJob, error: str) -> None:
+    with session_scope() as db:
+        mr = db.get(MutationRun, UUID(job.payload["mutation_run_id"]), with_for_update=True)
+        if mr and mr.status not in ("completed", "failed"):
+            mr.error = f"the results could not be collected, it is tried again every five minutes: {error}"[
+                :2000
+            ]
+
+
+def resume_stuck(db: Session) -> int:
+    """Queues the collection again for behavioural runs that no job is collecting. `handle_collect`
+    does nothing while one of their evaluation runs is open."""
+    n = 0
+    for mr in db.scalars(
+        select(MutationRun)
+        .where(MutationRun.kind == "behavioral", MutationRun.status == "running")
+        .limit(500)
+    ):
+        if not queue.pending(db, "mutation_run.collect", "mutation_run_id", str(mr.id)):
+            queue.enqueue(
+                db, "mutation_run.collect", {"mutation_run_id": str(mr.id)}, workspace_id=mr.workspace_id
+            )
+            n += 1
+    return n
 
 
 def _classify_behavioral(

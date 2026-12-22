@@ -79,6 +79,8 @@ class Settings(BaseSettings):
     # only process that talks to a deployment adapter (Docker CLI, manifest directory).
     deploy_targets_file: str = "infra/deploy-targets.yaml"
     docker_binary: str = "docker"
+    # How often a serving deployment's health is checked after the deploy (0: only on request).
+    deployment_health_minutes: int = Field(default=5, ge=0, le=1440)
     deploy_manifest_dir: str = "artifacts/deployments"
 
     # Signs release attestations (ADR-0025) and the audit log's checkpoints (ADR-0033). The key is the

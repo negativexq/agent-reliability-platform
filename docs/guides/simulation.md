@@ -33,7 +33,8 @@ execution: {repeat: 3, timeout_seconds: 30}
 ```
 
 Rule fields: `when_any` (list of substrings) or `when_regex`, `reply`, `end`, `once`
-(default `true`: a rule fires at most once).
+(default `true`: a rule fires at most once). A `when_regex` that takes longer than 2 s ends the
+execution with an error: another reply would be another conversation.
 
 ## LLM user (persona played by a model)
 

@@ -12,6 +12,7 @@ from uuid import UUID
 
 from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from agentrel_api.core.config import get_settings
@@ -149,10 +150,36 @@ def claim(db: Session, worker_id: str, lease_seconds: int) -> ClaimedJob | None:
     return claimed
 
 
-def reap_exhausted(db: Session, limit: int = 20) -> list[ClaimedJob]:
-    """Fails jobs whose worker was lost (lease expired) on their last attempt. A worker that
-    dies never calls `fail`, so without this such a job would stay `running` forever. Returns
-    them so the caller can run their exhaustion handlers; each is returned once."""
+GIVE_UP_AFTER = timedelta(days=1)
+
+
+def describe(exc: BaseException) -> str:
+    """An error as it is kept and shown: of a database error only what PostgreSQL said, not the
+    statement and its values."""
+    if isinstance(exc, DBAPIError):
+        return f"{type(exc.orig).__name__}: {str(exc.orig).splitlines()[0] if str(exc.orig) else ''}"
+    return f"{type(exc).__name__}: {exc}"
+
+
+def pending(db: Session, kind: str, payload_key: str, value: str) -> bool:
+    """Whether a job of this kind for this payload waits or runs."""
+    return bool(
+        db.scalar(
+            select(Job.id)
+            .where(Job.kind == kind, Job.status.in_(("queued", "running")))
+            .where(Job.payload[payload_key].astext == value)
+            .limit(1)
+        )
+    )
+
+
+def take_exhausted(db: Session, worker_id: str, lease_seconds: int, limit: int = 20) -> list[ClaimedJob]:
+    """Takes over jobs whose worker was lost (lease expired) on their last attempt. A worker that
+    dies never calls `fail`, so without this such a job would stay `running` forever.
+
+    The caller runs their exhaustion handlers and then ends them with `fail`. They stay `running`
+    until then: a handler that fails, or a worker that dies in it, leaves the job to the next one
+    once this lease has run out, so what the job was about always hears of it."""
     now = utcnow()
     jobs = db.scalars(
         select(Job)
@@ -162,14 +189,19 @@ def reap_exhausted(db: Session, limit: int = 20) -> list[ClaimedJob]:
     ).all()
     lost = []
     for job in jobs:
-        lost.append(ClaimedJob(job.id, job.kind, dict(job.payload), job.attempts, job.max_attempts, ""))
-        job.status, job.finished_at, job.updated_at = "failed", now, now
-        job.last_error = (
-            f"the worker was lost on attempt {job.attempts} of {job.max_attempts} (lease expired)"
+        job.locked_by, job.updated_at = worker_id, now
+        job.lease_expires_at = now + timedelta(seconds=lease_seconds)
+        lost.append(
+            ClaimedJob(job.id, job.kind, dict(job.payload), job.attempts, job.max_attempts, worker_id)
         )
-        job.locked_by, job.lease_expires_at = None, None
     db.commit()
     return lost
+
+
+def too_old(db: Session, j: ClaimedJob) -> bool:
+    """Whether an exhaustion handler has been failing for a day: then the job ends without it."""
+    since = db.scalar(select(Job.run_after).where(Job.id == j.id))
+    return since is None or since < utcnow() - GIVE_UP_AFTER
 
 
 def holds(db: Session, j: ClaimedJob) -> bool:

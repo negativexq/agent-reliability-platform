@@ -33,6 +33,7 @@ EVENTS = {
     "finding.resolved": "A finding was resolved",
     "incident.opened": "An incident opened: findings of an agent grouped for follow-up",
     "incident.resolved": "An incident was resolved",
+    "deployment.unhealthy": "A serving deployment failed its health check",
 }
 SEVERITIES = ("low", "medium", "high", "critical")
 SLUG = r"^[a-z0-9][a-z0-9\-]{1,63}$"
@@ -353,6 +354,7 @@ def emit(
     severity: str | None,
     agent_id: UUID | None,
     payload: dict[str, Any],
+    occurrence: str = "",
 ) -> int:
     """Writes one delivery per channel that a rule routes this event to; returns how many.
     Runs in the caller's transaction: the alert exists only if the change commits."""
@@ -366,7 +368,7 @@ def emit(
         )
         .order_by(AlertRule.created_at)
     ).all()
-    event_id = f"{event_type}:{resource_id}"
+    event_id = f"{event_type}:{resource_id}" + (f":{occurrence}" if occurrence else "")
     body = {
         "schema": "agentrel.alert.v1",
         "event": event_type,
@@ -452,6 +454,38 @@ def emit_finding(db: Session, f: Any, event_type: str) -> int:
         severity=f.severity,
         agent_id=f.agent_id,
         payload=finding_payload(db, f),
+    )
+
+
+def emit_deployment(db: Session, dep: Any, reason: str | None) -> int:
+    """A deployment that serves and stopped answering its health check; again each time it does."""
+    from agentrel_api.modules.agents.models import Agent, AgentVersion
+    from agentrel_api.modules.deployments.models import Environment
+
+    env, agent = db.get(Environment, dep.environment_id), db.get(Agent, dep.agent_id)
+    version = db.get(AgentVersion, dep.agent_version_id)
+    assert env is not None and agent is not None and version is not None
+    return emit(
+        db,
+        dep.workspace_id,
+        "deployment.unhealthy",
+        resource_type="deployment",
+        resource_id=dep.id,
+        severity="high",
+        agent_id=dep.agent_id,
+        occurrence=utcnow().strftime("%Y%m%dT%H%M%S"),
+        payload={
+            "deployment": {
+                "id": str(dep.id),
+                "environment": env.slug,
+                "agent": {"id": str(agent.id), "slug": agent.slug, "name": agent.name},
+                "version": version.version,
+                "severity": "high",
+                "reason": reason or "the health check did not pass",
+                "deployed_at": dep.deployed_at.isoformat() if dep.deployed_at else None,
+            },
+            "url": f"{get_settings().console_url.rstrip('/')}/deployments/{dep.id}",
+        },
     )
 
 

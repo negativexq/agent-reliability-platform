@@ -2,10 +2,12 @@ from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from functools import lru_cache
+from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import DateTime, create_engine
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
@@ -54,6 +56,17 @@ def session_scope() -> Iterator[Session]:
         raise
     finally:
         s.close()
+
+
+# PostgreSQL takes at most 65,535 parameters in one statement.
+_MAX_PARAMETERS = 60_000
+
+
+def insert_new(db: Session, table: type[Base], rows: list[dict[str, Any]], unique: list[str]) -> None:
+    """Inserts the rows, however many, leaving out those whose `unique` columns are already there."""
+    size = _MAX_PARAMETERS // max((len(r) + len(table.__table__.columns) for r in rows), default=1)
+    for i in range(0, len(rows), size):
+        db.execute(insert(table).values(rows[i : i + size]).on_conflict_do_nothing(index_elements=unique))
 
 
 async def get_db() -> AsyncIterator[Session]:

@@ -58,6 +58,9 @@ statistics, scenario parsing) is pure Python with no database access.
    status in one short transaction guarded by the attempt number (fencing).
 4. When an execution reaches a terminal state and all executions are terminal, a
    `evaluation_run.finalize` job (deduplicated) computes the summary.
+   When a job is given up, what it was about is told first and the job ends second, so a worker that
+   dies in between leaves it to the next. A run whose last step kept failing says why, and a sweep
+   every five minutes adds it up again. A test kills the worker before and after every write.
 5. Cancellation marks the run `cancelling`; queued executions/jobs are cancelled; the
    finalizer records `cancelled`. A cancelled/failed/incomplete run is never eligible
    for a PASS release decision.

@@ -506,6 +506,44 @@ def handle_trace(job: ClaimedJob) -> None:
         raise RuntimeError(f"could not store a revision of the check of trace {trace_id}")
 
 
+def on_trace_exhausted(job: ClaimedJob, error: str) -> None:
+    """A trace nobody could check says so; it would otherwise look like one that was not sampled."""
+    trace_id = job.payload["trace_id"]
+    with session_scope() as db:
+        m = db.get(Monitor, UUID(job.payload["monitor_id"]))
+        if m is None:
+            return
+        trace = db.scalar(
+            select(Trace).where(Trace.workspace_id == m.workspace_id, Trace.trace_id == trace_id)
+        )
+        if trace is None:
+            return
+        last = db.scalar(
+            select(func.max(OnlineEvaluation.revision)).where(
+                OnlineEvaluation.monitor_id == m.id, OnlineEvaluation.trace_id == trace_id
+            )
+        )
+        failed = EvaluationResult("check", "1", "ERROR", f"the check could not be run: {error}")
+        db.execute(
+            insert(OnlineEvaluation)
+            .values(
+                workspace_id=m.workspace_id,
+                monitor_id=m.id,
+                monitor_version=m.version,
+                trace_id=trace_id,
+                agent_version_id=trace.agent_version_id,
+                trace_started_at=trace.started_at,
+                status="error",
+                checks=[_check_out(None, failed)],
+                revision=(last or 0) + 1,
+                span_count=0,  # the next batch of the trace is checked as if this had not happened
+                trace_complete=False,
+                created_at=utcnow(),
+            )
+            .on_conflict_do_nothing(index_elements=["monitor_id", "trace_id", "revision"])
+        )
+
+
 _REVISION_ATTEMPTS = 5
 
 

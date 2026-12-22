@@ -14,6 +14,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from agentrel_api.core import regexes
 from agentrel_api.core.text import fold
 from agentrel_api.modules.llm import providers
 from agentrel_api.modules.llm.providers import OutputFormatError, ProviderError, ProviderSpec, Usage
@@ -55,7 +56,12 @@ class RuleBasedUser:
         folded = fold(text[:MAX_MATCH_CHARS])
         if rule.get("when_any") and any(fold(w) in folded for w in rule["when_any"]):
             return True
-        return bool(rule.get("when_regex") and re.search(rule["when_regex"], text[:MAX_MATCH_CHARS], re.I))
+        if not rule.get("when_regex"):
+            return False
+        try:
+            return regexes.search(rule["when_regex"], text[:MAX_MATCH_CHARS], re.I) is not None
+        except regexes.TookTooLong as exc:  # another reply would be another conversation
+            raise SimulationError(str(exc)) from exc
 
     async def next(self, history: list[dict[str, str]], agent_output: str) -> Turn | None:
         if self.ending:

@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from agentrel_api.core.auth import Principal
 from agentrel_api.core.config import get_settings
-from agentrel_api.core.db import session_scope, utcnow
+from agentrel_api.core.db import insert_new, session_scope, utcnow
 from agentrel_api.core.errors import NotFound, ValidationFailed
 from agentrel_api.modules.agents.models import Agent, AgentVersion
 from agentrel_api.modules.agents.service import ensure_active
@@ -250,11 +250,7 @@ def handle_start(job: ClaimedJob) -> None:
             return
         if rows:
             # Idempotent on re-delivery: unique (run_id, case_key, repeat_index).
-            db.execute(
-                insert(ScenarioExecution)
-                .values(rows)
-                .on_conflict_do_nothing(index_elements=["run_id", "case_key", "repeat_index"])
-            )
+            insert_new(db, ScenarioExecution, rows, ["run_id", "case_key", "repeat_index"])
         execs = (
             db.execute(
                 select(ScenarioExecution.id).where(
@@ -667,11 +663,8 @@ def persist_outcome(
             .on_conflict_do_nothing(index_elements=["workspace_id", "trace_id"])
         )
         adopted = _adopt_ingested_trace(db, ws_id, o, execution_id, run_id, av_id)
-        db.execute(
-            insert(Span)
-            .values([{**s, "workspace_id": ws_id, "ingest_revision": adopted} for s in o.spans])
-            .on_conflict_do_nothing(index_elements=["workspace_id", "trace_id", "span_id"])
-        )
+        stored = [{**s, "workspace_id": ws_id, "ingest_revision": adopted} for s in o.spans]
+        insert_new(db, Span, stored, ["workspace_id", "trace_id", "span_id"])
         if adopted > 1:
             existing = db.scalar(
                 select(Trace).where(Trace.workspace_id == ws_id, Trace.trace_id == o.trace_id)
@@ -823,7 +816,7 @@ def handle_finalize(job: ClaimedJob) -> None:
         if run.status != "cancelling":
             metrics["security"]["findings"] = len(security.record_findings(db, run))
             security.record_violations(db, run)
-        run.summary = metrics
+        run.summary, run.error = metrics, None
         run.status = "cancelled" if run.status == "cancelling" else "completed"
         run.finished_at = utcnow()
         ref = (run.config or {}).get("mutation") or {}
@@ -835,6 +828,41 @@ def handle_finalize(job: ClaimedJob) -> None:
                 {"mutation_run_id": ref["mutation_run_id"]},
                 workspace_id=run.workspace_id,
             )
+
+
+def on_finalize_exhausted(job: ClaimedJob, error: str) -> None:
+    """Every execution has its result, so the run is not lost: it says why it has no summary yet, and
+    `resume_stuck` has it added up again."""
+    with session_scope() as db:
+        run = db.get(EvaluationRun, UUID(job.payload["run_id"]), with_for_update=True)
+        if run is not None and run.status not in ("completed", "cancelled", "failed"):
+            run.error = f"the results could not be added up, it is tried again every five minutes: {error}"[
+                :2000
+            ]
+
+
+def resume_stuck(db: Session) -> int:
+    """Queues the last step again for runs whose executions have all ended and that no job is
+    finishing. Returns how many."""
+    open_execution = select(ScenarioExecution.id).where(
+        ScenarioExecution.run_id == EvaluationRun.id, ScenarioExecution.status.notin_(EXEC_TERMINAL)
+    )
+    any_execution = select(ScenarioExecution.id).where(ScenarioExecution.run_id == EvaluationRun.id)
+    stuck = db.execute(
+        select(EvaluationRun.id, EvaluationRun.workspace_id)
+        .where(
+            EvaluationRun.status.in_(("running", "cancelling")),
+            any_execution.exists(),
+            ~open_execution.exists(),
+        )
+        .limit(500)
+    ).all()
+    n = 0
+    for run_id, ws_id in stuck:
+        if not queue.pending(db, "evaluation_run.finalize", "run_id", str(run_id)):
+            queue.enqueue(db, "evaluation_run.finalize", {"run_id": str(run_id)}, workspace_id=ws_id)
+            n += 1
+    return n
 
 
 def cancel_run(db: Session, p: Principal, run_id: UUID) -> EvaluationRun:

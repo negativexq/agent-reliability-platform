@@ -65,6 +65,9 @@ def subject(payload: dict[str, Any]) -> str:
         state = "resolved" if payload.get("event") == "incident.resolved" else "opened"
         sev = str(i.get("severity", "")).upper()
         return f"[AgentReliability] {sev} {i.get('ref', '')} {state}: {i.get('title', '')}"[:250]
+    if d := payload.get("deployment"):
+        where = f"{d.get('agent', {}).get('slug')} {d.get('version')} in {d.get('environment')}"
+        return f"[AgentReliability] HIGH deployment unhealthy: {where}"[:250]
     f = payload.get("finding") or {}
     verb = {"finding.opened": "", "finding.acknowledged": "acknowledged: ", "finding.resolved": "resolved: "}
     sev = str(f.get("severity", "")).upper()
@@ -76,6 +79,14 @@ def lines(payload: dict[str, Any]) -> list[str]:
         return ["This is a test alert from AgentReliability. The channel works."]
     if payload.get("incident"):
         return _incident_lines(payload)
+    if d := payload.get("deployment"):
+        what = f"{d.get('agent', {}).get('slug')} {d.get('version')}"
+        out = [
+            f"{what} serves {d.get('environment')} and is unhealthy",
+            f"Reason: {d.get('reason')}",
+            f"Deployed: {d.get('deployed_at')}",
+        ]
+        return [*out, payload["url"]] if payload.get("url") else out
     f = payload.get("finding") or {}
     agent, monitor, gateway = f.get("agent") or {}, f.get("monitor") or {}, f.get("gateway") or {}
     source = f"tool gateway: {gateway.get('name')}" if gateway else f"monitor: {monitor.get('slug')}"

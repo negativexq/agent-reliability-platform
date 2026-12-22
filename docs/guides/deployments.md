@@ -113,7 +113,21 @@ PASS.
 
 The rollback is a new deployment (`kind: rollback`) with its own checks and events. The
 replaced deployment ends as `ROLLED_BACK`. If an environment has `auto_rollback: true`, an
-`UNHEALTHY` result after deploying triggers the same rollback automatically.
+`UNHEALTHY` result after deploying triggers the same rollback automatically, once. That also holds when
+nobody could see whether the version works: the check failed, or the worker died before it.
+
+## Health after the deploy
+
+Every five minutes the worker looks at each serving deployment again (`AGENTREL_DEPLOYMENT_HEALTH_MINUTES`,
+0 turns it off). One that stops answering becomes `UNHEALTHY`, and the event `deployment.unhealthy` goes to
+the channels whose [alert rules](production-monitoring.md) ask for it, once each time it happens.
+
+A version that has worked is not rolled back by itself. What broke is often something it needs, a
+database or a model provider, and an older version would need it too. **Roll back** on the deployment's
+page is one click. A version that was never healthy is rolled back as after the deploy.
+
+These checks leave out the smoke request (below) while the deployment is healthy, since it can cost a
+model call. An unhealthy one has to pass it to be healthy again.
 
 A rollback restores the configuration with the image. Every deployment records the target
 configuration it ran with (`target_config`: env, ports, resources, smoke check; secret *names*,
@@ -206,7 +220,7 @@ the filter language of the state checks. A failed request is sent again (`attemp
 from fallbacks either way. A missing secret is not retried. Otherwise it is `UNHEALTHY`, with the request, its status
 and the terms that failed in its health details (never the headers or the whole reply), and an
 environment with `auto_rollback` rolls back. Pick a request without side effects: it runs on
-every deployment and every health check.
+every deployment and every health check someone asks for.
 
 ### Behavior: the settings a release is held to
 

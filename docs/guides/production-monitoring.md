@@ -224,7 +224,7 @@ Set it up on the **Alerts** page (admin role); everyone can read the setup and t
 - **Test** on a channel sends a test message right away and shows the receiver's answer.
 
 Events: `finding.opened`, `finding.acknowledged`, `finding.resolved`, `incident.opened`,
-`incident.resolved`. More failures on a live
+`incident.resolved`, `deployment.unhealthy`. More failures on a live
 finding do not alert again; a recurrence after resolution is a new finding and alerts. One
 event reaches a channel once, even when several rules match it.
 

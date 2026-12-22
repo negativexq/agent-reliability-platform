@@ -252,8 +252,8 @@ Stated plainly so nobody mistakes them for features.
   controllers cannot use it yet; compatibility with cosign's commands is not claimed or tested.
 - **Local images only:** no registry push/pull, no signature or SBOM verification. The image
   id proves identity on this engine, not where the image came from.
-- **Health is checked lazily**, at deploy time and on request. There is no periodic monitor,
-  so a container that dies later is noticed at the next check or evaluation run.
+- **A deployment is looked at every five minutes**, so one that dies is noticed within that time. A
+  version that has worked is reported, not rolled back by itself.
 - **Human review cannot be automated in CI.** A REVIEW release cannot reach staging until a
   reviewer approves it in the UI or CLI.
 - **On-premise (manifest) deployments are not observable:** they stay `DEPLOYED` with health

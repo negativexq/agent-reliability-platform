@@ -7,6 +7,7 @@ recorded in deployment_events and the audit log.
 """
 
 import logging
+from datetime import datetime
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID
@@ -16,10 +17,12 @@ from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
 from agentrel_api.core.auth import ROLE_RANK, Principal
+from agentrel_api.core.config import get_settings
 from agentrel_api.core.db import session_scope, utcnow
 from agentrel_api.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from agentrel_api.modules.agents.models import Agent, AgentVersion
 from agentrel_api.modules.agents.service import ensure_active
+from agentrel_api.modules.alerts import service as alerts
 from agentrel_api.modules.audit.service import record
 from agentrel_api.modules.deployments.adapters import get_adapter
 from agentrel_api.modules.deployments.adapters.base import DeployError, DeployRequest
@@ -757,7 +760,7 @@ def _apply_health(
     if status == "not_observable":
         dep.health_status = "not_observable"
         return
-    new = "HEALTHY" if status == "healthy" else "UNHEALTHY"
+    new, before = "HEALTHY" if status == "healthy" else "UNHEALTHY", dep.status
     dep.health_status = status
     if dep.status != new and dep.status in ("DEPLOYED", "HEALTHY", "UNHEALTHY"):
         why = details.get("reason") if status == "unhealthy" else None
@@ -767,7 +770,11 @@ def _apply_health(
         _audit(db, None, status, dep)
     if new == "HEALTHY" and dep.healthy_at is None:
         dep.healthy_at = now
-    if new == "UNHEALTHY" and post_deploy and dep.kind == "deploy":
+    if new == "UNHEALTHY" and before != "UNHEALTHY":
+        alerts.emit_deployment(db, dep, details.get("reason"))
+    tried = (dep.details or {}).get("auto_rollback_tried")  # once: a rollback that failed would repeat
+    if new == "UNHEALTHY" and post_deploy and dep.kind == "deploy" and not tried:
+        dep.details = {**(dep.details or {}), "auto_rollback_tried": True}
         env = db.get(Environment, dep.environment_id)
         if env is not None and env.auto_rollback:
             cand = rollback_candidate(db, dep)
@@ -805,17 +812,24 @@ def handle_execute(job: ClaimedJob) -> None:
     dep_id = UUID(job.payload["deployment_id"])
     with session_scope() as db:
         dep = db.get(Deployment, dep_id, with_for_update=True)
-        if dep is None or dep.status not in ("APPROVED", "DEPLOYING"):
+        # an earlier attempt can have deployed it and stopped before it saw whether it works
+        unseen = dep is not None and dep.active and dep.status == "DEPLOYED" and not dep.health_checked_at
+        if dep is None or not (unseen or dep.status in ("APPROVED", "DEPLOYING")):
             return
         try:
             req = _deploy_request(db, dep)
         except (DeployError, TargetConfigError) as exc:
+            if unseen:
+                raise
             _fail(db, dep, str(exc))
             return
         if dep.status == "APPROVED":
             _transition(db, dep, "DEPLOYING", SYSTEM, f"adapter {dep.adapter} on target {dep.target}")
         adapter_name = dep.adapter
     adapter = get_adapter(adapter_name)
+    if unseen:
+        _post_deploy_health(job, dep_id, adapter, req)
+        return
     # The adapter call happens outside any transaction and can outlast the lease. Each outcome
     # is recorded only while this attempt still holds the job (the job row stays locked until
     # the write commits): a worker whose lease expired must not overwrite the attempt that took
@@ -844,6 +858,10 @@ def handle_execute(job: ClaimedJob) -> None:
         if dep.status != "DEPLOYING":
             return
         _activate(db, dep, result.endpoint, result.details)
+    _post_deploy_health(job, dep_id, adapter, req)
+
+
+def _post_deploy_health(job: ClaimedJob, dep_id: UUID, adapter: Any, req: DeployRequest) -> None:
     health = adapter.health(req)
     with session_scope() as db:
         if not queue.holds(db, job):
@@ -858,6 +876,44 @@ def on_execute_exhausted(job: ClaimedJob, error: str) -> None:
         dep = db.get(Deployment, UUID(job.payload["deployment_id"]), with_for_update=True)
         if dep is not None and dep.status in ("APPROVED", "DEPLOYING"):
             _fail(db, dep, f"deployment job failed: {error}")
+        elif dep is not None and dep.status == "DEPLOYED" and not dep.health_checked_at:
+            _not_checked(db, dep, error)
+
+
+def _not_checked(db: Session, dep: Deployment, error: str) -> None:
+    """Nobody could see whether what serves works, and that is not the same as working."""
+    if dep.active and dep.status in ("DEPLOYED", "HEALTHY", "UNHEALTHY"):
+        why = {"reason": f"the health check could not be done: {error[:500]}"}
+        _apply_health(db, dep, "unhealthy", why, post_deploy=dep.healthy_at is None)
+
+
+def on_health_exhausted(job: ClaimedJob, error: str) -> None:
+    with session_scope() as db:
+        dep = db.get(Deployment, UUID(job.payload["deployment_id"]), with_for_update=True)
+        if dep is not None:
+            _not_checked(db, dep, error)
+
+
+def schedule_health(db: Session, at: datetime) -> None:
+    """A health check of every serving deployment, once per `deployment_health_minutes`."""
+    minutes = get_settings().deployment_health_minutes
+    if not minutes:
+        return
+    period = int(at.timestamp() // (60 * minutes))
+    for dep in db.scalars(
+        select(Deployment).where(
+            Deployment.active,
+            Deployment.status.in_(("DEPLOYED", "HEALTHY", "UNHEALTHY")),
+            Deployment.health_status != "not_observable",
+        )
+    ):
+        queue.enqueue(
+            db,
+            "deployment.health",
+            {"deployment_id": str(dep.id), "periodic": True},
+            workspace_id=dep.workspace_id,
+            dedupe_key=f"health:{dep.id}:every{minutes}:{period}",
+        )
 
 
 def handle_health(job: ClaimedJob) -> None:
@@ -868,14 +924,18 @@ def handle_health(job: ClaimedJob) -> None:
             return
         try:
             req = _deploy_request(db, dep)
-        except (DeployError, TargetConfigError):
+        except (DeployError, TargetConfigError) as exc:
+            _not_checked(db, dep, str(exc))
             return
+        # A look every few minutes at what works sends no real request: that can cost a model call.
+        # One that did not work has to pass it again.
+        smoke = dep.status != "HEALTHY" or not job.payload.get("periodic")
         adapter_name = dep.adapter
-    health = get_adapter(adapter_name).health(req, timeout_s=5)
+    health = get_adapter(adapter_name).health(req, timeout_s=5, smoke=smoke)
     with session_scope() as db:
         dep = db.get(Deployment, dep_id, with_for_update=True)
         if dep is not None and dep.active:
-            _apply_health(db, dep, health.status, health.details, post_deploy=False)
+            _apply_health(db, dep, health.status, health.details, post_deploy=dep.healthy_at is None)
 
 
 # ----------------------------------------------------------------------------- evaluation runs

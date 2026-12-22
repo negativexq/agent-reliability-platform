@@ -52,36 +52,47 @@ def handle_job_sweep(_: ClaimedJob) -> None:
         log.info("deleted %d finished jobs older than %d days", total, days)
 
 
+def handle_resume(_: ClaimedJob) -> None:
+    """Runs whose last step failed or never came get it again."""
+    with session_scope() as db:
+        n = evaluations.resume_stuck(db) + mutations.resume_stuck(db)
+    if n:
+        log.warning("resumed %d runs that nothing was finishing", n)
+
+
 HANDLERS: dict[str, Handler] = {
     "evaluation_run.start": Handler(evaluations.handle_start, evaluations.on_start_exhausted),
     "scenario_execution.run": Handler(evaluations.handle_execute, evaluations.on_execute_exhausted),
-    "evaluation_run.finalize": Handler(evaluations.handle_finalize),
+    "evaluation_run.finalize": Handler(evaluations.handle_finalize, evaluations.on_finalize_exhausted),
     "calibration_run.execute": Handler(judges.handle_calibration_run, judges.on_calibration_exhausted),
     "mutation_run.trace": Handler(mutations.handle_trace, mutations.on_trace_exhausted),
-    "mutation_run.collect": Handler(mutations.handle_collect),
+    "mutation_run.collect": Handler(mutations.handle_collect, mutations.on_collect_exhausted),
     "deployment.execute": Handler(deployments.handle_execute, deployments.on_execute_exhausted),
-    "deployment.health": Handler(deployments.handle_health),
-    "online_evaluation.trace": Handler(monitoring.handle_trace),
+    "deployment.health": Handler(deployments.handle_health, deployments.on_health_exhausted),
+    "online_evaluation.trace": Handler(monitoring.handle_trace, monitoring.on_trace_exhausted),
     "alert.deliver": Handler(alerts.handle_deliver, alerts.on_deliver_exhausted),
     "retention.sweep": Handler(retention.handle_sweep),
     "gateway.sweep": Handler(gateway_health.handle_sweep),
     "jobs.sweep": Handler(handle_job_sweep),
+    "runs.resume": Handler(handle_resume),
     "audit.checkpoint": Handler(lambda job: audit_chain.sweep()),
 }
 SCHEDULE_EVERY_S = 300
 
 
 def schedule_periodic(now: datetime | None = None) -> None:
-    """Queues the periodic jobs: the retention and finished-job sweeps and the
-    audit log's checkpoint, once per hour, and the
-    tool gateways' chain sweep, once per five minutes. Every worker calls this; the dedupe keys make one job
-    of each period however many workers there are."""
+    """Queues the periodic jobs. Once per hour: the retention and finished-job sweeps and the audit
+    log's checkpoint. Once per five minutes: the tool gateways' chain sweep, runs that nothing
+    finishes, and the health of what is deployed. Every worker calls this; the dedupe keys make one
+    job of each period however many workers there are."""
     at = now or utcnow()
     with session_scope() as db:
         queue.enqueue(db, "retention.sweep", {}, dedupe_key=f"retention.sweep:{at:%Y-%m-%dT%H}")
         queue.enqueue(db, "jobs.sweep", {}, dedupe_key=f"jobs.sweep:{at:%Y-%m-%dT%H}")
         queue.enqueue(db, "audit.checkpoint", {}, dedupe_key=f"audit.checkpoint:{at:%Y-%m-%dT%H}")
+        queue.enqueue(db, "runs.resume", {}, dedupe_key=f"runs.resume:{int(at.timestamp() // 300)}")
         gateway_health.schedule(db, at)
+        deployments.schedule_health(db, at)
 
 
 class Worker:
@@ -120,29 +131,44 @@ class Worker:
             log.debug("job deferred: %s", wait, extra=extra)
         except Exception as exc:  # noqa: BLE001 - every failure is recorded on the job
             log.exception("job failed: %s", job.kind, extra=extra)
-            with session_scope() as db:
-                status = queue.fail(db, job, f"{type(exc).__name__}: {exc}", retryable=handler is not None)
-            if status == "failed" and handler and handler.on_exhausted:
-                handler.on_exhausted(job, f"{type(exc).__name__}: {exc}")
+            error = queue.describe(exc)
+            if handler and job.attempt < job.max_attempts:
+                with session_scope() as db:
+                    queue.fail(db, job, error)
+            else:
+                self._exhaust(job, error)
         finally:
             with self._lock:
                 self._active.pop(str(job.id), None)
             self.processed += 1
         return True
 
+    def _exhaust(self, job: ClaimedJob, error: str) -> None:
+        """Tells what the job was about that it will not be done, then ends the job. In this order: if
+        the first fails or the process dies between them, another worker finds the job and does both."""
+        handler = HANDLERS.get(job.kind)
+        with session_scope() as db:
+            if not queue.holds(db, job):
+                return
+            last = queue.too_old(db, job)
+        if handler and handler.on_exhausted:
+            try:
+                handler.on_exhausted(job, error)
+            except Exception:  # noqa: BLE001 - one handler must not stop the worker
+                log.exception("exhaustion handler failed: %s", job.kind, extra={"job_id": str(job.id)})
+                if not last:
+                    return
+        with session_scope() as db:
+            queue.fail(db, job, error, retryable=False)
+
     def _reap(self) -> None:
         """Ends jobs lost on their last attempt and runs their exhaustion handlers."""
         with session_scope() as db:
-            lost = queue.reap_exhausted(db)
+            lost = queue.take_exhausted(db, f"{self.worker_id}/reaper", self.lease)
         for job in lost:
             error = f"the worker was lost on attempt {job.attempt} of {job.max_attempts} (lease expired)"
             log.error("job exhausted: %s", job.kind, extra={"job_id": str(job.id)})
-            handler = HANDLERS.get(job.kind)
-            if handler and handler.on_exhausted:
-                try:
-                    handler.on_exhausted(job, error)
-                except Exception:  # noqa: BLE001 - one handler must not stop the worker
-                    log.exception("exhaustion handler failed: %s", job.kind, extra={"job_id": str(job.id)})
+            self._exhaust(job, error)
 
     def drain(self, timeout_s: float = 60) -> None:
         """Processes jobs until the queue is idle (tests and `make demo`)."""

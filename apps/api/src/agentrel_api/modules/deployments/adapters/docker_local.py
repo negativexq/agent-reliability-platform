@@ -274,9 +274,12 @@ class DockerLocalAdapter:
             },
         )
 
-    def health(self, req: DeployRequest, timeout_s: float | None = None) -> HealthResult:
+    def health(
+        self, req: DeployRequest, timeout_s: float | None = None, *, smoke: bool = True
+    ) -> HealthResult:
         """Healthy only if the container runs *this* image (observed from the engine, not
-        reported by the agent) and the health endpoint answers 200 within the timeout."""
+        reported by the agent) and the health endpoint answers 200 within the timeout.
+        `smoke=False` leaves out the target's real request, which can cost a model call."""
         t = self._target(req)
         deadline = time.monotonic() + (timeout_s if timeout_s is not None else t.health_timeout_seconds)
         last: dict[str, Any] = {}
@@ -304,7 +307,7 @@ class DockerLocalAdapter:
                             last["agent_health"] = {
                                 k: body.get(k) for k in ("status", "variant", "version") if k in body
                             }
-                            if t.smoke is None:
+                            if t.smoke is None or not smoke:
                                 return HealthResult("healthy", last)
                             # up is not able: one real request decides (an agent with no model
                             # provider answers its health endpoint all the same)

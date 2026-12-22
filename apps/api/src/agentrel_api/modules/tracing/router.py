@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from agentrel_api.core.auth import Principal, ingester, reader, require
 from agentrel_api.core.config import get_settings
-from agentrel_api.core.db import get_db, utcnow
+from agentrel_api.core.db import get_db, insert_new, utcnow
 from agentrel_api.core.errors import Conflict, Forbidden, NotFound, PayloadTooLarge, ValidationFailed
 from agentrel_api.core.pagination import page
 from agentrel_api.modules.agents.models import Agent, AgentVersion
@@ -219,11 +219,8 @@ def _store(
             )
             continue
         revision = existing.revision + 1
-        db.execute(
-            insert(Span)
-            .values([{**s, "workspace_id": p.workspace_id, "ingest_revision": revision} for s in items])
-            .on_conflict_do_nothing(index_elements=["workspace_id", "trace_id", "span_id"])
-        )
+        rows = [{**s, "workspace_id": p.workspace_id, "ingest_revision": revision} for s in items]
+        insert_new(db, Span, rows, ["workspace_id", "trace_id", "span_id"])
         stats = db.execute(
             select(func.count(), func.min(Span.start_time), func.max(Span.end_time)).where(
                 Span.workspace_id == p.workspace_id, Span.trace_id == trace_id
