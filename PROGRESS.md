@@ -1534,6 +1534,12 @@ Checks: full pytest and 14 browser tests pass; CI green through 7b4b09f.
   section): an approval threshold nobody read blocks instead of allowing, a judge that did not read the
   whole conversation cannot pass it, an erasure request finds people whose id is stored masked or says
   that it cannot, and one bad record no longer stops the model proxy. The tool gateway is open again.
+- **A release says what its evidence leaves out.** Runs of the same version over the same tests that are
+  not in the release are named on its page, and a policy can require them (`evidence.require_all_runs`).
+- **Input nobody can store gets an answer.** NUL, half characters, NaN and endless nesting get 422 from
+  every route (a test sends them to all of them), and one bad span no longer takes the good ones with it.
+- **An agent cannot write its judge's evidence.** `judge-v3` gives what the agent wrote as JSON; on older
+  prompts a PASS over an imitated section does not count.
 - **An audit log that shows changes (ADR-0033).** Every entry is bound to the one before it, the end is
   signed hourly, and `agentrel audit verify` checks it without trusting the platform. With a checkpoint
   kept elsewhere, all 600 changes to existing entries were noticed, also a complete rewrite

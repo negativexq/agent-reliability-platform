@@ -21,7 +21,7 @@ from agentrel_api.modules.judges.models import (
     Judge,
     JudgeVersion,
 )
-from agentrel_api.modules.judges.runner import PROMPT_VERSION, JudgeTask, run_judge
+from agentrel_api.modules.judges.runner import JudgeTask, run_judge
 from agentrel_api.modules.judges.schema import JudgeDefinition
 
 router = APIRouter(tags=["judges"])
@@ -67,7 +67,10 @@ def run_out(db: Session, r: CalibrationRun) -> dict[str, Any]:
 
 @router.get("/judges/criteria")
 def criteria(_: Principal = Depends(reader)) -> dict[str, Any]:
-    return {"prompt_version": PROMPT_VERSION, "criteria": [{"id": k, **v} for k, v in CRITERIA.items()]}
+    return {
+        "prompt_version": JudgeDefinition.model_fields["prompt_version"].default,
+        "criteria": [{"id": k, **v} for k, v in CRITERIA.items()],
+    }
 
 
 @router.get("/judges")

@@ -4,8 +4,6 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-PROMPT_VERSIONS = ("judge-v1",)
-
 
 class ScoreScale(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -35,8 +33,10 @@ class JudgeDefinition(BaseModel):
     provider: str = Field(description="model provider slug")
     model: str | None = Field(default=None, description="defaults to the provider's default model")
     # judge-v2 also shows the judge the tool results the trace reports and the system state the
-    # platform observed after the run; judge-v1 (the prompt existing calibrations measured) does not.
-    prompt_version: Literal["judge-v1", "judge-v2"] = "judge-v2"
+    # platform observed after the run. judge-v3 shows the same with everything the agent, the user
+    # and the tools wrote as JSON, so none of it can pass for the platform's words. A judge keeps the
+    # prompt its calibrations measured until it is saved with another.
+    prompt_version: Literal["judge-v1", "judge-v2", "judge-v3"] = "judge-v3"
     rubric_version: str = Field(default="1", max_length=32)
     guidelines: str = Field(
         default="", max_length=8000, description="house rubric applied to every criterion"
