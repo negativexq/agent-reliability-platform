@@ -28,7 +28,7 @@ apps/api/src/agentrel_api/
     scenarios/     scenario YAML schema, versions, suites
     evaluations/   runs, executions, results, engine, evaluators, statistics
     tracing/       traces, spans, OTLP/JSON + native ingest
-    model_proxy/   what the model proxy reported: planted secrets in model requests
+    model_proxy/   what the model proxy reported: planted secrets in model requests, tool definitions
     policies/      policy-as-code schema + deterministic policy evaluation
     identity/      workspaces, members, API keys, console sessions, invites and password links
     releases/      release candidates, gate decisions, human review, signed attestations

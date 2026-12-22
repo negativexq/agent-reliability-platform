@@ -122,6 +122,15 @@ LLM_API_KEY=... uv run python scripts/perf/real_model_proxy.py -n 10 --max-token
 
 Results: [docs/research/canaries.md](../../docs/research/canaries.md#what-the-model-was-really-sent).
 
+`tool_definitions.py` changes a tool between two runs of one agent version and asks the release rule.
+It needs a database ending in `_perf` in the same way, calls no model and takes a few minutes:
+
+```bash
+uv run python scripts/perf/tool_definitions.py --json scripts/perf/results/tool-definitions.json
+```
+
+Results: [docs/research/tool-definitions.md](../../docs/research/tool-definitions.md).
+
 Results and what they mean: [docs/guides/performance.md](../../docs/guides/performance.md).
 
 ## Races

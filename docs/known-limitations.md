@@ -156,6 +156,12 @@ Stated plainly so nobody mistakes them for features.
   call around the proxy and leaves it out of its trace passes. Let only the proxy hold the key. It
   speaks OpenAI-compatible HTTP, searches JSON and not compressed bodies or uploads (these cannot
   pass), does not sign its records and is meant for tests. Its records have no retention period.
+- **A changed tool is noticed, a bad one is not.** `tool_definitions_stable` compares what the model
+  proxy saw. A description that was harmful from the first run passes, and so does one that changed
+  between two versions (the release page shows it to the reviewer). Tools written into the prompt text
+  are not seen. One call around the proxy beside others through it is not noticed by this rule. Tools a
+  provider fetches from a hosted MCP server give no verdict. Descriptions that differ per user or per
+  call look like changes.
 - **Outside the trace, a canary is looked for in two places.** The system's data (`state`, read by the
   platform before and after the run) and the logs someone gives to `agentrel canary scan`. A value
   sent anywhere else and left out of the trace is not noticed: a direct call to another service, a

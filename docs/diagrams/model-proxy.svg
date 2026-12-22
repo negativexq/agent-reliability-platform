@@ -95,7 +95,7 @@
 <path d="M840,210 L760,210" fill="none" stroke="#007f43" stroke-width="2" stroke-linecap="round" class="flow " marker-end="url(#ah-pass)"/>
 <path d="M535,300 L535,380" fill="none" stroke="#dfe3e6" stroke-width="4.5" stroke-linecap="round"/>
 <path d="M535,300 L535,380" fill="none" stroke="#8460d2" stroke-width="2.5" stroke-linecap="round" class="flow slow" marker-end="url(#ah-violet)"/>
-<text x="545" y="345" class="m lbl" font-size="11.5" font-weight="400" text-anchor="start" style="fill:#8460d2">where a secret was, never the text</text>
+<text x="545" y="345" class="m lbl" font-size="11.5" font-weight="400" text-anchor="start" style="fill:#8460d2">where a secret was; tool definitions</text>
 <path d="M155,240 C155,390 220,490 340,490" fill="none" stroke="#dfe3e6" stroke-width="4.5" stroke-linecap="round"/>
 <path d="M155,240 C155,390 220,490 340,490" fill="none" stroke="#0097ab" stroke-width="2.5" stroke-linecap="round" class="flow slow" marker-end="url(#ah-cyan)"/>
 <text x="188" y="360" class="m lbl" font-size="11.5" font-weight="400" text-anchor="start" style="fill:#0097ab">trace spans</text>

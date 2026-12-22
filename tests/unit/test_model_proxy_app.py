@@ -31,6 +31,7 @@ def _examine(body: bytes = b"", **kw):
         "traceparent": PARENT,
     }
     r = examine(body=body, **{**args, **kw})
+    r.pop("tools")  # the recorder sends these apart (test_model_proxy_tools.py)
     RequestIn.model_validate(r)  # what the platform accepts
     assert "agc-" not in json.dumps(r) and VALUE[::-1] not in json.dumps(r)
     return r

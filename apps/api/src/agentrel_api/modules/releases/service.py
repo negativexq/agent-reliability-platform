@@ -22,6 +22,7 @@ from agentrel_api.modules.experiments.compare import comparability
 from agentrel_api.modules.experiments.service import bundle
 from agentrel_api.modules.identity.models import Workspace
 from agentrel_api.modules.judges.service import calibration_for_versions
+from agentrel_api.modules.model_proxy import tools as proxy_tools
 from agentrel_api.modules.mutations.service import latest_trace_mutation, mutation_categories
 from agentrel_api.modules.policies.engine import PolicyContext, evaluate_policy
 from agentrel_api.modules.policies.models import Policy, PolicyVersion
@@ -126,9 +127,21 @@ def _evaluate(
         mutation_categories=mutation_categories(
             db, p.workspace_id, [r.id for r in runs], list(policy.mutation.categories)
         ),
-        security=policy_security_context(
-            db, [r.id for r in runs], av, log_scans=policy.security.require_canary_log_scan
-        ),
+        security={
+            **policy_security_context(
+                db, [r.id for r in runs], av, log_scans=policy.security.require_canary_log_scan
+            ),
+            # only when the policy asks: a review stands for the evidence it was given for
+            **(
+                {
+                    "tool_definitions": proxy_tools.policy_context(
+                        db, av, [r.id for r in runs], baseline_run_id
+                    )
+                }
+                if policy.security.require_stable_tool_definitions
+                else {}
+            ),
+        },
     )
     rules = evaluate_policy(policy, metrics, ctx)
     bound = {"policy": sha256_digest(policy.model_dump(mode="json")), "context": asdict(ctx)}

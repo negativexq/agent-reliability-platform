@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
+import { ToolDefinitions } from "./ToolDefinitions";
 import { Badge, Panel, Query } from "./ui";
 
 /**
@@ -51,6 +52,7 @@ export function ComponentsPanel({ releaseId }: { releaseId: string }) {
                 </tbody>
               </table>
             )}
+            {d.tool_definitions && <ToolDefinitions t={d.tool_definitions} />}
           </Panel>
         );
       }}

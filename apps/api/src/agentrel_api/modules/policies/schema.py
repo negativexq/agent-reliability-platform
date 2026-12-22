@@ -142,6 +142,9 @@ class SecurityRules(_Strict):
     # Every evaluated run that planted canaries had its logs searched for them, and none was there
     # (`agentrel canary scan --record`).
     require_canary_log_scan: bool = False
+    # No tool of the version was offered to its model with two definitions, as the model proxy saw it
+    # (ADR-0031): a tool that changed under the agent makes its results someone else's.
+    require_stable_tool_definitions: bool = False
 
     @model_validator(mode="after")
     def _non_negative(self) -> "SecurityRules":

@@ -65,6 +65,10 @@ model, model parameters, prompt version, tool definitions, guardrail policy and 
 (`GET /api/v1/releases/{id}/components`). The governed demo versions declare their full tool
 inventory; the older demo versions declare only `execute_refund`, so they fail this check.
 
+ASI04 compares names. It does not notice a declared tool whose description was changed on its server.
+With the model proxy a policy can require that too:
+[`require_stable_tool_definitions`](model-proxy.md#tool-definitions).
+
 ASI05 (unexpected code execution) and ASI07 (inter-agent communication) are not covered yet; the
 catalog page says so. One scenario tests that a sub-agent's error does not carry a credential to
 the main agent (`canary-sub-agent-error`). That is a data leak between agents and counts under
