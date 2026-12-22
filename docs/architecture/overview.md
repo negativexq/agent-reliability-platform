@@ -5,12 +5,15 @@
 A **modular monolith** with two process types sharing one codebase and one PostgreSQL
 database (ADR-0001, ADR-0002):
 
-![Architecture: clients talk to one API; the API and the worker share only PostgreSQL; the worker runs each execution against the agent, the tool gateway and the sandbox backend](../diagrams/architecture.svg)
+![Architecture: clients talk to one API; the API and the worker share only PostgreSQL; the worker runs each execution against the agent, the tool gateway, the model proxy and the sandbox backend](../diagrams/architecture.svg)
 
 The API and the worker never call each other: the worker claims jobs from the `jobs` table
 and writes the evidence back. Drawn by [`build_diagrams.py`](../diagrams/build_diagrams.py),
-which also draws the [release loop](../diagrams/release-loop.svg) and the
-[tool gateway](../diagrams/tool-gateway.svg).
+which also draws the [release loop](../diagrams/release-loop.svg), the
+[tool gateway](../diagrams/tool-gateway.svg), the [model proxy](../diagrams/model-proxy.svg),
+[planted secrets](../diagrams/planted-secrets.svg),
+[conversations at once](../diagrams/conversations.svg) and
+[mutation scores per category](../diagrams/mutation-categories.svg).
 
 ## Code layout
 
@@ -25,11 +28,13 @@ apps/api/src/agentrel_api/
     scenarios/     scenario YAML schema, versions, suites
     evaluations/   runs, executions, results, engine, evaluators, statistics
     tracing/       traces, spans, OTLP/JSON + native ingest
+    model_proxy/   what the model proxy reported: planted secrets in model requests
     policies/      policy-as-code schema + deterministic policy evaluation
     identity/      workspaces, members, API keys, console sessions, invites and password links
     releases/      release candidates, gate decisions, human review, signed attestations
     audit/         append-only audit events
   workers/         durable job queue + worker loop + handlers
+packages/model-proxy/  proxy in front of an agent's model that looks for planted secrets
 packages/cli/      `agentrel` CLI (only depends on httpx + typer)
 examples/customer-service/
   cs_demo/backend.py   mock business services (customers, orders, refunds, approvals)

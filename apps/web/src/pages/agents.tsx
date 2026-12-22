@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArchiveIcon, ArrowCounterClockwiseIcon, PencilSimpleIcon, PlayIcon as Play, PlusIcon as Plus, RobotIcon, TrashIcon } from "@phosphor-icons/react";
-import { lazy, Suspense, useState } from "react";
+import { lazy, type ReactNode, Suspense, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { Button, confirmAction, cx, DataTable, Empty, FilterChips, Json, KV, Mono, PageHeader, Panel, Progress, Query, Select, Status, Tabs } from "../components/ui";
 import { api, post } from "../lib/api";
@@ -13,6 +13,35 @@ const EditAgentDialog = lazy(() => import("../components/AgentDialogs").then((m)
 const NewVersionDialog = lazy(() => import("../components/AgentDialogs").then((m) => ({ default: m.NewVersionDialog })));
 const RunDialog = lazy(() => import("../components/RunDialog").then((m) => ({ default: m.RunDialog })));
 const PassRateTrend = lazy(() => import("../components/RunTrend").then((m) => ({ default: m.PassRateTrend })));
+
+/** Holds the chart's place, so the cards below it stay where they are. */
+const trendSkeleton = <div className="h-[290px] p-4 sm:h-60"><span className="skeleton block h-full rounded opacity-60" /></div>;
+
+/** Whether a model proxy of the agent runs now, and what its calls of the last day lacked. */
+function ModelProxyStatus({ agentId }: { agentId: string }) {
+  const q = useQuery({ queryKey: ["model-proxy", agentId], queryFn: () => api(`/agents/${agentId}/model-proxy`), refetchInterval: 10_000 });
+  if (q.isError && !q.data) return <span className="text-faint">Could not be read.</span>;
+  if (!q.data) return (
+    <div role="status" aria-label="Loading" className="space-y-0.5">
+      <span className="flex h-[1lh] items-center"><span className="skeleton block h-3.5 w-28 rounded" /></span>
+      <span className="flex h-[1lh] items-center text-[12px]"><span className="skeleton block h-3 w-[min(16rem,100%)] rounded opacity-60" /></span>
+      <span className="flex h-[1lh] items-center text-[12px] sm:hidden"><span className="skeleton block h-3 w-3/4 rounded opacity-60" /></span>
+    </div>
+  );
+  const s: any = q.data;
+  const d = s.last_day;
+  return (
+    <div className="space-y-0.5">
+      <div className={s.running ? "text-pass" : "text-warn"}>{s.running ? "Running" : s.seen_at ? `Not running, last seen ${ago(s.seen_at)}` : "Never connected"}</div>
+      <div className="text-[12px] text-muted">
+        {d.requests === 0 ? "No requests in the last 24 hours." : `${d.newest_only ? `The newest ${d.requests} requests` : `${d.requests} request${d.requests === 1 ? "" : "s"}`} in the last 24 hours, ${d.with_planted_value} with a planted secret.`}
+        {d.without_trace > 0 && ` ${d.without_trace} did not say which execution they belong to: pass the traceparent header on.`}
+        {d.not_searched > 0 && ` ${d.not_searched} could not be searched.`}
+        {s.running > 0 && (s.holds_key ? " Only the proxy needs the provider's key." : " The agent sends the provider's key itself, so it can also call the provider directly.")}
+      </div>
+    </div>
+  );
+}
 
 export function AgentsPage() {
   const [risk, setRisk] = useState("");
@@ -92,12 +121,20 @@ function LatestEvaluation({ q, version, onRun }: { q: any; version: any; onRun?:
       <div className="flex flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3">
         <div className="min-w-0">
           <div className="text-xs text-muted">Latest evaluation of <span className="mono">{version.version}</span></div>
-          {q.isLoading ? <div className="mt-1 h-5 w-40 animate-pulse rounded bg-subtle" /> : r ? (
+          {q.isLoading ? <div className="mt-0.5 flex h-[1lh] items-center"><span className="skeleton block h-3.5 w-48 rounded" /></div> : r ? (
             <Link to={`/runs/${r.id}`} className="mt-0.5 block truncate font-medium hover:underline" title={r.name}>{r.name}</Link>
           ) : (
             <div className="mt-0.5 text-muted">Not evaluated yet. Run its suite to see how it does.</div>
           )}
         </div>
+        {q.isLoading && (
+          <>
+            {["Pass rate (conclusive)", "Critical failures", "Executions"].map((label) => (
+              <div key={label}><div className="text-xs text-muted">{label}</div><div className="flex h-[1lh] items-center text-lg"><span className={cx("skeleton block h-5 rounded", label === "Executions" ? "w-[92px]" : "w-14")} /></div></div>
+            ))}
+            <div className="flex h-[1lh] items-center text-xs"><span className="skeleton block h-3 w-28 rounded opacity-60" /></div>
+          </>
+        )}
         {r && (r.status === "cancelled" || r.status === "cancelling") && <span className="text-[13px] text-muted">Cancelled before it finished; no complete result for this version yet.</span>}
         {r && r.status !== "cancelled" && r.status !== "cancelling" && (
           <>
@@ -109,6 +146,7 @@ function LatestEvaluation({ q, version, onRun }: { q: any; version: any; onRun?:
           </>
         )}
         <div className="ml-auto flex gap-2">
+          {q.isLoading && <span className="skeleton block h-8 w-[84px] rounded-md opacity-60" />}
           {r && <Link to={`/runs/${r.id}`} className="inline-flex h-8 items-center rounded-md border border-line px-3 text-[13px] hover:bg-subtle">Open run</Link>}
           {!r && !q.isLoading && onRun && <Button variant="primary" onClick={onRun}><Play size={13} /> Run evaluation</Button>}
         </div>
@@ -188,9 +226,9 @@ export function AgentDetail() {
               { id: "releases", label: "Releases" },
             ]} />
             {tab === "overview" && version && <LatestEvaluation q={runs} version={version} onRun={a.archived_at ? undefined : () => setRunOpen(true)} />}
-            {tab === "overview" && (runs.data?.items?.length ?? 0) > 0 && (
+            {tab === "overview" && (runs.isLoading || (runs.data?.items?.length ?? 0) > 0) && (
               <Panel className="mb-4" title="Pass rate over time" description="Finished runs of one suite, oldest to newest; runs with injected faults and mutants are left out." pad={false}>
-                <Suspense fallback={<div className="h-60 animate-pulse" />}><PassRateTrend runs={runs.data.items} /></Suspense>
+                {runs.data ? <Suspense fallback={trendSkeleton}><PassRateTrend runs={runs.data.items} /></Suspense> : trendSkeleton}
               </Panel>
             )}
             {tab === "overview" && (
@@ -212,6 +250,8 @@ export function AgentDetail() {
                       ["Source commit", <span className="mono">{version.source_commit ?? "—"}</span>],
                       ["Capabilities", <span className="flex flex-wrap gap-1">{Object.entries(version.capabilities).map(([k, v]) => v === true ? <span key={k} className="mono rounded bg-subtle px-1">{k}</span> : null)}</span>],
                       ["Notes", version.notes || "—"], ["Created", `${dt(version.created_at)} by ${version.created_by}`],
+                      // last: it comes with its own request, so nothing below it can move
+                      ...(version.adapter_config?.model_proxy ? [["Model proxy", <ModelProxyStatus key="mp" agentId={a.id} />] as [string, ReactNode]] : []),
                     ]} />
                   </Panel>
                 ) : <Panel title="Versions">No versions yet.</Panel>}

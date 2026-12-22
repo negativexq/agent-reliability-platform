@@ -22,6 +22,7 @@ type VersionDraft = {
   baseUrl: string;
   trajectory: boolean;
   state: boolean;
+  modelProxy: boolean;
   notes: string;
   model: string;
   promptVersion: string;
@@ -29,11 +30,12 @@ type VersionDraft = {
   raw: string;
 };
 
-const emptyVersion: VersionDraft = { version: "1.0.0", endpoint: "", health: "", secret: "", outputPath: "output", baseUrl: "", trajectory: true, state: false, notes: "", model: "", promptVersion: "", advanced: false, raw: "" };
+const emptyVersion: VersionDraft = { version: "1.0.0", endpoint: "", health: "", secret: "", outputPath: "output", baseUrl: "", trajectory: true, state: false, modelProxy: false, notes: "", model: "", promptVersion: "", advanced: false, raw: "" };
 
 /** Adapter config built from the simple fields (see docs/guides/agent-integration.md and sdk.md). */
 function buildAdapter(kind: Integration, v: VersionDraft): Record<string, unknown> {
-  if (kind === "sdk") return { type: "sdk", base_url: v.baseUrl.trim(), capabilities: { trajectory: v.trajectory, state: v.state } };
+  const proxy = v.modelProxy ? { model_proxy: {} } : {};
+  if (kind === "sdk") return { type: "sdk", base_url: v.baseUrl.trim(), capabilities: { trajectory: v.trajectory, state: v.state }, ...proxy };
   return {
     type: "http",
     endpoint: v.endpoint.trim(),
@@ -43,6 +45,7 @@ function buildAdapter(kind: Integration, v: VersionDraft): Record<string, unknow
     response_mapping: { output: v.outputPath.trim() || "output" },
     timeout_seconds: 30,
     ...(v.health.trim() ? { health_check: { url: v.health.trim() } } : {}),
+    ...proxy,
   };
 }
 
@@ -96,6 +99,12 @@ function VersionFields({ kind, v, set }: { kind: Integration; v: VersionDraft; s
       )}
       {!v.advanced && kind === "http" && v.secret.trim() && (
         <p className="text-[12px] text-muted">Sent as <span className="mono">Authorization: secret:{v.secret.trim().toUpperCase()}</span>. The worker reads the value from <span className="mono">AGENTREL_SECRET_{v.secret.trim().toUpperCase()}</span>; it is never stored.</p>
+      )}
+      {!v.advanced && (
+        <label className="flex items-start gap-2 text-[13px]">
+          <input type="checkbox" checked={v.modelProxy} onChange={(e) => set({ modelProxy: e.target.checked })} className="mt-0.5 accent-[var(--brand)]" />
+          <span>Reaches its model through the model proxy<span className="block text-[12px] text-muted">Checks for planted secrets then read what the proxy saw as well as the agent's trace, and give no verdict while the proxy is not running.</span></span>
+        </label>
       )}
       {v.advanced && (
         <Field label="Adapter config (JSON)" hint="full control: state endpoints, retries, templates, faults">

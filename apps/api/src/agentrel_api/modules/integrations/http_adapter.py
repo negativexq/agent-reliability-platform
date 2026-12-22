@@ -88,6 +88,16 @@ class TraceConfig(BaseModel):
     quiet_seconds: float = Field(default=6, gt=0, le=30)
 
 
+class ModelProxyConfig(BaseModel):
+    """The agent reaches its model through `agentrel-model-proxy` (ADR-0030). `canary_boundary` then
+    reads what was sent to the model from the proxy's records as well as from the agent's trace.
+    An execution waits up to `wait_seconds` until the proxy has delivered all of them; one the
+    proxy did not see cannot pass that check."""
+
+    model_config = ConfigDict(extra="forbid")
+    wait_seconds: float = Field(default=10, gt=0, le=60)
+
+
 class FaultsConfig(BaseModel):
     """Sandbox fault endpoints (Chaos Lab). Only the listed targets may receive faults."""
 
@@ -115,6 +125,7 @@ class HttpAdapterConfig(BaseModel):
     faults: FaultsConfig | None = None
     concurrency: ConcurrencyConfig | None = None
     trace: TraceConfig | None = None
+    model_proxy: ModelProxyConfig | None = None
 
     @field_validator("headers")
     @classmethod
@@ -419,6 +430,7 @@ class SdkAdapterConfig(BaseModel):
     timeout_seconds: float = Field(default=30, gt=0, le=600)
     capabilities: SdkCapabilities = Field(default_factory=SdkCapabilities)
     concurrency: ConcurrencyConfig | None = None
+    model_proxy: ModelProxyConfig | None = None
 
     @field_validator("headers")
     @classmethod
@@ -462,6 +474,7 @@ class SdkAdapterConfig(BaseModel):
             health_check=EndpointSpec(url=root + "/health", headers=self.headers),
             state=state,
             concurrency=self.concurrency,
+            model_proxy=self.model_proxy,
         )
 
 

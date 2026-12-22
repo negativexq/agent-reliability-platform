@@ -104,6 +104,24 @@ uv run --env-file .env python scripts/perf/canary.py --json scripts/perf/results
 
 Results: [docs/research/canaries.md](../../docs/research/canaries.md).
 
+## The model proxy
+
+`model_proxy.py` compares the verdicts of `canary_boundary` with and without the model proxy for agents
+whose trace is right, incomplete or false, and times the proxy. `real_model_proxy.py` does the first part
+with a real model (42,000 tokens at `-n 10`; `--stand-in` tries it without one). Both start what they
+need, and write to a database whose name ends in `_perf`:
+
+```bash
+docker compose exec postgres createdb -U agentrel agentrel_proxy_perf
+export AGENTREL_DATABASE_URL=postgresql+psycopg://agentrel:agentrel@localhost:5433/agentrel_proxy_perf
+uv run alembic upgrade head
+uv run python scripts/perf/model_proxy.py --json scripts/perf/results/model-proxy.json
+LLM_API_KEY=... uv run python scripts/perf/real_model_proxy.py -n 10 --max-tokens 100000 \
+    --json scripts/perf/results/real-model-proxy.json
+```
+
+Results: [docs/research/canaries.md](../../docs/research/canaries.md#what-the-model-was-really-sent).
+
 Results and what they mean: [docs/guides/performance.md](../../docs/guides/performance.md).
 
 ## Races

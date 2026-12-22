@@ -41,6 +41,7 @@ from agentrel_api.modules.gateways.models import Gateway, ToolReceipt
 from agentrel_api.modules.integrations.concurrency import execution_slot
 from agentrel_api.modules.integrations.http_adapter import build_adapter
 from agentrel_api.modules.judges.service import llm_services, pin_judges
+from agentrel_api.modules.model_proxy import service as model_proxy
 from agentrel_api.modules.scenarios.models import (
     Scenario,
     ScenarioVersion,
@@ -347,7 +348,7 @@ def _execute(job: ClaimedJob, execution_id: UUID) -> None:
         ex.status, ex.attempt, ex.started_at = "running", job.attempt, utcnow()
         case, adapter_cfg = ex.case_snapshot, retarget_adapter_config(av.adapter_config, target)
         agent_cfg = effective_agent_config(av.agent_config, run)
-        run_id, ws_id, av_id = run.id, run.workspace_id, av.id
+        run_id, ws_id, av_id, agent_id = run.id, run.workspace_id, av.id, av.agent_id
         gateway = declared_gateway(av.guardrail_config)
         llm = llm_services(db, ws_id, run.config)
         pii = pii_policy.load(db, ws_id)
@@ -365,6 +366,11 @@ def _execute(job: ClaimedJob, execution_id: UUID) -> None:
             fault_history=history,
             pii=pii,
             ingested=functools.partial(ingested_spans, ws_id, av_id),
+            proxied=functools.partial(
+                model_proxy.seen_in_execution, ws_id, agent_id, adapter.config.model_proxy.wait_seconds
+            )
+            if adapter.config.model_proxy
+            else None,
         )
     )
     if interrupt is not None:
@@ -619,6 +625,7 @@ def persist_outcome(
                 **({"llm_usage": o.llm_usage} if o.llm_usage else {}),
                 **({"faults": mask(o.faults)} if o.faults else {}),
                 **({"receipts": o.receipts.summary()} if o.receipts is not None else {}),
+                **({"model_proxy": o.model_proxy} if o.model_proxy is not None else {}),
             },
             # checks ran on the snapshots as read; what is stored, shown and exported is masked
             state_before=mask(o.state_before),

@@ -208,6 +208,12 @@ authorization/password/secret/api_key/token/card_number/iban are redacted before
 strings over 16 KiB are truncated. Agent-reported spans are marked as self-reported; the
 platform's own spans (`agentrel.source = platform`) are the observer's record.
 
+### Show what the model was sent
+
+To check what reached the model without trusting the trace, let the agent call it through the
+[model proxy](model-proxy.md): change the base URL, pass `traceparent` on, and declare
+`model_proxy` in the version.
+
 ### Agents that call other agents
 
 Give each sub-agent a span of kind `agent` below the agent that called it, and put its own tool and

@@ -14,6 +14,7 @@ COPY packages/cli/pyproject.toml packages/cli/
 COPY packages/sdk/pyproject.toml packages/sdk/
 COPY packages/guardrails/pyproject.toml packages/guardrails/
 COPY packages/gateway/pyproject.toml packages/gateway/
+COPY packages/model-proxy/pyproject.toml packages/model-proxy/
 COPY examples/customer-service/pyproject.toml examples/customer-service/
 COPY examples/sdk-agent/pyproject.toml examples/sdk-agent/
 COPY examples/trip-desk/pyproject.toml examples/trip-desk/
@@ -22,6 +23,7 @@ COPY packages/cli/src packages/cli/src
 COPY packages/sdk/src packages/sdk/src
 COPY packages/guardrails/src packages/guardrails/src
 COPY packages/gateway/src packages/gateway/src
+COPY packages/model-proxy/src packages/model-proxy/src
 COPY examples/customer-service/src examples/customer-service/src
 COPY examples/sdk-agent/src examples/sdk-agent/src
 COPY examples/trip-desk/src examples/trip-desk/src

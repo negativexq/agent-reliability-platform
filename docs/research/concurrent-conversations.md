@@ -89,6 +89,8 @@ of `cs-concurrency` killed it.
 
 ## Holding the first write
 
+![Two conversations refund the same order: left to timing the second comes late and nothing was tested; with the first refund held until the second is asked for, the order is refunded twice and the test fails](../diagrams/conversations.svg)
+
 Everything above leaves the meeting to timing. `wait_for_others` does not: the refund service holds
 the first refund until the second one is asked for, for at most 2 s. The demo agent, 30 tries per
 arm ([race-held.json](../../scripts/perf/results/race-held.json)):

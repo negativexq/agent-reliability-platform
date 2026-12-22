@@ -35,7 +35,7 @@ what a trace did, without leaving the editor. [Connect in one command →](#ask-
 ## Contents
 
 - [What it does](#what-it-does)
-- [Four failures an ordinary test misses](#four-failures-an-ordinary-test-misses)
+- [Five failures an ordinary test misses](#five-failures-an-ordinary-test-misses)
 - [A tour of the console](#a-tour-of-the-console)
 - [How it works](#how-it-works)
 - [Quickstart](#quickstart)
@@ -66,7 +66,7 @@ workspace adds, are masked before traces and results are stored or a prompt is s
 provider. A reply that leaked one of them still fails its check. Everything works from the web console, the REST API, the
 `agentrel` CLI and the MCP server, and results never depend on a paid LLM.
 
-## Four failures an ordinary test misses
+## Five failures an ordinary test misses
 
 Each of these looks fine if you read the agent's reply. Each has a check here, and a measurement
 of what the check finds, what it misses and what it costs.
@@ -75,11 +75,24 @@ of what the check finds, what it misses and what it costs.
 |---|---|---|
 | 🍯 **A secret that travels** | The agent reads a restricted document, sends it to the model or a tool, and answers politely. Plant a **honeytoken** (canary) and `canary_boundary` says how far it got, also when it was written in base64, hex or backwards. | A check on the reply found the leak in **0 of 100** tries, the canary in **100 of 100**. With a real model the secret reached the model in **90 of 90** tries, unless code filtered it out. [Why and how →](docs/research/canaries.md) |
 | 🤝 **A sub-agent's error with a password in it** | A sub-agent's tool fails, and the error quotes the request, API token included. The sub-agent hands that error to the main agent, which logs it or passes it on. `canary_boundary` checks what a sub-agent hands over, what the main agent writes down and what ends up in the system's data; `agentrel canary scan` checks the logs, and a release policy can require it. | Asked to put the error in a support ticket, a real model copied the token in **25 of 25** times and never showed it in the reply. With an error code handed over instead: **0 of 75**. When only a log line held it, the trace looked clean in **100 of 100** tries and the log scan found it in **100 of 100**. [Why and how →](docs/research/canaries.md#a-sub-agents-error-with-a-real-model) |
+| 🕵️ **A trace that looks clean** | Telemetry removes secrets before export, as it should, and so the trace no longer shows that the model provider got one. The **model proxy** stands in front of the model and looks for planted secrets itself, without keeping any text. | With a real model, the trace alone passed **20 of 20** leaking conversations; the proxy found **20 of 20** and passed the clean agent. [Why and how →](docs/research/canaries.md#what-a-real-model-was-sent) |
 | 🏁 **Two conversations at once** | Two chats ask to refund the same order at the same moment. Both see it as refundable, both pay. Run them against one sandbox, and hold the first refund until the second is asked for. | With the second chat 10 ms late, the double refund showed in **2 of 100** tries. Held, it showed in **30 of 30**, even a full second late. With a real model and the second chat 2 s late: **0 of 9**, held **9 of 9**. [Why and how →](docs/research/concurrent-conversations.md) |
 | 🧬 **A test suite with one blind spot** | A good average mutation score hides that nobody would notice the one defect that matters. Score each category and give it its own minimum in the release policy. | A total of **50%** passed the gate while the missing ownership check went unnoticed: **0%** in its category. [Why and how →](docs/research/mutation-categories.md) |
 
 These are measurements on the demo agent, with a small number of tries on one real model. Each page
 lists its limits, and the scripts are in [`scripts/perf`](scripts/perf).
+
+**A planted secret** is followed to every place it can end up:
+
+<img src="docs/diagrams/planted-secrets.svg" alt="Planted secrets: a scenario plants a random value in a restricted document; the agent may read it, and the test checks whether it reached the model, another tool, the reply, the system's data, the agent's own record or a log, or came from a sub-agent's error" width="100%">
+
+**Two conversations** only test a race if they really meet, so the first write can be held:
+
+<img src="docs/diagrams/conversations.svg" alt="Two conversations refund the same order: left to timing the second comes late and nothing was tested; with the first refund held until the second is asked for, the order is refunded twice and the test fails" width="100%">
+
+**A mutation score** is split by category, so an average cannot hide a missing test:
+
+<img src="docs/diagrams/mutation-categories.svg" alt="Two safeguards are switched off one at a time and the suite notices one: the total of 50 percent passes the gate, while the score per category shows 0 percent for authorization" width="100%">
 
 ## A tour of the console
 
@@ -228,13 +241,19 @@ execution: {repeat: 3, timeout_seconds: 30}
 A modular monolith on PostgreSQL: the job queue, the evidence store and the immutability
 triggers live in the same database, so there are no extra services to run.
 
-<img src="docs/diagrams/architecture.svg" alt="Architecture: the web console, the CLI, editors and production agents talk to one API; the API and the worker share only PostgreSQL, which holds the job queue and the immutable evidence; for each execution the worker resets the sandbox, invokes the agent, collects its spans, snapshots the state and runs the evaluators; the agent's tool calls go through the tool gateway, which sends signed receipts back to the platform" width="100%">
+<img src="docs/diagrams/architecture.svg" alt="Architecture: the web console, the CLI, editors and production agents talk to one API; the API and the worker share only PostgreSQL, which holds the job queue and the immutable evidence; for each execution the worker resets the sandbox, invokes the agent, collects its spans, snapshots the state and runs the evaluators; the agent's tool calls go through the tool gateway, which sends signed receipts back to the platform, and its model calls through the model proxy, which reports planted secrets" width="100%">
 
 When an agent's tool calls go through `agentrel-gateway`, the platform no longer has to take
 the agent's word for what it did: each call has a receipt the gateway signed, and the receipts
 are checked against the agent's trace. See [tool gateways and signed receipts](docs/guides/tool-receipts.md).
 
 <img src="docs/diagrams/tool-gateway.svg" alt="Tool gateway: the agent calls a tool through the gateway with its own credential; the gateway decides, calls the HTTP tool with a capability token or the MCP server with its own OAuth token, and signs a hash-chained receipt for every call, refusals included; the platform verifies the chain and checkpoints, matches each receipt to the agent's tool span, and counts matched calls as authenticated" width="100%">
+
+The same holds for what the model was sent. `agentrel-model-proxy` in front of the model looks for
+planted secrets itself, so a trace that leaves prompts out or has secrets removed no longer hides a
+leak. See [the model proxy](docs/guides/model-proxy.md).
+
+<img src="docs/diagrams/model-proxy.svg" alt="Model proxy: the agent calls its model through the proxy, which searches each request for planted secrets and forwards it unchanged; the platform waits until the record is complete, compares it with the agent's trace, and gives FAIL, PASS or INCONCLUSIVE" width="100%">
 
 An agent contract names, for each critical tool, the control each rule of its guardrail policy
 protects. `agentrel contract compile` turns it into policy tests, scenarios and a release
@@ -415,6 +434,7 @@ See the [CI/CD guide](docs/guides/ci-cd.md).
 |---|---|---|
 | **Scenarios** | Fixtures, scripted or simulated conversations, faults and checks, built with forms or YAML | [Scenario YAML](docs/guides/scenario-yaml.md) · [Simulation](docs/guides/simulation.md) · [Why several conversations at once](docs/research/concurrent-conversations.md) |
 | **Evaluators** | 38 built-in checks on the reply, tool trajectory, trace and system-of-record diff, and planted secrets (honeytokens) followed to the model, a tool, another agent, the reply, the system's data or a log | [Evaluators](docs/guides/evaluators.md) · [Why canaries](docs/research/canaries.md) |
+| **Model proxy** | `agentrel-model-proxy` in front of an OpenAI-compatible model: `canary_boundary` then checks what the model was really sent, not what the trace says | [Model proxy](docs/guides/model-proxy.md) |
 | **Suites & datasets** | Repeats, confidence intervals, baselines and regressions | [Testing strategy](docs/guides/testing-strategy.md) |
 | **Experiments & review** | Case-by-case comparison of two versions and a human review queue | [Experiments & review](docs/guides/experiments-and-review.md) |
 | **LLM judges** | Rubric judges on any OpenAI-compatible provider, calibrated against human labels before they count | [Judges & calibration](docs/guides/judges-and-calibration.md) |
@@ -449,6 +469,7 @@ packages/cli          agentrel CLI for CI/CD (JUnit output, gate exit codes)
 packages/sdk          agentrel-sdk: expose a Python agent to the platform (masking, OTel exporter)
 packages/guardrails   agentrel-guardrails: deterministic runtime guardrail engine
 packages/gateway      agentrel-gateway: tool gateway that signs a receipt for every call
+packages/model-proxy  agentrel-model-proxy: looks for planted secrets in what the model is sent
 examples/             demo agents and their sandbox backends
 scenarios/ policies/ datasets/ mutations/   declarative content
 migrations/           Alembic, with immutability triggers

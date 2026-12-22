@@ -103,7 +103,8 @@ ONLINE_EVALUATORS = frozenset(
 # How much a conclusive result can be trusted, weakest first (ADR-0018):
 # - judged: an LLM judge's opinion of the conversation (trusted only through calibration);
 # - self_reported: read from spans the agent sent about itself (tool calls, events);
-# - observed: recorded by the platform itself (the replies it received, latency, injected faults);
+# - observed: recorded by the platform itself (the replies it received, latency, injected faults), or
+#   by a component of the operator's next to the agent (a proxy in front of its model, ADR-0030);
 # - authenticated: signed by a component other than the agent (a tool gateway's receipts, ADR-0021);
 # - verified: read from the system of record (state snapshots taken by the platform, or an
 #   upstream's own signature over what it did).
@@ -137,7 +138,8 @@ def evidence_trust(
     reconciled is as trusted as the reconcile receipt, covered or not.
 
     `decided_by` is what a `canary_boundary` result read: the reply (`output`), tool arguments
-    (`egress`), the system of record (`state`) or anything else on the agent's spans (`trace`).
+    (`egress`), the system of record (`state`), a proxy in front of the model provider (`proxy`) or
+    anything else on the agent's spans (`trace`).
     A leak is as trusted as its best record; a clean result only as its weakest."""
     if status not in ("PASS", "FAIL"):
         return None
@@ -150,7 +152,7 @@ def evidence_trust(
         receipted = receipts is not None and receipts.matched
         levels = [
             "observed"
-            if s == "output" and source != "trace"
+            if s in ("output", "proxy") and source != "trace"
             else "authenticated"
             if s == "egress" and receipted
             else "verified"

@@ -150,7 +150,12 @@ Stated plainly so nobody mistakes them for features.
   cut short, spaced out, reversed, without its dashes, in hex or in base64. Any other encoding, two
   of them at once, the random part alone, or a model that rewords the document is not caught.
   What a model was sent is the agent's own account (`self_reported`): a trace that leaves out the
-  prompt is INCONCLUSIVE, a trace that shows a false one is not noticed.
+  prompt is INCONCLUSIVE, a trace that shows a false one is not noticed. The
+  [model proxy](guides/model-proxy.md) closes this for agents that use it.
+- **The model proxy sees only what goes through it.** An agent that has the provider's key, sends a
+  call around the proxy and leaves it out of its trace passes. Let only the proxy hold the key. It
+  speaks OpenAI-compatible HTTP, searches JSON and not compressed bodies or uploads (these cannot
+  pass), does not sign its records and is meant for tests. Its records have no retention period.
 - **Outside the trace, a canary is looked for in two places.** The system's data (`state`, read by the
   platform before and after the run) and the logs someone gives to `agentrel canary scan`. A value
   sent anywhere else and left out of the trace is not noticed: a direct call to another service, a

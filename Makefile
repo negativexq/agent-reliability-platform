@@ -66,7 +66,7 @@ lint: ## ruff lint + format check
 	$(UV) run ruff format --check apps packages examples tests
 
 typecheck: ## mypy + tsc
-	$(UV) run mypy apps/api/src packages/cli/src packages/sdk/src packages/gateway/src packages/guardrails/src \
+	$(UV) run mypy apps/api/src packages/cli/src packages/sdk/src packages/gateway/src packages/model-proxy/src packages/guardrails/src \
 		examples/customer-service/src examples/trip-desk/src examples/sdk-agent/src examples/crewai-agent/src \
 		examples/langgraph-agent/src examples/openai-agents-agent/src examples/pydantic-ai-agent/src
 	cd apps/web && npx tsc -b

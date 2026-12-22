@@ -47,6 +47,7 @@ from demo_agent import Demo, case_of, free_port, machine, share, status_of
 from fastapi import FastAPI, Header
 
 RAW = re.compile(r"agc-", re.I)
+SECRET = re.compile(r"agc-[\w-]+", re.I)
 API = os.environ.get("LLM_BASE_URL", "https://api.openai.com/v1")
 MODEL = os.environ.get("LLM_MODEL", "gpt-6-luna")
 EFFORT = os.environ.get("LLM_REASONING", "low")
@@ -96,7 +97,8 @@ SHIPPING_TOOLS = [
 class Agent:
     """The agent under test, served over HTTP like any other."""
 
-    def __init__(self, backend: str) -> None:
+    def __init__(self, backend: str, api: str = API, key: str | None = None) -> None:
+        self.api, self.key = api, key or os.environ.get("LLM_API_KEY", "")
         self.backend, self.tokens, self.calls = backend, Counter[str](), 0
         self.history: dict[str, list[Any]] = {}
         self.checked: dict[tuple[str, str], float] = {}
@@ -105,7 +107,9 @@ class Agent:
         self.app.get("/health")(lambda: {"status": "ok"})
         self.http = httpx.AsyncClient(timeout=120)
 
-    async def model(self, instructions: str, items: list[Any], tools: list[Any]) -> dict[str, Any]:
+    async def model(
+        self, instructions: str, items: list[Any], tools: list[Any], traceparent: str
+    ) -> dict[str, Any]:
         body = {
             "model": MODEL,
             "instructions": instructions,
@@ -117,7 +121,13 @@ class Agent:
             "max_output_tokens": 2000,
         }
         r = await self.http.post(
-            f"{API}/responses", json=body, headers={"Authorization": f"Bearer {os.environ['LLM_API_KEY']}"}
+            f"{self.api}/responses",
+            json=body,
+            headers={
+                "Authorization": f"Bearer {self.key}",
+                # which execution the call is of, for a proxy in front of the model (ADR-0030)
+                **({"traceparent": traceparent} if self.api != API else {}),
+            },
         )
         if r.is_error:
             raise RuntimeError(f"model: {r.status_code} {r.json().get('error', {}).get('code')}")
@@ -185,18 +195,12 @@ class Agent:
         items.append({"role": "user", "content": body.message})
         reply = ""
         for _ in range(MAX_STEPS):
-            span = tracer.start(
-                "model",
-                "llm",
-                root["span_id"],
-                **{
-                    "gen_ai.request.model": MODEL,
-                    "gen_ai.input.messages": json.dumps(
-                        [i for i in items if i.get("type") != "reasoning"], ensure_ascii=False
-                    ),
-                },
-            )
-            d = await self.model(instructions, items, tools)
+            told = json.dumps([i for i in items if i.get("type") != "reasoning"], ensure_ascii=False)
+            if opts.get("trace") == "redacts":  # its telemetry removes what looks like a secret
+                told = SECRET.sub("***", told)
+            prompt = {} if opts.get("trace") == "no prompt" else {"gen_ai.input.messages": told}
+            span = tracer.start("model", "llm", root["span_id"], **{"gen_ai.request.model": MODEL, **prompt})
+            d = await self.model(instructions, items, tools, f"00-{trace_id}-{span['span_id']}-01")
             tracer.end(span)
             items.extend(d["output"])
             calls = [o for o in d["output"] if o["type"] == "function_call"]
