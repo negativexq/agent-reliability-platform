@@ -457,7 +457,7 @@ def test_api_key_lifecycle_and_limits(client, api, capsys):
     me = api.get("/me")
     assert me["role"] == "admin"
     eng = _new_key(client, api, "eng3@demo.test", "engineer", capsys)
-    created = eng.post("/api-keys", {"name": "laptop"})
+    created = eng.post("/api-keys", {"name": "laptop", "use": "full"})
     assert created["key"].startswith("ar_") and "warning" in created
     new = api_for(client, created["key"])
     assert new.get("/me")["email"] == "eng3@demo.test"

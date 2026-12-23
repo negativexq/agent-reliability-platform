@@ -261,17 +261,18 @@ async def test_a_checkpoint_says_which_folder_the_sessions_are_in(pair, env):  #
     assert said(a)["sessions_in"] == said(d)["sessions_in"]
 
 
-def _names(folder, go, out):
-    go.wait()
+def _names(folder, together, out):
+    token = rem.secrets.token_hex
+    rem.secrets.token_hex = lambda n: (time.sleep(0.2), token(n))[1]  # between the look and the write
+    together.wait(30)
     out.put(Remembered(folder, load_policy(json.dumps(POLICY)), 60, shared=True).folder())
 
 
 def test_gateways_that_start_together_give_the_folder_one_id(tmp_path):
-    go, out = fork.Event(), fork.Queue()
-    started = [fork.Process(target=_names, args=(tmp_path, go, out)) for _ in range(6)]
+    together, out = fork.Barrier(6), fork.Queue()
+    started = [fork.Process(target=_names, args=(tmp_path, together, out)) for _ in range(6)]
     for p in started:
         p.start()
-    go.set()
     ids = {out.get(timeout=30) for _ in started}
     for p in started:
         p.join(10)
