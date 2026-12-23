@@ -522,6 +522,12 @@ missing, and that one could be a reconcile receipt that disagrees. A `committed`
 `authenticated` while the evidence against it had not arrived. A reconciliation now counts only
 over a chain verified through the trace's last receipt. The other two rules held.
 
+**Nothing found is an answer (2026-12-23, `trace_receipt_match` 1.8.0).** "Allowed is not succeeded" also failed an
+agent that asked for an order that does not exist, was told 404 and reported the call as completed. That is what
+happened. But a 404 from a wrong address looks the same, so the check must not guess, and the agent must not be
+the one who says which it was. The gateway's operator declares it per route (`empty_status`, 404 or 410, `GET`
+only) and the receipt carries it signed (`upstream.empty`).
+
 ## Rejected
 
 - **A proxy hosted by the platform.** It would put the control plane in the path of every

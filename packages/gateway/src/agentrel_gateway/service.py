@@ -917,6 +917,8 @@ class ToolGateway:
             "result_digest": _digest_of_body(content),
             "attestation": _attestation(r.headers.get(ATTESTATION_HEADER)),
         }
+        if r.status_code in route.empty_status:  # left out otherwise: an older platform refuses it
+            receipt["upstream"]["empty"] = True
         if r.is_success and self.observer is not None:
             with contextlib.suppress(ValueError):  # not JSON: nothing to observe
                 payload = r.json()

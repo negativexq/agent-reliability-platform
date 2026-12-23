@@ -16,6 +16,7 @@ import httpx2
 import pytest
 from agentrel_gateway import ToolGateway, load_config
 from agentrel_gateway.app import create_app
+from agentrel_gateway.config import ConfigError
 from agentrel_gateway.service import load_signing_key, write_signing_key
 from agentrel_guardrails import receipts as rc
 from cs_demo import backend as cs_backend
@@ -733,3 +734,31 @@ def test_a_token_key_too_short_to_use_stops_the_start(env, monkeypatch):
     monkeypatch.setenv("CS_GATEWAY_TOKEN_KEY", "short")
     with pytest.raises(ValueError, match="16 bytes"):
         make(env)
+
+
+def tools(**changed):
+    import yaml
+
+    routes = yaml.safe_load(CONFIG.read_text())["tools"]
+    return {**routes, **{name: {**routes[name], **new} for name, new in changed.items()}}
+
+
+@run
+async def test_a_lookup_that_finds_nothing_says_so_when_its_route_does(env):
+    await reset("gw-empty")
+    signed = {}
+    for configured in ([], [404]):
+        gw, _ = make(env, tools=tools(lookup_order={"empty_status": configured}))
+        await call(gw, "gw-empty", "verify_customer", {"customer_id": "C-1001", "code": "4321"})
+        for order in ("ORD-999", "ORD-100"):
+            answer = await call(gw, "gw-empty", "lookup_order", {"order_id": order})
+            assert answer.status == (404 if order == "ORD-999" else 200)  # the agent gets what the tool said
+            upstream = receipts(gw)[-1].payload["upstream"]
+            signed[len(configured), order] = upstream.get("empty")
+    assert signed == {(0, "ORD-999"): None, (0, "ORD-100"): None, (1, "ORD-999"): True, (1, "ORD-100"): None}
+
+
+def test_only_a_lookup_can_find_nothing(env):
+    for changed in ({"execute_refund": {"empty_status": [404]}}, {"lookup_order": {"empty_status": [500]}}):
+        with pytest.raises(ConfigError):
+            make(env, tools=tools(**changed))

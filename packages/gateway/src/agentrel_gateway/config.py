@@ -131,6 +131,15 @@ class Route(_Strict):
     enforced: bool = False
     approval: ApprovalLookup | None = None
     reconcile: Reconcile | None = None
+    # what this lookup answers when there is nothing to find. The operator knows that, the agent
+    # does not get to say it: signed into the receipt, or a wrong path would look like an answer
+    empty_status: list[Literal[404, 410]] = []
+
+    @model_validator(mode="after")
+    def _only_a_lookup_finds_nothing(self) -> "Route":
+        if self.empty_status and self.method != "GET":
+            raise ValueError("empty_status is for GET routes: a change that finds nothing did not happen")
+        return self
 
 
 _BANNED_FORWARD = {"authorization", "cookie", "proxy-authorization", "x-subject-token"}

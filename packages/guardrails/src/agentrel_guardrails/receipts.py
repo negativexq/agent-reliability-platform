@@ -178,6 +178,8 @@ class Upstream(_Strict):
     # the server answered and the tool reported a failure (an MCP result with isError): the
     # protocol succeeded, the call did not
     tool_error: bool = False
+    # a lookup that found nothing: the route's operator says that this status (404, 410) means that
+    empty: bool = False
 
 
 class _Chained(_Strict):

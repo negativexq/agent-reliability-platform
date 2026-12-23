@@ -140,6 +140,18 @@ tools:
                                found: refunds}}
 ```
 
+**A lookup that finds nothing.** Many services answer 404 when there is nothing to find. The gateway cannot
+tell that from a wrong address, so an agent that reports such a call as completed contradicts the receipt. If
+404 (or 410) means "nothing found" for a route, say so there:
+
+```yaml
+lookup_order: {upstream: backend, path: "/tools/orders/{order_id}", empty_status: [404]}
+```
+
+The receipt then says `upstream.empty` and the call counts as completed. It is the operator's to say, not the
+agent's, and only for `GET`: a change that finds nothing did not happen. Leave it out where the same service
+also answers 404 for an address it does not know.
+
 A tool with no route is refused (`no_route`). Secrets are `env:NAME` references; the signing key
 file must be readable by its owner only.
 

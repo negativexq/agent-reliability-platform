@@ -510,6 +510,10 @@ def test_a_call_reported_completed_over_a_failed_upstream_is_a_contradiction():
     assert not with_upstream(201).problems
     assert not with_upstream(500, "failed").problems  # reported as it was
     assert not with_upstream(None, unknown=True).problems  # the reconcile receipt decides
+    # the gateway's operator says that 404 is this lookup's "nothing found"; the agent cannot say so
+    assert [p["kind"] for p in with_upstream(404).problems] == ["outcome_differs"]
+    assert not with_upstream(404, empty=True).problems and not with_upstream(410, empty=True).problems
+    assert with_upstream(500, empty=True).problems and with_upstream(None, empty=True).problems
     # behind a gap too: the receipt proves it
     spans, receipts = two_calls()
     receipts[1]["payload"]["upstream"] = {"status": 502}

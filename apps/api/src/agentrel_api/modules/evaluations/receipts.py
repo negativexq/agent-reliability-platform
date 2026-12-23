@@ -36,11 +36,12 @@ from agentrel_guardrails import receipts as rc
 from agentrel_api.modules.evaluations.evaluators.base import EvaluationResult, Status
 
 EVALUATOR = "trace_receipt_match"
-VERSION = "1.7.0"  # 1.1: covered only over a verified chain; 1.2: reconcile receipts;
+VERSION = "1.8.0"  # 1.1: covered only over a verified chain; 1.2: reconcile receipts;
 # 1.3: a session the gateway closed after a crash; 1.4: closes count from the gateway's start;
 # 1.5: a call reported completed over a failed upstream; reconciled only over a verified chain,
 # 1.6: a completed call of unknown outcome waits for the system of record; an MCP tool error;
-# 1.7: a reconciliation counts only over a chain verified through the trace's last receipt
+# 1.7: a reconciliation counts only over a chain verified through the trace's last receipt;
+# 1.8: a lookup whose route says that 404 means "nothing found" is completed
 CONTROL = "tool_receipts"
 # problems that stand whether or not the execution is covered: a receipt is never made up
 DEFINITE = {
@@ -89,6 +90,8 @@ def _outcome_problem(span_status: str, payload: dict[str, Any]) -> str | None:
     status = upstream.get("status")
     if status is None:
         return "the agent reports the call completed; the tool never answered the gateway"
+    if upstream.get("empty") and int(status) in (404, 410):
+        return None  # a lookup that found nothing, as the gateway's operator configured it
     if not 200 <= int(status) < 300:
         return f"the agent reports the call completed; the tool answered the gateway {status}"
     return None

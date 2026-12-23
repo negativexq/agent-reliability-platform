@@ -43,9 +43,9 @@ Stated plainly so nobody mistakes them for features.
   controls are not in it, and the caller has to count calls, check the JSON schema and compare approvals before
   asking Cedar. An amount with more than four decimal places is denied there and may be allowed here. The two
   engines were compared with generated calls, which is evidence and not a proof.
-- **A lookup that finds nothing contradicts its receipt.** An agent that reports a call as completed when the
-  tool answered 404 fails `trace_receipt_match`, also when "nothing found" is a good answer. Report such a
-  call as failed, or let the tool answer 200 with an empty result.
+- **A lookup that finds nothing contradicts its receipt unless the route says otherwise.** An agent that
+  reports a call as completed when the tool answered 404 fails `trace_receipt_match`. Where 404 means "nothing
+  found", declare it (`empty_status`, [tool receipts](guides/tool-receipts.md)). MCP tools do not need it.
 - **An observer that fails records no fact, and keeps the older ones.** If a hook cannot read an
   answer, a fact it read before from the same record stays as it was.
 - **Tool calls are `authenticated` only behind a declared gateway.** Without one, tool calls

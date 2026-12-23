@@ -60,6 +60,7 @@ def _upstream(rng: random.Random) -> dict[str, Any]:
             {"status": 500},
             {"status": None},
             {"status": 200, "tool_error": True},
+            {"status": 404, "empty": True},
             {"status": None, "unknown": True},
             {"status": None, "unknown": True},
         ]
@@ -104,7 +105,7 @@ def generate(seed: int) -> Execution:
             "blocked"
             if refused
             else "failed"
-            if up.get("status") != 200 or up.get("tool_error")
+            if (up.get("status") != 200 or up.get("tool_error")) and not up.get("empty")
             else "completed"
         )
         status = truthful if rng.random() < 0.7 else rng.choice(["completed", "blocked", "failed"])
@@ -179,7 +180,7 @@ def generate(seed: int) -> Execution:
 
 def _successful(payload: dict[str, Any]) -> bool:
     up = payload.get("upstream") or {}
-    return up.get("status") == 200 and not up.get("tool_error") and not up.get("unknown")
+    return up.get("empty") or up.get("status") == 200 and not up.get("tool_error") and not up.get("unknown")
 
 
 def _trust(ev, span_id: str) -> dict[tuple[str, str], int]:
