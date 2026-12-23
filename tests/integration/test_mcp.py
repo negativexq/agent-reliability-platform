@@ -515,7 +515,7 @@ def test_a_call_that_cannot_be_answered_as_asked_fails_instead_of_widening(clien
         t for t in call(client, "tools/list").json()["result"]["tools"] if t["name"] == "trace_metrics"
     )["inputSchema"]
     assert schema["additionalProperties"] is False
-    assert schema["properties"]["source"]["anyOf"][0]["enum"] == ["ingest", "evaluation"]
+    assert schema["properties"]["source"]["enum"] == ["ingest", "evaluation"]
 
 
 def test_resolve_opens_the_links_the_tools_return(client, production):
@@ -701,7 +701,7 @@ def test_incidents_are_read_over_mcp(client, api, production):
     [inc] = page["incidents"]
     assert inc["ref"] == "INC-1" and inc["status"] == "open" and inc["severity"] == "critical"
     assert inc["agent"] == "customer-service" and inc["live_findings"] == 1
-    assert inc["link"].endswith(f"/incidents/{inc['id']}")
+    assert page["links"].endswith("/incidents/<id>") and "link" not in inc
     assert recorded(tool(client, "list_incidents", status="resolved")[1])["incidents"] == []
 
     api.post(f"/incidents/{inc['id']}/notes", {"note": "v2 skips the approval step"})
@@ -712,7 +712,7 @@ def test_incidents_are_read_over_mcp(client, api, production):
     assert recorded(tool(client, "get_incident", incident=inc["id"])[1])["ref"] == "INC-1"
 
     # a console link or the INC-n ref resolves to it
-    for ref in (inc["link"], "INC-1", "inc-1"):
+    for ref in (page["links"].replace("<id>", inc["id"]), "INC-1", "inc-1"):
         hit = recorded(tool(client, "resolve", ref=ref)[1])
         assert hit["type"] == "incident" and hit["ref"] == "INC-1" and hit["next"] == "get_incident"
 

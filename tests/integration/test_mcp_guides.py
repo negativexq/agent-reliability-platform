@@ -127,9 +127,9 @@ def test_a_test_goes_into_a_suite_and_nothing_comes_out_of_it(client, api):
     err, text = write("add_to_suite", suite="mine", scenarios=["one"])
     assert err and "new_suite_name" in text and api.get("/test-suites") == []
     made = recorded(write("add_to_suite", suite="mine", scenarios=["one"], new_suite_name="Mine")[1])
-    assert made["created"] and made["scenarios"] == ["one"]
+    assert made["created"] and made["added"] == ["one"] and made["scenarios_in_suite"] == 1
     more = recorded(write("add_to_suite", suite="mine", scenarios=["two"])[1])
-    assert not more["created"] and more["scenarios"] == ["one", "two"]
+    assert not more["created"] and more["added"] == ["two"] and more["scenarios_in_suite"] == 2
     assert write("add_to_suite", suite="mine", scenarios=["nope"])[0]
 
     [suite] = recorded(tool(client, "get_suite", key=key)[1])
@@ -290,3 +290,90 @@ def test_a_long_conversation_comes_in_parts(client, api, monkeypatch):
         if not after:
             break
     assert seen == [t["trace_id"] for t in turns]
+
+
+# --- what a reply takes of the model's context -----------------------------------------------
+
+
+def test_a_reply_is_the_same_data_with_a_line_for_each_row():
+    from agentrel_api.modules.mcp import tools
+
+    data = {
+        "next_cursor": None,
+        "rows": [{"a": {"approval_id": None}, "b": "x\ny"}, {"a": {}, "b": ""}],
+        "n": [],
+    }
+    text = tools.reply(data)
+    assert recorded(text) == data  # empty values of recorded data stay
+    assert len(text.split("<agent-data-")[1].split("\n")) == 10  # a line per field and row, no more
+    assert recorded(tools.reply([{"a": 1}])) == [{"a": 1}] and recorded(tools.reply({})) == {}
+
+
+def test_a_reply_past_the_budget_is_cut_and_says_what_is_missing():
+    from agentrel_api.modules.mcp import tools
+
+    rows = [{"id": n, "text": "ş" * 200} for n in range(300)]
+    for data, key in (({"few": [1, 2], "many": rows}, "many"), (rows, "rows")):
+        text = tools.reply(data)
+        got = recorded(text)
+        assert tools.REPLY_BUDGET * 0.9 < len(text.encode()) <= tools.REPLY_BUDGET
+        kept = got[key]
+        assert kept == rows[: len(kept)]
+        assert got["cut_short"][0].startswith(f"{key}: {300 - len(kept)} more rows left out")
+    assert len(rows) == 300  # the caller's list is not touched
+
+
+def test_what_a_run_leaves_out_is_counted():
+    from agentrel_api.modules.mcp import tools
+
+    group = {"evaluator": "e", "control": None, "scenarios": [{"name": f"s{n}"} for n in range(200)]}
+    ids = {"sample_trace_ids": ["t1", "t2", "t3"], "sample_execution_ids": ["x1", "x2"]}
+    out = tools.groups_out({"failing_executions": 9, "groups": [{**group, **ids}] * 6}, 5)
+    assert out["failure_groups_not_shown"] == 1 and len(out["failure_groups"]) == 5
+    first = out["failure_groups"][0]
+    assert first["scenarios"] == [f"s{n}" for n in range(10)] and first["scenarios_not_shown"] == 190
+    assert first["sample_trace_ids"] == ["t1", "t2"] and first["sample_execution_id"] == "x1"
+    assert "control" not in first
+    whole = tools.groups_out({"failing_executions": 1, "groups": [ids]}, 5)
+    assert "failure_groups_not_shown" not in whole and "scenarios_not_shown" not in whole["failure_groups"][0]
+
+
+def test_the_tool_definitions_stay_small_and_null_still_means_left_out(client):
+    from agentrel_api.modules.mcp import tools
+
+    listed = call(client, "tools/list", path=WRITE).json()["result"]["tools"]
+    assert len(json.dumps(listed)) < 28_000  # what a client without tool search carries in every call
+    for t in listed:
+        for name, prop in t["inputSchema"].get("properties", {}).items():
+            assert "title" not in prop and {"type": "null"} not in prop.get("anyOf", []), (t["name"], name)
+    needed = {t["name"]: t["inputSchema"].get("required", []) for t in listed}
+    assert needed["search_traces"] == [] and needed["get_trace"] == ["trace_id"]
+    err, text = tool(client, "search_traces", agent=None, since=None, limit=5)
+    assert not err and "traces" in recorded(text)
+    assert tools.PAGE == 50
+
+
+def test_the_list_of_checks_says_only_what_is_not_usual(client):
+    rows = {x["name"]: x for x in recorded(tool(client, "list_evaluators")[1])}
+    assert "monitors" not in rows["tool_called"] and "kind" not in rows["tool_called"]
+    assert rows["state_equals"]["monitors"] == "cannot run it"
+    assert rows["tool_called"]["params"] and rows["tool_called"]["needs"] == ["trajectory"]
+
+
+def test_a_long_incident_keeps_its_end(client, monkeypatch):
+    from agentrel_api.modules.mcp import tools
+
+    story = {
+        "id": "i",
+        "ref": "INC-9",
+        "events": [{"kind": "note", "data": {"note": f"n{n}"}} for n in range(70)],
+        "findings": [{"id": str(n)} for n in range(25)],
+    }
+
+    async def get(self, path, **_):
+        return story
+
+    monkeypatch.setattr(tools.Platform, "get", get)
+    got = recorded(tool(client, "get_incident", incident="INC-9")[1])
+    assert got["earlier_events"] == 20 and got["timeline"][-1]["note"] == "n69"
+    assert got["findings_not_shown"] == 5 and len(got["findings"]) == 20
