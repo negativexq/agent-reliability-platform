@@ -129,6 +129,7 @@ function RegisterDialog({ onClose }: { onClose: () => void }) {
           )}
           <KeyFields v={key} set={setKey} />
           <p className="text-[12px] text-muted">Agent versions whose tool calls go through it declare it in their guardrail config: <span className="mono">enforcement.gateway: {copyOf || name || "<name>"}</span>.</p>
+          {copyOf && <p className="text-[12px] text-muted">Give both the same <span className="mono">shared_dir</span> in their configuration. Without it each counts a session for itself, and a limit holds once per copy.</p>}
           {create.error && <ErrorState error={create.error} />}
           <div className="flex justify-end gap-2"><Button type="button" onClick={onClose}>Cancel</Button><Button type="submit" variant="primary" disabled={!ok || create.isPending}>{create.isPending ? "Registering…" : "Register"}</Button></div>
         </form>
@@ -137,7 +138,7 @@ function RegisterDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-const KIND_LABEL: Record<string, string> = { chain_event: "Receipt chain broken", receipt_gap: "Receipts missing", checkpoint_missing: "Gateway went silent", outcome_unknown: "Calls of unknown outcome", tool_changed: "Tool not as pinned" };
+const KIND_LABEL: Record<string, string> = { chain_event: "Receipt chain broken", receipt_gap: "Receipts missing", checkpoint_missing: "Gateway went silent", outcome_unknown: "Calls of unknown outcome", tool_changed: "Tool not as pinned", sessions_not_shared: "Sessions not shared" };
 
 export function GatewayDetail() {
   const { id = "" } = useParams();
@@ -171,6 +172,7 @@ export function GatewayDetail() {
                     ["Last checkpoint", c.checkpoint_received_at ? <span>receipt {c.checkpoint_seq}, received {ago(c.checkpoint_received_at)} <span className="text-faint">({dt(c.checkpoint_received_at)})</span></span> : <span className="text-muted">none yet: the gateway has not started sending</span>],
                     ["Last batch", c.last_received_at ? ago(c.last_received_at) : "never"],
                     ...(Object.keys(c.tools_changed ?? {}).length ? [["Refused, not as pinned", <span className="mono text-fail">{Object.entries(c.tools_changed).map(([t, parts]: any) => `${t} (${parts.join(", ")})`).join(", ")}</span>] as [string, ReactNode]] : []),
+                    ...(g.copy_of || c.sessions_in ? [["Shares sessions", c.sessions_in ? <span>yes, folder <span className="mono" title={c.sessions_in}>{c.sessions_in.slice(0, 8)}</span></span> : <span className="text-warn">it does not say so: set <span className="mono">shared_dir</span></span>] as [string, ReactNode]] : []),
                     ...(c.gaps.length ? [["Missing", <span className="tabular-nums">{c.gaps.map((x: any) => x.from_seq === x.to_seq ? `${x.from_seq}` : `${x.from_seq}–${x.to_seq}`).join(", ")}</span>] as [string, ReactNode]] : []),
                   ]} />
                   {c.events.length > 0 && (

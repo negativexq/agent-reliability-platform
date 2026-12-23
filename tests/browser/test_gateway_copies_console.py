@@ -97,6 +97,35 @@ def test_a_tool_that_changed_is_named_on_the_gateway_and_in_the_finding(admin_pa
     expect(page.get_by_text("Tool not as pinned").first).to_be_visible()
 
 
+def test_two_copies_that_do_not_share_are_pointed_out(admin_page, gateway, api, client, worker):
+    key = Ed25519PrivateKey.generate()
+    public = {"key_id": "gw-pay-b/1", "public_key": rc.public_key_b64(key), "custody": "kms"}
+    body = {"name": "gw-pay-b", "agent": "pay-agent", "copy_of": "gw-pay", "keys": [public]}
+    copy = api.post("/gateways", body)
+    chain = rc.ReceiptChain("gw-pay-b", "gw-pay-b/1", key)
+    gateway["send"].post("/tool-receipts", {"envelopes": [gateway["chain"].checkpoint(sessions_in="a" * 32)]})
+    api_for(client, copy["api_key"]).post("/tool-receipts", {"envelopes": [chain.checkpoint()]})
+    worker.drain()
+    page = admin_page
+    page.goto(f"/gateways/{gateway['id']}")
+    expect(page.get_by_text("yes, folder aaaaaaaa")).to_be_visible()
+    page.goto(f"/gateways/{copy['id']}")
+    expect(page.get_by_text("it does not say so: set shared_dir")).to_be_visible()
+    shot(page, "not-shared")
+    page.get_by_role("link").filter(has_text="Sessions not shared").click()
+    expect(page.get_by_text("What the copies say")).to_be_visible()
+    expect(page.get_by_text("shares in folder aaaaaaaa")).to_be_visible()
+    expect(page.get_by_text("does not say that it shares")).to_be_visible()
+    expect(page.get_by_text("Set the same shared_dir for both")).to_be_visible()
+    expect(page.get_by_text("is its spool draining")).to_have_count(0)
+    shot(page, "not-shared-finding")
+    page.set_viewport_size({"width": 375, "height": 812})
+    assert fits(page)
+    shot(page, "not-shared-finding-phone")
+    page.goto("/findings")
+    expect(page.get_by_text("Sessions not shared").first).to_be_visible()
+
+
 def test_a_run_says_why_a_split_session_is_not_covered(admin_page, api, worker):
     """A real run. The demo has one gateway, so that there were two copies is put into the API's answer."""
     from agentrel_api.modules.evaluations import service

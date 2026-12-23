@@ -22,6 +22,8 @@ import hashlib
 import json
 import logging
 import os
+import re
+import secrets
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -62,12 +64,35 @@ class Remembered:
         self.locks = self.dir.parent / "locks" if shared else None
         if self.locks is not None:
             self.locks.mkdir(exist_ok=True, mode=0o700)
+            self._name_folder()
         self.idle_s, self.clock = idle_s, clock
         self.limited = {n: t.rate_limit.per for n, t in policy.tools.items() if t.rate_limit is not None}
         for p in self.dir.iterdir():
             with self._lock(p.name), contextlib.suppress(FileNotFoundError):
                 if (p.suffix == ".tmp" and not shared) or self._idle(p):
                     p.unlink()
+
+    def _name_folder(self) -> None:
+        """Gives the folder an id, once, whichever gateway comes first. Gateways that name the same one do
+        share it, which two that each have *a* shared folder may not."""
+        tmp = self.dir.parent / f"id.{os.getpid()}.{secrets.token_hex(4)}.tmp"
+        try:
+            tmp.write_text(secrets.token_hex(16))
+            with contextlib.suppress(FileExistsError):
+                os.link(tmp, self.dir.parent / "id")  # whole or not at all, and only the first
+        finally:
+            tmp.unlink(missing_ok=True)
+
+    def folder(self) -> str | None:
+        """The id of the shared folder, read again each time: a disk can go away under a gateway."""
+        if self.locks is None:
+            return None
+        try:
+            found = (self.dir.parent / "id").read_text().strip()
+        except (OSError, ValueError) as exc:
+            log.error("the shared folder does not say which it is: %s", exc)
+            return None
+        return found if re.fullmatch(r"[0-9a-f]{32}", found) else None
 
     def turn(self, credential: str, sid: str) -> contextlib.AbstractContextManager[None]:
         """Held while the session is read, decided about and written. Nothing may be awaited in it.
