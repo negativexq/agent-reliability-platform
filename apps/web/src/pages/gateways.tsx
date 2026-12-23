@@ -215,7 +215,7 @@ export function GatewayDetail() {
                       <li key={k.id} className="flex items-start gap-3 px-3 py-2.5">
                         <div className="min-w-0 flex-1 leading-tight">
                           <div className="mono truncate font-medium">{k.key_id}</div>
-                          <div className="text-[11.5px] text-muted">kept in {CUSTODY[k.custody] ?? k.custody} · valid from {dt(k.valid_from)}</div>
+                          <div className="text-[11.5px] text-muted">kept in {CUSTODY[k.custody] ?? k.custody} · valid from {dt(k.valid_from)}{k.valid_until && <span className={k.ends_soon ? "text-warn" : undefined}> until {dt(k.valid_until)}</span>}</div>
                           {k.revoked_at && <div className="text-[11.5px] text-fail">revoked {dt(k.revoked_at)}{k.revoked_by ? ` by ${k.revoked_by}` : ""}</div>}
                         </div>
                         {k.revoked_at ? <Badge tone="fail">revoked</Badge> : isAdmin ? (

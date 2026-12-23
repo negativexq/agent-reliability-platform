@@ -26,6 +26,7 @@ from agentrel_api.core.auth import (
     SESSION_COOKIE,
     TELEMETRY_SCOPE,
     Principal,
+    ends_soon,
     gateway_of,
     generate_key,
     hash_key,
@@ -69,6 +70,7 @@ def key_out(
         "full": is_full(k.scopes),
         "created_at": k.created_at,
         "expires_at": k.expires_at,
+        "ends_soon": k.revoked_at is None and ends_soon(k.created_at, k.expires_at, utcnow()),
         "last_used_at": k.last_used_at,
         "revoked_at": k.revoked_at,
     }
@@ -330,6 +332,7 @@ def me(p: Principal = Depends(reader), db: Session = Depends(get_db)) -> dict[st
         "workspace_id": p.workspace_id,
         "api_key_id": p.api_key_id,
         "use": p.use,
+        "key_ends_at": p.key_ends_at,
         "session": _session_out(session, p.email, name, p.role)["session"] if session else None,
     }
 

@@ -118,6 +118,7 @@ def test_channels_and_rules_are_admin_only_and_validated(api, reviewer_api, rece
         "incident.opened",
         "incident.resolved",
         "deployment.unhealthy",
+        "key.ending",
     }
 
     assert api.request("PATCH", f"/alert-rules/{r['id']}", json={"min_severity": "critical"})[

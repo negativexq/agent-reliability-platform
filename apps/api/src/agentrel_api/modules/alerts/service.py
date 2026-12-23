@@ -20,7 +20,7 @@ from agentrel_api.core.config import get_settings
 from agentrel_api.core.db import session_scope, utcnow
 from agentrel_api.core.errors import Conflict, NotFound, ValidationFailed
 from agentrel_api.modules.alerts.models import AlertChannel, AlertDelivery, AlertRule
-from agentrel_api.modules.alerts.senders import SECRET_REF, DeliveryError, check_alert_url, send
+from agentrel_api.modules.alerts.senders import SECRET_REF, DeliveryError, check_alert_url, key_title, send
 from agentrel_api.modules.audit.service import record
 from agentrel_api.workers import queue
 from agentrel_api.workers.queue import ClaimedJob
@@ -34,6 +34,7 @@ EVENTS = {
     "incident.opened": "An incident opened: findings of an agent grouped for follow-up",
     "incident.resolved": "An incident was resolved",
     "deployment.unhealthy": "A serving deployment failed its health check",
+    "key.ending": "An API key or a gateway's signing key ends within two weeks, and again on its last day",
 }
 SEVERITIES = ("low", "medium", "high", "critical")
 SLUG = r"^[a-z0-9][a-z0-9\-]{1,63}$"
@@ -214,6 +215,8 @@ def subject_title(payload: dict[str, Any]) -> str:
         return f"{i.get('ref', '')} {i.get('title', '')}".strip()
     if d := payload.get("deployment"):
         return f"{d['agent']['slug']} {d['version']} in {d['environment']}: {d['reason']}"[:300]
+    if k := payload.get("key"):
+        return key_title(k)
     return str((payload.get("finding") or {}).get("title", ""))
 
 

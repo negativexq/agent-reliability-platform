@@ -39,11 +39,11 @@ import hashlib
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from fastapi import Depends, Header, Request
+from fastapi import Depends, Header, Request, Response
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
@@ -57,6 +57,10 @@ from agentrel_api.modules.identity.models import ROLES, ApiKey, ConsoleSession, 
 LAST_USED_RESOLUTION = timedelta(minutes=1)
 
 ROLE_RANK = {role: i for i, role in enumerate(ROLES)}  # viewer < engineer < reviewer < admin
+# How long before its end a key is said to end: two weeks, or the last quarter of a shorter life. For a
+# while after it, what still uses the key fails, and that is worth saying too.
+KEY_NOTICE, KEY_ENDED_NOTICE = timedelta(days=14), timedelta(days=7)
+KEY_ENDS_HEADER = "X-AgentRel-Key-Ends"
 TELEMETRY_SCOPE = "telemetry:"
 GATEWAY_SCOPE = "gateway:"
 MODEL_PROXY_SCOPE = "model_proxy:"
@@ -67,6 +71,14 @@ USE_SCOPES = {"mcp:read": "viewer", "mcp:write": "reviewer", "ci": "engineer", "
 VIA_MCP = "agentrel.via_mcp"
 SESSION_COOKIE = "agentrel_session"
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+def notice_from(since: datetime, until: datetime) -> datetime:
+    return until - min(KEY_NOTICE, (until - since) / 4)
+
+
+def ends_soon(since: datetime, until: datetime | None, now: datetime) -> bool:
+    return until is not None and notice_from(since, until) <= now < until + KEY_ENDED_NOTICE
 
 
 def telemetry_agent_of(scopes: list[str] | None) -> UUID | None:
@@ -113,6 +125,7 @@ class Principal:
     session_id: UUID | None = None  # set when the request came with the console's session cookie
     use: str | None = None  # one of USE_SCOPES; `role` is then already the lower one
     via_mcp: bool = False  # the request is an MCP tool's
+    key_ends_at: datetime | None = None  # the key of this request ends, and soon
 
     def has_role(self, minimum: str) -> bool:
         return ROLE_RANK[self.role] >= ROLE_RANK[minimum]
@@ -143,6 +156,7 @@ def authenticate(db: Session, raw_key: str, *, via_mcp: bool = False) -> Princip
     if key.expires_at is not None and key.expires_at <= now:
         db.commit()
         raise Unauthorized("this API key has expired: create a new one")
+    ends = key.expires_at if ends_soon(key.created_at, key.expires_at, now) else None
     use = use_of(key.scopes)
     role = min(membership.role, USE_SCOPES[use], key=ROLE_RANK.__getitem__) if use else membership.role
     if key.last_used_at is None or now - key.last_used_at >= LAST_USED_RESOLUTION:
@@ -163,6 +177,7 @@ def authenticate(db: Session, raw_key: str, *, via_mcp: bool = False) -> Princip
         model_proxy_agent_of(key.scopes),
         use=use,
         via_mcp=via_mcp,
+        key_ends_at=ends,
     )
 
 
@@ -215,14 +230,18 @@ def origin_allowed(request: Request) -> bool:
 
 
 def get_principal(
-    request: Request, authorization: str | None = Header(default=None), db: Session = Depends(get_db)
+    request: Request,
+    response: Response,
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(get_db),
 ) -> Principal:
     if authorization:
         if not authorization.lower().startswith("bearer "):
             raise Unauthorized("missing bearer API key")
-        return authenticate(
-            db, authorization.split(" ", 1)[1].strip(), via_mcp=bool(request.scope.get(VIA_MCP))
-        )
+        p = authenticate(db, authorization.split(" ", 1)[1].strip(), via_mcp=bool(request.scope.get(VIA_MCP)))
+        if p.key_ends_at:  # whoever uses a key is often not who made it, and never looks at the console
+            response.headers[KEY_ENDS_HEADER] = p.key_ends_at.isoformat()
+        return p
     token = request.cookies.get(SESSION_COOKIE)
     if not token:
         raise Unauthorized("missing bearer API key or console session")

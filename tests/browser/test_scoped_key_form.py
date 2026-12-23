@@ -1,8 +1,14 @@
 """Making a key for one use in the console, and seeing when it ends."""
 
 import re
+from datetime import timedelta
 
+from agentrel_api.core.db import session_scope, utcnow
+from agentrel_api.modules.identity.models import ApiKey
 from playwright.sync_api import expect
+from sqlalchemy import update
+
+from tests.browser.test_gateway_copies_console import fits, shot
 
 
 def _form(page):
@@ -52,12 +58,37 @@ def test_a_key_that_can_sign_is_a_choice_and_says_what_it_means(admin_page, api)
     form = _form(page)
     _choose(page, "Access", "Everything, signing included")
     expect(form.get_by_text("can approve a release in your name")).to_be_visible()
+    shot(page, "key-full")
     # not for somebody else
     form.get_by_label("For member").click()
     page.get_by_role("option", name="reviewer@agentrel.local").click()
     expect(form.get_by_label("Access")).to_contain_text("by the member's role")
     form.get_by_label("Access").click()
     expect(page.get_by_role("option", name="Everything, signing included")).to_have_count(0)
+
+
+def test_a_key_that_ends_soon_is_in_the_bell_and_stands_out(admin_page, api):
+    made = api.post("/api-keys", {"name": "nightly job", "expires_in_days": 90})
+    now = utcnow()
+    with session_scope() as db:
+        ends = {"created_at": now - timedelta(days=80), "expires_at": now + timedelta(days=10)}
+        db.execute(update(ApiKey).where(ApiKey.id == made["id"]).values(**ends))
+    page = admin_page
+    page.goto("/")
+    page.get_by_role("button", name="1 item needs attention").click()
+    item = page.get_by_role("menuitem").filter(has_text="nightly job")
+    expect(item).to_contain_text(re.compile(r"API key of admin@agentrel\.local · ends \w{3} \d+"))
+    shot(page, "key-bell")
+    item.click()
+    row = page.get_by_role("row").filter(has_text="nightly job")
+    expect(row.get_by_text("in 10 days")).to_have_class(re.compile("text-warn"))
+    shot(page, "key-list")
+    page.set_viewport_size({"width": 375, "height": 812})
+    assert fits(page)
+    shot(page, "key-list-phone")
+    page.get_by_role("button", name="needs attention").click()
+    expect(page.get_by_role("menuitem").filter(has_text="nightly job")).to_be_visible()
+    shot(page, "key-bell-phone")
 
 
 def test_a_key_of_a_component_does_not_end_by_itself(admin_page, api):

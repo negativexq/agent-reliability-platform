@@ -23,6 +23,7 @@ from agentrel_api.modules.audit import chain as audit_chain
 from agentrel_api.modules.deployments import service as deployments
 from agentrel_api.modules.evaluations import service as evaluations
 from agentrel_api.modules.gateways import health as gateway_health
+from agentrel_api.modules.identity import ending as key_ending
 from agentrel_api.modules.judges import service as judges
 from agentrel_api.modules.monitoring import honey
 from agentrel_api.modules.monitoring import service as monitoring
@@ -75,6 +76,7 @@ HANDLERS: dict[str, Handler] = {
     "alert.deliver": Handler(alerts.handle_deliver, alerts.on_deliver_exhausted),
     "retention.sweep": Handler(retention.handle_sweep),
     "gateway.sweep": Handler(gateway_health.handle_sweep),
+    key_ending.JOB_KIND: Handler(key_ending.handle_sweep),
     "jobs.sweep": Handler(handle_job_sweep),
     "runs.resume": Handler(handle_resume),
     "audit.checkpoint": Handler(lambda job: audit_chain.sweep()),
@@ -83,13 +85,14 @@ SCHEDULE_EVERY_S = 300
 
 
 def schedule_periodic(now: datetime | None = None) -> None:
-    """Queues the periodic jobs. Once per hour: the retention and finished-job sweeps and the audit
-    log's checkpoint. Once per five minutes: the tool gateways' chain sweep, runs that nothing
-    finishes, and the health of what is deployed. Every worker calls this; the dedupe keys make one
-    job of each period however many workers there are."""
+    """Queues the periodic jobs. Once per hour: the retention and finished-job sweeps, the audit
+    log's checkpoint and the keys that end soon. Once per five minutes: the tool gateways' chain
+    sweep, runs that nothing finishes, and the health of what is deployed. Every worker calls this;
+    the dedupe keys make one job of each period however many workers there are."""
     at = now or utcnow()
     with session_scope() as db:
         queue.enqueue(db, "retention.sweep", {}, dedupe_key=f"retention.sweep:{at:%Y-%m-%dT%H}")
+        queue.enqueue(db, key_ending.JOB_KIND, {}, dedupe_key=f"{key_ending.JOB_KIND}:{at:%Y-%m-%dT%H}")
         queue.enqueue(db, "jobs.sweep", {}, dedupe_key=f"jobs.sweep:{at:%Y-%m-%dT%H}")
         queue.enqueue(db, "audit.checkpoint", {}, dedupe_key=f"audit.checkpoint:{at:%Y-%m-%dT%H}")
         queue.enqueue(db, "runs.resume", {}, dedupe_key=f"runs.resume:{int(at.timestamp() // 300)}")

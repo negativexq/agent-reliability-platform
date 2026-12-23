@@ -408,15 +408,14 @@ const timeLeft = (at: string) => {
   const hours = Math.ceil((new Date(at).getTime() - Date.now()) / 3_600_000);
   return hours <= 0 ? "ended" : hours <= 24 ? `in ${hours} h` : `in ${Math.ceil(hours / 24)} days`;
 };
-/** The day a key stops working, in words; amber in its last week, while it can still be replaced. */
+/** The day a key stops working, in words; amber when it is near, while it can still be replaced. */
 function KeyEnd({ k }: { k: any }) {
   if (k.revoked_at) return <span className="text-faint">–</span>;
   if (!k.expires_at) return <span className="text-muted">Never</span>;
-  const soon = new Date(k.expires_at).getTime() - Date.now() < 7 * 86_400_000;
   return (
     <div title={dt(k.expires_at)}>
       <div className="whitespace-nowrap text-muted">{endDay(k.expires_at)}</div>
-      <div className={cx("text-[11.5px]", soon ? "text-warn" : "text-faint")}>{timeLeft(k.expires_at)}</div>
+      <div className={cx("text-[11.5px]", k.ends_soon ? "text-warn" : "text-faint")}>{timeLeft(k.expires_at)}</div>
     </div>
   );
 }

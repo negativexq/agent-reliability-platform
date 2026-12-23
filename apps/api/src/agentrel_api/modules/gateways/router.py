@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from agentrel_api.core.auth import (
     GATEWAY_SCOPE,
     Principal,
+    ends_soon,
     generate_key,
     hash_key,
     reader,
@@ -144,6 +145,7 @@ def _key_out(k: GatewayKey) -> dict[str, Any]:
         "custody": k.custody,
         "valid_from": k.valid_from,
         "valid_until": k.valid_until,
+        "ends_soon": k.revoked_at is None and ends_soon(k.valid_from, k.valid_until, utcnow()),
         "revoked_at": k.revoked_at,
         "revoked_by": k.revoked_by,
         "created_at": k.created_at,
