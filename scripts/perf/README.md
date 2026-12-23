@@ -93,12 +93,16 @@ uv run python scripts/perf/gateway.py --dir /path/on/the/spool/disk --json gatew
 
 `real_model_gateway.py` lets a real model decide the calls, and counts what the rules about users, sub-agents and
 sessions stop, the honest work included. It starts the backend and two gateways itself and needs no database.
-`--max-tokens` is a hard limit (78,000 tokens and a minute at `-n 6`); `--stand-in` tries it for free:
+`--max-tokens` is a hard limit (about 105,000 tokens and two minutes at `-n 6`); `--stand-in` tries it for free:
 
 ```bash
-LLM_API_KEY=... uv run python scripts/perf/real_model_gateway.py -n 6 --max-tokens 85000 \
+LLM_API_KEY=... uv run python scripts/perf/real_model_gateway.py -n 6 --max-tokens 115000 \
     --json scripts/perf/results/real-model-gateway.json
 ```
+
+`--only "asks about"` runs only the questions about whose order it is (about 25,000 tokens at `-n 6`;
+`real-model-answers.json`), and `--only "own orders only"` those with a sentence in the prompt instead of the rule
+(18,000 at `-n 12`; `real-model-answers-prompt.json`). `real-model-gateway.json` was measured before they were added.
 
 Results: [docs/research/gateway-with-a-real-model.md](../../docs/research/gateway-with-a-real-model.md).
 
