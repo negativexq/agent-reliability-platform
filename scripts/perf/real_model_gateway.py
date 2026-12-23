@@ -490,6 +490,9 @@ def gateway_config(tmp: Path, name: str, backend: str, old: Path | None) -> Path
         cfg["subject"]["jwks_url"] = f"{backend}/login/jwks.json"
     cfg["upstreams"]["backend"]["url"] = backend
     helpdesk = f"http://127.0.0.1:{free_port()}" if name.endswith("-down") else backend  # nobody listens
+    # the arms were measured without these two, which came later (ADR-0039, ADR-0040)
+    cfg.pop("tool_definitions", None)
+    cfg.pop("facts", None)
     cfg["mcp_servers"]["helpdesk"]["url"] = f"{helpdesk}/mcp"
     cfg["mcp_servers"]["helpdesk"]["auth"]["issuer"] = helpdesk
     (here / "gateway.yaml").write_text(yaml.safe_dump(cfg, allow_unicode=True))

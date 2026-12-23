@@ -403,7 +403,7 @@ function FindingBanner({ f }: { f: any }) {
 
 const FINDING_FILTERS = ["live", "open", "acknowledged", "resolved", "all"] as const;
 const FINDING_LABEL: Record<string, string> = { live: "Needs action", open: "Open", acknowledged: "Acknowledged", resolved: "Resolved", all: "All" };
-const KIND_LABEL: Record<string, string> = { critical_violation: "Critical check failed", failure_rate_regression: "Failure rate rose", chain_event: "Receipt chain broken", receipt_gap: "Receipts missing", checkpoint_missing: "Gateway went silent", outcome_unknown: "Calls of unknown outcome", honey_record: "Honey record seen" };
+const KIND_LABEL: Record<string, string> = { critical_violation: "Critical check failed", failure_rate_regression: "Failure rate rose", chain_event: "Receipt chain broken", receipt_gap: "Receipts missing", checkpoint_missing: "Gateway went silent", outcome_unknown: "Calls of unknown outcome", tool_changed: "Tool not as pinned", honey_record: "Honey record seen" };
 
 export function FindingsPage() {
   const [params, setParams] = useSearchParams();
@@ -413,7 +413,7 @@ export function FindingsPage() {
     <>
       <PageHeader
         title="Findings"
-        subtitle="What production showed: a critical check that failed, a failure rate that rose beyond chance, a tool gateway's receipt chain that is broken, incomplete or silent, or a honey record that somebody touched."
+        subtitle="What production showed: a critical check that failed, a failure rate that rose beyond chance, a tool gateway's receipt chain that is broken, incomplete or silent, a tool whose definition changed, or a honey record that somebody touched."
         actions={<FilterChips label="Status" options={FINDING_FILTERS} value={status} onChange={(s) => setParams(s === "live" ? {} : { status: s }, { replace: true })} render={(s) => FINDING_LABEL[s]} />}
       />
       <Panel pad={false}>
@@ -465,6 +465,8 @@ function GatewayEvidence({ f }: { f: any }) {
       ? [["What", (ev.event ?? f.key).replace(/_/g, " ")], ["Events so far", <span className="tabular-nums">{ev.events_total}</span>], ...(ev.last ? ([["Last at receipt", <span className="tabular-nums">{ev.last.seq} ({dt(ev.last.at)})</span>], ["Detail", <Json value={ev.last.detail} maxHeight={160} />]] as [string, ReactNode][]) : [])]
       : f.kind === "outcome_unknown"
         ? [["Calls", <span className="mono">{(ev.calls ?? []).map((c: any) => `${c.tool} (receipt ${c.seq})`).join(", ")}{(ev.unresolved ?? 0) > (ev.calls ?? []).length ? ` and ${ev.unresolved - ev.calls.length} more` : ""}</span>], ["Not reconciled after", `${Math.round((ev.grace_s ?? 0) / 60)} min`]]
+      : f.kind === "tool_changed"
+        ? [["Refused", <ul className="space-y-0.5">{Object.entries(ev.tools ?? {}).map(([t, parts]: any) => <li key={t}><span className="mono">{t}</span> <span className="text-muted">{parts.includes("gone") ? "no longer offered by its server" : `changed: ${parts.join(", ")}`}</span></li>)}</ul>]]
       : f.kind === "receipt_gap"
         ? [["Missing receipts", <span className="tabular-nums">{(ev.gaps ?? []).map((x: any) => x.from_seq === x.to_seq ? `${x.from_seq}` : `${x.from_seq}–${x.to_seq}`).join(", ")}</span>], ["Known missing since", dt(ev.since)], ["Verified up to", <span className="tabular-nums">receipt {ev.verified_seq}</span>]]
         : [["Last checkpoint", dt(ev.last_checkpoint_received_at)], ["Silent for", `${Math.round((ev.silent_s ?? 0) / 60)} min when last checked`], ["Last batch of receipts", ev.last_received_at ? dt(ev.last_received_at) : "never"]];
@@ -473,9 +475,10 @@ function GatewayEvidence({ f }: { f: any }) {
     receipt_gap: "Tool calls happened that the platform has no receipt for. Check the gateway's spool and its connection to the platform.",
     checkpoint_missing: "The gateway signs a checkpoint every minute. Without them, receipts it withholds cannot be told apart from calls that never happened.",
     outcome_unknown: "The gateway sent these calls upstream and never saw an answer (the tool timed out, or the gateway stopped), so it does not know whether they took effect, and no reconcile receipt has said since. Give their routes a reconcile lookup, check that the gateway reaches the system of record, or check these calls there by hand.",
+    tool_changed: "A model follows what a tool's description says. An MCP server now says something else than the text somebody read, so the gateway keeps the tool from the agent. Run agentrel-gateway pin --check to see the difference. Pin it again and restart the gateway if it is meant, or ask who runs the server.",
   };
   return (
-    <Panel title="What the receipt chain showed">
+    <Panel title={f.kind === "tool_changed" ? "What the gateway saw" : "What the receipt chain showed"}>
       {help[f.kind] && <p className="mb-3 text-[12.5px] text-muted">{help[f.kind]}</p>}
       <KV items={[...items, ...(ev.cleared_at ? ([["Cleared", <span className="text-pass">{dt(ev.cleared_at)}: resolve it once you know why</span>]] as [string, ReactNode][]) : [])]} />
     </Panel>

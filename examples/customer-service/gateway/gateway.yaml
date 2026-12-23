@@ -19,6 +19,12 @@ checkpoint_s: 60
 token_key: env:CS_GATEWAY_TOKEN_KEY
 observer: cs_demo.gateway_hooks:observe
 
+# What the policy decides with, if the agent has not looked it up: the gateway reads it itself. Without
+# this it refuses, because it cannot tell.
+facts:
+  refund_policy: {tool: get_refund_policy}
+  "orders.{order_id}": {tool: lookup_order}
+
 agents:
   - credential_id: cs-agent
     token: env:CS_GATEWAY_AGENT_KEY
@@ -69,6 +75,10 @@ tools:
     path: /tools/cancellations
     body: arguments
     enforced: true          # the strict backend refuses cancellations without this gateway's token
+
+# What the helpdesk said about its tools when somebody read it. A tool it describes otherwise is refused.
+# Write it again with `agentrel-gateway pin --config ...` (or see what differs, with --check).
+tool_definitions: tools.lock.json
 
 mcp_servers:
   helpdesk:

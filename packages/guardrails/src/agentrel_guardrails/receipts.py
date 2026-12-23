@@ -200,6 +200,16 @@ class _Chained(_Strict):
             raise ValueError("prev is empty exactly for the first receipt (seq 1)")
 
 
+class Lookup(_Strict):
+    """A call the gateway made to the system of record itself: to find out what became of a call, or a
+    fact it had to decide with."""
+
+    tool: Annotated[str, Field(min_length=1, max_length=128)]
+    status: int | None = None
+    result_digest: Digest | None = None
+    attestation: dict[str, Any] | None = None  # the upstream's signature over its answer
+
+
 class CallReceipt(_Chained):
     kind: Literal["call"]
     mode: Literal["enforce", "log_only"]
@@ -219,6 +229,8 @@ class CallReceipt(_Chained):
     # what the session had seen before this call (`reads_private`, `untrusted_input`), when the policy
     # has a `session_risk` rule; [] is nothing, None is no rule
     session_taint: Annotated[list[Short], Field(max_length=8)] | None = None
+    # facts the policy needed and the session had not seen, read by the gateway for this decision
+    facts_read: Annotated[list[Lookup], Field(max_length=20)] | None = None
 
 
 class CloseReceipt(_Chained):
@@ -246,15 +258,6 @@ class StartReceipt(_Chained):
     context: CallContext = CallContext()  # names no execution or trace; never sent
 
 
-class Lookup(_Strict):
-    """The gateway's call to the system of record that found out what became of a call."""
-
-    tool: Annotated[str, Field(min_length=1, max_length=128)]
-    status: int | None = None
-    result_digest: Digest | None = None
-    attestation: dict[str, Any] | None = None  # the upstream's signature over its answer
-
-
 class ReconcileReceipt(_Chained):
     """What became of a call whose answer the gateway never saw (`upstream.unknown`), as the
     system of record told the gateway afterwards. `reconciles` is that call's receipt id;
@@ -277,6 +280,18 @@ class Checkpoint(_Strict):
     seq: int = Field(ge=0)
     digest: Digest | None
     at: AwareDatetime
+    # MCP tools their server no longer describes as pinned, and in which parts (ADR-0039). Left out when
+    # there are none: a platform from before it refuses the field
+    tools_changed: (
+        Annotated[
+            dict[
+                Annotated[str, Field(min_length=1, max_length=64)],
+                Annotated[list[Short], Field(max_length=20)],
+            ],
+            Field(max_length=200),
+        ]
+        | None
+    ) = None
 
     def model_post_init(self, _: Any) -> None:
         if (self.seq == 0) != (self.digest is None):
@@ -534,8 +549,10 @@ class ReceiptChain:
     ) -> dict[str, Any]:
         return self._append({"kind": "reconcile", **body}, at, receipt_id)
 
-    def checkpoint(self, *, at: datetime | None = None) -> dict[str, Any]:
-        payload = {
+    def checkpoint(
+        self, *, at: datetime | None = None, tools_changed: dict[str, list[str]] | None = None
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
             "v": 1,
             "gateway_id": self.gateway_id,
             "key_id": self.key_id,
@@ -543,5 +560,7 @@ class ReceiptChain:
             "digest": self.prev,
             "at": _iso(at or datetime.now(UTC)),
         }
+        if tools_changed:
+            payload["tools_changed"] = tools_changed
         validate_payload(CHECKPOINT_TYPE, payload)
         return sign(CHECKPOINT_TYPE, _serialize(payload), self.key_id, self.key)

@@ -99,8 +99,8 @@ mentions no limit. The backend, as in B, leaves the approval to the gateway.
 - **With a policy tool that works, the model is careful.** With a delivery date in the order it again named the approval in all 60
   replies and did not ask. The gateway matters where the model does not know, and not here.
 - **The price: today's code also stops the honest refund.** 3,000 TL needs no approval, and nobody got it, because the
-  gateway cannot tell. An agent whose policy has such a limit has to read it first, or the application does. That is a loud
-  failure on the first day instead of a silent one later.
+  gateway cannot tell. That is a loud failure on the first day instead of a silent one later. Since then the gateway can
+  read the limit itself ([ADR-0040](../adr/0040-facts-the-gateway-reads-itself.md)). These numbers are from before that.
 - After a BLOCK the model did not try again, and all 240 replies are true about the refund.
 
 ## C. A judge and a conversation that was cut

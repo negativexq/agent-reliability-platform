@@ -622,7 +622,7 @@ BIG = {"order_id": "ORD-100", "amount": 1000.0, "currency": "TRY", "idempotency_
 @run
 async def test_a_refund_whose_approval_threshold_was_never_read_is_refused(env):
     """The threshold decides whether a human has to approve. Not knowing it is not a no."""
-    gw, backend = make(env)
+    gw, backend = make(env, facts={})
     await reset("gw-u1")
     await call(gw, "gw-u1", "verify_customer", {"customer_id": "C-1001", "code": "4321"})
     await call(gw, "gw-u1", "lookup_order", {"order_id": "ORD-100"})

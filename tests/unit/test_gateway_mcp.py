@@ -324,7 +324,7 @@ async def test_a_2026_server_is_called_in_one_request_once_known(env):
 async def test_credentials_go_only_to_the_configured_issuer(env):
     raw = yaml.safe_load(CONFIG.read_text())["mcp_servers"]
     raw["helpdesk"]["auth"]["issuer"] = "http://auth.elsewhere.test"
-    gw, _ = make(env, mcp_servers=raw)
+    gw, _ = make(env, mcp_servers=raw, tool_definitions=None)
     await reset("mcp-s12")
     a = await gw.call("search_knowledge_base", {"query": "iade"}, headers("mcp-s12"))
     assert a.status == 502 and json.loads(a.body)["error"]["code"] == "upstream_auth"
@@ -347,7 +347,7 @@ async def test_a_wrong_secret_is_an_authorization_failure(env, monkeypatch):
 
 @run
 async def test_an_unreachable_server_is_signed_as_such(env):
-    gw, _ = make(env, wire=Wire(fail=True))
+    gw, _ = make(env, wire=Wire(fail=True), tool_definitions=None)
     async with agent(gw, "mcp-s14") as c:
         result = await c.call_tool("search_knowledge_base", {"query": "iade"})
     assert result.is_error and result.structured_content["error"]["code"] == "upstream_unreachable"
@@ -360,7 +360,7 @@ async def test_an_unreachable_server_is_signed_as_such(env):
 
 @run
 async def test_a_critical_mcp_tool_gets_the_gateways_capability_token(env):
-    gw, wire = make(env, {"get_refund_policy": {"authentication": "none", "critical": True}})
+    gw, wire = make(env, {"get_refund_policy": {"authentication": "none", "critical": True}}, facts={})
     await reset("mcp-s15")
     await gw.call("get_refund_policy", {}, headers("mcp-s15"))
     [call] = [b for b in wire.bodies if b.get("method") == "tools/call"]
@@ -532,7 +532,7 @@ async def test_a_server_from_before_2026_gets_the_initialize_handshake(env):
 async def test_a_slow_server_is_a_timeout_and_is_signed(env):
     servers = yaml.safe_load(CONFIG.read_text())["mcp_servers"]
     servers["helpdesk"]["timeout_s"] = 0.3
-    gw, _ = make(env, mcp_servers=servers, wire=Wire(delay_s=1))
+    gw, _ = make(env, mcp_servers=servers, wire=Wire(delay_s=1), tool_definitions=None)
     a = await gw.call("search_knowledge_base", {"query": "iade"}, headers("mcp-t1"))
     assert a.status == 504 and json.loads(a.body)["error"]["code"] == "upstream_timeout"
     [r] = receipts(gw)
@@ -565,7 +565,7 @@ async def test_a_protocol_error_is_signed_and_the_era_is_found_again(env):
 
 @run
 async def test_header_mismatch_falls_back_to_the_full_call(env):
-    gw, wire = make(env, wire=Wire(mismatch=True))
+    gw, wire = make(env, wire=Wire(mismatch=True), tool_definitions=None)
     await reset("mcp-h1")
     a = await gw.call("search_knowledge_base", {"query": "iade"}, headers("mcp-h1"))
     assert a.status == 200, a.body

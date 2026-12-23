@@ -298,6 +298,34 @@ def test_a_checkpoint_that_stops_arriving_opens_a_finding(prod, worker, monkeypa
     assert api.get(f"/gateways/{prod['reg']['id']}")["health"]["status"] == "ok"
 
 
+def test_a_tool_that_is_not_as_pinned_opens_a_finding_until_it_is_again(prod, worker):
+    """The gateway names it in a checkpoint (ADR-0039); no call has to be made for it."""
+    chain, page = prod["chain"], f"/gateways/{prod['reg']['id']}"
+    start = datetime.now(UTC) - timedelta(minutes=4)
+
+    def checkpoint(minute: int, changed=None) -> list:
+        sent = chain.checkpoint(at=start + timedelta(minutes=minute), tools_changed=changed)
+        out = prod["gw"].post("/tool-receipts", {"envelopes": [sent]})
+        assert out["results"][0]["status"] == "accepted", out
+        worker.drain()
+        return _gateway_findings(prod["api"], "tool_changed")
+
+    assert checkpoint(0) == []
+    changed = {"search_knowledge_base": ["description"]}
+    (f,) = checkpoint(1, changed)
+    assert (
+        f["severity"] == "high"
+        and "search_knowledge_base" in f["title"]
+        and f["evidence"]["tools"] == changed
+    )
+    assert prod["api"].get(page)["chain"]["tools_changed"] == changed
+    (same,) = checkpoint(2, changed)
+    assert same["id"] == f["id"] and not same["evidence"].get("cleared_at")
+    (cleared,) = checkpoint(3)
+    assert cleared["id"] == f["id"] and cleared["evidence"]["cleared_at"] and cleared["status"] == "open"
+    assert prod["api"].get(page)["chain"]["tools_changed"] == {}
+
+
 def test_the_periodic_sweep_is_scheduled(prod):
     from agentrel_api.core.db import get_engine
     from agentrel_api.workers.runner import schedule_periodic

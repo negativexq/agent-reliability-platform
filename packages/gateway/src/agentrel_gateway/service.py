@@ -4,10 +4,10 @@ signs a receipt for every call, whatever the decision. A tool is an HTTP route o
 MCP server (`mcp_servers`); the agent may call either over HTTP (`POST /tools/{tool}`) or MCP
 (`/mcp`), and both go through `invoke`.
 
-Order of a call: authenticate → decide → if only an approval is missing, read it from the system
-of record and decide again → call upstream (unless refused in `enforce` mode) → record facts from the
-answer → sign the receipt and write it to the spool → answer the agent. If the spool cannot be
-written the gateway stops taking calls: no call may happen without a receipt.
+Order of a call: authenticate → decide → if a fact the policy asks for is missing, or only an approval,
+read it from the system of record and decide again → call upstream (unless refused in `enforce`
+mode) → record facts from the answer → sign the receipt and write it to the spool → answer the
+agent. If the spool cannot be written the gateway stops taking calls: no call may happen without a receipt.
 
 State per session (facts, identity, counters) is kept in memory: run one gateway process per
 agent deployment, or the counters split between processes.
@@ -52,6 +52,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from agentrel_gateway.config import ApprovalLookup, ConfigError, GatewayConfig, McpTool, Route, resolve
 from agentrel_gateway.intents import Intents, Unresolved
 from agentrel_gateway.mcp_client import McpUpstream, UpstreamError
+from agentrel_gateway.pins import for_config as pinned_definitions
 from agentrel_gateway.proof import ProofChecker
 from agentrel_gateway.remembered import Past, Remembered
 from agentrel_gateway.spool import Record, Spool, SpoolError
@@ -272,6 +273,7 @@ class ToolGateway:
             load_policy(config.path(config.policy).read_text()), token_key=self.token_key
         )
         self.policy_digest = policy_digest(self.engine.policy)
+        self._facts_make_sense()
         self.credentials = {resolve(a.token): a for a in config.agents}
         self.subjects = None
         if (users := config.subject) is not None:
@@ -288,8 +290,9 @@ class ToolGateway:
             name: {h: resolve(v) for h, v in u.headers.items()} for name, u in config.upstreams.items()
         }
         self.platform_key = resolve(config.platform.api_key) if config.platform else None
+        pins = pinned_definitions(config)
         self.mcp = {
-            name: McpUpstream(name, server, config.path, mcp_transport)
+            name: McpUpstream(name, server, config.path, mcp_transport, pins[name] if pins else None)
             for name, server in config.mcp_servers.items()
         }
         # each MCP tool the agent may call: its server and options
@@ -321,7 +324,33 @@ class ToolGateway:
         # boundary, so another credential sending it starts its own session
         self.sessions: dict[tuple[str, str], Session] = {}
         self.clock = time.monotonic
+        self.told: dict[str, list[str]] = {}  # the changed tools the last checkpoint named
         self.rejected = 0  # envelopes the platform refused (logged, dropped from the spool)
+
+    def _facts_make_sense(self) -> None:
+        policy = self.engine.policy
+        used = [
+            fact
+            for t in policy.tools.values()
+            for fact in (
+                t.ownership and t.ownership.fact,
+                t.tenant and t.tenant.fact,
+                *(
+                    c.fact
+                    for c in (*t.constraints, *t.escalate_when, *(t.approval.when if t.approval else []))
+                ),
+            )
+            if fact
+        ]
+        for path, source in self.config.facts.items():
+            if not any(_under(path, fact) for fact in used):
+                raise ConfigError(f"fact {path!r}: no rule of the policy asks for it")
+            t = policy.tools.get(source.tool)
+            acts = t is None or t.labels is None or {"changes_state", "external_comms"} & set(t.labels)
+            if source.tool not in self.config.tools and (t is None or acts or t.critical):
+                raise ConfigError(  # a GET is a read by itself; what an MCP tool does, only the policy says
+                    f"fact {path!r}: the policy does not say with `labels` that {source.tool!r} only reads"
+                )
 
     # ------------------------------------------------------------------ the agent
 
@@ -515,6 +544,46 @@ class ToolGateway:
             "binding_digest": a.get("binding_digest"),
             "expires_at": a.get("expires_at"),
         }
+
+    async def _read_fact(
+        self,
+        path: str,
+        args: Mapping[str, Any],
+        headers: Mapping[str, str],
+        session: Session,
+    ) -> dict[str, Any]:
+        """Asks the system of record for a fact, as the agent could have. The answer goes to the observer
+        and not to the agent. What cannot be read stays unknown, and the policy refuses as before."""
+        source = self.config.facts[path]
+        wanted = source.args or {name: name for name in _PLACEHOLDER.findall(path)}
+        given = {param: args.get(arg) for param, arg in wanted.items()}
+        out: dict[str, Any] = {
+            "tool": source.tool,
+            "status": None,
+            "result_digest": None,
+            "attestation": None,
+        }
+        try:
+            if (route := self.config.tools.get(source.tool)) is not None:
+                r = await self._upstream(route, given, headers, None)
+                out |= {"status": r.status_code, "result_digest": _digest_of_body(r.content)}
+                payload = r.json() if r.is_success else None
+            else:
+                if None in given.values():
+                    return out
+                upstream, _ = self.mcp_tools[source.tool]
+                if (held := await self._as_pinned(upstream, source.tool, headers)) is not None:
+                    log.warning("a fact was not read: %s", held[0].reason)
+                    return out
+                result = await upstream.call(source.tool, given, {}, headers)
+                out |= {"status": 200, "result_digest": _result_digest(result)}
+                payload = None if result.is_error else _result_payload(result)
+        except (httpx.HTTPError, UpstreamError, KeyError, ValueError) as exc:
+            log.warning("a fact could not be read with %s: %s", source.tool, type(exc).__name__)
+            return out
+        if payload is not None:
+            self._observe(source.tool, given, payload, session)
+        return out
 
     # ------------------------------------------------------------------ receipts
 
@@ -723,16 +792,57 @@ class ToolGateway:
         async with self.lock:
             if self.broken:
                 return
-            envelope = self.chain.checkpoint()
+            changed = self.changed_tools()
+            envelope = self.chain.checkpoint(tools_changed=changed)
             try:
                 offset = self.spool.write(Record("checkpoint", self.chain.seq, self.chain.prev, envelope))
             except SpoolError as exc:
                 self._stop(exc)
                 return
+            self.told = changed
         try:
             await self.spool.flushed(offset)
         except SpoolError as exc:
             self._stop(exc)
+
+    # ------------------------------------------------------------------ pinned definitions (ADR-0039)
+
+    def changed_tools(self) -> dict[str, list[str]]:
+        return {t: parts for u in self.mcp.values() for t, parts in sorted(u.changed.items())}
+
+    async def watch_tools(self) -> None:
+        """Lists the tools of each server with pins, whether or not an agent asks, and tells the platform
+        in a checkpoint when one has changed or is again as pinned."""
+        for upstream in self.mcp.values():
+            if upstream.pins is not None:
+                try:
+                    await upstream.tools({})
+                except UpstreamError as exc:
+                    log.warning("MCP server %s: definitions not checked: %s", upstream.name, exc.message)
+        if (changed := self.changed_tools()) != self.told:
+            for tool, parts in changed.items():
+                log.error("tool %s is not as pinned (%s): refused until it is read", tool, ", ".join(parts))
+            await self.checkpoint()
+
+    async def _as_pinned(
+        self, upstream: McpUpstream, tool: str, headers: Mapping[str, str]
+    ) -> tuple[Decision, tuple[int, str, str] | None] | None:
+        """A refusal, if the server describes the tool otherwise than a person has read it. If it does not
+        answer, nobody can tell: the call does not go out, and the agent hears of the outage."""
+        if upstream.pins is None:
+            return None
+        rule, error = "tool_changed", None
+        try:
+            await upstream.tools(headers)
+        except UpstreamError as exc:
+            rule, (status, code, _) = "tool_unchecked", _UPSTREAM_ERRORS[exc.kind]
+            error = (status, code, exc.message)
+            why = f"cannot tell whether the tool is still as pinned: {exc.message}"
+        else:
+            if (parts := upstream.changed.get(tool)) is None:
+                return None
+            why = f"the server no longer describes the tool as pinned ({', '.join(parts)})"
+        return Decision("tool", "BLOCK", rule=rule, reason=why[:900], target=tool), error
 
     # ------------------------------------------------------------------ a tool call
 
@@ -776,6 +886,7 @@ class ToolGateway:
             subject = await self._subject(cred, headers, meta, path)
         except SubjectRefused as exc:
             refusal = exc
+        repinned = await self._as_pinned(mcp[0], tool, headers) if mcp else None
 
         def decide() -> Decision:
             nonlocal asked
@@ -786,6 +897,8 @@ class ToolGateway:
                 self._same_user(session, subject)
             except SubjectRefused as exc:
                 return Decision("tool", "BLOCK", rule=exc.code, reason=str(exc), target=tool)
+            if repinned is not None:
+                return repinned[0]
             # a verified user counts for the calls that carry the token, not for the session
             mine = subject.principal if subject else {}
             asked = ExecutionContext(
@@ -802,6 +915,13 @@ class ToolGateway:
         has_rule = self.engine.policy.session_risk is not None
         seen = sorted(session.guard.taint)
         decision = decide()
+        read: dict[str, dict[str, Any]] = {}  # by the fact's path, each asked for once
+        while spec and decision.missing:
+            path_of = next((p for p in self.config.facts if _under(p, decision.missing)), None)
+            if path_of is None or path_of in read:
+                break
+            read[path_of] = await self._read_fact(path_of, arguments, headers, session)
+            decision = decide()
         if spec and decision.outcome == "REQUIRE_APPROVAL":
             # looked up only for a call that is allowed but for its approval
             approval = await self._approval(spec.approval, arguments, headers)
@@ -829,6 +949,8 @@ class ToolGateway:
             "upstream": {"status": None, "latency_ms": None, "result_digest": None, "attestation": None},
             "enforced": bool(spec and spec.enforced),
         }
+        if read:  # left out otherwise, as below
+            receipt["facts_read"] = list(read.values())
         if has_rule:  # left out otherwise: a platform from before stage 4 refuses it
             receipt["session_taint"] = seen
         refused = outcome != "ALLOW" and (enforce or spec is None)
@@ -846,7 +968,9 @@ class ToolGateway:
             receipt["token_nonce"] = _token_nonce(token)
         if not refused:  # also a call that log_only lets out
             self.engine.saw(tool, session.guard)
-        if refused:
+        if refused and repinned is not None and repinned[1] is not None and rule == repinned[0].rule:
+            done = Outcome(error=repinned[1])
+        elif refused:
             done = Outcome(
                 refusal={
                     "code": "guardrail",
@@ -1098,7 +1222,13 @@ class ToolGateway:
             "backlog_bytes": self.spool.backlog(),
             "unresolved": self.unresolved.count(),
             "rejected": self.rejected,
+            "tools_changed": self.changed_tools(),
         }
+
+
+def _under(path: str, fact: str) -> bool:
+    """Whether the policy's fact is one of those under `path`: `orders.{order_id}` has its `.currency`."""
+    return fact == path or fact.startswith(path + ".")
 
 
 def _text(value: Any) -> str | None:

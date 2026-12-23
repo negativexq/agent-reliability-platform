@@ -126,7 +126,7 @@ function RegisterDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-const KIND_LABEL: Record<string, string> = { chain_event: "Receipt chain broken", receipt_gap: "Receipts missing", checkpoint_missing: "Gateway went silent", outcome_unknown: "Calls of unknown outcome" };
+const KIND_LABEL: Record<string, string> = { chain_event: "Receipt chain broken", receipt_gap: "Receipts missing", checkpoint_missing: "Gateway went silent", outcome_unknown: "Calls of unknown outcome", tool_changed: "Tool not as pinned" };
 
 export function GatewayDetail() {
   const { id = "" } = useParams();
@@ -159,6 +159,7 @@ export function GatewayDetail() {
                     ["Verified up to", <span className="tabular-nums">receipt {c.verified_seq}{c.max_seq > c.verified_seq ? ` (highest received ${c.max_seq})` : ""}</span>],
                     ["Last checkpoint", c.checkpoint_received_at ? <span>receipt {c.checkpoint_seq}, received {ago(c.checkpoint_received_at)} <span className="text-faint">({dt(c.checkpoint_received_at)})</span></span> : <span className="text-muted">none yet: the gateway has not started sending</span>],
                     ["Last batch", c.last_received_at ? ago(c.last_received_at) : "never"],
+                    ...(Object.keys(c.tools_changed ?? {}).length ? [["Refused, not as pinned", <span className="mono text-fail">{Object.entries(c.tools_changed).map(([t, parts]: any) => `${t} (${parts.join(", ")})`).join(", ")}</span>] as [string, ReactNode]] : []),
                     ...(c.gaps.length ? [["Missing", <span className="tabular-nums">{c.gaps.map((x: any) => x.from_seq === x.to_seq ? `${x.from_seq}` : `${x.from_seq}–${x.to_seq}`).join(", ")}</span>] as [string, ReactNode]] : []),
                   ]} />
                   {c.events.length > 0 && (

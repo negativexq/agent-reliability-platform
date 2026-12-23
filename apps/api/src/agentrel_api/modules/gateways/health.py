@@ -13,6 +13,8 @@ alerts, a person resolves them):
 - `outcome_unknown`: calls the gateway signed as of unknown outcome (no answer after sending:
   a timeout, or a stop) that no reconcile receipt has decided `unknown_outcome_grace_s` after
   they arrived: whether they took effect has to be checked by hand in the system of record.
+- `tool_changed`: an MCP server describes a tool otherwise than a person has read it (ADR-0039). The
+  gateway says so in its checkpoints, and refuses the tool.
 
 When the condition clears (the receipts arrive, checkpoints resume) the finding records
 `cleared_at` and stays for a person to resolve. The periodic sweep runs every few minutes.
@@ -287,6 +289,23 @@ def _unknown(db: Session, g: Gateway, now: datetime) -> None:
     )
 
 
+def _tools(db: Session, g: Gateway, now: datetime) -> None:
+    if not g.tools_changed:
+        _clear(db, g, "tool_changed", "tools", now)
+        return
+    names = ", ".join(sorted(g.tools_changed))
+    _open(
+        db,
+        g,
+        "tool_changed",
+        "tools",
+        f"{names[:200]}: the server no longer describes it as pinned",
+        "high",
+        {"tools": g.tools_changed},
+        len(g.tools_changed),
+    )
+
+
 def sweep(now: datetime | None = None, gateway_id: UUID | None = None) -> int:
     """Checks every gateway (or one); returns how many were checked. One transaction per
     gateway, under its row lock, so a sweep and an ingest batch do not interleave."""
@@ -305,6 +324,7 @@ def sweep(now: datetime | None = None, gateway_id: UUID | None = None) -> int:
             _gaps(db, g, now)
             _checkpoints(db, g, now)
             _unknown(db, g, now)
+            _tools(db, g, now)
     return len(ids)
 
 
@@ -349,6 +369,18 @@ def queue_after_ingest(
             delay_s=get_settings().unknown_outcome_grace_s + 1,
             priority=50,
         )
+
+
+def queue_tools_changed(db: Session, g: Gateway) -> None:
+    """A checkpoint named other changed tools than the one before it."""
+    queue.enqueue(
+        db,
+        JOB_KIND,
+        {"gateway_id": str(g.id)},
+        workspace_id=g.workspace_id,
+        dedupe_key=f"{JOB_KIND}:{g.id}:t{g.checkpoint_at}",
+        priority=50,
+    )
 
 
 def schedule(db: Session, at: datetime) -> None:

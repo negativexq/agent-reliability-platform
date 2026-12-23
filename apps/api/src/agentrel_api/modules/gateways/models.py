@@ -44,6 +44,8 @@ class Gateway(IdMixin, CreatedMixin, Base):
     checkpoint_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     checkpoint_received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # MCP tools that are not as pinned, by the last checkpoint: {tool: [part, ...]} (ADR-0039)
+    tools_changed: Mapped[dict[str, list[str]]] = mapped_column(JSONB, default=dict, server_default="{}")
 
 
 class GatewayKey(IdMixin, CreatedMixin, Base):

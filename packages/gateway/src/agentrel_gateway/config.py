@@ -139,6 +139,14 @@ class Reconcile(_Strict):
     settle_s: float = Field(default=60, ge=0)
 
 
+class FactSource(_Strict):
+    """Where the gateway reads a fact itself when the policy needs it and the session has not seen it."""
+
+    tool: Name  # a GET route or an MCP tool, whose answer the observer turns into the fact
+    # the lookup's argument -> the call's argument; by default the placeholders of the fact's own path
+    args: dict[str, str] | None = None
+
+
 class Route(_Strict):
     upstream: str
     method: Literal["GET", "POST", "PUT", "PATCH", "DELETE"] = "GET"
@@ -254,6 +262,10 @@ class GatewayConfig(_Strict):
     upstreams: dict[str, Upstream] = {}
     tools: dict[str, Route] = {}
     mcp_servers: dict[Name, McpServer] = {}
+    # the definitions of the MCP tools a person has read, relative to this file (`agentrel-gateway pin`)
+    tool_definitions: str | None = None
+    # facts the gateway looks up when the agent has not: {"orders.{order_id}": {tool: lookup_order}}
+    facts: dict[str, FactSource] = {}
     # Python hook `module:function(tool, args, result, session)` that records facts and the
     # caller's identity from upstream answers (ADR-0015: facts come from the system of record)
     observer: str | None = None
@@ -285,6 +297,14 @@ class GatewayConfig(_Strict):
         if self.subject is not None and (no := [a.credential_id for a in self.agents if not a.actor]):
             # a token issued to one agent must not be taken from another
             raise ValueError(f"with `subject`, every agent needs its `actor`: {', '.join(no)}")
+        for path, source in self.facts.items():
+            route = self.tools.get(source.tool)
+            if source.tool not in seen or (route is not None and route.method != "GET"):
+                raise ValueError(f"fact {path!r}: {source.tool!r} is not a GET route or an MCP tool")
+        if self.facts and self.observer is None:
+            raise ValueError("facts are read from answers by the `observer`, and there is none")
+        if self.tool_definitions is not None and not self.mcp_servers:
+            raise ValueError("tool_definitions is for the tools of mcp_servers, and there are none")
         if not seen:
             raise ValueError("configure at least one tool (tools or mcp_servers)")
         return self

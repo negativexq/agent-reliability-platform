@@ -22,6 +22,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 from starlette.routing import Route
 
+from agentrel_gateway.mcp_client import TOOLS_TTL_S
 from agentrel_gateway.mcp_server import Endpoint
 from agentrel_gateway.service import ToolGateway
 
@@ -53,6 +54,9 @@ def create_app(gw: ToolGateway, *, background: bool = True) -> FastAPI:
             if gw.unresolved.count():
                 tasks.append(asyncio.create_task(gw.reconcile()))
             tasks.append(asyncio.create_task(_every(gw.config.reconcile_s, gw.reconcile)))
+            if gw.config.tool_definitions is not None:
+                tasks.append(asyncio.create_task(gw.watch_tools()))
+                tasks.append(asyncio.create_task(_every(TOOLS_TTL_S / 2, gw.watch_tools)))
             if gw.config.platform is not None:
                 tasks.append(asyncio.create_task(_every(gw.config.platform.interval_s, gw.ship)))
         yield

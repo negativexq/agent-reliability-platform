@@ -66,9 +66,15 @@ Stated plainly so nobody mistakes them for features.
   decided (a session that went on after it closed): a decision they no longer support becomes
   `INCONCLUSIVE` again. The argument digest is kept on the span after masking: an argument with few
   possible values could be guessed from it.
-- **The gateway passes an MCP server's tool descriptions on as they come.** It does not pin them, so
-  a changed description reaches a live agent. The model proxy and `tool_definitions_stable`
-  (ADR-0031) catch the change in a test run, not in production traffic.
+- **The gateway pins tool descriptions only when it is told to**
+  ([ADR-0039](adr/0039-tool-definitions-a-person-has-read.md)). Without `tool_definitions` a changed description
+  reaches a live agent. With it, a change is noticed within a minute, a text that was harmful when somebody
+  pinned it stays, and what a tool does behind an unchanged text is not seen.
+- **A limit nobody has read stops honest calls too.** The policy refuses what it cannot decide: with a real model
+  that had no tool for the refund policy, all 30 refunds below the limit
+  ([measured](research/real-model-30.md#b2-nobody-can-read-the-limit)). Say where the gateway reads the fact
+  (`facts`, [ADR-0040](adr/0040-facts-the-gateway-reads-itself.md)). It does not read a fact again that the
+  session already has, so an amount can be as old as the last lookup.
 - **MCP through the gateway covers tool calls only** (ADR-0021 stage 5). Upstream
   attestations, tools that ask the user for input during a call (elicitation, sampling),
   resources and prompts are not passed through. The agent authenticates at the gateway with a

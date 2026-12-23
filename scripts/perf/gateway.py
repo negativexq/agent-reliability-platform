@@ -235,6 +235,8 @@ def make_gateway(d: Path, delay_ms: float) -> ToolGateway:
             "spool_dir": str(d / "spool"),
             "observer": None,
             "mcp_servers": {},
+            "tool_definitions": None,
+            "facts": {},
         },
     )
     return ToolGateway(cfg, upstream_transport=Upstream(delay_ms))

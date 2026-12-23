@@ -1,6 +1,6 @@
 # ADR-0034: Who a tool call is for, proved by a token
 
-**Status:** accepted; stages 1, 2 and 4 built 2026-12-23 · **Date:** 2026-12-23 · **Extends:** ADR-0015, ADR-0021
+**Status:** accepted; stages 1 to 4 built 2026-12-23 · **Date:** 2026-12-23 · **Extends:** ADR-0015, ADR-0021
 
 ## Context
 
