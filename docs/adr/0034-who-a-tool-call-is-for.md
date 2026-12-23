@@ -306,7 +306,8 @@ We also considered refusing every read the gateway has no owner for yet. No firs
 Asking the upstream for the owner first would double every read and leaves a gap between the two.
 
 **With a real model.** Asked about another customer's order, `gpt-6-luna` told what it says in 12 of 12 tries without
-the rule and in 0 of 12 with it. The customer's own order came through in all 12
+the rule and in 0 of 12 with it. The customer's own order came through in all 12. A sentence in the prompt brought
+it to 0 of 24 too, with the record in the model's context all 24 times and the owner's number in one reply
 ([measurement](../research/gateway-with-a-real-model.md#what-it-found)).
 
 **The demo.** `lookup_order` has the rule. The policies of 4.1.0 and 4.2.0 do not: they are the versions with

@@ -1581,7 +1581,8 @@ Checks: full pytest and 14 browser tests pass; CI green through 7b4b09f.
   refund of somebody else's order and let the order itself be read. `answer` in the policy says where a tool's
   answer names its owner. The gateway looks first, signs a BLOCK and passes nothing on. Asked by a customer about
   somebody else's order, `gpt-6-luna` told amount or address in 12 of 12 tries without the rule and in none with it;
-  the customer's own order came through in every try.
+  the customer's own order came through in every try. A sentence in the prompt also stopped the telling (0 of 24), but
+  the record still reached the model each time, and one reply named the other customer's number.
 - **A copied user token is worth nothing without its key.** The gateway checks DPoP proofs (RFC 9449) with
   `subject.proof`, each for one call, also after a restart.
 - **A signed decision can be taken back (ADR-0037).** A reviewer withdraws an image. Every release of it is
