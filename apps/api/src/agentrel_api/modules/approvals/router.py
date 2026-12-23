@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
-from agentrel_api.core.auth import Principal, reader, reviewer, writer
+from agentrel_api.core.auth import Principal, reader, require, writer
 from agentrel_api.core.db import get_db
 from agentrel_api.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from agentrel_api.core.pagination import page
@@ -180,7 +180,10 @@ def get(approval_id: UUID, db: Session = Depends(get_db), p: Principal = Depends
 
 @router.post("/approvals/{approval_id}/decide")
 def decide(
-    approval_id: UUID, body: Decision, db: Session = Depends(get_db), p: Principal = Depends(reviewer)
+    approval_id: UUID,
+    body: Decision,
+    db: Session = Depends(get_db),
+    p: Principal = Depends(require("reviewer", person=True)),
 ):
     a = _get(db, p, approval_id, lock=True)
     _expire_if_due(db, a)

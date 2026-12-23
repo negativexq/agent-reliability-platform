@@ -26,9 +26,11 @@ from agentrel_api.core.auth import (
     SESSION_COOKIE,
     TELEMETRY_SCOPE,
     Principal,
+    ends_soon,
     gateway_of,
     generate_key,
     hash_key,
+    is_full,
     model_proxy_agent_of,
     origin_allowed,
     person,
@@ -65,8 +67,10 @@ def key_out(
         "model_proxy_agent": {"id": proxy_of, "slug": agent_slug} if proxy_of else None,
         "gateway": {"id": gateway_id, "name": gateway_name} if gateway_id else None,
         "use": use_of(k.scopes),
+        "full": is_full(k.scopes),
         "created_at": k.created_at,
         "expires_at": k.expires_at,
+        "ends_soon": k.revoked_at is None and ends_soon(k.created_at, k.expires_at, utcnow()),
         "last_used_at": k.last_used_at,
         "revoked_at": k.revoked_at,
     }
@@ -328,6 +332,7 @@ def me(p: Principal = Depends(reader), db: Session = Depends(get_db)) -> dict[st
         "workspace_id": p.workspace_id,
         "api_key_id": p.api_key_id,
         "use": p.use,
+        "key_ends_at": p.key_ends_at,
         "session": _session_out(session, p.email, name, p.role)["session"] if session else None,
     }
 
@@ -502,10 +507,12 @@ class KeyIn(BaseModel):
         description="agent slug or id: a key for the proxy in front of this agent's model provider, which "
         "can only send what the proxy saw (engineer or higher)",
     )
-    use: Literal["mcp:read", "mcp:write", "ci"] | None = Field(
+    use: Literal["mcp:read", "mcp:write", "ci", "api", "full"] | None = Field(
         default=None,
-        description="a key for one use: the MCP endpoints (to read, or with the write tools), or a CI "
-        "pipeline. It cannot approve a release, decide an approval, sign in or handle keys",
+        description="what the key may do: the MCP endpoints (to read, or with the write tools), a CI "
+        "pipeline, or the whole API by its member's role (`api`, when nothing is chosen). None of these can "
+        "approve a release, decide an approval, sign in, or change members, keys and gateways. `full` can "
+        "do all of that in its member's name; only the member can make it",
     )
     expires_in_days: int | None = Field(default=None, ge=1, le=3650, description="omitted: until revoked")
 
@@ -513,6 +520,8 @@ class KeyIn(BaseModel):
     def _one_use(self) -> "KeyIn":
         if sum(map(bool, (self.telemetry_agent, self.model_proxy_agent, self.use))) > 1:
             raise ValueError("a key has one use: telemetry_agent, model_proxy_agent or use")
+        if not (self.telemetry_agent or self.model_proxy_agent or self.use):
+            self.use = "api"
         return self
 
 
@@ -551,6 +560,8 @@ def create_key(body: KeyIn, p: Principal = Depends(person), db: Session = Depend
             raise NotFound(f"agent '{ref}' not found")
     if body.use in ("mcp:write", "ci") and ROLE_RANK[membership.role] < ROLE_RANK["engineer"]:
         raise Forbidden("this key makes changes, which needs the engineer role or higher")
+    if body.use == "full" and user.id != p.user_id:
+        raise Forbidden("a full key signs in its member's name: only they can make it")
     raw = generate_key()
     k = ApiKey(
         workspace_id=p.workspace_id,
@@ -558,7 +569,7 @@ def create_key(body: KeyIn, p: Principal = Depends(person), db: Session = Depend
         name=body.name,
         prefix=raw[:11],
         key_hash=hash_key(raw),
-        scopes=[f"{scope}{agent.id}"] if agent else [body.use] if body.use else [],
+        scopes=[f"{scope}{agent.id}"] if agent else ["*" if body.use == "full" else body.use],
         expires_at=utcnow() + timedelta(days=body.expires_in_days) if body.expires_in_days else None,
     )
     db.add(k)

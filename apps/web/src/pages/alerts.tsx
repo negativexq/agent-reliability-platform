@@ -17,7 +17,7 @@ import { usePaged } from "../lib/paging";
 
 const KINDS = { webhook: "Webhook", slack: "Slack", email: "E-mail" } as const;
 type Kind = keyof typeof KINDS;
-const EVENT_LABEL: Record<string, string> = { "finding.opened": "Finding opened", "finding.acknowledged": "Finding acknowledged", "finding.resolved": "Finding resolved", "incident.opened": "Incident opened", "incident.resolved": "Incident resolved", "deployment.unhealthy": "Deployment unhealthy", "alert.test": "Test" };
+const EVENT_LABEL: Record<string, string> = { "finding.opened": "Finding opened", "finding.acknowledged": "Finding acknowledged", "finding.resolved": "Finding resolved", "incident.opened": "Incident opened", "incident.resolved": "Incident resolved", "deployment.unhealthy": "Deployment unhealthy", "key.ending": "Key ends soon", "alert.test": "Test" };
 const EVENT_ORDER = Object.keys(EVENT_LABEL);
 const byLifecycle = (events: string[]) => [...events].sort((a, b) => EVENT_ORDER.indexOf(a) - EVENT_ORDER.indexOf(b));
 const STATUS_FILTERS = ["all", "failed", "queued", "sent"] as const;
@@ -45,7 +45,7 @@ export function AlertsPage() {
     <>
       <PageHeader
         title="Alerts"
-        subtitle="Where findings, incidents and unhealthy deployments are reported: webhooks, Slack and e-mail."
+        subtitle="Where findings, incidents, unhealthy deployments and keys that end soon are reported: webhooks, Slack and e-mail."
         actions={isAdmin && <Button variant="primary" onClick={() => setChannel({})}><Plus size={13} /> Add channel</Button>}
       />
       {me.data && !isAdmin && <p className="mb-3 text-[12.5px] text-muted">Only admins can change channels and rules. You can see them and the delivery history.</p>}

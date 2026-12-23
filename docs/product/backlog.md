@@ -101,7 +101,10 @@ Future = documented, not exposed in UI until built.
 - [x] MCP tool definitions a person has read, kept by the gateway
       ([ADR-0039](../adr/0039-tool-definitions-a-person-has-read.md))
 - [x] Facts the gateway reads itself ([ADR-0040](../adr/0040-facts-the-gateway-reads-itself.md))
-- [x] Several gateways that share a session ([ADR-0041](../adr/0041-several-gateways-one-session.md))
+- [x] Several gateways that share a session ([ADR-0041](../adr/0041-several-gateways-one-session.md)), and a
+      finding when two copies do not
+- [x] API keys that cannot sign unless they were made to, and a notice before one ends
+      ([ADR-0043](../adr/0043-a-key-does-not-sign.md)); later: a sign-in for the CLI
 - [x] Retention for the model proxy's records
 - [ ] The model proxy for other providers' APIs
 - [x] Canaries in production data (honey records): a finding on any match

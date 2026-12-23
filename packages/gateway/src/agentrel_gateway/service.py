@@ -878,7 +878,11 @@ class ToolGateway:
                 return
             changed = self.changed_tools()
             try:
-                envelope = await self._signature(partial(self.chain.checkpoint, tools_changed=changed))
+                envelope = await self._signature(
+                    partial(
+                        self.chain.checkpoint, tools_changed=changed, sessions_in=self.remembered.folder()
+                    )
+                )
             except SignerUnavailable as exc:
                 # nothing is lost yet: calls wait for a checkpoint that can be signed (app.py asks again soon)
                 self.no_signer = str(exc)

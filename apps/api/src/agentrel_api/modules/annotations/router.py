@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
 
-from agentrel_api.core.auth import Principal, labeler, mcp_writer, reader, reviewer, writer
+from agentrel_api.core.auth import Principal, labeler, mcp_writer, reader, require, writer
 from agentrel_api.core.db import get_db
 from agentrel_api.core.pagination import page
 from agentrel_api.modules.agents.models import Agent, AgentVersion
@@ -283,7 +283,10 @@ def annotate(
 
 @router.post("/annotation-tasks/{task_id}/adjudicate")
 def adjudicate(
-    task_id: UUID, body: AdjudicationIn, p: Principal = Depends(reviewer), db: Session = Depends(get_db)
+    task_id: UUID,
+    body: AdjudicationIn,
+    p: Principal = Depends(require("reviewer", person=True)),
+    db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     t = service.adjudicate(db, p, task_id, body.verdict, body.score, body.comment)
     return task_out(db, t, p)

@@ -39,9 +39,7 @@ jobs:
           examples/sdk-agent/src examples/crewai-agent/src examples/langgraph-agent/src
           examples/openai-agents-agent/src examples/pydantic-ai-agent/src
       - name: Python tests (unit, integration, e2e against PostgreSQL)
-        env:
-          PYTHONPATH: .
-        run: uv run pytest -q
+        run: ./scripts/test.sh
       - name: Web build (tsc strict + vite)
         working-directory: apps/web
         run: npm ci && npm run build

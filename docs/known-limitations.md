@@ -84,8 +84,8 @@ Stated plainly so nobody mistakes them for features.
   kept and whether a route's upstream refuses calls without the gateway's token as the operator
   states them; it cannot check either.
 - **Several gateways of one agent need a shared disk** ([ADR-0041](adr/0041-several-gateways-one-session.md)).
-  Without `shared_dir` each process counts a session for itself, and nothing warns about it: two gave 60 of 60
-  sessions a second refund. With it the limits hold. A session should still stay at one gateway: the customer it identified
+  Without `shared_dir` each process counts a session for itself: two gave 60 of 60 sessions a second refund. A finding
+  says so, for gateways registered as copies of each other; two registered apart are not compared. With it the limits hold. A session should still stay at one gateway: the customer it identified
   there is unknown at the others, and a trace in two chains cannot be decided. A session is forgotten after
   `session_idle_s` without a call. A restart keeps the counters, the idempotency keys, what the session has
   seen and its user, and forgets the facts: the gateway or the agent reads them again.
@@ -337,9 +337,10 @@ Stated plainly so nobody mistakes them for features.
 - No production guardrail service, red-team generation, SSO or multi-region.
 - **API keys and console sessions only** (both stored as SHA-256; keys shown once,
   workspace-scoped). No OIDC/SAML. A key may end and may be for one use (MCP, CI, traces,
-  a model proxy; ADR-0032), but there is no finer choice of permissions, no reminder before a key
-  ends, and keys made before have full access until someone replaces them. A full key in an agent's
-  hands can do what its member can, approving a release included. The console's session
+  a model proxy; ADR-0032). A new key cannot sign for its member unless that was chosen
+  ([ADR-0043](adr/0043-a-key-does-not-sign.md)), but there is no finer choice of permissions, and keys made
+  before keep full access until someone replaces them. A full key in an agent's
+  hands can do what its member can, approving a release included; the list of keys shows which are full. The console's session
   cookie needs the console and the API on the same site (ADR-0026). Admins cannot list or end
   other members' sessions; revoking the member's keys or membership cuts them off.
 - **Whoever may write a policy can loosen it**, a `ci` key included, and a release under the looser version

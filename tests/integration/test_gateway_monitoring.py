@@ -331,6 +331,51 @@ def test_a_tool_that_is_not_as_pinned_opens_a_finding_until_it_is_again(prod, wo
     assert prod["api"].get(page)["chain"]["tools_changed"] == {}
 
 
+def test_two_copies_that_do_not_share_their_sessions_open_a_finding(prod, client, worker):
+    """Two gave 60 of 60 sessions a second refund, and nobody was told (ADR-0041)."""
+    from agentrel_api.modules.gateways import health
+
+    api, x, y = prod["api"], "a" * 32, "b" * 32
+    chains, senders = {"cs-gateway": prod["chain"]}, {"cs-gateway": prod["gw"]}
+    ids = {"cs-gateway": prod["reg"]["id"]}
+    for name in ("cs-gateway-b", "cs-gateway-c"):
+        key = Ed25519PrivateKey.generate()
+        public = {"key_id": f"{name}/1", "public_key": rc.public_key_b64(key), "custody": "kms"}
+        body = {"name": name, "agent": "customer-service", "copy_of": "cs-gateway", "keys": [public]}
+        reg = api.post("/gateways", body)
+        chains[name], senders[name] = rc.ReceiptChain(name, f"{name}/1", key), api_for(client, reg["api_key"])
+        ids[name] = reg["id"]
+    second = iter(range(60))
+    start = datetime.now(UTC) - timedelta(minutes=1)
+
+    def live() -> dict[str, dict]:
+        found = _gateway_findings(api, "sessions_not_shared")
+        return {f["gateway"]["name"]: f["evidence"] for f in found if not f["evidence"].get("cleared_at")}
+
+    def says(name: str, folder: str | None) -> dict[str, dict]:
+        """A checkpoint of one gateway, and what is open then: {gateway: evidence}."""
+        sent = chains[name].checkpoint(at=start + timedelta(seconds=next(second)), sessions_in=folder)
+        out = senders[name].post("/tool-receipts", {"envelopes": [sent]})
+        assert out["results"][0]["status"] == "accepted", out
+        worker.drain()
+        return live()
+
+    assert says("cs-gateway", None) == {}  # one that runs alone has nobody to share with
+    found = says("cs-gateway-b", None)
+    assert found["cs-gateway-b"]["folders"] == {"cs-gateway": None, "cs-gateway-b": None} and len(found) == 1
+    assert "cs-gateway-b" in says("cs-gateway", x)  # one of two is not enough
+    assert "cs-gateway-b" in says("cs-gateway-b", y)  # nor is a folder each
+    assert says("cs-gateway-b", x) == {}
+    assert list(says("cs-gateway-c", y)) == ["cs-gateway-c"]
+    assert api.get(f"/gateways/{ids['cs-gateway-c']}")["chain"]["sessions_in"] == y
+    assert says("cs-gateway-c", x) == {}
+    # the first one changes: the others are looked at, not only the one that spoke
+    assert set(says("cs-gateway", y)) == {"cs-gateway-b", "cs-gateway-c"}
+    # with nobody else running there is nothing to share
+    health.sweep(now=datetime.now(UTC) + timedelta(hours=1))
+    assert live() == {}
+
+
 def test_the_periodic_sweep_is_scheduled(prod):
     from agentrel_api.core.db import get_engine
     from agentrel_api.workers.runner import schedule_periodic

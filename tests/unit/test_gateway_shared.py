@@ -14,6 +14,7 @@ from agentrel_gateway.proof import BadProof, ProofChecker
 from agentrel_gateway.remembered import Past, Remembered, SessionBusy
 from agentrel_gateway.spool import Spool, SpoolError
 from agentrel_guardrails import SessionState, load_policy
+from agentrel_guardrails import receipts as rc
 
 import tests.unit.test_gateway_proof as dpop
 from tests.unit.test_gateway import call, receipts, reset, run
@@ -227,3 +228,53 @@ def test_a_proof_used_at_one_gateway_is_used_at_the_other(tmp_path):
     a.check(once, token, dpop.jkt(), "/tools/get_session")
     with pytest.raises(BadProof, match="used before"):
         b.check(once, token, dpop.jkt(), "/tools/get_session")
+
+
+@run
+async def test_a_checkpoint_says_which_folder_the_sessions_are_in(pair, env):  # noqa: F811
+    def said(gw):
+        key = {gw.config.signing.key_id: gw.chain.key.public_key()}
+        last = [r for r in gw.spool.pending(100)[0] if r.kind == "checkpoint"][-1]
+        return rc.open_envelope(last.envelope, key).payload
+
+    a, b = pair()
+    alone, _ = make(env, spool_dir=str(env["dir"] / "spool-alone"))
+    for gw in (a, b, alone):
+        await gw.checkpoint()
+    assert said(a)["sessions_in"] == said(b)["sessions_in"] and len(said(a)["sessions_in"]) == 32
+    assert "sessions_in" not in said(alone)  # a platform from before would refuse the field
+    # another folder is another id, whatever it is called
+    (c,) = pair(1, spool_dir=str(env["dir"] / "spool-c"), shared_dir=str(env["dir"] / "other"))
+    await c.checkpoint()
+    assert said(c)["sessions_in"] != said(a)["sessions_in"]
+    # the disk went away under the gateway, or somebody wrote something else there: it no longer says so
+    for left in (None, "no id"):
+        (env["dir"] / "shared" / "id").unlink(missing_ok=True)
+        if left:
+            (env["dir"] / "shared" / "id").write_text(left)
+        await a.checkpoint()
+        assert "sessions_in" not in said(a)
+    # the next gateway that starts there gives it a new one, and both name it
+    (d,) = pair(1, spool_dir=str(env["dir"] / "spool-d"))
+    for gw in (a, d):
+        await gw.checkpoint()
+    assert said(a)["sessions_in"] == said(d)["sessions_in"]
+
+
+def _names(folder, together, out):
+    token = rem.secrets.token_hex
+    rem.secrets.token_hex = lambda n: (time.sleep(0.2), token(n))[1]  # between the look and the write
+    together.wait(30)
+    out.put(Remembered(folder, load_policy(json.dumps(POLICY)), 60, shared=True).folder())
+
+
+def test_gateways_that_start_together_give_the_folder_one_id(tmp_path):
+    together, out = fork.Barrier(6), fork.Queue()
+    started = [fork.Process(target=_names, args=(tmp_path, together, out)) for _ in range(6)]
+    for p in started:
+        p.start()
+    ids = {out.get(timeout=30) for _ in started}
+    for p in started:
+        p.join(10)
+    assert len(ids) == 1 and None not in ids
+    assert [p.name for p in tmp_path.glob("id*")] == ["id"]  # nothing half written stays

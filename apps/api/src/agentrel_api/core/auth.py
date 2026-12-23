@@ -20,9 +20,14 @@ Keys for one use by a person's tools hold less than the person's role:
   in a coding agent's configuration opens nothing when the agent calls the REST API itself. With
   `mcp:write` it reaches the routes marked `mcp=True` (those of the write tools).
 - A **CI key** (`ci`) has at most the engineer role: it runs evaluations and asks the gate.
+- An **API key** (`api`) has its member's role. A key is this one unless it was made otherwise.
 
-None of them can approve a release, decide an approval, open a console session or handle keys,
-whoever they belong to: those are a person's. Any key may have an end (`expires_at`).
+None of them can do what a person signs for, whoever they belong to: approve a release, a policy or
+a test, decide an approval, give a verdict, open a console session, or decide who and what is trusted
+(members, keys, gateways, what an environment asks for). Such routes are marked `person=True`.
+
+A **full key** (no scope, or `*`) can do all of that in its member's name (ADR-0043). A member makes one
+for themselves. Any key may have an end (`expires_at`).
 
 The console authenticates with a **session cookie** instead (ADR-0026): a random token in an
 HttpOnly cookie, stored as its SHA-256 in `console_sessions`. A request that carries the cookie
@@ -34,11 +39,11 @@ import hashlib
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from fastapi import Depends, Header, Request
+from fastapi import Depends, Header, Request, Response
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
@@ -52,16 +57,28 @@ from agentrel_api.modules.identity.models import ROLES, ApiKey, ConsoleSession, 
 LAST_USED_RESOLUTION = timedelta(minutes=1)
 
 ROLE_RANK = {role: i for i, role in enumerate(ROLES)}  # viewer < engineer < reviewer < admin
+# How long before its end a key is said to end: two weeks, or the last quarter of a shorter life. For a
+# while after it, what still uses the key fails, and that is worth saying too.
+KEY_NOTICE, KEY_ENDED_NOTICE = timedelta(days=14), timedelta(days=7)
+KEY_ENDS_HEADER = "X-AgentRel-Key-Ends"
 TELEMETRY_SCOPE = "telemetry:"
 GATEWAY_SCOPE = "gateway:"
 MODEL_PROXY_SCOPE = "model_proxy:"
 # scope -> the highest role the key can use, whatever its member's
-USE_SCOPES = {"mcp:read": "viewer", "mcp:write": "reviewer", "ci": "engineer"}
+USE_SCOPES = {"mcp:read": "viewer", "mcp:write": "reviewer", "ci": "engineer", "api": "admin"}
 # In the ASGI scope of a request the MCP endpoints make in process (`mcp.platform`). A client
 # cannot set it: only headers, path and body come from the network.
 VIA_MCP = "agentrel.via_mcp"
 SESSION_COOKIE = "agentrel_session"
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+def notice_from(since: datetime, until: datetime) -> datetime:
+    return until - min(KEY_NOTICE, (until - since) / 4)
+
+
+def ends_soon(since: datetime, until: datetime | None, now: datetime) -> bool:
+    return until is not None and notice_from(since, until) <= now < until + KEY_ENDED_NOTICE
 
 
 def telemetry_agent_of(scopes: list[str] | None) -> UUID | None:
@@ -89,6 +106,11 @@ def use_of(scopes: list[str] | None) -> str | None:
     return next((s for s in scopes or [] if s in USE_SCOPES), None)
 
 
+def is_full(scopes: list[str] | None) -> bool:
+    """The key can sign for its member."""
+    return not any(f(scopes) for f in (use_of, telemetry_agent_of, gateway_of, model_proxy_agent_of))
+
+
 @dataclass(frozen=True)
 class Principal:
     workspace_id: UUID
@@ -103,6 +125,7 @@ class Principal:
     session_id: UUID | None = None  # set when the request came with the console's session cookie
     use: str | None = None  # one of USE_SCOPES; `role` is then already the lower one
     via_mcp: bool = False  # the request is an MCP tool's
+    key_ends_at: datetime | None = None  # the key of this request ends, and soon
 
     def has_role(self, minimum: str) -> bool:
         return ROLE_RANK[self.role] >= ROLE_RANK[minimum]
@@ -133,6 +156,7 @@ def authenticate(db: Session, raw_key: str, *, via_mcp: bool = False) -> Princip
     if key.expires_at is not None and key.expires_at <= now:
         db.commit()
         raise Unauthorized("this API key has expired: create a new one")
+    ends = key.expires_at if ends_soon(key.created_at, key.expires_at, now) else None
     use = use_of(key.scopes)
     role = min(membership.role, USE_SCOPES[use], key=ROLE_RANK.__getitem__) if use else membership.role
     if key.last_used_at is None or now - key.last_used_at >= LAST_USED_RESOLUTION:
@@ -153,6 +177,7 @@ def authenticate(db: Session, raw_key: str, *, via_mcp: bool = False) -> Princip
         model_proxy_agent_of(key.scopes),
         use=use,
         via_mcp=via_mcp,
+        key_ends_at=ends,
     )
 
 
@@ -205,14 +230,18 @@ def origin_allowed(request: Request) -> bool:
 
 
 def get_principal(
-    request: Request, authorization: str | None = Header(default=None), db: Session = Depends(get_db)
+    request: Request,
+    response: Response,
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(get_db),
 ) -> Principal:
     if authorization:
         if not authorization.lower().startswith("bearer "):
             raise Unauthorized("missing bearer API key")
-        return authenticate(
-            db, authorization.split(" ", 1)[1].strip(), via_mcp=bool(request.scope.get(VIA_MCP))
-        )
+        p = authenticate(db, authorization.split(" ", 1)[1].strip(), via_mcp=bool(request.scope.get(VIA_MCP)))
+        if p.key_ends_at:  # whoever uses a key is often not who made it, and never looks at the console
+            response.headers[KEY_ENDS_HEADER] = p.key_ends_at.isoformat()
+        return p
     token = request.cookies.get(SESSION_COOKIE)
     if not token:
         raise Unauthorized("missing bearer API key or console session")
@@ -233,7 +262,7 @@ def require(
     """`telemetry=True` marks the trace ingest endpoints, the only ones a telemetry key may call;
     `gateway=True` the receipt ingest, the only one a gateway key may call;
     `model_proxy=True` the same for a model proxy key; `mcp=True` a change an MCP key may make;
-    `person=True` what no key for one use may do, whatever its role."""
+    `person=True` what a person signs for, or what decides who can: only a session or a full key may."""
 
     def dep(request: Request, principal: Principal = Depends(get_principal)) -> Principal:
         if principal.telemetry_agent_id is not None and not telemetry:
@@ -244,7 +273,7 @@ def require(
             raise Forbidden("this is a model proxy key: it can only send what the proxy saw")
         if principal.use and person:
             raise Forbidden(
-                f"this is a key for one use ({principal.use}): it cannot do what a person signs for"
+                f"this key ({principal.use}) cannot do what a person signs for: do it in the console"
             )
         if principal.use and principal.use.startswith("mcp:"):
             if not principal.via_mcp:

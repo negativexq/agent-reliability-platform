@@ -1,6 +1,8 @@
 """Thin API client. Accepts any httpx-compatible client (tests pass FastAPI's TestClient)."""
 
+import sys
 import time
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -32,6 +34,7 @@ class ApiError(Exception):
 class Api:
     def __init__(self, http: httpx.Client, api_key: str | None = None, prefix: str = "/api/v1"):
         self.http, self.prefix = http, prefix
+        self.key_ends_at: datetime | None = None
         self.headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
 
     @classmethod
@@ -40,6 +43,7 @@ class Api:
 
     def request(self, method: str, path: str, **kw: Any) -> Any:
         r = self.http.request(method, self.prefix + path, headers=self.headers, **kw)
+        self._note_key_end(r)
         try:
             body = r.json()
         except ValueError:
@@ -47,6 +51,23 @@ class Api:
         if r.status_code >= 400:
             raise ApiError(r.status_code, body)
         return body
+
+    def _note_key_end(self, r: httpx.Response) -> None:
+        """Says once that the key ends soon: a pipeline's log is where whoever uses it looks."""
+        said = getattr(r, "headers", {}).get("X-AgentRel-Key-Ends")
+        if not said or self.key_ends_at:
+            return
+        try:
+            self.key_ends_at = datetime.fromisoformat(said)
+            days = (self.key_ends_at - datetime.now(UTC)).days
+        except (ValueError, TypeError):
+            return
+        when = f"in {days} days" if days > 1 else "tomorrow" if days == 1 else "within a day"
+        print(
+            f"warning: this API key ends on {self.key_ends_at:%Y-%m-%d}, {when}: make a new one under "
+            "Settings → API keys",
+            file=sys.stderr,
+        )
 
     def get(self, path: str, **kw: Any) -> Any:
         return self.request("GET", path, **kw)

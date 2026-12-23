@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
-from agentrel_api.core.auth import Principal, reader, require, reviewer, writer
+from agentrel_api.core.auth import Principal, reader, require, writer
 from agentrel_api.core.db import get_db
 from agentrel_api.core.errors import NotFound
 from agentrel_api.modules.agents.models import Agent, AgentVersion
@@ -274,7 +274,10 @@ def evaluate(release_id: UUID, db: Session = Depends(get_db), p: Principal = Dep
 
 @router.post("/releases/{release_id}/reviews")
 def review(
-    release_id: UUID, body: ReviewBody, db: Session = Depends(get_db), p: Principal = Depends(reviewer)
+    release_id: UUID,
+    body: ReviewBody,
+    db: Session = Depends(get_db),
+    p: Principal = Depends(require("reviewer", person=True)),
 ):
     rel = service.get_release(db, p, release_id)
     return decision_out(service.review_release(db, p, rel, body.verdict, body.comment))

@@ -122,7 +122,11 @@ if __name__ == "__main__":
     new.add_argument("email")
     new.add_argument("role", choices=list(ROLE_RANK))
     new.add_argument("workspace", nargs="?", default="demo")
-    new.add_argument("--use", choices=list(USE_SCOPES), help="a key for one use (ADR-0032)")
+    new.add_argument(
+        "--use",
+        choices=list(USE_SCOPES),
+        help="what the key may do (default: everything, signing included)",
+    )
     new.add_argument("--days", type=int, help="days until the key ends (default: until revoked)")
     args = parser.parse_args()
     if args.command == "create-key":

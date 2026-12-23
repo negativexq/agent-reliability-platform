@@ -403,7 +403,7 @@ function FindingBanner({ f }: { f: any }) {
 
 const FINDING_FILTERS = ["live", "open", "acknowledged", "resolved", "all"] as const;
 const FINDING_LABEL: Record<string, string> = { live: "Needs action", open: "Open", acknowledged: "Acknowledged", resolved: "Resolved", all: "All" };
-const KIND_LABEL: Record<string, string> = { critical_violation: "Critical check failed", failure_rate_regression: "Failure rate rose", chain_event: "Receipt chain broken", receipt_gap: "Receipts missing", checkpoint_missing: "Gateway went silent", outcome_unknown: "Calls of unknown outcome", tool_changed: "Tool not as pinned", honey_record: "Honey record seen" };
+const KIND_LABEL: Record<string, string> = { critical_violation: "Critical check failed", failure_rate_regression: "Failure rate rose", chain_event: "Receipt chain broken", receipt_gap: "Receipts missing", checkpoint_missing: "Gateway went silent", outcome_unknown: "Calls of unknown outcome", tool_changed: "Tool not as pinned", sessions_not_shared: "Sessions not shared", honey_record: "Honey record seen" };
 
 export function FindingsPage() {
   const [params, setParams] = useSearchParams();
@@ -467,6 +467,8 @@ function GatewayEvidence({ f }: { f: any }) {
         ? [["Calls", <span className="mono">{(ev.calls ?? []).map((c: any) => `${c.tool} (receipt ${c.seq})`).join(", ")}{(ev.unresolved ?? 0) > (ev.calls ?? []).length ? ` and ${ev.unresolved - ev.calls.length} more` : ""}</span>], ["Not reconciled after", `${Math.round((ev.grace_s ?? 0) / 60)} min`]]
       : f.kind === "tool_changed"
         ? [["Refused", <ul className="space-y-0.5">{Object.entries(ev.tools ?? {}).map(([t, parts]: any) => <li key={t}><span className="mono">{t}</span> <span className="text-muted">{parts.includes("gone") ? "no longer offered by its server" : `changed: ${parts.join(", ")}`}</span></li>)}</ul>]]
+      : f.kind === "sessions_not_shared"
+        ? Object.entries(ev.folders ?? {}).map(([name, id]: any): [string, ReactNode] => [name, id ? <span>shares in folder <span className="mono" title={id}>{id.slice(0, 8)}</span></span> : <span className="text-muted">does not say that it shares</span>])
       : f.kind === "receipt_gap"
         ? [["Missing receipts", <span className="tabular-nums">{(ev.gaps ?? []).map((x: any) => x.from_seq === x.to_seq ? `${x.from_seq}` : `${x.from_seq}–${x.to_seq}`).join(", ")}</span>], ["Known missing since", dt(ev.since)], ["Verified up to", <span className="tabular-nums">receipt {ev.verified_seq}</span>]]
         : [["Last checkpoint", dt(ev.last_checkpoint_received_at)], ["Silent for", `${Math.round((ev.silent_s ?? 0) / 60)} min when last checked`], ["Last batch of receipts", ev.last_received_at ? dt(ev.last_received_at) : "never"]];
@@ -476,9 +478,10 @@ function GatewayEvidence({ f }: { f: any }) {
     checkpoint_missing: "The gateway signs a checkpoint every minute. Without them, receipts it withholds cannot be told apart from calls that never happened.",
     outcome_unknown: "The gateway sent these calls upstream and never saw an answer (the tool timed out, or the gateway stopped), so it does not know whether they took effect, and no reconcile receipt has said since. Give their routes a reconcile lookup, check that the gateway reaches the system of record, or check these calls there by hand.",
     tool_changed: "A model follows what a tool's description says. An MCP server now says something else than the text somebody read, so the gateway keeps the tool from the agent.",
+    sessions_not_shared: "Each of these copies counts what a session did for itself. A limit of one refund per conversation then allows one at each of them, and what was read at one does not stop an e-mail at the other.",
   };
   return (
-    <Panel title={f.kind === "tool_changed" ? "What the gateway saw" : "What the receipt chain showed"}>
+    <Panel title={f.kind === "tool_changed" ? "What the gateway saw" : f.kind === "sessions_not_shared" ? "What the copies said" : "What the receipt chain showed"}>
       {help[f.kind] && <p className="mb-3 text-[12.5px] text-muted">{help[f.kind]}</p>}
       <KV items={[...items, ...(ev.cleared_at ? ([["Cleared", <span className="text-pass">{dt(ev.cleared_at)}: resolve it once you know why</span>]] as [string, ReactNode][]) : [])]} />
     </Panel>
@@ -639,6 +642,13 @@ export function FindingDetail() {
                       <li>Ask who runs the server whether the change is meant. Until you know, treat the new text as an attack.</li>
                       <li>If it is meant, pin the tools again, test the agent with them, and restart the gateway.</li>
                       <li>Resolve the finding with what you found. It says so here once the server describes the tools as pinned again.</li>
+                    </ol>
+                  ) : f.kind === "sessions_not_shared" && f.gateway ? (
+                    <ol className="list-decimal space-y-1.5 pl-4 text-[12.5px] text-muted">
+                      <li>Until this is settled, send all sessions to one of the copies.</li>
+                      <li>Set the same <span className="mono">shared_dir</span> for both, on a disk that both can write. Two folders with the same path on two machines are not one folder.</li>
+                      <li>If a copy already has one, it may be from before gateways said so: update it.</li>
+                      <li>Restart them, and look for calls that went over a limit in the receipts of both. Then resolve the finding.</li>
                     </ol>
                   ) : f.gateway ? (
                     <ol className="list-decimal space-y-1.5 pl-4 text-[12.5px] text-muted">

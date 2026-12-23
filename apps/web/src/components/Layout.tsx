@@ -4,6 +4,7 @@ import { BellIcon as Bell, BellRingingIcon as BellRinging, BinocularsIcon as Bin
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import { api, ApiError, config, post } from "../lib/api";
+import { LOCALE } from "../lib/format";
 import { cx, pageTitle } from "./ui";
 
 type NavItem = { to: string; label: string; icon: any; hint?: string };
@@ -155,7 +156,10 @@ function AttentionBell() {
   const items: any[] = ((q.data as any)?.fleet ?? []).filter((a: any) => a.release_status === "BLOCK" || (a.last_run?.critical_failures ?? 0) > 0);
   const fq = useQuery({ queryKey: ["findings", "bell"], queryFn: () => api("/findings?status=live&limit=20"), refetchInterval: 30_000, retry: false });
   const findings: any[] = (fq.data as any)?.items ?? [];
-  const count = items.length + findings.length;
+  // a key takes whatever uses it down with it, on a day nobody remembers
+  const kq = useQuery({ queryKey: ["api-keys"], queryFn: () => api("/api-keys"), refetchInterval: 600_000, retry: false });
+  const keys: any[] = (Array.isArray(kq.data) ? kq.data : []).filter((k: any) => k.ends_soon);
+  const count = items.length + findings.length + keys.length;
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const close = useMemo(() => () => setOpen(false), []);
@@ -182,7 +186,7 @@ function AttentionBell() {
             {count > 0 && <span className="text-[12px] text-faint tabular-nums">{count}</span>}
           </div>
           {count === 0 ? (
-            <div className="flex items-center gap-2 px-3.5 py-5 text-[13px] text-muted"><CheckCircle size={16} className="text-pass" /> No blocked releases, critical failures or production findings.</div>
+            <div className="flex items-center gap-2 px-3.5 py-5 text-[13px] text-muted"><CheckCircle size={16} className="text-pass" /> No blocked releases, critical failures, production findings or keys that end soon.</div>
           ) : (
             <ul className="max-h-[60vh] overflow-y-auto p-1">
               {findings.map((f) => (
@@ -196,6 +200,20 @@ function AttentionBell() {
                   </Link>
                 </li>
               ))}
+              {keys.map((k) => {
+                const ended = new Date(k.expires_at) <= new Date();
+                return (
+                  <li key={k.id}>
+                    <Link role="menuitem" to="/settings?tab=keys" onClick={close} className="flex items-start gap-2.5 rounded-lg px-2.5 py-2 hover:bg-subtle">
+                      <span className={cx("mt-[6px] h-2 w-2 shrink-0 rounded-full", ended ? "bg-fail" : "bg-warn")} aria-hidden />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13px] font-medium text-fg">{k.name}</span>
+                        <span className="block text-[12px] text-muted">API key of {k.user} · {ended ? "ended" : "ends"} {new Date(k.expires_at).toLocaleDateString(LOCALE, { month: "short", day: "numeric" })}</span>
+                      </span>
+                    </Link>
+                  </li>
+                );
+              })}
               {items.map((a) => {
                 const blocked = a.release_status === "BLOCK";
                 const crit = a.last_run?.critical_failures ?? 0;

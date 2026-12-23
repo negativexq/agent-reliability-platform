@@ -48,6 +48,8 @@ class Gateway(IdMixin, CreatedMixin, Base):
     last_received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # MCP tools that are not as pinned, by the last checkpoint: {tool: [part, ...]} (ADR-0039)
     tools_changed: Mapped[dict[str, list[str]]] = mapped_column(JSONB, default=dict, server_default="{}")
+    # the folder it shares its sessions in, by the last checkpoint; NULL: it named none (ADR-0041)
+    sessions_in: Mapped[str | None] = mapped_column(String(32))
 
 
 class GatewayKey(IdMixin, CreatedMixin, Base):

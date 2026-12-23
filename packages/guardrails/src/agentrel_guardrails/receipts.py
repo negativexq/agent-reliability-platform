@@ -293,6 +293,9 @@ class Checkpoint(_Strict):
         ]
         | None
     ) = None
+    # the folder this gateway shares its sessions in, by an id that is written in it (ADR-0041). Left out
+    # when it shares with nobody
+    sessions_in: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")] | None = None
 
     def model_post_init(self, _: Any) -> None:
         if (self.seq == 0) != (self.digest is None):
@@ -551,7 +554,11 @@ class ReceiptChain:
         return self._append({"kind": "reconcile", **body}, at, receipt_id)
 
     def checkpoint(
-        self, *, at: datetime | None = None, tools_changed: dict[str, list[str]] | None = None
+        self,
+        *,
+        at: datetime | None = None,
+        tools_changed: dict[str, list[str]] | None = None,
+        sessions_in: str | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "v": 1,
@@ -563,5 +570,7 @@ class ReceiptChain:
         }
         if tools_changed:
             payload["tools_changed"] = tools_changed
+        if sessions_in:
+            payload["sessions_in"] = sessions_in
         validate_payload(CHECKPOINT_TYPE, payload)
         return sign(CHECKPOINT_TYPE, _serialize(payload), self.key_id, self.key)

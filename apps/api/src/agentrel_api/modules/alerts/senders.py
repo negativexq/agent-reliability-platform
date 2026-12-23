@@ -57,6 +57,10 @@ def sign(key: str, timestamp: str, body: bytes) -> str:
 # ----------------------------------------------------------------------------- message text
 
 
+def key_title(k: dict[str, Any]) -> str:
+    return f"{k.get('what')} {k.get('name')} ends on {str(k.get('ends_at'))[:10]}"
+
+
 def subject(payload: dict[str, Any]) -> str:
     """One line: a name with a line break in it would end an e-mail's header."""
     return " ".join(_subject(payload).split())
@@ -73,6 +77,8 @@ def _subject(payload: dict[str, Any]) -> str:
     if d := payload.get("deployment"):
         where = f"{d.get('agent', {}).get('slug')} {d.get('version')} in {d.get('environment')}"
         return f"[AgentReliability] HIGH deployment unhealthy: {where}"[:250]
+    if k := payload.get("key"):
+        return f"[AgentReliability] HIGH {key_title(k)}"[:250]
     f = payload.get("finding") or {}
     verb = {"finding.opened": "", "finding.acknowledged": "acknowledged: ", "finding.resolved": "resolved: "}
     sev = str(f.get("severity", "")).upper()
@@ -90,6 +96,14 @@ def lines(payload: dict[str, Any]) -> list[str]:
             f"{what} serves {d.get('environment')} and is unhealthy",
             f"Reason: {d.get('reason')}",
             f"Deployed: {d.get('deployed_at')}",
+        ]
+        return [*out, payload["url"]] if payload.get("url") else out
+    if k := payload.get("key"):
+        out = [
+            key_title(k),
+            f"Of: {k.get('of')}" + (f" · starts with {k['prefix']}" if k.get("prefix") else ""),
+            f"Ends: {k.get('ends_at')}",
+            "What uses it stops working then. Make a new one, change it there, and revoke this one.",
         ]
         return [*out, payload["url"]] if payload.get("url") else out
     f = payload.get("finding") or {}

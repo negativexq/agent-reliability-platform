@@ -5,7 +5,9 @@ Configure `AGENTREL_API_URL` and `AGENTREL_API_KEY`. Create the key in **Setting
 keys** with the access **CI**, or with
 `uv run python -m agentrel_api.seed create-key ci@example.com engineer --use ci --days 90`. It runs
 evaluations and asks the gate, and it can never approve a release
-([ADR-0032](../adr/0032-keys-that-hold-less-than-their-member.md)). It can apply a policy and scenarios
+([ADR-0032](../adr/0032-keys-that-hold-less-than-their-member.md)). From two weeks before the key ends, every
+`agentrel` command says so on stderr. To hear it elsewhere, add an
+[alert rule](production-monitoring.md#5-alerts) for `key.ending`. The key can apply a policy and scenarios
 from git but not approve them: after a change of either, the first deployment to production waits until a
 reviewer has read it ([why](deployments.md#a-policy-and-tests-a-second-person-has-read)).
 

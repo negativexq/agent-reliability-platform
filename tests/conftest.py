@@ -29,6 +29,22 @@ from sqlalchemy import create_engine, text  # noqa: E402
 from sqlalchemy.engine import make_url  # noqa: E402
 from sqlalchemy.exc import OperationalError  # noqa: E402
 
+
+def pytest_addoption(parser):
+    parser.addoption("--part", help="i/n: every n-th test from the i-th (scripts/test.sh)")
+
+
+def pytest_collection_modifyitems(config, items):
+    if part := config.getoption("--part"):
+        i, n = map(int, part.split("/"))
+        assert 1 <= i <= n, "--part is 1/n to n/n"
+        # tests that start containers share their names and ports, so they stay in one part
+        alone = [t for t in items if t.path.name == "test_docker_deploy.py"]
+        # by place, not by name: some names hold a random value, which every process draws for itself
+        rest = [t for t in items if t.path.name != "test_docker_deploy.py"]
+        items[:] = rest[i - 1 :: n] + (alone if i == n else [])
+
+
 ADMIN = os.environ["AGENTREL_BOOTSTRAP_ADMIN_KEY"]
 REVIEWER = os.environ["AGENTREL_BOOTSTRAP_REVIEWER_KEY"]
 
@@ -74,24 +90,53 @@ def migrated():
         ).scalars()
         if names := ", ".join(f'"{t}"' for t in tables):
             c.execute(text(f"TRUNCATE {names} CASCADE"))
-    eng.dispose()
     command.downgrade(cfg, "base")
     command.upgrade(cfg, "head")
+    # nobody needs a test's rows after a power cut: a commit does not wait for the disk
+    with eng.begin() as c:
+        c.execute(text(f'ALTER DATABASE "{eng.url.database}" SET synchronous_commit = off'))
+    eng.dispose()
     return True
 
 
+def _empty(connection, tables: list[str]) -> None:
+    """What `TRUNCATE ... RESTART IDENTITY` leaves, in a fortieth of the time: it makes new files for each of
+    the 70 tables, and a test fills a few. The lock waits for a request that is still under way, as TRUNCATE
+    does, so its rows cannot come in later. `replica` keeps the triggers of insert-only tables quiet."""
+    connection.execute(text(f"LOCK TABLE {', '.join(tables)} IN ACCESS EXCLUSIVE MODE"))
+    connection.execute(text("SET LOCAL session_replication_role = replica"))
+    filled = " UNION ALL ".join(f"(SELECT '{t}' WHERE EXISTS (SELECT 1 FROM {t}))" for t in tables)
+    for t in connection.execute(text(filled)).scalars().all():
+        connection.execute(text(f"DELETE FROM {t}"))
+    used = (
+        "SELECT format('%I', sequencename) FROM pg_sequences WHERE schemaname = 'public' AND last_value > 0"
+    )
+    for q in connection.execute(text(used)).scalars().all():
+        connection.execute(text(f"ALTER SEQUENCE {q} RESTART"))
+
+
+@pytest.fixture(scope="session")
+def _one_password_hash():
+    """The seed hashes the same test password for every test, and hashing is slow on purpose."""
+    from functools import cache
+
+    from agentrel_api import seed
+
+    seed.hash_password = cache(seed.hash_password)
+
+
 @pytest.fixture
-def db(migrated):
-    """Clean database with seeded identities. TRUNCATE does not fire row triggers."""
+def db(migrated, _one_password_hash):
+    """Clean database with seeded identities."""
     from agentrel_api.core.db import get_engine
     from agentrel_api.models import Base
     from agentrel_api.seed import seed
 
-    tables = ", ".join(t.name for t in Base.metadata.sorted_tables)
+    tables = [t.name for t in Base.metadata.sorted_tables]
     for attempt in range(5):
         try:
             with get_engine().begin() as c:
-                c.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
+                _empty(c, tables)
             break
         except OperationalError as exc:
             # a page the previous browser test left open may still be asking for something

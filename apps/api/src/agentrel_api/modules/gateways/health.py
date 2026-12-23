@@ -15,6 +15,8 @@ alerts, a person resolves them):
   they arrived: whether they took effect has to be checked by hand in the system of record.
 - `tool_changed`: an MCP server describes a tool otherwise than a person has read it (ADR-0039). The
   gateway says so in its checkpoints, and refuses the tool.
+- `sessions_not_shared`: two copies of one gateway are running and do not name the same shared folder
+  (ADR-0041), so each counts a session for itself and a limit holds once per copy.
 
 When the condition clears (the receipts arrive, checkpoints resume) the finding records
 `cleared_at` and stays for a person to resolve. The periodic sweep runs every few minutes.
@@ -24,7 +26,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import String, cast, exists, func, select, text
+from sqlalchemy import String, cast, exists, func, or_, select, text
 from sqlalchemy.orm import Session, aliased
 
 from agentrel_api.core.config import get_settings
@@ -306,6 +308,40 @@ def _tools(db: Session, g: Gateway, now: datetime) -> None:
     )
 
 
+def copies(db: Session, g: Gateway) -> list[Gateway]:
+    """The gateway, the one it is a copy of and the other copies, in the order they were registered."""
+    main = g.copy_of or g.id
+    q = select(Gateway).where(or_(Gateway.id == main, Gateway.copy_of == main))
+    return list(db.scalars(q.order_by(Gateway.created_at, Gateway.id)))
+
+
+def _sessions(db: Session, g: Gateway, now: datetime) -> None:
+    """Compares a running gateway with the first running one of its group; the later one gets the finding,
+    so two copies that do not share make one."""
+    alive = timedelta(seconds=get_settings().checkpoint_max_age_s)
+    running = [
+        c for c in copies(db, g) if c.checkpoint_received_at and now - c.checkpoint_received_at <= alive
+    ]
+    first = running[0] if running else g
+    # a gateway that names no folder shares with nobody, or is from before it could say so
+    if first.id == g.id or g not in running or (g.sessions_in and g.sessions_in == first.sessions_in):
+        _clear(db, g, "sessions_not_shared", "sessions", now)
+        return
+    _open(
+        db,
+        g,
+        "sessions_not_shared",
+        "sessions",
+        f"{g.name} and {first.name} do not share their sessions",
+        "high",
+        {
+            "with": {"id": str(first.id), "name": first.name},
+            "folders": {first.name: first.sessions_in, g.name: g.sessions_in},
+        },
+        1,
+    )
+
+
 def sweep(now: datetime | None = None, gateway_id: UUID | None = None) -> int:
     """Checks every gateway (or one); returns how many were checked. One transaction per
     gateway, under its row lock, so a sweep and an ingest batch do not interleave."""
@@ -325,6 +361,7 @@ def sweep(now: datetime | None = None, gateway_id: UUID | None = None) -> int:
             _checkpoints(db, g, now)
             _unknown(db, g, now)
             _tools(db, g, now)
+            _sessions(db, g, now)
     return len(ids)
 
 
@@ -371,14 +408,15 @@ def queue_after_ingest(
         )
 
 
-def queue_tools_changed(db: Session, g: Gateway) -> None:
-    """A checkpoint named other changed tools than the one before it."""
+def queue_checkpoint_news(db: Session, g: Gateway) -> None:
+    """A checkpoint, of this gateway or of a copy, named other changed tools or another shared folder than
+    the one before it."""
     queue.enqueue(
         db,
         JOB_KIND,
         {"gateway_id": str(g.id)},
         workspace_id=g.workspace_id,
-        dedupe_key=f"{JOB_KIND}:{g.id}:t{g.checkpoint_at}",
+        dedupe_key=f"{JOB_KIND}:{g.id}:t{utcnow().isoformat()}",
         priority=50,
     )
 

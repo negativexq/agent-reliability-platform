@@ -244,7 +244,8 @@ Set it up on the **Alerts** page (admin role); everyone can read the setup and t
 - **Test** on a channel sends a test message right away and shows the receiver's answer.
 
 Events: `finding.opened`, `finding.acknowledged`, `finding.resolved`, `incident.opened`,
-`incident.resolved`, `deployment.unhealthy`. More failures on a live
+`incident.resolved`, `deployment.unhealthy`, `key.ending`. The last one comes two weeks before an API key or a gateway's
+signing key ends (in the last quarter of a life shorter than eight weeks) and again on its last day. More failures on a live
 finding do not alert again; a recurrence after resolution is a new finding and alerts. One
 event reaches a channel once, even when several rules match it.
 

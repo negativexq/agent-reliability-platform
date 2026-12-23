@@ -111,6 +111,94 @@ def test_a_ci_key_is_an_engineer_that_signs_nothing(client, api):
         assert r.status_code == 403, (path, r.text)
 
 
+ZERO = "00000000-0000-0000-0000-000000000000"
+SIGNED_FOR = [  # method, path, body: what a person signs for, and what decides who can
+    ("POST", f"/releases/{ZERO}/reviews", {"verdict": "approve", "comment": "c"}),
+    ("POST", f"/releases/{ZERO}/withdraw", {"reason": "because"}),
+    ("POST", f"/approvals/{ZERO}/decide", {"decision": "approve"}),
+    ("POST", f"/annotation-tasks/{ZERO}/annotations", {"verdict": "pass"}),
+    ("POST", f"/annotation-tasks/{ZERO}/adjudicate", {"verdict": "pass"}),
+    ("POST", f"/policy-versions/{ZERO}/approval", {}),
+    ("POST", "/auth/session", None),
+    ("POST", "/api-keys", {"name": "more", "use": "full"}),
+    ("DELETE", f"/api-keys/{ZERO}", None),
+    ("POST", "/members/invites", {"email": "mine@demo.test", "name": "me", "role": "admin"}),
+    ("POST", "/members/reviewer@agentrel.local/password-link", None),
+    ("PATCH", "/members/reviewer@agentrel.local", {"role": "admin"}),
+    ("DELETE", "/members/reviewer@agentrel.local", None),
+    ("POST", "/gateways", {"name": "mine", "agent": "scoped", "keys": []}),
+    ("POST", f"/gateways/{ZERO}/keys", {}),
+    ("POST", f"/gateways/{ZERO}/api-keys", None),
+    ("PATCH", "/environments/production", {"require_approved_tests": False}),
+]
+
+
+def test_a_key_cannot_sign_unless_it_was_made_to(client, api):
+    """The key of an admin, as it is made when nobody chose anything (ADR-0043)."""
+    made = api.post("/api-keys", {"name": "script"})
+    key = made["key"]
+    assert (made["use"], made["full"]) == ("api", False)
+    me = _http(client, key, "GET", "/me").json()
+    assert (me["role"], me["use"]) == ("admin", "api")
+    # the work of its member's role
+    r = _http(client, key, "PUT", "/scenarios", json={"yaml": SCENARIO.format(slug="by-script")})
+    assert r.status_code == 200, r.text
+    assert _http(client, key, "GET", "/alert-channels").status_code == 200
+    assert not tool(client, "save_scenario", key=key, path=WRITE, yaml=SCENARIO.format(slug="s2"))[0]
+    for method, path, body in SIGNED_FOR:
+        r = _http(client, key, method, path, json=body)
+        assert r.status_code == 403 and "person signs for" in r.text, (path, r.text)
+    # one that can has to be asked for
+    full = api.post("/api-keys", {"name": "mine", "use": "full"})
+    assert (full["use"], full["full"]) == (None, True)
+    for method, path, body in SIGNED_FOR[:3]:
+        assert _http(client, full["key"], method, path, json=body).status_code != 403, path
+    shown = {k["name"]: k["full"] for k in api.get("/api-keys")}
+    assert shown["mine"] and shown["bootstrap-admin"] and not shown["script"]
+
+
+def test_an_admin_cannot_make_a_key_that_signs_for_somebody_else(client, api):
+    body = {"name": "k", "email": "reviewer@agentrel.local"}
+    r = _http(client, ADMIN, "POST", "/api-keys", json={**body, "use": "full"})
+    assert r.status_code == 403 and "only they" in r.text
+    assert api.post("/api-keys", body)["use"] == "api"
+
+
+def test_every_change_a_reviewer_or_admin_makes_says_whether_a_key_may(client):
+    """A new route of this kind fails here until somebody has decided: `person=True`, or this list."""
+    from agentrel_api.main import app
+
+    def guards(dependant):
+        for d in dependant.dependencies:
+            names = getattr(d.call, "__code__", None)
+            if names and names.co_freevars and "person" in names.co_freevars:
+                yield dict(zip(names.co_freevars, (c.cell_contents for c in d.call.__closure__), strict=True))
+            yield from guards(d)
+
+    open_to_keys, signed = set(), set()
+    routes = [
+        r for one in app.routes for r in getattr(getattr(one, "original_router", None), "routes", [one])
+    ]
+    for route in routes:
+        for g in guards(route.dependant) if hasattr(route, "dependant") else ():
+            if route.methods & {"POST", "PUT", "PATCH", "DELETE"} and g["minimum"] in ("reviewer", "admin"):
+                (signed if g["person"] else open_to_keys).add(route.path.removeprefix("/api/v1"))
+    assert len(signed) >= 15
+    first = {"/" + path.split("/")[1] for path in open_to_keys}
+    assert first == {
+        "/agents",
+        "/alert-channels",
+        "/alert-deliveries",
+        "/alert-rules",
+        "/findings",
+        "/incidents",
+        "/model-prices",
+        "/model-providers",
+        "/traces",
+        "/workspace",
+    }
+
+
 def test_a_key_is_never_more_than_its_member(client, api, capsys):
     from agentrel_api.seed import create_key
 
@@ -129,7 +217,7 @@ def test_a_key_is_never_more_than_its_member(client, api, capsys):
 
 
 def test_a_key_ends_and_so_does_the_session_it_opened(client, api):
-    made = api.post("/api-keys", {"name": "short", "expires_in_days": 30})
+    made = api.post("/api-keys", {"name": "short", "use": "full", "expires_in_days": 30})
     key, h = made["key"], {"Authorization": f"Bearer {made['key']}"}
     assert made["expires_at"] and _http(client, key, "GET", "/agents").status_code == 200
     assert client.post("/api/v1/auth/session", headers=h).status_code == 200

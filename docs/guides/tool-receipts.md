@@ -176,7 +176,8 @@ shared_dir: /shared/cs-gateway   # a disk they all write, with file locks (local
 user_key: env:CS_USER_KEY        # the same secret for all, at least 16 characters
 ```
 
-Register the others as a copy of the first (`copy_of`, or "Another process of" in the console). Agent versions keep
+Register the others as a copy of the first (`copy_of`, or "Another process of" in the console). The platform then opens a
+[finding](#in-production) when two running copies do not share the same folder, also when each has one of its own. Agent versions keep
 declaring the first one's name. Balance on `X-Session-Id`, so that a session stays at one gateway: the limits hold
 anyway, but a trace whose calls are in two chains cannot be decided
 ([ADR-0041](../adr/0041-several-gateways-one-session.md)).
@@ -484,7 +485,8 @@ obeys a note that tells it to: the gateway refuses once the session has read an 
 
 An admin registers the gateway with the agent it serves and its public keys. `custody` is
 where the private key is kept (`file`, `kms` or `tee`), as you declare it; the platform cannot
-check it, so it is shown next to the key.
+check it, so it is shown next to the key. In a script this takes a
+[full key](../adr/0043-a-key-does-not-sign.md): whose receipts count as evidence is a person's decision.
 
 ```bash
 curl -X POST $AGENTREL_URL/api/v1/gateways -H "Authorization: Bearer $ADMIN_KEY" \
@@ -671,6 +673,7 @@ like a monitor's:
 | `checkpoint_missing` | high | no checkpoint for `AGENTREL_CHECKPOINT_MAX_AGE_S` (default 300) from a gateway that has sent them before |
 | `outcome_unknown` | high | calls of unknown outcome that no reconcile receipt decides `AGENTREL_UNKNOWN_OUTCOME_GRACE_S` (default 900) after they arrived: their route has no `reconcile` lookup, the lookup keeps failing, or the gateway lost its disk. Check them in the system of record |
 | `tool_changed` | high | an MCP server describes a tool otherwise than it was [pinned](#over-mcp). The gateway refuses the tool; the finding clears when it is as pinned again |
+| `sessions_not_shared` | high | two running copies of a gateway do not name the same shared folder in their checkpoints, so a limit per session holds once per copy ([why](../adr/0041-several-gateways-one-session.md)). It clears when they do, or when only one is left running |
 
 The job `gateway.sweep` checks every gateway every five minutes, at once when a chain event is
 stored, when a gap's grace has passed, and when a call of unknown outcome is overdue. When the condition clears (the receipts arrive,
