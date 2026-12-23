@@ -11,15 +11,19 @@ with, and the user as a keyed hash; no argument and no answer. It is written bef
 survives the process. It is not flushed to the disk, so a power loss
 can lose the last call. A file that cannot be read makes the session one whose past is not known, and the
 engine refuses what the policy limits.
+
+Several gateways of one agent can keep them in one folder (ADR-0041). Each then reads the file, decides and
+writes it while it holds the session's lock, so two calls at two gateways do not both count as the first.
 """
 
 import contextlib
+import fcntl
 import hashlib
 import json
 import logging
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -29,6 +33,11 @@ from agentrel_guardrails.policy import TAINTS
 from agentrel_gateway.spool import SpoolError
 
 log = logging.getLogger("agentrel_gateway")
+LOCK_WAIT_S = 2.0  # a lock is held for the time it takes to read a small file, decide and write it
+
+
+class SessionBusy(Exception):
+    """Another gateway holds the session and does not let go of it."""
 
 
 @dataclass
@@ -45,14 +54,43 @@ class Remembered:
         policy: GuardrailPolicy,
         idle_s: float,
         clock: Callable[[], float] = time.time,
+        shared: bool = False,
     ):
+        """`shared`: other gateways use the folder too."""
         self.dir = Path(spool_dir) / "sessions"
         self.dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.locks = self.dir.parent / "locks" if shared else None
+        if self.locks is not None:
+            self.locks.mkdir(exist_ok=True, mode=0o700)
         self.idle_s, self.clock = idle_s, clock
         self.limited = {n: t.rate_limit.per for n, t in policy.tools.items() if t.rate_limit is not None}
         for p in self.dir.iterdir():
-            if p.suffix == ".tmp" or self._idle(p):
-                p.unlink(missing_ok=True)
+            with self._lock(p.name), contextlib.suppress(FileNotFoundError):
+                if (p.suffix == ".tmp" and not shared) or self._idle(p):
+                    p.unlink()
+
+    def turn(self, credential: str, sid: str) -> contextlib.AbstractContextManager[None]:
+        """Held while the session is read, decided about and written. Nothing may be awaited in it.
+        Raises SessionBusy."""
+        return self._lock(self._path(credential, sid).name)
+
+    @contextlib.contextmanager
+    def _lock(self, name: str) -> Iterator[None]:
+        if self.locks is None:
+            yield
+            return
+        # a fixed set of files that stay: one that is removed could be locked by two at once
+        with open(self.locks / name[:2], "a") as f:
+            ends = time.monotonic() + LOCK_WAIT_S
+            while True:
+                try:
+                    fcntl.lockf(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except (BlockingIOError, PermissionError) as exc:
+                    if time.monotonic() > ends:
+                        raise SessionBusy("another gateway holds this session") from exc
+                    time.sleep(0.001)
+            yield  # closing the file lets go of it
 
     def _path(self, credential: str, sid: str) -> Path:
         # the id comes from the agent, so it is no file name
@@ -94,7 +132,7 @@ class Remembered:
         if not (any(calls.values()) or past.guard.idempotency or past.guard.taint or past.user):
             return
         path = self._path(credential, sid)
-        tmp = path.with_suffix(".tmp")
+        tmp = path.with_suffix(f".{os.getpid()}.tmp")
         try:
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -111,5 +149,7 @@ class Remembered:
             os.utime(self._path(credential, sid), (now, now))
 
     def forget(self, credential: str, sid: str) -> None:
-        with contextlib.suppress(OSError):
-            self._path(credential, sid).unlink()
+        p = self._path(credential, sid)
+        with contextlib.suppress(OSError, SessionBusy), self.turn(credential, sid):
+            if self.locks is None or self._idle(p):  # idle here, and maybe not at another gateway
+                p.unlink()

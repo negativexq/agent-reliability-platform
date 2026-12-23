@@ -273,11 +273,12 @@ def schedule(
     traces: list[tuple[str, UUID | None]],
     receipts: dict[str, int] | None = None,
     chain: int = 0,
+    source: str = "",
 ) -> int:
     """Queues a check of each trace for every enabled monitor of its agent that samples it.
     Runs inside the ingest transaction; a trace re-sent later is not queued twice. With
     `receipts` (trace id: newest receipt seq) the check is for receipts that just arrived, or
-    that the gateway's verified chain head (`chain`) just reached."""
+    that the verified chain head (`chain`) of gateway `source` just reached."""
     versions = {v for _, v in traces if v}
     if not versions:
         return 0
@@ -309,7 +310,11 @@ def schedule(
             if version and agent_of.get(version) == m.agent_id and sampled(m.id, trace_id, m.sample_rate):
                 # one job per state of the trace: a batch with new spans queues a fresh check
                 # (a new revision if the trace was already checked); a re-sent batch does not
-                state = f"r{receipts[trace_id]}v{chain}" if receipts else f"n{span_counts.get(trace_id, 0)}"
+                state = (
+                    f"r{receipts[trace_id]}v{chain}{source}"
+                    if receipts
+                    else f"n{span_counts.get(trace_id, 0)}"
+                )
                 queue.enqueue(
                     db,
                     JOB_KIND,
@@ -323,7 +328,9 @@ def schedule(
     return queued
 
 
-def recheck_after_receipts(db: Session, workspace_id: UUID, traces: dict[str, int], chain: int = 0) -> int:
+def recheck_after_receipts(
+    db: Session, workspace_id: UUID, traces: dict[str, int], chain: int = 0, source: str = ""
+) -> int:
     """A gateway ships its receipts in batches, so a trace is often checked before they arrive
     and its receipt match is undecided. Queues another check of each stored trace the receipts
     name (trace id: newest seq, so a batch counts once); `_check_once` stores a revision only
@@ -336,7 +343,8 @@ def recheck_after_receipts(db: Session, workspace_id: UUID, traces: dict[str, in
             Trace.workspace_id == workspace_id, Trace.trace_id.in_(list(traces))
         )
     ).all()
-    return schedule(db, workspace_id, [(t, v) for t, v in rows], receipts=traces, chain=chain) if rows else 0
+    named = [(t, v) for t, v in rows]
+    return schedule(db, workspace_id, named, receipts=traces, chain=chain, source=source) if rows else 0
 
 
 def _receipts_changed(latest: OnlineEvaluation, receipts: ReceiptEvidence | None) -> bool:
@@ -408,18 +416,13 @@ def receipt_evidence(db: Session, trace: Trace, spans: list[Span]) -> ReceiptEvi
     if gateway is None:
         return None
     got = _receipts_for(trace.workspace_id, gateway, trace.trace_id)
-    receipts, enforced, verified, starts = got if got is not None else ([], set(), None, [])
     as_dicts = [to_eval_dict(evidence.span_dict(s)) for s in spans]
     digests = {d["span_id"]: (d.get("attributes") or {}).get(ARGS_DIGEST) for d in as_dicts}
     ev = match_receipts(
         trace.trace_id,
         as_dicts,
         digests,
-        receipts,
-        gateway=gateway,
-        known_enforced=enforced,
-        verified_seq=verified,
-        starts=starts,
+        **(got[0] if got is not None else {"receipts": [], "gateway": gateway}),
     )
     ev.registered = got is not None
     return ev

@@ -1,0 +1,57 @@
+# ADR-0041: Several gateways, one session
+
+**Status:** accepted, built 2026-12-23 · **Date:** 2026-12-23 · **Extends:** ADR-0021, ADR-0034
+
+## Context
+
+A gateway was one process per agent. Whoever ran two of them had limits that did not hold. What a session has done
+was known to one process, and unknown there means "not yet": how often a tool was called, which idempotency keys and
+token proofs were used, whether private data was read.
+
+Tried with two real processes and a policy that allows one refund per conversation. Each got a refund for the same
+session at the same moment, with the demo backend's own checks switched off:
+
+| | sessions with two refunds | with one |
+|---|---|---|
+| two gateways, each for itself | 60 of 60 | 0 |
+| two gateways, one shared folder | 0 of 60 | 60 |
+
+## Decision
+
+**What must not be forgotten is shared; everything else stays apart.**
+
+- `shared_dir` names a folder that all gateways of the agent can write. It holds what `spool_dir` held for restarts: one
+  small file per session, and the used proofs. Facts about the customer are not in it.
+- A gateway reads the session, decides and writes it while it holds the session's lock (`lockf`). It holds it for
+  under a millisecond or so and never while it waits for a tool. A gateway that dies lets go of it. One that hangs costs the
+  others that session (`503 session_busy`), not their service.
+- Each gateway keeps its own `gateway_id`, signing key, chain and `spool_dir`. Two processes on one spool would fork the
+  chain, so the second one no longer starts.
+- End users are hashed with `user_key`, the same for all. By default the hash comes from the signing key, and those differ.
+- On the platform a gateway is registered as a **copy of** another. The agent version still declares one name. A trace is
+  matched to the chain of the copy that signed it.
+
+**Send a session to one copy.** Balance on `X-Session-Id`. The limits hold without that. But a customer who identified
+at one gateway is unknown at the other, which refuses. And a trace whose calls are in two chains is
+`INCONCLUSIVE`: each closing receipt counts its own calls, so a missing one could not be told. A call that contradicts the
+trace still fails it.
+
+## Consequences
+
+- The folder has to be one that supports locks: a local disk, or NFS version 4. If it cannot be written, every gateway
+  stops taking calls, as with its own spool.
+- The clocks of the machines have to agree to within seconds, as they already do for tokens.
+- Sharing took a `get_session` call from 7.5 to 8.7 ms (median, one Mac, local disk, 1,400 calls each).
+- A copy that is switched off for good leaves a `checkpoint_missing` finding. Nobody can tell from outside whether that
+  was meant.
+- If the receipts of a second copy arrive late, a trace can fail first and be `INCONCLUSIVE` after. That needs a session that
+  was split between copies.
+
+## Alternatives
+
+- **Redis or PostgreSQL.** Works across networks without a shared disk. It is one more service that has to be up for any
+  tool call, for a few hundred bytes per session. The folder needs nothing new. If a disk cannot be shared, this is the
+  next step; the interface is one class (`Remembered`).
+- **One shared chain.** Every receipt would wait for the slowest gateway, and one key would be in several places.
+- **Sticky sessions only.** Enough until a gateway restarts, a balancer changes its mind, or an agent picks the
+  session id to get around a limit.

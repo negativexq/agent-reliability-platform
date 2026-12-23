@@ -25,7 +25,7 @@ import os
 import re
 import stat
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import quote
@@ -54,7 +54,7 @@ from agentrel_gateway.intents import Intents, Unresolved
 from agentrel_gateway.mcp_client import McpUpstream, UpstreamError
 from agentrel_gateway.pins import for_config as pinned_definitions
 from agentrel_gateway.proof import ProofChecker
-from agentrel_gateway.remembered import Past, Remembered
+from agentrel_gateway.remembered import Past, Remembered, SessionBusy
 from agentrel_gateway.spool import Record, Spool, SpoolError
 from agentrel_gateway.subject import Subject, SubjectRefused, Verifier
 
@@ -277,7 +277,7 @@ class ToolGateway:
         self.credentials = {resolve(a.token): a for a in config.agents}
         self.subjects = None
         if (users := config.subject) is not None:
-            folder = config.path(config.spool_dir) / "proofs"
+            folder = config.path(config.shared_dir or config.spool_dir) / "proofs"
             proofs = ProofChecker(users.proof, [*users.algorithms], folder) if users.proof else None
             self.subjects = Verifier(users, config.path, subject_transport, proofs)
         if self.subjects is None and (
@@ -313,9 +313,18 @@ class ToolGateway:
             # the keys a session used are kept on disk
             if tool.idempotency is not None and tool.idempotency.key_arg in self._secret_args(name):
                 raise ConfigError(f"tool {name!r}: its idempotency key cannot be a secret argument")
-        self.remembered = Remembered(config.path(config.spool_dir), self.engine.policy, config.session_idle_s)
+        self.shared = config.shared_dir is not None
+        self.remembered = Remembered(
+            config.path(config.shared_dir or config.spool_dir),
+            self.engine.policy,
+            config.session_idle_s,
+            shared=self.shared,
+        )
         # end users in receipts: hashed with a key, so an e-mail address or number cannot be guessed
-        self._user_key = hmac.digest(key.private_bytes_raw(), b"agentrel end user", "sha256")
+        secret = resolve(config.user_key).encode() if config.user_key else key.private_bytes_raw()
+        if len(secret) < 16:
+            raise ConfigError("user_key is shorter than 16 bytes")
+        self._user_key = hmac.digest(secret, b"agentrel end user", "sha256")
         self.recovered = self._recover()
         self._start()
         self.lock = asyncio.Lock()
@@ -373,13 +382,33 @@ class ToolGateway:
         key = (cred.credential_id, sid)
         session = self.sessions.get(key)
         if session is None:
-            past = self.remembered.load(*key)
+            # shared, it is read each time a call is decided (`_turn`)
+            past = Past() if self.shared else self.remembered.load(*key)
             session = Session(sid, guard=past.guard, user=past.user, known=past.known)
             self.sessions[key] = session
         else:
             self.remembered.used(*key)
         session.used = now
         return session
+
+    @contextlib.contextmanager
+    def _turn(self, cred: Any, session: Session) -> Iterator[None]:
+        """The session as every gateway knows it, for as long as it takes to decide and `_keep` it. Nothing
+        is awaited inside. Raises SessionBusy."""
+        with self.remembered.turn(cred.credential_id, session.id):
+            if self.shared:
+                past = self.remembered.load(cred.credential_id, session.id)
+                g, now = session.guard, past.guard
+                # what this gateway knows is in the file too, unless another one found the file idle
+                g.calls, g.idempotency = {**g.calls, **now.calls}, {**g.idempotency, **now.idempotency}
+                g.taint = {**g.taint, **now.taint}
+                session.user, session.known = past.user or session.user, session.known and past.known
+            yield
+
+    def _keep(self, cred: Any, session: Session, tool: str) -> None:
+        """What the session did, before the call goes out. Raises SpoolError."""
+        self.engine.saw(tool, session.guard)
+        self.remembered.save(cred.credential_id, session.id, session.past())
 
     def _context(
         self, headers: Mapping[str, str], session: Session, meta: Mapping[str, Any] | None = None
@@ -882,6 +911,7 @@ class ToolGateway:
         subject: Subject | None = None
         refusal: SubjectRefused | None = None
         asked: ExecutionContext | None = None  # what the call was decided with
+        seen: list[str] = []  # what the session had seen before it
         try:
             subject = await self._subject(cred, headers, meta, path)
         except SubjectRefused as exc:
@@ -889,7 +919,15 @@ class ToolGateway:
         repinned = await self._as_pinned(mcp[0], tool, headers) if mcp else None
 
         def decide() -> Decision:
-            nonlocal asked
+            with self._turn(cred, session):
+                d = judge()
+                if d.outcome == "ALLOW" and spec is not None:
+                    self._keep(cred, session, tool)
+                return d
+
+        def judge() -> Decision:
+            nonlocal asked, seen
+            seen = sorted(session.guard.taint)
             try:
                 if refusal is not None:
                     raise refusal
@@ -913,24 +951,33 @@ class ToolGateway:
             return self.engine.check_tool(tool, arguments, asked, session.guard if session.known else None)
 
         has_rule = self.engine.policy.session_risk is not None
-        seen = sorted(session.guard.taint)
-        decision = decide()
+        enforce = self.config.mode == "enforce"
         read: dict[str, dict[str, Any]] = {}  # by the fact's path, each asked for once
-        while spec and decision.missing:
-            path_of = next((p for p in self.config.facts if _under(p, decision.missing)), None)
-            if path_of is None or path_of in read:
-                break
-            read[path_of] = await self._read_fact(path_of, arguments, headers, session)
+        try:
             decision = decide()
-        if spec and decision.outcome == "REQUIRE_APPROVAL":
-            # looked up only for a call that is allowed but for its approval
-            approval = await self._approval(spec.approval, arguments, headers)
-            if approval is not None:
+            while spec and decision.missing:
+                path_of = next((p for p in self.config.facts if _under(p, decision.missing)), None)
+                if path_of is None or path_of in read:
+                    break
+                read[path_of] = await self._read_fact(path_of, arguments, headers, session)
                 decision = decide()
+            if spec and decision.outcome == "REQUIRE_APPROVAL":
+                # looked up only for a call that is allowed but for its approval
+                approval = await self._approval(spec.approval, arguments, headers)
+                if approval is not None:
+                    decision = decide()
+            if not enforce and spec is not None and decision.outcome != "ALLOW":  # log_only lets it out
+                with self._turn(cred, session):
+                    self._keep(cred, session, tool)
+        except SessionBusy as exc:
+            log.error("a call was not made: %s", exc)
+            return Outcome(error=(503, "session_busy", str(exc)))
+        except SpoolError as exc:
+            self._stop(exc)
+            return Outcome(error=(503, "gateway_stopped", STOPPED))
         outcome, rule, reason = decision.outcome, decision.rule, decision.reason
         if spec is None and outcome == "ALLOW":
             outcome, rule, reason = "BLOCK", "no_route", f"no upstream route for {tool!r}"
-        enforce = self.config.mode == "enforce"
         context = self._context(headers, session, meta)
         rid = uuid4()  # chosen now: the upstream gets it with the call, the intent is filed under it
         receipt: dict[str, Any] = {
@@ -966,8 +1013,6 @@ class ToolGateway:
             token = issue_token(self.token_key, tool=tool, args=arguments, session=sid)
         if token:
             receipt["token_nonce"] = _token_nonce(token)
-        if not refused:  # also a call that log_only lets out
-            self.engine.saw(tool, session.guard)
         if refused and repinned is not None and repinned[1] is not None and rule == repinned[0].rule:
             done = Outcome(error=repinned[1])
         elif refused:
@@ -984,7 +1029,6 @@ class ToolGateway:
             try:
                 # on disk before the call can have an effect; in a thread, so the loop goes on
                 lookup = self._reconcile_entry(route, arguments, headers)
-                self.remembered.save(cred.credential_id, sid, session.past())
                 await asyncio.to_thread(self.intents.open, rid, receipt, lookup)
             except SpoolError as exc:
                 self.broken = str(exc)

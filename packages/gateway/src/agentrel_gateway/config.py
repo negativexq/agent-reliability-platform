@@ -248,7 +248,11 @@ class GatewayConfig(_Strict):
     mode: Literal["enforce", "log_only"] = "enforce"
     policy: str = Field(description="guardrail policy file (ADR-0015), relative to this file")
     signing: Signing
-    spool_dir: str
+    spool_dir: str  # this gateway's own: its chain is in it
+    # a folder that the gateways of one agent share, so that what a session did counts at each (ADR-0041)
+    shared_dir: str | None = None
+    # what end users are hashed with in receipts; by default made from the signing key
+    user_key: str | None = Field(default=None, description="env:NAME")
     checkpoint_s: float = Field(default=60, gt=0)
     # a session nobody used for this long is forgotten: its facts, identity and counters
     session_idle_s: float = Field(default=3600, gt=0)
@@ -301,6 +305,11 @@ class GatewayConfig(_Strict):
             route = self.tools.get(source.tool)
             if source.tool not in seen or (route is not None and route.method != "GET"):
                 raise ValueError(f"fact {path!r}: {source.tool!r} is not a GET route or an MCP tool")
+        if self.shared_dir is not None:
+            if self.path(self.shared_dir).resolve() == self.path(self.spool_dir).resolve():
+                raise ValueError("shared_dir is for every gateway, spool_dir for this one: give two folders")
+            if self.user_key is None:
+                raise ValueError("gateways that share sessions need the same `user_key` to know a user again")
         if self.facts and self.observer is None:
             raise ValueError("facts are read from answers by the `observer`, and there is none")
         if self.tool_definitions is not None and not self.mcp_servers:

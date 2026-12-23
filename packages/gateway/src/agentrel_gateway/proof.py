@@ -6,6 +6,7 @@ used once. A token copied from a log or a trace is then worth nothing.
 """
 
 import base64
+import contextlib
 import hashlib
 import heapq
 import json
@@ -56,10 +57,14 @@ class ProofChecker:
     """Used proofs are empty files in `folder`, so that a restart does not let one be used again."""
 
     def __init__(self, config: KeyProof, algorithms: list[str], folder: Path):
+        self.ends: list[tuple[float, str]]
         self.config, self.algorithms, self.folder = config, algorithms, folder
         self.clock: Callable[[], float] = time.time
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self.ends = [(f.stat().st_mtime + REMEMBER_S, f.name) for f in folder.iterdir()]
+        self.ends = []
+        for f in folder.iterdir():
+            with contextlib.suppress(FileNotFoundError):  # another gateway cleans the folder up too
+                self.ends.append((f.stat().st_mtime + REMEMBER_S, f.name))
         heapq.heapify(self.ends)
 
     def check(self, proof: str, token: str, bound_to: str, path: str) -> None:

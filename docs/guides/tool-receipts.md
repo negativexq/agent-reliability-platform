@@ -152,6 +152,19 @@ The receipt then says `upstream.empty` and the call counts as completed. It is t
 agent's, and only for `GET`: a change that finds nothing did not happen. Leave it out where the same service
 also answers 404 for an address it does not know.
 
+**More than one gateway process.** Without this, each counts a session's calls for itself and a limit of one
+becomes two. Give each its own `gateway_id`, signing key and `spool_dir`, and all of them:
+
+```yaml
+shared_dir: /shared/cs-gateway   # a disk they all write, with file locks (local, or NFS 4)
+user_key: env:CS_USER_KEY        # the same secret for all, at least 16 characters
+```
+
+Register the others as a copy of the first (`copy_of`, or "Another process of" in the console). Agent versions keep
+declaring the first one's name. Balance on `X-Session-Id`, so that a session stays at one gateway: the limits hold
+anyway, but a trace whose calls are in two chains cannot be decided
+([ADR-0041](../adr/0041-several-gateways-one-session.md)).
+
 **A fact the agent did not look up.** The policy decides with facts, and refuses when nobody has read them.
 Say where they come from, and the gateway reads a missing one itself before it decides:
 

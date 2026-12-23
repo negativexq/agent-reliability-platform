@@ -437,7 +437,8 @@ def _receipts_out(db: Session, e: ScenarioExecution) -> dict[str, Any] | None:
     refs = (
         db.scalars(
             select(Gateway.id).where(
-                Gateway.workspace_id == e.workspace_id, Gateway.name == summary["gateway"]
+                Gateway.workspace_id == e.workspace_id,
+                Gateway.name.in_(summary.get("copies") or [summary["gateway"]]),
             )
         ).all()
         if summary.get("gateway")
@@ -458,7 +459,7 @@ def _receipts_out(db: Session, e: ScenarioExecution) -> dict[str, Any] | None:
             .order_by(ToolReceipt.seq)
             .limit(200)
         ).all()
-        if refs and e.trace_id
+        if len(refs) == 1 and e.trace_id  # of several chains, "newer than the last one" says nothing
         else []
     )
     late: list[dict[str, Any]] = [

@@ -53,7 +53,7 @@ export function GatewaysPage() {
             <DataTable data={rows} pageSize={false} rowHref={(g: any) => `/gateways/${g.id}`}
               empty="No gateways registered. Register one to have its receipts checked and kept."
               columns={[
-                { header: "Gateway", accessorKey: "name", cell: ({ row }) => <div className="min-w-0 leading-tight"><div className="mono truncate font-medium">{row.original.name}</div><div className="truncate text-[11.5px] text-muted">agent {row.original.agent?.slug ?? "—"}</div></div> },
+                { header: "Gateway", accessorKey: "name", cell: ({ row }) => <div className="min-w-0 leading-tight"><div className="mono truncate font-medium">{row.original.name}</div><div className="truncate text-[11.5px] text-muted">agent {row.original.agent?.slug ?? "—"}{row.original.copy_of && <> · copy of {row.original.copy_of}</>}</div></div> },
                 { header: "Chain", accessorKey: "health", meta: { width: "9.5rem" }, cell: ({ row }) => <Health h={row.original.health} /> },
                 { header: "Receipts", id: "seq", meta: { width: "8rem", hideBelow: "md" }, cell: ({ row }) => <span className="tabular-nums" title="verified up to / highest received">{row.original.chain.verified_seq} / {row.original.chain.max_seq}</span> },
                 { header: "Last checkpoint", id: "cp", meta: { width: "9rem", hideBelow: "md" }, cell: ({ row }) => <span className="text-muted" title={dt(row.original.chain.checkpoint_received_at)}>{row.original.chain.checkpoint_received_at ? ago(row.original.chain.checkpoint_received_at) : "none yet"}</span> },
@@ -96,8 +96,11 @@ function RegisterDialog({ onClose }: { onClose: () => void }) {
   const agentRows: any[] = Array.isArray(agents.data) ? agents.data : (agents.data as any)?.items ?? [];
   const [name, setName] = useState("");
   const [agent, setAgent] = useState("");
+  const [copyOf, setCopyOf] = useState("");
+  const gateways = useQuery({ queryKey: ["gateways"], queryFn: () => api("/gateways") });
+  const mains: any[] = ((gateways.data as any[]) ?? []).filter((g) => g.agent?.slug === agent && !g.copy_of);
   const [key, setKey] = useState({ key_id: "", public_key: "", custody: "file" });
-  const create = useMutation({ meta: { success: "Gateway registered" }, mutationFn: () => post("/gateways", { name, agent, keys: [key] }), onSuccess: () => qc.invalidateQueries({ queryKey: ["gateways"] }) });
+  const create = useMutation({ meta: { success: "Gateway registered" }, mutationFn: () => post("/gateways", { name, agent, keys: [key], ...(copyOf ? { copy_of: copyOf } : {}) }), onSuccess: () => qc.invalidateQueries({ queryKey: ["gateways"] }) });
   const ok = /^[A-Za-z0-9._-]{1,64}$/.test(name) && agent && keyOk(key);
   return (
     <Dialog open onClose={onClose} title={create.data ? "Copy the gateway key" : "Register a tool gateway"}>
@@ -111,13 +114,21 @@ function RegisterDialog({ onClose }: { onClose: () => void }) {
         <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (ok) create.mutate(); }}>
           <Field label="Name" hint="the gateway_id in its receipts and config"><Input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="gw-pay" /></Field>
           <Field label="Agent" hint="whose tool calls go through it">
-            <Select value={agent} onChange={(e) => setAgent(e.target.value)}>
+            <Select value={agent} onChange={(e) => { setAgent(e.target.value); setCopyOf(""); }}>
               <option value="">Choose an agent</option>
               {agentRows.map((a: any) => <option key={a.id} value={a.slug}>{a.name} ({a.slug})</option>)}
             </Select>
           </Field>
+          {mains.length > 0 && (
+            <Field label="Another process of" hint="for a second copy that shares its sessions; it needs a key of its own">
+              <Select value={copyOf} onChange={(e) => setCopyOf(e.target.value)}>
+                <option value="">None, it stands alone</option>
+                {mains.map((g) => <option key={g.id} value={g.name}>{g.name}</option>)}
+              </Select>
+            </Field>
+          )}
           <KeyFields v={key} set={setKey} />
-          <p className="text-[12px] text-muted">Agent versions whose tool calls go through it declare it in their guardrail config: <span className="mono">enforcement.gateway: {name || "<name>"}</span>.</p>
+          <p className="text-[12px] text-muted">Agent versions whose tool calls go through it declare it in their guardrail config: <span className="mono">enforcement.gateway: {copyOf || name || "<name>"}</span>.</p>
           {create.error && <ErrorState error={create.error} />}
           <div className="flex justify-end gap-2"><Button type="button" onClick={onClose}>Cancel</Button><Button type="submit" variant="primary" disabled={!ok || create.isPending}>{create.isPending ? "Registering…" : "Register"}</Button></div>
         </form>
@@ -149,7 +160,7 @@ export function GatewayDetail() {
             <PageHeader
               crumbs={<Link to="/gateways" className="hover:text-fg">Tool gateways</Link>}
               title={g.name}
-              subtitle={<span className="flex flex-wrap items-center gap-3"><Health h={g.health} />{g.agent && <Link className="text-info hover:underline" to={`/agents/${g.agent.id}`}>agent {g.agent.slug}</Link>}<span>registered by {g.created_by} {ago(g.created_at)}</span></span>}
+              subtitle={<span className="flex flex-wrap items-center gap-3"><Health h={g.health} />{g.agent && <Link className="text-info hover:underline" to={`/agents/${g.agent.id}`}>agent {g.agent.slug}</Link>}{g.copy_of && <span>copy of <span className="mono">{g.copy_of}</span></span>}<span>registered by {g.created_by} {ago(g.created_at)}</span></span>}
             />
             <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1.4fr)_minmax(300px,1fr)]">
               <div className="space-y-4">
