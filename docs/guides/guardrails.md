@@ -99,8 +99,10 @@ empty list passes, since it is nobody's record.
 
 - **Only for tools that read.** The refusal comes after the call. For a refund it would say "refused" about money
   that is gone, so a policy with `answer` on a tool that changes or sends something is invalid.
-- **An error passes as it is** (HTTP 4xx and 5xx, MCP `isError`). The agent can therefore tell a record that is not
-  there from one it may not see. An upstream that puts records in its error texts is not covered.
+- **An error stays an error, without its text** (HTTP 4xx and 5xx, MCP `isError`). "ORD-300 belongs to Mehmet" is a
+  record too. The agent gets the status and "the tool failed with HTTP 409", or "the tool found nothing" where the route
+  says so (`empty_status`). The text passes if it names the owner in the same field and it is the caller. By the status the
+  agent can still tell a record that is not there from one it may not see.
 - **It believes the upstream** about whose record it is, and looks only at the fields you name.
 - If you call the engine yourself, ask `engine.check_answer(tool, answer, ctx)` after the call, with the same `ctx`.
 

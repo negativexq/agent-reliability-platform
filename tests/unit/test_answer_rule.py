@@ -227,7 +227,6 @@ class Says(httpx.AsyncBaseTransport):
         (200, b"", False),
         (200, b'"C-1001"', False),
         (302, b"C-2002", False),
-        (500, b"broken", True),
     ],
 )
 @run
@@ -272,7 +271,6 @@ async def test_the_answer_of_an_mcp_tool(env, monkeypatch, owner, passed):  # no
         ({"content": [{"customer_id": "C-1001"}, {"customer_id": "C-2002"}]}, False),
         ({"content": [{"customer_id": "C-2002"}]}, False),
         ({"content": []}, False),
-        ({"content": [{"customer_id": "C-2002"}], "is_error": True}, True),
     ],
 )
 @run
@@ -284,6 +282,85 @@ async def test_every_block_of_an_mcp_answer_counts(env, result, passed):  # noqa
     receipt = {"decision": "ALLOW"}
     done = gw._held_back("get_refund_policy", asked, Outcome(result=answer), receipt)
     assert (done.result is answer) is passed and receipt["decision"] == ("ALLOW" if passed else "BLOCK")
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "passed"),
+    [
+        (409, b"ORD-100 belongs to Mehmet, C-2002", False),
+        (500, b'{"detail": "locked by C-2002"}', False),
+        (500, b'{"customer_id": "C-2002", "detail": "locked"}', False),
+        (404, b"no such order; did you mean C-2002's ORD-300?", False),
+        (500, b"", False),
+        # it says that it is hers
+        (409, b'{"customer_id": "C-1001", "tenant_id": "acme", "detail": "on its way"}', True),
+    ],
+)
+@run
+async def test_an_error_reaches_the_agent_without_what_nobody_can_place(env, status, body, passed):  # noqa: F811
+    gw, _ = make(env)
+    await signed_in(gw, "ans-11")
+    Says(gw, status, body)
+    a = await call(gw, "ans-11", "lookup_order", {"order_id": "ORD-100"})
+    r = receipts(gw)[-1].payload
+    # still a failed call, not a refused one: the agent, and a check of its trace, see the status
+    assert (a.status, r["decision"], r["upstream"]["status"]) == (status, "ALLOW", status)
+    assert (a.body == body) is passed
+    assert r["upstream"]["result_digest"]
+    if not passed:
+        error = json.loads(a.body)["error"]
+        assert error["code"] == "upstream_error" and b"C-2002" not in a.body and b"Mehmet" not in a.body
+        found_nothing = status == 404  # the demo's gateway says that this is what its 404 means
+        assert ("the tool found nothing" in error["message"]) is found_nothing
+        assert (f"HTTP {status}" in error["message"]) is not found_nothing
+        assert "not passed on" in r["reason"] and "C-2002" not in json.dumps(r)
+    chain_ok(gw)
+
+
+@run
+async def test_an_error_of_a_tool_without_the_rule_and_in_log_only_stays_as_it_is(env):  # noqa: F811
+    body = b"held for C-2002"
+    gw, _ = make(env, mode="log_only")
+    await signed_in(gw, "ans-12")
+    Says(gw, 500, body)
+    a = await call(gw, "ans-12", "lookup_order", {"order_id": "ORD-100"})
+    assert (a.status, a.body) == (500, body)
+    assert "not passed on" in receipts(gw)[-1].payload["reason"]  # what enforce would have done
+    gw, _ = make(env, **own_policy(env, lookup_order={"answer": None}))
+    await signed_in(gw, "ans-13")
+    Says(gw, 500, body)
+    a = await call(gw, "ans-13", "lookup_order", {"order_id": "ORD-100"})
+    assert (a.status, a.body) == (500, body) and not receipts(gw)[-1].payload["reason"]
+
+
+@pytest.mark.parametrize("mode", ["enforce", "log_only"])
+@pytest.mark.parametrize("how", ["result", "protocol", "timeout"])
+@run
+async def test_an_error_of_an_mcp_tool(env, monkeypatch, how, mode):  # noqa: F811
+    from agentrel_gateway.mcp_client import McpUpstream, UpstreamError
+
+    said = "ORD-300 belongs to C-2002"
+
+    async def fails(*_):
+        if how == "result":
+            text = [types.TextContent(type="text", text=said)]
+            return types.CallToolResult(content=text, structured_content={"owner": "C-2002"}, is_error=True)
+        raise UpstreamError(how, said)
+
+    monkeypatch.setenv("CS_HELPDESK_CLIENT_SECRET", over_mcp.SECRET)
+    gw, _ = over_mcp.make(env, {"get_refund_policy": {**READS, "answer": OWNER}}, mode=mode)
+    await signed_in(gw, "ans-14")
+    monkeypatch.setattr(McpUpstream, "call", fails)
+    async with over_mcp.agent(gw, "ans-14") as c:
+        r = await c.call_tool("get_refund_policy", {})
+    signed = receipts(gw)[-1].payload
+    assert r.is_error and signed["decision"] == "ALLOW"
+    if how == "timeout":  # the gateway's own words: here they only stand in for them
+        assert said in r.model_dump_json() and signed["upstream"]["unknown"]
+        return
+    assert ("C-2002" in r.model_dump_json()) is (mode == "log_only")
+    assert "not passed on" in signed["reason"] and "C-2002" not in json.dumps(signed)
+    assert signed["upstream"].get("tool_error", False) is (how == "result")
 
 
 def test_the_platform_reads_it_as_a_call_the_gateway_refused():

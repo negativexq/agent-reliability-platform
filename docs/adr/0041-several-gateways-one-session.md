@@ -43,11 +43,30 @@ with the same path. The finding clears when they name the same id, or when only 
 Tried with two real gateways without `shared_dir`: both paid a refund for one session, and the finding was open 1.4 seconds
 later (with a checkpoint every 3 seconds; the default is one a minute). With the folder the second refund was refused and the finding cleared.
 
+### Gateways registered apart
+
+Added on 2026-12-24. The platform knew of a copy only when somebody had registered it as one, and forgetting that is the
+same mistake as forgetting `shared_dir`. Two gateways of one agent can also be meant: one for payments, one for mail. A
+finding for every such pair would be wrong most of the time, and people stop reading those.
+
+What tells the two apart is in the receipts: **a session whose calls went through both.** Then each of them decided
+with half of what the session did, whatever they are for. The finding is the same one, says how many sessions of the last
+day it was and names one. It clears when both name the same folder, when one stops, or when a day passes without such a session.
+
+- It is found after it happened, where copies are told before. A copy is still better registered as one.
+- It is looked for in the newest 5,000 receipts of each gateway, at every sweep (five minutes). With 200,000 receipts at each
+  that took 7 ms (median of 15, one Mac), and needs no index of its own.
+- The agent needs the same `credential_id` at both, because a session belongs to a credential. The platform does not check that.
+
+Tried with two real gateways, registered apart: both paid a refund for one session, and the finding named it. With the shared
+folder the second refund was refused and the finding cleared at the first checkpoint.
+
 ## Consequences
 
 - A gateway from before this says nothing about its folder, so a copy that shares counts as one that does not, until
   it is updated. Update the platform first: it refuses a checkpoint with a field it does not know.
-- The platform knows of a copy only when it is registered as one. Two gateways registered apart, for one agent, are not compared.
+- Two gateways of one agent that were registered apart are compared too, since 2026-12-24, but only once a session's calls
+  went through both. See below.
 - The folder has to be one that supports locks: a local disk, or NFS version 4. If it cannot be written, every gateway
   stops taking calls, as with its own spool.
 - The clocks of the machines have to agree to within seconds, as they already do for tokens.

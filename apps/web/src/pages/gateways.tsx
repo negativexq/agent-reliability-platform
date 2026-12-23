@@ -18,6 +18,7 @@ import { ago, dt } from "../lib/format";
 
 const HEALTH: Record<string, { tone: "pass" | "warn" | "fail" | "neutral"; label: string; help: string }> = {
   ok: { tone: "pass", label: "healthy", help: "Every receipt up to the last one is present and linked, and checkpoints arrive." },
+  not_started: { tone: "warn", label: "not started", help: "Registered, and nothing has arrived from it yet. Until it runs, no rule is applied to the agent's tool calls and no receipt is signed. After a day this opens a finding." },
   gaps: { tone: "warn", label: "receipts missing", help: "Some receipts have not arrived yet. A gap older than its grace period opens a finding." },
   silent: { tone: "warn", label: "silent", help: "The gateway stopped sending checkpoints: it may be down, or its receipts are not reaching the platform." },
   broken: { tone: "fail", label: "chain broken", help: "The chain holds something a correct gateway never sends: two receipts for one sequence number, a broken link, or a checkpoint that disagrees or goes back. Treat the key as compromised until explained." },
@@ -138,7 +139,7 @@ function RegisterDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-const KIND_LABEL: Record<string, string> = { chain_event: "Receipt chain broken", receipt_gap: "Receipts missing", checkpoint_missing: "Gateway went silent", outcome_unknown: "Calls of unknown outcome", tool_changed: "Tool not as pinned", sessions_not_shared: "Sessions not shared" };
+const KIND_LABEL: Record<string, string> = { chain_event: "Receipt chain broken", receipt_gap: "Receipts missing", checkpoint_missing: "Gateway is silent", outcome_unknown: "Calls of unknown outcome", tool_changed: "Tool not as pinned", sessions_not_shared: "Sessions not shared" };
 
 export function GatewayDetail() {
   const { id = "" } = useParams();

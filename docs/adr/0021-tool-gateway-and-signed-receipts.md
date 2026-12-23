@@ -312,6 +312,11 @@ Production traces are matched in stage 4, with the monitors.
 
 ### As built in stage 4
 
+*Since 2026-12-24 `checkpoint_missing` also opens for a gateway that never sent a checkpoint,
+`AGENTREL_GATEWAY_START_GRACE_S` (default a day) after it was registered. Before, it was shown as healthy and
+nobody was told, though a gateway that does not run is how an agent's calls go around it. Revoking its keys says
+that it is not meant to run.*
+
 - **Production traces are matched by the monitors.** A monitor checking a trace of a version
   that declares a gateway adds `trace_receipt_match`, with the digests ingest took before
   masking (the attribute `agentrel.tool.args_digest`, set by the platform only; a value the

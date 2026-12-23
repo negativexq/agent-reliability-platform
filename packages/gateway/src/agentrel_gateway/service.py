@@ -102,6 +102,11 @@ _UPSTREAM_ERRORS = {
 }
 
 
+# the errors above whose message can hold what the MCP server said
+_WITH_ITS_TEXT = {code: said for _, code, said in (_UPSTREAM_ERRORS["auth"], _UPSTREAM_ERRORS["protocol"])}
+TEXT_HELD = "its own text is not passed on, it is not established whose record it is about"
+
+
 class _BadPath(KeyError):
     """An argument that would change which address a route calls."""
 
@@ -1245,25 +1250,54 @@ class ToolGateway:
         self, tool: str, asked: ExecutionContext, done: Outcome, receipt: dict[str, Any]
     ) -> Outcome:
         """The policy's `answer` rule: whose record it is shows only in the answer. One that is not the
-        caller's is signed as a BLOCK, with the upstream's status, and does not reach the agent."""
+        caller's is signed as a BLOCK, with the upstream's status, and does not reach the agent. An error
+        stays an error, without its text."""
+        t = self.engine.policy.tools.get(tool)
+        if t is None or t.answer is None:
+            return done
         payload: Any = None
-        if done.answer is not None and done.answer.status < 400:
+        failed = done.error is not None
+        if done.answer is not None:
+            failed = done.answer.status >= 400
             with contextlib.suppress(ValueError):  # not JSON: nothing says whose it is
                 payload = json.loads(done.answer.body)
-        elif done.result is not None and not done.result.is_error:
+        elif done.result is not None:
+            failed = bool(done.result.is_error)
             # several blocks and no structured result: reading the first would vouch for the others
             if done.result.structured_content is not None or len(done.result.content) == 1:
                 payload = _result_payload(done.result)
-        else:
-            return done  # the tool failed: there is no record in it
         d = self.engine.check_answer(tool, payload, asked)
         if d.outcome == "ALLOW":
             return done
+        if failed:
+            return self._without_its_text(tool, done, receipt)
         receipt["decision"], receipt["reason"] = d.outcome, f"{d.rule}: {d.reason}"[:1000]
         if self.config.mode != "enforce":
             return done
         refusal = {"code": "guardrail", "outcome": d.outcome, "rule": d.rule, "reason": d.reason}
         return Outcome(refusal={**refusal, "approval_request": None})
+
+    def _without_its_text(self, tool: str, done: Outcome, receipt: dict[str, Any]) -> Outcome:
+        """The agent hears that the tool failed, and how, but not in the upstream's words: an error text can
+        name somebody else ("belongs to ..."), and nothing says whose it is. The call stays a failed one."""
+        enforce = self.config.mode == "enforce"
+        if done.error is not None:
+            status, code, _ = done.error
+            if code not in _WITH_ITS_TEXT:
+                return done  # the gateway's own words
+            # the receipt is kept for good, so the text does not stay in it either
+            receipt["reason"] = f"{_WITH_ITS_TEXT[code]}; {TEXT_HELD}"
+            return Outcome(error=(status, code, f"{_WITH_ITS_TEXT[code]}: {TEXT_HELD}")) if enforce else done
+        receipt["reason"] = "; ".join(filter(None, [receipt.get("reason"), TEXT_HELD]))[:1000]
+        if not enforce:
+            return done
+        if done.answer is not None:
+            route, status = self.config.tools.get(tool), done.answer.status
+            nothing = route is not None and status in route.empty_status
+            said = "the tool found nothing" if nothing else f"the tool failed with HTTP {status}"
+            return Outcome(answer=_error(status, "upstream_error", f"{said}: {TEXT_HELD}"))
+        text = types.TextContent(type="text", text=f"the tool reported an error: {TEXT_HELD}")
+        return Outcome(result=types.CallToolResult(content=[text], is_error=True))
 
     def _observe(self, tool: str, arguments: dict[str, Any], payload: Any, session: Session) -> None:
         """Lets the deployment's hook read facts from an answer. A hook that fails has observed
