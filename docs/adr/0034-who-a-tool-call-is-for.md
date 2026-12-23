@@ -62,7 +62,8 @@ They are built in the order 1, 2, 4, 3: the policy language should be complete b
 
 - The platform must be updated before the gateway. An older platform refuses the new fields.
 - A stolen token works for the stolen agent credential's holder until it ends. Keep tokens to minutes.
-  Tokens bound to a key (DPoP, mTLS) would close this and are not done.
+  A token bound to a key closes this ([below](#a-token-bound-to-a-key)), where the authorization server
+  can make one.
 - An agent can still leave the token out. Only `subject: verified` in the policy makes that a refusal.
 - `end_user` stays a hash with the gateway's key, so receipts about one user can still be matched.
 - When the authorization server's keys cannot be read, known keys work for one hour. After that every
@@ -270,3 +271,27 @@ needed a test and has it now; the other turned out to change nothing.
 - Text the user types and what the agent keeps in a memory of its own do not pass the gateway.
 - The agent's reply is not a tool call. [Canaries](../guides/evaluators.md#canaries) and the output controls look
   at that.
+
+## A token bound to a key
+
+Added on 2026-12-23. The token goes through the agent, its logs and its traces, and a copy worked for
+whoever also had the agent's credential. With `subject.proof` the gateway checks DPoP
+([RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)): the token names a key (`cnf.jkt`), and each call brings
+a JWT signed with that key, for this token (`ath`), this address (`htm`, `htu`) and this moment (`iat`),
+usable once (`jti`).
+
+- **DPoP and not mTLS.** TLS often ends at a proxy in front of the gateway, which then has to be believed
+  about the certificate. A proof goes through a proxy unchanged.
+- **The token stays in `X-Subject-Token`.** `Authorization` carries the agent's credential. This is the one
+  place where we differ from the RFC, which sends the token as `Authorization: DPoP`.
+- **A bound token is never taken as a plain one**, also by a gateway that is not configured to check it. A
+  binding of another kind (`x5t#S256`) is refused and not ignored.
+- **A used proof is a file.** In memory, a restart would let a proof be used again for a minute. The files
+  hold a hash and go away after about five minutes.
+- **The proof is checked last**, so a call refused for another reason does not use it up.
+- **The address comes from the config**, not from the `Host` header, which the caller writes.
+
+It does not help when the agent itself is taken over: whoever runs in its process can use its key. It also
+says nothing about the arguments: a proof is for a tool, and not for an amount. The gateway gives no nonces,
+so a proof made in advance counts at the moment it was made for. Over MCP the address is the same for every
+tool. A machine that loses power can forget the proofs of its last seconds.

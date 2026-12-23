@@ -51,6 +51,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from agentrel_gateway.config import ApprovalLookup, ConfigError, GatewayConfig, McpTool, Route, resolve
 from agentrel_gateway.intents import Intents, Unresolved
 from agentrel_gateway.mcp_client import McpUpstream, UpstreamError
+from agentrel_gateway.proof import ProofChecker
 from agentrel_gateway.remembered import Past, Remembered
 from agentrel_gateway.spool import Record, Spool, SpoolError
 from agentrel_gateway.subject import Subject, SubjectRefused, Verifier
@@ -70,6 +71,7 @@ META_TOOL_CALL = "agentrel/tool_call_id"
 META_EXECUTION = "agentrel/execution_id"
 META_END_USER = "agentrel/end_user"
 META_SUBJECT = "agentrel/subject_token"  # who the call is for (ADR-0034); a secret
+META_PROOF = "agentrel/subject_proof"  # that the caller holds the token's key
 META_TOKEN = "agentrel/token"  # to an enforced MCP server: the gateway's capability token
 META_RECEIPT = "agentrel/receipt"  # on the answer to the agent
 META_DECISION = "agentrel/decision"
@@ -276,9 +278,11 @@ class ToolGateway:
         )
         self.policy_digest = policy_digest(self.engine.policy)
         self.credentials = {resolve(a.token): a for a in config.agents}
-        self.subjects = (
-            Verifier(config.subject, config.path, subject_transport) if config.subject is not None else None
-        )
+        self.subjects = None
+        if (users := config.subject) is not None:
+            folder = config.path(config.spool_dir) / "proofs"
+            proofs = ProofChecker(users.proof, [*users.algorithms], folder) if users.proof else None
+            self.subjects = Verifier(users, config.path, subject_transport, proofs)
         if self.subjects is None and (
             never := [n for n, t in self.engine.policy.tools.items() if t.subject == "verified" or t.scopes]
         ):
@@ -401,6 +405,8 @@ class ToolGateway:
                 "scope": list(subject.scope),
                 "token_digest": subject.digest,
             }
+            if subject.key:  # left out otherwise, as below
+                out["proof_key"] = subject.key
             if subject.delegation:
                 out["delegation"] = list(subject.delegation)
         return out
@@ -409,7 +415,7 @@ class ToolGateway:
         return hmac.new(self._user_key, rc.jcs([subject.iss, subject.sub]), "sha256").hexdigest()
 
     async def _subject(
-        self, cred: Any, headers: Mapping[str, str], meta: Mapping[str, Any]
+        self, cred: Any, headers: Mapping[str, str], meta: Mapping[str, Any], path: str
     ) -> Subject | None:
         """The user the call's token names, None without a token. Raises SubjectRefused."""
         if self.subjects is None:
@@ -419,7 +425,8 @@ class ToolGateway:
             return None
         if not isinstance(given[0], str) or any(v != given[0] for v in given):
             raise SubjectRefused("subject_token_invalid", "the call has two tokens, or one that is no text")
-        return await self.subjects.verify(given[0], cred.actor, *cred.delegates)
+        proof = meta.get(META_PROOF, headers.get("dpop"))
+        return await self.subjects.verify(given[0], cred.actor, *cred.delegates, proof=proof, path=path)
 
     def _same_user(self, session: Session, subject: Subject | None) -> None:
         """A session is for one user: the first a token named, and the one the system of record
@@ -747,6 +754,7 @@ class ToolGateway:
     ) -> Outcome:
         """One call, from the agent's headers (and an MCP call's `_meta`) to a signed receipt."""
         headers = {k.lower(): v for k, v in headers.items()}
+        path = f"/tools/{tool}" if meta is None else "/mcp"
         meta = meta or {}
         cred = self._credential(headers)
         if cred is None:
@@ -769,7 +777,7 @@ class ToolGateway:
         subject: Subject | None = None
         refusal: SubjectRefused | None = None
         try:
-            subject = await self._subject(cred, headers, meta)
+            subject = await self._subject(cred, headers, meta, path)
         except SubjectRefused as exc:
             refusal = exc
 

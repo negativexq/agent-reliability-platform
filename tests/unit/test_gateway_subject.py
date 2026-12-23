@@ -540,6 +540,7 @@ async def test_a_chain_has_an_end(env):  # noqa: F811
         {"end_user": "u", "token_digest": "sha256:" + "0" * 64},
         {"verified": False, "end_user": "u", "delegation": ["agent://a"]},
         {"end_user": "u", "delegation": ["agent://a"]},
+        {"verified": False, "end_user": "u", "proof_key": "k"},
     ],
 )
 def test_a_receipt_cannot_half_verify_a_user(sub):

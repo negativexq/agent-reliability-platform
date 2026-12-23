@@ -148,6 +148,8 @@ class Subject(_Strict):
     actor: Short | None = None  # the token's `act.sub`
     scope: Annotated[list[Short], Field(max_length=64)] | None = None
     token_digest: Digest | None = None  # never the token
+    # the thumbprint of the key the token is bound to; the caller proved to hold it (RFC 9449)
+    proof_key: Short | None = None
     # who `actor` had its rights from, the nearest first: a record, no access was decided with it
     delegation: Annotated[list[Short], Field(min_length=1, max_length=8)] | None = None
 
@@ -155,8 +157,10 @@ class Subject(_Strict):
         named = (self.iss, self.actor, self.scope, self.token_digest)
         if self.verified and (self.end_user is None or None in named):
             raise ValueError("a verified user comes with its issuer, actor, scope and token digest")
-        if not self.verified and any(x is not None for x in (*named, self.delegation)):
-            raise ValueError("only a verified user has an issuer, actor, scope, token digest or delegation")
+        if not self.verified and any(x is not None for x in (*named, self.delegation, self.proof_key)):
+            raise ValueError(
+                "only a verified user has an issuer, actor, scope, token digest, delegation or proof key"
+            )
 
 
 class CallContext(_Strict):

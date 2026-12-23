@@ -285,6 +285,44 @@ tools:
   execute_refund: {subject: verified, scopes: [refunds:write]}   # else subject_required, scope_missing
 ```
 
+### A token that only its owner can use
+
+A copied token works for whoever has it. If your authorization server supports DPoP (RFC 9449), it can make
+the token for a key that the agent holds (`cnf.jkt` in the token). Tell the gateway its own address, and it
+asks for a proof with every call:
+
+```yaml
+subject:
+  # ...
+  proof: {url: https://gateway.example}    # required: false also takes tokens without a key
+```
+
+The proof is a small JWT, new for every call, in the `DPoP` header or in `_meta["agentrel/subject_proof"]`:
+
+```python
+proof = jwt.encode(
+    {
+        "jti": str(uuid.uuid4()),
+        "htm": "POST",
+        "htu": "https://gateway.example/tools/execute_refund",   # over MCP: https://gateway.example/mcp
+        "iat": int(time.time()),
+        "ath": base64.urlsafe_b64encode(hashlib.sha256(token.encode()).digest()).rstrip(b"=").decode(),
+    },
+    private_key, "ES256", headers={"typ": "dpop+jwt", "jwk": public_jwk},
+)
+```
+
+| The call | The receipt |
+|---|---|
+| proves the token's key | `verified: true`, and `proof_key` is the key's thumbprint |
+| has a bound token and no proof | BLOCK, `subject_proof_required` |
+| has a proof for another token, key or address, an old one, or one used before | BLOCK, `subject_proof_invalid` |
+| has a token without a key | BLOCK, `subject_proof_invalid`, unless `required: false` |
+
+A bound token is refused by a gateway without `proof`, because it cannot check it. The agent's clock may be
+10 seconds ahead and a proof is taken for 60 seconds (`max_age_s`). Update the platform before you turn this
+on: an older one refuses receipts with `proof_key`.
+
 ### Sub-agents
 
 Let a sub-agent call with a token of its own, made from the first agent's by token exchange, with only the

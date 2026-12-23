@@ -48,6 +48,25 @@ class AgentCredential(_Strict):
     delegates: list[Annotated[str, Field(min_length=1, max_length=256)]] = []
 
 
+MAX_PROOF_AGE_S = 300
+
+
+class KeyProof(_Strict):
+    """The token counts only from whoever holds the key it was made for (RFC 9449)."""
+
+    url: str = Field(description="this gateway's address, as the agent calls it")
+    max_age_s: int = Field(default=60, ge=5, le=MAX_PROOF_AGE_S)
+    # false: a token that is bound to no key is taken too, while the authorization server is changed
+    required: bool = True
+
+    @model_validator(mode="after")
+    def _an_address(self) -> "KeyProof":
+        u = urlsplit(self.url)
+        if u.scheme not in ("https", "http") or not u.hostname or u.query or u.fragment:
+            raise ValueError("proof.url is the gateway's own address, like https://gateway.example")
+        return self
+
+
 class SubjectTokens(_Strict):
     """Tokens that say who a call is for, from an authorization server the operator trusts
     (ADR-0034). The gateway verifies them and issues none."""
@@ -63,6 +82,7 @@ class SubjectTokens(_Strict):
     # what the policy's ownership rules may read from a verified token: {customer_id: sub}
     principal: dict[str, str] = {}
     tenant_claim: str | None = None
+    proof: KeyProof | None = None
 
     @model_validator(mode="after")
     def _one_source(self) -> "SubjectTokens":
@@ -142,7 +162,7 @@ class Route(_Strict):
         return self
 
 
-_BANNED_FORWARD = {"authorization", "cookie", "proxy-authorization", "x-subject-token"}
+_BANNED_FORWARD = {"authorization", "cookie", "proxy-authorization", "x-subject-token", "dpop"}
 
 
 class McpAuth(_Strict):

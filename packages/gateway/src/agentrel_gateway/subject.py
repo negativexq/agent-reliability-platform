@@ -20,6 +20,7 @@ import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agentrel_gateway.config import ConfigError, SubjectTokens
+from agentrel_gateway.proof import BadProof, ProofChecker
 
 log = logging.getLogger("agentrel_gateway")
 MAX_TOKEN_CHARS = 8192
@@ -51,6 +52,7 @@ class Subject:
     principal: dict[str, str] = field(default_factory=dict)  # what the policy's ownership rules read
     tenant: str | None = None
     delegation: tuple[str, ...] = ()  # who the actor had its rights from, the nearest first
+    key: str | None = None  # the thumbprint of the key that the caller proved to hold
 
 
 def _load(raw: bytes) -> list[tuple[str | None, jwt.PyJWK]]:
@@ -83,8 +85,9 @@ class Verifier:
         config: SubjectTokens,
         path: Callable[[str], Path],
         transport: httpx.AsyncBaseTransport | None = None,
+        proofs: ProofChecker | None = None,
     ):
-        self.config, self.transport = config, transport
+        self.config, self.transport, self.proofs = config, transport, proofs
         self.file = path(config.jwks_file) if config.jwks_file else None
         self.clock = time.monotonic
         self.keys: list[tuple[str | None, jwt.PyJWK]] = []
@@ -137,8 +140,9 @@ class Verifier:
             raise SubjectRefused("subject_token_invalid", "no known key signed the token")
         return key
 
-    async def verify(self, token: str, *actors: str) -> Subject:
-        """`actors`: the names the calling credential may act under."""
+    async def verify(self, token: str, *actors: str, proof: Any = None, path: str = "") -> Subject:
+        """`actors`: the names the calling credential may act under. `proof`: that the caller holds the
+        token's key; `path`: where on this gateway the call came in."""
 
         def bad(why: str) -> SubjectRefused:
             return SubjectRefused("subject_token_invalid", why)
@@ -173,6 +177,8 @@ class Verifier:
         actor, earlier = _actors(claims.get("act"), bad)
         if actor not in actors:
             raise SubjectRefused("subject_actor_mismatch", "the token was issued to another agent")
+        # last: a proof counts once, and a token that is refused anyway should not use it up
+        key_id = self._holder(token, claims.get("cnf"), proof, path)
         return Subject(
             iss=self.config.issuer,
             sub=sub,
@@ -182,7 +188,33 @@ class Verifier:
             principal={k: _claim(claims, c, bad) for k, c in self.config.principal.items()},
             tenant=_claim(claims, self.config.tenant_claim, bad) if self.config.tenant_claim else None,
             delegation=tuple(earlier),
+            key=key_id,
         )
+
+    def _holder(self, token: str, cnf: Any, proof: Any, path: str) -> str | None:
+        """The key the caller proved to hold. A token that says it is bound is never taken without."""
+
+        def bad(why: str) -> SubjectRefused:
+            return SubjectRefused("subject_proof_invalid", why)
+
+        if cnf is None:
+            if self.proofs is not None and self.proofs.config.required:
+                raise bad("the token is not bound to a key, and this gateway takes only bound ones")
+            return None
+        bound_to = cnf.get("jkt") if isinstance(cnf, dict) and len(cnf) == 1 else None
+        if not isinstance(bound_to, str):
+            raise bad("the token is bound in a way this gateway cannot check")
+        if self.proofs is None:
+            raise bad("the token is bound to a key, and this gateway is not configured to check it")
+        if proof is None:
+            raise SubjectRefused("subject_proof_required", "the token needs a proof from the key it is for")
+        if not isinstance(proof, str):
+            raise bad("the proof is no text")
+        try:
+            self.proofs.check(proof, token, bound_to, path)
+        except BadProof as exc:
+            raise bad(str(exc)) from exc
+        return bound_to
 
 
 _WHY: dict[type, str] = {

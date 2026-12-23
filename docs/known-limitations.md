@@ -28,8 +28,9 @@ Stated plainly so nobody mistakes them for features.
   property-testing library, so they do not shrink a failure to its smallest case.
 - **A user is only verified with a token** ([ADR-0034](adr/0034-who-a-tool-call-is-for.md)). Without one a
   receipt repeats what the agent said and says `verified: false`. An agent can leave the token out unless
-  the policy asks for it (`subject: verified`). A token is not bound to a key: whoever holds it and the
-  agent's credential can use it until it ends.
+  the policy asks for it (`subject: verified`). Without `subject.proof`, whoever holds a token and the
+  agent's credential can use it until it ends. With it, the token needs its key, which an attacker inside
+  the agent's process has as well. No authorization server's real tokens were tried, only test ones.
 - **Whether a sub-agent had too many rights is found afterwards.** The gateway refuses what a token does not
   allow, but does not compare it with the token before it: the standard leaves that to the authorization
   server. `delegation_narrowing` compares them from the receipts, and gives no verdict when an agent in the
