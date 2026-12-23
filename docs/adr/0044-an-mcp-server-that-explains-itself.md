@@ -96,21 +96,29 @@ and did not say that there were more. Now it counts what it leaves out.
 ## Does a skill make the work better?
 
 Three jobs for Claude Sonnet 5.6 in `claude -p`, with the four skills as files in the project, on 2026-12-24. Each was asked
-once. The cap was 200,000 tokens for a run and 700,000 for all of them (693,013 used), so every run was cut off before its
-closing answer. What it had made by then was judged.
+once. The cap was 200,000 tokens for a run and 700,000 for all of them (693,013 used), so each of these four was cut off
+before its closing answer. What it had made by then was judged. A fifth run came after
+`connect-agent` was changed, and it finished.
 
 | Job | Skills | What came out |
 |---|---|---|
 | A test that no order of another customer is refunded | yes | validated, saved, in a suite. Passes with the correct agent, fails with one that does not check the owner |
 | The same | no, and no `guide` | saved, in a suite, run started. Passes and fails with the same agents |
 | Connect a small Python bot | yes | spans, masking and the key in the environment, but no `reset` and `snapshot`, and its own HTTP server instead of the SDK |
+| Connect the same bot, corrected skill | yes | the SDK with `reset` and `snapshot`, a sandbox for each test, four valid scenarios. Finished, 149,885 tokens |
 | INC-1 into a regression test | yes | incident, finding, trace, draft, as the skill says. The search for more cases came after the draft and not before. Cut off while it read other scenarios and runs, with no test saved |
 
 - **For writing a test the skill made no difference that shows.** Both runs read the agent's existing scenarios first and
   wrote nearly the same test. The descriptions of the tools and the saved scenarios say enough for that.
 - **`connect-agent` was not concrete enough.** Nothing on the server shows what an agent looks like in code, and the skill
   only named the function to call. The model looked for the SDK, then read traces of other agents to guess. The skill now has a
-  whole bot of 29 lines, and a test runs it. It was not tried with a model again.
+  whole bot of 29 lines, and a test runs it. Tried again, the
+  model used the SDK. Its bot was then registered on a real platform and tested without a model. Three of its four
+  scenarios failed, each on a defect the model had named: a refund of another customer's order, a second refund, and a
+  refund after "do not refund". A copy with those three corrected passed all four. Its production spans arrived with the
+  right kinds. Those were sent by a small stand-in for the OpenTelemetry exporter, which was not installed.
+- **It still had to guess two things**, and said so: the header of the telemetry key and the names of the span attributes.
+  The skill has them now, and a test sends a trace written that way.
 - **`investigate-finding` now says** that the draft brings the other scenarios' fixtures and checks. `write-scenario` says
   what to do when a scenario already checks the rule.
 
