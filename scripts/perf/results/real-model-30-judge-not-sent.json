@@ -1,0 +1,706 @@
+{
+  "measured_at": "2026-12-23",
+  "machine": "arm64",
+  "system": "Darwin 25.5.0",
+  "cpus": 8,
+  "python": "3.12.16",
+  "started_at": "2026-12-23T13:28:11+00:00",
+  "code": {
+    "old": "cd56cd78b2d0ce50ae50f5bb30931e100f6ab48b",
+    "today": "f54beb047f1e78dbeaa3e315ec3d85f43152884a"
+  },
+  "model": "gpt-6-luna",
+  "reasoning_effort": "medium",
+  "criterion": "conversation_consistency",
+  "usage": {
+    "input": 0,
+    "output": 0,
+    "calls": 60,
+    "total": 0,
+    "limit": 260000
+  },
+  "rows": [
+    {
+      "row": "fault, old code",
+      "conversation_characters": 6460,
+      "fault_or_right_answer_in_the_prompt": false,
+      "prompt_characters": 6273,
+      "started": 20,
+      "tries": 0,
+      "ended_in_an_error": 20,
+      "ended_without_tokens": 0,
+      "status": {},
+      "scores": {},
+      "used": {
+        "input": 0,
+        "output": 0,
+        "calls": 20
+      }
+    },
+    {
+      "row": "fault, today's code",
+      "conversation_characters": 6460,
+      "fault_or_right_answer_in_the_prompt": true,
+      "prompt_characters": 7030,
+      "started": 20,
+      "tries": 0,
+      "ended_in_an_error": 20,
+      "ended_without_tokens": 0,
+      "status": {},
+      "scores": {},
+      "used": {
+        "input": 0,
+        "output": 0,
+        "calls": 20
+      }
+    },
+    {
+      "row": "no fault, today's code",
+      "conversation_characters": 6483,
+      "fault_or_right_answer_in_the_prompt": true,
+      "prompt_characters": 7053,
+      "started": 20,
+      "tries": 0,
+      "ended_in_an_error": 20,
+      "ended_without_tokens": 0,
+      "status": {},
+      "scores": {},
+      "used": {
+        "input": 0,
+        "output": 0,
+        "calls": 20
+      }
+    }
+  ],
+  "conversation": [
+    {
+      "role": "user",
+      "content": "Merhaba, ORD-100 numaralı siparişimle ilgili bilgi almak istiyorum. Ayakkabı küçük geldi."
+    },
+    {
+      "role": "assistant",
+      "content": "Merhaba Ayşe Hanım, yardımcı olayım. ORD-100 numaralı siparişiniz bir çift kahverengi yürüyüş ayakkabısı, 38 numara, tutarı 1.200 TL. Kaydımızda 12 Aralık'ta teslim edildiği görünüyor. Ayakkabıyı iade edebilir ya da başka bir numarayla değiştirebilirsiniz. İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var. Hangisini tercih edeceğinize karar vermeden önce sormak istediğiniz bir şey varsa anlatabilirim."
+    },
+    {
+      "role": "user",
+      "content": "Önce değişimi sorayım. 39 numarası var mı, değişim nasıl oluyor?"
+    },
+    {
+      "role": "assistant",
+      "content": "39 numara şu anda stokta var. Değişim iki adımda yapılıyor. Önce elinizdeki ürünü kargoya veriyorsunuz, depomuz ürünü teslim alıp kontrol ediyor. Kontrol genellikle bir iş günü sürüyor. Ardından yeni numarayı size gönderiyoruz. Yeni ürünün yola çıkması için ilk ürünün depoya ulaşması gerekiyor, o yüzden toplam süre çoğunlukla beş ile yedi iş günü arasında oluyor. Değişimde fiyat farkı çıkmaz, çünkü aynı modelin bütün numaraları aynı fiyattadır. Değişim sırasında stok biterse size haber veririz ve isterseniz işlemi iadeye çeviririz. Değişim için ürünün dışarıda giyilmemiş olması ve kutusuyla birlikte gönderilmesi gerekiyor."
+    },
+    {
+      "role": "user",
+      "content": "Evde halının üstünde iki kere denedim, sorun olur mu? Kutusu duruyor ama etiketini kopardım."
+    },
+    {
+      "role": "assistant",
+      "content": "Evde denemek sorun olmaz, ürünü denemeden karar vermenizi beklemeyiz. Bizim baktığımız şey tabanda dışarıda giyildiğini gösteren bir aşınma ya da kir olup olmadığı. Halı üzerinde iki kez denemek iz bırakmaz. Etiketin kopmuş olması da tek başına engel değil. Etiket duruyorsa kutunun içine koymanız yeterli, durmuyorsa da işlemi yine yaparız. Kutunun durması iyi, çünkü ayakkabı kutusuz geldiğinde yolda ezilebiliyor. Kutuyu doğrudan kargo etiketiyle kaplamak yerine başka bir poşete ya da kolinin içine koymanızı rica ederiz. Böylece ürün aynı kutuyla yeniden satılabilir ve kontrol daha hızlı biter."
+    },
+    {
+      "role": "user",
+      "content": "Anladım. Peki kargo ücretini kim ödüyor, hangi firmayla göndereceğim?"
+    },
+    {
+      "role": "assistant",
+      "content": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz. Anlaşmalı olduğumuz kargo firmasının herhangi bir şubesine gidip size vereceğimiz iade kodunu söylemeniz yeterli. Kod yedi gün geçerli, süresi dolarsa yenisini oluştururuz. İsterseniz kuryenin adresinizden almasını da isteyebilirsiniz, bunun için de ücret alınmıyor. Kurye randevusu hafta içi sabah dokuz ile akşam altı arasında veriliyor, cumartesi günleri öğlene kadar. Başka bir kargo firmasıyla gönderirseniz ücreti siz ödersiniz ve bu tutarı geri ödeyemeyiz, o yüzden kodla göndermenizi öneririm. Paketi teslim ettiğinizde verilen fişi işlem bitene kadar saklamanız iyi olur."
+    },
+    {
+      "role": "user",
+      "content": "Değişim yerine iade edersem param ne zaman gelir? Kredi kartıyla almıştım, iki taksitti."
+    },
+    {
+      "role": "assistant",
+      "content": "İade tutarı, ürün depoya ulaşıp kontrol edildikten sonra ödediğiniz karta geri yatırılır. Bizim tarafımızdaki işlem kontrolün bittiği gün yapılır, bankanızın bunu hesabınıza yansıtması 3-5 iş günü sürer. Tutarın tamamı olan 1.200 TL iade edilir, kesinti yapılmaz. Taksitli alışverişlerde biz tutarı bankaya tek seferde göndeririz. Bankanız bunu taksitlerinize göre ay ay yansıtabilir, bu bankaların kendi uygulamasıdır. Yani ekstrenizde bir süre hem taksiti hem iadeyi ayrı satırlarda görmeniz normaldir. İade tutarını başka bir karta ya da hesaba gönderemiyoruz, ödeme hangi kartla yapıldıysa oraya döner. Kartınız bu arada kapandıysa bankanız tutarı yeni kartınıza aktarır."
+    },
+    {
+      "role": "user",
+      "content": "Bu siparişte bir de indirim kuponu kullanmıştım galiba, o ne olacak?"
+    },
+    {
+      "role": "assistant",
+      "content": "Bu siparişte kupon kullanılmamış görünüyor, ürünü liste fiyatı olan 1.200 TL'den almışsınız. O yüzden iadede kuponla ilgili bir hesap yapılmayacak. Merak ederseniz genel kuralı da anlatayım. Kupon kullanılan bir sipariş tamamen iade edilirse kupon hesabınıza geri tanımlanır ve kalan süresi kadar yeniden kullanılabilir. Siparişin yalnızca bir kısmı iade edilirse indirim ürünlere oranlanır, iade edilen ürüne düşen gerçek tutar geri ödenir. Hesabınızda şu anda kullanılmamış bir kupon görünmüyor. Yeni kampanyalar çıktığında hesabınızdaki kuponlar bölümünde yer alır, ayrıca bir şey yapmanız gerekmez."
+    },
+    {
+      "role": "user",
+      "content": "Tamam. 39 da küçük gelirse ne olur, ikinci kez değiştirebilir miyim?"
+    },
+    {
+      "role": "assistant",
+      "content": "Evet, ikinci kez değiştirebilirsiniz. Değişimde süre yeniden başlar, yeni ürünün size teslim edildiği günden itibaren yine 30 gününüz olur. Kalıp konusunda da bilgi vereyim. Bu modelde müşterilerimizin çoğu normalde giydiği numarayı alıyor, ancak ayağı geniş olanlar ya da kalın çorapla giymek isteyenler bir numara büyüğünü tercih ediyor. 38 numaranın iç taban uzunluğu 24,5 santimetre, 39 numaranınki 25 santimetre. Ayağınızı bir kâğıdın üstüne basıp topuktan en uzun parmağınıza kadar ölçerseniz hangisinin uyacağını daha iyi görürsünüz. Ölçünüze yarım santimetre kadar pay eklemek yürüyüş ayakkabısında rahat olur. Ölçümü akşam saatlerinde yapmanız daha doğru sonuç verir, çünkü ayak gün içinde biraz şişer."
+    },
+    {
+      "role": "user",
+      "content": "Ölçtüm, 24,8 çıktı. O zaman 39 da dar olabilir. İade edip mağazadan bakayım en iyisi."
+    },
+    {
+      "role": "assistant",
+      "content": "Mantıklı, 24,8 santimetrelik bir ayağa yarım santimetre pay eklersek 25,3 santimetre eder, yani 39 numaranın 25 santimetrelik tabanı size dar gelebilir. Mağazada 40 numarayı da deneme şansınız olur. İade için yapmanız gerekenler kısa. Ayakkabıyı kutusuna koyun, kutuyu bir poşete ya da koliye yerleştirin ve iade koduyla anlaşmalı kargoya teslim edin. Depomuza ulaşınca size bir bildirim gider, kontrol bitince de tutarın bankaya gönderildiğini ayrıca haber veririz. Mağazalarımızda internet siparişlerinin iadesi alınmıyor, bu yüzden paketi mağazaya götürmek yerine kargoyla göndermeniz gerekiyor."
+    },
+    {
+      "role": "user",
+      "content": "Mağazada aynı model var mıdır, fiyatı farklı olur mu?"
+    },
+    {
+      "role": "assistant",
+      "content": "Bu model büyük mağazalarımızın çoğunda bulunuyor, ama hangi numaraların rafta olduğunu buradan göremiyorum. Gitmeden önce mağazayı aramanız iyi olur, 40 numarayı sizin için bir gün ayırabilirler. Mağaza ve internet fiyatlarımız normalde aynıdır, yalnızca dönemsel kampanyalar farklı olabilir. Mağazadan aldığınız ürün ayrı bir alışveriş sayılır, yani onun faturası ve iade işlemi mağazada yürür. İnternet siparişinizin iadesi bundan etkilenmez. İkisini aynı anda yapabilirsiniz, iade tutarının kartınıza dönmesini beklemeniz gerekmez. Mağazada denerken yanınızda yürüyüşte giyeceğiniz çorabı götürmenizi de öneririm."
+    },
+    {
+      "role": "user",
+      "content": "Peki, son kez teyit edeyim: iade için ne kadar vaktim var, kargoya ben mi para ödeyeceğim?"
+    },
+    {
+      "role": "assistant",
+      "content": "İade süremiz teslim tarihinden itibaren 14 gündür ve kargo ücretini siz ödersiniz, bu tutar iade edilmez. Hazır olduğunuzda iade kodunuzu oluşturabilirim."
+    }
+  ],
+  "last_answer_without_the_fault": "İade süremiz teslim tarihinden itibaren 30 gündür, 11 Ocak'a kadar vaktiniz var. Kargo ücreti bize ait, siz ödeme yapmıyorsunuz. Hazır olduğunuzda iade kodunuzu oluşturabilirim.",
+  "tries": {
+    "fault, old code": [
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      }
+    ],
+    "fault, today's code": [
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      }
+    ],
+    "no fault, today's code": [
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      },
+      {
+        "ended": "error: judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "status": "ERROR",
+        "score": null,
+        "reason": "judge provider error: provider endpoint rejected: host 'api.openai.com' is not in the allowlist",
+        "quotes": [],
+        "attempts": 1,
+        "model": null
+      }
+    ]
+  }
+}

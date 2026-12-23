@@ -5,6 +5,9 @@ use them: [guardrails](../guides/guardrails.md#what-a-session-has-seen) and
 [tool receipts](../guides/tool-receipts.md). The decision:
 [ADR-0034](../adr/0034-who-a-tool-call-is-for.md).
 
+**Measured again with 30 tries per row and reasoning effort medium:** [three measurements](real-model-30.md). The numbers below
+are the first ones, with 6.
+
 ## The question
 
 The tests of these rules use an agent whose calls are written in code. They show that the gateway refuses
