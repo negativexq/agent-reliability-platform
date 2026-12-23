@@ -31,7 +31,8 @@ Identifiers held as numbers (a national id stored as an integer in a state snaps
 masked like the same digits in text. Digits inside a UUID or a hex token of 16 characters or
 more with a letter in it (a digest, a trace or span id) are never taken for a card, national id
 or phone number: about one random UUID in 300 holds a run that would pass, and a masked id no
-longer parses. A workspace's own rules still match inside them, as written.
+longer parses. The groups of a number may be apart by spaces, dots, dashes or underscores, an
+IBAN may be in lower case, and the keys of an object are masked like its values. A workspace's own rules still match inside them, as written.
 
 Names, addresses and free-text identifiers are not detected (there is no NER model, no
 Presidio). Use a workspace rule for identifiers with a fixed shape.
@@ -139,12 +140,20 @@ POST /api/v1/traces/deletions                 {"user_id": "u-42"}  or  {"session
 
 - **Retention:** no period is set by default, so traces are kept until deleted. With a
   period, the worker deletes production traces stored longer ago than that, once an hour and
-  in batches. The age counts from when the platform received the trace.
+  in batches. The age counts from when the platform received the trace. What a
+  [model proxy](model-proxy.md) recorded goes after the same time, except for test runs.
 - **One trace:** `DELETE /traces/{trace_id}`, or *Delete trace* on a production trace's page.
   A test run's trace answers 409.
 - **An erasure request:** `POST /traces/deletions` with exactly one of `user_id` (the
   `user.id` / `enduser.id` the agent reported) or `session_id`. An end user's conversations
   are deleted in full, including turns that did not repeat the user id.
+- **When the id itself is masked** (an e-mail address with email masking on, a national id), it is stored
+  as `[EMAIL]` or `[TR_NATIONAL_ID]`, which many people share. Set `AGENTREL_IDENTITY_KEY` (16
+  characters or more, for example `openssl rand -base64 32`) and the platform keeps a keyed hash beside
+  it, which finds the person again. The key is not in the database, because a national id has few enough
+  values to try out a plain hash. `not_told_apart` in the answer counts traces that hold only the
+  masked form: they may be someone else's, so they stay. A request that names the masked form, or a
+  conversation id that is stored masked, gets 422. Better still, send an opaque `user.id`.
 - Deleting and changing the period both need the admin role. Each one is recorded in the audit
   log (`traces.delete`, `traces.expire`, `workspace.retention`) with counts only. The audit
   log never stores the user id that a request named, so it does not become a new copy of it.

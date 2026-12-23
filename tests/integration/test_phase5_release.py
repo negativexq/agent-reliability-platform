@@ -17,6 +17,7 @@ from agentrel_cli import demo
 from agentrel_cli.client import ApiError
 from sqlalchemy import text
 
+from tests.conftest import REVIEWER, api_for
 from tests.support.demo import AGENT_URL, BACKEND_URL
 from tests.support.deploy import TARGETS_YAML, FakeDockerAdapter
 
@@ -112,7 +113,12 @@ def _setup(api, monkeypatch):
     monkeypatch.setattr(demo, "DEMO_ENVIRONMENTS", ENVS)
     res = demo.setup_release(api, ROOT, AGENT_URL, BACKEND_URL, log=lambda *_: None)
     pol = api.post("/policies", {"yaml": POLICY})
+    # production and on-premise take only a policy that a second person read (ADR-0035)
+    second = api_for(api.http, REVIEWER)
+    second.post(f"/policy-versions/{pol['latest']['id']}/approval", {"verdict": "approve"})
+    # ... and only tests that one read (ADR-0036)
     suite = api.by_slug("/test-suites", "cs-regression", "suite")
+    second.post(f"/test-suites/{suite['id']}/approval", {"verdict": "approve", "digest": suite["digest"]})
     return res, pol["latest"]["id"], suite["id"]
 
 
@@ -630,7 +636,8 @@ def _verify_cli(*args: str) -> tuple[int, str]:
     from agentrel_cli.main import app
     from typer.testing import CliRunner
 
-    r = CliRunner().invoke(app, ["attestation", "verify", *args])
+    # whether it was withdrawn since is asked in test_release_withdrawal.py
+    r = CliRunner().invoke(app, ["attestation", "verify", "--no-withdrawals", *args])
     return r.exit_code, r.output
 
 
@@ -640,10 +647,12 @@ def test_a_signed_release_decision_is_checked_where_the_platform_cannot_be_asked
     """ADR-0025: every decision is signed when it is recorded; the operator of an on-premise
     target checks the manifest with nothing but the file and the public key."""
     import base64
+    from functools import partial
 
     from agentrel_guardrails import attestation as att
     from agentrel_guardrails.receipts import public_key_b64
 
+    verify = partial(att.verify, ignore_withdrawals=True)
     s = get_settings()
     monkeypatch.setattr(s, "attestation_key", SEED)
     monkeypatch.setattr(s, "attestation_key_id", "test-release-key")
@@ -666,15 +675,13 @@ def test_a_signed_release_decision_is_checked_where_the_platform_cannot_be_asked
 
     # a decision awaiting review is signed too, and is not a release
     assert review["decision"] == "REVIEW" and review["attestation"]["key_id"] == "test-release-key"
-    v = att.verify(api.get(f"/releases/{rel['id']}/attestation"), keys, artifact_digest=av["artifact_digest"])
+    v = verify(api.get(f"/releases/{rel['id']}/attestation"), keys, artifact_digest=av["artifact_digest"])
     assert not v.ok and "the decision is REVIEW, not PASS" in v.problems[0]
 
     approved = reviewer_api.post(f"/releases/{rel['id']}/reviews", {"verdict": "approve", "comment": "ok"})
     assert approved["decision"] == "PASS"
     envelope = api.get(f"/releases/{rel['id']}/attestation")
-    v = att.verify(
-        envelope, keys, artifact_digest=av["artifact_digest"], behavior_digest=t["behavior_digest"]
-    )
+    v = verify(envelope, keys, artifact_digest=av["artifact_digest"], behavior_digest=t["behavior_digest"])
     assert v.ok, v.problems
     p = v.predicate
     assert p["release"]["decisionId"] == str(approved["id"]) and p["agent"] == {
@@ -696,10 +703,10 @@ def test_a_signed_release_decision_is_checked_where_the_platform_cannot_be_asked
         == t["behavior_digest"]
     )
     # another image, another behavior, an untrusted key
-    assert not att.verify(envelope, keys, artifact_digest="sha256:" + "d" * 64).ok
-    assert not att.verify(envelope, keys, behavior_digest="sha256:" + "d" * 64).ok
+    assert not verify(envelope, keys, artifact_digest="sha256:" + "d" * 64).ok
+    assert not verify(envelope, keys, behavior_digest="sha256:" + "d" * 64).ok
     other = att.parse_keys("test-release-key=" + public_key_b64(att.private_key("A" * 43 + "=")))
-    assert "does not verify" in att.verify(envelope, other).problems[0]
+    assert "does not verify" in verify(envelope, other).problems[0]
 
     # on-premise: the manifest carries the attestation and the behavior it must run with
     assert _deploy(reviewer_api, worker, "staging", release_id=rel["id"])["status"] == "HEALTHY"

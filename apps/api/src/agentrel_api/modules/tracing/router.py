@@ -1,4 +1,5 @@
 import json
+import re
 import zlib
 from collections import defaultdict
 from dataclasses import dataclass
@@ -6,7 +7,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import func, or_, select, text, tuple_
 from sqlalchemy.dialects.postgresql import array, insert
@@ -14,28 +15,31 @@ from sqlalchemy.orm import Session
 
 from agentrel_api.core.auth import Principal, ingester, reader, require
 from agentrel_api.core.config import get_settings
-from agentrel_api.core.db import get_db, utcnow
+from agentrel_api.core.db import get_db, insert_new, utcnow
 from agentrel_api.core.errors import Conflict, Forbidden, NotFound, PayloadTooLarge, ValidationFailed
 from agentrel_api.core.pagination import page
 from agentrel_api.modules.agents.models import Agent, AgentVersion
 from agentrel_api.modules.audit.service import record
 from agentrel_api.modules.evaluations.models import EvaluationResult, ScenarioExecution
+from agentrel_api.modules.monitoring import honey
 from agentrel_api.modules.monitoring import service as monitoring
-from agentrel_api.modules.tracing import metrics, pii_policy, retention, sessions, usage
+from agentrel_api.modules.tracing import end_users, metrics, pii_policy, retention, sessions, usage
 from agentrel_api.modules.tracing import span_cursor as span_cursor_lib
 from agentrel_api.modules.tracing.models import Span, Trace, TraceSession
 from agentrel_api.modules.tracing.normalize import (
-    SpanFormatError,
+    Rejected,
     from_otlp_json,
     from_otlp_protobuf,
-    normalize_span,
+    mask_pii,
+    normalize_spans,
+    partial_success,
 )
 
 router = APIRouter(tags=["traces"])
 
 
 class NativeIngest(BaseModel):
-    spans: list[dict[str, Any]] = Field(max_length=5000)
+    spans: list[Any] = Field(max_length=5000)  # each is read on its own
     agent_version_id: UUID | None = None
 
 
@@ -146,8 +150,16 @@ def _check_telemetry_key(db: Session, p: Principal, trace_id: str, version: UUID
 
 
 def _store(
-    db: Session, p: Principal, spans: list[dict[str, Any]], agent_version_id: UUID | None
+    db: Session,
+    p: Principal,
+    spans: list[dict[str, Any]],
+    agent_version_id: UUID | None,
+    rejected: Rejected | None = None,
 ) -> dict[str, Any]:
+    """Stores the spans and says which were taken. `rejected`: those that could not be read; when no
+    span could, the request is refused as a whole."""
+    if rejected and not spans:
+        raise ValidationFailed(f"invalid span: {rejected[0]['reason']}", rejected[:20])
     if agent_version_id is not None and not db.scalar(
         select(AgentVersion.id).where(
             AgentVersion.id == agent_version_id, AgentVersion.workspace_id == p.workspace_id
@@ -208,11 +220,8 @@ def _store(
             )
             continue
         revision = existing.revision + 1
-        db.execute(
-            insert(Span)
-            .values([{**s, "workspace_id": p.workspace_id, "ingest_revision": revision} for s in items])
-            .on_conflict_do_nothing(index_elements=["workspace_id", "trace_id", "span_id"])
-        )
+        rows = [{**s, "workspace_id": p.workspace_id, "ingest_revision": revision} for s in items]
+        insert_new(db, Span, rows, ["workspace_id", "trace_id", "span_id"])
         stats = db.execute(
             select(func.count(), func.min(Span.start_time), func.max(Span.end_time)).where(
                 Span.workspace_id == p.workspace_id, Span.trace_id == trace_id
@@ -247,8 +256,12 @@ def _store(
             before = trace.session_id
             ident = sessions.stored_identity(db, p.workspace_id, trace_id)
             trace.session_id, trace.user_id = ident["session_id"], ident["user_id"]
+            trace.user_key = ident["user_key"]
             db.flush()
             touched_sessions.update(x for x in (before, trace.session_id) if x)
+            honey.on_ingest(
+                db, trace, items, named_now=not created and pinned is None and version is not None
+            )
         stored.append((trace_id, version))
     if refused and not stored:
         raise ValidationFailed(
@@ -268,17 +281,17 @@ def _store(
     }
     if refused:
         out["refused"] = refused
+    if rejected:
+        out["rejected_spans"], out["rejected"] = len(rejected), rejected[:20]
     return out
 
 
 @router.post("/traces/ingest", status_code=202)
 def ingest_native(body: NativeIngest, db: Session = Depends(get_db), p: Principal = Depends(ingester)):
-    try:
-        policy = pii_policy.load(db, p.workspace_id)
-        spans = [normalize_span(s, policy=policy) for s in body.spans]
-    except (SpanFormatError, ValueError) as exc:
-        raise ValidationFailed(f"invalid span: {exc}") from exc
-    return _store(db, p, spans, body.agent_version_id)
+    """Spans in the platform's own form. One that cannot be read is left out and named under
+    `rejected`; the others are stored."""
+    spans, rejected = normalize_spans(body.spans, policy=pii_policy.load(db, p.workspace_id))
+    return _store(db, p, spans, body.agent_version_id, rejected)
 
 
 @dataclass(frozen=True)
@@ -334,22 +347,28 @@ def ingest_otlp(
 ) -> Any:
     """OTLP/HTTP trace export, protobuf (what OpenTelemetry SDK exporters send by default) or
     JSON, optionally gzipped. `/otlp/v1/traces` is the same endpoint at the path exporters
-    derive from `OTEL_EXPORTER_OTLP_ENDPOINT=<api>/api/v1/otlp`."""
+    derive from `OTEL_EXPORTER_OTLP_ENDPOINT=<api>/api/v1/otlp`. A span that cannot be read is left
+    out and counted in `partial_success`, as OTLP has it."""
     policy = pii_policy.load(db, p.workspace_id)
     try:
-        spans = (
+        spans, rejected = (
             from_otlp_protobuf(body.data, policy=policy)
             if body.protobuf
             else from_otlp_json(json.loads(body.data or b"{}"), policy=policy)
         )
-    except (SpanFormatError, ValueError, KeyError, TypeError, AttributeError) as exc:
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
         raise ValidationFailed(f"invalid OTLP payload: {exc}") from exc
     if len(spans) > 5000:
         raise ValidationFailed("too many spans in one request")
-    out = _store(db, p, spans, None)
+    out = _store(db, p, spans, None, rejected)
+    late = {r["trace_id"] for r in out.get("refused", [])}
+    lost = len(rejected) + sum(s["trace_id"] in late for s in spans)
+    why = "; ".join(r["reason"] for r in [*rejected, *out.get("refused", [])][:3])
     if body.protobuf:
-        # OTLP/HTTP: success is 200 with an (empty) ExportTraceServiceResponse in the request's encoding
-        return Response(status_code=200, media_type="application/x-protobuf")
+        # OTLP/HTTP: success is 200 with an ExportTraceServiceResponse in the request's encoding
+        return Response(partial_success(lost, why), status_code=200, media_type="application/x-protobuf")
+    if lost:
+        out["partialSuccess"] = {"rejectedSpans": lost, "errorMessage": why}
     return out
 
 
@@ -369,7 +388,7 @@ def list_traces(
     sort: str = "newest",
     limit: int = 50,
     cursor: str | None = None,
-    offset: int = 0,
+    offset: int = Query(default=0, ge=0, le=10**9),
     db: Session = Depends(get_db),
     p: Principal = Depends(reader),
 ):
@@ -444,18 +463,16 @@ def list_traces(
         elif tool_status == "blocked":
             conds.append(tool_blocked)
         query = query.where(select(Span.id).where(*conds).exists())
-    if offset < 0:
-        raise ValidationFailed("offset must not be negative")
     total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
     limit = max(1, min(limit, 200))
     if sort == "slowest":
         # duration has no keyset here; the cursor is the next offset
         try:
             at = int(cursor) if cursor else offset
+            if not 0 <= at <= 10**9:
+                raise ValueError
         except ValueError as exc:
             raise ValidationFailed("invalid cursor") from exc
-        if at < 0:
-            raise ValidationFailed("invalid cursor")
         duration = func.coalesce(Trace.ended_at - Trace.started_at, text("interval '0'"))
         rows = db.scalars(query.order_by(duration.desc(), Trace.id.desc()).limit(limit + 1).offset(at)).all()
         next_cursor = str(at + limit) if len(rows) > limit else None
@@ -515,7 +532,7 @@ def list_traces(
 def get_trace(
     trace_id: str,
     limit: int = 2000,
-    offset: int = 0,
+    offset: int = Query(default=0, ge=0, le=10**9),
     revision: int | None = None,
     span_cursor: str | None = None,
     db: Session = Depends(get_db),
@@ -528,8 +545,6 @@ def get_trace(
     so spans that arrive during the read neither shift its pages nor join it. `offset` still
     works, within the same revision. `current_revision` says whether the trace has grown since.
     """
-    if offset < 0:
-        raise ValidationFailed("offset must not be negative")
     after = span_cursor_lib.decode(span_cursor) if span_cursor else None
     t = db.scalar(
         select(Trace).where(Trace.workspace_id == p.workspace_id, Trace.trace_id == trace_id.lower())
@@ -785,11 +800,24 @@ class TraceDeletion(BaseModel):
 @router.post("/traces/deletions")
 def delete_traces_of(
     body: TraceDeletion, db: Session = Depends(get_db), p: Principal = Depends(require("admin"))
-) -> dict[str, int]:
+) -> dict[str, Any]:
     """An erasure request: deletes the production traces of an end user or a conversation. The
-    audit log records how many were deleted, never the id that was named."""
+    audit log records how many were deleted, never the id that was named. `not_told_apart` counts
+    traces that hold only the masked form of the id: they may be this person's or another's, and stay."""
+    policy = pii_policy.load(db, p.workspace_id)
+    named = body.user_id or body.session_id or ""
+    masked = str(mask_pii(named, policy=policy))
+    if re.search(end_users.MASKED, named):
+        raise ValidationFailed("this is a masked id: other people share it, so nothing was deleted")
+    if body.session_id is not None and masked != named:
+        raise ValidationFailed(
+            "conversation ids like this one are stored masked, and others share that form: nothing was "
+            "deleted. Name the end user instead"
+        )
     ids = retention.traces_of(db, p.workspace_id, user_id=body.user_id, session_id=body.session_id)
-    out = retention.delete_traces(db, p.workspace_id, ids)
+    out: dict[str, Any] = dict(retention.delete_traces(db, p.workspace_id, ids))
+    if masked != named and (rest := retention.not_told_apart(db, p.workspace_id, masked)):
+        out["not_told_apart"] = rest
     by = "user_id" if body.user_id is not None else "session_id"
     record(
         db, p, "traces.delete", "workspace", p.workspace_id,

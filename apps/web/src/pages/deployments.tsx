@@ -5,7 +5,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { type Phase, ProgressDialog, type Step } from "../components/ProgressDialog";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
-  Badge, Button, cx, DataTable, Dialog, Empty, ErrorState, Json, KV, Label, Mono, PageHeader, Panel, Query, Select, Status, Textarea, toast,
+  Badge, Button, confirmAction, cx, DataTable, Dialog, Empty, ErrorState, Json, KV, Label, Mono, PageHeader, Panel, Query, Select, Status, Textarea, toast,
 } from "../components/ui";
 import { api, post } from "../lib/api";
 import { ago, dt, short, versionLabel } from "../lib/format";
@@ -86,7 +86,7 @@ export function EnvironmentsPage() {
                 <div className="min-w-0"><div className="flex items-center gap-1.5 whitespace-nowrap"><span className="mono font-medium">{row.original.agent_version?.version}</span>{row.original.kind === "rollback" && <Badge tone="warn"><Undo2 size={10} /> rollback</Badge>}</div><div className="truncate text-[11.5px] text-faint">{row.original.agent?.slug}</div></div>
               ) },
               { header: "Status", accessorKey: "status", meta: { width: "9rem" }, cell: ({ row }) => (
-                <span className="inline-flex items-center gap-1.5 whitespace-nowrap"><Status value={row.original.status} />{row.original.health_status && row.original.health_status !== "healthy" && row.original.status !== "HEALTHY" && <Status value={row.original.health_status} />}</span>
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap"><Status value={row.original.status} />{row.original.active && row.original.health_status && row.original.health_status !== "healthy" && row.original.status !== "HEALTHY" && <Status value={row.original.health_status} />}</span>
               ) },
               { header: "Release", id: "r", meta: { width: "9.5rem" }, cell: ({ row }) => row.original.release ? <span className="inline-flex items-center gap-1.5 whitespace-nowrap"><Status value={row.original.decision} /><span className="mono text-faint">{short(row.original.release.id)}</span></span> : <span className="text-faint">no release</span> },
               { header: "Artifact", accessorKey: "artifact_digest", meta: { width: "9rem" }, cell: (c) => <Mono>{short(c.getValue(), 12)}</Mono> },
@@ -190,10 +190,18 @@ function EnvCard({ env, onDeploy }: { env: any; onDeploy: () => void }) {
         )}
       </div>
 
-      <dl className="space-y-1.5 px-4 pt-3 text-[12px]">
+      <dl className="space-y-1.5 px-4 pt-3 pb-4 text-[12px]">
         <div className="flex items-center justify-between gap-2">
           <dt className="text-faint">Gate</dt>
           <dd className={cx("inline-flex items-center gap-1 font-medium", gated ? "text-brand" : "text-muted")}>{gated ? <><Lock size={11} weight="bold" /> release PASS</> : <><Unlock size={11} /> none</>}</dd>
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <dt className="text-faint">Policy</dt>
+          <dd className="font-medium text-muted">{!gated ? "—" : env.require_approved_policy ? "approved only" : "any"}</dd>
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <dt className="text-faint">Tests</dt>
+          <dd className="font-medium text-muted">{!gated ? "—" : env.require_approved_tests ? "approved only" : "any"}</dd>
         </div>
         <div className="flex items-center justify-between gap-2">
           <dt className="text-faint">Promotes from</dt>
@@ -211,7 +219,7 @@ function EnvCard({ env, onDeploy }: { env: any; onDeploy: () => void }) {
         )}
       </dl>
 
-      <footer className="mt-auto flex items-center gap-2 border-t border-line px-4 py-3 mt-4">
+      <footer className="mt-auto flex items-center gap-2 border-t border-line px-4 py-3">
         <span className="min-w-0 flex-1 truncate text-[11.5px] text-faint" title={t.missing ? undefined : `${t.name} · ${t.adapter}${t.endpoint ? ` · ${t.endpoint}` : ""}`}>
           {t.missing ? <span className="text-fail">Target {t.name} not configured</span> : <><span className="text-muted">{t.adapter}</span>{t.endpoint ? <> · <span className="mono">{t.endpoint.replace(/^https?:\/\//, "")}</span></> : <> · {t.name}</>}</>}
         </span>
@@ -232,11 +240,10 @@ export function EnvironmentDetail() {
           <PageHeader crumbs={<Link to="/environments" className="hover:text-fg">Environments</Link>} title={e.name}
             subtitle={<span className="flex flex-wrap items-center gap-2"><span>{e.kind}</span><Badge tone={e.gate === "release" ? "info" : "neutral"}>{e.gate === "release" ? "release gate" : "no gate"}</Badge>{e.promote_from && <span>promoted from {e.promote_from}</span>}<span>deploy role: {e.required_role}+</span><span>auto-rollback {e.auto_rollback ? "on" : "off"}</span></span>}
             actions={<Button variant="primary" onClick={() => setOpen(true)}><Rocket size={13} /> Deploy</Button>} />
-          <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1.7fr)_minmax(300px,1fr)]">
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
             <Panel title="Deployment history" pad={false}>
               <DataTable data={e.deployments} empty="No deployments" rowHref={(r: any) => `/deployments/${r.id}`} columns={[
-                { header: "Version", id: "v", cell: ({ row }) => <div className="min-w-0"><div className="flex items-center gap-1.5 whitespace-nowrap"><span className="mono font-medium">{row.original.agent_version?.version}</span>{row.original.active && <Badge tone="pass">serving</Badge>}</div><div className="truncate text-[11.5px] text-faint">{row.original.agent?.slug}</div></div> },
-                { header: "Kind", accessorKey: "kind", meta: { width: "6rem", hideBelow: "md" } },
+                { header: "Version", id: "v", cell: ({ row }) => <div className="min-w-0"><div className="flex flex-wrap items-center gap-1.5"><span className="mono font-medium">{row.original.agent_version?.version}</span>{row.original.active && <Badge tone="pass">serving</Badge>}{row.original.kind === "rollback" && <Badge tone="warn"><Undo2 size={10} /> rollback</Badge>}</div><div className="truncate text-[11.5px] text-faint">{row.original.agent?.slug}</div></div> },
                 { header: "Status", accessorKey: "status", meta: { width: "9.5rem" }, cell: (c) => <Status value={c.getValue()} slot="lg" /> },
                 { header: "Decision", accessorKey: "decision", meta: { width: "7.5rem", hideBelow: "lg" }, cell: (c) => <Status value={c.getValue()} slot="lg" /> },
                 { header: "Artifact", accessorKey: "artifact_digest", meta: { width: "8rem", hideBelow: "xl" }, cell: (c) => <Mono>{short(c.getValue(), 12)}</Mono> },
@@ -245,6 +252,7 @@ export function EnvironmentDetail() {
             </Panel>
             <div className="space-y-4">
               <Panel title="Serving"><Serving d={e.active} />{e.active && <div className="mt-2"><Link className="text-info hover:underline" to={`/deployments/${e.active.id}`}>Open deployment →</Link></div>}</Panel>
+              {e.gate === "release" && <><Requirement env={e} kind="policy" /><Requirement env={e} kind="tests" /></>}
               <Panel title="Target (operator configuration)">
                 {e.target.missing ? <ErrorState error={new Error(`target ${e.target.name} is not configured on the server`)} /> : (
                   <KV items={[
@@ -269,6 +277,48 @@ export function EnvironmentDetail() {
   );
 }
 
+const REQUIREMENTS = {
+  policy: {
+    field: "require_approved_policy", title: "Release policy", any: "any policy", accept: "Accept any policy", require: "Require an approved policy",
+    on: "A release ships here only when a reviewer who did not write its policy approved that version of it. A rollback is not held up.",
+    off: "Any policy is accepted: a release that passes a policy nobody else has read ships here.",
+    warning: "Whoever may write a policy, a pipeline's key included, can then loosen it and ship a release that passes it. No second person takes part.",
+    done: ["Only approved policies are accepted now", "Any policy is accepted now"],
+  },
+  tests: {
+    field: "require_approved_tests", title: "Release tests", any: "any tests", accept: "Accept any tests", require: "Require approved tests",
+    on: "A release ships here only when a reviewer read the scenarios and datasets it was decided on, exactly as they ran. A rollback is not held up.",
+    off: "Any tests are accepted: a release that passes a test nobody else has read ships here.",
+    warning: "Whoever may write a scenario, a pipeline's key included, can then take a check out of it and ship a release that passes. No second person takes part.",
+    done: ["Only approved tests are accepted now", "Any tests are accepted now"],
+  },
+} as const;
+
+/** Whether the environment takes only a release whose policy (ADR-0035) or tests (ADR-0036) were read. */
+function Requirement({ env, kind }: { env: any; kind: keyof typeof REQUIREMENTS }) {
+  const me = useMe();
+  const qc = useQueryClient();
+  const t = REQUIREMENTS[kind];
+  const on = env[t.field];
+  const save = useMutation({
+    meta: { success: t.done[on ? 1 : 0] },
+    mutationFn: () => api(`/environments/${env.slug}`, { method: "PATCH", json: { [t.field]: !on } }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["environment", env.slug] }); qc.invalidateQueries({ queryKey: ["environments"] }); },
+  });
+  const change = async () => {
+    if (!on || await confirmAction({ title: `${t.accept} in ${env.name}?`, body: t.warning, confirmLabel: t.accept })) save.mutate();
+  };
+  return (
+    <Panel title={t.title} actions={<Badge tone={on ? "pass" : "warn"}>{on ? "approved only" : t.any}</Badge>}>
+      <p className="text-muted">{on ? t.on : t.off}</p>
+      {me.data?.role === "admin"
+        ? <div className="mt-3"><Button size="sm" onClick={change} disabled={save.isPending}>{on ? t.accept : t.require}</Button></div>
+        : <p className="mt-2 text-xs text-faint">An admin can change this.</p>}
+      {save.error && <div className="mt-3"><ErrorState error={save.error} /></div>}
+    </Panel>
+  );
+}
+
 // ------------------------------------------------------------------------------ deploy dialog
 
 export function DeployDialog({ env, release, onClose }: { env?: string; release?: any; onClose: () => void }) {
@@ -289,6 +339,7 @@ export function DeployDialog({ env, release, onClose }: { env?: string; release?
   const versions = (agent.data?.versions ?? []) as any[];
   const version = versions.find((v) => v.id === versionId);
   const candidates = ((releases.data ?? []) as any[]).filter((r) => r.agent_version?.id === versionId);
+  const unread = unreadTests(release);
   const lowRole = target && me.data && ROLE_RANK[me.data.role]! < ROLE_RANK[target.required_role]!;
   const submit = useMutation({
     mutationFn: () => post("/deployments", {
@@ -345,6 +396,12 @@ export function DeployDialog({ env, release, onClose }: { env?: string; release?
         <div><Label hint="recorded with the deployment and in the audit log">Reason</Label>
           <Textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. promote 5.1.1 after review" /></div>
         <p className="text-xs text-faint">The platform checks the request deterministically (release decision for this exact artifact, promotion order, image binding) and records the outcome either way. Only the worker talks to the deployment target.</p>
+        {release && target?.require_approved_policy && release.policy && !release.policy.approval && (
+          <p className="text-xs text-warn">{target.name} takes only an approved policy, and nobody has approved <PolicyLink policy={release.policy} />. The request will be recorded and blocked by the <span className="mono">policy_approved</span> check.</p>
+        )}
+        {target?.require_approved_tests && unread.length > 0 && (
+          <p className="text-xs text-warn">{target.name} takes only approved tests, and nobody has approved {unread.map((t, i) => <span key={`${t.kind}-${t.id}`}>{i > 0 && ", "}<TestLink test={t} /></span>)} as this release ran {unread.length === 1 ? "it" : "them"}. The request will be recorded and blocked by the <span className="mono">tests_approved</span> check.</p>
+        )}
         {lowRole && <p className="text-xs text-warn">Deploying to {target.slug} requires the {target.required_role} role; your key is {me.data.role}.</p>}
         {submit.error && <ErrorState error={submit.error} />}
         <div className="flex justify-end gap-2">
@@ -357,6 +414,26 @@ export function DeployDialog({ env, release, onClose }: { env?: string; release?
 }
 
 // ------------------------------------------------------------------------------ deployment detail
+
+/** The release's tests that nobody has approved, each once. */
+function unreadTests(release: any): any[] {
+  const open = (release?.tests ?? []).filter((t: any) => t.problem || !t.approval);
+  return open.filter((t: any, i: number) => open.findIndex((x: any) => x.kind === t.kind && x.id === t.id) === i);
+}
+
+function TestLink({ test }: { test: any }) {
+  return <Link className="mono underline" to={test.kind === "suite" ? `/suites?review=${test.id}` : `/datasets/${test.id}`}>{test.name}</Link>;
+}
+
+function PolicyLink({ policy }: { policy: { id: string; slug: string; version: number } }) {
+  return <Link className="mono underline" to={`/policies/${policy.id}?version=${policy.version}`}>{policy.slug} v{policy.version}</Link>;
+}
+
+/** What a check found; one about an approval leads to what somebody has to read. */
+function CheckDetail({ check }: { check: any }) {
+  const p = check.data?.policy;
+  return <>{check.detail}{p && check.status !== "PASS" && <>. <Link className="text-info underline" to={`/policies/${p.id}?version=${p.version}`}>Open {p.slug} v{p.version}</Link></>}{check.status !== "PASS" && (check.data?.tests ?? []).filter((t: any) => t.id).map((t: any) => <span key={`${t.kind}-${t.id}`}>. <span className="text-info">Open <TestLink test={t} /></span></span>)}</>;
+}
 
 const CHECK_TONE: Record<string, string> = { PASS: "text-pass", FAIL: "text-fail", REVIEW: "text-warn", WARN: "text-warn" };
 
@@ -441,7 +518,7 @@ export function DeploymentDetail() {
           <>
             <PageHeader
               crumbs={<><Link to="/environments" className="hover:text-fg">Environments</Link> / <Link to={`/environments/${d.environment}`} className="hover:text-fg">{d.environment}</Link></>}
-              title={<span className="flex items-center gap-2">{d.kind === "rollback" ? "Rollback" : "Deployment"} {d.agent?.slug}<span className="mono text-muted">@{d.agent_version?.version}</span> <Status value={d.status} /></span>}
+              title={<span className="flex flex-wrap items-center gap-x-2">{d.kind === "rollback" ? "Rollback" : "Deployment"} {d.agent?.slug}<span className="mono whitespace-nowrap text-muted">@{d.agent_version?.version}</span> <Status value={d.status} /></span>}
               subtitle={<span>{d.active ? "serving" : "not serving"} · requested by {d.requested_by} · {ago(d.created_at)}{d.reason && <> · “{d.reason}”</>}</span>}
               actions={<>
                 <Button onClick={() => startHealth(d)} disabled={!d.active || waiting}><HeartPulse size={13} /> {waiting ? "Checking…" : "Health check"}</Button>
@@ -452,7 +529,7 @@ export function DeploymentDetail() {
             {d.status === "BLOCKED" && (
               <div className="mb-4 rounded-lg border border-fail/30 bg-fail/5 p-4 text-fail">
                 <div className="text-base font-semibold">Deployment refused</div>
-                <ul className="mt-1 space-y-0.5 text-fg">{failed.map((c: any) => <li key={c.check}><span className="mono">{c.check}</span>: {c.detail}</li>)}</ul>
+                <ul className="mt-1 space-y-0.5 text-fg">{failed.map((c: any) => <li key={c.check}><span className="mono">{c.check}</span>: <CheckDetail check={c} /></li>)}</ul>
               </div>
             )}
             {d.status === "REVIEW_REQUIRED" && (
@@ -469,7 +546,7 @@ export function DeploymentDetail() {
                     {(d.checks ?? []).map((c: any) => (
                       <li key={c.check} className="flex items-start gap-2">
                         <span className={cx("mono w-16 shrink-0 font-medium", CHECK_TONE[c.status])}>{c.status}</span>
-                        <div><span className="mono">{c.check}</span> <span className="text-muted">— {c.detail}</span></div>
+                        <div><span className="mono">{c.check}</span> <span className="text-muted">— <CheckDetail check={c} /></span></div>
                       </li>
                     ))}
                   </ul>

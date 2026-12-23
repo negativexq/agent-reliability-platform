@@ -453,6 +453,7 @@ def check_trace(
     ctx = evidence.context(trace, spans)
     if receipts is not None:  # calls of unknown outcome, as the system of record decided them
         ctx.reconciled = receipts.reconciled
+        ctx.tool_receipts = receipts.calls_seen() if receipts.registered else None
     results: list[EvaluationResult] = []
     checks: list[dict[str, Any]] = []
     for raw in m.assertions:
@@ -504,6 +505,44 @@ def handle_trace(job: ClaimedJob) -> None:
             if _check_once(db, m, trace, trace_id):
                 return
         raise RuntimeError(f"could not store a revision of the check of trace {trace_id}")
+
+
+def on_trace_exhausted(job: ClaimedJob, error: str) -> None:
+    """A trace nobody could check says so; it would otherwise look like one that was not sampled."""
+    trace_id = job.payload["trace_id"]
+    with session_scope() as db:
+        m = db.get(Monitor, UUID(job.payload["monitor_id"]))
+        if m is None:
+            return
+        trace = db.scalar(
+            select(Trace).where(Trace.workspace_id == m.workspace_id, Trace.trace_id == trace_id)
+        )
+        if trace is None:
+            return
+        last = db.scalar(
+            select(func.max(OnlineEvaluation.revision)).where(
+                OnlineEvaluation.monitor_id == m.id, OnlineEvaluation.trace_id == trace_id
+            )
+        )
+        failed = EvaluationResult("check", "1", "ERROR", f"the check could not be run: {error}")
+        db.execute(
+            insert(OnlineEvaluation)
+            .values(
+                workspace_id=m.workspace_id,
+                monitor_id=m.id,
+                monitor_version=m.version,
+                trace_id=trace_id,
+                agent_version_id=trace.agent_version_id,
+                trace_started_at=trace.started_at,
+                status="error",
+                checks=[_check_out(None, failed)],
+                revision=(last or 0) + 1,
+                span_count=0,  # the next batch of the trace is checked as if this had not happened
+                trace_complete=False,
+                created_at=utcnow(),
+            )
+            .on_conflict_do_nothing(index_elements=["monitor_id", "trace_id", "revision"])
+        )
 
 
 _REVISION_ATTEMPTS = 5
@@ -597,6 +636,8 @@ def _check_once(db: Session, m: Monitor, trace: Trace, trace_id: str) -> bool:
 
 
 def _source_filter(source: Monitor | Any) -> ColumnElement[bool]:
+    if isinstance(source, Agent):
+        return and_(Finding.agent_id == source.id, Finding.monitor_id.is_(None), Finding.gateway_id.is_(None))
     return Finding.monitor_id == source.id if isinstance(source, Monitor) else Finding.gateway_id == source.id
 
 
@@ -620,12 +661,14 @@ def open_finding(
     traces: list[str],
     occurrences: int | None = None,
 ) -> Finding:
-    """Updates the live finding for (source, kind, key) or opens one. `source` is a monitor or a
-    tool gateway (`gateways.models.Gateway`); `occurrences`, when given, replaces the count."""
+    """Updates the live finding for (source, kind, key) or opens one. `source` is a monitor, a
+    tool gateway (`gateways.models.Gateway`) or the agent itself; `occurrences`, when given,
+    replaces the count."""
     # the workspace's incident lock before any finding row: opening one may lock the agent's
     # live incident, and a person resolving that incident locks it, then its findings
     incidents.lock_workspace(db, source.workspace_id)
-    monitor = isinstance(source, Monitor)
+    of = "monitor" if isinstance(source, Monitor) else "agent" if isinstance(source, Agent) else "gateway"
+    source_name = source.name if of == "gateway" else source.slug
     now = utcnow()
     for _ in range(2):
         f = live_finding(db, source, kind, key)
@@ -645,9 +688,9 @@ def open_finding(
             with db.begin_nested():
                 f = Finding(
                     workspace_id=source.workspace_id,
-                    monitor_id=source.id if monitor else None,
-                    gateway_id=None if monitor else source.id,
-                    agent_id=source.agent_id,
+                    monitor_id=source.id if of == "monitor" else None,
+                    gateway_id=source.id if of == "gateway" else None,
+                    agent_id=source.id if of == "agent" else source.agent_id,
                     kind=kind,
                     key=key,
                     title=title[:300],
@@ -676,7 +719,7 @@ def open_finding(
             f.id,
             workspace_id=source.workspace_id,
             data={
-                ("monitor" if monitor else "gateway"): source.slug if monitor else source.name,
+                of: source_name,
                 "kind": kind,
                 "key": key,
                 "severity": severity,
@@ -684,7 +727,7 @@ def open_finding(
         )
         log.warning(
             "finding opened",
-            extra={"source": source.slug if monitor else source.name, "kind": kind, "key": key},
+            extra={"source": source_name, "kind": kind, "key": key},
         )
         alerts.emit_finding(db, f, "finding.opened")  # outbox: sent only if this commits
         incidents.finding_opened(db, f)  # joins the agent's live incident or opens one (ADR-0020)

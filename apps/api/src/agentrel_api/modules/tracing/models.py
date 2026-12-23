@@ -44,6 +44,8 @@ class Trace(IdMixin, CreatedMixin, Base):
     # (`session.id` / `gen_ai.conversation.id`, `user.id` / `enduser.id`).
     session_id: Mapped[str | None] = mapped_column(String(200))
     user_id: Mapped[str | None] = mapped_column(String(200))
+    # a keyed hash of the id, only when `user_id` is its masked form (tracing.end_users)
+    user_key: Mapped[str | None] = mapped_column(String(64))
 
 
 class TraceSession(IdMixin, CreatedMixin, Base):

@@ -22,7 +22,7 @@ The [threat model](docs/security/threat-model.md) lists each threat, its control
 `docker compose up` is for one machine: every port is bound to `127.0.0.1`, and the passwords are in this
 repository. To serve others:
 
-1. Set `AGENTREL_ENVIRONMENT=production`. The API and the worker then refuse to start with a known database
+1. Set `AGENTREL_ENVIRONMENT=production` (any name but `development`, `test` and `production` stops the start). The API and the worker then refuse to start with a known database
    password, a bootstrap key or password, a session cookie allowed without TLS, or CORS open to every site.
 2. Use a database of your own with its own password, not reachable from outside.
 3. Put a proxy with TLS in front of the console, and set `AGENTREL_SESSION_COOKIE_SECURE=true` and

@@ -1,6 +1,7 @@
 import { MoonIcon as Moon, PulseIcon as Activity, SunIcon as Sun } from "@phosphor-icons/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { pageTitle } from "../components/ui";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { HalftoneScene, type Phase } from "../components/HalftoneScene";
 import { config } from "../lib/api";
@@ -104,6 +105,7 @@ function PrintShell({ phase, footer, children }: { phase: Phase; footer: string;
 }
 
 export function LoginPage() {
+  useEffect(() => pageTitle("Sign in"), []);
   const nav = useNavigate();
   const qc = useQueryClient();
   const [params] = useSearchParams();
@@ -245,6 +247,7 @@ export function LoginPage() {
  * it is taken out of the address bar at once and sent only in POST bodies.
  */
 export function AcceptPage() {
+  useEffect(() => pageTitle("Your account"), []);
   const nav = useNavigate();
   const qc = useQueryClient();
   const [token] = useState(() => window.location.hash.replace(/^#/, ""));

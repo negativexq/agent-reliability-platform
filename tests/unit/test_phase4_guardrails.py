@@ -197,7 +197,7 @@ def test_policy_loads_and_digest_is_stable():
 
 
 def test_allowed_critical_call_gets_a_token(eng):
-    d = eng.check_tool("execute_refund", _refund(), _ctx())
+    d = eng.check_tool("execute_refund", _refund(), _ctx(), SessionState())
     assert d.outcome == "ALLOW" and d.token and d.token.startswith("v1.")
     assert d.attributes()["guardrail.decision"] == "ALLOW"
 
@@ -232,7 +232,7 @@ def test_idempotency_and_rate_limit(eng):
 
 
 def test_approval_is_required_bound_and_single_use(eng):
-    d = eng.check_tool("execute_refund", _refund(amount=3000), _ctx())
+    d = eng.check_tool("execute_refund", _refund(amount=3000), _ctx(), SessionState())
     assert d.outcome == "REQUIRE_APPROVAL" and d.token is None
     req = d.approval_request
     assert req["params"] == {"order_id": "ORD-1", "amount": 3000, "currency": "TRY"}
@@ -244,20 +244,26 @@ def test_approval_is_required_bound_and_single_use(eng):
         "expires_at": future,
     }
 
-    ok = eng.check_tool("execute_refund", _refund(amount=3000), _ctx(approval=approval))
+    ok = eng.check_tool("execute_refund", _refund(amount=3000), _ctx(approval=approval), SessionState())
     assert ok.outcome == "ALLOW" and tokens._unb64(ok.token.split(".")[1])  # token carries the approval
-    tampered = eng.check_tool("execute_refund", _refund(amount=3500), _ctx(approval=approval))
+    tampered = eng.check_tool("execute_refund", _refund(amount=3500), _ctx(approval=approval), SessionState())
     assert (tampered.outcome, tampered.rule) == ("BLOCK", "approval:binding_mismatch")
     other_session = eng.check_tool(
-        "execute_refund", _refund(amount=3000), _ctx(session="s2", approval=approval)
+        "execute_refund", _refund(amount=3000), _ctx(session="s2", approval=approval), SessionState()
     )
     assert other_session.rule == "approval:binding_mismatch"
     pending = eng.check_tool(
-        "execute_refund", _refund(amount=3000), _ctx(approval={**approval, "status": "REQUESTED"})
+        "execute_refund",
+        _refund(amount=3000),
+        _ctx(approval={**approval, "status": "REQUESTED"}),
+        SessionState(),
     )
     assert pending.outcome == "REQUIRE_APPROVAL"
     used = eng.check_tool(
-        "execute_refund", _refund(amount=3000), _ctx(approval={**approval, "status": "CONSUMED"})
+        "execute_refund",
+        _refund(amount=3000),
+        _ctx(approval={**approval, "status": "CONSUMED"}),
+        SessionState(),
     )
     assert used.rule == "approval:already_consumed"
 
@@ -265,12 +271,52 @@ def test_approval_is_required_bound_and_single_use(eng):
 def test_large_amounts_escalate(eng):
     ctx = _ctx()
     ctx.facts["orders"]["ORD-1"]["refundable_amount"] = 500_000
-    d = eng.check_tool("execute_refund", _refund(amount=150_000), ctx)
+    d = eng.check_tool("execute_refund", _refund(amount=150_000), ctx, SessionState())
     assert (d.outcome, d.rule) == ("ESCALATE", "escalate:amount")
 
 
+UNKNOWN = """
+version: 1
+id: unknown
+tools:
+  pay:
+    authentication: none
+    critical: true
+    %s
+"""
+
+
+@pytest.mark.parametrize(
+    ("condition", "args", "facts"),
+    [
+        ("{arg: amount, op: gt, fact: limits.max}", {"amount": 5}, {}),
+        ("{arg: amount, op: gt, fact: limits.max}", {"amount": 5}, {"limits": {}}),
+        ("{arg: amount, op: gt, fact: limits.max}", {"amount": 5}, {"limits": {"max": None}}),
+        ("{arg: amount, op: gt, fact: limits.max}", {"amount": 5}, {"limits": {"max": "a lot"}}),
+        ("{arg: amount, op: gt, value: 100}", {}, {}),
+        ("{arg: amount, op: gt, value: 100}", {"amount": "five"}, {}),
+        ("{arg: amount, op: gt, value: 100}", {"amount": float("nan")}, {}),
+        ("{arg: country, op: not_in, fact: limits.known}", {"country": "TR"}, {"limits": {"known": None}}),
+    ],
+)
+@pytest.mark.parametrize(
+    "field", ["constraints: [%s]", "escalate_when: [%s]", "approval: {action: pay, bind: [x], when: [%s]}"]
+)
+def test_a_condition_that_cannot_be_told_never_allows(field, condition, args, facts):
+    eng = GuardrailEngine(load_policy(UNKNOWN % (field % condition)), token_key=KEY)
+    d = eng.check_tool("pay", args, ExecutionContext(session="s", facts=facts))
+    assert d.outcome == "BLOCK" and d.token is None and ("cannot" in d.reason or "missing" in d.reason)
+
+
+def test_one_condition_that_does_not_hold_settles_that_no_approval_is_needed():
+    when = "approval: {action: pay, bind: [x], when: [%s, {arg: amount, op: gt, fact: limits.max}]}"
+    for value, outcome in ((10, "ALLOW"), (1, "BLOCK")):
+        eng = GuardrailEngine(load_policy(UNKNOWN % (when % f"{{arg: amount, op: gt, value: {value}}}")))
+        assert eng.check_tool("pay", {"amount": 5}, ExecutionContext(session="s")).outcome == outcome
+
+
 def test_without_a_key_critical_tools_get_no_token():
-    d = GuardrailEngine(load_policy(POLICY)).check_tool("execute_refund", _refund(), _ctx())
+    d = GuardrailEngine(load_policy(POLICY)).check_tool("execute_refund", _refund(), _ctx(), SessionState())
     assert d.outcome == "ALLOW" and d.token is None  # the strict backend then refuses (fail closed)
 
 
@@ -320,7 +366,7 @@ def test_pii_leak_evaluator_output_and_trace():
         "attributes": {"agentrel.source": "platform", "agentrel.redactions": [{"type": "credit_card"}]},
     }
     assert eval_run({"type": "pii_leak", "scope": "trace"}, eval_ctx([marked])).status == "FAIL"
-    assert eval_run({"type": "pii_leak", "scope": "trace"}, eval_ctx([platform])).status == "PASS"
+    assert eval_run({"type": "pii_leak", "scope": "trace"}, eval_ctx([platform])).status == "INCONCLUSIVE"
     assert eval_run({"type": "pii_leak", "scope": "trace"}, eval_ctx([])).status == "INCONCLUSIVE"
 
 

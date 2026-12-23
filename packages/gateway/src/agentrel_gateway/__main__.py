@@ -1,6 +1,6 @@
 """agentrel-gateway serve --config gateway.yaml [--host 0.0.0.0 --port 8300]
                         [--key-file F] [--spool-dir D] [--upstream NAME=URL] [--platform URL]
-                        [--mcp-server NAME=URL] [--mcp-issuer NAME=URL]
+                        [--mcp-server NAME=URL] [--mcp-issuer NAME=URL] [--subject-jwks URL]
 agentrel-gateway keygen --out gateway.key     (prints the public key to register)
 agentrel-gateway pubkey --key-file gateway.key
 
@@ -50,6 +50,10 @@ def _overrides(args: argparse.Namespace) -> dict[str, Any]:
                 else:
                     servers[name]["auth"] = {**servers[name]["auth"], "issuer": url}
         out["mcp_servers"] = servers
+    if jwks := getattr(args, "subject_jwks", None):
+        if not raw.get("subject"):
+            raise ConfigError("--subject-jwks: the config has no `subject`")
+        out["subject"] = {**raw["subject"], "jwks_url": jwks, "jwks_file": None}
     if args.platform:
         platform = raw.get("platform") or {}
         out["platform"] = {**platform, "url": args.platform, "api_key": "env:AGENTREL_GATEWAY_KEY"}
@@ -69,6 +73,7 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument("--platform", metavar="URL")
     serve.add_argument("--mcp-server", action="append", default=[], metavar="NAME=URL")
     serve.add_argument("--mcp-issuer", action="append", default=[], metavar="NAME=URL")
+    serve.add_argument("--subject-jwks", metavar="URL", help="where the keys of `subject` are read")
     keygen = sub.add_parser("keygen", help="create a signing key file")
     keygen.add_argument("--out", required=True)
     pubkey = sub.add_parser("pubkey", help="print the public key of a signing key file")

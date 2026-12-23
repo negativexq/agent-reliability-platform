@@ -87,5 +87,7 @@ class ManifestAdapter:
             },
         )
 
-    def health(self, req: DeployRequest, timeout_s: float | None = None) -> HealthResult:
+    def health(
+        self, req: DeployRequest, timeout_s: float | None = None, *, smoke: bool = True
+    ) -> HealthResult:
         return HealthResult("not_observable", {"reason": "the platform cannot reach this environment"})

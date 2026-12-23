@@ -6,7 +6,7 @@ import { api, post } from "../lib/api";
 import { LOCALE } from "../lib/format";
 
 type Retention = { trace_retention_days: number | null };
-type Deleted = { traces: number; spans: number; sessions_updated: number };
+type Deleted = { traces: number; spans: number; sessions_updated: number; not_told_apart?: number };
 const PRESETS = [30, 90, 180, 365];
 
 const describe = (days: number | null) => (days == null ? "until they are deleted" : `for ${days.toLocaleString(LOCALE)} days`);
@@ -89,7 +89,6 @@ function ErasureForm() {
   const [by, setBy] = useState<"user_id" | "session_id">("user_id");
   const [value, setValue] = useState("");
   const erase = useMutation({
-    meta: { success: "Traces deleted" },
     mutationFn: (): Promise<Deleted> => post("/traces/deletions", { [by]: value.trim() }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["traces"] }); qc.invalidateQueries({ queryKey: ["sessions"] }); },
   });
@@ -132,6 +131,11 @@ function ErasureForm() {
       {erase.data && (
         <p className="text-[12.5px] text-muted" role="status">
           {erase.data.traces === 0 ? `No production traces carry that ${what} id.` : `Deleted ${erase.data.traces} trace${erase.data.traces === 1 ? "" : "s"} and ${erase.data.spans} span${erase.data.spans === 1 ? "" : "s"}.`}
+        </p>
+      )}
+      {!!erase.data?.not_told_apart && (
+        <p className="text-[12.5px] text-warn" role="alert">
+          {erase.data.not_told_apart === 1 ? "1 trace holds" : `${erase.data.not_told_apart} traces hold`} only the masked form of this id, and may belong to other people. {erase.data.not_told_apart === 1 ? "It was" : "They were"} not deleted. To find such ids in new traces, set <span className="mono">AGENTREL_IDENTITY_KEY</span>.
         </p>
       )}
     </form>

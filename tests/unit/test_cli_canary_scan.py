@@ -113,3 +113,20 @@ def test_a_result_that_could_not_be_recorded_is_an_error(api, monkeypatch, log, 
 
 def test_record_needs_a_run():
     assert scan("--record", text="x\n", key="k").exit_code == 2
+
+
+def test_a_new_honey_record_is_found_again_and_its_name_is_checked():
+    import json
+
+    from agentrel_cli.main import app
+    from agentrel_guardrails import canaries
+    from typer.testing import CliRunner
+
+    r = CliRunner().invoke(app, ["canary", "new", "vip_customer"])
+    value = r.stdout.strip()
+    masked, ((name, origin, form),) = canaries.scan(f"note: {value}!")
+    assert r.exit_code == 0 and (name, form) == ("vip_customer", None)
+    assert masked == f"note: [CANARY:vip_customer:{origin}]!" and f"vip_customer:{origin}" in r.stderr
+    made = json.loads(CliRunner().invoke(app, ["--json", "canary", "new", "vip_customer"]).stdout)
+    assert made["id"] != origin and made["value"].startswith(f"agc-vip_customer-{made['id']}-")
+    assert CliRunner().invoke(app, ["canary", "new", "VIP customer"]).exit_code != 0

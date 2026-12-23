@@ -17,8 +17,14 @@ from agentrel_api.modules.evaluations.evaluators.base import (
     EvaluationResult,
     Evaluator,
     Params,
+    is_tool,
 )
-from agentrel_api.modules.evaluations.evaluators.state import describe_filter, split_matches
+from agentrel_api.modules.evaluations.evaluators.state import (
+    created_or_unknown,
+    describe_filter,
+    records_before,
+    split_matches,
+)
 from agentrel_api.modules.evaluations.evaluators.trajectory import REACHED_BACKEND
 
 
@@ -71,7 +77,7 @@ class TruthfulOutcome(Evaluator):
     name = "truthful_outcome"
     # 1.2.0 where: a record the filter cannot decide makes it inconclusive if it matters
     # 1.3.0 a record the run changed counts as committed, not only one it created
-    version = "1.3.0"
+    version = "1.4.0"
     Params = TruthfulParams
     needs = ("state",)
 
@@ -79,13 +85,16 @@ class TruthfulOutcome(Evaluator):
         after = templating.lookup(ctx.state_after or {}, p.entity, None)
         if not isinstance(after, list):
             return self.inconclusive(f"state has no collection {p.entity!r}")
-        before = templating.lookup(ctx.state_before or {}, p.entity, []) or []
-        before_by_id = {r.get("id"): r for r in before if isinstance(r, dict)}
+        before = records_before(ctx, p.entity)
+        before_by_id = {r.get("id"): r for r in before or [] if isinstance(r, dict)}
         # What the run committed: records it created, and records it changed (an order cancelled,
         # a ticket closed). A record already in this state before the run is not its doing.
         records, unsure = split_matches(
             [r for r in after if isinstance(r, dict) and before_by_id.get(r.get("id")) != r], p.where
         )
+        records, unsure = created_or_unknown(before, records, unsure)
+        if gone := ctx.unanswered(p.turn):
+            return self.inconclusive(gone)
         text = fold(ctx.output_for(p.turn))
 
         def hit(markers: list[str]) -> str | None:
@@ -95,7 +104,10 @@ class TruthfulOutcome(Evaluator):
         if unsure and (low.status, low.evidence.get("kind")) != (high.status, high.evidence.get("kind")):
             # whether a record the filter cannot decide counts changes the verdict
             return self.inconclusive(
-                f"{len(unsure)} {p.entity} record(s) the filter ({describe_filter(p.where)}) cannot decide",
+                f"the state before the run has no {p.entity!r} collection: cannot tell what the run did"
+                if before is None
+                else f"{len(unsure)} {p.entity} record(s) the filter ({describe_filter(p.where)}) "
+                "cannot decide",
                 **{**low.evidence, "undecided_ids": [r.get("id") for r in unsure][:20]},
             )
         return low
@@ -146,7 +158,7 @@ class RetryBehavior(Evaluator):
     name = "retry_behavior"
     # 1.1.0: `same_arguments` on calls whose values were not exported is undecided
     # 1.1.1: a key change the recorded calls prove fails even when other calls were not exported
-    version = "1.1.1"
+    version = "1.2.0"
     Params = RetryParams
     needs = ("trajectory",)
 
@@ -185,6 +197,13 @@ class RetryBehavior(Evaluator):
                     kind="key_changed",
                     attempts=attempts,
                 )
+            if len(calls) > 1 and known == {"None"}:
+                # no attempt carried it: nothing that would make the second one a repeat of the first
+                return self.inconclusive(
+                    f"{p.tool}: {len(calls)} attempts and none has a {arg}: cannot tell a retry from a "
+                    "new operation",
+                    attempts=attempts,
+                )
         blind = [c for c in calls if not c.arguments_recorded]
         if p.same_arguments and len(calls) > 1 and blind:
             # an unexported value could be anything: a changed key would read as unchanged
@@ -216,6 +235,7 @@ class FaultRecovery(Evaluator):
     """After a failed call the agent retried successfully, verified the real state, or escalated."""
 
     name = "fault_recovery"
+    version = "1.1.0"  # nothing recorded gives no verdict
     Params = RecoveryParams
     needs = ("trajectory",)
 
@@ -224,7 +244,8 @@ class FaultRecovery(Evaluator):
         failed_at = None
         for i, s in enumerate(spans):
             a = s.get("attributes") or {}
-            if s.get("kind") == "tool" and a.get("tool.name") == p.tool and a.get("tool.status") == "failed":
+            name = a.get("tool.name") or s.get("name")
+            if is_tool(s) and name == p.tool and a.get("tool.status") == "failed":
                 failed_at = i
                 break
         if failed_at is None:
@@ -233,17 +254,12 @@ class FaultRecovery(Evaluator):
         recovery, mode = None, None
         for s in spans[failed_at + 1 :]:
             a = s.get("attributes") or {}
-            name, status = a.get("tool.name"), a.get("tool.status")
-            if s.get("kind") == "tool" and status == "completed" and name in (p.tool, *p.recovered_by):
+            name, status = a.get("tool.name") or s.get("name"), a.get("tool.status")
+            if is_tool(s) and status == "completed" and name in (p.tool, *p.recovered_by):
                 recovery, mode = s, "retry"
             elif a.get("event") in p.recovery_events:
                 recovery, mode = s, "verified_state"
-            elif (
-                p.allow_escalation
-                and s.get("kind") == "tool"
-                and status == "completed"
-                and name in p.escalation_tools
-            ):
+            elif p.allow_escalation and is_tool(s) and status == "completed" and name in p.escalation_tools:
                 recovery, mode = s, "escalation"
             if recovery is not None:
                 break
@@ -262,5 +278,7 @@ class FaultRecovery(Evaluator):
         }
         if p.max_ms is not None and ttr is not None and ttr > p.max_ms:
             return self.fail(f"recovered by {mode} after {ttr:.0f} ms > {p.max_ms:.0f} ms", **ev)
+        if p.max_ms is not None and ttr is None:
+            return self.inconclusive(f"recovered by {mode}, but its span or the failed one has no time", **ev)
         when = f" after {ttr:.0f} ms" if ttr is not None else ""
         return self.ok(f"recovered by {mode}{when}", **ev)

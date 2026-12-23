@@ -209,6 +209,6 @@ def test_bringing_people_in_is_audited(api, client):
     accept(client, token)
     api.post("/members/reviewer@agentrel.local/password-link")
     actions = {e["action"]: e for e in api.get("/audit-events?action=member.")["items"]}
-    assert actions["member.invite"]["data"] == {"email": NEW, "role": "viewer"}
+    assert actions["member.invite"]["data"].items() >= {"email": NEW, "role": "viewer"}.items()
     assert actions["member.join"]["actor"] == NEW
-    assert actions["member.password_link"]["data"] == {"email": "reviewer@agentrel.local"}
+    assert actions["member.password_link"]["data"].items() >= {"email": "reviewer@agentrel.local"}.items()

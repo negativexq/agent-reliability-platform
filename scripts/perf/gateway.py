@@ -40,11 +40,15 @@ from typing import Any
 from uuid import uuid4
 
 import httpx
+import jwt
 from agentrel_gateway import ToolGateway, load_config
+from agentrel_gateway.config import SubjectTokens
 from agentrel_gateway.intents import Intents
 from agentrel_gateway.service import load_signing_key, write_signing_key
 from agentrel_gateway.spool import Record, Spool
+from agentrel_gateway.subject import Verifier
 from agentrel_guardrails import receipts as rc
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
 
 CONFIG = Path(__file__).parents[2] / "examples/customer-service/gateway/gateway.yaml"
 AGENT_KEY = "perf-agent-credential-0123456789"
@@ -144,6 +148,7 @@ def steps(base: Path, n: int) -> dict[str, dict[str, float]]:
     out["sign (validate + JSON + Ed25519)"] = dist(timed(sign, n))
     env = envelopes[-1]
     out["  of which Ed25519 alone"] = dist(timed(lambda: chain.key.sign(b"x" * 900), n))
+    out.update(subject_steps(n))
     print(f"  envelope size: {len(json.dumps(env))} bytes")
 
     variants: list[tuple[str, Callable[[], Any]]] = [("", _nothing)]
@@ -152,6 +157,44 @@ def steps(base: Path, n: int) -> dict[str, dict[str, float]]:
     for label, ctx in variants:
         with ctx():
             out.update(disk_steps(base / f"steps{label.strip(' []').lower()}", label, env, body, n))
+    return out
+
+
+def subject_steps(n: int) -> dict[str, dict[str, float]]:
+    """What a token that names the user costs (ADR-0034), with its keys already read."""
+    now = int(time.time())
+    claims = {
+        "iss": "https://login.perf.example",
+        "aud": "perf-gw",
+        "sub": "C-1001",
+        "act": {"sub": "agent://perf"},
+        "scope": "orders:read refunds:write",
+        "iat": now,
+        "exp": now + 3600,
+    }
+    keys: dict[str, tuple[Any, Any]] = {
+        "ES256": (ec.generate_private_key(ec.SECP256R1()), jwt.algorithms.ECAlgorithm),
+        "RS256": (rsa.generate_private_key(65537, 2048), jwt.algorithms.RSAAlgorithm),
+        "EdDSA": (ed25519.Ed25519PrivateKey.generate(), jwt.algorithms.OKPAlgorithm),
+    }
+    out = {}
+    for alg, (key, kind) in keys.items():
+        with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
+            f.write(json.dumps({"keys": [{**json.loads(kind.to_jwk(key.public_key())), "kid": alg}]}))
+            f.flush()
+            conf = SubjectTokens(issuer=claims["iss"], audience="perf-gw", jwks_file=f.name)
+            verifier = Verifier(conf, Path)
+        token = jwt.encode(claims, key, algorithm=alg, headers={"kid": alg})
+
+        async def many(v: Verifier = verifier, t: str = token) -> list[float]:
+            ms = []
+            for _ in range(n):
+                began = time.perf_counter()
+                await v.verify(t, "agent://perf")
+                ms.append((time.perf_counter() - began) * 1000)
+            return ms
+
+        out[f"verify the user's token ({alg})"] = dist(asyncio.run(many()))
     return out
 
 

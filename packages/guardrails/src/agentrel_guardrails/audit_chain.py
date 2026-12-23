@@ -53,8 +53,11 @@ class Result:
     @property
     def status(self) -> str:
         """`broken`: the log is not what was written. `incomplete`: nothing contradicts it, but a
-        checkpoint could not be checked. `intact`: neither."""
-        return "broken" if self.problem_count else "incomplete" if self.unknown_keys else "intact"
+        checkpoint could not be checked. `empty`: there is nothing to check, and a log that was
+        deleted whole looks the same. `intact`: none of these."""
+        if self.problem_count:
+            return "broken"
+        return "incomplete" if self.unknown_keys else "intact" if self.entries else "empty"
 
     def add(self, seq: int, kind: str, message: str) -> None:
         self.problem_count += 1

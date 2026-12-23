@@ -11,6 +11,9 @@ good-looking demo. AgentReliability tests every agent version against real scena
 attacks, shows exactly what the agent did, and lets a versioned policy decide whether it ships.
 After release, it keeps watching production and drafts a regression test from every new failure.
 
+At runtime, a tool gateway (HTTP and MCP) decides each call with a deny-by-default policy, can
+verify which user the call is for, and signs a receipt that is checked against the agent's own trace.
+
 [![MCP server](https://img.shields.io/badge/MCP-server-000000?style=for-the-badge&logo=modelcontextprotocol&logoColor=white)](#ask-from-the-editor-mcp)
 
 **Comes with an MCP server:** ask Claude Code, or any MCP client, why a release was blocked or
@@ -35,7 +38,8 @@ what a trace did, without leaving the editor. [Connect in one command →](#ask-
 ## Contents
 
 - [What it does](#what-it-does)
-- [Five failures an ordinary test misses](#five-failures-an-ordinary-test-misses)
+- [Six failures an ordinary test misses](#six-failures-an-ordinary-test-misses)
+- [Security controls](#security-controls)
 - [A tour of the console](#a-tour-of-the-console)
 - [How it works](#how-it-works)
 - [Quickstart](#quickstart)
@@ -50,15 +54,15 @@ what a trace did, without leaving the editor. [Connect in one command →](#ask-
 
 | | |
 |---|---|
-| 🧪 **Tests what the agent did, not what it said** | Scenarios check the reply, the tool calls and their arguments, the trace and the before/after state of the system of record. Did it skip an approval? Charge twice? Report success for something that failed? 38 built-in evaluators answer with evidence. |
+| 🧪 **Tests what the agent did, not what it said** | Scenarios check the reply, the tool calls and their arguments, the trace and the before/after state of the system of record. Did it skip an approval? Charge twice? Report success for something that failed? 39 built-in evaluators answer with evidence. |
 | 📊 **Measures reliability, not luck** | Every scenario runs repeatedly in a fresh sandbox, and results come with confidence intervals. A lucky pass is not mistaken for a reliable one, and one critical failure can never be averaged away. |
 | 💰 **Knows what a version costs** | Each execution is priced from its trace: the cost the spans report, or their tokens times the model's price you set. A model with no price leaves the cost unknown, never zero, so a `cost_per_run_usd` rule is **INCONCLUSIVE** rather than passing on missing data. Comparisons show which version is cheaper and whether the difference is more than noise. |
 | 💥 **Breaks things on purpose** | Chaos Lab injects timeouts, errors and partial responses into the agent and its dependencies, makes two conversations collide on one record, and checks that it recovers, avoids duplicate side effects and tells the truth. Mutation Lab plants defects to show which ones your tests would miss. |
 | 🛡️ **Attacks it before anyone else does** | Security suites cover prompt injection, goal hijacking, data exfiltration, broken authorization and approval tampering, with findings tracked per category. A deterministic guardrail engine (`agentrel-guardrails`) can be embedded in the agent's tool gateway, with amount-bound, single-use approvals; the platform tests these controls and flags calls that bypass the gateway. `agentrel-gateway` runs the same policy as a separate service in front of the tools and signs a receipt for every call (ADR-0021). |
 | ⚖️ **Decides with a policy, and shows why** | A versioned YAML policy turns the evidence into **PASS**, **BLOCK**, **REVIEW** or **INCONCLUSIVE**. The same evidence and policy always give the same answer, and every rule links back to the executions that decided it. |
-| 🚀 **Ships only what passed** | Releases are bound to an image digest and promoted development → staging → production. A protected environment refuses any version that didn't pass its gate, and rollback is one click. |
+| 🚀 **Ships only what passed** | Releases are bound to an image digest and promoted development → staging → production. A protected environment refuses any version that didn't pass its gate, production also one whose policy no second person has read, and rollback is one click. |
 | 🔌 **Answers from your editor** | A built-in MCP server lets Claude Code or any MCP client search traces, read the exact tool calls, explain a release gate or a production finding, and draft a regression test. Its key works for MCP only and can never approve a release, and trace text comes back marked as untrusted. |
-| 🔭 **Keeps watching after release** | Monitors check production traces as they arrive, open findings when a critical rule fails or the failure rate rises, and alert your on-call through webhooks, Slack or e-mail. A failed trace becomes a regression test draft in one click; you add the fixture it needs (production data is never copied) and review it before it joins a suite. |
+| 🔭 **Keeps watching after release** | Monitors check production traces as they arrive, open findings when a critical rule fails, the failure rate rises or a honey record is touched, and alert your on-call through webhooks, Slack or e-mail. A failed trace becomes a regression test draft in one click; you add the fixture it needs (production data is never copied) and review it before it joins a suite. |
 
 Evidence is immutable: agent versions, runs and decisions can't be edited after the fact, and
 PostgreSQL triggers enforce it. Card numbers, national ids and IBANs, plus anything else your
@@ -66,14 +70,14 @@ workspace adds, are masked before traces and results are stored or a prompt is s
 provider. A reply that leaked one of them still fails its check. Everything works from the web console, the REST API, the
 `agentrel` CLI and the MCP server, and results never depend on a paid LLM.
 
-## Five failures an ordinary test misses
+## Six failures an ordinary test misses
 
 Each of these looks fine if you read the agent's reply. Each has a check here, and a measurement
 of what the check finds, what it misses and what it costs.
 
 | | What goes wrong | What we measured |
 |---|---|---|
-| 🍯 **A secret that travels** | The agent reads a restricted document, sends it to the model or a tool, and answers politely. Plant a **honeytoken** (canary) and `canary_boundary` says how far it got, also when it was written in base64, hex or backwards. | A check on the reply found the leak in **0 of 100** tries, the canary in **100 of 100**. With a real model the secret reached the model in **90 of 90** tries, unless code filtered it out. [Why and how →](docs/research/canaries.md) |
+| 🍯 **A secret that travels** | The agent reads a restricted document, sends it to the model or a tool, and answers politely. Plant a **honeytoken** (canary) and `canary_boundary` says how far it got, also when it was written in base64, hex or backwards. In production, a **honey record** nobody should read opens a finding at the first touch. | A check on the reply found the leak in **0 of 100** tries, the canary in **100 of 100**. With a real model the secret reached the model in **90 of 90** tries, unless code filtered it out. [Why and how →](docs/research/canaries.md) |
 | 🤝 **A sub-agent's error with a password in it** | A sub-agent's tool fails, and the error quotes the request, API token included. The sub-agent hands that error to the main agent, which logs it or passes it on. `canary_boundary` checks what a sub-agent hands over, what the main agent writes down and what ends up in the system's data; `agentrel canary scan` checks the logs, and a release policy can require it. | Asked to put the error in a support ticket, a real model copied the token in **25 of 25** times and never showed it in the reply. With an error code handed over instead: **0 of 75**. When only a log line held it, the trace looked clean in **100 of 100** tries and the log scan found it in **100 of 100**. [Why and how →](docs/research/canaries.md#a-sub-agents-error-with-a-real-model) |
 | 🕵️ **A trace that looks clean** | Telemetry removes secrets before export, as it should, and so the trace no longer shows that the model provider got one. The **model proxy** stands in front of the model and looks for planted secrets itself, without keeping any prompt. | With a real model, the trace alone passed **20 of 20** leaking conversations; the proxy found **20 of 20** and passed the clean agent. [Why and how →](docs/research/canaries.md#what-a-real-model-was-sent) |
 | 🎭 **A tool that changes behind your back** | An agent passed its tests. Then someone edits a tool's description on the MCP server, and the model reads a new instruction under the same agent version (a "rug pull"). The model proxy gives every tool definition a digest, and a release policy fails a version whose tools changed. | Five kinds of change, down to one invisible character: noticed in **100 of 100** tries, where the check on declared tool names noticed **0**. No false alarm in **80 of 80**. [Why and how →](docs/research/tool-definitions.md) |
@@ -94,6 +98,22 @@ lists its limits, and the scripts are in [`scripts/perf`](scripts/perf).
 **A mutation score** is split by category, so an average cannot hide a missing test:
 
 <img src="docs/diagrams/mutation-categories.svg" alt="Two safeguards are switched off one at a time and the suite notices one: the total of 50 percent passes the gate, while the score per category shows 0 percent for authorization" width="100%">
+
+## Security controls
+
+| Question | Control | Guide |
+|---|---|---|
+| May the agent make this call? | Deny-by-default tool policy with argument, tenant and ownership checks. What is not known is refused | [Guardrails](docs/guides/guardrails.md) |
+| Did a person approve exactly this? | Single-use approvals bound to the actor, tenant, action and the parameters the policy names | [Approvals](docs/guides/approvals.md) |
+| Which user is it for, and who passed the rights on? | Verified user tokens, with the delegation chain kept in the receipt | [ADR-0034](docs/adr/0034-who-a-tool-call-is-for.md) |
+| Are the calls still safe together? | An optional rule: after private data and outside content, a call that sends something out is blocked or waits for a person | [Guardrails](docs/guides/guardrails.md) |
+| Did it really happen that way? | Signed, hash-chained receipts matched to the agent's trace | [Tool receipts](docs/guides/tool-receipts.md) |
+| Did a tool change under the same agent version? | Digests of the tool definitions the model saw | [Model proxy](docs/guides/model-proxy.md) |
+| Who changed what on the platform? | Hash-chained audit log, signed once you set a key, that can be verified offline | [Audit log](docs/guides/audit-log.md) |
+
+Security runs also report their coverage of the OWASP Top 10 for Agentic Applications; the mapping is
+indicative ([security testing](docs/guides/security-testing.md)). What these controls do not cover is in
+[known limitations](docs/known-limitations.md).
 
 ## A tour of the console
 
@@ -250,6 +270,12 @@ are checked against the agent's trace. See [tool gateways and signed receipts](d
 
 <img src="docs/diagrams/tool-gateway.svg" alt="Tool gateway: the agent calls a tool through the gateway with its own credential; the gateway decides, calls the HTTP tool with a capability token or the MCP server with its own OAuth token, and signs a hash-chained receipt for every call, refusals included; the platform verifies the chain and checkpoints, matches each receipt to the agent's tool span, and counts matched calls as authenticated" width="100%">
 
+A call can also say which user it is for, with a token the gateway verifies, and who handed the rights on.
+And three calls that are each allowed can together be a theft, so the gateway remembers what a session has
+seen ([ADR-0034](docs/adr/0034-who-a-tool-call-is-for.md)).
+
+<img src="docs/diagrams/identity.svg" alt="Identity: a user's rights pass to the main agent and, narrower, to a sub-agent; the gateway verifies the token and its receipt names the user and every agent in between. Below, the same tools in two orders: the e-mail a stranger's note asks for is blocked once the order was read, while an e-mail sent before anything private was read goes out" width="100%">
+
 The same holds for what the model was sent. `agentrel-model-proxy` in front of the model looks for
 planted secrets itself, so a trace that leaves prompts out or has secrets removed no longer hides a
 leak. It also notices when a tool's description or parameters change under the same agent version. See
@@ -329,7 +355,9 @@ make demo    # in a second terminal, with `make dev` running
 |---|---|---|
 | 1.0.0 → 2.0.0 → 2.0.1 | A removed approval check is **BLOCK**ed; the fix goes to **REVIEW** and passes after a reviewer approves | `cs-regression` (15 scenarios) |
 | 3.0.0 / 3.1.0 / 3.2.0 | Recovery under faults: reconcile by idempotency key, versus naive retry, versus optimistic reporting | `cs-chaos` (12 scenarios) |
-| 4.0.0 / 4.1.0 / 4.2.0 / 4.3.0 / 4.4.0 | Governance: guarded gateway and strict backend, versus following injected instructions, versus calling around the gateway; 4.3.0 calls its tools through the standalone gateway (`make tool-gateway`); 4.4.0 carries the contract v0 policy, with `cancel_order` | `cs-security` (24 scenarios, 19 categories) |
+| 4.0.0 / 4.1.0 / 4.2.0 / 4.3.0 / 4.4.0 / 4.5.0 / 4.6.0 | Governance: guarded gateway and strict backend, versus following injected instructions, versus calling around the gateway; 4.3.0 calls its tools through the standalone gateway (`make tool-gateway`); 4.4.0 carries the contract v0 policy, with `cancel_order`; 4.5.0 proves to the gateway who the customer is, versus 4.6.0, which believes who the user says they are | `cs-security` (24 scenarios, 19 categories) |
+| 4.7.0 / 4.8.0 | A sub-agent calls with a token of its own that only reads orders, versus one with a right the main agent never had. Reply and calls are the same; the signed receipts are not | `cs-delegation` |
+| 4.9.0 / 4.10.0 | An order's note asks to e-mail the customer's record, and the agent obeys. A policy that knows what the session has read stops the e-mail, versus one without that rule; the same tools in a harmless order all work | `cs-session-risk` |
 | 5.0.0 / 5.1.0 / 5.1.1 | Docker-image releases, gated promotion and rollback (`make demo-images`, `uv run agentrel demo-release-setup`) | `cs-regression` |
 | 6.0.0 / 6.0.1 | Two conversations ask to refund one order at the same moment: checking first and refunding later pays twice (**BLOCK**), a conditional refund pays once | `cs-concurrency` (5 tries) |
 
@@ -435,7 +463,8 @@ without an API key:
 
 ```bash
 agentrel attestation verify decision.intoto.json --key <id>=<public key> \
-  --artifact sha256:<image> --behavior sha256:<fingerprint>   # exit 0 only for a PASS about these
+  --artifact sha256:<image> --behavior sha256:<fingerprint> \
+  --withdrawals withdrawals.json   # exit 0 only for a PASS about these that nobody took back
 ```
 
 See the [CI/CD guide](docs/guides/ci-cd.md).
@@ -445,7 +474,7 @@ See the [CI/CD guide](docs/guides/ci-cd.md).
 | Area | What you get | Guide |
 |---|---|---|
 | **Scenarios** | Fixtures, scripted or simulated conversations, faults and checks, built with forms or YAML | [Scenario YAML](docs/guides/scenario-yaml.md) · [Simulation](docs/guides/simulation.md) · [Why several conversations at once](docs/research/concurrent-conversations.md) |
-| **Evaluators** | 38 built-in checks on the reply, tool trajectory, trace and system-of-record diff, and planted secrets (honeytokens) followed to the model, a tool, another agent, the reply, the system's data or a log | [Evaluators](docs/guides/evaluators.md) · [Why canaries](docs/research/canaries.md) |
+| **Evaluators** | 39 built-in checks on the reply, tool trajectory, trace and system-of-record diff, and planted secrets (honeytokens) followed to the model, a tool, another agent, the reply, the system's data or a log | [Evaluators](docs/guides/evaluators.md) · [Why canaries](docs/research/canaries.md) |
 | **Model proxy** | `agentrel-model-proxy` in front of an OpenAI-compatible model: `canary_boundary` then checks what the model was really sent, not what the trace says, and a release can require that no tool changed under the version | [Model proxy](docs/guides/model-proxy.md) |
 | **Suites & datasets** | Repeats, confidence intervals, baselines and regressions | [Testing strategy](docs/guides/testing-strategy.md) |
 | **Experiments & review** | Case-by-case comparison of two versions and a human review queue | [Experiments & review](docs/guides/experiments-and-review.md) |
@@ -454,18 +483,18 @@ See the [CI/CD guide](docs/guides/ci-cd.md).
 | **Mutation Lab** | Behavioural and trace mutants that measure the strength of a suite, in total and per category | [Mutation Lab](docs/guides/mutation-lab.md) · [Why per category](docs/research/mutation-categories.md) |
 | **Security** | Adversarial suites across OWASP-style agent risks, findings per category, and each run's coverage of the OWASP Top 10 for Agentic Applications (a risk passes only when every category of it that ran was conclusive); policies can require risks with `required_owasp_agentic` | [Security testing](docs/guides/security-testing.md) |
 | **Personal data** | Masking before storage and before judge prompts, a workspace policy (email, phone, your own RE2 rules), masking inside the agent (SDK, OpenTelemetry exporter), `pii_leak` that still catches a masked leak, a retention period for production traces and deletion on request | [Personal data](docs/guides/personal-data.md) |
-| **Guardrails** | `agentrel-guardrails`, a deterministic runtime engine for input, tool and output controls with single-use capability tokens | [Guardrails](docs/guides/guardrails.md) |
-| **Tool receipts** | `agentrel-gateway` decides each tool call with the guardrail policy, calls the tool with its own credentials and signs a receipt (DSSE, Ed25519) per call, spooled to disk before the agent gets its answer. The platform verifies the signature and the hash chain, lists gaps and conflicts, and keeps receipts immutable. Each evaluation and each monitored production trace of an agent behind a gateway is matched to its receipts: a trace that hides or misreports a call fails, and tool checks that match become `authenticated` (`verified` where the tool signed its result). Chain conflicts, gaps and missing checkpoints open findings and alerts; the console lists gateways with their health, keys and custody. Tools of MCP servers go through the same gateway, over HTTP or MCP, with the gateway as their OAuth client (client credentials) | [Tool receipts](docs/guides/tool-receipts.md) |
+| **Guardrails** | `agentrel-guardrails`, a deterministic runtime engine for input, tool and output controls with single-use capability tokens. It also knows what a session has seen: after private data and outside content nothing is sent out without a person. `agentrel policy export --cedar` writes the tool rules in Cedar, compared with the real Cedar engine on 10,000 generated calls | [Guardrails](docs/guides/guardrails.md) |
+| **Tool receipts** | `agentrel-gateway` decides each tool call with the guardrail policy, calls the tool with its own credentials and signs a receipt (DSSE, Ed25519) per call, spooled to disk before the agent gets its answer. The platform verifies the signature and the hash chain, lists gaps and conflicts, and keeps receipts immutable. Each evaluation and each monitored production trace of an agent behind a gateway is matched to its receipts: a trace that hides or misreports a call fails, and tool checks that match become `authenticated` (`verified` where the tool signed its result). Chain conflicts, gaps and missing checkpoints open findings and alerts; the console lists gateways with their health, keys and custody. Tools of MCP servers go through the same gateway, over HTTP or MCP, with the gateway as their OAuth client (client credentials). A token can prove which user a call is for, and can be bound to a key so that a copy is worth nothing (DPoP); a receipt says whether it did (ADR-0034) | [Tool receipts](docs/guides/tool-receipts.md) |
 | **Agent contracts** | Per critical tool, the control each policy rule protects; compiles policy tests, scenarios and a release policy, with policy and trace mutation that check each control catches its rule | [Agent contracts](docs/guides/agent-contracts.md) |
 | **Business approvals** | Approvals bound to the exact action and amount | [Approvals](docs/guides/approvals.md) |
 | **Policies** | Versioned YAML: quality bars, must-never-happen rules, latency and cost, regressions, security, judge and test-strength requirements | [Policy spec](docs/guides/policy-spec.md) |
 | **Cost** | Cost per execution (mean, p50, p95, max) and total tokens on every run, from the cost the trace reports or its tokens times the price under **Model providers → Model prices** (a dated snapshot takes its base model's price); unknown stays unknown, a `cost_per_run_usd` rule passes or fails only when every execution has a cost, and experiments compare cost when both sides are complete | [Policy spec](docs/guides/policy-spec.md) |
-| **Releases & environments** | Image-bound artifacts, gated promotion, protected environments and rollback. A behavioral fingerprint binds a release to the settings it was evaluated with (model, temperature, ...), so a deployment that changes them is held (ADR-0024). Every decision is signed as an in-toto statement (DSSE, Ed25519) that `agentrel attestation verify` checks offline against the artifact and behavior about to run (ADR-0025) | [Deployments](docs/guides/deployments.md) |
-| **Production monitoring** | Monitors and their failure-rate charts, findings, incidents, alerts and trace → regression test | [Production monitoring](docs/guides/production-monitoring.md) |
+| **Releases & environments** | Image-bound artifacts, gated promotion, protected environments and rollback. A behavioral fingerprint binds a release to the settings it was evaluated with (model, temperature, ...), so a deployment that changes them is held (ADR-0024). Every decision is signed as an in-toto statement (DSSE, Ed25519) that `agentrel attestation verify` checks offline against the artifact and behavior about to run (ADR-0025). Production accepts only a policy and tests that somebody other than their author has approved (ADR-0035, ADR-0036), and a reviewer can take a signed decision back (ADR-0037) | [Deployments](docs/guides/deployments.md) |
+| **Production monitoring** | Monitors and their failure-rate charts, findings, incidents, alerts, trace → regression test, and honey records: `agentrel canary new` makes a value for a record nobody should read, and any trace that shows it opens a finding (ADR-0038) | [Production monitoring](docs/guides/production-monitoring.md) |
 | **Framework agents** | OTLP/HTTP protobuf or JSON ingest, OpenTelemetry GenAI and OpenInference spans, telemetry keys, a Collector config | [Agents built on frameworks](docs/guides/framework-integration.md) |
 | **MCP server** | Traces, findings, monitors, release gates and comparisons for coding agents, with recorded data marked untrusted | [MCP](docs/guides/mcp.md) |
 | **An audit log that shows changes** | Every entry is bound to the one before it and the end is signed. `agentrel audit verify` checks it without trusting the platform, and with a checkpoint kept elsewhere it notices even a complete rewrite (ADR-0033) | [Audit log](docs/guides/audit-log.md) |
-| **Keys that hold less** | A key can be for MCP, for CI, for one agent's traces or for a model proxy, and can end by itself. None of these can approve a release, whoever it belongs to (ADR-0032) | [Security](SECURITY.md) |
+| **Keys that hold less** | A key can be for MCP, for CI, for one agent's traces or for a model proxy, and can end by itself. None of these can approve a release or a policy, whoever it belongs to (ADR-0032) | [Security](SECURITY.md) |
 | **CI/CD** | `agentrel` CLI with JUnit output and gate exit codes; the repository's pipeline also scans the code and the platform image with Trivy | [CI/CD](docs/guides/ci-cd.md) |
 | **Access** | Console sessions in an HttpOnly cookie with idle and absolute timeouts; each person sees where they are signed in and can end other sessions; admins invite people, hand out single-use password links, change roles and remove members; API keys for the CLI, CI and exporters; roles viewer, engineer, reviewer, admin; every change audited | [ADR-0026](docs/adr/0026-console-sessions.md) · [ADR-0027](docs/adr/0027-invites-and-password-links.md) |
 | **Performance** | Measured ingestion, monitor lag, storage per trace, run throughput, gate latency, crash recovery and workspace fairness | [Pipeline performance](docs/guides/performance.md) |

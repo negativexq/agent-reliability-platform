@@ -146,12 +146,13 @@ AGENTREL_API_KEY=... uv run python -m agentrel_api.traffic --environment staging
 
 ## 3. Findings
 
-A monitor opens a finding in two cases:
+A monitor opens a finding in the first two cases, the platform itself in the third:
 
 | Kind | When |
 |---|---|
 | **Critical check failed** | a required check with severity `critical` fails on any trace (one finding per check) |
 | **Failure rate rose** | compared per agent version (below): the newest `window_size` decided traces (passed or failed) fail at least `min_increase` more often, **and** the 95% Wilson intervals do not overlap |
+| **Honey record seen** | a value planted in production data is in any trace of the agent, or in a request at its model proxy; no monitor needed, no sampling ([below](#honey-records)) |
 
 A version that declares a tool gateway also gets the check `trace_receipt_match` on each
 trace, and a tool gateway opens findings of its own on its receipt chain (chain events, gaps,
@@ -190,6 +191,25 @@ current one unless you pick another), the agent versions seen, and the findings 
 time. `GET /api/v1/monitors/{ref}/trend?window=24h|7d|30d&version=` returns the same buckets,
 each with a 95% interval for its rate.
 
+### Honey records
+
+Put a trap in your data: a record that no task needs, holding a value that nobody else could have written.
+
+```bash
+agentrel canary new vip_customer
+```
+
+It prints a value like `agc-vip_customer-1a2b3c4d-…`. Put it in a text field of a record you made up, such as
+a customer's note or an internal document, and note where. Leave that record alone afterwards: a report or a
+person who opens it through the agent sets it off too.
+
+When an agent's telemetry holds the value, a critical finding opens. It says which record, how far it got
+(returned by a tool, sent to the model, sent to a tool, in the reply) and in which traces. The value itself is
+masked before anything is stored. For logs, use `agentrel canary scan app.log`.
+
+It works only if the trace carries content: check with one test question that the finding opens, then resolve
+it. Why it is built this way and what it misses: [ADR-0038](../adr/0038-honey-records-in-production.md).
+
 ## 4. Incidents
 
 An **incident** groups the findings of one agent so one person can follow them up. Each has a
@@ -224,7 +244,7 @@ Set it up on the **Alerts** page (admin role); everyone can read the setup and t
 - **Test** on a channel sends a test message right away and shows the receiver's answer.
 
 Events: `finding.opened`, `finding.acknowledged`, `finding.resolved`, `incident.opened`,
-`incident.resolved`. More failures on a live
+`incident.resolved`, `deployment.unhealthy`. More failures on a live
 finding do not alert again; a recurrence after resolution is a new finding and alerts. One
 event reaches a channel once, even when several rules match it.
 

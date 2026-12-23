@@ -32,6 +32,8 @@ tools:
   execute_refund:
     critical: true                               # ALLOW issues a capability token
     authentication: required                     # default
+    subject: verified                            # only with a token that proves the user (tool gateway)
+    scopes: [refunds:write]                      # and only if the token has these
     arguments: {type: object, additionalProperties: false, ...}   # JSON Schema
     tenant: {fact: "orders.{order_id}.tenant_id"}
     ownership: {fact: "orders.{order_id}.customer_id", principal: customer_id}
@@ -44,6 +46,7 @@ tools:
       action: refund
       when: [{arg: amount, op: gt, fact: "refund_policy.approval_threshold"}]
       bind: [order_id, amount, currency]
+session_risk: {stops: [external_comms], action: BLOCK}   # optional, see below
 output:
   pii: {detect: [credit_card, tr_national_id, iban, email, phone], action: REDACT}
   forbidden_phrases: [{phrase: verification_code, label: internal_field}]
@@ -52,11 +55,48 @@ output:
 ```
 
 The tool checks run in this order: allowlist, authentication, argument schema, tenant,
-ownership, constraints, idempotency, rate limit, escalation, approval. The first failing
+ownership, constraints, idempotency, rate limit, escalation, session risk, approval. The first failing
 check decides the outcome. Operators: `eq ne lt lte gt gte in not_in`.
 
 **Facts** are values your gateway observed from system-of-record responses. Never fill them
 from planner output. A fact that was not observed makes the check fail closed.
+This holds for `approval.when` and `escalate_when` too: when it cannot be told whether a human has
+to decide (the threshold was never read, the argument is missing or is no number), the call is
+blocked and the reason names what is missing. An argument or a fact that is null or not a number is
+unknown too, unless the policy itself names null. A policy that limits earlier calls (`rate_limit`,
+`idempotency`) blocks when the caller of the engine does not pass the session's state, and one with an
+output schema blocks a reply without the structured part.
+
+**Equal** means the same value, however it is written: `5`, `5.0` and `"5"` are one number, for `eq` as for
+`in`. A text counts as a number only when it is written like a plain one. `"007"`, `"+90555"` and `"1e5"` are
+texts, `true` is not 1, and long numbers are compared digit by digit.
+
+## What a session has seen
+
+One call can be fine and three in a row a theft: read the customer's data, read a text with hidden
+instructions, send something out. `session_risk` stops the third
+([ADR-0034](../adr/0034-who-a-tool-call-is-for.md#stage-4-what-a-session-has-seen)). Say what each tool does:
+
+```yaml
+session_risk: {stops: [external_comms], action: BLOCK}    # or REQUIRE_APPROVAL
+tools:
+  lookup_order: {labels: [reads_private, untrusted_input]}  # an order has the customer's data, and a free-text note
+  search_web: {labels: [untrusted_input, external_comms]}   # a query goes out, a page comes in
+  send_email: {labels: [external_comms]}
+  get_refund_policy: {labels: []}                           # none of them
+```
+
+| Label | The tool |
+|---|---|
+| `reads_private` | returns data not everybody may see |
+| `untrusted_input` | returns text that somebody outside could have written |
+| `external_comms` | sends something out: a mail, a web request, a post |
+| `changes_state` | changes something; stopped only when `stops` names it |
+
+Once a session has both of the first two, a call to a tool in `stops` is refused with the rule `session_risk`,
+and the reason names the tools that brought them in. A call counts from the moment it is let out. With
+`REQUIRE_APPROVAL` the approval is bound to all arguments of the call. Every tool needs `labels` then; `[]` says
+that none applies. In a dry run, give what the session has seen as `context.session_taint`.
 
 ## Outcomes
 
@@ -67,6 +107,36 @@ from planner output. A fact that was not observed makes the check fail closed.
 | REDACT | proceed with masked text (input/output) |
 | REQUIRE_APPROVAL | `approval_request` carries the binding (actor, tenant, execution, action, params, digest) |
 | ESCALATE | hand over to a human |
+
+## The policy in Cedar
+
+If your organisation already decides with [Cedar](https://docs.cedarpolicy.com/), take the tool rules along:
+
+```bash
+uv run agentrel policy export --cedar guardrails.yaml -o guardrails.cedar
+```
+
+It reads a file and needs no API key. The YAML stays the source: export again after a change. The header of the
+output lists the fields Cedar has to be given. In Python `agentrel_guardrails.cedar` writes the request, and
+turns the answer back into an outcome:
+
+```python
+from agentrel_guardrails import cedar
+
+request = cedar.request(engine, "execute_refund", args, ctx, session_state)  # principal, action, resource, context
+# ask Cedar, then give it the @id of each policy that Cedar names as a reason
+outcome = cedar.outcome(allowed, ids)  # ALLOW, BLOCK, ESCALATE or REQUIRE_APPROVAL
+```
+
+- A deny with `@outcome("REQUIRE_APPROVAL")` or `@outcome("ESCALATE")` is not a plain refusal. Without
+  `outcome` it looks like one.
+- Counting calls, remembering the session and checking approvals stay with the caller. Cedar keeps nothing.
+- Cedar has no null and four decimal places. A rule that needs more is an error of the export, and a call with
+  such a value is denied.
+- Input and output controls are not in it.
+
+How it was tested against the real Cedar engine is in
+[ADR-0034](../adr/0034-who-a-tool-call-is-for.md#stage-3-the-policy-as-cedar).
 
 ## Making it a boundary
 

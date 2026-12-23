@@ -7,6 +7,7 @@ import os
 import re
 from pathlib import Path
 from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -41,6 +42,62 @@ class AgentCredential(_Strict):
     token: str = Field(description="env:NAME holding the bearer token the agent sends")
     version_id: str | None = None
     artifact_digest: str | None = None
+    # how the authorization server names this agent: the `act.sub` of the tokens issued to it
+    actor: str | None = Field(default=None, min_length=1, max_length=256)
+    # sub-agents that run behind this credential, and call with tokens issued to them
+    delegates: list[Annotated[str, Field(min_length=1, max_length=256)]] = []
+
+
+MAX_PROOF_AGE_S = 300
+
+
+class KeyProof(_Strict):
+    """The token counts only from whoever holds the key it was made for (RFC 9449)."""
+
+    url: str = Field(description="this gateway's address, as the agent calls it")
+    max_age_s: int = Field(default=60, ge=5, le=MAX_PROOF_AGE_S)
+    # false: a token that is bound to no key is taken too, while the authorization server is changed
+    required: bool = True
+
+    @model_validator(mode="after")
+    def _an_address(self) -> "KeyProof":
+        u = urlsplit(self.url)
+        if u.scheme not in ("https", "http") or not u.hostname or u.query or u.fragment:
+            raise ValueError("proof.url is the gateway's own address, like https://gateway.example")
+        return self
+
+
+class SubjectTokens(_Strict):
+    """Tokens that say who a call is for, from an authorization server the operator trusts
+    (ADR-0034). The gateway verifies them and issues none."""
+
+    issuer: str = Field(min_length=1, max_length=256)
+    audience: str = Field(min_length=1, max_length=256, description="this gateway, as the token names it")
+    jwks_url: str | None = None
+    jwks_file: str | None = None  # relative to this file
+    allow_http: bool = False  # jwks_url over plain http, on a network where nobody else can answer
+    algorithms: list[Literal["ES256", "RS256", "EdDSA"]] = Field(
+        default=["ES256", "RS256", "EdDSA"], min_length=1
+    )
+    # what the policy's ownership rules may read from a verified token: {customer_id: sub}
+    principal: dict[str, str] = {}
+    tenant_claim: str | None = None
+    proof: KeyProof | None = None
+
+    @model_validator(mode="after")
+    def _one_source(self) -> "SubjectTokens":
+        if (self.jwks_url is None) == (self.jwks_file is None):
+            raise ValueError("give jwks_url or jwks_file, not both")
+        if self.jwks_url is not None and not _safe_url(self.jwks_url, self.allow_http):
+            raise ValueError("jwks_url must be https (http only on this machine, or with allow_http)")
+        return self
+
+
+def _safe_url(url: str, allow_http: bool) -> bool:
+    """Whoever can change the answer of this address can name any user."""
+    u = urlsplit(url)
+    local = allow_http or u.hostname in ("localhost", "127.0.0.1", "::1")
+    return bool(u.hostname) and (u.scheme == "https" or (u.scheme == "http" and local))
 
 
 class Upstream(_Strict):
@@ -94,9 +151,18 @@ class Route(_Strict):
     enforced: bool = False
     approval: ApprovalLookup | None = None
     reconcile: Reconcile | None = None
+    # what this lookup answers when there is nothing to find. The operator knows that, the agent
+    # does not get to say it: signed into the receipt, or a wrong path would look like an answer
+    empty_status: list[Literal[404, 410]] = []
+
+    @model_validator(mode="after")
+    def _only_a_lookup_finds_nothing(self) -> "Route":
+        if self.empty_status and self.method != "GET":
+            raise ValueError("empty_status is for GET routes: a change that finds nothing did not happen")
+        return self
 
 
-_BANNED_FORWARD = {"authorization", "cookie", "proxy-authorization"}
+_BANNED_FORWARD = {"authorization", "cookie", "proxy-authorization", "x-subject-token", "dpop"}
 
 
 class McpAuth(_Strict):
@@ -184,6 +250,7 @@ class GatewayConfig(_Strict):
     token_header: str = "X-Gateway-Token"
     platform: Platform | None = None
     agents: list[AgentCredential] = Field(min_length=1)
+    subject: SubjectTokens | None = None
     upstreams: dict[str, Upstream] = {}
     tools: dict[str, Route] = {}
     mcp_servers: dict[Name, McpServer] = {}
@@ -215,6 +282,9 @@ class GatewayConfig(_Strict):
                 seen.add(name)
                 if t.approval and t.approval.tool not in self.tools:
                     raise ValueError(f"tool {name!r}: approval lookup {t.approval.tool!r} is not a route")
+        if self.subject is not None and (no := [a.credential_id for a in self.agents if not a.actor]):
+            # a token issued to one agent must not be taken from another
+            raise ValueError(f"with `subject`, every agent needs its `actor`: {', '.join(no)}")
         if not seen:
             raise ValueError("configure at least one tool (tools or mcp_servers)")
         return self

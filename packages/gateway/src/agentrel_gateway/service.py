@@ -4,8 +4,8 @@ signs a receipt for every call, whatever the decision. A tool is an HTTP route o
 MCP server (`mcp_servers`); the agent may call either over HTTP (`POST /tools/{tool}`) or MCP
 (`/mcp`), and both go through `invoke`.
 
-Order of a call: authenticate → read the approval from the system of record (if the tool has
-one) → decide → call upstream (unless refused in `enforce` mode) → record facts from the
+Order of a call: authenticate → decide → if only an approval is missing, read it from the system
+of record and decide again → call upstream (unless refused in `enforce` mode) → record facts from the
 answer → sign the receipt and write it to the spool → answer the agent. If the spool cannot be
 written the gateway stops taking calls: no call may happen without a receipt.
 
@@ -34,6 +34,7 @@ import httpx
 import httpx2
 import mcp_types as types
 from agentrel_guardrails import (
+    Decision,
     ExecutionContext,
     GuardrailEngine,
     SessionState,
@@ -42,13 +43,18 @@ from agentrel_guardrails import (
     policy_digest,
 )
 from agentrel_guardrails import receipts as rc
+from agentrel_guardrails.approvals import effective_status
+from agentrel_guardrails.engine import UNKNOWN_TENANT
 from agentrel_guardrails.tokens import issue as issue_token
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from agentrel_gateway.config import ApprovalLookup, GatewayConfig, McpTool, Route, resolve
+from agentrel_gateway.config import ApprovalLookup, ConfigError, GatewayConfig, McpTool, Route, resolve
 from agentrel_gateway.intents import Intents, Unresolved
 from agentrel_gateway.mcp_client import McpUpstream, UpstreamError
+from agentrel_gateway.proof import ProofChecker
+from agentrel_gateway.remembered import Past, Remembered
 from agentrel_gateway.spool import Record, Spool, SpoolError
+from agentrel_gateway.subject import Subject, SubjectRefused, Verifier
 
 log = logging.getLogger("agentrel_gateway")
 _TRACEPARENT = re.compile(r"^[0-9a-f]{2}-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$")
@@ -64,6 +70,8 @@ META_SESSION = "agentrel/session_id"
 META_TOOL_CALL = "agentrel/tool_call_id"
 META_EXECUTION = "agentrel/execution_id"
 META_END_USER = "agentrel/end_user"
+META_SUBJECT = "agentrel/subject_token"  # who the call is for (ADR-0034); a secret
+META_PROOF = "agentrel/subject_proof"  # that the caller holds the token's key
 META_TOKEN = "agentrel/token"  # to an enforced MCP server: the gateway's capability token
 META_RECEIPT = "agentrel/receipt"  # on the answer to the agent
 META_DECISION = "agentrel/decision"
@@ -88,6 +96,10 @@ _UPSTREAM_ERRORS = {
     "auth": (502, "upstream_auth", "upstream authorization failed"),
     "protocol": (502, "upstream_protocol", "upstream protocol error"),
 }
+
+
+class _BadPath(KeyError):
+    """An argument that would change which address a route calls."""
 
 
 class KeyFileError(ValueError):
@@ -130,6 +142,12 @@ class Session:
     calls: int = 0
     last_seq: int | None = None
     used: float = 0.0  # the gateway's clock, at the last call
+    subject: Subject | None = None  # the first user a token named; a session has one
+    user: str | None = None  # the same as a keyed hash, which a restart does not forget
+    known: bool = True  # False: what it did before a restart cannot be read
+
+    def past(self) -> Past:
+        return Past(self.guard, self.user, self.known)
 
 
 @dataclass
@@ -246,16 +264,31 @@ class ToolGateway:
         upstream_transport: httpx.AsyncBaseTransport | None = None,
         platform_transport: httpx.AsyncBaseTransport | None = None,
         mcp_transport: httpx2.AsyncBaseTransport | None = None,
+        subject_transport: httpx.AsyncBaseTransport | None = None,
     ):
         self.config = config
         self.upstream_transport, self.platform_transport = upstream_transport, platform_transport
         raw_token_key = resolve(config.token_key).encode() if config.token_key else None
-        self.token_key = raw_token_key if raw_token_key and len(raw_token_key) >= 16 else None
+        if raw_token_key is not None and len(raw_token_key) < 16:
+            # without a key critical calls would go out with no token, and nobody would be told
+            raise ConfigError("token_key is shorter than 16 bytes")
+        self.token_key = raw_token_key
         self.engine = GuardrailEngine(
             load_policy(config.path(config.policy).read_text()), token_key=self.token_key
         )
         self.policy_digest = policy_digest(self.engine.policy)
         self.credentials = {resolve(a.token): a for a in config.agents}
+        self.subjects = None
+        if (users := config.subject) is not None:
+            folder = config.path(config.spool_dir) / "proofs"
+            proofs = ProofChecker(users.proof, [*users.algorithms], folder) if users.proof else None
+            self.subjects = Verifier(users, config.path, subject_transport, proofs)
+        if self.subjects is None and (
+            never := [n for n, t in self.engine.policy.tools.items() if t.subject == "verified" or t.scopes]
+        ):
+            raise ConfigError(
+                f"the policy asks for a verified user ({', '.join(never)}): configure `subject`"
+            )
         self.upstream_headers = {
             name: {h: resolve(v) for h, v in u.headers.items()} for name, u in config.upstreams.items()
         }
@@ -278,6 +311,13 @@ class ToolGateway:
         seq, prev = self.spool.head()
         key = load_signing_key(config.path(config.signing.key_file))
         self.chain = rc.ReceiptChain(config.gateway_id, config.signing.key_id, key, seq=seq, prev=prev)
+        for name, tool in self.engine.policy.tools.items():
+            # the keys a session used are kept on disk
+            if tool.idempotency is not None and tool.idempotency.key_arg in self._secret_args(name):
+                raise ConfigError(f"tool {name!r}: its idempotency key cannot be a secret argument")
+        self.remembered = Remembered(config.path(config.spool_dir), self.engine.policy, config.session_idle_s)
+        # end users in receipts: hashed with a key, so an e-mail address or number cannot be guessed
+        self._user_key = hmac.digest(key.private_bytes_raw(), b"agentrel end user", "sha256")
         self.recovered = self._recover()
         self._start()
         self.lock = asyncio.Lock()
@@ -305,7 +345,15 @@ class ToolGateway:
         idle = self.config.session_idle_s
         for key in [k for k, s in self.sessions.items() if now - s.used > idle]:
             del self.sessions[key]
-        session = self.sessions.setdefault((cred.credential_id, sid), Session(sid))
+            self.remembered.forget(*key)
+        key = (cred.credential_id, sid)
+        session = self.sessions.get(key)
+        if session is None:
+            past = self.remembered.load(*key)
+            session = Session(sid, guard=past.guard, user=past.user, known=past.known)
+            self.sessions[key] = session
+        else:
+            self.remembered.used(*key)
         session.used = now
         return session
 
@@ -333,13 +381,78 @@ class ToolGateway:
         }
 
     def _sub(
-        self, headers: Mapping[str, str], session: Session, meta: Mapping[str, Any] | None = None
+        self,
+        headers: Mapping[str, str],
+        session: Session,
+        meta: Mapping[str, Any] | None = None,
+        subject: Subject | None = None,
     ) -> dict[str, Any]:
-        user = _text((meta or {}).get(META_END_USER)) or headers.get("x-end-user")
-        return {
-            "end_user": "sha256:" + hashlib.sha256(user.encode()).hexdigest() if user else None,
-            "tenant": session.tenant,
+        """Who the receipt says the call was for. A token that verified decides; what the agent
+        wrote beside it is not repeated."""
+        said = _text((meta or {}).get(META_END_USER)) or headers.get("x-end-user")
+        user = subject.sub if subject else said
+        hashed = hmac.new(self._user_key, user.encode(), "sha256").hexdigest() if user else None
+        out: dict[str, Any] = {
+            "end_user": f"hmac-sha256:{hashed}" if hashed else None,
+            "tenant": session.tenant or (subject.tenant if subject else None),
         }
+        if self.subjects is not None:  # left out otherwise: a platform from before 0034 refuses them
+            out["verified"] = subject is not None
+        if subject is not None:
+            out |= {
+                "iss": subject.iss,
+                "actor": subject.actor,
+                "scope": list(subject.scope),
+                "token_digest": subject.digest,
+            }
+            if subject.key:  # left out otherwise, as below
+                out["proof_key"] = subject.key
+            if subject.delegation:
+                out["delegation"] = list(subject.delegation)
+        return out
+
+    def _user(self, subject: Subject) -> str:
+        return hmac.new(self._user_key, rc.jcs([subject.iss, subject.sub]), "sha256").hexdigest()
+
+    async def _subject(
+        self, cred: Any, headers: Mapping[str, str], meta: Mapping[str, Any], path: str
+    ) -> Subject | None:
+        """The user the call's token names, None without a token. Raises SubjectRefused."""
+        if self.subjects is None:
+            return None
+        given = [v for v in (meta.get(META_SUBJECT), headers.get("x-subject-token")) if v is not None]
+        if not given:
+            return None
+        if not isinstance(given[0], str) or any(v != given[0] for v in given):
+            raise SubjectRefused("subject_token_invalid", "the call has two tokens, or one that is no text")
+        proof = meta.get(META_PROOF, headers.get("dpop"))
+        return await self.subjects.verify(given[0], cred.actor, *cred.delegates, proof=proof, path=path)
+
+    def _same_user(self, session: Session, subject: Subject | None) -> None:
+        """A session is for one user: the first a token named, and the one the system of record
+        knows. Checked on every call, so leaving the token out does not end a conflict; a token
+        that conflicts does not become the session's."""
+        first = session.subject
+        if first and subject and (first.iss, first.sub) != (subject.iss, subject.sub):
+            raise SubjectRefused("subject_changed", "the session began with another user")
+        if subject and not session.known:
+            raise SubjectRefused("subject_changed", "whom this session began with cannot be read")
+        user = self._user(subject) if subject else None
+        if user and session.user and not hmac.compare_digest(user, session.user):  # before a restart
+            raise SubjectRefused("subject_changed", "the session began with another user")
+        for s in (first, subject):
+            if s is None:
+                continue
+            pairs: list[tuple[str | None, str | None]] = [
+                (session.principal.get(k), v) for k, v in s.principal.items()
+            ]
+            pairs.append((session.tenant, s.tenant))
+            if any(known is not None and v is not None and str(known) != v for known, v in pairs):
+                raise SubjectRefused(
+                    "subject_conflict", "the system of record knows another customer in this session"
+                )
+        if first is None and subject is not None:
+            session.subject, session.user = subject, user
 
     # ------------------------------------------------------------------ upstream
 
@@ -354,6 +467,9 @@ class ToolGateway:
             return quote(str(args[m.group(1)]), safe="")
 
         path = _PLACEHOLDER.sub(fill, route.path)
+        if any(part in (".", "..") for part in path.split("/")):
+            # the HTTP client would resolve it: a call to another address than the route's
+            raise _BadPath("an argument makes the path leave its route")
         params = {p: args[a] for p, a in route.query.items() if args.get(a) is not None}
         out = dict(self.upstream_headers[route.upstream])
         for h in up.forward_headers:
@@ -389,11 +505,15 @@ class ToolGateway:
         lookup = self.config.tools[spec.tool]
         try:
             r = await self._upstream(lookup, {spec.id_arg: args[spec.id_arg]}, headers, None)
-        except (httpx.HTTPError, KeyError):
+            if r.status_code != 200:
+                return None
+            a = r.json()
+            if not isinstance(a, dict):
+                return None
+            effective_status("APPROVED", a.get("expires_at"))  # a date that can be read, or none
+        except (httpx.HTTPError, KeyError, ValueError, TypeError) as exc:
+            log.warning("the approval could not be read: %s", type(exc).__name__)
             return None
-        if r.status_code != 200:
-            return None
-        a = r.json()
         return {
             "id": a.get("id"),
             "status": a.get("state") or str(a.get("status", "")).upper(),
@@ -634,6 +754,7 @@ class ToolGateway:
     ) -> Outcome:
         """One call, from the agent's headers (and an MCP call's `_meta`) to a signed receipt."""
         headers = {k.lower(): v for k, v in headers.items()}
+        path = f"/tools/{tool}" if meta is None else "/mcp"
         meta = meta or {}
         cred = self._credential(headers)
         if cred is None:
@@ -643,21 +764,52 @@ class ToolGateway:
         sid = _text(meta.get(META_SESSION)) or headers.get("x-session-id")
         if not sid:
             return Outcome(error=(400, "session_required", "send X-Session-Id"))
+        secret_args = self._secret_args(tool)
+        try:
+            rc.args_digest({k: v for k, v in arguments.items() if k not in secret_args})
+        except rc.ReceiptError as exc:  # NaN, a broken character: nothing a receipt could state
+            return Outcome(error=(400, "invalid_arguments", str(exc)))
         session = self._session(cred, sid)
         route = self.config.tools.get(tool)
         mcp = self.mcp_tools.get(tool)
         spec: Route | McpTool | None = route or (mcp[1] if mcp else None)
-        secret = spec.secret_args if spec else []
-        approval = await self._approval(spec.approval, arguments, headers) if spec else None
-        ctx = ExecutionContext(
-            session=sid,
-            tenant=session.tenant or "unknown",
-            authenticated=session.authenticated,
-            principal=dict(session.principal),
-            facts=session.facts,
-            approval=approval,
-        )
-        decision = self.engine.check_tool(tool, arguments, ctx, session.guard)
+        approval = None
+        subject: Subject | None = None
+        refusal: SubjectRefused | None = None
+        try:
+            subject = await self._subject(cred, headers, meta, path)
+        except SubjectRefused as exc:
+            refusal = exc
+
+        def decide() -> Decision:
+            try:
+                if refusal is not None:
+                    raise refusal
+                # each time: another call of the session may have answered while this one waited
+                self._same_user(session, subject)
+            except SubjectRefused as exc:
+                return Decision("tool", "BLOCK", rule=exc.code, reason=str(exc), target=tool)
+            # a verified user counts for the calls that carry the token, not for the session
+            mine = subject.principal if subject else {}
+            ctx = ExecutionContext(
+                session=sid,
+                tenant=session.tenant or (subject.tenant if subject else None) or UNKNOWN_TENANT,
+                authenticated=session.authenticated or bool(mine),
+                principal={**session.principal, **mine},
+                facts=session.facts,
+                approval=approval,
+                scopes=frozenset(subject.scope) if subject else None,
+            )
+            return self.engine.check_tool(tool, arguments, ctx, session.guard if session.known else None)
+
+        has_rule = self.engine.policy.session_risk is not None
+        seen = sorted(session.guard.taint)
+        decision = decide()
+        if spec and decision.outcome == "REQUIRE_APPROVAL":
+            # looked up only for a call that is allowed but for its approval
+            approval = await self._approval(spec.approval, arguments, headers)
+            if approval is not None:
+                decision = decide()
         outcome, rule, reason = decision.outcome, decision.rule, decision.reason
         if spec is None and outcome == "ALLOW":
             outcome, rule, reason = "BLOCK", "no_route", f"no upstream route for {tool!r}"
@@ -667,11 +819,11 @@ class ToolGateway:
         receipt: dict[str, Any] = {
             "mode": self.config.mode,
             "act": self._act(cred),
-            "sub": self._sub(headers, session, meta),
+            "sub": self._sub(headers, session, meta, subject),
             "context": context,
             "tool": tool,
-            "args_digest": rc.args_digest({k: v for k, v in arguments.items() if k not in secret}),
-            "args_preview": _preview(arguments, secret),
+            "args_digest": rc.args_digest({k: v for k, v in arguments.items() if k not in secret_args}),
+            "args_preview": _preview(arguments, secret_args),
             "policy_digest": self.policy_digest,
             "decision": outcome,
             "reason": (f"{rule}: {reason}" if rule else reason)[:1000],
@@ -680,6 +832,8 @@ class ToolGateway:
             "upstream": {"status": None, "latency_ms": None, "result_digest": None, "attestation": None},
             "enforced": bool(spec and spec.enforced),
         }
+        if has_rule:  # left out otherwise: a platform from before stage 4 refuses it
+            receipt["session_taint"] = seen
         refused = outcome != "ALLOW" and (enforce or spec is None)
         token = decision.token
         if (
@@ -693,6 +847,8 @@ class ToolGateway:
             token = issue_token(self.token_key, tool=tool, args=arguments, session=sid)
         if token:
             receipt["token_nonce"] = _token_nonce(token)
+        if not refused:  # also a call that log_only lets out
+            self.engine.saw(tool, session.guard)
         if refused:
             done = Outcome(
                 refusal={
@@ -707,22 +863,31 @@ class ToolGateway:
             try:
                 # on disk before the call can have an effect; in a thread, so the loop goes on
                 lookup = self._reconcile_entry(route, arguments, headers)
+                self.remembered.save(cred.credential_id, sid, session.past())
                 await asyncio.to_thread(self.intents.open, rid, receipt, lookup)
             except SpoolError as exc:
                 self.broken = str(exc)
-                log.error("intent journal write failed, refusing all calls: %s", exc)
+                log.error("a call cannot be put on disk, refusing all calls: %s", exc)
                 return Outcome(error=(503, "gateway_stopped", STOPPED))
             if self.broken:  # stopped while the intent was written: the call does not go out
                 self.intents.done(rid)
                 return Outcome(error=(503, "gateway_stopped", STOPPED))
             sent_at = time.time()
-            if route is not None:
-                done = await self._call_route(route, tool, arguments, headers, token, receipt, session, rid)
-            else:
-                assert mcp is not None
-                done = await self._call_mcp(
-                    mcp[0], tool, arguments, headers, token, context, receipt, session
-                )
+            began = time.monotonic()
+            try:
+                if route is not None:
+                    done = await self._call_route(
+                        route, tool, arguments, headers, token, receipt, session, rid
+                    )
+                else:
+                    assert mcp is not None
+                    done = await self._call_mcp(
+                        mcp[0], tool, arguments, headers, token, context, receipt, session
+                    )
+            except Exception as exc:  # noqa: BLE001 - whatever it was, the call may have gone out
+                log.exception("call to %s failed inside the gateway", tool)
+                _unknown(receipt, f"gateway error: {type(exc).__name__}", began)
+                done = Outcome(error=(502, "gateway_error", "the call failed inside the gateway"))
             if lookup is not None and receipt["upstream"].get("unknown"):
                 # sent, and no answer: looked up in the system of record like a call a crash
                 # cut short; listed before its receipt is signed, as on restart
@@ -764,6 +929,9 @@ class ToolGateway:
         started = time.monotonic()
         try:
             r = await self._upstream(route, arguments, headers, token, receipt_id)
+        except _BadPath as exc:
+            receipt["decision"], receipt["reason"] = "BLOCK", f"argument_invalid: {exc.args[0]}"
+            return Outcome(error=(400, "argument_invalid", str(exc.args[0])))
         except KeyError as exc:
             receipt["decision"], receipt["reason"] = "BLOCK", f"argument_missing: {exc.args[0]}"
             return Outcome(error=(400, "argument_missing", f"{exc.args[0]} is required"))
@@ -784,9 +952,12 @@ class ToolGateway:
             "result_digest": _digest_of_body(content),
             "attestation": _attestation(r.headers.get(ATTESTATION_HEADER)),
         }
+        if r.status_code in route.empty_status:  # left out otherwise: an older platform refuses it
+            receipt["upstream"]["empty"] = True
         if r.is_success and self.observer is not None:
-            with contextlib.suppress(ValueError):
-                self.observer(tool, arguments, r.json(), session)
+            with contextlib.suppress(ValueError):  # not JSON: nothing to observe
+                payload = r.json()
+                self._observe(tool, arguments, payload, session)
         kind = r.headers.get("content-type", "application/json")
         return Outcome(answer=Answer(r.status_code, content, {"content-type": kind}))
 
@@ -828,8 +999,22 @@ class ToolGateway:
             said = "the tool reported an error"
             receipt["reason"] = (f"{receipt['reason']}; {said}" if receipt["reason"] else said)[:1000]
         elif self.observer is not None and (payload := _result_payload(result)) is not None:
-            self.observer(tool, arguments, payload, session)
+            self._observe(tool, arguments, payload, session)
         return Outcome(result=result)
+
+    def _observe(self, tool: str, arguments: dict[str, Any], payload: Any, session: Session) -> None:
+        """Lets the deployment's hook read facts from an answer. A hook that fails has observed
+        nothing, and a check that needs the fact then blocks: the call it read is still receipted."""
+        assert self.observer is not None
+        try:
+            self.observer(tool, arguments, payload, session)
+        except Exception:  # noqa: BLE001 - the deployment's own code
+            log.exception("the observer failed on the answer of %s: no fact was recorded", tool)
+
+    def _secret_args(self, tool: str) -> list[str]:
+        if (route := self.config.tools.get(tool)) is not None:
+            return route.secret_args
+        return self.mcp_tools[tool][1].secret_args if tool in self.mcp_tools else []
 
     async def close(self, sid: str, headers: Mapping[str, str]) -> Answer:
         headers = {k.lower(): v for k, v in headers.items()}

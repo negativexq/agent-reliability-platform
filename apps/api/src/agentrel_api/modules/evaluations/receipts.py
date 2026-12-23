@@ -36,11 +36,12 @@ from agentrel_guardrails import receipts as rc
 from agentrel_api.modules.evaluations.evaluators.base import EvaluationResult, Status
 
 EVALUATOR = "trace_receipt_match"
-VERSION = "1.7.0"  # 1.1: covered only over a verified chain; 1.2: reconcile receipts;
+VERSION = "1.8.0"  # 1.1: covered only over a verified chain; 1.2: reconcile receipts;
 # 1.3: a session the gateway closed after a crash; 1.4: closes count from the gateway's start;
 # 1.5: a call reported completed over a failed upstream; reconciled only over a verified chain,
 # 1.6: a completed call of unknown outcome waits for the system of record; an MCP tool error;
-# 1.7: a reconciliation counts only over a chain verified through the trace's last receipt
+# 1.7: a reconciliation counts only over a chain verified through the trace's last receipt;
+# 1.8: a lookup whose route says that 404 means "nothing found" is completed
 CONTROL = "tool_receipts"
 # problems that stand whether or not the execution is covered: a receipt is never made up
 DEFINITE = {
@@ -89,6 +90,8 @@ def _outcome_problem(span_status: str, payload: dict[str, Any]) -> str | None:
     status = upstream.get("status")
     if status is None:
         return "the agent reports the call completed; the tool never answered the gateway"
+    if upstream.get("empty") and int(status) in (404, 410):
+        return None  # a lookup that found nothing, as the gateway's operator configured it
     if not 200 <= int(status) < 300:
         return f"the agent reports the call completed; the tool answered the gateway {status}"
     return None
@@ -135,6 +138,10 @@ class ReceiptEvidence:
         """The spans' tool path is the gateway's: covered, nothing contradicts it, and no
         success the agent reports is still waiting for the system of record."""
         return self.covered and not self.problems and not self.unconfirmed
+
+    def calls_seen(self) -> dict[str, Any]:
+        """All of them: `summary` keeps the first 500."""
+        return seen_calls({**self.summary(), "rows": self.rows})
 
     def _counted(self) -> list[dict[str, Any]]:
         return [p for p in self.problems if self.covered or p["kind"] in DEFINITE]
@@ -221,6 +228,14 @@ class ReceiptEvidence:
             "rows": self.rows[:500],
             "enforced_tools": sorted(self.enforced_tools),
         }
+
+
+def seen_calls(summary: dict[str, Any]) -> dict[str, Any]:
+    """The calls the gateway signed, for a check that reads receipts: from a fresh match, or from
+    the summary kept with an execution. `complete`: every call the gateway made is among them."""
+    calls = [r for r in summary.get("rows") or [] if r.get("seq") is not None]
+    whole = summary.get("covered") is True and summary.get("call_receipts") == len(calls)
+    return {"complete": whole, "calls": calls}
 
 
 def _mcp_tool(s: dict[str, Any]) -> str | None:
@@ -337,8 +352,8 @@ def match_receipts(
     )
     for s in tool_spans:
         attrs = s.get("attributes") or {}
-        sid, tool = str(s.get("span_id")), str(attrs.get("tool.name", s.get("name")))
-        status = str(attrs.get("tool.status", "completed"))
+        sid, tool = str(s.get("span_id")), str(attrs.get("tool.name") or s.get("name"))
+        status = str(attrs.get("tool.status") or "completed")
         call_id = attrs.get("gen_ai.tool.call.id")
         r = by_call_id.get(str(call_id)) if call_id else None
         for named in (sid, *mcp_children.get(sid, ())):
@@ -378,6 +393,8 @@ def match_receipts(
             "decision": p.get("decision"),
             "mode": p.get("mode"),
             "enforced": bool(p.get("enforced")),
+            "reason": p.get("reason"),
+            "sub": p.get("sub"),
             "attestation": r.get("attestation"),
             "unknown": _outcome_unknown(p),
             "reconciled": outcome(p),
@@ -448,6 +465,8 @@ def match_receipts(
                     "decision": p.get("decision"),
                     "mode": p.get("mode"),
                     "enforced": bool(p.get("enforced")),
+                    "reason": p.get("reason"),
+                    "sub": p.get("sub"),
                     "attestation": r.get("attestation"),
                     "unknown": _outcome_unknown(p),
                     "reconciled": outcome(p),

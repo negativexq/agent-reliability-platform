@@ -60,6 +60,7 @@ class DatasetVersionOut(ORMModel):
     notes: str
     created_by: str
     created_at: datetime
+    approval: dict[str, Any] | None = None  # who read it (ADR-0036)
 
 
 class DatasetOut(ORMModel):

@@ -97,9 +97,9 @@
 <text x="546" y="461.5" class="m" font-size="12.5" font-weight="700" text-anchor="middle" style="fill:#ffffff">8</text>
 <text x="568" y="462" class="t" font-size="14.5" font-weight="600" text-anchor="start">Review</text>
 <text x="532" y="494" class="t" font-size="12" font-weight="500" text-anchor="start" style="fill:#a65700">Releases › Human review</text>
-<text x="532" y="520" class="t mut" font-size="12.5" font-weight="400" text-anchor="start">A REVIEW waits for a reviewer</text>
-<text x="532" y="538" class="t mut" font-size="12.5" font-weight="400" text-anchor="start">other than the author to</text>
-<text x="532" y="556" class="t mut" font-size="12.5" font-weight="400" text-anchor="start">Approve or reject it.</text>
+<text x="532" y="520" class="t mut" font-size="12.5" font-weight="400" text-anchor="start">A second person approves the</text>
+<text x="532" y="538" class="t mut" font-size="12.5" font-weight="400" text-anchor="start">release, and once the policy</text>
+<text x="532" y="556" class="t mut" font-size="12.5" font-weight="400" text-anchor="start">that it was decided under.</text>
 <line x1="532" y1="588" x2="708" y2="588" stroke="#dfe3e6"/>
 <text x="532" y="611" class="t" font-size="12" font-weight="500" text-anchor="start" style="fill:#12191f">✓ an approved, signed release</text>
 <rect x="749" y="132" width="208" height="198" rx="10" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>

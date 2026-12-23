@@ -2,6 +2,7 @@ from typing import Any
 from uuid import UUID
 
 from agentrel_guardrails import ExecutionContext, GuardrailEngine, SessionState, load_policy, policy_digest
+from agentrel_guardrails.policy import TAINTS
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select
@@ -177,7 +178,12 @@ def check(body: CheckIn, db: Session = Depends(get_db), p: Principal = Depends(r
             )
         except (TypeError, ValueError) as exc:
             raise ValidationFailed(f"invalid context: {exc}") from exc
-        d = engine.check_tool(body.tool, body.args, ctx, SessionState())
+        # what the session has seen, as labels (`session_risk`); like its other counters, none by default
+        seen = c.get("session_taint") or []
+        if not isinstance(seen, list) or not set(map(str, seen)) <= set(TAINTS):
+            raise ValidationFailed(f"context.session_taint is a list of {', '.join(TAINTS)}")
+        state = SessionState(taint={str(label): "an earlier call" for label in seen})
+        d = engine.check_tool(body.tool, body.args, ctx, state)
     return {
         "stage": d.stage,
         "outcome": d.outcome,

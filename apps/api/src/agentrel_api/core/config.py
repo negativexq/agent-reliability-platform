@@ -1,9 +1,10 @@
 """Runtime configuration. All values come from environment variables (prefix AGENTREL_)."""
 
 from functools import lru_cache
+from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -11,7 +12,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="AGENTREL_", env_file=".env", extra="ignore")
 
     database_url: str = "postgresql+psycopg://agentrel:agentrel@localhost:5433/agentrel"
-    environment: str = "development"
+    environment: Literal["development", "test", "production"] = "development"
     log_level: str = "INFO"
 
     # Comma separated host allowlist for agent / state endpoints (SSRF guard).
@@ -78,6 +79,8 @@ class Settings(BaseSettings):
     # only process that talks to a deployment adapter (Docker CLI, manifest directory).
     deploy_targets_file: str = "infra/deploy-targets.yaml"
     docker_binary: str = "docker"
+    # How often a serving deployment's health is checked after the deploy (0: only on request).
+    deployment_health_minutes: int = Field(default=5, ge=0, le=1440)
     deploy_manifest_dir: str = "artifacts/deployments"
 
     # Signs release attestations (ADR-0025) and the audit log's checkpoints (ADR-0033). The key is the
@@ -87,6 +90,12 @@ class Settings(BaseSettings):
     attestation_key: str | None = None
     attestation_key_id: str = Field(default="agentrel-release-1", pattern=r"^[A-Za-z0-9._:/-]{1,128}$")
     attestation_retired_keys: str = ""
+    # The secrets agents may name in their headers, e.g. "CS_AGENT_TOKEN,BILLING_AGENT_TOKEN". Empty: any
+    # that no model provider or alert channel uses.
+    agent_secrets: str = ""
+    # Finds the traces of an end user whose id is masked before it is stored, for an erasure request:
+    # any text of 16 characters or more, kept as a secret. Traces received without it cannot be found.
+    identity_key: str | None = None
     # Who signs, as the attestation says it (an organization or deployment name, not a secret).
     attestation_verifier_id: str = "agentrel"
 
@@ -118,6 +127,23 @@ class Settings(BaseSettings):
     def allowed_hosts(self) -> list[str]:
         return [h.strip().lower() for h in self.allowed_agent_hosts.split(",") if h.strip()]
 
+    @field_validator("environment", mode="before")
+    @classmethod
+    def _environment(cls, v: object) -> object:
+        # a name not on the list stops the start: `prod` would otherwise skip the production checks
+        return v.strip().lower() if isinstance(v, str) else v
+
+    @field_validator("identity_key")
+    @classmethod
+    def _identity_key(cls, v: str | None) -> str | None:
+        if v and len(v) < 16:
+            raise ValueError("needs 16 characters or more")
+        return v or None
+
+    @property
+    def agent_secret_list(self) -> list[str]:
+        return [s.strip() for s in self.agent_secrets.split(",") if s.strip()]
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip().rstrip("/") for o in self.cors_origins.split(",") if o.strip()]
@@ -130,7 +156,7 @@ class UnsafeSettings(ValueError):
 def check_production(s: Settings) -> None:
     """With `AGENTREL_ENVIRONMENT=production`, the API and the worker do not start on the values a
     development setup comes with: they are in a public repository."""
-    if s.environment.lower() != "production":
+    if s.environment != "production":
         return
     wrong = []
     if urlsplit(s.database_url).password in ("agentrel", "postgres"):

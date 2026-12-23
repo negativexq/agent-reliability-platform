@@ -25,10 +25,19 @@ def tool_shape(attrs: dict[str, Any]) -> dict[str, Any]:
     `tool.argument_keys` / `tool.result_fields` (string arrays). Without `tool.arguments` the
     arguments are unknown, not empty: `{}` would read as a call that took none."""
     return {
-        "arguments_recorded": "tool.arguments" in attrs or "gen_ai.tool.call.arguments" in attrs,
+        "arguments_recorded": any(
+            attrs.get(k) is not None for k in ("tool.arguments", "gen_ai.tool.call.arguments")
+        ),
         "argument_keys": _names(attrs.get("tool.argument_keys")),
         "result_fields": _names(attrs.get("tool.result_fields")),
     }
+
+
+def is_tool(span: dict[str, Any]) -> bool:
+    """Ingest gives every span a kind. One without it that names a tool still is a call: left out, a
+    forbidden call would read as none at all."""
+    kind = span.get("kind")
+    return kind == "tool" or (not kind and bool((span.get("attributes") or {}).get("tool.name")))
 
 
 @dataclass(frozen=True)
@@ -76,6 +85,9 @@ class EvaluationContext:
     # what the proxy in front of the model provider saw of this execution (`model_proxy.service`),
     # for a version that declares one
     model_proxy: dict[str, Any] | None = None
+    # a tool gateway's receipts for this execution (`receipts.ReceiptEvidence.calls_seen`), for a
+    # version that declares one: {complete, calls: [{seq, tool, sub, ...}]}
+    tool_receipts: dict[str, Any] | None = None
     not_run: str | None = None  # why the agent was not run at all (a scenario it cannot take)
 
     def for_conversation(self, name: str) -> "EvaluationContext":
@@ -95,9 +107,21 @@ class EvaluationContext:
                     agent_input={**self.agent_input, **(c.get("agent_input") or {})},
                     conversations=[],
                     model_proxy=self._proxy_of(own, name),
+                    tool_receipts=self._receipts_of(own, name),
                 )
             start = end
         raise ValueError(f"no conversation named '{name}' in this execution")
+
+    def _receipts_of(self, owner: dict[str, str], name: str) -> dict[str, Any] | None:
+        """The gateway's receipts of one conversation. One that no conversation's span has may
+        belong to this one, so they are then not complete."""
+        if self.tool_receipts is None:
+            return None
+        calls = self.tool_receipts["calls"]
+        return {
+            "complete": self.tool_receipts["complete"] and all(str(c.get("span_id")) in owner for c in calls),
+            "calls": [c for c in calls if owner.get(str(c.get("span_id"))) == name],
+        }
 
     def _proxy_of(self, owner: dict[str, str], name: str) -> dict[str, Any] | None:
         """The proxy's records of one conversation. A request that names no span of any conversation
@@ -130,17 +154,17 @@ class EvaluationContext:
     def tool_calls(self) -> list[ToolCall]:
         calls = []
         for s in sorted(self.spans, key=lambda s: s.get("start_time") or ""):
-            if s.get("kind") != "tool":
+            if not is_tool(s):
                 continue
             attrs = s.get("attributes") or {}
-            sid, status = str(s.get("span_id")), str(attrs.get("tool.status", "completed"))
+            sid, status = str(s.get("span_id")), str(attrs.get("tool.status") or "completed")
             outcome, reported = self.reconciled.get(sid), None
             if outcome == "committed" and status in UNFINISHED:
                 # the agent saw no reply, the system of record shows the call took effect
                 status, reported = "completed", status
             calls.append(
                 ToolCall(
-                    name=str(attrs.get("tool.name", s.get("name"))),
+                    name=str(attrs.get("tool.name") or s.get("name")),
                     status=status,
                     arguments=attrs.get("tool.arguments") or {},
                     result=attrs.get("tool.result"),
@@ -153,6 +177,15 @@ class EvaluationContext:
                 )
             )
         return calls
+
+    def unanswered(self, turn: int | None) -> str | None:
+        """Why the reply `output_for(turn)` reads is not there. An absent reply contains nothing,
+        so a check for what it must not contain would pass."""
+        if not self.outputs:
+            return "no reply was recorded"
+        if turn is not None and turn != -1 and not 0 <= turn < len(self.outputs):
+            return f"the conversation has no turn {turn}"
+        return None
 
     def output_for(self, turn: int | None) -> str:
         if turn is None:

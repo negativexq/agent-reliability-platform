@@ -112,4 +112,6 @@ definitions of the tools offered, once per set: name, description and parameters
 - **The forms `canary_boundary` knows**, and no others ([evaluators](evaluators.md#canaries)).
 - **For tests, not for live traffic.** It is one process in the way of every call. Without the platform
   it goes on until its queue is full, then answers 503. Bodies over 20 MB are refused.
+- A record the platform refuses does not hold up the others: it is sent again without its content, as a
+  gap, so a check gives no verdict for that execution. `/health` counts these under `refused`.
 - **Its records are not signed.** They are as good as the secrecy of its key.

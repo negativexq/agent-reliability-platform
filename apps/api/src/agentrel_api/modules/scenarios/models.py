@@ -1,7 +1,17 @@
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    ForeignKey,
+    Identity,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -49,3 +59,29 @@ class SuiteScenario(Base):
     scenario_id: Mapped[UUID] = mapped_column(
         ForeignKey("scenarios.id", ondelete="CASCADE"), primary_key=True
     )
+
+
+class TestApproval(IdMixin, CreatedMixin, Base):
+    """What happened to a suite's content or to a dataset version: someone chose other scenarios
+    (`change`), a reviewer read it (`approve`) or took that back (`withdraw`). Append-only, one order for
+    all three: the last verdict on a digest counts (ADR-0036)."""
+
+    __tablename__ = "test_approvals"
+    __test__ = False  # not a pytest class
+    __table_args__ = (
+        CheckConstraint("verdict IN ('change', 'approve', 'withdraw')", name="verdict_valid"),
+        CheckConstraint("num_nonnulls(suite_id, dataset_version_id) = 1", name="one_subject"),
+        Index("ix_test_approvals_suite", "suite_id", "digest", "seq"),
+        Index("ix_test_approvals_dataset", "dataset_version_id", "seq"),
+    )
+    suite_id: Mapped[UUID | None] = mapped_column(ForeignKey("test_suites.id", ondelete="CASCADE"))
+    dataset_version_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("dataset_versions.id", ondelete="CASCADE")
+    )
+    workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
+    seq: Mapped[int] = mapped_column(BigInteger, Identity(always=True))
+    verdict: Mapped[str] = mapped_column(String(16))
+    digest: Mapped[str] = mapped_column(String(80))  # of the suite's content; "" for a change
+    content: Mapped[list[Any]] = mapped_column(JSONB, default=list)  # approve: [{key, version, digest}]
+    actor: Mapped[str] = mapped_column(String(320))
+    comment: Mapped[str] = mapped_column(Text, default="")

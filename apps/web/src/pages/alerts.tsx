@@ -17,7 +17,7 @@ import { usePaged } from "../lib/paging";
 
 const KINDS = { webhook: "Webhook", slack: "Slack", email: "E-mail" } as const;
 type Kind = keyof typeof KINDS;
-const EVENT_LABEL: Record<string, string> = { "finding.opened": "Opened", "finding.acknowledged": "Acknowledged", "finding.resolved": "Resolved", "alert.test": "Test" };
+const EVENT_LABEL: Record<string, string> = { "finding.opened": "Finding opened", "finding.acknowledged": "Finding acknowledged", "finding.resolved": "Finding resolved", "incident.opened": "Incident opened", "incident.resolved": "Incident resolved", "deployment.unhealthy": "Deployment unhealthy", "alert.test": "Test" };
 const EVENT_ORDER = Object.keys(EVENT_LABEL);
 const byLifecycle = (events: string[]) => [...events].sort((a, b) => EVENT_ORDER.indexOf(a) - EVENT_ORDER.indexOf(b));
 const STATUS_FILTERS = ["all", "failed", "queued", "sent"] as const;
@@ -45,7 +45,7 @@ export function AlertsPage() {
     <>
       <PageHeader
         title="Alerts"
-        subtitle="Where findings are sent as they open, are acknowledged and get resolved: webhooks, Slack and e-mail."
+        subtitle="Where findings, incidents and unhealthy deployments are reported: webhooks, Slack and e-mail."
         actions={isAdmin && <Button variant="primary" onClick={() => setChannel({})}><Plus size={13} /> Add channel</Button>}
       />
       {me.data && !isAdmin && <p className="mb-3 text-[12.5px] text-muted">Only admins can change channels and rules. You can see them and the delivery history.</p>}
@@ -217,7 +217,7 @@ function RulesTable({ q, isAdmin, onEdit }: { q: any; isAdmin: boolean; onEdit: 
             return (
               <div className="min-w-0">
                 <div className="flex items-center gap-2"><span className="truncate font-medium">{r.name}</span>{!r.enabled && <Badge tone="warn">off</Badge>}</div>
-                <div className="mt-0.5 truncate text-[11.5px] text-muted">
+                <div className="mt-0.5 text-[11.5px] leading-[1.45] text-muted">
                   {byLifecycle(r.events).map((e: string) => EVENT_LABEL[e] ?? e).join(", ")} · {r.agent_ids.length ? r.agent_ids.map((id: string) => names.get(id) ?? "unknown agent").join(", ") : "all agents"}
                   {r.channel && <span className="md:hidden"> → <span className="mono">{r.channel.slug}</span></span>}
                 </div>
@@ -291,7 +291,7 @@ function RuleDialog({ value, channels, meta, onClose }: { value: any; channels: 
             {events.slice().sort((a, b) => EVENT_ORDER.indexOf(a.id) - EVENT_ORDER.indexOf(b.id)).map((e) => <Check key={e.id} checked={v.events.includes(e.id)} onChange={(on) => toggle("events", e.id, on)} hint={e.description}>{EVENT_LABEL[e.id] ?? e.id}</Check>)}
           </div>
         </FormSection>
-        <FormSection title="Agents" description={v.agent_ids.length ? `Only findings of the ${v.agent_ids.length} chosen agent(s).` : "None chosen: findings of every agent, including agents added later."}>
+        <FormSection title="Agents" description={v.agent_ids.length ? `Only what concerns the ${v.agent_ids.length} chosen agent(s).` : "None chosen: every agent, including agents added later."}>
           <div className="grid max-h-44 gap-1.5 overflow-y-auto sm:grid-cols-2">
             {agentList.map((a) => <Check key={a.id} checked={v.agent_ids.includes(a.id)} onChange={(on) => toggle("agent_ids", a.id, on)}><span className="mono">{a.slug}</span></Check>)}
             {!agents.isLoading && !agentList.length && <p className="text-[12.5px] text-faint">No agents yet.</p>}
@@ -367,6 +367,7 @@ function DeliverySheet({ d, isAdmin, onClose }: { d: any; isAdmin: boolean; onCl
           ["Created", dt(d.created_at)],
           ["Sent", d.sent_at ? dt(d.sent_at) : "—"],
           ...(d.resource_type === "finding" ? [["Finding", <Link to={`/findings/${d.resource_id}`} className="text-info hover:underline">Open the finding</Link>] as [string, any]] : []),
+          ...(d.resource_type === "deployment" ? [["Deployment", <Link to={`/deployments/${d.resource_id}`} className="text-info hover:underline">Open the deployment</Link>] as [string, any]] : []),
         ]} />
         {d.last_error && <div className="rounded-lg border border-fail/25 bg-fail/5 p-3 text-[12.5px] text-fail">{d.last_error}</div>}
         {isAdmin && d.status === "failed" && (

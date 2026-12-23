@@ -12,6 +12,8 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from agentrel_api.core import templating
+from agentrel_api.core.config import get_settings
+from agentrel_api.core.text import cleaned
 from agentrel_api.modules.chaos.faults import FaultSpec
 from agentrel_api.modules.integrations.base import (
     AdapterError,
@@ -180,6 +182,9 @@ def resolve_secret_headers(headers: dict[str, str]) -> dict[str, str]:
     for name, value in headers.items():
         m = _SECRET_REF.match(value)
         if m:
+            allowed = get_settings().agent_secret_list
+            if allowed and m.group(1) not in allowed:
+                raise AdapterError(f"secret '{m.group(1)}' is not in AGENTREL_AGENT_SECRETS")
             secret = os.environ.get(f"AGENTREL_SECRET_{m.group(1)}")
             if secret is None:
                 raise AdapterError(f"secret '{m.group(1)}' is not configured")
@@ -248,8 +253,19 @@ class HttpAgentAdapter:
         body: Any,
         fault: FaultSpec | None,
     ) -> httpx.Response:
-        def real() -> Any:
-            return client.request(method, url, headers=headers, json=body if method != "GET" else None)
+        async def real() -> httpx.Response:
+            sent = client.build_request(method, url, headers=headers, json=body if method != "GET" else None)
+            answer = await client.send(sent, stream=True)
+            try:
+                limit, content = get_settings().max_request_bytes, bytearray()
+                async for chunk in answer.aiter_bytes():
+                    content += chunk
+                    if len(content) > limit:
+                        raise AdapterError(f"the answer of {url} is over {limit} bytes")
+            finally:
+                await answer.aclose()
+            kept = {k: v for k, v in answer.headers.items() if k == "content-type"}
+            return httpx.Response(answer.status_code, headers=kept, content=bytes(content), request=sent)
 
         if fault is None:
             return await real()
@@ -337,8 +353,8 @@ class HttpAgentAdapter:
         if resp.status_code >= 400:
             raise AdapterError(f"agent returned HTTP {resp.status_code}: {resp.text[:300]}")
         try:
-            data = resp.json()
-        except ValueError as exc:
+            data = cleaned(resp.json())
+        except (ValueError, RecursionError) as exc:
             raise AdapterError("agent response is not valid JSON") from exc
         mapping = self.config.response_mapping
         output = templating.lookup(data, mapping.output, None)
@@ -374,7 +390,10 @@ class HttpAgentAdapter:
         )
         if resp.status_code >= 400:
             raise AdapterError(f"{spec.method} {url} returned HTTP {resp.status_code}")
-        return resp.json() if resp.content else None
+        try:
+            return cleaned(resp.json()) if resp.content else None
+        except (ValueError, RecursionError) as exc:
+            raise AdapterError(f"{spec.method} {url} did not answer with valid JSON") from exc
 
     async def reset(self, session_id: str, fixture: dict[str, Any]) -> None:
         if not (self.config.state and self.config.state.reset):

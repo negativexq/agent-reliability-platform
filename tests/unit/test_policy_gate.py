@@ -269,3 +269,57 @@ def test_a_secret_found_in_a_log_stays_found():
     assert leak.status == "FAIL" and leak.explanation.endswith("'token' of scenario:x in a.log")
     many = _log_scan((9, [_scan(*"abcde", total=8)]))
     assert many.actual == 8 and many.explanation.endswith("and more")
+
+
+def _drop(base, cand, require):
+    p = parse_policy_yaml(
+        POLICY + f"\nregression: {{max_task_success_drop: 0.02, require_baseline: {str(require).lower()}}}\n"
+    )
+    rate = {"successes": 0, "n": 0, "rate": None}
+    of = {
+        "none": rate,
+        "good": {"successes": 9, "n": 10, "rate": 0.9},
+        "bad": {"successes": 1, "n": 10, "rate": 0.1},
+    }
+    cmp = {"comparable": True, "candidate": metrics(task_success=of[cand])}
+    c = ctx(baseline=metrics(task_success=of[base]), baseline_comparison=cmp)
+    return next(r for r in evaluate_policy(p, metrics(), c) if r.rule == "max_task_success_drop")
+
+
+def test_a_run_without_a_verdict_is_no_success_rate_to_compare_with():
+    assert _drop("good", "bad", True).status == "FAIL"
+    assert _drop("bad", "good", True).status == "PASS"
+    for base, cand in (("none", "bad"), ("none", "good"), ("good", "none")):
+        assert _drop(base, cand, True).status == "MISSING_EVIDENCE"
+        r = _drop(base, cand, False)
+        assert r.status == "INCONCLUSIVE" and ("baseline" if base == "none" else "candidate") in r.explanation
+
+
+def _other(status="completed", same=True, passed=1, verdicts=10):
+    return {"id": "r9", "name": "first try", "status": status, "passed": passed, "verdicts": verdicts,
+            "executions": 10, "same_tests": same}  # fmt: skip
+
+
+def _all_runs(others):
+    p = parse_policy_yaml(POLICY.replace("evidence: {", "evidence: {require_all_runs: true, "))
+    assert p.evidence.require_all_runs
+    return next(
+        r for r in evaluate_policy(p, metrics(), ctx(other_runs=others)) if r.rule == "all_runs_included"
+    )
+
+
+def test_a_policy_can_ask_for_every_run_of_the_version():
+    assert _all_runs(None).status == "MISSING_EVIDENCE"
+    assert _all_runs({"runs": [], "more": False}).status == "PASS"
+    left_out = _all_runs({"runs": [_other(same=False), _other()], "more": False})
+    assert left_out.status == "MISSING_EVIDENCE" and "first try (1/10 passed)" in left_out.explanation
+    assert _all_runs({"runs": [_other(same=False)], "more": False}).status == "PASS"  # other tests
+    for status in ("queued", "running", "cancelling"):  # what it will say is not known yet
+        assert _all_runs({"runs": [_other(status, same=None)], "more": False}).status == "INCONCLUSIVE"
+    assert _all_runs({"runs": [], "more": True}).status == "INCONCLUSIVE"
+    stopped = _all_runs({"runs": [_other("cancelled")], "more": False})
+    assert stopped.status == "PASS" and "stopped before the end: first try" in stopped.explanation
+    # nothing is asked of a policy that does not ask
+    assert all(
+        r.rule != "all_runs_included" for r in evaluate_policy(parse_policy_yaml(POLICY), metrics(), ctx())
+    )

@@ -37,9 +37,10 @@ def canonical(value: Any) -> str:
     def norm(v: Any) -> Any:
         if isinstance(v, bool) or v is None:
             return v
-        if isinstance(v, int | float):
-            f = float(v)
-            return int(f) if f.is_integer() else round(f, 6)
+        if isinstance(v, int):
+            return v  # as a float, two account numbers of twenty digits are the same
+        if isinstance(v, float):
+            return int(v) if v.is_integer() else round(v, 6)
         if isinstance(v, dict):
             return {str(k): norm(x) for k, x in v.items()}
         if isinstance(v, list | tuple):

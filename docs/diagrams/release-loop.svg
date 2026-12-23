@@ -90,8 +90,9 @@
 <rect x="440" y="340" width="160" height="116" rx="10" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>
 <circle cx="459" cy="364" r="4.5" fill="#cc272e"/>
 <text x="471" y="368.5" class="t" font-size="14" font-weight="600" text-anchor="start">Findings</text>
-<text x="456" y="390" class="t mut" font-size="12" font-weight="400" text-anchor="start">a critical rule failed</text>
-<text x="456" y="407" class="t mut" font-size="12" font-weight="400" text-anchor="start">or the rate rose</text>
+<text x="456" y="390" class="t mut" font-size="12" font-weight="400" text-anchor="start">a critical rule failed,</text>
+<text x="456" y="407" class="t mut" font-size="12" font-weight="400" text-anchor="start">the rate rose, a honey</text>
+<text x="456" y="424" class="t mut" font-size="12" font-weight="400" text-anchor="start">record was read</text>
 <rect x="240" y="340" width="160" height="116" rx="10" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>
 <circle cx="259" cy="364" r="4.5" fill="#a65700"/>
 <text x="271" y="368.5" class="t" font-size="14" font-weight="600" text-anchor="start">Regression draft</text>
@@ -121,7 +122,7 @@
 <text x="40" y="378" class="t mut" font-size="12.5" font-weight="400" text-anchor="start">executions that decided it.</text>
 <text x="40" y="410" class="t mut" font-size="12.5" font-weight="400" text-anchor="start">Production data is never</text>
 <text x="40" y="428" class="t mut" font-size="12.5" font-weight="400" text-anchor="start">copied into a test.</text>
-<text x="640" y="532" class="t mut" font-size="12.5" font-weight="400" text-anchor="start">A protected environment refuses any digest</text>
-<text x="640" y="550" class="t mut" font-size="12.5" font-weight="400" text-anchor="start">that did not pass its gate; rollback restores</text>
-<text x="640" y="568" class="t mut" font-size="12.5" font-weight="400" text-anchor="start">the previous approved one.</text>
+<text x="640" y="532" class="t mut" font-size="12.5" font-weight="400" text-anchor="start">A protected environment refuses a digest that</text>
+<text x="640" y="550" class="t mut" font-size="12.5" font-weight="400" text-anchor="start">did not pass its gate or was taken back, production</text>
+<text x="640" y="568" class="t mut" font-size="12.5" font-weight="400" text-anchor="start">also one whose policy or tests nobody else has read.</text>
 </svg>

@@ -58,6 +58,11 @@ def sign(key: str, timestamp: str, body: bytes) -> str:
 
 
 def subject(payload: dict[str, Any]) -> str:
+    """One line: a name with a line break in it would end an e-mail's header."""
+    return " ".join(_subject(payload).split())
+
+
+def _subject(payload: dict[str, Any]) -> str:
     if payload.get("event") == "alert.test":
         return "[AgentReliability] Test alert"
     if payload.get("incident"):
@@ -65,6 +70,9 @@ def subject(payload: dict[str, Any]) -> str:
         state = "resolved" if payload.get("event") == "incident.resolved" else "opened"
         sev = str(i.get("severity", "")).upper()
         return f"[AgentReliability] {sev} {i.get('ref', '')} {state}: {i.get('title', '')}"[:250]
+    if d := payload.get("deployment"):
+        where = f"{d.get('agent', {}).get('slug')} {d.get('version')} in {d.get('environment')}"
+        return f"[AgentReliability] HIGH deployment unhealthy: {where}"[:250]
     f = payload.get("finding") or {}
     verb = {"finding.opened": "", "finding.acknowledged": "acknowledged: ", "finding.resolved": "resolved: "}
     sev = str(f.get("severity", "")).upper()
@@ -76,6 +84,14 @@ def lines(payload: dict[str, Any]) -> list[str]:
         return ["This is a test alert from AgentReliability. The channel works."]
     if payload.get("incident"):
         return _incident_lines(payload)
+    if d := payload.get("deployment"):
+        what = f"{d.get('agent', {}).get('slug')} {d.get('version')}"
+        out = [
+            f"{what} serves {d.get('environment')} and is unhealthy",
+            f"Reason: {d.get('reason')}",
+            f"Deployed: {d.get('deployed_at')}",
+        ]
+        return [*out, payload["url"]] if payload.get("url") else out
     f = payload.get("finding") or {}
     agent, monitor, gateway = f.get("agent") or {}, f.get("monitor") or {}, f.get("gateway") or {}
     source = f"tool gateway: {gateway.get('name')}" if gateway else f"monitor: {monitor.get('slug')}"
@@ -159,13 +175,18 @@ def send_webhook(cfg: dict[str, Any], payload: dict[str, Any], delivery_id: str)
     return {"status": _post(cfg["url"], body, headers)}
 
 
+def _slack_text(text: str) -> str:
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 def slack_message(payload: dict[str, Any]) -> dict[str, Any]:
-    text = lines(payload)
+    # names come from people and agents: `<!channel>` in one would call everybody
+    title, text = _slack_text(subject(payload)), [_slack_text(line) for line in lines(payload)]
     head, rest = text[0], text[1:]
     return {
-        "text": subject(payload),  # notification fallback
+        "text": title,  # notification fallback
         "blocks": [
-            {"type": "section", "text": {"type": "mrkdwn", "text": f"*{subject(payload)}*"}},
+            {"type": "section", "text": {"type": "mrkdwn", "text": f"*{title}*"}},
             {"type": "section", "text": {"type": "mrkdwn", "text": "\n".join([head, *rest])[:2900]}},
         ],
     }

@@ -69,9 +69,36 @@ Future = documented, not exposed in UI until built.
       ([ADR-0032](../adr/0032-keys-that-hold-less-than-their-member.md))
 - [x] An audit log that shows changes: hash chain, signed checkpoints, `agentrel audit verify`
       ([ADR-0033](../adr/0033-an-audit-log-that-shows-changes.md))
-- [ ] Signed decisions that can be revoked; the signing key in a KMS
-- [ ] Retention for the model proxy's records; other providers' APIs
-- [ ] Canaries in production data (honey records), so a monitor opens a finding on any match
+- [x] What is not known never allows (2026-12-22 review, first part): approval thresholds, receipts after
+      a failed hook, erasure of masked ids, refused model proxy records, long conversations for judges,
+      unknown environment names, JUnit reports
+- [x] The rest of that review: a rule with a baseline that has no result, a deployment whose health
+      check was cut short, runs that never finish, markers that hide the platform's own, text in a reply
+      that looks like evidence
+- [x] A release says what its evidence leaves out: other runs of the same version, and the traces a
+      policy did not see
+- [x] Malformed input to every route of the API: an answer, never an error; one bad span does not take
+      the good ones with it
+- [x] A crash before and after every write of a deployment, a run and a mutation campaign
+- [x] The health of a deployment is asked again every few minutes, with an alert
+- [x] A log with no entries is not "intact"
+- [x] One test that calls every rule, evaluator and gateway decision with missing evidence
+- [x] Environments that accept only a policy a reviewer approved
+      ([ADR-0035](../adr/0035-a-policy-a-reviewer-has-read.md))
+- [x] The same for test suites and datasets: what ran is what a reviewer approved
+      ([ADR-0036](../adr/0036-tests-a-reviewer-has-read.md))
+- [x] A verified end user at the tool gateway ([ADR-0034](../adr/0034-who-a-tool-call-is-for.md), stage 1)
+- [x] The chain of delegation in receipts, and a check that rights only get narrower (stage 2)
+- [x] Risk across a session: private data, untrusted content and sending out (stage 4)
+- [x] The guardrail policy as Cedar, with a test that both engines decide alike (stage 3)
+- [x] Tokens bound to a key (DPoP, RFC 9449)
+- [x] Signed decisions that can be taken back
+      ([ADR-0037](../adr/0037-a-signed-decision-can-be-taken-back.md))
+- [ ] The signing key in a KMS
+- [x] Retention for the model proxy's records
+- [ ] The model proxy for other providers' APIs
+- [x] Canaries in production data (honey records): a finding on any match
+      ([ADR-0038](../adr/0038-honey-records-in-production.md))
 - [x] Masking in the agent: SDK `mask=`, OpenTelemetry `MaskingSpanExporter`
 - [x] Workspace personal-data policy: email, phone, custom RE2 rules
 - [x] Retention period for production traces, deletion per trace, end user or conversation
@@ -92,7 +119,7 @@ Future = documented, not exposed in UI until built.
       on-premise manifests ([ADR-0025](../adr/0025-signed-release-attestations.md))
 - [ ] Registry push/pull, image signatures (cosign) and SBOM checks
 - [ ] Kubernetes / Compose adapters, multi-replica and traffic shifting (canary)
-- [ ] Periodic health monitoring (Phase 6), migration compatibility metadata
+- [ ] Migration compatibility metadata
 
 ## Phase 6 — Production operations (in progress)
 - [x] Sampled online evaluation (monitors, deterministic sampling, immutable results)
@@ -101,7 +128,8 @@ Future = documented, not exposed in UI until built.
 - [x] Synthetic production traffic tool for the demo
 - [x] Alert delivery (webhooks, e-mail, Slack) and notification rules (ADR-0019)
 - [x] Incidents grouping findings, with timeline and owner (ADR-0020)
-- [ ] Periodic deployment health monitoring with auto-rollback (deferred)
+- [x] The health of a deployment is asked again every few minutes, with an alert
+- [ ] Roll back by itself when a deployment becomes unhealthy later (deferred)
 - [x] Monitoring dashboards per monitor (failure rate over time)
 
 ## Phase 7 — Hardening
@@ -120,7 +148,7 @@ Sessions/SSO, rate limits, retention, load tests, backup/restore, on-prem guide.
       category is inconclusive, on the security page and in `owasp_agentic:*` release rules;
       `attestation verify` refuses to pass without the artifact (and the tested behavior),
       `--signature-only` for audits
-- [ ] Tool gateway with signed receipts ([ADR-0021](../adr/0021-tool-gateway-and-signed-receipts.md)):
+- [x] Tool gateway with signed receipts ([ADR-0021](../adr/0021-tool-gateway-and-signed-receipts.md)):
       receipts and ingest, the gateway service, `authenticated` evidence and the
       receipt-to-trace match, monitors and alerts over receipts, the gateway list in the
       console, MCP tool calls with the gateway as OAuth client (all done,

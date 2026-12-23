@@ -150,6 +150,8 @@ def test_fabricated_quote_is_flagged(api, worker, fake_llm):
     d = api.get(f"/scenario-executions/{api.get(f'/evaluation-runs/{r["id"]}/executions')[0]['id']}")
     tc = next(x for x in d["results"] if x["evaluator"] == "task_completion")
     assert tc["evidence"]["quotes"][0]["verified"] is False
+    # full marks for something nobody said are no evidence that the task was done
+    assert tc["status"] == "INCONCLUSIVE" and "quotes" in tc["reason"]
 
 
 # ---------------------------------------------------------------- calibration + policy

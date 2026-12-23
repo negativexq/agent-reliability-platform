@@ -5,6 +5,7 @@ from typing import Any
 from fastapi.responses import JSONResponse
 
 from agentrel_api.core.logging import correlation_id
+from agentrel_api.core.text import quoted
 
 
 def error_response(status: int, code: str, message: str, details: object = None) -> JSONResponse:
@@ -13,8 +14,8 @@ def error_response(status: int, code: str, message: str, details: object = None)
         content={
             "error": {
                 "code": code,
-                "message": message,
-                "details": details,
+                "message": quoted(message),
+                "details": quoted(details),
                 "correlation_id": correlation_id.get(),
             }
         },

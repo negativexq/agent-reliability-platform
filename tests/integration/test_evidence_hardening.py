@@ -265,3 +265,64 @@ def test_personal_data_is_masked_in_stored_snapshots_and_in_what_judges_receive(
     assert fake_llm.requests and str(TCKN) not in sent and IBAN not in sent
     assert "[TR_NATIONAL_ID]" in sent  # the judge still sees that an id was shared
     assert [r["status"] for r in d["results"]] == ["PASS"]
+
+
+ALL_RUNS = """
+id: all-runs
+risk_level: high
+quality:
+  task_success_rate: {min: 0.5}
+evidence: {require_all_runs: true}
+"""
+
+
+def test_a_release_says_which_runs_of_the_version_it_leaves_out(api, worker):
+    ids = _setup(api)
+    suite = ids["suite_id"]
+    first = _run(api, "2.0.1", suite, repeat=1)
+    second = _run(api, "2.0.1", suite, repeat=1)
+    _run(api, "2.0.1", ids["simulation_suite_id"], repeat=1)  # other tests: nobody's business here
+    _run(api, "2.0.0", suite, repeat=1)  # another version
+    worker.drain()
+    stopped = _run(api, "2.0.1", suite, repeat=1)
+    api.post(f"/evaluation-runs/{stopped['id']}/cancel")
+    worker.drain()
+
+    policy = api.post("/policies", {"yaml": ALL_RUNS})
+    body = {
+        "agent_version_id": api.agent_version("customer-service", "2.0.1")["id"],
+        "policy_version_id": policy["latest"]["id"],
+        "evaluation_run_ids": [second["id"]],
+    }
+    rel = api.post("/releases", body)
+    dec = api.post(f"/releases/{rel['id']}/evaluate")
+    rule = _rule(dec, "all_runs_included")
+    assert rule["status"] == "MISSING_EVIDENCE" and [r["id"] for r in rule["evidence"]["runs"]] == [
+        first["id"]
+    ]
+    gaps = api.get(f"/releases/{rel['id']}")["decision"]["completeness"]
+    left_out = {r["id"]: r for r in gaps["other_runs"]["runs"]}
+    assert set(left_out) == {first["id"], stopped["id"]}
+    assert left_out[first["id"]]["same_tests"] is True and left_out[first["id"]]["verdicts"] > 5
+    assert left_out[stopped["id"]]["status"] == "cancelled"
+    evidence = api.get(f"/releases/{rel['id']}/evidence")["evidence"]  # and it is in what is signed
+    assert evidence["other_runs"] == gaps["other_runs"]
+
+    # all of them in the release: only the one nobody can add is left, and it does not decide
+    rel = api.post("/releases", {**body, "evaluation_run_ids": [first["id"], second["id"]]})
+    dec = api.post(f"/releases/{rel['id']}/evaluate")
+    rule = _rule(dec, "all_runs_included")
+    assert rule["status"] == "PASS" and "stopped before the end" in rule["explanation"]
+
+    # a scenario was wrong and has been corrected: the earlier runs tested something else
+    listed = api.get(f"/test-suites/{suite}")["scenarios"][0]
+    scenario = api.get(f"/scenarios/{listed['id']}")
+    source = scenario["versions"][0]["source_yaml"]
+    api.put("/scenarios", {"yaml": source.replace("name: ", "name: Corrected ", 1)})
+    third = _run(api, "2.0.1", suite, repeat=1)
+    worker.drain()
+    rel = api.post("/releases", {**body, "evaluation_run_ids": [third["id"]]})
+    dec = api.post(f"/releases/{rel['id']}/evaluate")
+    assert _rule(dec, "all_runs_included")["status"] == "PASS"
+    gaps = api.get(f"/releases/{rel['id']}")["decision"]["completeness"]
+    assert {r["same_tests"] for r in gaps["other_runs"]["runs"]} == {False, None}  # None: never started

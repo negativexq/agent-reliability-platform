@@ -36,7 +36,7 @@ export const BLANK_POLICY: Policy = {
 const ORDER = ["id", "name", "description", "risk_level", "required_suites", "quality", "consistency", "category_success_rate", "critical_constraints", "performance", "regression", "evidence", "judges", "mutation", "security", "release"];
 const DEFAULTS = {
   regression: { require_baseline: false },
-  evidence: { minimum_repeats: 1, minimum_executions: 1, require_complete_traces: true, require_state_verification: false },
+  evidence: { minimum_repeats: 1, minimum_executions: 1, require_complete_traces: true, require_state_verification: false, require_all_runs: false },
   judges: { require_calibration: true, min_agreement: 0.8, max_false_pass_rate: 0.1, min_items: 20 },
   mutation: { required: false },
   security: { require_guardrail_policy: false, require_canary_log_scan: false, require_stable_tool_definitions: false },
@@ -124,6 +124,7 @@ export function PolicyForm({ value, onChange, isNew }: { value: Policy; onChange
         <div className="flex flex-wrap gap-x-6 gap-y-2">
           <Check checked={ev.require_complete_traces ?? true} onChange={(v) => sub("evidence", { require_complete_traces: v })}>Every run has a complete trace</Check>
           <Check checked={!!ev.require_state_verification} onChange={(v) => sub("evidence", { require_state_verification: v })}>System state was verified</Check>
+          <Check checked={!!ev.require_all_runs} onChange={(v) => sub("evidence", { require_all_runs: v })}>No completed run of the version is left out</Check>
         </div>
       </FormSection>
 

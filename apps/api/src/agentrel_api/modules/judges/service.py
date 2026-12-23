@@ -19,6 +19,7 @@ from agentrel_api.core.canonical import sha256_digest
 from agentrel_api.core.config import get_settings
 from agentrel_api.core.db import session_scope, utcnow
 from agentrel_api.core.errors import Conflict, NotFound, ValidationFailed, brief_errors
+from agentrel_api.core.text import unstorable
 from agentrel_api.modules.audit.service import record
 from agentrel_api.modules.evaluations.evaluators.base import tool_shape
 from agentrel_api.modules.evaluations.evaluators.semantic import LlmServices
@@ -275,17 +276,33 @@ def create_set(
 
 
 def parse_items(fmt: str, content: str) -> list[dict[str, Any]]:
+    try:
+        rows = _rows(fmt, content)
+    except (csv.Error, RecursionError) as exc:
+        raise ValidationFailed(f"cannot parse {fmt}: {exc}") from exc
+    if why := unstorable(rows):
+        raise ValidationFailed(f"cannot import {fmt}: {why}")
+    for n, row in enumerate(rows, 1):
+        if not isinstance(row, dict):
+            raise ValidationFailed(f"item {n} is not a JSON object")
+    return rows
+
+
+def _rows(fmt: str, content: str) -> list[Any]:
     if fmt == "jsonl":
         rows = []
         for n, line in enumerate(content.splitlines(), 1):
             if line.strip():
                 try:
                     rows.append(json.loads(line))
-                except json.JSONDecodeError as exc:
-                    raise ValidationFailed(f"line {n}: invalid JSON ({exc.msg})") from exc
+                except ValueError as exc:
+                    raise ValidationFailed(f"line {n}: invalid JSON ({exc})") from exc
         return rows
     if fmt == "json":
-        data = json.loads(content)
+        try:
+            data = json.loads(content)
+        except ValueError as exc:
+            raise ValidationFailed(f"invalid JSON ({exc})") from exc
         if not isinstance(data, list):
             raise ValidationFailed("JSON content must be a list of items")
         return data
@@ -632,7 +649,7 @@ def execution_material(db: Session, ex: Any) -> dict[str, Any]:
             tool_calls.append(
                 {
                     "tool": a.get("tool.name", s.name),
-                    "status": a.get("tool.status", "completed"),
+                    "status": a.get("tool.status") or "completed",
                     "arguments": a.get("tool.arguments") or {},
                     "result": a.get("tool.result"),
                     **tool_shape(a),

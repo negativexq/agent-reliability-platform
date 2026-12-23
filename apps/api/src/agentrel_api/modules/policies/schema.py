@@ -2,10 +2,10 @@
 
 from typing import Annotated, Literal
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from agentrel_api.core.errors import ValidationFailed
+from agentrel_api.core.yamls import load_yaml
 from agentrel_api.modules.security.catalog import AgenticRisk, SecurityCategory
 
 # a trace operator (duplicate_side_effect) or the category of a behavioural mutant (refund_safety)
@@ -99,6 +99,9 @@ class EvidenceRules(_Strict):
     # A critical control that only receipts vouch for counts only if the gateway's upstream
     # refuses calls without its token (`enforced`); otherwise the agent could have gone around it.
     require_enforced_gateway: bool = False
+    # Every completed run of this version over the same tests has to be part of the release, so
+    # that nobody repeats a run until it passes and shows only that one.
+    require_all_runs: bool = False
 
 
 class JudgeRules(_Strict):
@@ -208,12 +211,7 @@ class PolicyDefinition(_Strict):
 
 
 def parse_policy_yaml(source: str) -> PolicyDefinition:
-    if len(source) > 100_000:
-        raise ValidationFailed("policy YAML too large")
-    try:
-        data = yaml.safe_load(source)
-    except yaml.YAMLError as exc:
-        raise ValidationFailed(f"invalid YAML: {exc}") from exc
+    data = load_yaml(source, "policy YAML", 100_000)
     if not isinstance(data, dict):
         raise ValidationFailed("policy YAML must be a mapping")
     try:

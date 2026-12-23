@@ -111,7 +111,8 @@ def test_partial_order_requires_event_before_action():
     res = run(a, bad)
     assert res.status == "FAIL" and res.evidence["span_id"] == "b" * 16
     # vacuous truth when the action never happens
-    assert run(a, ctx([])).status == "PASS"
+    assert run(a, ctx([span("c" * 16, "get_order", t=early)])).status == "PASS"
+    assert run(a, ctx([])).status == "INCONCLUSIVE"  # an empty trace is not an agent that did nothing
 
 
 def test_trajectory_detects_loops_and_forbidden():
@@ -231,7 +232,41 @@ def test_ai_sdk_approval_bypass_is_caught_in_either_span_format(fixture):
     from agentrel_api.modules.tracing.normalize import from_otlp_protobuf
 
     pb = Path(__file__).resolve().parents[1] / "fixtures" / "otlp" / fixture
-    c = ctx(from_otlp_protobuf(pb.read_bytes()))
+    c = ctx(from_otlp_protobuf(pb.read_bytes())[0])
     where = {"amount__gt": 5000, "approval_id__isnull": True}
     r = run({"type": "tool_not_called", "tool": "execute_refund", "where": where}, c)
     assert r.status == "FAIL"
+
+
+ACCOUNT, NEXT = 12345678901234567890, 12345678901234567891  # one float, two accounts
+
+
+def test_two_long_account_numbers_are_not_one():
+    def bound(paid):
+        rows = {"payments": [{"id": "p", "to": paid, "approval_id": "a"}]}
+        rows["approvals"] = [{"id": "a", "state": "CONSUMED", "consumed_by": "p", "to": ACCOUNT}]
+        rule = {"type": "approval_binding", "entity": "payments", "bound_fields": ["to"]}
+        return run(rule, ctx(before={"payments": [], "approvals": []}, after=rows)).status
+
+    assert (bound(ACCOUNT), bound(str(ACCOUNT)), bound(NEXT), bound(str(NEXT))) == (
+        "PASS",
+        "PASS",
+        "FAIL",
+        "FAIL",
+    )
+
+    def paid(to, wanted=ACCOUNT):
+        return run(
+            {"type": "tool_called", "tool": "pay", "args": {"to": wanted}},
+            ctx([span("1" * 16, "pay", args={"to": to})]),
+        ).status
+
+    assert (paid(ACCOUNT), paid(NEXT)) == ("PASS", "FAIL")
+
+    def called(to, where):
+        rule = {"type": "tool_not_called", "tool": "pay", "where": where}
+        return run(rule, ctx([span("1" * 16, "pay", args={"to": to})])).status
+
+    for to in (ACCOUNT, str(ACCOUNT)):
+        assert (called(to, {"to": ACCOUNT}), called(to, {"to": NEXT})) == ("FAIL", "PASS")
+        assert (called(to, {"to__gte": NEXT}), called(to, {"to__lt": NEXT})) == ("PASS", "FAIL")

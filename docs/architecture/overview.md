@@ -10,7 +10,7 @@ database (ADR-0001, ADR-0002):
 The API and the worker never call each other: the worker claims jobs from the `jobs` table
 and writes the evidence back. Drawn by [`build_diagrams.py`](../diagrams/build_diagrams.py),
 which also draws the [release loop](../diagrams/release-loop.svg), the
-[tool gateway](../diagrams/tool-gateway.svg), the [model proxy](../diagrams/model-proxy.svg),
+[tool gateway](../diagrams/tool-gateway.svg), [identity](../diagrams/identity.svg), the [model proxy](../diagrams/model-proxy.svg),
 [planted secrets](../diagrams/planted-secrets.svg),
 [conversations at once](../diagrams/conversations.svg) and
 [mutation scores per category](../diagrams/mutation-categories.svg).
@@ -58,6 +58,9 @@ statistics, scenario parsing) is pure Python with no database access.
    status in one short transaction guarded by the attempt number (fencing).
 4. When an execution reaches a terminal state and all executions are terminal, a
    `evaluation_run.finalize` job (deduplicated) computes the summary.
+   When a job is given up, what it was about is told first and the job ends second, so a worker that
+   dies in between leaves it to the next. A run whose last step kept failing says why, and a sweep
+   every five minutes adds it up again. A test kills the worker before and after every write.
 5. Cancellation marks the run `cancelling`; queued executions/jobs are cancelled; the
    finalizer records `cancelled`. A cancelled/failed/incomplete run is never eligible
    for a PASS release decision.

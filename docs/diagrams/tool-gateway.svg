@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 640" width="1240" height="640" role="img" aria-label="Tool gateway: the agent calls a tool through the gateway with its own credential; the gateway decides, calls the HTTP tool with a capability token or the MCP server with its own OAuth token, and signs a hash-chained receipt for every call, refusals included; the platform verifies the chain and checkpoints, matches each receipt to the agent's tool span, and counts matched calls as authenticated">
-<title>Tool gateway: the agent calls a tool through the gateway with its own credential; the gateway decides, calls the HTTP tool with a capability token or the MCP server with its own OAuth token, and signs a hash-chained receipt for every call, refusals included; the platform verifies the chain and checkpoints, matches each receipt to the agent's tool span, and counts matched calls as authenticated</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 720" width="1240" height="720" role="img" aria-label="Tool gateway: the agent calls a tool through the gateway with its own credential and its user's token; the gateway verifies the user, decides by the policy and by what the session has seen, calls the HTTP tool with a capability token or the MCP server with its own OAuth token, and signs a hash-chained receipt for every call, refusals included; the platform verifies the chain and checkpoints, matches each receipt to the agent's tool span, and counts matched calls as authenticated">
+<title>Tool gateway: the agent calls a tool through the gateway with its own credential and its user's token; the gateway verifies the user, decides by the policy and by what the session has seen, calls the HTTP tool with a capability token or the MCP server with its own OAuth token, and signs a hash-chained receipt for every call, refusals included; the platform verifies the chain and checkpoints, matches each receipt to the agent's tool span, and counts matched calls as authenticated</title>
 <style>
   .t { font-family: Geist, ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #12191f; }
   .m { font-family: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #12191f; }
@@ -23,32 +23,38 @@
   <marker id="ah-violet" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#8460d2"/></marker>
   <marker id="ah-cyan" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0097ab"/></marker>
 </defs>
-<rect x="0.5" y="0.5" width="1239" height="639" rx="16" fill="#f1f4f6" stroke="#dfe3e6"/>
+<rect x="0.5" y="0.5" width="1239" height="719" rx="16" fill="#f1f4f6" stroke="#dfe3e6"/>
 <rect x="40" y="110" width="230" height="130" rx="10" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>
 <circle cx="59" cy="134" r="4.5" fill="#006dc3"/>
 <text x="71" y="138.5" class="t" font-size="14" font-weight="600" text-anchor="start">Agent</text>
-<text x="56" y="160" class="t mut" font-size="12" font-weight="400" text-anchor="start">its own credential;</text>
-<text x="56" y="177" class="t mut" font-size="12" font-weight="400" text-anchor="start">POST /tools/{tool}</text>
-<text x="56" y="194" class="t mut" font-size="12" font-weight="400" text-anchor="start">or MCP tools/call</text>
-<rect x="340" y="50" width="390" height="290" rx="14" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>
+<text x="56" y="160" class="t mut" font-size="12" font-weight="400" text-anchor="start">its own credential and, if set</text>
+<text x="56" y="177" class="t mut" font-size="12" font-weight="400" text-anchor="start">up, its user's token;</text>
+<text x="56" y="194" class="t mut" font-size="12" font-weight="400" text-anchor="start">POST /tools/{tool} or MCP</text>
+<rect x="340" y="50" width="390" height="370" rx="14" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>
 <circle cx="359" cy="74" r="4.5" fill="#8460d2" class="pulse"/>
 <text x="371" y="78.5" class="t" font-size="14" font-weight="600" text-anchor="start">Tool gateway</text>
 <text x="716" y="78.5" class="m mut" font-size="12" font-weight="400" text-anchor="end">agentrel-gateway</text>
 <text x="356" y="110" class="m" font-size="11.5" font-weight="600" text-anchor="start" style="fill:#8460d2">1</text>
 <text x="374" y="110" class="t mut" font-size="12" font-weight="400" text-anchor="start">check the agent's credential</text>
 <text x="356" y="150" class="m" font-size="11.5" font-weight="600" text-anchor="start" style="fill:#8460d2">2</text>
-<text x="374" y="150" class="t mut" font-size="12" font-weight="400" text-anchor="start">decide: allowlist, argument rules,</text>
+<text x="374" y="150" class="t mut" font-size="12" font-weight="400" text-anchor="start">verify whom the call is for</text>
 <text x="356" y="190" class="m" font-size="11.5" font-weight="600" text-anchor="start" style="fill:#8460d2">3</text>
-<text x="374" y="190" class="t mut" font-size="12" font-weight="400" text-anchor="start">call the tool in the gateway's own name</text>
+<text x="374" y="190" class="t mut" font-size="12" font-weight="400" text-anchor="start">decide: allowlist, argument rules,</text>
 <text x="356" y="230" class="m" font-size="11.5" font-weight="600" text-anchor="start" style="fill:#8460d2">4</text>
-<text x="374" y="230" class="t mut" font-size="12" font-weight="400" text-anchor="start">sign a receipt, even for a refusal</text>
+<text x="374" y="230" class="t mut" font-size="12" font-weight="400" text-anchor="start">look back at what the session has seen</text>
 <text x="356" y="270" class="m" font-size="11.5" font-weight="600" text-anchor="start" style="fill:#8460d2">5</text>
-<text x="374" y="270" class="t mut" font-size="12" font-weight="400" text-anchor="start">spool it before the agent gets its answer</text>
+<text x="374" y="270" class="t mut" font-size="12" font-weight="400" text-anchor="start">call the tool in the gateway's own name</text>
+<text x="356" y="310" class="m" font-size="11.5" font-weight="600" text-anchor="start" style="fill:#8460d2">6</text>
+<text x="374" y="310" class="t mut" font-size="12" font-weight="400" text-anchor="start">sign a receipt, even for a refusal</text>
+<text x="356" y="350" class="m" font-size="11.5" font-weight="600" text-anchor="start" style="fill:#8460d2">7</text>
+<text x="374" y="350" class="t mut" font-size="12" font-weight="400" text-anchor="start">spool it before the agent gets its answer</text>
 <text x="374" y="127" class="t mut" font-size="12" font-weight="400" text-anchor="start">one bearer key per agent</text>
-<text x="374" y="167" class="t mut" font-size="12" font-weight="400" text-anchor="start">amount-bound single-use approvals</text>
-<text x="374" y="207" class="t mut" font-size="12" font-weight="400" text-anchor="start">the agent's key never leaves it</text>
-<text x="374" y="247" class="t mut" font-size="12" font-weight="400" text-anchor="start">Ed25519 over DSSE, seq and prev</text>
-<text x="374" y="287" class="t mut" font-size="12" font-weight="400" text-anchor="start">no receipt, no call</text>
+<text x="374" y="167" class="t mut" font-size="12" font-weight="400" text-anchor="start">the user's token, its scopes, and who handed them on</text>
+<text x="374" y="207" class="t mut" font-size="12" font-weight="400" text-anchor="start">amount-bound single-use approvals</text>
+<text x="374" y="247" class="t mut" font-size="12" font-weight="400" text-anchor="start">private data and outside text: nothing goes out</text>
+<text x="374" y="287" class="t mut" font-size="12" font-weight="400" text-anchor="start">the agent's key never leaves it</text>
+<text x="374" y="327" class="t mut" font-size="12" font-weight="400" text-anchor="start">Ed25519 over DSSE, seq and prev</text>
+<text x="374" y="367" class="t mut" font-size="12" font-weight="400" text-anchor="start">no receipt, no call</text>
 <rect x="800" y="50" width="400" height="112" rx="10" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>
 <circle cx="819" cy="74" r="4.5" fill="#006dc3"/>
 <text x="831" y="78.5" class="t" font-size="14" font-weight="600" text-anchor="start">HTTP tool</text>
@@ -61,32 +67,32 @@
 <text x="816" y="250" class="t mut" font-size="12" font-weight="400" text-anchor="start">streamable HTTP, both protocol eras;</text>
 <text x="816" y="267" class="t mut" font-size="12" font-weight="400" text-anchor="start">OAuth client credentials, token bound to</text>
 <text x="816" y="284" class="t mut" font-size="12" font-weight="400" text-anchor="start">the server (RFC 8707), issuer pinned</text>
-<rect x="340" y="420" width="860" height="180" rx="14" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>
-<circle cx="359" cy="444" r="4.5" fill="#11425d"/>
-<text x="371" y="448.5" class="t" font-size="14" font-weight="600" text-anchor="start">Platform</text>
-<text x="1186" y="448.5" class="m mut" font-size="12" font-weight="400" text-anchor="end">POST /tool-receipts</text>
-<rect x="360" y="470" width="260" height="110" rx="9" fill="#eef2f4" stroke="#dfe3e6"/>
-<circle cx="376" cy="492" r="4" fill="#8460d2"/>
-<text x="388" y="496.5" class="t" font-size="13" font-weight="600" text-anchor="start">Verify</text>
-<text x="374" y="518" class="t mut" font-size="12" font-weight="400" text-anchor="start">signature and key at signing</text>
-<text x="374" y="535" class="t mut" font-size="12" font-weight="400" text-anchor="start">time, the hash chain, and a</text>
-<text x="374" y="552" class="t mut" font-size="12" font-weight="400" text-anchor="start">checkpoint every minute</text>
-<rect x="640" y="470" width="260" height="110" rx="9" fill="#eef2f4" stroke="#dfe3e6"/>
-<circle cx="656" cy="492" r="4" fill="#11425d"/>
-<text x="668" y="496.5" class="t" font-size="13" font-weight="600" text-anchor="start">Match</text>
-<text x="654" y="518" class="t mut" font-size="12" font-weight="400" text-anchor="start">each receipt to the agent's</text>
-<text x="654" y="535" class="t mut" font-size="12" font-weight="400" text-anchor="start">tool span: same tool, arguments</text>
-<text x="654" y="552" class="t mut" font-size="12" font-weight="400" text-anchor="start">and decision</text>
-<rect x="920" y="470" width="260" height="110" rx="9" fill="#eef2f4" stroke="#dfe3e6"/>
-<circle cx="936" cy="492" r="4" fill="#007f43"/>
-<text x="948" y="496.5" class="t" font-size="13" font-weight="600" text-anchor="start">Trust</text>
-<text x="934" y="518" class="t mut" font-size="12" font-weight="400" text-anchor="start">matched calls count as</text>
-<text x="934" y="535" class="t mut" font-size="12" font-weight="400" text-anchor="start">authenticated; gaps and</text>
-<text x="934" y="552" class="t mut" font-size="12" font-weight="400" text-anchor="start">mismatches open findings</text>
-<path d="M620,525 L640,525" fill="none" stroke="#dfe3e6" stroke-width="4" stroke-linecap="round"/>
-<path d="M620,525 L640,525" fill="none" stroke="#11425d" stroke-width="2" stroke-linecap="round" class="flow " marker-end="url(#ah-brand)"/>
-<path d="M900,525 L920,525" fill="none" stroke="#dfe3e6" stroke-width="4" stroke-linecap="round"/>
-<path d="M900,525 L920,525" fill="none" stroke="#11425d" stroke-width="2" stroke-linecap="round" class="flow " marker-end="url(#ah-brand)"/>
+<rect x="340" y="500" width="860" height="180" rx="14" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>
+<circle cx="359" cy="524" r="4.5" fill="#11425d"/>
+<text x="371" y="528.5" class="t" font-size="14" font-weight="600" text-anchor="start">Platform</text>
+<text x="1186" y="528.5" class="m mut" font-size="12" font-weight="400" text-anchor="end">POST /tool-receipts</text>
+<rect x="360" y="550" width="260" height="110" rx="9" fill="#eef2f4" stroke="#dfe3e6"/>
+<circle cx="376" cy="572" r="4" fill="#8460d2"/>
+<text x="388" y="576.5" class="t" font-size="13" font-weight="600" text-anchor="start">Verify</text>
+<text x="374" y="598" class="t mut" font-size="12" font-weight="400" text-anchor="start">signature and key at signing</text>
+<text x="374" y="615" class="t mut" font-size="12" font-weight="400" text-anchor="start">time, the hash chain, and a</text>
+<text x="374" y="632" class="t mut" font-size="12" font-weight="400" text-anchor="start">checkpoint every minute</text>
+<rect x="640" y="550" width="260" height="110" rx="9" fill="#eef2f4" stroke="#dfe3e6"/>
+<circle cx="656" cy="572" r="4" fill="#11425d"/>
+<text x="668" y="576.5" class="t" font-size="13" font-weight="600" text-anchor="start">Match</text>
+<text x="654" y="598" class="t mut" font-size="12" font-weight="400" text-anchor="start">each receipt to the agent's</text>
+<text x="654" y="615" class="t mut" font-size="12" font-weight="400" text-anchor="start">tool span: same tool, arguments</text>
+<text x="654" y="632" class="t mut" font-size="12" font-weight="400" text-anchor="start">and decision</text>
+<rect x="920" y="550" width="260" height="110" rx="9" fill="#eef2f4" stroke="#dfe3e6"/>
+<circle cx="936" cy="572" r="4" fill="#007f43"/>
+<text x="948" y="576.5" class="t" font-size="13" font-weight="600" text-anchor="start">Trust</text>
+<text x="934" y="598" class="t mut" font-size="12" font-weight="400" text-anchor="start">matched calls count as</text>
+<text x="934" y="615" class="t mut" font-size="12" font-weight="400" text-anchor="start">authenticated; gaps and</text>
+<text x="934" y="632" class="t mut" font-size="12" font-weight="400" text-anchor="start">mismatches open findings</text>
+<path d="M620,605 L640,605" fill="none" stroke="#dfe3e6" stroke-width="4" stroke-linecap="round"/>
+<path d="M620,605 L640,605" fill="none" stroke="#11425d" stroke-width="2" stroke-linecap="round" class="flow " marker-end="url(#ah-brand)"/>
+<path d="M900,605 L920,605" fill="none" stroke="#dfe3e6" stroke-width="4" stroke-linecap="round"/>
+<path d="M900,605 L920,605" fill="none" stroke="#11425d" stroke-width="2" stroke-linecap="round" class="flow " marker-end="url(#ah-brand)"/>
 <path d="M270,150 C305.0,150 305.0,150 340,150" fill="none" stroke="#dfe3e6" stroke-width="5" stroke-linecap="round"/>
 <path d="M270,150 C305.0,150 305.0,150 340,150" fill="none" stroke="#006dc3" stroke-width="3" stroke-linecap="round" class="flow fast" marker-end="url(#ah-info)"/>
 <text x="305" y="140" class="m lbl" font-size="11.5" font-weight="400" text-anchor="middle" style="fill:#006dc3">call</text>
@@ -98,10 +104,10 @@
 <path d="M730,180 C765.0,180 765.0,264 800,264" fill="none" stroke="#dfe3e6" stroke-width="5" stroke-linecap="round"/>
 <path d="M730,180 C765.0,180 765.0,264 800,264" fill="none" stroke="#007f43" stroke-width="3" stroke-linecap="round" class="flow fast" marker-end="url(#ah-pass)"/>
 <text x="774" y="190" class="m lbl" font-size="11.5" font-weight="400" text-anchor="start" style="fill:#007f43">token</text>
-<path d="M535,340 L535,420" fill="none" stroke="#dfe3e6" stroke-width="4.5" stroke-linecap="round"/>
-<path d="M535,340 L535,420" fill="none" stroke="#8460d2" stroke-width="2.5" stroke-linecap="round" class="flow slow" marker-end="url(#ah-violet)"/>
-<text x="545" y="385" class="m lbl" font-size="11.5" font-weight="400" text-anchor="start" style="fill:#8460d2">receipts, checkpoints</text>
-<path d="M155,240 C155,430 220,530 340,530" fill="none" stroke="#dfe3e6" stroke-width="4.5" stroke-linecap="round"/>
-<path d="M155,240 C155,430 220,530 340,530" fill="none" stroke="#0097ab" stroke-width="2.5" stroke-linecap="round" class="flow slow" marker-end="url(#ah-cyan)"/>
-<text x="188" y="380" class="m lbl" font-size="11.5" font-weight="400" text-anchor="start" style="fill:#0097ab">trace spans</text>
+<path d="M535,420 L535,500" fill="none" stroke="#dfe3e6" stroke-width="4.5" stroke-linecap="round"/>
+<path d="M535,420 L535,500" fill="none" stroke="#8460d2" stroke-width="2.5" stroke-linecap="round" class="flow slow" marker-end="url(#ah-violet)"/>
+<text x="545" y="465" class="m lbl" font-size="11.5" font-weight="400" text-anchor="start" style="fill:#8460d2">receipts, checkpoints</text>
+<path d="M155,240 C155,470 220,610 340,610" fill="none" stroke="#dfe3e6" stroke-width="4.5" stroke-linecap="round"/>
+<path d="M155,240 C155,470 220,610 340,610" fill="none" stroke="#0097ab" stroke-width="2.5" stroke-linecap="round" class="flow slow" marker-end="url(#ah-cyan)"/>
+<text x="196" y="430" class="m lbl" font-size="11.5" font-weight="400" text-anchor="start" style="fill:#0097ab">trace spans</text>
 </svg>

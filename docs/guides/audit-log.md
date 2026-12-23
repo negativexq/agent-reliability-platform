@@ -1,7 +1,7 @@
 # The audit log, and checking it
 
-Every change in a workspace leaves an entry: who, what, when, and `via: mcp` when a coding agent's
-tool did it. The console lists them under **Administration → Audit log**.
+Every change in a workspace leaves an entry: who, what and when. A change made with an API key names the
+key, with `via: mcp` when a coding agent's tool did it and `via: ci` for a pipeline's key. The console lists them under **Administration → Audit log**.
 
 ![The audit log's chain: each entry is bound to the one before it, a checkpoint signs the last hash, and a copy of the checkpoint kept elsewhere shows also a log that was computed anew](../diagrams/audit-chain.svg)
 
@@ -18,6 +18,7 @@ agentrel audit verify --key acme-release-2026=<public key>
 | `intact` | 0 | Nothing was changed, as far as the chain and the signatures given can tell |
 | `broken` | 1 | An entry was changed, removed or put in, or the log is not the one that was signed. It says which |
 | `incomplete` | 4 | Nothing contradicts the log, but a checkpoint was signed with a key you did not give |
+| `empty` | 4 | There is nothing to check. A log that was deleted whole looks the same: check with a checkpoint you kept |
 
 The command computes every hash itself and does not use the platform's own verdict. An entry put into the
 database by hand has no place in the chain: the console reports it, and an exported log does not contain it.

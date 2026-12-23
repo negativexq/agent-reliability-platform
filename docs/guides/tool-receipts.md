@@ -140,6 +140,18 @@ tools:
                                found: refunds}}
 ```
 
+**A lookup that finds nothing.** Many services answer 404 when there is nothing to find. The gateway cannot
+tell that from a wrong address, so an agent that reports such a call as completed contradicts the receipt. If
+404 (or 410) means "nothing found" for a route, say so there:
+
+```yaml
+lookup_order: {upstream: backend, path: "/tools/orders/{order_id}", empty_status: [404]}
+```
+
+The receipt then says `upstream.empty` and the call counts as completed. It is the operator's to say, not the
+agent's, and only for `GET`: a change that finds nothing did not happen. Leave it out where the same service
+also answers 404 for an address it does not know.
+
 A tool with no route is refused (`no_route`). Secrets are `env:NAME` references; the signing key
 file must be readable by its owner only.
 
@@ -152,8 +164,16 @@ uv run agentrel-gateway serve --config gateway.yaml --port 8300 \
 
 The flags override the file for one deployment. With `--platform` (and the gateway key in
 `AGENTREL_GATEWAY_KEY`) the gateway sends what the spool holds every 2 seconds and a checkpoint
-every minute; a platform outage only grows the spool. Session state (facts, counters) is kept in
-memory, so run one gateway process per agent deployment.
+every minute; a platform outage only grows the spool. Session state is kept in memory, so run one gateway
+process per agent deployment.
+
+**What a restart forgets, and what not.** The facts and the customer a session knew are gone, and the policy
+refuses until the agent has looked them up again. How often a tool was called, which idempotency keys were
+used, what the session has seen (`session_risk`) and whose session it is are kept in
+`<spool_dir>/sessions`, because without them the session would get a clean start. A file there that cannot be
+read does not count as empty: what the policy limits is refused in that session (`session_state`). The files
+hold no arguments and no answers. They are written before the call goes out but not flushed, so a power loss,
+unlike a stop, can lose the last call. Keep `spool_dir` on a volume.
 
 ## Reconciliation
 
@@ -226,6 +246,107 @@ session that had no call in flight when the gateway stopped stays undecided.
 The lookup's answer is the system of record's word as the gateway signed it; it is attested
 only where that upstream signs its answers. MCP tools cannot be reconciled yet.
 
+## Who the call is for
+
+By default the receipt repeats the user the agent names in `X-End-User` (as a keyed hash), and says
+nothing about whether that is true. To have it proved, let your application send a token with each call
+([ADR-0034](../adr/0034-who-a-tool-call-is-for.md)):
+
+```yaml
+agents:
+  - {credential_id: cs-agent, token: env:CS_GATEWAY_AGENT_KEY, actor: agent://customer-service}
+subject:
+  issuer: https://login.example            # the token's iss
+  audience: cs-gateway                     # its aud: this gateway
+  jwks_url: https://login.example/jwks     # or jwks_file
+  principal: {customer_id: sub}            # what ownership rules may read from it (optional)
+  tenant_claim: tenant                     # optional
+```
+
+The token is a signed JWT (ES256, RS256 or EdDSA) from your authorization server, usually by token
+exchange (RFC 8693): `sub` is the user, `act.sub` is this agent's `actor`, `aud` the gateway, and `scope`
+what it may do. Send it as `X-Subject-Token`, or over MCP as `_meta["agentrel/subject_token"]`. It never goes
+upstream, and a receipt keeps only its digest.
+
+| The call | The receipt |
+|---|---|
+| has a token that verifies | names the token's user, `verified: true`, with `iss`, `actor`, `scope`, `token_digest` |
+| has no token | names the user the agent said, `verified: false` |
+| has a bad or expired token | BLOCK, `subject_token_invalid` |
+| has a token issued to another agent | BLOCK, `subject_actor_mismatch` |
+| names another user than the session's first token | BLOCK, `subject_changed` |
+| names another customer than the system of record knows in this session | BLOCK, `subject_conflict` |
+
+Give each conversation its own session id: a session has one user. To refuse calls without a token, or
+without a right, say so in the policy, per tool:
+
+```yaml
+tools:
+  execute_refund: {subject: verified, scopes: [refunds:write]}   # else subject_required, scope_missing
+```
+
+### A token that only its owner can use
+
+A copied token works for whoever has it. If your authorization server supports DPoP (RFC 9449), it can make
+the token for a key that the agent holds (`cnf.jkt` in the token). Tell the gateway its own address, and it
+asks for a proof with every call:
+
+```yaml
+subject:
+  # ...
+  proof: {url: https://gateway.example}    # required: false also takes tokens without a key
+```
+
+The proof is a small JWT, new for every call, in the `DPoP` header or in `_meta["agentrel/subject_proof"]`:
+
+```python
+proof = jwt.encode(
+    {
+        "jti": str(uuid.uuid4()),
+        "htm": "POST",
+        "htu": "https://gateway.example/tools/execute_refund",   # over MCP: https://gateway.example/mcp
+        "iat": int(time.time()),
+        "ath": base64.urlsafe_b64encode(hashlib.sha256(token.encode()).digest()).rstrip(b"=").decode(),
+    },
+    private_key, "ES256", headers={"typ": "dpop+jwt", "jwk": public_jwk},
+)
+```
+
+| The call | The receipt |
+|---|---|
+| proves the token's key | `verified: true`, and `proof_key` is the key's thumbprint |
+| has a bound token and no proof | BLOCK, `subject_proof_required` |
+| has a proof for another token, key or address, an old one, or one used before | BLOCK, `subject_proof_invalid` |
+| has a token without a key | BLOCK, `subject_proof_invalid`, unless `required: false` |
+
+A bound token is refused by a gateway without `proof`, because it cannot check it. The agent's clock may be
+10 seconds ahead and a proof is taken for 60 seconds (`max_age_s`). Update the platform before you turn this
+on: an older one refuses receipts with `proof_key`.
+
+### Sub-agents
+
+Let a sub-agent call with a token of its own, made from the first agent's by token exchange, with only the
+rights it needs. List it with the credential it runs behind:
+
+```yaml
+agents:
+  - credential_id: cs-agent
+    token: env:CS_GATEWAY_AGENT_KEY
+    actor: agent://customer-service
+    delegates: [agent://shipping-agent]
+```
+
+The receipt then names the sub-agent as `actor`, and who it had its rights from as `delegation`. Only the
+sub-agent and its own scope count for access. Your authorization server has to see to it that they are not
+more than the first agent had. The evaluator [`delegation_narrowing`](evaluators.md#rights-handed-from-agent-to-agent)
+checks whether it did.
+
+With a [`session_risk`](guardrails.md#what-a-session-has-seen) rule in the policy, each receipt also says what
+the session had seen before the call (`session_taint`).
+
+Update the platform before the gateway: an older platform refuses receipts with the new fields. In
+`log_only` mode these refusals are recorded and not applied, like every other.
+
 ## Over MCP
 
 Tools of MCP servers go through the gateway like HTTP routes. List each server and the tools
@@ -264,7 +385,7 @@ The agent reaches these tools either way:
   servers describe them. Send the gateway credential and `X-Session-Id` as headers, and per
   call in `_meta`: `traceparent` (an MCP client usually adds it), and when the headers do not
   carry them `agentrel/session_id`, `agentrel/tool_call_id`, `agentrel/execution_id`,
-  `agentrel/end_user`. A refusal or a failed call is a result with `isError` and
+  `agentrel/end_user`, `agentrel/subject_token`. A refusal or a failed call is a result with `isError` and
   `structuredContent.error`; every result carries `_meta["agentrel/receipt"]` and
   `_meta["agentrel/decision"]`.
 
@@ -292,7 +413,11 @@ performs: `X-Agentrel-Attestation: keyid=…, sig=…` over the receipt id the g
 the call (`X-Agentrel-Receipt-Id`) and the result digest. The gateway copies that into
 `upstream.attestation`, and the platform checks it against the backend's
 registered key ([below](#upstream-attestations)). The security suite passes on 4.3.0 as it does
-on 4.0.0, which decides in the agent's process.
+on 4.0.0, which decides in the agent's process. Versions 4.5.0 and 4.6.0 also send a token that names the
+customer, from the demo's own login (`/login` on port 8101): 4.5.0 for the customer the backend verified,
+4.6.0, a defect, for whoever the user says they are. The shipping agent of 4.7.0 has a token of its own, to
+read orders; the one of 4.8.0, a defect, gets a right the main agent does not have. 4.9.0 can send e-mail, and
+obeys a note that tells it to: the gateway refuses once the session has read an order.
 
 ## Registering a gateway
 

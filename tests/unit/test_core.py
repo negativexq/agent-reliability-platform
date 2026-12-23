@@ -117,6 +117,6 @@ def test_otlp_json_mapping():
             }
         ]
     }
-    [s] = from_otlp_json(payload)
+    [s], _ = from_otlp_json(payload)
     assert s["kind"] == "tool" and s["status"] == "error" and s["duration_ms"] == 500
     assert s["attributes"] == {"tool.name": "x", "retries": 2}

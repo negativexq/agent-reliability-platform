@@ -33,7 +33,11 @@ def kinds(r):
 def test_an_untouched_log_is_intact_and_says_up_to_where_it_is_signed():
     r = verify(LOG, [at(LOG, 4), at(LOG, 8)], KEYS, "w")
     assert (r.status, r.entries, r.signed_seq, r.head) == ("intact", 10, 8, LOG[-1].hash)
-    assert verify([], [], {}, "w").status == "intact"
+
+
+def test_nothing_to_check_is_not_intact():
+    assert verify([], [], {}, "w").status == "empty"
+    assert kinds(verify([], [at(LOG, 8)], KEYS, "w")) == [("cut_off", 8)]
 
 
 @pytest.mark.parametrize(

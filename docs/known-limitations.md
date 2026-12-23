@@ -21,13 +21,33 @@ Stated plainly so nobody mistakes them for features.
   parses. Adversarial, fault and LLM cases stay hand-written. The policy cannot put a
   condition on a fact alone, such as "only an order that has not shipped". The policy
   mutants and contract trace mutation on the demo leave no survivor.
-- **The tool gateway is frozen** (ADR-0021, 2026-12-09). Further work on it waits for a
-  production user: findings that can lose money or let false evidence count are fixed, the
-  rest is listed here. Not done: HA and shared session state across gateway instances, keys
-  in a KMS or HSM, reconciliation and attestation over MCP, a lookup contract with a
-  *pending* state. The receipt rules have invariant tests over generated executions
-  (`test_receipt_invariants.py`), from a seeded generator rather than a property-testing
-  library, so they do not shrink a failure to its smallest case.
+- **The tool gateway** (ADR-0021; frozen from 2026-12-09 to 2026-12-22). Not done: HA and shared
+  session state across gateway instances, keys in a KMS or HSM, reconciliation and attestation
+  over MCP, a lookup contract with a *pending* state. The receipt rules have invariant tests over
+  generated executions (`test_receipt_invariants.py`), from a seeded generator rather than a
+  property-testing library, so they do not shrink a failure to its smallest case.
+- **A user is only verified with a token** ([ADR-0034](adr/0034-who-a-tool-call-is-for.md)). Without one a
+  receipt repeats what the agent said and says `verified: false`. An agent can leave the token out unless
+  the policy asks for it (`subject: verified`). Without `subject.proof`, whoever holds a token and the
+  agent's credential can use it until it ends. With it, the token needs its key, which an attacker inside
+  the agent's process has as well. No authorization server's real tokens were tried, only test ones.
+- **Whether a sub-agent had too many rights is found afterwards.** The gateway refuses what a token does not
+  allow, but does not compare it with the token before it: the standard leaves that to the authorization
+  server. `delegation_narrowing` compares them from the receipts, and gives no verdict when an agent in the
+  chain made no call of its own. An agent that passes its own token on looks like one agent.
+- **What a session has seen is forgotten with the session** (`session_risk`). After
+  `session_idle_s`, or under a new session id, it starts clean, while the model may still remember. The
+  rule believes the labels in the policy, and does not see what the user types or the agent's own memory. It
+  also stops an honest message sent after private data was read.
+- **The Cedar export is a translation of the tool rules** (`agentrel policy export --cedar`). Input and output
+  controls are not in it, and the caller has to count calls, check the JSON schema and compare approvals before
+  asking Cedar. An amount with more than four decimal places is denied there and may be allowed here. The two
+  engines were compared with generated calls, which is evidence and not a proof.
+- **A lookup that finds nothing contradicts its receipt unless the route says otherwise.** An agent that
+  reports a call as completed when the tool answered 404 fails `trace_receipt_match`. Where 404 means "nothing
+  found", declare it (`empty_status`, [tool receipts](guides/tool-receipts.md)). MCP tools do not need it.
+- **An observer that fails records no fact, and keeps the older ones.** If a hook cannot read an
+  answer, a fact it read before from the same record stays as it was.
 - **Tool calls are `authenticated` only behind a declared gateway.** Without one, tool calls
   are known from the agent's own spans (`self_reported`) unless the system of record keeps them,
   as the demo backend does. Behind a gateway, the receipts raise `tool_called`,
@@ -53,11 +73,11 @@ Stated plainly so nobody mistakes them for features.
 - **Key custody and `enforced` are declarations.** The platform shows where a gateway's key is
   kept and whether a route's upstream refuses calls without the gateway's token as the operator
   states them; it cannot check either.
-- **The tool gateway keeps session state in memory.** Facts, identity and rate-limit counters
-  live in the gateway process, per agent credential and session id, and are forgotten after
-  `session_idle_s` without a call: a restart forgets them (calls are then decided as in a new
-  session), and two processes behind one load balancer would each count separately. Run one
-  process per agent deployment. The chain itself survives restarts through the spool.
+- **One gateway process per agent deployment.** Session state lives in the process, per agent credential and
+  session id: two processes behind one load balancer would each count separately. It is forgotten after
+  `session_idle_s` without a call. A restart keeps the counters, the idempotency keys, what the session has
+  seen and its user, and forgets the facts: the agent has to look them up again before the policy lets it act.
+  The chain survives through the spool.
 - **A call of unknown outcome is reconciled only if its route says how.** A timeout or dropped
   connection after the call was sent signs it so at once; the intent journal makes a
   restarted gateway do the same for a call a crash cut short (`upstream.unknown: true`). A route with a
@@ -83,10 +103,16 @@ Stated plainly so nobody mistakes them for features.
 - **Receipt chains detect, they do not prevent.** A stolen gateway key signs valid receipts until
   it is revoked. A gateway that stops sending opens a `checkpoint_missing` finding, but only
   if it has sent a checkpoint before: one that never started is not flagged. Receipts are kept for good: they hold digests and a
-  hashed end-user id, and are not removed by trace retention or erasure.
+  end-user id hashed with a key made from the gateway's signing key, and are not removed by trace retention or erasure.
 - **Ordering, retries, arguments and escalation are still `self_reported`** in the demo
   (`tool_order`, `retry_behavior`, `fault_recovery`, chaos escalation checks). They are not
   critical controls in the templates, so `min_critical_trust` does not cover them.
+- **A masked user id needs a key to be found again.** Without `AGENTREL_IDENTITY_KEY`, or for traces
+  received before it was set, an erasure request for someone whose `user.id` is an e-mail address or a
+  national id finds nothing; the answer counts the traces it could not tell apart. A changed key no
+  longer finds what the old one did. An SDK that masks the id itself sends nothing to find it by.
+- **A judge reads at most 24,000 characters of a conversation.** A longer one cannot pass as a whole;
+  use `scope: each_turn`.
 - **No multi-judge aggregation** (optional in the spec).
 - **Judge grades the final outcome generously.** In a real LLM simulation the demo agent repeated
   an unhelpful reply three times before refunding; `task_completion` still scored 5/5. Use
@@ -158,13 +184,18 @@ Stated plainly so nobody mistakes them for features.
 - **The model proxy sees only what goes through it.** An agent that has the provider's key, sends a
   call around the proxy and leaves it out of its trace passes. Let only the proxy hold the key. It
   speaks OpenAI-compatible HTTP, searches JSON and not compressed bodies or uploads (these cannot
-  pass), does not sign its records and is meant for tests. Its records have no retention period.
+  pass), does not sign its records and is meant for tests. Its records go with the workspace's trace
+  retention, except those of evaluation runs.
 - **A changed tool is noticed, a bad one is not.** `tool_definitions_stable` compares what the model
   proxy saw. A description that was harmful from the first run passes, and so does one that changed
   between two versions (the release page shows it to the reviewer). Tools written into the prompt text
   are not seen. One call around the proxy beside others through it is not noticed by this rule. Tools a
   provider fetches from a hosted MCP server give no verdict. Descriptions that differ per user or per
   call look like changes.
+- **A honey record finds an agent that reads too much, and nothing else**
+  ([ADR-0038](adr/0038-honey-records-in-production.md)). Somebody who reads one real customer touches no trap.
+  It needs a trace with content, or the model proxy; a trace that names no registered agent is only in the
+  platform's log. Planting and checking that it works is done by hand.
 - **Outside the trace, a canary is looked for in two places.** The system's data (`state`, read by the
   platform before and after the run) and the logs someone gives to `agentrel canary scan`. A value
   sent anywhere else and left out of the trace is not noticed: a direct call to another service, a
@@ -240,14 +271,14 @@ Stated plainly so nobody mistakes them for features.
   root-equivalent on that host.** Web users cannot reach it: targets are operator YAML and
   the argv is fixed. Still, run such a worker only on a host where that is acceptable.
 - **Release attestations are signed with a key from the environment** (ADR-0025): no KMS or
-  HSM, so whoever reads the platform's environment can sign. There is no revocation: a later
-  decision does not withdraw an earlier attestation, and a verifier that cares checks
-  `decidedAt`. The subject is the image id, not a registry digest, so cosign and admission
+  HSM, so whoever reads the platform's environment can sign. A decision can be taken back
+  ([ADR-0037](adr/0037-a-signed-decision-can-be-taken-back.md)), but a verifier learns it from a list that
+  somebody has to bring to it, and accepts one of up to seven days. The subject is the image id, not a registry digest, so cosign and admission
   controllers cannot use it yet; compatibility with cosign's commands is not claimed or tested.
 - **Local images only:** no registry push/pull, no signature or SBOM verification. The image
   id proves identity on this engine, not where the image came from.
-- **Health is checked lazily**, at deploy time and on request. There is no periodic monitor,
-  so a container that dies later is noticed at the next check or evaluation run.
+- **A deployment is looked at every five minutes**, so one that dies is noticed within that time. A
+  version that has worked is reported, not rolled back by itself.
 - **Human review cannot be automated in CI.** A REVIEW release cannot reach staging until a
   reviewer approves it in the UI or CLI.
 - **On-premise (manifest) deployments are not observable:** they stay `DEPLOYED` with health
@@ -297,6 +328,15 @@ Stated plainly so nobody mistakes them for features.
   hands can do what its member can, approving a release included. The console's session
   cookie needs the console and the API on the same site (ADR-0026). Admins cannot list or end
   other members' sessions; revoking the member's keys or membership cuts them off.
+- **Whoever may write a policy can loosen it**, a `ci` key included, and a release under the looser version
+  can pass and be signed. New production and on-premise environments refuse it until a second person has
+  approved that version ([ADR-0035](adr/0035-a-policy-a-reviewer-has-read.md)). Environments made before
+  migration 0044, staging, and those where an admin turned it off accept any policy; their page says so.
+- **Whoever may write a test can weaken it**, in the same way. New production and on-premise environments
+  accept only tests that a second person has read, exactly as they ran
+  ([ADR-0036](adr/0036-tests-a-reviewer-has-read.md)); environments from before migration 0045 accept any.
+  The prompt and model of an LLM judge, the baseline run and the number of repeats are not part of that
+  approval. Two people who agree can pass anything.
 - **Members join through links, not email** (ADR-0027): the admin passes on the invite or
   password link themselves. A person belongs to one workspace. Removing a member revokes every
   API key they own in it, including telemetry and gateway keys: issue those under a service

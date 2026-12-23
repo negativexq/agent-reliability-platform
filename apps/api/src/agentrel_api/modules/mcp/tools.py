@@ -1223,6 +1223,7 @@ async def get_policy(ctx: Context, policy: str | None = None) -> str:
             "name": found.get("name"),
             "risk_level": found.get("risk_level"),
             "version": latest.get("version"),
+            "approval": latest.get("approval"),  # None: no reviewer has read it (ADR-0035)
             "definition": latest.get("definition"),
             "link": link(f"/policies/{found.get('id')}"),
         }

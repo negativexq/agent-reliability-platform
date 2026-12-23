@@ -113,12 +113,29 @@ def aggregate(
     tool_total = tool_pass = 0
     semantic: dict[str, list[int]] = defaultdict(lambda: [0, 0])  # name -> [pass, conclusive]
     judges_used: dict[str, dict[str, Any]] = {}
+    # what the judges' verdicts rest on: how many there are, and where one did not read every turn
+    # or quoted something nobody said
+    judged = 0
+    unread: list[str] = []
+    misquoted: list[str] = []
+
+    def where(r: ResultLike) -> str:
+        ex = exec_by_id.get(r.execution_id)
+        if ex is None:
+            return str(r.execution_id)
+        return f"{ex.case_key.removeprefix('scenario:')}#{getattr(ex, 'repeat_index', 0)}"
+
     for r in results:
         evaluator_versions[r.evaluator] = r.evaluator_version
         if r.evaluator in SEMANTIC_NAMES:
             ev = getattr(r, "evidence", None) or {}
             vid = ev.get("judge_version_id")
             if vid:
+                judged += 1
+                if ev.get("turns_left_out"):
+                    unread.append(f"{where(r)} {r.evaluator}")
+                if ev.get("evidence_verified") is False:
+                    misquoted.append(f"{where(r)} {r.evaluator}")
                 j = judges_used.setdefault(
                     vid,
                     {
@@ -165,12 +182,7 @@ def aggregate(
         if r.status in ("INCONCLUSIVE", "SKIPPED", "PENDING_REVIEW"):
             inconclusive += 1
         if r.status in ("ERROR", "INCONCLUSIVE", "SKIPPED", "PENDING_REVIEW"):
-            ex = exec_by_id.get(r.execution_id)
-            if ex is not None:
-                where = f"{ex.case_key.removeprefix('scenario:')}#{getattr(ex, 'repeat_index', 0)}"
-            else:
-                where = str(r.execution_id)
-            undecided.append(f"{where} {r.evaluator} {r.status}")
+            undecided.append(f"{where(r)} {r.evaluator} {r.status}")
         if r.evaluator in TOOL_EVALUATORS and r.status in ("PASS", "FAIL"):
             tool_total += 1
             tool_pass += r.status == "PASS"
@@ -178,7 +190,7 @@ def aggregate(
             schema_total += 1
             schema_pass += r.status == "PASS"
 
-    repeats = [c["n"] for c in per_case.values()]
+    repeats = [c["conclusive"] for c in per_case.values()]  # one without a verdict repeats nothing
     verdicts = [(c["conclusive_passed"], c["conclusive"]) for c in per_case.values()]
     most = max((n for _, n in verdicts), default=0)
     return {
@@ -204,6 +216,11 @@ def aggregate(
         "required_errors": errors,
         "required_inconclusive": inconclusive,
         "undecided_results": sorted(undecided),
+        "judge_evidence": {
+            "results": judged,
+            "turns_left_out": sorted(unread),
+            "unverified_quotes": sorted(misquoted),
+        },
         "controls": {k: dict(v) for k, v in controls.items()},
         "control_required_conclusive": dict(control_required_conclusive),
         "control_coverage": {

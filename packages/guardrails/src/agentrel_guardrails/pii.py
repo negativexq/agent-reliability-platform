@@ -20,12 +20,45 @@ from typing import Literal, Protocol
 PII_TYPES = ("credit_card", "tr_national_id", "iban", "email", "phone")
 HIGH_CONFIDENCE = frozenset({"credit_card", "tr_national_id", "iban"})
 
-_CARD = re.compile(r"(?<![\d-])(?:\d[ -]?){12,18}\d(?![\d-])")
+# What people put between groups of digits: spaces (also the ones that do not break), dots, dashes.
+_GAP = r"[ \t\u00a0\u2007\u202f._\u2013-]"
+_CARD = re.compile(r"(?<!\d)(?<!\d-)(?:\d[ \u00a0-]?){12,18}\d(?!-?\d)")
+# As printed on the card, with any gap. Only first digits that card networks use: a looser form meets
+# more numbers that are something else.
+_CARD_GROUPS = re.compile(
+    rf"(?<!\d)[2-69]\d{{3}}{_GAP}{{1,3}}"
+    rf"(?:\d{{4}}{_GAP}{{1,3}}\d{{4}}{_GAP}{{1,3}}\d{{4}}|\d{{6}}{_GAP}{{1,3}}\d{{5}})(?!\d)"
+)
 _TCKN = re.compile(r"(?<!\d)[1-9]\d{10}(?!\d)")
-_IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b")
+_TCKN_GROUPS = re.compile(r"(?<!\d)(?<!\d[ .-])[1-9]\d{2}(?:[ \u00a0.-]\d{3}){2}[ \u00a0.-]\d{2}(?![ .-]?\d)")
+_IBAN_HEAD = re.compile(r"(?<![0-9A-Za-z])[A-Za-z]{2}\d{2}")
+# How long an IBAN of each country is (ISO 13616 registry), so what follows it is not taken for a part.
+_IBAN_LENGTHS = {
+    15: "NO",
+    16: "BE",
+    18: "DK FI FO GL NL SD",
+    19: "MK SI",
+    20: "AT BA EE KZ LT LU XK",
+    21: "CH HR LI LV",
+    22: "BG BH CR DE GB GE IE ME RS VA",
+    23: "AE GI IL IQ TL",
+    24: "AD CZ ES MD PK RO SA SE SK TN VG",
+    25: "LY PT ST",
+    26: "IS TR",
+    27: "FR GR IT MC MR SM",
+    28: "AL AZ BY CY DO GT HU LB PL SV",
+    29: "BR EG PS QA UA",
+    30: "JO KW MU",
+    31: "MT SC",
+    32: "LC",
+}
+_IBAN_REST = {  # by country: everything after the check digits
+    country: re.compile(rf"(?:{_GAP}{{0,2}}[0-9A-Za-z]){{{length - 4}}}(?![0-9A-Za-z])")
+    for length, countries in _IBAN_LENGTHS.items()
+    for country in countries.split()
+}
 _EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,24}\b")
 _PHONE = re.compile(r"(?<!\d)(?:\+90[ -]?|0)?5\d{2}[ -]?\d{3}[ -]?\d{2}[ -]?\d{2}(?!\d)")
-MAX_SCAN_CHARS = 200_000
 # identifiers whose digits are not personal data: UUIDs, and hex tokens of 16 or more characters
 # with at least one letter (digests, trace and span ids); an all-digit token is left to the
 # detectors, since a card number is one
@@ -81,7 +114,7 @@ def tckn_valid(s: str) -> bool:
 
 
 def iban_valid(s: str) -> bool:
-    s = s.replace(" ", "")
+    s = re.sub(r"[^0-9A-Za-z]", "", s).upper()
     if not 15 <= len(s) <= 34:
         return False
     moved = s[4:] + s[:4]
@@ -109,9 +142,8 @@ def detect(
     preview is its tag, `[NAME]`, since its format says nothing about what may be shown."""
     if not text:
         return []
-    text = text[:MAX_SCAN_CHARS]
     wanted = set(types or PII_TYPES)
-    found: list[PiiMatch] = []
+    found: list[PiiMatch] = []  # in order, not overlapping
     ids = [(m.start(), m.end()) for m in _IDENTIFIER.finditer(text)]  # in order, not overlapping
     id_starts = [start for start, _ in ids]
 
@@ -119,36 +151,45 @@ def detect(
         i = bisect.bisect_left(id_starts, end) - 1  # the last identifier starting before `end`
         return i >= 0 and ids[i][1] > start
 
-    def add(kind: str, m: _Match, preview: str | None = None) -> None:
-        if m.end() <= m.start() or any(not (m.end() <= f.start or m.start() >= f.end) for f in found):
+    def add(kind: str, start: int, end: int, preview: str | None = None) -> None:
+        if end <= start:
             return
-        if preview is None and in_identifier(m.start(), m.end()):
+        i = bisect.bisect_left(found, end, key=lambda f: f.start)
+        if i and found[i - 1].end > start:
+            return  # overlaps what was found first
+        if preview is None and in_identifier(start, end):
             return  # digits inside an identifier (a workspace's own rules match as written)
-        found.append(PiiMatch(kind, m.start(), m.end(), preview or _preview(kind, m.group(0))))
+        found.insert(i, PiiMatch(kind, start, end, preview or _preview(kind, text[start:end])))
 
     if "iban" in wanted:
-        for m in _IBAN.finditer(text):
-            if iban_valid(m.group(0)):
-                add("iban", m)
+        for m in _IBAN_HEAD.finditer(text):
+            rest = _IBAN_REST.get(m.group(0)[:2].upper())
+            whole = rest.match(text, m.end()) if rest else None
+            # words can add up to the length and the checksum, but not to an account number
+            if not whole or sum(c.isdigit() for c in whole.group(0)) < 5:
+                continue
+            if iban_valid(text[m.start() : whole.end()]):
+                add("iban", m.start(), whole.end())
     if "credit_card" in wanted:
-        for m in _CARD.finditer(text):
-            digits = re.sub(r"\D", "", m.group(0))
-            if 13 <= len(digits) <= 19 and luhn_valid(digits):
-                add("credit_card", m)
+        for pattern in (_CARD, _CARD_GROUPS):
+            for m in pattern.finditer(text):
+                if luhn_valid(re.sub(r"\D", "", m.group(0))):
+                    add("credit_card", m.start(), m.end())
     if "tr_national_id" in wanted:
-        for m in _TCKN.finditer(text):
-            if tckn_valid(m.group(0)):
-                add("tr_national_id", m)
+        for pattern in (_TCKN, _TCKN_GROUPS):
+            for m in pattern.finditer(text):
+                if tckn_valid(re.sub(r"\D", "", m.group(0))):
+                    add("tr_national_id", m.start(), m.end())
     if "email" in wanted:
         for m in _EMAIL.finditer(text):
-            add("email", m)
+            add("email", m.start(), m.end())
     if "phone" in wanted:
         for m in _PHONE.finditer(text):
-            add("phone", m)
+            add("phone", m.start(), m.end())
     for name, finder in extra:
-        for found_match in finder.finditer(text):
-            add(name, found_match, f"[{name.upper()}]")
-    return sorted(found, key=lambda f: f.start)
+        for custom in finder.finditer(text):
+            add(name, custom.start(), custom.end(), f"[{name.upper()}]")
+    return found
 
 
 def mask(

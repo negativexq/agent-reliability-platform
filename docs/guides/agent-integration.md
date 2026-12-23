@@ -35,7 +35,9 @@ immutable snapshot; its digest is the release artifact identity.
   `"sandbox_id": "{{sandbox.id}}"` in the request and have the agent use it for its tools.
 - **Secrets**: header values for `Authorization`/token-like headers must be `secret:NAME`
   references, resolved at call time from env `AGENTREL_SECRET_<NAME>`. Secrets are never
-  stored in the database or shown in the UI.
+  stored in the database or shown in the UI. A secret that a model provider or an alert channel
+  uses is refused: it would be sent to the agent's host. `AGENTREL_AGENT_SECRETS` (optional) names
+  the only ones agents may use; set it when deployment secrets are in the same environment.
 - **SSRF**: endpoint hosts must be in `AGENTREL_ALLOWED_AGENT_HOSTS`; cloud metadata,
   link-local, multicast and unspecified addresses are always refused.
 - **Retries** happen only on connection errors and the configured statuses — never on
@@ -58,6 +60,20 @@ return spans (at `response_mapping.spans`) or send them to `POST /api/v1/traces/
 `/api/v1/otlp/v1/traces`, the path exporters derive from `OTEL_EXPORTER_OTLP_ENDPOINT=<api>/api/v1/otlp`).
 There is no gRPC receiver: an agent that exports OTLP/gRPC only goes through an OpenTelemetry
 Collector (`examples/acsp/otel-collector.yaml` is a complete bridge).
+
+### Spans that cannot be stored as they are
+
+An exporter sends many spans at once and does not send them again, so one bad span does not take the
+others with it.
+
+- A span without a readable id or start time is left out and named: `rejected` and `rejected_spans` in the
+  answer of the native ingest, `partialSuccess` in OTLP (also in protobuf). Only a request in which no span
+  can be read gets 422. Spans of an evaluation trace that was already scored are counted there too.
+- Text that PostgreSQL cannot hold (NUL, half of a surrogate pair) is stored with `�` in its place, NaN and
+  Infinity as text, and values nested more than 64 levels deep as a note. A token count that is negative
+  or has no end counts as not reported.
+
+Every other endpoint refuses such values with 422, and says which one.
 
 ### Spans the agent exports itself (`trace.source: ingest`)
 

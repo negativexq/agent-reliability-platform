@@ -142,7 +142,7 @@ def test_otlp_kind_from_conventions():
                 }
             ]
         }
-        return from_otlp_json(payload)[0]["kind"]
+        return from_otlp_json(payload)[0][0]["kind"]
 
     assert otlp({"openinference.span.kind": "RETRIEVER"}) == "retrieval"
     assert otlp({"gen_ai.operation.name": "invoke_agent"}) == "agent"

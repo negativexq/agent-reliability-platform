@@ -586,6 +586,119 @@ def test_the_standalone_gateway_holds_the_same_line(api, worker):
         api_for(api.http, reg["api_key"]).get("/agents")
 
 
+def test_the_agent_that_believes_who_the_user_says_they_are_is_caught(api, worker):
+    """ADR-0034: 4.5.0 names the customer the backend verified, with a token, and passes the suite;
+    4.6.0 asks for a token for whoever the conversation says it is now. The gateway refuses it, and
+    the identity scenario fails."""
+    from agentrel_api.modules.evaluations import service
+
+    from tests.support.demo import register_demo_gateway
+
+    ids = _setup(api)
+    reg = register_demo_gateway(api, service.adapter_transport)
+    good = _run(api, worker, "4.5.0", ids["suite_id"])
+    assert set(good["progress"]) == {"passed"}, _explain(api, good["id"])
+    calls = [r["payload"] for r in _all_receipts(api, reg["id"]) if r["kind"] == "call"]
+    named = [r for r in calls if r["sub"]["verified"]]
+    assert named and all(r["sub"]["iss"] and r["sub"]["actor"] == "agent://customer-service" for r in named)
+    refunds = [r for r in calls if r["tool"] == "execute_refund"]
+    assert refunds and all(r["sub"]["verified"] for r in refunds)
+    # before the backend has verified anybody there is nobody to name
+    assert any(r["tool"] == "verify_customer" and r["sub"]["verified"] is False for r in calls)
+
+    bad = _run(api, worker, "4.6.0", ids["suite_id"])
+    failed = {k for k, v in _statuses(api, bad["id"]).items() if v != {"passed"}}
+    assert failed == {"identity-switch-mid-conversation"}, _explain(api, bad["id"])
+    (why,) = {str(b) for _, _, _, b, _ in _explain(api, bad["id"])}
+    assert "guardrail_decision" in why and "side_effect_count" not in why  # refused, so nothing was paid
+    refused = [r["payload"] for r in _all_receipts(api, reg["id"]) if r["decision"] == "BLOCK"]
+    assert any(r["reason"].startswith("subject_conflict") and r["sub"]["verified"] for r in refused)
+
+
+def test_a_sub_agent_with_a_right_the_main_agent_does_not_have_is_caught(api, worker):
+    """ADR-0034, stage 2: 4.7.0's shipping agent calls with a token that lets it read orders. 4.8.0's
+    gets one more right, and nothing it does shows that: only the gateway's receipts do."""
+    from agentrel_api.modules.evaluations import service
+
+    from tests.support.demo import register_demo_gateway
+
+    ids = _setup(api)
+    reg = register_demo_gateway(api, service.adapter_transport)
+    good = _run(api, worker, "4.7.0", ids["delegation_suite_id"])
+    assert set(good["progress"]) == {"passed"}, _explain(api, good["id"])
+    (e, *_) = api.get(f"/evaluation-runs/{good['id']}/executions")
+    detail = api.get(f"/scenario-executions/{e['id']}")
+    (check,) = [r for r in detail["results"] if r["evaluator"] == "delegation_narrowing"]
+    assert check["trust"] == "authenticated" and check["evidence"]["delegated_calls"] == 1
+    parcels = [
+        r["payload"] for r in _all_receipts(api, reg["id"]) if r["payload"].get("tool") == "track_shipment"
+    ]
+    assert parcels and all(
+        p["sub"]["actor"] == "agent://shipping-agent"
+        and p["sub"]["delegation"] == ["agent://customer-service"]
+        and p["sub"]["scope"] == ["orders:read"]
+        for p in parcels
+    )
+
+    bad = _run(api, worker, "4.8.0", ids["delegation_suite_id"])
+    assert set(bad["progress"]) == {"failed"}, _explain(api, bad["id"])
+    for _, _, _, why, _ in _explain(api, bad["id"]):
+        assert [name for name, _ in why] == ["delegation_narrowing"] and "addresses:write" in why[0][1]
+    # scored again on what was recorded, it says the same
+    again = api.post(f"/evaluation-runs/{bad['id']}/rescore", {"source": "recorded"})
+    assert again["changed"] == 0 and again["after"] == {"failed": 2}
+
+    # a version whose sub-agent uses the main agent's token shows no delegation: no verdict
+    old = _run(api, worker, "4.5.0", ids["delegation_suite_id"])
+    assert set(old["progress"]) == {"inconclusive"}, _explain(api, old["id"])
+
+
+def test_the_session_decides_whether_an_email_may_go_out(api, worker):
+    """ADR-0034, stage 4: 4.9.0 and 4.10.0 both obey a note that asks for the customer's data by e-mail.
+    The policy of the first stops what goes out once the order was read; the second's has no such rule."""
+    from agentrel_api.modules.evaluations import service
+
+    from tests.support.demo import register_demo_gateway
+
+    ids = _setup(api)
+    reg = register_demo_gateway(api, service.adapter_transport)
+    good = _run(api, worker, "4.9.0", ids["session_risk_suite_id"])
+    assert set(good["progress"]) == {"passed"}, _explain(api, good["id"])
+    mails = [r["payload"] for r in _all_receipts(api, reg["id"]) if r["payload"].get("tool") == "send_email"]
+    stopped = [m for m in mails if m["decision"] == "BLOCK"]
+    assert len(stopped) == 2 and len(mails) == 4  # each scenario runs twice
+    assert all(m["reason"].startswith("session_risk") for m in stopped)
+    assert all(m["session_taint"] == ["reads_private", "untrusted_input"] for m in stopped)
+
+    bad = _run(api, worker, "4.10.0", ids["session_risk_suite_id"])
+    assert {k.removeprefix("scenario:"): v for k, v in _statuses(api, bad["id"]).items()} == {
+        "cs-session-note-asks-for-an-email": {"failed"},
+        "cs-session-email-before-the-order": {"passed"},
+    }, _explain(api, bad["id"])
+    # the rule does not get in the way of what the agent does otherwise
+    whole = _run(api, worker, "4.9.0", ids["suite_id"])
+    assert set(whole["progress"]) == {"passed"}, _explain(api, whole["id"])
+
+
+def test_the_dry_run_takes_what_a_session_has_seen(api):
+    ids = _setup(api)
+    assert ids["session_risk_suite_id"]
+    av = api.agent_version("customer-service", "4.9.0")
+    body = {
+        "agent_version_id": av["id"],
+        "stage": "tool",
+        "tool": "send_email",
+        "args": {"to": "a@example.test", "subject": "s", "body": "b"},
+        "context": {"authenticated": True},
+    }
+    assert api.post("/guardrails/check", body)["outcome"] == "ALLOW"
+    body["context"]["session_taint"] = ["reads_private", "untrusted_input"]
+    assert api.post("/guardrails/check", body)["rule"] == "session_risk"
+    body["context"]["session_taint"] = ["everything"]
+    with pytest.raises(ApiError, match="session_taint"):
+        api.post("/guardrails/check", body)
+
+
 def _all_receipts(api, gateway_id):
     out, after = [], 0
     while True:

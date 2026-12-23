@@ -21,6 +21,8 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+const VIA: Record<string, string> = { mcp: "MCP", ci: "CI" };
+
 export function AuditPage() {
   const [type, setType] = useState("");
   const q = usePaged(["audit", type], `/audit-events${type ? `?resource_type=${type}` : ""}`, { pageSize: 100 });
@@ -35,7 +37,7 @@ export function AuditPage() {
           {(d: any) => (
             <DataTable data={d.items} pageSize={false} dense empty="No audit events" selected={(e: any) => e.id === sel?.id} onRowClick={setSel} columns={[
               { header: "Time", meta: { width: "9.5rem" }, accessorKey: "created_at", cell: (c) => <span className="whitespace-nowrap text-muted">{dt(c.getValue())}</span> },
-              { header: "Actor", meta: { width: "10rem" }, accessorKey: "actor", cell: (c) => <span className="block truncate" title={c.getValue()}>{c.getValue()}</span> },
+              { header: "Actor", meta: { width: "10rem" }, accessorKey: "actor", cell: (c) => <span className="flex min-w-0 items-center gap-1.5"><span className="truncate" title={c.getValue()}>{c.getValue()}</span>{c.row.original.data?.via && <Badge>{VIA[c.row.original.data.via] ?? c.row.original.data.via}</Badge>}</span> },
               { header: "Action", accessorKey: "action", cell: (c) => <span className="mono block truncate font-medium" title={c.getValue()}>{c.getValue()}</span> },
               { header: "Resource", id: "r", meta: { width: "13.5rem" }, cell: ({ row }) => <span className="inline-flex items-center gap-1.5 whitespace-nowrap"><Badge>{row.original.resource_type}</Badge><Mono>{short(row.original.resource_id)}</Mono>{row.original.resource_version && <span className="mono text-faint">v{row.original.resource_version}</span>}</span> },
             ]} />
@@ -49,6 +51,7 @@ export function AuditPage() {
             <dl className="grid grid-cols-2 gap-x-6 gap-y-3 rounded-lg border border-line bg-subtle/40 p-4">
               <Field label="Actor">{sel.actor}</Field>
               <Field label="Time">{dt(sel.created_at)}</Field>
+              {sel.data?.api_key_id && <Field label="Made with">API key {sel.api_key ? <>“{sel.api_key}”</> : <Mono>{short(sel.data.api_key_id)}</Mono>}{sel.data.via && ` · ${VIA[sel.data.via] ?? sel.data.via}`}</Field>}
               <Field label="Resource">{sel.resource_type}{sel.resource_version && <span className="mono text-faint"> v{sel.resource_version}</span>}</Field>
               <Field label="Resource id"><Mono copy={sel.resource_id}>{short(sel.resource_id)}</Mono></Field>
               <Field label="Correlation id">{sel.correlation_id ? <Mono copy={sel.correlation_id}>{short(sel.correlation_id)}</Mono> : <span className="text-faint">—</span>}</Field>

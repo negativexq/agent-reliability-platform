@@ -17,6 +17,10 @@ MAX_SETS = 1000  # of tool definitions, waiting to be sent
 BEAT, IDLE_BEAT, BUSY = 0.5, 2.0, 30.0
 
 
+class _Bare(dict[str, Any]):
+    """The outline of a record the platform refused."""
+
+
 class Full(Exception):
     """No room for another record."""
 
@@ -42,6 +46,9 @@ class Recorder:
         self.queue: deque[dict[str, Any]] = deque()
         self.tool_sets: dict[str, list[dict[str, Any]]] = {}  # not sent yet
         self._sent_sets: set[str] = set()
+        self._size = BATCH  # smaller while the platform refuses what is in a batch
+        self.refused = 0
+        self.lost = False  # a record the platform refused in every form
         self.problem: str | None = None
         self.instance = str(uuid.uuid4())
         self.holds_key = holds_key
@@ -71,10 +78,9 @@ class Recorder:
         while True:
             # tool definitions go one set at a time (they can be large), before what refers to them
             tool_set = next(iter(self.tool_sets.items()), None)
-            batch = (
-                [] if len(self.tool_sets) > 1 else [self.queue[i] for i in range(min(BATCH, len(self.queue)))]
-            )
-            last = len(batch) == len(self.queue) and len(self.tool_sets) <= 1
+            hold = len(self.tool_sets) > 1 or (tool_set is not None and self._size < BATCH)
+            batch = [] if hold else [self.queue[i] for i in range(min(self._size, len(self.queue)))]
+            last = len(batch) == len(self.queue) and len(self.tool_sets) <= 1 and not self.lost
             report = {
                 "instance": self.instance,
                 "holds_key": self.holds_key,
@@ -90,11 +96,15 @@ class Recorder:
             except (ValueError, KeyError, TypeError):
                 self.problem = "the platform's answer was not understood"
             except httpx.HTTPStatusError as exc:
-                self.problem = f"the platform answered HTTP {exc.response.status_code}"
+                status = exc.response.status_code
+                self.problem = f"the platform answered HTTP {status}"
+                if status in (400, 413, 422) and (batch or tool_set):
+                    self._narrow(batch, tool_set[0] if tool_set else None, status)
+                    continue
             except httpx.HTTPError as exc:
                 self.problem = f"the platform is unreachable ({type(exc).__name__})"
             else:
-                self.problem, self._told = None, now
+                self.problem, self._told, self._size = None, now, min(self._size * 2, BATCH)
                 for _ in batch:
                     self.queue.popleft()
                 if tool_set:
@@ -107,6 +117,34 @@ class Recorder:
                 return True
             log.warning("records not sent: %s; %d waiting", self.problem, len(self.queue))
             return False
+
+    def _narrow(self, batch: list[dict[str, Any]], tool_set: str | None, status: int) -> None:
+        """The platform will never take this batch, and the ones behind it must not wait for it.
+        Smaller batches find the record; it is then sent as what is certain about it, with a gap
+        where its content was, so that a check gives no verdict instead of a wrong one."""
+        if tool_set is not None and batch:
+            self._size = min(self._size, BATCH // 2)  # the definitions alone first
+        elif tool_set is not None:
+            log.error("the platform refused a set of tool definitions (HTTP %d)", status)
+            self.refused += 1
+            del self.tool_sets[tool_set]
+            for r in self.queue:
+                if r.get("tool_set") == tool_set:
+                    r["tool_set"] = None  # its tools could not be told
+            self._size = BATCH
+        elif len(batch) > 1:
+            self._size = len(batch) // 2
+        elif not isinstance(batch[0], _Bare):
+            log.error("the platform refused a record (HTTP %d); sent without its content", status)
+            self.refused += 1
+            self.queue[0] = _Bare(
+                {k: batch[0].get(k) for k in ("id", "sent_at", "trace_id", "span_id", "kind", "bytes")}
+                | {"path": "", "not_searched": f"the platform refused the record (HTTP {status})"}
+            )
+        else:
+            log.error("a record was lost: the platform refused even its outline (HTTP %d)", status)
+            self.lost = True  # from here on nothing is reported as complete
+            self.queue.popleft()
 
     async def run(self) -> None:
         wait = 0.5

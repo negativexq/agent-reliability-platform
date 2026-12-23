@@ -1,18 +1,18 @@
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
-import yaml
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from agentrel_api.core.auth import Principal, mcp_reader, mcp_writer, reader, writer
+from agentrel_api.core.auth import Principal, mcp_reader, mcp_writer, reader, require, writer
 from agentrel_api.core.db import get_db
 from agentrel_api.core.errors import ValidationFailed
+from agentrel_api.core.yamls import load_yaml
 from agentrel_api.modules.evaluations.evaluators.registry import describe
-from agentrel_api.modules.scenarios import service
+from agentrel_api.modules.scenarios import approvals, service
 from agentrel_api.modules.scenarios.models import TestSuite
 from agentrel_api.modules.scenarios.schema import parse_scenario_yaml
 
@@ -21,8 +21,8 @@ router = APIRouter(tags=["scenarios"])
 
 def _mapping(source: str) -> dict | None:
     try:
-        data = yaml.safe_load(source) if len(source) <= 200_000 else None
-    except yaml.YAMLError:
+        data = load_yaml(source)
+    except ValidationFailed:
         return None
     return data if isinstance(data, dict) else None
 
@@ -135,3 +135,28 @@ def set_scenarios(
     suite = service.get_suite(db, p, suite_id)
     service.set_suite_scenarios(db, p, suite, body.scenario_ids, body.scenario_slugs)
     return service.suite_out(db, suite)
+
+
+class SuiteApprovalBody(BaseModel):
+    verdict: Literal["approve", "withdraw"]
+    digest: str = Field(min_length=1, max_length=80)  # of the content that was read
+    comment: str = Field(default="", max_length=2000)
+
+
+@router.get("/test-suites/{suite_id}/approval")
+def suite_approval(suite_id: UUID, db: Session = Depends(get_db), p: Principal = Depends(reader)):
+    """Whether somebody read what the suite runs now, and what is new since it was last read."""
+    return approvals.suite_state(db, service.get_suite(db, p, suite_id))
+
+
+@router.post("/test-suites/{suite_id}/approval")
+def decide_suite_approval(
+    suite_id: UUID,
+    body: SuiteApprovalBody,
+    db: Session = Depends(get_db),
+    p: Principal = Depends(require("reviewer", person=True)),
+):
+    """Says that a reviewer read what this suite runs, or takes that back (ADR-0036). Whoever wrote or
+    chose something that is new in it cannot approve it, and no key for one use can."""
+    suite = service.get_suite(db, p, suite_id)
+    return approvals.decide_suite(db, p, suite, body.verdict, body.digest, body.comment)

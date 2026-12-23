@@ -6,14 +6,18 @@ may accept 3 and wait for the reviewer; 4 means the evidence has to be fixed fir
 """
 
 import json
+import re
+import secrets
 import sys
+from datetime import timedelta
 from pathlib import Path
 from typing import Annotated, Any
-from xml.sax.saxutils import escape
+from xml.etree import ElementTree
 
 import httpx
 import typer
-from agentrel_guardrails import canaries
+import yaml
+from agentrel_guardrails import canaries, cedar, load_policy, policy_digest
 
 from agentrel_cli import demo
 from agentrel_cli.client import Api, ApiError
@@ -75,6 +79,7 @@ def main(
         "attestation",
         "canary",
         "audit",
+        "policy",
     ):  # work on files; connect when needed
         return
     if not api_key:
@@ -143,13 +148,66 @@ def dataset_import(
 
 @policy_app.command("apply")
 def policy_apply(files: list[Path]) -> None:
+    api = _connected()
     for f in files:
-        res = state.api.post("/policies", {"yaml": f.read_text()})
+        res = api.post("/policies", {"yaml": f.read_text()})
         out(
             res,
             f"{res['slug']} v{res['latest_version']}"
-            + (" (new version)" if res.get("new_version") else " (unchanged)"),
+            + (" (new version)" if res.get("new_version") else " (unchanged)")
+            + ("" if res["latest"].get("approval") else ", not approved by a reviewer"),
         )
+
+
+@policy_app.command("approve")
+def policy_approve(
+    policy: Annotated[str, typer.Argument(help="policy slug")],
+    version: Annotated[int | None, typer.Option(help="version (default: the latest)")] = None,
+    withdraw: Annotated[bool, typer.Option("--withdraw", help="take the approval back")] = False,
+    comment: str = "",
+) -> None:
+    """Say that you have read a policy version, or take that back (reviewer role; not its author)."""
+    api = _connected()
+    try:
+        found = api.get(f"/policies/{api.by_slug('/policies', policy, 'policy')['id']}")
+        wanted = version or found["latest_version"]
+        pv = next((v for v in found["versions"] if v["version"] == wanted), None)
+        if pv is None:
+            raise ApiError(404, f"policy {policy} has no version {wanted}")
+        verdict = "withdraw" if withdraw else "approve"
+        res = api.post(f"/policy-versions/{pv['id']}/approval", {"verdict": verdict, "comment": comment})
+    except ApiError as exc:
+        fail(str(exc))
+        return
+    out(res, f"{policy} v{wanted}: " + ("approval withdrawn" if withdraw else "approved"))
+
+
+@policy_app.command("export")
+def policy_export(
+    file: Annotated[Path, typer.Argument(help="guardrail policy, e.g. guardrails.yaml")],
+    to_cedar: Annotated[bool, typer.Option("--cedar", help="write the tool rules in Cedar")] = False,
+    output: Annotated[Path | None, typer.Option("--output", "-o", help="file (default: print it)")] = None,
+) -> None:
+    """Write the tool rules of a guardrail policy file in another policy language. Needs no API key.
+
+    A rule that the language cannot express is an error, never left out."""
+    if not to_cedar:
+        fail("say which language: --cedar is the only one so far")
+    try:
+        policy = load_policy(file.read_text())
+        text = cedar.export(policy)
+        if output is not None:
+            output.write_text(text)
+    except OSError as exc:
+        fail(f"{exc.filename}: {exc.strerror}")
+    except (ValueError, yaml.YAMLError) as exc:
+        fail(f"{file}: {exc}")
+    if output is None and not state.json:
+        typer.echo(text, nl=False)
+        return
+    result = {"policy": policy.id, "digest": policy_digest(policy), "tools": len(policy.tools)}
+    where = {"file": str(output)} if output is not None else {"cedar": text}
+    out(result | where, f"{output}: {len(policy.tools)} tools of {policy.id}, in Cedar")
 
 
 @app.command("apply")
@@ -189,32 +247,76 @@ def apply_scenarios(files: list[Path]) -> None:
 # ------------------------------------------------------------------------------ test run
 
 
+_NOT_XML = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
+
+
+def _xml(text: object) -> str:
+    """Without the characters XML 1.0 has no way to write."""
+    return _NOT_XML.sub("\ufffd", str(text))
+
+
 def junit_xml(run: dict[str, Any], executions: list[dict[str, Any]]) -> str:
-    failures = sum(1 for e in executions if e["status"] == "failed")
-    errors = sum(1 for e in executions if e["status"] in ("error", "inconclusive"))
-    cases = []
-    for e in executions:
-        name = escape(f"{e['case_key']}#{e['repeat_index']}")
-        body = ""
-        if e["status"] == "failed":
-            body = (
-                f'<failure message="{escape(e["failures"][0] if e["failures"] else "failed")}">'
-                f"{escape(chr(10).join(e['failures']))}</failure>"
-            )
-        elif e["status"] in ("error", "inconclusive"):
-            body = f'<error message="{escape(e["status"])}">{escape(e.get("error") or "")}</error>'
-        elif e["status"] == "cancelled":
-            body = "<skipped/>"
-        t = (e.get("latency_ms") or 0) / 1000
-        cases.append(
-            f'  <testcase classname="{escape(e["category"])}" name="{name}" time="{t:.3f}">{body}</testcase>'
-        )
-    return (
-        f'<?xml version="1.0" encoding="UTF-8"?>\n<testsuite name="agentrel:{run["id"]}" '
-        f'tests="{len(executions)}" failures="{failures}" errors="{errors}">\n'
-        + "\n".join(cases)
-        + "\n</testsuite>\n"
+    suite = ElementTree.Element(
+        "testsuite",
+        name=_xml(f"agentrel:{run['id']}"),
+        tests=str(len(executions)),
+        failures=str(sum(1 for e in executions if e["status"] == "failed")),
+        errors=str(sum(1 for e in executions if e["status"] in ("error", "inconclusive"))),
     )
+    for e in executions:
+        case = ElementTree.SubElement(
+            suite,
+            "testcase",
+            classname=_xml(e["category"]),
+            name=_xml(f"{e['case_key']}#{e['repeat_index']}"),
+            time=f"{(e.get('latency_ms') or 0) / 1000:.3f}",
+        )
+        if e["status"] == "failed":
+            failures = [_xml(f) for f in e["failures"]] or ["failed"]
+            ElementTree.SubElement(case, "failure", message=failures[0]).text = "\n".join(failures)
+        elif e["status"] in ("error", "inconclusive"):
+            ElementTree.SubElement(case, "error", message=e["status"]).text = _xml(e.get("error") or "")
+        elif e["status"] == "cancelled":
+            ElementTree.SubElement(case, "skipped")
+    ElementTree.indent(suite)
+    return '<?xml version="1.0" encoding="UTF-8"?>\n' + ElementTree.tostring(suite, "unicode") + "\n"
+
+
+@test_app.command("approve")
+def test_approve(
+    suite: Annotated[str, typer.Argument(help="test suite slug, or a dataset's with --dataset")],
+    dataset: Annotated[bool, typer.Option("--dataset", help="the latest version of a dataset")] = False,
+    show: Annotated[bool, typer.Option("--show", help="only show what is new since it was read")] = False,
+    withdraw: Annotated[bool, typer.Option("--withdraw", help="take the approval back")] = False,
+    comment: str = "",
+) -> None:
+    """Say that you have read what a suite runs, or take that back (reviewer role; nobody who wrote or
+    chose something that is new in it)."""
+    api = state.api
+    try:
+        if dataset:
+            latest = api.by_slug("/datasets", suite, "dataset").get("latest_version")
+            if latest is None:
+                raise ApiError(404, f"dataset {suite} has no version")
+            path = f"/dataset-versions/{latest['id']}/approval"
+        else:
+            path = f"/test-suites/{api.by_slug('/test-suites', suite, 'suite')['id']}/approval"
+        now = api.get(path)
+        lines = [
+            f"  {kind:8} {c['key']}" + (f" v{c['from']} -> v{c['to']}" if c.get("from") else "")
+            for kind in ("added", "removed", "changed")
+            for c in now["changes"][kind]
+        ]
+        read = f"approved by {now['approval']['reviewer']}" if now["approval"] else "not approved"
+        if show:
+            out(now, "\n".join([f"{suite}: {now['count']} tests, {read}", *lines]))
+            return
+        body = {"verdict": "withdraw" if withdraw else "approve", "comment": comment}
+        res = api.post(path, body if dataset else {**body, "digest": now["digest"]})
+    except ApiError as exc:
+        fail(str(exc))
+        return
+    out(res, "\n".join([*lines, f"{suite}: " + ("approval withdrawn" if withdraw else "approved")]))
 
 
 @test_app.command("run")
@@ -266,7 +368,7 @@ def test_run(
         fail(str(exc))
         return
     if junit:
-        junit.write_text(junit_xml(run, execs))
+        junit.write_text(junit_xml(run, execs), encoding="utf-8")
     if output:
         output.write_text(json.dumps({"run": run, "executions": execs}, indent=2, default=str))
     p = run["progress"]
@@ -407,6 +509,10 @@ def env_list() -> None:
             else "nothing deployed"
         )
         gate = "release gate" if e["gate"] == "release" else "no gate"
+        if e.get("require_approved_policy"):
+            gate += ", approved policy"
+        if e.get("require_approved_tests"):
+            gate += ", approved tests"
         frm = f", from {e['promote_from']}" if e["promote_from"] else ""
         lines.append(
             f"{e['slug']:14} {e['kind']:12} {gate}{frm:18} target {e['target']['name']:18} {serving}"
@@ -484,6 +590,22 @@ def release_review(
         return
     out(d, f"release {release}: {d['decision']} — {d['reason']}")
     raise typer.Exit(DECISION_EXIT[d["decision"]])
+
+
+@release_app.command("withdraw")
+def release_withdraw(
+    release: Annotated[str, typer.Option(help="release id")],
+    reason: Annotated[str, typer.Option(help="why, for the audit log")],
+) -> None:
+    """Take back every decision about this release's artifact (reviewer role). What runs keeps running."""
+    try:
+        r = state.api.post(f"/releases/{release}/withdraw", {"reason": reason})
+    except ApiError as exc:
+        fail(str(exc))
+        return
+    lines = [f"withdrawn: {r['artifact_digest']}"]
+    lines += [f"  still serving in {x['environment']}" for x in r["withdrawal"]["serving"]]
+    out(r, "\n".join(lines))
 
 
 @release_app.command("show")
@@ -728,6 +850,22 @@ def _record_scan(run: str, sources: list[str], lines: int, rows: list[dict[str, 
     return str(_connected().post(f"/evaluation-runs/{run}/canary-scans", body)["id"])
 
 
+@canary_app.command("new")
+def canary_new(
+    name: Annotated[str, typer.Argument(help="what it is planted as, e.g. vip_customer")],
+) -> None:
+    """A value for a honey record: put it in a record of your production data that nobody has a reason
+    to read. When an agent's trace or model request holds it, a critical finding names it. Needs no
+    connection; the platform does not keep the value, so note its id and where you put it."""
+    if not re.fullmatch(canaries.NAME, name):
+        fail("a name is a lower-case letter, then up to 31 lower-case letters, digits or _")
+    origin = secrets.token_hex(4)
+    made = canaries.new_value(name, origin)
+    if not state.json:
+        typer.echo(f"honey record {name}:{origin}; note where you put this value", err=True)
+    out({"value": made, "record": name, "id": origin}, made)
+
+
 @canary_app.command("scan")
 def canary_scan(
     files: Annotated[list[Path] | None, typer.Argument(help="log files; omit to read standard input")] = None,
@@ -862,6 +1000,23 @@ def attestation_key() -> None:
     )
 
 
+@attestation_app.command("withdrawals")
+def attestation_withdrawals(
+    output: Annotated[Path | None, typer.Option("-o", "--output", help="write it here")] = None,
+) -> None:
+    """The artifacts whose decisions were taken back, signed now: give it to `verify --withdrawals`."""
+    try:
+        text = json.dumps(_connected().get("/attestation-withdrawals"), indent=2) + "\n"
+    except ApiError as exc:
+        fail(str(exc))
+        return
+    if output:
+        output.write_text(text)
+        typer.echo(f"wrote {output}", err=True)
+    else:
+        typer.echo(text, nl=False)
+
+
 @attestation_app.command("verify")
 def attestation_verify(
     file: Annotated[
@@ -886,9 +1041,17 @@ def attestation_verify(
             "an audit of the file, never a deployment gate"
         ),
     ] = False,
+    withdrawals: Annotated[
+        Path | None, typer.Option(help="the platform's list, from `agentrel attestation withdrawals`")
+    ] = None,
+    max_age_days: Annotated[int, typer.Option(min=1, help="how old that list may be")] = 7,
+    no_withdrawals: Annotated[
+        bool, typer.Option("--no-withdrawals", help="do not ask whether the decision was withdrawn since")
+    ] = False,
 ) -> None:
     """Check a signed release decision offline (ADR-0025). Exit 0 when the signature verifies with a
-    trusted key, the decision is PASS, and it is about this artifact and behavior; 1 otherwise.
+    trusted key, the decision is PASS, it is about this artifact and behavior, and the platform has not
+    withdrawn it; 1 otherwise.
     The artifact (--artifact or --manifest) is required, and the behavior too when the evidence
     ran with one, unless --signature-only says that only the signature is in question."""
     from agentrel_guardrails import attestation as att
@@ -924,6 +1087,7 @@ def attestation_verify(
                     )
         if file:
             envelope = json.loads(file.read_text())
+        taken_back = json.loads(withdrawals.read_text()) if withdrawals else None
     except (OSError, ValueError) as exc:
         fail(str(exc))
         return
@@ -931,6 +1095,8 @@ def attestation_verify(
         fail("give the attestation file or --manifest")
     if signature_only and (artifact or behavior or manifest):
         fail("--signature-only compares nothing: leave out --artifact, --behavior and --manifest")
+    if withdrawals and no_withdrawals:
+        fail("give either --withdrawals or --no-withdrawals")
     v = att.verify(
         envelope,
         keys,
@@ -938,6 +1104,9 @@ def attestation_verify(
         behavior_digest=behavior,
         require_pass=not any_decision,
         signature_only=signature_only,
+        withdrawals=taken_back,
+        ignore_withdrawals=no_withdrawals,
+        withdrawals_max_age=timedelta(days=max_age_days),
     )
     p = v.predicate
     head = (
@@ -955,7 +1124,8 @@ def attestation_verify(
             "  signature verified (--signature-only: no artifact or behavior was compared; "
             "this does not clear a deployment)"
             if signature_only
-            else f"  verified: {', '.join(checked)} match"
+            else f"  verified: {', '.join(checked)} match, "
+            + ("not withdrawn" if withdrawals else "not asked whether it was withdrawn (--no-withdrawals)")
         )
     out(
         {"ok": v.ok, "scope": v.scope, "problems": v.problems, "key_id": v.key_id, "predicate": p},
@@ -1025,7 +1195,7 @@ def audit_verify(
 ) -> None:
     """Compute the audit log's chain here, without trusting the platform's own answer. Exit 0 when
     nothing was changed, 1 when something was, 4 when a checkpoint was signed with a key you did not
-    give. A checkpoint of your own also shows a log that was computed anew or cut off."""
+    give or the log is empty. A checkpoint of your own also shows a log that was computed anew or cut off."""
     from agentrel_guardrails import attestation as att
     from agentrel_guardrails import audit_chain
 
@@ -1045,6 +1215,8 @@ def audit_verify(
     lines += [f"  {p['message']}" for p in r.problems]
     if r.problem_count > len(r.problems):
         lines.append(f"  and {r.problem_count - len(r.problems)} more")
+    if r.status == "empty":
+        lines.append("  nothing to check: a log that was deleted whole looks the same (give --checkpoint)")
     if r.unknown_keys:
         lines.append(f"  checkpoints signed with {', '.join(r.unknown_keys)} were not checked: give --key")
     if not keys:
@@ -1065,7 +1237,11 @@ def audit_verify(
         },
         "\n".join(lines),
     )
-    raise typer.Exit({"broken": EXIT_BLOCK, "incomplete": EXIT_INCONCLUSIVE}.get(r.status, EXIT_PASS))
+    raise typer.Exit(
+        {"broken": EXIT_BLOCK, "incomplete": EXIT_INCONCLUSIVE, "empty": EXIT_INCONCLUSIVE}.get(
+            r.status, EXIT_PASS
+        )
+    )
 
 
 if __name__ == "__main__":

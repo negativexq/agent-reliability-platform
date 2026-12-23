@@ -2,7 +2,7 @@ from typing import Any
 
 from agentrel_guardrails import audit_chain as fmt
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, func, select
 from sqlalchemy.orm import Session
 
 from agentrel_api.core.auth import Principal, reader, writer
@@ -11,6 +11,7 @@ from agentrel_api.core.errors import ValidationFailed
 from agentrel_api.core.pagination import page
 from agentrel_api.modules.audit import chain
 from agentrel_api.modules.audit.models import AuditEvent, AuditLink
+from agentrel_api.modules.identity.models import ApiKey
 from agentrel_api.modules.releases import attestation
 
 router = APIRouter(tags=["audit"])
@@ -23,7 +24,7 @@ def list_events(
     action: str | None = None,
     limit: int = 100,
     cursor: str | None = None,
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=10**9),
     db: Session = Depends(get_db),
     p: Principal = Depends(reader),
 ):
@@ -47,11 +48,25 @@ def list_events(
         c.event_id: c
         for c in db.scalars(select(AuditLink).where(AuditLink.event_id.in_([e.id for e in rows])))
     }
+    used = {k for e in rows if (k := (e.data or {}).get("api_key_id"))}
+    names = (
+        {
+            str(i): n
+            for i, n in db.execute(
+                select(ApiKey.id, ApiKey.name).where(
+                    ApiKey.workspace_id == p.workspace_id, cast(ApiKey.id, String).in_(used)
+                )
+            )
+        }
+        if used
+        else {}
+    )
     return {
         "items": [
             {
                 "id": e.id,
                 "actor": e.actor,
+                "api_key": names.get(str((e.data or {}).get("api_key_id"))),
                 "action": e.action,
                 "resource_type": e.resource_type,
                 "resource_id": e.resource_id,

@@ -11,7 +11,7 @@ import asyncio
 import contextlib
 import hmac
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass, field
 
 import httpx
@@ -58,6 +58,16 @@ class Config:
             raise ValueError("a proxy that holds the provider's key needs a key for the agent as well")
 
 
+def _credential(headers: Mapping[str, str]) -> tuple[str, str]:
+    """The key a client sent and the header it was in: OpenAI's, Azure's and Anthropic's clients each
+    use another."""
+    if given := headers.get("authorization"):
+        scheme, _, value = given.partition(" ")
+        return "authorization", value.strip() if scheme.lower() == "bearer" else given
+    name = next((n for n in ("x-api-key", "api-key") if headers.get(n)), "authorization")
+    return name, headers.get(name, "")
+
+
 def _error(status: int, message: str) -> JSONResponse:
     """In the shape model clients expect."""
     body = {"error": {"message": f"agentrel-model-proxy: {message}", "type": "proxy_error", "code": None}}
@@ -85,7 +95,7 @@ def create_app(
     upstream = config.upstream.rstrip("/")
 
     async def forward(request: Request) -> Response:
-        given = request.headers.get("authorization", "").removeprefix("Bearer ")
+        key_header, given = _credential(request.headers)
         if config.agent_key and not hmac.compare_digest(given.encode(), config.agent_key.encode()):
             return _error(401, "wrong or missing key")
         path = request.path_params["path"]
@@ -116,7 +126,8 @@ def create_app(
         drop = _HOP | _OURS | named | (_CREDENTIALS if config.upstream_key else set())
         headers = [(k, v) for k, v in request.headers.items() if k not in drop]
         if config.upstream_key:
-            headers.append(("authorization", f"Bearer {config.upstream_key}"))
+            bearer = "Bearer " if key_header == "authorization" else ""
+            headers.append((key_header, bearer + config.upstream_key))
         # the path as it was written: a decoded one could name something else
         raw = request.scope.get("raw_path", b"").decode("ascii", "replace").split("?")[0]
         rest = raw.partition("/v1/")[2] or path
@@ -145,10 +156,13 @@ def create_app(
         return out
 
     async def health(_: Request) -> Response:
-        ok = recorder.problem is None
+        problem = recorder.problem or ("a record was lost: restart the proxy" if recorder.lost else None)
+        ok = problem is None
         body = {"status": "ok" if ok else "degraded", "waiting": len(recorder.queue)}
-        if not ok:
-            body["problem"] = str(recorder.problem)
+        if recorder.refused:
+            body["refused"] = recorder.refused  # sent without their content
+        if problem:
+            body["problem"] = problem
         return JSONResponse(body, status_code=200 if ok else 503)
 
     @contextlib.asynccontextmanager

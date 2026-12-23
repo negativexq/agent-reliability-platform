@@ -7,6 +7,7 @@ x-api-env: &api-env
   AGENTREL_ATTESTATION_KEY: ${AGENTREL_ATTESTATION_KEY:-}
   AGENTREL_ATTESTATION_KEY_ID: ${AGENTREL_ATTESTATION_KEY_ID:-agentrel-release-1}
   AGENTREL_ATTESTATION_RETIRED_KEYS: ${AGENTREL_ATTESTATION_RETIRED_KEYS:-}
+  AGENTREL_IDENTITY_KEY: ${AGENTREL_IDENTITY_KEY:-}
   AGENTREL_BOOTSTRAP_ADMIN_KEY: ${AGENTREL_BOOTSTRAP_ADMIN_KEY:-}
   AGENTREL_BOOTSTRAP_ADMIN_PASSWORD: ${AGENTREL_BOOTSTRAP_ADMIN_PASSWORD:-}
   AGENTREL_BOOTSTRAP_REVIEWER_KEY: ${AGENTREL_BOOTSTRAP_REVIEWER_KEY:-}
@@ -82,6 +83,7 @@ services:
       --host 0.0.0.0 --port 8300 --key-file /state/gateway.key --spool-dir /state/spool
       --upstream backend=http://demo-backend:8101
       --mcp-server helpdesk=http://demo-backend:8101/mcp --mcp-issuer helpdesk=http://demo-backend:8101
+      --subject-jwks http://demo-backend:8101/login/jwks.json
       $${AGENTREL_GATEWAY_KEY:+--platform http://api:8000}"
     environment:
       CS_GATEWAY_TOKEN_KEY: ${CS_GATEWAY_TOKEN_KEY:?run make setup to generate it}

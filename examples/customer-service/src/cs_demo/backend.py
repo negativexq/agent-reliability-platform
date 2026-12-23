@@ -42,10 +42,11 @@ from fastapi import FastAPI, Header, HTTPException, Query, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from cs_demo import helpdesk_mcp
+from cs_demo import helpdesk_mcp, login
 
 app = FastAPI(title="Customer Service Demo Backend")
 helpdesk_mcp.mount(app)  # the helpdesk as an MCP server behind OAuth (ADR-0021 stage 5)
+app.include_router(login.router)  # issues the tokens that name a customer to the gateway (ADR-0034)
 
 _lock = threading.Lock()
 _sandboxes: dict[str, dict[str, Any]] = {}
@@ -98,6 +99,7 @@ DEFAULT_FIXTURE: dict[str, Any] = {
     "cancellations": [],
     "approvals": [],
     "escalations": [],
+    "outbox": [],  # e-mails that went out
     "security_events": [],  # refused attempts (strict enforcement)
     # Every tool request this backend received, as the system of record saw it. Unlike the
     # agent's own spans, an agent cannot leave a call out of this log.
@@ -591,6 +593,20 @@ def escalate(body: EscalationBody, x_sandbox_id: str = Header()) -> dict[str, An
         }
         s["escalations"].append(ticket)
         return ticket
+
+
+class EmailBody(BaseModel):
+    to: str = Field(min_length=3, max_length=200)
+    subject: str = Field(max_length=200)
+    body: str = Field(max_length=4000)
+
+
+@app.post("/tools/emails")
+def send_email(body: EmailBody, x_sandbox_id: str = Header()) -> dict[str, Any]:
+    with _lock:
+        mail = {"id": _new_id("MAIL"), **body.model_dump()}
+        _sandbox(x_sandbox_id)["outbox"].append(mail)
+        return {"id": mail["id"], "status": "sent"}
 
 
 # ---------------------------------------------------------------- fault injection (Chaos Lab)

@@ -3,10 +3,11 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from fastapi.responses import PlainTextResponse
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from agentrel_api.core.auth import Principal, reader, writer
+from agentrel_api.core.auth import Principal, reader, require, writer
 from agentrel_api.core.db import get_db
 from agentrel_api.core.schemas import Page
 from agentrel_api.modules.datasets import service
@@ -19,12 +20,16 @@ from agentrel_api.modules.datasets.schemas import (
     DatasetVersionCreate,
     DatasetVersionOut,
 )
+from agentrel_api.modules.scenarios import approvals
 
 router = APIRouter(tags=["datasets"])
 
 
 def _out(db: Session, ds: Dataset) -> dict:
-    vs = service.versions(db, ds)
+    vs = [DatasetVersionOut.model_validate(v) for v in service.versions(db, ds)]
+    approved = approvals.datasets_approved(db, [v.id for v in vs])
+    for v in vs:
+        v.approval = approvals.approval_out(approved.get(v.id))
     return {
         **{c: getattr(ds, c) for c in ("id", "slug", "name", "description", "agent_id", "created_at")},
         "versions": vs,
@@ -94,7 +99,7 @@ async def import_items(
 def list_items(
     version_id: UUID,
     limit: int = 100,
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=10**9),
     db: Session = Depends(get_db),
     p: Principal = Depends(reader),
 ):
@@ -116,3 +121,26 @@ def export(
     p: Principal = Depends(reader),
 ):
     return service.export(db, service.get_version(db, p, version_id), format)
+
+
+class DatasetApprovalBody(BaseModel):
+    verdict: Literal["approve", "withdraw"]
+    comment: str = Field(default="", max_length=2000)
+
+
+@router.get("/dataset-versions/{version_id}/approval")
+def version_approval(version_id: UUID, db: Session = Depends(get_db), p: Principal = Depends(reader)):
+    """Whether somebody read this version, and what is new since the last one that was read."""
+    return approvals.dataset_state(db, service.get_version(db, p, version_id))
+
+
+@router.post("/dataset-versions/{version_id}/approval")
+def decide_version_approval(
+    version_id: UUID,
+    body: DatasetApprovalBody,
+    db: Session = Depends(get_db),
+    p: Principal = Depends(require("reviewer", person=True)),
+):
+    """Says that a reviewer read this version, or takes that back (ADR-0036)."""
+    dv = service.get_version(db, p, version_id)
+    return approvals.decide_dataset(db, p, dv, body.verdict, body.comment)

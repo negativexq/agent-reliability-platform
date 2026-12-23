@@ -43,7 +43,7 @@ class CustomJudgeParams(SemanticParams):
 class SemanticEvaluator(Evaluator):
     semantic: ClassVar[bool] = True
     criterion: ClassVar[str]
-    version = "1.0.0"
+    version = "1.1.0"  # a pass needs the whole conversation read, and a quote that exists
     Params: ClassVar[type[SemanticParams]] = SemanticParams  # type: ignore[assignment]
 
     def evaluate(self, ctx: EvaluationContext, params: Any) -> EvaluationResult:
@@ -132,6 +132,8 @@ async def run_semantic(
     snap = llm.judges.get(slug)
     if snap is None:
         return result("ERROR", f"judge '{slug}' does not exist in this workspace")
+    if not ctx.outputs:
+        return result("INCONCLUSIVE", "no reply was recorded, so there is nothing to judge")
     cfg = snap.config
     threshold = p.threshold if p.threshold is not None else cfg.pass_threshold
     version = f"{cls.version}+{snap.label}"[:64]

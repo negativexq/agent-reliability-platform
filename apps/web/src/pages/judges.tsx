@@ -407,7 +407,10 @@ export function JudgeDetail() {
                   ["Digest", <Mono copy={v.digest}>{short(v.digest, 16)}</Mono>],
                   ["Created", `${dt(v.created_at)} · ${v.created_by}`],
                   ["Provider / model", <span><span className="mono">{v.definition.provider}</span>{v.definition.model ? <span className="mono"> · {v.definition.model}</span> : <span className="text-muted"> · the provider's default model</span>}</span>],
-                  ["Prompt / rubric", <span className="mono">{v.definition.prompt_version} / rubric {v.definition.rubric_version}</span>],
+                  ["Prompt / rubric", <span>
+                    <span className="mono">{v.definition.prompt_version} / rubric {v.definition.rubric_version}</span>
+                    {v.definition.prompt_version !== "judge-v3" && <span className="block text-xs text-muted">An older prompt: a conversation that imitates the platform's evidence cannot pass here. New version with judge-v3 tells them apart; calibrate it again.</span>}
+                  </span>],
                   ["Scale", `${v.definition.score_scale.min}–${v.definition.score_scale.max}, pass ≥ ${v.definition.pass_threshold}`],
                   ["Temperature", v.definition.temperature],
                 ]} />
@@ -468,6 +471,7 @@ export function JudgeEvidence({ status, reason, evidence, hideRationale }: { sta
         {evidence.score != null && <span className="font-medium tabular-nums">score {evidence.score} <span className="text-faint">/ {evidence.scale?.[1]} · pass ≥ {evidence.threshold}</span></span>}
         <span className="mono text-xs text-muted">{evidence.judge} v{evidence.judge_version} · {evidence.model} · {evidence.prompt_version}</span>
         {evidence.evidence_verified === false && <Badge tone="warn">unverified quote</Badge>}
+        {evidence.turns_left_out?.length > 0 && <Badge tone="warn">{evidence.turns_left_out.length} {evidence.turns_left_out.length === 1 ? "turn" : "turns"} not read</Badge>}
       </div>
       {reason && <div className="text-xs text-muted">{reason}</div>}
       {evidence.rationale && !hideRationale && <div className="text-[13px]">{evidence.rationale}</div>}
@@ -570,8 +574,8 @@ export function CalibrationSetDetail() {
                     <span className="text-xs text-muted">
                       <span className="whitespace-nowrap">{i.tool_calls.length} tools · {i.state_changes.length} changes</span>
                       {(i.observed_state || i.request_context) && (
-                        <span className="block whitespace-nowrap text-faint" title="shown to judge-v2 judges only">
-                          {[i.observed_state && "state", i.request_context && "context"].filter(Boolean).join(" · ")} (v2)
+                        <span className="block whitespace-nowrap text-faint" title="not shown to a judge on the prompt judge-v1">
+                          {[i.observed_state && "state", i.request_context && "context"].filter(Boolean).join(" · ")} 
                         </span>
                       )}
                     </span>

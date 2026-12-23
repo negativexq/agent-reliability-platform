@@ -7,6 +7,7 @@ recorded in deployment_events and the audit log.
 """
 
 import logging
+from datetime import datetime
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID
@@ -16,10 +17,12 @@ from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
 from agentrel_api.core.auth import ROLE_RANK, Principal
+from agentrel_api.core.config import get_settings
 from agentrel_api.core.db import session_scope, utcnow
 from agentrel_api.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from agentrel_api.modules.agents.models import Agent, AgentVersion
 from agentrel_api.modules.agents.service import ensure_active
+from agentrel_api.modules.alerts import service as alerts
 from agentrel_api.modules.audit.service import record
 from agentrel_api.modules.deployments.adapters import get_adapter
 from agentrel_api.modules.deployments.adapters.base import DeployError, DeployRequest
@@ -35,14 +38,22 @@ from agentrel_api.modules.deployments.targets import (
     snapshot,
     target_from_snapshot,
 )
+from agentrel_api.modules.policies.models import Policy, PolicyVersion
+from agentrel_api.modules.policies.service import approvals_of
 from agentrel_api.modules.releases.attestation import behavior_evaluated
 from agentrel_api.modules.releases.models import Release, ReleaseDecision
+from agentrel_api.modules.releases.withdrawals import last_withdrawals
+from agentrel_api.modules.scenarios.approvals import release_tests
 from agentrel_api.workers import queue
 from agentrel_api.workers.queue import ClaimedJob
 
 log = logging.getLogger(__name__)
 
 SYSTEM = "system"
+
+
+# what a gated environment can ask a reviewer to have read (ADR-0035, ADR-0036)
+REQUIREMENTS = ("require_approved_policy", "require_approved_tests")
 
 
 # ----------------------------------------------------------------------------- helpers
@@ -160,6 +171,10 @@ def create_environment(db: Session, p: Principal, body: dict[str, Any]) -> Envir
     )
     if env.kind in ("staging", "production", "onprem") and env.gate != "release":
         raise ValidationFailed(f"a {env.kind} environment must be gated by a release decision")
+    for name in REQUIREMENTS:
+        asked = body.get(name)
+        setattr(env, name, env.kind in ("production", "onprem") if asked is None else asked)
+    _approval_needs_a_gate(env)
     db.add(env)
     db.flush()
     record(
@@ -168,7 +183,42 @@ def create_environment(db: Session, p: Principal, body: dict[str, Any]) -> Envir
         "environment.create",
         "environment",
         env.id,
-        data={k: v for k, v in body.items() if k != "description"},
+        data={
+            **{k: v for k, v in body.items() if k != "description"},
+            **{name: getattr(env, name) for name in REQUIREMENTS},
+        },
+    )
+    db.commit()
+    return env
+
+
+def _approval_needs_a_gate(env: Environment) -> None:
+    if env.gate != "release" and any(getattr(env, name) for name in REQUIREMENTS):
+        raise ValidationFailed("an environment without a release gate has no policy or tests to approve")
+
+
+def update_requirements(db: Session, p: Principal, ref: str, wanted: dict[str, bool]) -> Environment:
+    """What a reviewer must have read before a release may go to the environment."""
+    env = get_environment(db, p, ref)
+    db.refresh(env, with_for_update=True)
+    before = {name: getattr(env, name) for name in wanted if getattr(env, name) != wanted[name]}
+    if not before:
+        return env
+    for name in before:
+        setattr(env, name, wanted[name])
+    _approval_needs_a_gate(env)
+    env.updated_at = utcnow()
+    record(
+        db,
+        p,
+        "environment.update",
+        "environment",
+        env.id,
+        data={
+            "slug": env.slug,
+            "before": before,
+            "after": {name: wanted[name] for name in before},
+        },
     )
     db.commit()
     return env
@@ -279,6 +329,54 @@ def _or_unset(vals: Any) -> str:
     return " or ".join(sorted({v if v is not None else "(unset)" for v in vals}))
 
 
+def _policy_check(
+    db: Session, release: Release, decision: ReleaseDecision, *, rollback: bool
+) -> dict[str, Any]:
+    """Whether a reviewer approved the policy version the release was decided under, asked now: an
+    approval that was withdrawn since is none (ADR-0035)."""
+    pv = db.get(PolicyVersion, release.policy_version_id)
+    pol = db.get(Policy, pv.policy_id) if pv else None
+    approval = approvals_of(db, [pv.id]).get(pv.id) if pv else None
+    decided = ((decision.evidence or {}).get("policy") or {}).get("digest")
+    name = f"{pol.slug} v{pv.version}" if pol and pv else "the release's policy"
+    data = {"policy": {"id": str(pol.id), "slug": pol.slug, "version": pv.version}} if pol and pv else {}
+    if approval is not None and decided == approval.digest:
+        return _check("policy_approved", True, f"{name} was approved by {approval.reviewer}", **data)
+    detail = (
+        f"no reviewer has approved {name}, the policy this release was decided under. Someone with the "
+        "reviewer role who did not write it approves it on the policy's page; then deploy again"
+        if approval is None
+        else f"the decision was made under another text of {name} than the one that was approved"
+    )
+    if rollback:  # it restores what was let in before; during an incident that has to work
+        return _check("policy_approved", "WARN", detail + " (not enforced for a rollback)", **data)
+    return _check("policy_approved", False, detail, **data)
+
+
+def _tests_check(db: Session, decision: ReleaseDecision, *, rollback: bool) -> dict[str, Any]:
+    """Whether a reviewer read the tests the release was decided on, asked now (ADR-0036)."""
+    tests = release_tests(db, (decision.evidence or {}).get("evaluation_runs") or [])
+    open_ = [t for t in tests if t["problem"] or t["approval"] is None]
+    data = {"tests": [{"kind": t["kind"], "id": t["id"], "name": t["name"]} for t in open_]}
+    if tests and not open_:
+        read = ", ".join(sorted({f"{t['name']} by {t['approval']['reviewer']}" for t in tests}))
+        return _check("tests_approved", True, f"the tests were approved: {read}")
+    problem = next((t for t in open_ if t["problem"]), None)
+    names = ", ".join(sorted({t["name"] for t in open_}))
+    if not tests:
+        detail = "the decision's evidence does not say which tests ran: evaluate the release again"
+    elif problem:
+        detail = f"{problem['name']}: {problem['problem']}"
+    else:
+        detail = (
+            f"no reviewer has approved {names} as this release ran it. Someone with the reviewer role who "
+            "did not write what is new in it approves it on its page; if it changed since, run it again"
+        )
+    if rollback:
+        return _check("tests_approved", "WARN", detail + " (not enforced for a rollback)", **data)
+    return _check("tests_approved", False, detail, **data)
+
+
 def gate_checks(
     db: Session,
     env: Environment,
@@ -352,6 +450,10 @@ def gate_checks(
                         else "the decision was made for a different artifact",
                     )
                 )
+                if env.require_approved_policy:
+                    checks.append(_policy_check(db, release, decision, rollback=rollback_of is not None))
+                if env.require_approved_tests:
+                    checks.append(_tests_check(db, decision, rollback=rollback_of is not None))
                 if behavior is not None:
                     checks.append(_behavior_check(decision, *behavior, rollback=rollback_of is not None))
     elif release is not None:
@@ -572,10 +674,20 @@ def rollback_candidate(db: Session, current: Deployment) -> Deployment | None:
         .order_by(Deployment.deployed_at.desc())
     ).all()
     for d in rows:
+        if _withdrawn(db, d):
+            continue  # its gate would refuse it, and an older one may still be allowed
         healthy = d.healthy_at is not None or d.health_status == "not_observable"
         if healthy and restores_something(d, current):
             return d
     return None
+
+
+def _withdrawn(db: Session, dep: Deployment) -> bool:
+    """Somebody took back what was decided about its artifact, and nobody let it through since (ADR-0037)."""
+    if not last_withdrawals(db, dep.workspace_id, [dep.artifact_digest]):
+        return False
+    decision = latest_decision(db, dep.release_id) if dep.release_id else None
+    return decision is None or decision.decision != "PASS"
 
 
 def _start_rollback(
@@ -757,7 +869,7 @@ def _apply_health(
     if status == "not_observable":
         dep.health_status = "not_observable"
         return
-    new = "HEALTHY" if status == "healthy" else "UNHEALTHY"
+    new, before = "HEALTHY" if status == "healthy" else "UNHEALTHY", dep.status
     dep.health_status = status
     if dep.status != new and dep.status in ("DEPLOYED", "HEALTHY", "UNHEALTHY"):
         why = details.get("reason") if status == "unhealthy" else None
@@ -767,7 +879,11 @@ def _apply_health(
         _audit(db, None, status, dep)
     if new == "HEALTHY" and dep.healthy_at is None:
         dep.healthy_at = now
-    if new == "UNHEALTHY" and post_deploy and dep.kind == "deploy":
+    if new == "UNHEALTHY" and before != "UNHEALTHY":
+        alerts.emit_deployment(db, dep, details.get("reason"))
+    tried = (dep.details or {}).get("auto_rollback_tried")  # once: a rollback that failed would repeat
+    if new == "UNHEALTHY" and post_deploy and dep.kind == "deploy" and not tried:
+        dep.details = {**(dep.details or {}), "auto_rollback_tried": True}
         env = db.get(Environment, dep.environment_id)
         if env is not None and env.auto_rollback:
             cand = rollback_candidate(db, dep)
@@ -805,17 +921,24 @@ def handle_execute(job: ClaimedJob) -> None:
     dep_id = UUID(job.payload["deployment_id"])
     with session_scope() as db:
         dep = db.get(Deployment, dep_id, with_for_update=True)
-        if dep is None or dep.status not in ("APPROVED", "DEPLOYING"):
+        # an earlier attempt can have deployed it and stopped before it saw whether it works
+        unseen = dep is not None and dep.active and dep.status == "DEPLOYED" and not dep.health_checked_at
+        if dep is None or not (unseen or dep.status in ("APPROVED", "DEPLOYING")):
             return
         try:
             req = _deploy_request(db, dep)
         except (DeployError, TargetConfigError) as exc:
+            if unseen:
+                raise
             _fail(db, dep, str(exc))
             return
         if dep.status == "APPROVED":
             _transition(db, dep, "DEPLOYING", SYSTEM, f"adapter {dep.adapter} on target {dep.target}")
         adapter_name = dep.adapter
     adapter = get_adapter(adapter_name)
+    if unseen:
+        _post_deploy_health(job, dep_id, adapter, req)
+        return
     # The adapter call happens outside any transaction and can outlast the lease. Each outcome
     # is recorded only while this attempt still holds the job (the job row stays locked until
     # the write commits): a worker whose lease expired must not overwrite the attempt that took
@@ -844,6 +967,10 @@ def handle_execute(job: ClaimedJob) -> None:
         if dep.status != "DEPLOYING":
             return
         _activate(db, dep, result.endpoint, result.details)
+    _post_deploy_health(job, dep_id, adapter, req)
+
+
+def _post_deploy_health(job: ClaimedJob, dep_id: UUID, adapter: Any, req: DeployRequest) -> None:
     health = adapter.health(req)
     with session_scope() as db:
         if not queue.holds(db, job):
@@ -858,6 +985,44 @@ def on_execute_exhausted(job: ClaimedJob, error: str) -> None:
         dep = db.get(Deployment, UUID(job.payload["deployment_id"]), with_for_update=True)
         if dep is not None and dep.status in ("APPROVED", "DEPLOYING"):
             _fail(db, dep, f"deployment job failed: {error}")
+        elif dep is not None and dep.status == "DEPLOYED" and not dep.health_checked_at:
+            _not_checked(db, dep, error)
+
+
+def _not_checked(db: Session, dep: Deployment, error: str) -> None:
+    """Nobody could see whether what serves works, and that is not the same as working."""
+    if dep.active and dep.status in ("DEPLOYED", "HEALTHY", "UNHEALTHY"):
+        why = {"reason": f"the health check could not be done: {error[:500]}"}
+        _apply_health(db, dep, "unhealthy", why, post_deploy=dep.healthy_at is None)
+
+
+def on_health_exhausted(job: ClaimedJob, error: str) -> None:
+    with session_scope() as db:
+        dep = db.get(Deployment, UUID(job.payload["deployment_id"]), with_for_update=True)
+        if dep is not None:
+            _not_checked(db, dep, error)
+
+
+def schedule_health(db: Session, at: datetime) -> None:
+    """A health check of every serving deployment, once per `deployment_health_minutes`."""
+    minutes = get_settings().deployment_health_minutes
+    if not minutes:
+        return
+    period = int(at.timestamp() // (60 * minutes))
+    for dep in db.scalars(
+        select(Deployment).where(
+            Deployment.active,
+            Deployment.status.in_(("DEPLOYED", "HEALTHY", "UNHEALTHY")),
+            Deployment.health_status != "not_observable",
+        )
+    ):
+        queue.enqueue(
+            db,
+            "deployment.health",
+            {"deployment_id": str(dep.id), "periodic": True},
+            workspace_id=dep.workspace_id,
+            dedupe_key=f"health:{dep.id}:every{minutes}:{period}",
+        )
 
 
 def handle_health(job: ClaimedJob) -> None:
@@ -868,14 +1033,18 @@ def handle_health(job: ClaimedJob) -> None:
             return
         try:
             req = _deploy_request(db, dep)
-        except (DeployError, TargetConfigError):
+        except (DeployError, TargetConfigError) as exc:
+            _not_checked(db, dep, str(exc))
             return
+        # A look every few minutes at what works sends no real request: that can cost a model call.
+        # One that did not work has to pass it again.
+        smoke = dep.status != "HEALTHY" or not job.payload.get("periodic")
         adapter_name = dep.adapter
-    health = get_adapter(adapter_name).health(req, timeout_s=5)
+    health = get_adapter(adapter_name).health(req, timeout_s=5, smoke=smoke)
     with session_scope() as db:
         dep = db.get(Deployment, dep_id, with_for_update=True)
         if dep is not None and dep.active:
-            _apply_health(db, dep, health.status, health.details, post_deploy=False)
+            _apply_health(db, dep, health.status, health.details, post_deploy=dep.healthy_at is None)
 
 
 # ----------------------------------------------------------------------------- evaluation runs
@@ -1122,6 +1291,7 @@ def environments_out(db: Session, envs: list[Environment]) -> list[dict[str, Any
                 "promote_from": src.slug if src else None,
                 "required_role": env.required_role,
                 "auto_rollback": env.auto_rollback,
+                **{name: getattr(env, name) for name in REQUIREMENTS},
                 "position": env.position,
                 "target": describe(env.target, t) if t else {"name": env.target, "missing": True},
                 "active": deployment_brief(db, active.get(env.id), refs),

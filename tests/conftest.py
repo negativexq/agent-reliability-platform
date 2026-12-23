@@ -24,8 +24,10 @@ os.environ["CS_GATEWAY_AGENT_KEY"] = "test-gateway-agent-key-0000000000"
 os.environ["CS_HELPDESK_CLIENT_SECRET"] = "test-helpdesk-client-secret-00000"
 
 import pytest  # noqa: E402
+from psycopg.errors import DeadlockDetected  # noqa: E402
 from sqlalchemy import create_engine, text  # noqa: E402
 from sqlalchemy.engine import make_url  # noqa: E402
+from sqlalchemy.exc import OperationalError  # noqa: E402
 
 ADMIN = os.environ["AGENTREL_BOOTSTRAP_ADMIN_KEY"]
 REVIEWER = os.environ["AGENTREL_BOOTSTRAP_REVIEWER_KEY"]
@@ -86,8 +88,15 @@ def db(migrated):
     from agentrel_api.seed import seed
 
     tables = ", ".join(t.name for t in Base.metadata.sorted_tables)
-    with get_engine().begin() as c:
-        c.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
+    for attempt in range(5):
+        try:
+            with get_engine().begin() as c:
+                c.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
+            break
+        except OperationalError as exc:
+            # a page the previous browser test left open may still be asking for something
+            if attempt == 4 or not isinstance(exc.orig, DeadlockDetected):
+                raise
     seed()
     yield
 

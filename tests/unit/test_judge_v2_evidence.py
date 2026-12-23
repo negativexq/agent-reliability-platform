@@ -34,8 +34,8 @@ def test_v1_prompt_is_unchanged_for_existing_calibrations():
     assert "result=" not in p and "AFTER THE RUN" not in p and "REQUEST CONTEXT" not in p
 
 
-def test_new_judges_default_to_v2():
-    assert JudgeDefinition(slug="j1", name="J", provider="p").prompt_version == "judge-v2"
+def test_new_judges_default_to_v3():
+    assert JudgeDefinition(slug="j1", name="J", provider="p").prompt_version == "judge-v3"
 
 
 def test_observed_state_is_masked_like_the_rest():

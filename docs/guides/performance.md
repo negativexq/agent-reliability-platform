@@ -81,6 +81,7 @@ The steps alone, per call (ms):
 |---|---|---|---|
 | Sign (validate, canonical JSON, Ed25519) | 0.045 / 0.057 / 0.066 | 0.046 / 0.059 / 0.066 | same |
 | of which Ed25519 | 0.025 / 0.029 / 0.035 | 0.026 / 0.032 / 0.038 | same |
+| Verify the user's token, ES256 / RS256 / EdDSA (p50, 2026-12-23) | | 0.10 / 0.08 / 0.13 | same |
 | Spool append (write + fsync) | 0.38 / 0.57 / 0.65 | 0.049 / 0.069 / 0.090 | 3.0 / 4.0 / 4.1 |
 | Intent open (write + fsync + rename + dir fsync) | 0.78 / 1.17 / 1.41 | 0.17 / 0.23 / 0.25 | 7.0 / 9.0 / 9.2 |
 | Intent done (unlink) | 0.009 / 0.011 / 0.014 | 0.044 / 0.057 / 0.071 | 0.058 / 0.14 / 0.20 |

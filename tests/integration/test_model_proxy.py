@@ -1,5 +1,6 @@
 """The model proxy end to end (ADR-0030): real servers, the platform's records, the check."""
 
+import json
 import time
 import uuid
 from datetime import UTC, datetime
@@ -259,3 +260,14 @@ def test_only_the_proxys_key_sends_records_and_it_does_nothing_else(api, client)
     found = [{"canary": "x", "origin": "0" * 8, "path": "a.agc-x-00000000-" + "ab" * 10}]
     proxy.post("/model-requests", _report(found=found, model="agc-x-00000000-" + "ab" * 10))
     assert _tables_with("agc-") == []
+
+
+@pytest.mark.parametrize("bad", ["m\x00", "m\ud800"])
+def test_a_record_that_cannot_be_stored_is_refused_and_not_an_error(api, client, bad):
+    s = Setup(api)
+    r = client.post(
+        "/api/v1/model-requests",
+        content=json.dumps(_report(model=bad)),  # JSON can escape what UTF-8 cannot hold
+        headers={"Authorization": f"Bearer {s.key['key']}", "Content-Type": "application/json"},
+    )
+    assert r.status_code == 422 and "cannot be stored" in r.text

@@ -534,8 +534,8 @@ now leaves no survivor: 60 killed, 0 survived.
 - Should `world` be generated from the policy's facts and the backend's fixture format, or
   written by hand? v0 writes it by hand.
 - Our condition format (`{arg, op, fact}`) is our own. Cedar is the closest thing to a
-  standard (AWS AgentCore), and CEL is used by ContractAgent. Exporting the policy to Cedar
-  could come later. Switching formats now would move the gateway, which is frozen.
+  standard (AWS AgentCore), and CEL is used by ContractAgent. The policy can be exported to
+  Cedar since 2026-12-23 ([ADR-0034](0034-who-a-tool-call-is-for.md#stage-3-the-policy-as-cedar)); the format itself stays.
 - Can a contract describe more than one agent, for the multi-agent handoffs the review asks
   about? Not in v0.
 - Does Test Intelligence (property-based and metamorphic cases, the review's next step)

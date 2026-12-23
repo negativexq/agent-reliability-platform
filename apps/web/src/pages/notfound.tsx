@@ -1,8 +1,10 @@
 import { isRouteErrorResponse, Link, useLocation, useRouteError } from "react-router-dom";
 import { CompassIcon as Compass, WarningIcon as Warning } from "@phosphor-icons/react";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect } from "react";
+import { pageTitle } from "../components/ui";
 
 function Centered({ icon, title, children, actions }: { icon: ReactNode; title: string; children: ReactNode; actions: ReactNode }) {
+  useEffect(() => pageTitle(title), [title]);
   return (
     <div className="flex min-h-[60vh] flex-col items-center justify-center px-6 text-center">
       <span className="mb-4 grid h-11 w-11 place-items-center rounded-xl border border-line bg-subtle text-faint">{icon}</span>

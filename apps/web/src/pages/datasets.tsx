@@ -6,6 +6,8 @@ import {
   FileInput, Badge, Button, DataTable, Dialog, ErrorState, Input, Json, KV, Label, Mono, PageHeader, Panel, Query, Select, Sheet, Status,
 Slot,
 } from "../components/ui";
+import { ApprovalBadge } from "../components/PolicyApproval";
+import { TestApproval } from "../components/TestApproval";
 import { api, config, post } from "../lib/api";
 import { ago, dt, short } from "../lib/format";
 
@@ -74,11 +76,13 @@ export function DatasetDetail() {
             {!v ? <Panel><div className="text-muted">No versions yet — import a CSV, JSON or JSONL file.</div></Panel> : (
               <div className="space-y-4">
                 <Items versionId={v.id} onSelect={setSelected} selected={selected} />
+                <Panel title={`Approval of version ${v.version}`}><TestApproval path={`/dataset-versions/${v.id}`} /></Panel>
                 <Panel title="Version history" description="Runs pin the version they used. Synthetic items are not golden until verified by a domain expert or deterministic checks." pad={false}>
                   <DataTable data={ds.versions} dense columns={[
                     { header: "Version", accessorKey: "version", meta: { width: "5rem" }, cell: (c) => <span className="mono font-medium">v{c.getValue()}</span> },
                     { header: "Items", accessorKey: "item_count", meta: { width: "5rem" }, cell: (c) => <span className="tabular-nums">{c.getValue()}</span> },
                     { header: "Notes", accessorKey: "notes", cell: (c) => <span className="text-muted">{c.getValue() || "—"}</span> },
+                    { header: "Approval", id: "a", meta: { width: "8rem" }, cell: ({ row }: any) => <ApprovalBadge approval={row.original.approval} /> },
                     { header: "By", accessorKey: "created_by", meta: { width: "12rem", hideBelow: "lg" }, cell: (c) => <span className="block truncate" title={c.getValue() as string}>{c.getValue()}</span> },
                     { header: "Created", accessorKey: "created_at", meta: { width: "10rem" }, cell: (c) => <span className="whitespace-nowrap text-muted">{dt(c.getValue())}</span> },
                   ]} />

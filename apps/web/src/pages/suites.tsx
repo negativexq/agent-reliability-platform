@@ -1,10 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PlusIcon as Plus } from "@phosphor-icons/react";
 import { useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { DefinitionEditor } from "../components/forms";
 import { BLANK_SCENARIO, normalizeScenario, ScenarioForm, scenarioYaml, type Scenario } from "../components/ScenarioForm";
-import { Badge, Button, cx, DataTable, Dialog, ErrorState, Input, Json, Label, Mono, PageHeader, Panel, Query, Select, Status, Tabs, Textarea } from "../components/ui";
+import { ApprovalBadge } from "../components/PolicyApproval";
+import { TestApproval } from "../components/TestApproval";
+import { Badge, Button, cx, DataTable, Dialog, ErrorState, Input, Json, Label, Mono, PageHeader, Panel, Query, Select, Sheet, Status, Tabs, Textarea } from "../components/ui";
 import { api, put, post } from "../lib/api";
 import { dt, short } from "../lib/format";
 import { useTab } from "../lib/useTab";
@@ -15,6 +17,11 @@ export function SuitesPage() {
   const scenarios = useQuery({ queryKey: ["scenarios"], queryFn: () => api("/scenarios") });
   const [tab, setTab] = useTab(["suites", "scenarios", "new"]);
   const [suiteDialog, setSuiteDialog] = useState<null | { suite?: any }>(null);
+  // the suite whose approval is open is in the address, so a refused deployment can lead to it
+  const [params, setParams] = useSearchParams();
+  const review = params.get("review");
+  const setReview = (id: string | null) => setParams((p) => { if (id) p.set("review", id); else p.delete("review"); return p; }, { replace: true });
+  const reviewed = (suites.data as any[] | undefined)?.find((s) => s.id === review);
   const nav = useNavigate();
   return (
     <>
@@ -32,7 +39,7 @@ export function SuitesPage() {
           {(rows: any[]) => (
             <div className="space-y-4">
               {rows.map((s) => (
-                <Panel key={s.id} title={<span>{s.name} <span className="mono ml-1 font-normal text-faint">{s.slug}</span></span>} actions={<span className="flex items-center gap-3"><span className="text-xs text-muted">{s.scenarios.length} {s.scenarios.length === 1 ? "scenario" : "scenarios"}</span><Button size="sm" onClick={() => setSuiteDialog({ suite: s })}>Choose scenarios</Button></span>} pad={false}>
+                <Panel key={s.id} title={<span className="flex flex-wrap items-center gap-x-2 gap-y-1"><span>{s.name}</span><span className="mono font-normal text-faint">{s.slug}</span><ApprovalBadge approval={s.approval} /></span>} actions={<span className="flex items-center gap-3 max-md:flex-col max-md:items-end max-md:gap-1.5"><span className="text-xs text-muted max-md:hidden">{s.scenarios.length} {s.scenarios.length === 1 ? "scenario" : "scenarios"}</span><Button size="sm" onClick={() => setReview(s.id)} aria-label={`Approval of ${s.name}`}>Approval</Button><Button size="sm" onClick={() => setSuiteDialog({ suite: s })}>Choose scenarios</Button></span>} pad={false}>
                   <ScenarioTable rows={s.scenarios} onClick={(sc) => nav(`/scenarios/${sc.id}`)} />
                 </Panel>
               ))}
@@ -42,6 +49,9 @@ export function SuitesPage() {
       )}
       {tab === "scenarios" && <Panel pad={false}><Query q={scenarios}>{(rows: any[]) => <ScenarioTable rows={rows} onClick={(sc) => nav(`/scenarios/${sc.id}`)} />}</Query></Panel>}
       {tab === "new" && <ScenarioEditor initial={BLANK_SCENARIO} onSaved={(id) => nav(`/scenarios/${id}`)} />}
+      <Sheet open={!!reviewed} onClose={() => setReview(null)} label="Suite approval" title={reviewed?.name} subtitle={<span className="mono">{reviewed?.slug}</span>}>
+        {reviewed && <TestApproval path={`/test-suites/${reviewed.id}`} />}
+      </Sheet>
       {suiteDialog && <SuiteDialog suite={suiteDialog.suite} scenarios={scenarios.data ?? []} onClose={() => setSuiteDialog(null)} />}
     </>
   );
@@ -70,7 +80,7 @@ function SuiteDialog({ suite, scenarios, onClose }: { suite?: any; scenarios: an
     mutationFn: () => suite
       ? put(`/test-suites/${suite.id}/scenarios`, { scenario_ids: [...picked] })
       : post("/test-suites", { slug: effSlug, name: name.trim(), description, agent_id: agentId || null, scenario_ids: [...picked] }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["suites"] }); onClose(); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["suites"] }); qc.invalidateQueries({ queryKey: ["test-approval"] }); onClose(); },
   });
   return (
     <Dialog open onClose={onClose} title={suite ? `Scenarios in ${suite.name}` : "New suite"} wide>

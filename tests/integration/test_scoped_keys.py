@@ -166,3 +166,16 @@ def test_hidden_text_reaches_a_coding_agent_in_the_open(client, api):
     )
     _, text = tool(client, "list_agents")
     assert "\U000e0049" not in text and "\u200b" not in text and "Shop\\u200b" in text
+
+
+def test_the_audit_log_names_the_key_a_change_was_made_with(client, api):
+    listed = {k["name"]: k["id"] for k in api.get("/api-keys")}
+    ci = _key(api, use="ci")
+    ci_id = next(k["id"] for k in api.get("/api-keys") if k["id"] not in listed.values())
+    yaml = "id: from-ci\nrisk_level: low\nquality: {task_success_rate: {min: 0.1}}\n"
+    assert _http(client, ci, "POST", "/policies", json={"yaml": yaml}).status_code == 201
+    api.post("/policies", {"yaml": yaml.replace("0.1", "0.9")})
+    by_person, by_ci = api.get("/audit-events", params={"resource_type": "policy"})["items"][:2]
+    assert by_ci["data"]["via"] == "ci" and by_ci["data"]["api_key_id"] == ci_id
+    assert by_ci["api_key"] and by_ci["actor"] == by_person["actor"]  # the member it belongs to
+    assert "via" not in by_person["data"] and by_person["data"]["api_key_id"] in listed.values()

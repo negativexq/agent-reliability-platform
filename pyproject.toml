@@ -39,6 +39,7 @@ dev = [
   "mypy>=1.13",
   "types-PyYAML",
   "opentelemetry-sdk>=1.27",  # agentrel_sdk.otel tests
+  "cedarpy==4.12.2",
 ]
 
 [tool.pytest.ini_options]

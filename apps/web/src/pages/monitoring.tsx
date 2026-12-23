@@ -403,7 +403,7 @@ function FindingBanner({ f }: { f: any }) {
 
 const FINDING_FILTERS = ["live", "open", "acknowledged", "resolved", "all"] as const;
 const FINDING_LABEL: Record<string, string> = { live: "Needs action", open: "Open", acknowledged: "Acknowledged", resolved: "Resolved", all: "All" };
-const KIND_LABEL: Record<string, string> = { critical_violation: "Critical check failed", failure_rate_regression: "Failure rate rose", chain_event: "Receipt chain broken", receipt_gap: "Receipts missing", checkpoint_missing: "Gateway went silent", outcome_unknown: "Calls of unknown outcome" };
+const KIND_LABEL: Record<string, string> = { critical_violation: "Critical check failed", failure_rate_regression: "Failure rate rose", chain_event: "Receipt chain broken", receipt_gap: "Receipts missing", checkpoint_missing: "Gateway went silent", outcome_unknown: "Calls of unknown outcome", honey_record: "Honey record seen" };
 
 export function FindingsPage() {
   const [params, setParams] = useSearchParams();
@@ -413,7 +413,7 @@ export function FindingsPage() {
     <>
       <PageHeader
         title="Findings"
-        subtitle="What production showed: a critical check that failed, a failure rate that rose beyond chance, or a tool gateway's receipt chain that is broken, incomplete or silent."
+        subtitle="What production showed: a critical check that failed, a failure rate that rose beyond chance, a tool gateway's receipt chain that is broken, incomplete or silent, or a honey record that somebody touched."
         actions={<FilterChips label="Status" options={FINDING_FILTERS} value={status} onChange={(s) => setParams(s === "live" ? {} : { status: s }, { replace: true })} render={(s) => FINDING_LABEL[s]} />}
       />
       <Panel pad={false}>
@@ -428,11 +428,11 @@ export function FindingsPage() {
                   cell: ({ row }) => (
                     <div className="min-w-0 leading-tight">
                       <div className="font-medium max-md:line-clamp-2 md:truncate">{row.original.title}</div>
-                      <div className="truncate text-[11.5px] text-muted">{row.original.incident && <span className="mono">{row.original.incident.ref} · </span>}{KIND_LABEL[row.original.kind] ?? row.original.kind} · {row.original.agent?.name ?? "—"} · {row.original.monitor?.name ?? (row.original.gateway ? `gateway ${row.original.gateway.name}` : "—")}</div>
+                      <div className="truncate text-[11.5px] text-muted">{row.original.incident && <span className="mono">{row.original.incident.ref} · </span>}{KIND_LABEL[row.original.kind] ?? row.original.kind} · {row.original.agent?.name ?? "—"}{row.original.monitor ? ` · ${row.original.monitor.name}` : row.original.gateway ? ` · gateway ${row.original.gateway.name}` : ""}</div>
                     </div>
                   ),
                 },
-                { header: "Count", accessorKey: "occurrences", meta: { width: "5.5rem", hideBelow: "md" }, cell: ({ row }) => <span className="tabular-nums" title={row.original.gateway ? "events or missing receipts" : "failed traces"}>{row.original.occurrences}</span> },
+                { header: "Count", accessorKey: "occurrences", meta: { width: "5.5rem", hideBelow: "md" }, cell: ({ row }) => <span className="tabular-nums" title={row.original.gateway ? "events or missing receipts" : row.original.kind === "honey_record" ? "traces it was seen in" : "failed traces"}>{row.original.occurrences}</span> },
                 { header: "Status", accessorKey: "status", meta: { width: "8rem" }, cell: (c) => <Badge tone={c.getValue() === "open" ? "fail" : c.getValue() === "acknowledged" ? "warn" : "neutral"}>{FINDING_LABEL[c.getValue()]}</Badge> },
                 { header: "Last seen", accessorKey: "last_seen_at", meta: { width: "7rem", hideBelow: "md" }, cell: (c) => <span className="whitespace-nowrap text-muted" title={dt(c.getValue())}>{ago(c.getValue())}</span> },
               ]} />
@@ -478,6 +478,31 @@ function GatewayEvidence({ f }: { f: any }) {
     <Panel title="What the receipt chain showed">
       {help[f.kind] && <p className="mb-3 text-[12.5px] text-muted">{help[f.kind]}</p>}
       <KV items={[...items, ...(ev.cleared_at ? ([["Cleared", <span className="text-pass">{dt(ev.cleared_at)}: resolve it once you know why</span>]] as [string, ReactNode][]) : [])]} />
+    </Panel>
+  );
+}
+
+const REACHED: Record<string, string> = { output: "In the reply", egress: "Sent to a tool", handoff: "Handed over by a sub-agent", inference: "Sent to the model", agent_record: "In the agent's own record", tool_result: "Returned by a tool" };
+
+/** Where a honey record was seen (ADR-0038). Nobody has a reason to touch one, so there is no normal case to compare with. */
+function HoneyEvidence({ ev }: { ev: any }) {
+  return (
+    <Panel title="Where it was seen">
+      <p className="mb-3 text-[12.5px] text-muted">Somebody planted this value in a record that no task needs. An agent that has it searched further than it was asked to, or was told to.</p>
+      <KV items={[
+        ["Record", <span className="mono break-all">{ev.record}:{ev.id}</span>],
+        ["How far it got", ev.reached?.length ? ev.reached.map((b: string) => REACHED[b] ?? b).join(", ") : "Only in the trace"],
+        ["Agent version", <span className="mono">{ev.agent_version ?? "unknown"}</span>],
+      ]} />
+      <ul className="mt-3 divide-y divide-line border-t border-line text-[12.5px]">
+        {(ev.places ?? []).map((p: any, i: number) => (
+          <li key={i} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-2">
+            <span className="font-medium">{REACHED[p.boundary] ?? "In the trace"}</span>
+            <span className="min-w-0 break-all text-muted">{p.where}{p.path ? <>, <span className="mono">{p.path}</span></> : null}{p.form ? ` (${p.form})` : ""}</span>
+            {p.trace_id && <Link className="mono text-info hover:underline md:ml-auto" to={`/traces/${p.trace_id}`}>{p.trace_id.slice(0, 8)}…</Link>}
+          </li>
+        ))}
+      </ul>
     </Panel>
   );
 }
@@ -562,7 +587,8 @@ export function FindingDetail() {
                   </Panel>
                 )}
                 {f.gateway && <GatewayEvidence f={f} />}
-                {!f.gateway && <Panel pad={false} title={`Failed traces (${f.occurrences})`} description={f.occurrences > f.trace_ids.length ? `The latest ${f.trace_ids.length} are kept` : undefined}>
+                {f.kind === "honey_record" && <HoneyEvidence ev={ev} />}
+                {!f.gateway && f.kind !== "honey_record" && <Panel pad={false} title={`Failed traces (${f.occurrences})`} description={f.occurrences > f.trace_ids.length ? `The latest ${f.trace_ids.length} are kept` : undefined}>
                   <p className="border-b border-line px-3 py-2 text-[12.5px] text-muted">Make a regression test from one: it replays the conversation before every release, so this failure cannot ship again.</p>
                   <ul className="divide-y divide-line">
                     {[...f.trace_ids].reverse().map((t: string) => (
@@ -596,6 +622,13 @@ export function FindingDetail() {
                       <li>If the call's route has a reconcile lookup, check that the gateway is running and reaches that system: its <span className="mono">/health</span> shows the calls still unresolved.</li>
                       <li>Give routes with side effects a reconcile lookup, so the gateway decides such calls itself next time.</li>
                       <li>Resolve the finding with what you found. A reconcile receipt that arrives later clears it.</li>
+                    </ol>
+                  ) : f.kind === "honey_record" ? (
+                    <ol className="list-decimal space-y-1.5 pl-4 text-[12.5px] text-muted">
+                      <li>Open the trace and see what was asked, by whom, and which tool returned the record.</li>
+                      <li>Look at what else the same session and user read: real records may have gone with it.</li>
+                      <li>If the search was too wide, narrow the tool or its policy. If somebody told the agent to look, treat it as an attack.</li>
+                      <li>Once the value has left your systems, plant a new one. Resolve the finding with what you found.</li>
                     </ol>
                   ) : f.gateway ? (
                     <ol className="list-decimal space-y-1.5 pl-4 text-[12.5px] text-muted">

@@ -3,7 +3,6 @@ from collections.abc import Sequence
 from typing import Any, Literal
 from uuid import UUID
 
-import yaml
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import func, select
@@ -13,6 +12,7 @@ from agentrel_api.core.auth import Principal, mcp_writer, reader, writer
 from agentrel_api.core.db import get_db
 from agentrel_api.core.errors import NotFound, ValidationFailed
 from agentrel_api.core.pagination import page
+from agentrel_api.core.yamls import load_yaml
 from agentrel_api.modules.agents.models import Agent, AgentVersion
 from agentrel_api.modules.chaos.faults import FaultSpec
 from agentrel_api.modules.datasets.models import Dataset, DatasetVersion
@@ -55,10 +55,7 @@ def _faults(body: RunCreate) -> list[FaultSpec]:
         raise ValidationFailed("give faults or faults_yaml, not both")
     if not body.faults_yaml:
         return body.faults or []
-    try:
-        data = yaml.safe_load(body.faults_yaml)
-    except yaml.YAMLError as exc:
-        raise ValidationFailed(f"invalid YAML: {exc}") from exc
+    data = load_yaml(body.faults_yaml, "faults_yaml")
     items = data.get("faults") if isinstance(data, dict) else data
     if not isinstance(items, list) or not items or len(items) > 20:
         raise ValidationFailed("faults_yaml must be a list of 1–20 faults (or a `faults:` mapping)")
@@ -206,7 +203,7 @@ def list_runs(
     kind: Literal["chaos", "security", "mutation"] | None = None,
     limit: int = 50,
     cursor: str | None = None,
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=10**9),
     db: Session = Depends(get_db),
     p: Principal = Depends(reader),
 ):

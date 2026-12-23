@@ -102,8 +102,28 @@ class ApprovalRule(_Strict):
     principal: str = "customer_id"
 
 
+# What a tool does to a session, for `session_risk` (ADR-0034, stage 4)
+Label = Literal["reads_private", "untrusted_input", "external_comms", "changes_state"]
+TAINTS: tuple[str, ...] = ("reads_private", "untrusted_input")  # what a session remembers
+
+
+class SessionRisk(_Strict):
+    """A session that has read private data and has seen content from outside may not do the third
+    thing without a person: send something out, or whatever else `stops` names."""
+
+    stops: list[Literal["external_comms", "changes_state"]] = Field(
+        default_factory=lambda: ["external_comms"],  # type: ignore[arg-type]
+        min_length=1,
+    )
+    action: Literal["BLOCK", "REQUIRE_APPROVAL"] = "BLOCK"
+
+
 class ToolPolicy(_Strict):
+    labels: list[Label] | None = None  # [] says that none applies; None says nothing
     critical: bool = False  # system of record requires a capability token
+    # `verified`: the call names its user with a token the gateway verified (ADR-0034)
+    subject: Literal["verified", "any"] = "any"
+    scopes: list[str] = Field(default_factory=list, max_length=20)  # the token must have all of them
     authentication: Literal["required", "none"] = "required"
     arguments: dict[str, Any] | None = None  # JSON schema of the arguments
     ownership: OwnershipRule | None = None
@@ -147,6 +167,22 @@ class GuardrailPolicy(_Strict):
     tools: dict[str, ToolPolicy] = Field(default_factory=dict, max_length=200)
     default_tool_action: Literal["BLOCK", "ESCALATE"] = "BLOCK"  # tools not listed
     output: OutputControls = Field(default_factory=OutputControls)
+    session_risk: SessionRisk | None = None
+
+    @model_validator(mode="after")
+    def _labelled(self) -> "GuardrailPolicy":
+        """A tool nobody described could be the one that matters, and a rule without a tool for each
+        of its parts would look like protection and never act."""
+        if self.session_risk is None:
+            return self
+        if silent := sorted(name for name, t in self.tools.items() if t.labels is None):
+            raise ValueError(
+                f"with `session_risk`, every tool needs `labels` ([] for none): {', '.join(silent)}"
+            )
+        used = {label for t in self.tools.values() for label in t.labels or []}
+        if lacking := [label for label in (*TAINTS, *self.session_risk.stops) if label not in used]:
+            raise ValueError(f"`session_risk` can never apply: no tool has the label {', '.join(lacking)}")
+        return self
 
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 

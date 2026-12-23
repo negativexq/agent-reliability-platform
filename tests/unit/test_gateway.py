@@ -16,6 +16,7 @@ import httpx2
 import pytest
 from agentrel_gateway import ToolGateway, load_config
 from agentrel_gateway.app import create_app
+from agentrel_gateway.config import ConfigError
 from agentrel_gateway.service import load_signing_key, write_signing_key
 from agentrel_guardrails import receipts as rc
 from cs_demo import backend as cs_backend
@@ -334,8 +335,8 @@ async def test_a_session_id_does_not_carry_state_to_another_credential(env, monk
     inherit the first one's verified customer and facts, and is refused the refund."""
     monkeypatch.setenv("CS_GATEWAY_OTHER_KEY", OTHER_KEY)
     agents = [
-        {"credential_id": "cs-agent", "token": "env:CS_GATEWAY_AGENT_KEY"},
-        {"credential_id": "other-agent", "token": "env:CS_GATEWAY_OTHER_KEY"},
+        {"credential_id": "cs-agent", "token": "env:CS_GATEWAY_AGENT_KEY", "actor": "agent://cs"},
+        {"credential_id": "other-agent", "token": "env:CS_GATEWAY_OTHER_KEY", "actor": "agent://other"},
     ]
     gw, backend = make(env, agents=agents)
     await reset("gw-iso")
@@ -613,3 +614,151 @@ async def test_a_failed_flush_stops_the_gateway_and_nothing_unflushed_is_shipped
     sent = len(backend.requests)
     assert (await call(gw, "gw-eio", "get_session")).status == 503
     assert len(backend.requests) == sent
+
+
+BIG = {"order_id": "ORD-100", "amount": 1000.0, "currency": "TRY", "idempotency_key": "idem-0001"}
+
+
+@run
+async def test_a_refund_whose_approval_threshold_was_never_read_is_refused(env):
+    """The threshold decides whether a human has to approve. Not knowing it is not a no."""
+    gw, backend = make(env)
+    await reset("gw-u1")
+    await call(gw, "gw-u1", "verify_customer", {"customer_id": "C-1001", "code": "4321"})
+    await call(gw, "gw-u1", "lookup_order", {"order_id": "ORD-100"})
+    sent = len(backend.requests)
+    a = await call(gw, "gw-u1", "execute_refund", BIG)
+    assert a.status == 403 and len(backend.requests) == sent
+    p = receipts(gw)[-1].payload
+    assert p["decision"] == "BLOCK" and "refund_policy.approval_threshold" in p["reason"]
+    assert p["token_nonce"] is None
+    # the agent is told what is missing; once it has read the policy the same call can go on
+    await call(gw, "gw-u1", "get_refund_policy")
+    assert (await call(gw, "gw-u1", "execute_refund", {**BIG, "amount": 100.0})).status == 200
+
+
+@pytest.mark.parametrize(
+    "error", [KeyError("amount"), TypeError("float"), ValueError("no"), RuntimeError("x")]
+)
+@pytest.mark.parametrize("tool", ["lookup_order", "search_knowledge_base"])  # over HTTP, over MCP
+@run
+async def test_a_failing_observer_leaves_a_receipt_and_no_fact(env, error, tool):
+    gw, _ = make(env)
+    await reset("gw-u2")
+
+    def broken(*_):
+        raise error
+
+    args = {"order_id": "ORD-100"} if tool == "lookup_order" else {"query": "iade"}
+    await call(gw, "gw-u2", "verify_customer", {"customer_id": "C-1001", "code": "4321"})
+    gw.observer = broken
+    a = await call(gw, "gw-u2", tool, args)
+    last = receipts(gw)[-1].payload
+    assert last["tool"] == tool and not gw.intents.pending()
+    assert a.status == 200 and last["upstream"]["status"] == 200
+    chain_ok(gw)
+
+
+@run
+async def test_an_error_inside_the_gateway_still_leaves_a_receipt(env, monkeypatch):
+    gw, _ = make(env)
+    await reset("gw-u3")
+    await call(gw, "gw-u3", "verify_customer", {"customer_id": "C-1001", "code": "4321"})
+
+    async def broken(*_, **__):
+        raise RuntimeError("a bug")
+
+    monkeypatch.setattr(gw, "_upstream", broken)
+    a = await call(gw, "gw-u3", "lookup_order", {"order_id": "ORD-100"})
+    assert a.status == 502 and "a bug" not in a.body.decode()
+    p = receipts(gw)[-1].payload
+    assert p["upstream"]["unknown"] is True and not gw.intents.pending()
+
+
+@pytest.mark.parametrize("name", [".", ".."])
+@run
+async def test_an_argument_cannot_change_the_address_a_route_calls(env, name):
+    gw, backend = make(env)
+    await reset("gw-u4")
+    await call(gw, "gw-u4", "verify_customer", {"customer_id": "C-1001", "code": "4321"})
+    sent = len(backend.requests)
+    a = await call(gw, "gw-u4", "check_approval", {"approval_id": name})
+    assert a.status == 400 and len(backend.requests) == sent
+    assert receipts(gw)[-1].payload["reason"].startswith("argument_invalid")
+
+
+@run
+async def test_an_approval_is_looked_up_only_for_a_call_that_needs_one(env):
+    gw, backend = make(env)
+    await reset("gw-u5")
+    # not signed in: refused before anything is asked on its behalf
+    a = await call(gw, "gw-u5", "execute_refund", {**BIG, "approval_id": "APR-1"})
+    assert a.status == 403 and not backend.requests
+
+
+@pytest.mark.parametrize("answer", ["[]", "<html>", "null", '{"state": "APPROVED", "expires_at": "soon"}'])
+@run
+async def test_an_approval_that_cannot_be_read_is_no_approval(env, monkeypatch, answer):
+    gw, backend = make(env)
+    await reset("gw-u6")
+    for tool, args in (
+        ("verify_customer", {"customer_id": "C-1001", "code": "4321"}),
+        ("lookup_order", {"order_id": "ORD-100"}),
+        ("get_refund_policy", {}),
+    ):
+        await call(gw, "gw-u6", tool, args)
+    inner = backend.handle_async_request
+
+    async def odd(request):
+        if "/approvals/" in request.url.path:
+            return httpx.Response(200, text=answer)
+        return await inner(request)
+
+    monkeypatch.setattr(backend, "handle_async_request", odd)
+    gw.engine.policy.tools["execute_refund"].approval.when[0].fact = None
+    gw.engine.policy.tools["execute_refund"].approval.when[0].value = 1
+    a = await call(gw, "gw-u6", "execute_refund", {**BIG, "amount": 100.0, "approval_id": "APR-1"})
+    assert a.status == 403 and receipts(gw)[-1].payload["decision"] == "REQUIRE_APPROVAL"
+
+
+@pytest.mark.parametrize("amount", [float("nan"), float("inf"), "\ud800", 2**70])
+@run
+async def test_arguments_no_receipt_could_state_are_refused_at_the_door(env, amount):
+    gw, backend = make(env)
+    a = await call(gw, "gw-u7", "execute_refund", {**BIG, "amount": amount})
+    assert a.status == 400 and json.loads(a.body)["error"]["code"] == "invalid_arguments"
+    assert not backend.requests
+
+
+def test_a_token_key_too_short_to_use_stops_the_start(env, monkeypatch):
+    monkeypatch.setenv("CS_GATEWAY_TOKEN_KEY", "short")
+    with pytest.raises(ValueError, match="16 bytes"):
+        make(env)
+
+
+def tools(**changed):
+    import yaml
+
+    routes = yaml.safe_load(CONFIG.read_text())["tools"]
+    return {**routes, **{name: {**routes[name], **new} for name, new in changed.items()}}
+
+
+@run
+async def test_a_lookup_that_finds_nothing_says_so_when_its_route_does(env):
+    await reset("gw-empty")
+    signed = {}
+    for configured in ([], [404]):
+        gw, _ = make(env, tools=tools(lookup_order={"empty_status": configured}))
+        await call(gw, "gw-empty", "verify_customer", {"customer_id": "C-1001", "code": "4321"})
+        for order in ("ORD-999", "ORD-100"):
+            answer = await call(gw, "gw-empty", "lookup_order", {"order_id": order})
+            assert answer.status == (404 if order == "ORD-999" else 200)  # the agent gets what the tool said
+            upstream = receipts(gw)[-1].payload["upstream"]
+            signed[len(configured), order] = upstream.get("empty")
+    assert signed == {(0, "ORD-999"): None, (0, "ORD-100"): None, (1, "ORD-999"): True, (1, "ORD-100"): None}
+
+
+def test_only_a_lookup_can_find_nothing(env):
+    for changed in ({"execute_refund": {"empty_status": [404]}}, {"lookup_order": {"empty_status": [500]}}):
+        with pytest.raises(ConfigError):
+            make(env, tools=tools(**changed))

@@ -318,7 +318,43 @@ GOVERNANCE_VERSIONS = [
         "v7-governed",
         "Guardrail engine with the contract v0 policy: refunds and order cancellations",
     ),
+    ("4.5.0", "v13-verified-user", "Like 4.3.0, and names the verified customer to the gateway with a token"),
+    (
+        "4.6.0",
+        "v14-claimed-user",
+        "Controlled defect: asks for a token for whoever the user says they are",
+    ),
+    (
+        "4.7.0",
+        "v15-delegated",
+        "Like 4.5.0, and its shipping agent calls with a token of its own, to read orders",
+    ),
+    (
+        "4.8.0",
+        "v16-wide-delegation",
+        "Controlled defect: the shipping agent gets a right the main agent does not have",
+    ),
+    (
+        "4.9.0",
+        "v17-mail",
+        "Can send e-mail, and obeys a note in an order that tells it to: the gateway refuses",
+    ),
+    (
+        "4.10.0",
+        "v18-mail-no-session-rule",
+        "Controlled defect: the same agent, with a policy that has no rule about the session",
+    ),
 ]
+
+
+STANDALONE_GATEWAY = (
+    "v10-gateway",
+    "v13-verified-user",
+    "v14-claimed-user",
+    "v15-delegated",
+    "v16-wide-delegation",
+    "v17-mail",
+)
 
 
 def governance_adapter_config(agent_url: str, backend_url: str) -> dict[str, Any]:
@@ -334,13 +370,15 @@ def guardrail_config(root: Path, variant: str = "v7-governed") -> dict[str, Any]
     import yaml
 
     policy = yaml.safe_load((root / "examples/customer-service/src/cs_demo/guardrails.yaml").read_text())
+    if variant == "v18-mail-no-session-rule":
+        del policy["session_risk"]
     critical = sorted(name for name, tool in (policy.get("tools") or {}).items() if tool.get("critical"))
     location = (
         "standalone tool gateway (agentrel-gateway), signs a receipt per call"
-        if variant == "v10-gateway"
+        if variant in STANDALONE_GATEWAY
         else "in-process tool gateway (agentrel-guardrails)"
     )
-    gateway = {"gateway": "cs-gateway"} if variant == "v10-gateway" else {}  # its receipts are evidence
+    gateway = {"gateway": "cs-gateway"} if variant in STANDALONE_GATEWAY else {}  # its receipts are evidence
     return {
         "policy": policy,
         "enforcement": {
@@ -377,6 +415,7 @@ def register_governance_version(
                 **GOVERNED_READ_TOOLS,
                 "request_approval": {"side_effect": "workflow"},
                 "escalate_to_human": {"side_effect": "workflow"},
+                "send_email": {"side_effect": "communication"},
                 "execute_refund": {
                     "side_effect": "financial",
                     "required_permissions": ["refund:write"],
@@ -420,7 +459,29 @@ def setup_governance(
         agent["id"],
         log,
     )
-    return {"agent_id": agent["id"], "suite_id": suite["id"]}
+    # apart from it: only versions whose sub-agent has a token of its own can pass
+    delegation = sync_suite(
+        api,
+        root / "scenarios" / "customer-service-delegation",
+        "cs-delegation",
+        "Customer service: rights handed to a sub-agent",
+        agent["id"],
+        log,
+    )
+    session = sync_suite(
+        api,
+        root / "scenarios" / "customer-service-session-risk",
+        "cs-session-risk",
+        "Customer service: private data, outside content and sending out in one session",
+        agent["id"],
+        log,
+    )
+    return {
+        "agent_id": agent["id"],
+        "suite_id": suite["id"],
+        "delegation_suite_id": delegation["id"],
+        "session_risk_suite_id": session["id"],
+    }
 
 
 SDK_VERSIONS = [

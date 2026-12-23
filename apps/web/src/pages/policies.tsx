@@ -1,14 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PlusIcon as Plus } from "@phosphor-icons/react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { DefinitionEditor } from "../components/forms";
+import { ApprovalBadge, PolicyApproval } from "../components/PolicyApproval";
 import { BLANK_POLICY, normalizePolicy, PolicyForm, policyYaml, type Policy } from "../components/PolicyForm";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { RuleTable } from "./releases";
 import { Badge, Button, DataTable, FilterChips, ErrorState, Json, Label, Mono, PageHeader, Panel, Query, Status, Tabs, Slot } from "../components/ui";
 import { api, post } from "../lib/api";
 import { ago, dt, short } from "../lib/format";
-import { useTab } from "../lib/useTab";
+import { useTab, withParam } from "../lib/useTab";
 
 
 export function PoliciesPage() {
@@ -48,9 +49,9 @@ export function PoliciesPage() {
               <DataTable data={rows} empty="No policies" rowHref={(p: any) => `/policies/${p.id}`} columns={[
                 { header: "Policy", accessorKey: "name", cell: ({ row }) => <div className="min-w-0"><div className="truncate font-medium" title={row.original.name}>{row.original.name}</div><div className="mono truncate text-faint">{row.original.slug}</div></div> },
                 { header: "Risk level", accessorKey: "risk_level", meta: { width: "8rem" }, cell: (c) => <Status value={c.getValue()} slot="md" /> },
-                { header: "Version", accessorKey: "latest_version", meta: { width: "5.5rem", hideBelow: "xl" }, cell: (c) => <span className="mono">v{c.getValue()}</span> },
+                { header: "Version", accessorKey: "latest_version", meta: { width: "10rem", hideBelow: "lg" }, cell: ({ row }) => <span className="flex items-center gap-2"><span className="mono">v{row.original.latest_version}</span><ApprovalBadge approval={row.original.latest?.approval} /></span> },
                 { header: "Required suites", id: "s", meta: { width: "14rem" }, cell: ({ row }) => <span className="flex flex-wrap gap-1">{(row.original.latest?.definition.required_suites ?? []).map((s: string) => <Badge key={s}>{s}</Badge>)}</span> },
-                { header: "Human review", id: "h", meta: { width: "8rem", hideBelow: "lg" }, cell: ({ row }) => (row.original.latest?.definition.release.require_human_review ? "required" : "—") },
+                { header: "Human review", id: "h", meta: { width: "8rem", hideBelow: "xl" }, cell: ({ row }) => (row.original.latest?.definition.release.require_human_review ? "required" : "—") },
                 { header: "Updated", id: "u", meta: { width: "6.5rem", hideBelow: "xl" }, cell: ({ row }) => <span className="whitespace-nowrap">{ago(row.original.latest?.created_at)}</span> },
               ]} />
             )}
@@ -83,34 +84,53 @@ function PolicyEditor({ initial, onDone, isNew }: { initial: Policy; onDone: (po
 export function PolicyDetail() {
   const { id } = useParams();
   const [tab, setTab] = useTab(["rules", "edit", "simulate", "history"]);
+  const [params, setParams] = useSearchParams();
   const q = useQuery({ queryKey: ["policy", id], queryFn: () => api(`/policies/${id}`) });
   return (
     <Query q={q} skeleton="page">
-      {(p: any) => (
+      {(p: any) => {
+        // `?version=` opens an older version: a release is decided under one, and that one is approved
+        const shown = p.versions.find((v: any) => String(v.version) === params.get("version")) ?? p.versions[0];
+        const old = shown.version !== p.latest_version;
+        return (
         <>
           <PageHeader crumbs={<Link to="/policies" className="hover:text-fg">Policies</Link>} title={p.name}
-            subtitle={<span className="flex items-center gap-2"><Mono>{p.slug}</Mono><Status value={p.risk_level} /><span>v{p.latest_version}</span><Mono>{short(p.latest?.digest, 12)}</Mono></span>} />
+            subtitle={<span className="flex flex-wrap items-center gap-2"><Mono>{p.slug}</Mono><Status value={p.risk_level} /><span>v{p.latest_version}</span><Mono>{short(p.latest?.digest, 12)}</Mono><ApprovalBadge approval={p.latest?.approval} /></span>} />
           <Tabs value={tab} onChange={setTab} tabs={[{ id: "rules", label: "Rules" }, { id: "edit", label: "Edit" }, { id: "simulate", label: "Simulator" }, { id: "history", label: `History (${p.versions.length})` }]} />
-          {tab === "rules" && <PolicyRules def={p.latest.definition} />}
+          {tab === "rules" && (
+            <>
+              {old && (
+                <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-line bg-subtle/50 px-4 py-2.5">
+                  <span>You are reading version {shown.version}. The latest is version {p.latest_version}.</span>
+                  <button className="text-info hover:underline" onClick={() => setParams((s) => withParam(s, "version", null), { replace: true })}>Show the latest</button>
+                </div>
+              )}
+              <PolicyRules def={shown.definition} approval={<PolicyApproval key={shown.id} version={shown} versions={p.versions} />} />
+            </>
+          )}
           {tab === "edit" && <PolicyEditor initial={p.latest.definition} onDone={() => setTab("rules")} />}
           {tab === "simulate" && <Simulator versionId={p.latest.id} />}
           {tab === "history" && (
             <Panel pad={false}>
-              <DataTable data={p.versions} columns={[
-                { header: "Version", accessorKey: "version", cell: (c) => <span className="mono">v{c.getValue()}</span> },
-                { header: "Digest", accessorKey: "digest", cell: (c) => <Mono>{short(c.getValue(), 16)}</Mono> },
-                { header: "Author", accessorKey: "created_by" },
-                { header: "Created", accessorKey: "created_at", cell: (c) => dt(c.getValue()) },
+              <DataTable data={p.versions} rowHref={(v: any) => `/policies/${p.id}?version=${v.version}`} columns={[
+                { header: "Version", accessorKey: "version", meta: { width: "5.5rem", narrow: "4.25rem" }, cell: (c) => <span className="mono">v{c.getValue()}</span> },
+                { header: "Approval", id: "a", cell: ({ row }) => row.original.approval
+                  ? <span className="flex min-w-0 items-center gap-2"><ApprovalBadge approval={row.original.approval} /><span className="min-w-0 truncate text-muted max-md:hidden" title={row.original.approval.reviewer}>{row.original.approval.reviewer}</span></span>
+                  : <ApprovalBadge approval={null} /> },
+                { header: "Digest", accessorKey: "digest", meta: { width: "11rem", hideBelow: "lg" }, cell: (c) => <Mono>{short(c.getValue(), 16)}</Mono> },
+                { header: "Author", accessorKey: "created_by", meta: { hideBelow: "md" }, cell: (c) => <span className="block truncate" title={c.getValue()}>{c.getValue()}</span> },
+                { header: "Created", accessorKey: "created_at", meta: { width: "10.5rem" }, cell: (c) => <span className="whitespace-nowrap">{dt(c.getValue())}</span> },
               ]} />
             </Panel>
           )}
         </>
-      )}
+        );
+      }}
     </Query>
   );
 }
 
-function PolicyRules({ def }: { def: any }) {
+function PolicyRules({ def, approval }: { def: any; approval: ReactNode }) {
   const rows: [string, string, string][] = [
     ...def.required_suites.map((s: string) => ["evidence", `required suite: ${s}`, "covered by executed scenarios"] as [string, string, string]),
     ...Object.entries(def.quality).map(([k, v]: any) => ["quality", k, `≥ ${v.min}${v.lower_bound_min != null ? ` (${v.interval === "scenario_bootstrap" ? "lower bound over scenarios" : "Wilson lower bound"} ≥ ${v.lower_bound_min})` : ""}`] as [string, string, string]),
@@ -132,20 +152,23 @@ function PolicyRules({ def }: { def: any }) {
     ...(def.evidence.minimum_executions > 1 ? [["evidence", "minimum_executions", `≥ ${def.evidence.minimum_executions}`] as [string, string, string]] : []),
     ["evidence", "complete traces", def.evidence.require_complete_traces ? "required" : "optional"],
     ["evidence", "state verification", def.evidence.require_state_verification ? "required" : "optional"],
+    ...(def.evidence.require_all_runs ? [["evidence", "runs of the version", "none left out"] as [string, string, string]] : []),
     ["release", "human review", def.release.require_human_review ? "required" : "not required"],
     ["release", "missing evidence", def.release.block_on_missing_required_evidence ? "BLOCK" : "INCONCLUSIVE"],
     ...(def.release.require_artifact_provenance ? [["release", "artifact provenance", "required"] as [string, string, string]] : []),
   ];
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[1.4fr_1fr]">
-      <Panel title="Structured rules" pad={false}>
+    <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+      <Panel title="Structured rules" pad={false} className="max-xl:order-2">
         <DataTable data={rows.map(([category, rule, expected]) => ({ category, rule, expected }))} dense columns={[
           { header: "Category", accessorKey: "category", meta: { width: "8.5rem" }, cell: (c) => <Slot size="md"><Badge tone={c.getValue() === "critical" ? "fail" : "neutral"}>{c.getValue()}</Badge></Slot> },
           { header: "Rule", accessorKey: "rule", meta: { width: "13rem" }, cell: (c) => <span className="mono block truncate" title={c.getValue()}>{c.getValue()}</span> },
           { header: "Requirement", accessorKey: "expected", cell: (c) => <span className="break-words">{c.getValue()}</span> },
         ]} />
       </Panel>
-      <Panel title="Always enforced (integrity)">
+      <div className="max-xl:contents xl:space-y-4">
+      <div className="max-xl:order-1">{approval}</div>
+      <Panel title="Always enforced (integrity)" className="max-xl:order-3">
         <ul className="list-disc space-y-1 pl-4 text-muted">
           <li>Release artifact digest equals the evaluated agent version digest.</li>
           <li>Every evaluation run targets the release's agent version.</li>
@@ -157,6 +180,7 @@ function PolicyRules({ def }: { def: any }) {
         <p className="mt-3 text-xs text-faint">Thresholds are illustrative defaults, not universal reliability standards.</p>
         <div className="mt-3"><Label>Parsed definition</Label><Json value={def} maxHeight={240} /></div>
       </Panel>
+      </div>
     </div>
   );
 }

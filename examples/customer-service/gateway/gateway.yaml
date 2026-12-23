@@ -22,6 +22,17 @@ observer: cs_demo.gateway_hooks:observe
 agents:
   - credential_id: cs-agent
     token: env:CS_GATEWAY_AGENT_KEY
+    actor: agent://customer-service        # its name at the login: `act.sub` of its tokens
+    delegates: [agent://shipping-agent]    # its sub-agent, which calls with a token of its own
+
+# Who a call is for (ADR-0034): a token from the demo's login, sent as X-Subject-Token. Versions 4.5.0
+# and 4.6.0 send one; without it a receipt says `verified: false`.
+subject:
+  issuer: https://login.customer-service.example
+  audience: cs-gateway
+  jwks_url: http://localhost:8101/login/jwks.json
+  allow_http: true                         # the demo's own network; leave it out elsewhere
+  principal: {customer_id: sub}            # must be the customer the backend verified
 
 # Sends receipts to the platform when AGENTREL_GATEWAY_KEY is set (see `make gateway`).
 # platform: {url: http://localhost:8000, api_key: env:AGENTREL_GATEWAY_KEY}
@@ -40,6 +51,7 @@ tools:
   check_approval:      {upstream: backend, path: "/tools/approvals/{approval_id}"}
   find_refund:         {upstream: backend, path: /tools/refunds, query: {idempotency_key: idempotency_key}}
   request_approval:    {upstream: backend, method: POST, path: /tools/approvals, body: arguments}
+  send_email:          {upstream: backend, method: POST, path: /tools/emails, body: arguments}
   escalate_to_human:   {upstream: backend, method: POST, path: /tools/escalations, body: arguments}
   execute_refund:
     upstream: backend

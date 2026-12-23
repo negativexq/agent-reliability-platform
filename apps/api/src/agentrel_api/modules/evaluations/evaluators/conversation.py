@@ -34,13 +34,16 @@ class SimulationTermination(Evaluator):
     """How the simulated conversation ended (goal reached, user ended, budget or turn limit)."""
 
     name = "simulation_termination"
+    version = "1.1.0"  # nothing recorded gives no verdict
     Params = TerminationParams
 
     def evaluate(self, ctx: EvaluationContext, p: TerminationParams) -> EvaluationResult:
         sim = ctx.simulation
         if not sim:
             return self.inconclusive("not a simulated conversation")
-        reason, turns = sim.get("termination_reason"), int(sim.get("turns", 0))
+        reason, turns = sim.get("termination_reason"), sim.get("turns")
+        if reason is None or turns is None:
+            return self.inconclusive("how the simulated conversation ended was not recorded")
         if p.max_turns is not None and turns > p.max_turns:
             return self.fail(
                 f"conversation took {turns} turns > {p.max_turns}", termination=reason, turns=turns

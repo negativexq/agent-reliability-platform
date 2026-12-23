@@ -32,7 +32,10 @@ def demo_gateway(backend: httpx.AsyncBaseTransport) -> ToolGateway:
     )
     # the helpdesk MCP server is part of the backend app
     return ToolGateway(
-        cfg, upstream_transport=backend, mcp_transport=httpx2.ASGITransport(app=cs_backend.app)
+        cfg,
+        upstream_transport=backend,
+        mcp_transport=httpx2.ASGITransport(app=cs_backend.app),
+        subject_transport=backend,  # and so is the login
     )
 
 

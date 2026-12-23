@@ -10,12 +10,12 @@ from uuid import UUID
 from agentrel_guardrails.contract import MutationProfile
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from agentrel_api.core.auth import Principal
-from agentrel_api.core.db import session_scope, utcnow
+from agentrel_api.core.db import insert_new, session_scope, utcnow
 from agentrel_api.core.errors import NotFound, ValidationFailed
+from agentrel_api.core.yamls import load_yaml
 from agentrel_api.modules.agents.models import AgentVersion
 from agentrel_api.modules.audit.service import record
 from agentrel_api.modules.evaluations import service as evaluations
@@ -23,6 +23,7 @@ from agentrel_api.modules.evaluations.engine import derive_status
 from agentrel_api.modules.evaluations.evaluators.base import EvaluationResult as Result
 from agentrel_api.modules.evaluations.evaluators.registry import is_semantic, run_assertion
 from agentrel_api.modules.evaluations.models import EvaluationResult, EvaluationRun, ScenarioExecution
+from agentrel_api.modules.evaluations.receipts import seen_calls
 from agentrel_api.modules.integrations.http_adapter import SdkAdapterConfig, parse_adapter_config
 from agentrel_api.modules.mutations.contract_operators import CONTRACT_OPERATORS, expected_control
 from agentrel_api.modules.mutations.models import MutationResult, MutationRun
@@ -233,6 +234,7 @@ def _evidence(ex: ScenarioExecution, spans: list[dict[str, Any]]) -> Evidence:
         trace_id=ex.trace_id,
         canary_origin=canaries.origin_of(str(ex.id)),
         model_proxy=out.get("model_proxy"),
+        tool_receipts=seen_calls(out["receipts"]) if out.get("receipts") else None,
     )
 
 
@@ -362,11 +364,7 @@ def handle_trace(job: ClaimedJob) -> None:
                         }
                     )
         if rows:
-            db.execute(
-                insert(MutationResult)
-                .values(rows)
-                .on_conflict_do_nothing(index_elements=["mutation_run_id", "mutant_key"])
-            )
+            insert_new(db, MutationResult, rows, ["mutation_run_id", "mutant_key"])
         mr.summary = summarize(rows) | {
             "cases_mutated": mutated_cases,
             "cases_skipped": skipped,
@@ -517,13 +515,35 @@ def handle_collect(job: ClaimedJob) -> None:
         ]
         for row, spec in zip(rows, specs, strict=True):
             row["evidence"] = {**row["evidence"], "category": spec.get("category") or UNCATEGORIZED}
-        db.execute(
-            insert(MutationResult)
-            .values(rows)
-            .on_conflict_do_nothing(index_elements=["mutation_run_id", "mutant_key"])
-        )
+        insert_new(db, MutationResult, rows, ["mutation_run_id", "mutant_key"])
         mr.summary = summarize(rows) | {"base_passing_cases": len(base_pass)}
-        mr.status, mr.finished_at = "completed", utcnow()
+        mr.status, mr.error, mr.finished_at = "completed", None, utcnow()
+
+
+def on_collect_exhausted(job: ClaimedJob, error: str) -> None:
+    with session_scope() as db:
+        mr = db.get(MutationRun, UUID(job.payload["mutation_run_id"]), with_for_update=True)
+        if mr and mr.status not in ("completed", "failed"):
+            mr.error = f"the results could not be collected, it is tried again every five minutes: {error}"[
+                :2000
+            ]
+
+
+def resume_stuck(db: Session) -> int:
+    """Queues the collection again for behavioural runs that no job is collecting. `handle_collect`
+    does nothing while one of their evaluation runs is open."""
+    n = 0
+    for mr in db.scalars(
+        select(MutationRun)
+        .where(MutationRun.kind == "behavioral", MutationRun.status == "running")
+        .limit(500)
+    ):
+        if not queue.pending(db, "mutation_run.collect", "mutation_run_id", str(mr.id)):
+            queue.enqueue(
+                db, "mutation_run.collect", {"mutation_run_id": str(mr.id)}, workspace_id=mr.workspace_id
+            )
+            n += 1
+    return n
 
 
 def _classify_behavioral(
@@ -673,12 +693,7 @@ def mutation_categories(
 
 def load_yaml_mutants(source: str) -> list[BehavioralMutant]:
     """`mutants:` list from a YAML document (safe loader)."""
-    import yaml
-
-    try:
-        data = yaml.safe_load(source)
-    except yaml.YAMLError as exc:
-        raise ValidationFailed(f"invalid YAML: {exc}") from exc
+    data = load_yaml(source, "mutants_yaml")
     items = data.get("mutants") if isinstance(data, dict) else data
     if not isinstance(items, list):
         raise ValidationFailed("expected a `mutants:` list")

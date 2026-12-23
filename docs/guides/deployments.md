@@ -8,7 +8,7 @@ Phase 5 connects release decisions to what actually runs. Design: [ADR-0016](../
 |---|---|
 | Artifact | An OCI image bound to an agent version when the version is created (`artifact: {type: oci_image, image_id, reference, labels}`). The image id becomes the version's `artifact_digest`; it cannot change. |
 | Target | Operator configuration in `infra/deploy-targets.yaml` (or `AGENTREL_DEPLOY_TARGETS_FILE`): adapter, container name, port, env, labels the image must carry. Users never edit it through the API. |
-| Environment | Workspace object pointing at a target: kind, gate (`none` / `release`), `promote_from`, required role, auto-rollback. |
+| Environment | Workspace object pointing at a target: kind, gate (`none` / `release`), `promote_from`, required role, auto-rollback, and whether it takes only an approved policy and [approved tests](#a-policy-and-tests-a-second-person-has-read). |
 | Deployment | One attempt to make an artifact serve an environment, with its checks, lifecycle events, adapter details and health. |
 
 ## Run the local demo
@@ -59,6 +59,14 @@ A reviewer approves a release in the UI (Releases) or with
 `agentrel release review --release <id> --verdict approve`. The reviewer must be a different
 principal than the release creator.
 
+`production` and `acme-onprem` also ask that a second person has read the policy and the tests. The reviewer
+approves each once, on its page or with their own key:
+
+```bash
+AGENTREL_API_KEY=<reviewer key> uv run agentrel policy approve high-risk-financial-release
+AGENTREL_API_KEY=<reviewer key> uv run agentrel test approve cs-regression
+```
+
 Promotion:
 
 ```bash
@@ -87,6 +95,8 @@ the config ref and the authorizing decision.
 | `release_decision` | gated environment and no release, no decision, or a decision other than PASS (REVIEW → REVIEW_REQUIRED) |
 | `release_matches_version` | the release is for another version or digest |
 | `decision_artifact` | the decision's evidence names another digest |
+| `policy_approved` | the environment takes only an approved policy, and nobody has approved the version this release was decided under (WARN for a rollback) |
+| `tests_approved` | the environment takes only approved tests, and nobody has approved the scenarios or the dataset version exactly as the release's runs ran them, or a run added faults of its own (WARN for a rollback) |
 | `promotion` | the digest has not been healthy in `promote_from` (with the same behavioral settings, when the target declares them) |
 | `behavior_tested` | the target declares behavior and the release was evaluated with other settings, or its evidence cannot show which for every run (WARN for a rollback) |
 
@@ -95,6 +105,33 @@ before any checks run.
 
 At deploy time the adapter verifies again that the image exists, that its id equals the
 digest, and that its labels match agent and version. It runs the image by id.
+
+## A policy and tests a second person has read
+
+A release is decided by a policy, so whoever writes the policy decides what ships. A pipeline that keeps
+policies in git writes them with a `ci` key, and could loosen one and pass its own release. An environment
+can therefore take only a policy version that a reviewer approved
+([ADR-0035](../adr/0035-a-policy-a-reviewer-has-read.md)).
+
+- It is on for new production and on-premise environments. Others accept any policy, and their page says so.
+  An admin changes it on the environment's page, or with `PATCH /api/v1/environments/<slug>` and
+  `{"require_approved_policy": true}`.
+- A reviewer approves a version on the policy's page, which lists what changed since the last approved one.
+  Its author cannot, and no CI or MCP key can. Each new version needs its own approval.
+- The check runs when somebody deploys. Withdrawing an approval blocks the next deployment and leaves what
+  runs alone.
+- Working alone? You cannot approve your own policy: turn the setting off.
+
+The tests are the other half: a check taken out of a scenario lets the same release pass
+([ADR-0036](../adr/0036-tests-a-reviewer-has-read.md)). The setting is `require_approved_tests`.
+
+- A reviewer opens **Approval** on a suite (Test suites), or a dataset's page. It lists what was added, taken
+  out and changed since somebody last read it. `agentrel test approve <suite> --show` prints the same,
+  `--dataset` is for datasets, and `--withdraw` takes an approval back.
+- Editing, adding or removing a scenario asks again. Nobody who wrote or chose something new can approve it.
+- The approval is for a content, so it also counts for runs made before it. If the suite changed after the
+  run, run it again.
+- Many small edits a day? Keep the suite that decides a release apart from the one you work with.
 
 ## Rollback
 
@@ -113,7 +150,21 @@ PASS.
 
 The rollback is a new deployment (`kind: rollback`) with its own checks and events. The
 replaced deployment ends as `ROLLED_BACK`. If an environment has `auto_rollback: true`, an
-`UNHEALTHY` result after deploying triggers the same rollback automatically.
+`UNHEALTHY` result after deploying triggers the same rollback automatically, once. That also holds when
+nobody could see whether the version works: the check failed, or the worker died before it.
+
+## Health after the deploy
+
+Every five minutes the worker looks at each serving deployment again (`AGENTREL_DEPLOYMENT_HEALTH_MINUTES`,
+0 turns it off). One that stops answering becomes `UNHEALTHY`, and the event `deployment.unhealthy` goes to
+the channels whose [alert rules](production-monitoring.md) ask for it, once each time it happens.
+
+A version that has worked is not rolled back by itself. What broke is often something it needs, a
+database or a model provider, and an older version would need it too. **Roll back** on the deployment's
+page is one click. A version that was never healthy is rolled back as after the deploy.
+
+These checks leave out the smoke request (below) while the deployment is healthy, since it can cost a
+model call. An unhealthy one has to pass it to be healthy again.
 
 A rollback restores the configuration with the image. Every deployment records the target
 configuration it ran with (`target_config`: env, ports, resources, smoke check; secret *names*,
@@ -156,17 +207,20 @@ export AGENTREL_ATTESTATION_KEY_ID=acme-release-2026
 
 agentrel attestation key                       # acme-release-2026=<public key>: hand it over
 agentrel release attestation --release <id> -o decision.intoto.json
+agentrel attestation withdrawals -o withdrawals.json   # what was taken back since; a new one every week
 
 # the operator, offline: exit 0 only for a PASS about this image and this behavior
 agentrel attestation verify decision.intoto.json --key acme-release-2026=<public key> \
-  --artifact sha256:<image id> --behavior sha256:<fingerprint>
-agentrel attestation verify --manifest acme-onprem-….json --key acme-release-2026=<public key>
+  --artifact sha256:<image id> --behavior sha256:<fingerprint> --withdrawals withdrawals.json
+agentrel attestation verify --manifest acme-onprem-….json --key acme-release-2026=<public key> \
+  --withdrawals withdrawals.json
 ```
 
 `verify` refuses an envelope whose signature does not verify with a key given to it, a decision
 other than PASS (`--any-decision` reads one anyway), another artifact, and evidence that did not
 run with exactly the given behavior or has runs that show none. It also refuses a check that
-leaves out the artifact, or the behavior when the evidence ran with one: a valid signature does
+leaves out the artifact, the behavior when the evidence ran with one, or the list of withdrawals
+(`--no-withdrawals` goes on without it, and says so): a valid signature does
 not make the artifact about to run the one decided on. To audit only who signed a file, pass
 `--signature-only`; it says it cleared no deployment. Given a manifest, it takes the
 image from it and recomputes the fingerprint from the manifest's settings, so a setting changed
@@ -176,6 +230,20 @@ after the decision is caught. The console shows whether a decision is signed and
 Rotate by setting a new key and id, and list the old public key in
 `AGENTREL_ATTESTATION_RETIRED_KEYS` (`old-id=<public key>`) so earlier attestations still verify.
 Decisions made without a key are never signed later.
+
+### Taking a decision back
+
+Something turned out to be wrong with a version that passed. A reviewer opens its release and clicks
+**Withdraw…**, or:
+
+```bash
+agentrel release withdraw --release <id> --reason "logs card numbers"
+```
+
+This is about the image, so every release of it is BLOCK from then on. A new evaluation needs a reviewer,
+whatever the policy says. Signed decisions already handed out stop counting for whoever checks them with a list
+made after that ([ADR-0037](../adr/0037-a-signed-decision-can-be-taken-back.md)). What runs keeps running: the
+page says where, and you roll it back there. A rollback never brings a withdrawn image back.
 
 ## Adding a target
 
@@ -206,7 +274,7 @@ the filter language of the state checks. A failed request is sent again (`attemp
 from fallbacks either way. A missing secret is not retried. Otherwise it is `UNHEALTHY`, with the request, its status
 and the terms that failed in its health details (never the headers or the whole reply), and an
 environment with `auto_rollback` rolls back. Pick a request without side effects: it runs on
-every deployment and every health check.
+every deployment and every health check someone asks for.
 
 ### Behavior: the settings a release is held to
 

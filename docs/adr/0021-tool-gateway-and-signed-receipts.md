@@ -493,6 +493,12 @@ can lose money or let false evidence count is fixed; anything else goes to
 missing evidence; allowed is not committed; an uncertain side effect is never dropped) rather
 than more case-by-case fixes.
 
+*2026-12-22: the freeze is lifted.* The gateway is the place where a verified end user and delegated
+rights belong, and that work comes next. See the last section.
+
+*2026-12-23:* its first part is built: a user in a receipt can be proved by a token
+([ADR-0034](0034-who-a-tool-call-is-for.md)).
+
 ### As built: invariant tests (2026-12-09)
 
 `tests/unit/test_receipt_invariants.py` checks the three rules above on 3,000 executions
@@ -515,6 +521,12 @@ counted once the chain was verified through it, but a later receipt of the trace
 missing, and that one could be a reconcile receipt that disagrees. A `committed` then read as
 `authenticated` while the evidence against it had not arrived. A reconciliation now counts only
 over a chain verified through the trace's last receipt. The other two rules held.
+
+**Nothing found is an answer (2026-12-23, `trace_receipt_match` 1.8.0).** "Allowed is not succeeded" also failed an
+agent that asked for an order that does not exist, was told 404 and reported the call as completed. That is what
+happened. But a 404 from a wrong address looks the same, so the check must not guess, and the agent must not be
+the one who says which it was. The gateway's operator declares it per route (`empty_status`, 404 or 410, `GET`
+only) and the receipt carries it signed (`upstream.empty`).
 
 ## Rejected
 
@@ -562,3 +574,24 @@ over a chain verified through the trace's last receipt. The other two rules held
 - ADR-0015 ("the platform does not enforce anything at runtime") still holds for the
   platform. The gateway does the enforcing, run by the operator, with the platform's policy
   and verification. ADR-0018's missing `authenticated` level is defined here.
+
+### As built: what is not known never allows (2026-12-22)
+
+A review of the whole platform, each point reproduced first, found the same mistake in several places:
+something could not be told, and that was read as "fine". In the gateway and its engine:
+
+- **An approval threshold nobody had read meant "no approval needed".** A condition was either met or
+  not, and a missing fact counted as not met. That is right for a constraint and wrong for
+  `approval.when` and `escalate_when`: a 15,000 TRY refund was allowed, with a token, when the agent
+  had skipped `get_refund_policy`. A condition now has three answers. *Unknown* blocks, and the reason
+  names the fact, so the agent can read it and try again. One condition of `approval.when` that
+  certainly does not hold is still enough to need no approval.
+- **A hook that failed left a call without its receipt** until the next start. It now counts as having
+  observed nothing, and any other error inside the gateway after the call went out is receipted as a
+  call of unknown outcome.
+- **An argument could change the address** a route calls (`..`), and an approval was looked up before
+  the caller was checked. Such a path is refused, and the lookup happens only for a call that lacks
+  nothing but its approval.
+- **An approval that cannot be read is no approval.** Arguments no receipt could state (NaN, a broken
+  character) are refused with 400, and a token key too short to use stops the start instead of being
+  ignored.

@@ -7,6 +7,8 @@ import secrets
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from agentrel_api.core.config import get_settings
+from agentrel_api.core.db import get_engine
 from agentrel_cli.client import ApiError
 from sqlalchemy import text
 
@@ -81,7 +83,7 @@ def test_only_an_admin_sets_how_long_traces_are_kept(api, reviewer_api):
     assert api.put("/workspace/retention", {"trace_retention_days": 30}) == {"trace_retention_days": 30}
     assert reviewer_api.get("/workspace/retention") == {"trace_retention_days": 30}
     (ev,) = _audit(api, "workspace.retention")
-    assert ev["data"] == {"trace_retention_days": 30}
+    assert ev["data"].items() >= {"trace_retention_days": 30}.items()
     assert api.put("/workspace/retention", {"trace_retention_days": None}) == {"trace_retention_days": None}
 
 
@@ -111,7 +113,7 @@ def test_expired_production_traces_are_deleted_and_evidence_stays(api, worker, o
     (e,) = api.get("/online-evaluations", params={"trace_id": old})["items"]
     assert e["status"] == "failed" and "4111111111111111" not in str(e)
     (ev,) = _audit(api, "traces.expire")
-    assert ev["data"] == {"trace_retention_days": 30, "traces": 1, "spans": 1}
+    assert ev["data"].items() >= {"trace_retention_days": 30, "traces": 1, "spans": 1}.items()
 
 
 def test_the_sweep_is_queued_once_an_hour(db):
@@ -160,7 +162,7 @@ def test_an_admin_deletes_one_production_trace(api, reviewer_api, worker, online
     (s,) = [x for x in api.get("/sessions")["items"] if x["session_id"] == "s-one"]
     assert s["trace_count"] == 1
     (ev,) = _audit(api, "traces.delete")
-    assert ev["data"] == {"by": "trace_id", "traces": 1, "spans": 1}
+    assert ev["data"].items() >= {"by": "trace_id", "traces": 1, "spans": 1}.items()
 
 
 def test_a_test_run_trace_cannot_be_deleted(api):
@@ -198,8 +200,108 @@ def test_everything_of_one_end_user_is_deleted_on_request(api, worker, online):
     assert api.get(f"/traces/{other}")
     assert "conv-1" not in {x["session_id"] for x in api.get("/sessions")["items"]}
     (ev,) = _audit(api, "traces.delete")
-    assert ev["data"] == {"by": "user_id", "traces": 3, "spans": 3}
+    assert ev["data"].items() >= {"by": "user_id", "traces": 3, "spans": 3}.items()
     assert "u-42" not in str(_audit(api, "traces.delete"))  # the request is not a new copy
 
     assert api.post("/traces/deletions", {"session_id": "conv-2"})["traces"] == 1
     assert _gone(api, other)
+
+
+TCKN, OTHER = "10000000146", "12345678950"  # valid check digits, nobody's
+
+
+def test_someone_whose_id_is_stored_masked_can_still_be_deleted(api, worker, online, monkeypatch):
+    """A national id is masked before it is stored, and then everyone with one looks the same."""
+    version = online["2.0.0"]
+    before = _ingest(api, version, user=TCKN)  # no key yet: whose it is cannot be told any more
+    monkeypatch.setattr(get_settings(), "identity_key", "an identity key for this test")
+    mine = _ingest(api, version, session="conv-a", user=TCKN)
+    turn = _ingest(api, version, session="conv-a")
+    theirs = _ingest(api, version, session="conv-b", user=OTHER)
+    assert api.get("/sessions?user_id=[TR_NATIONAL_ID]")["items"]  # both are stored under one text
+    with get_engine().connect() as c:
+        rows = str(c.execute(text("SELECT user_id, user_key FROM traces")).all())
+    assert TCKN not in rows and OTHER not in rows
+
+    # the masked text is nobody's name
+    with pytest.raises(ApiError, match="masked id"):
+        api.post("/traces/deletions", {"user_id": "[TR_NATIONAL_ID]"})
+    out = api.post("/traces/deletions", {"user_id": TCKN})
+    assert out == {"traces": 2, "spans": 2, "sessions_updated": 1, "not_told_apart": 1}
+    assert _gone(api, mine) and _gone(api, turn)
+    assert api.get(f"/traces/{theirs}") and api.get(f"/traces/{before}")
+
+    # without the key: nothing is found, and the answer says that something is there
+    monkeypatch.setattr(get_settings(), "identity_key", None)
+    out = api.post("/traces/deletions", {"user_id": OTHER})
+    assert out["traces"] == 0 and out["not_told_apart"] == 2
+
+
+def test_a_masked_conversation_id_does_not_pull_in_other_people(api, worker, online, monkeypatch):
+    monkeypatch.setattr(get_settings(), "identity_key", "an identity key for this test")
+    mine = _ingest(api, online["2.0.0"], session=TCKN, user=TCKN)
+    theirs = _ingest(api, online["2.0.0"], session=OTHER, user=OTHER)  # one conversation, as stored
+    with pytest.raises(ApiError, match="end user"):
+        api.post("/traces/deletions", {"session_id": TCKN})
+    assert api.post("/traces/deletions", {"user_id": TCKN})["traces"] == 1
+    assert _gone(api, mine) and api.get(f"/traces/{theirs}")
+
+
+def test_a_sender_cannot_say_whose_key_a_trace_has(api, worker, online, monkeypatch):
+    from agentrel_api.modules.tracing.normalize import normalize_span
+
+    span = {
+        "trace_id": "a" * 32,
+        "span_id": "b" * 16,
+        "name": "x",
+        "start_time": "2026-01-01T00:00:00Z",
+        "attributes": {"user.id": "u-1", "agentrel.user_key": "forged"},
+    }
+    assert "agentrel.user_key" not in normalize_span(span)["attributes"]
+
+
+def test_what_the_model_proxy_saw_goes_after_the_same_time(api, online):
+    import uuid
+
+    from agentrel_api.core.db import session_scope
+    from agentrel_api.modules.agents.models import Agent, AgentVersion
+    from agentrel_api.modules.model_proxy.models import ModelRequest
+    from agentrel_api.modules.tracing.models import Trace
+    from sqlalchemy import select
+    from sqlalchemy.exc import DBAPIError
+
+    version_id = online["2.0.0"]
+    ids = {}
+    with session_scope() as db:
+        version = db.get(AgentVersion, version_id)
+        agent_id, ws = version.agent_id, db.get(Agent, version.agent_id).workspace_id
+        evaluated = "e" * 32
+        db.add(Trace(workspace_id=ws, trace_id=evaluated, source="evaluation", started_at=datetime.now(UTC)))
+        for name, trace_id, days in (("old", "a" * 32, 40), ("new", "b" * 32, 0), ("run", evaluated, 40)):
+            r = ModelRequest(
+                workspace_id=ws,
+                agent_id=agent_id,
+                instance=uuid.uuid4(),
+                request_id=uuid.uuid4(),
+                sent_at=datetime.now(UTC),
+                received_at=datetime.now(UTC) - timedelta(days=days),
+                trace_id=trace_id,
+                kind="generation",
+                path="chat/completions",
+                bytes=1,
+                found=[],
+            )
+            db.add(r)
+            db.flush()
+            ids[name] = r.id
+    for statement in ("DELETE FROM model_requests", "UPDATE model_requests SET bytes = 2"):
+        with pytest.raises(DBAPIError, match="immutable"), session_scope() as db:
+            db.execute(text(statement))  # a fresh record cannot be made to disappear
+
+    api.put("/workspace/retention", {"trace_retention_days": 30})
+    from agentrel_api.modules.tracing.retention import handle_sweep
+
+    handle_sweep(None)
+    with session_scope() as db:
+        assert set(db.scalars(select(ModelRequest.id))) == {ids["new"], ids["run"]}
+    assert _audit(api, "traces.expire")[0]["data"]["model_requests"] == 1

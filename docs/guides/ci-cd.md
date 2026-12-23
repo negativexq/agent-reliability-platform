@@ -5,7 +5,9 @@ Configure `AGENTREL_API_URL` and `AGENTREL_API_KEY`. Create the key in **Setting
 keys** with the access **CI**, or with
 `uv run python -m agentrel_api.seed create-key ci@example.com engineer --use ci --days 90`. It runs
 evaluations and asks the gate, and it can never approve a release
-([ADR-0032](../adr/0032-keys-that-hold-less-than-their-member.md)).
+([ADR-0032](../adr/0032-keys-that-hold-less-than-their-member.md)). It can apply a policy and scenarios
+from git but not approve them: after a change of either, the first deployment to production waits until a
+reviewer has read it ([why](deployments.md#a-policy-and-tests-a-second-person-has-read)).
 
 ```bash
 agentrel --json test run --agent customer-service --version 2.0.1 --suite cs-regression \
@@ -36,7 +38,9 @@ policy with `security.require_canary_log_scan` can decide on it: scan after `tes
 When the platform signs decisions, a later job (or another organization's pipeline) can check
 the release without an API key: `agentrel release attestation --release <id> -o
 decision.intoto.json` saves it, and `agentrel attestation verify decision.intoto.json --key
-<id>=<public key> --artifact <digest>` exits 0 only for a PASS about that artifact, 1 otherwise
+<id>=<public key> --artifact <digest> --withdrawals withdrawals.json` exits 0 only for a PASS about that
+artifact that nobody took back, 1 otherwise. `agentrel attestation withdrawals -o withdrawals.json` makes the
+list; it counts for seven days
 ([signed release decisions](deployments.md#signed-release-decisions)).
 
 A nightly job can also keep a signed checkpoint of the audit log, so that a rewritten log is noticed:
