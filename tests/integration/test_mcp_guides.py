@@ -4,6 +4,8 @@ skills and the guide, and the tools that close the loop from a finding to a test
 import hashlib
 import json
 import re
+import time
+import uuid
 
 import pytest
 import yaml
@@ -144,6 +146,53 @@ def test_the_agent_in_the_skill_can_be_tested():
             assert span["attributes"]["tool.name"] == "refund"
         state = bot.get(f"{base}/sessions/s1/state").json()
         assert "O-1" in json.dumps(state) and json.dumps(state).count("order_id") == 1
+
+
+def test_a_trace_written_as_the_skill_says_is_understood(client, api):
+    """The environment, the header and the attribute names that `connect-agent` gives."""
+    text = skills.get("connect-agent").text
+    [path] = re.findall(r"OTEL_EXPORTER_OTLP_ENDPOINT=<api>(\S+?)`", text)
+    [(header, scheme)] = re.findall(r'OTEL_EXPORTER_OTLP_HEADERS="(\w+)=(\w+) <telemetry key>"', text)
+    for name in ("openinference.span.kind", "input.value", "output.value", "`AGENT`", "`TOOL`"):
+        assert name in text, name
+    agent = api.post("/agents", {"slug": "told", "name": "t", "risk_level": "low", "agent_type": "rag"})
+    adapter = {"type": "sdk", "base_url": "http://localhost:8200"}
+    api.post(f"/agents/{agent['id']}/versions", {"version": "1.0.0", "adapter_config": adapter})
+    key = api.post("/api-keys", {"name": "t", "telemetry_agent": "told"})["key"]
+    trace_id = uuid.uuid4().hex
+
+    def span(name, span_id, parent=None, **attrs):
+        kv = [{"key": k.replace("__", "."), "value": {"stringValue": v}} for k, v in attrs.items()]
+        now = str(time.time_ns())
+        times = {"startTimeUnixNano": now, "endTimeUnixNano": now}
+        up = {"parentSpanId": parent} if parent else {}
+        return {"traceId": trace_id, "spanId": span_id, "name": name, "attributes": kv, **times, **up}
+
+    turn = span("turn", "a" * 16, openinference__span__kind="AGENT", input__value="hi", output__value="done")
+    call = span(
+        "x",
+        "b" * 16,
+        "a" * 16,
+        openinference__span__kind="TOOL",
+        tool__name="refund",
+        tool__status="completed",
+        tool__arguments='{"order_id": "A-1"}',
+    )
+
+    def send(**about):
+        kv = [{"key": k.replace("_", "."), "value": {"stringValue": v}} for k, v in about.items()]
+        body = {"resourceSpans": [{"resource": {"attributes": kv}, "scopeSpans": [{"spans": [turn, call]}]}]}
+        return client.post(f"{path}/v1/traces", headers={header: f"{scheme} {key}"}, json=body)
+
+    assert send(service_name="told").status_code == 403  # as the skill says: no version, refused
+    sent = send(service_name="told", service_version="1.0.0")
+    assert sent.status_code == 202, sent.text
+    err, seen = tool(client, "get_trace", trace_id=trace_id, include_messages=True)
+    assert not err, seen
+    got = recorded(seen)
+    kinds = {s["name"]: s["kind"] for s in api.get(f"/traces/{trace_id}")["spans"]}
+    assert sorted(kinds.values()) == ["agent", "tool"], kinds
+    assert "refund" in json.dumps(got) and "A-1" in json.dumps(got) and "done" in json.dumps(got)
 
 
 def test_a_test_goes_into_a_suite_and_nothing_comes_out_of_it(client, api):

@@ -76,8 +76,13 @@ Write the first scenarios for what must never happen (`write-scenario`), put the
 
 - Send its spans over OpenTelemetry to `<api>/api/v1/otlp`, with `service.name` = the agent's slug and `service.version` =
   a registered version. A trace that names no registered version reaches no monitor.
-- The key for it is a telemetry key: **Settings → API keys**, *Only send traces of <agent>*. It can do nothing else.
-- Put the user's message and the agent's answer on the root span. Mask personal data before it leaves the agent.
+- The key for it is a telemetry key: **Settings → API keys**, *Only send traces of <agent>*. It can do nothing else, and
+  a trace that names no registered version is refused with it.
+  The standard exporters read both from the environment: `OTEL_EXPORTER_OTLP_ENDPOINT=<api>/api/v1/otlp` and
+  `OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer <telemetry key>"`.
+- Put the user's message and the agent's answer on the root span, as `input.value` and `output.value`. Say what a span is with
+  `openinference.span.kind`: `AGENT` for the turn, `TOOL` for a call, which has the same `tool.*` attributes as in a test.
+  Mask personal data before it leaves the agent.
 - `search_traces` with the agent shows whether they arrive. Then a person makes a monitor: **Monitors → New monitor**.
 
 ## 4. Enforce rules on its tools
