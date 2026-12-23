@@ -11,6 +11,12 @@ from agentrel_api.core.canonical import sha256_digest
 from agentrel_api.core.errors import Conflict, NotFound, ValidationFailed
 from agentrel_api.modules.agents.models import Agent
 from agentrel_api.modules.audit.service import record
+from agentrel_api.modules.scenarios.approvals import (
+    approval_out,
+    content_digest,
+    note_change,
+    suites_approved,
+)
 from agentrel_api.modules.scenarios.models import (
     Scenario,
     ScenarioVersion,
@@ -214,6 +220,7 @@ def create_suite(
         db.rollback()
         raise Conflict(f"suite '{slug}' already exists") from exc
     db.add_all(SuiteScenario(suite_id=suite.id, scenario_id=i) for i in scenario_ids)
+    note_change(db, p, suite)
     record(
         db,
         p,
@@ -230,6 +237,11 @@ def set_suite_scenarios(
     db: Session, p: Principal, suite: TestSuite, ids: list[UUID], slugs: list[str]
 ) -> None:
     scenario_ids = _scenario_ids(db, p, ids, slugs)
+    # one at a time with an approval, which is for the scenarios its reviewer saw
+    db.execute(select(TestSuite.id).where(TestSuite.id == suite.id).with_for_update())
+    before = db.scalars(select(SuiteScenario.scenario_id).where(SuiteScenario.suite_id == suite.id)).all()
+    if set(before) != set(scenario_ids):
+        note_change(db, p, suite)
     db.execute(delete(SuiteScenario).where(SuiteScenario.suite_id == suite.id))
     db.add_all(SuiteScenario(suite_id=suite.id, scenario_id=i) for i in scenario_ids)
     record(
@@ -243,8 +255,9 @@ def suite_out(db: Session, suite: TestSuite) -> dict[str, Any]:
 
 
 def suites_out(db: Session, suites: Sequence[TestSuite]) -> list[dict[str, Any]]:
-    """Suites with their scenarios at the latest version, in one query for the whole list."""
+    """Suites with their scenarios at the latest version, in the same queries for any number."""
     by_suite: dict[UUID, list[dict[str, Any]]] = {s.id: [] for s in suites}
+    contents: dict[UUID, list[tuple[str, str]]] = {s.id: [] for s in suites}
     if suites:
         rows = db.execute(
             select(SuiteScenario.suite_id, Scenario, ScenarioVersion)
@@ -259,6 +272,9 @@ def suites_out(db: Session, suites: Sequence[TestSuite]) -> list[dict[str, Any]]
         ).all()
         for suite_id, sc, sv in rows:
             by_suite[suite_id].append(scenario_out(sc, sv))
+            contents[suite_id].append((sc.slug, sv.digest))
+    digests = {i: content_digest(c) for i, c in contents.items()}
+    approved = suites_approved(db, digests.items())
     return [
         {
             "id": s.id,
@@ -268,6 +284,8 @@ def suites_out(db: Session, suites: Sequence[TestSuite]) -> list[dict[str, Any]]
             "agent_id": s.agent_id,
             "created_at": s.created_at,
             "scenarios": by_suite[s.id],
+            "digest": digests[s.id],
+            "approval": approval_out(approved.get((s.id, digests[s.id]))),
         }
         for s in suites
     ]

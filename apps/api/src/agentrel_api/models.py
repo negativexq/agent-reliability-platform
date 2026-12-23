@@ -47,6 +47,7 @@ from agentrel_api.modules.scenarios.models import (
     Scenario,
     ScenarioVersion,
     SuiteScenario,
+    TestApproval,
     TestSuite,
 )
 from agentrel_api.modules.security.models import CanaryScan, SecurityFinding
@@ -90,6 +91,7 @@ __all__ = [
     "Scenario",
     "ScenarioVersion",
     "SuiteScenario",
+    "TestApproval",
     "TestSuite",
     "Span",
     "Trace",

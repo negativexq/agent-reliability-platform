@@ -327,9 +327,11 @@ Stated plainly so nobody mistakes them for features.
   can pass and be signed. New production and on-premise environments refuse it until a second person has
   approved that version ([ADR-0035](adr/0035-a-policy-a-reviewer-has-read.md)). Environments made before
   migration 0044, staging, and those where an admin turned it off accept any policy; their page says so.
-- **Tests are not approved like policies.** The same key can write scenarios. Whoever has it can leave out
-  an assertion, and an approved policy still passes. `required_suites`, and `min_cases` and `cover` on a
-  critical constraint, make that harder.
+- **Whoever may write a test can weaken it**, in the same way. New production and on-premise environments
+  accept only tests that a second person has read, exactly as they ran
+  ([ADR-0036](adr/0036-tests-a-reviewer-has-read.md)); environments from before migration 0045 accept any.
+  The prompt and model of an LLM judge, the baseline run and the number of repeats are not part of that
+  approval. Two people who agree can pass anything.
 - **Members join through links, not email** (ADR-0027): the admin passes on the invite or
   password link themselves. A person belongs to one workspace. Removing a member revokes every
   API key they own in it, including telemetry and gateway keys: issue those under a service

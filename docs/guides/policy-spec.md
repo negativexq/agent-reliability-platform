@@ -5,7 +5,7 @@ Policies are YAML, parsed into `PolicyDefinition`
 are no expressions, no `eval`, no code. Unknown keys and unknown metrics are rejected.
 Each saved change creates an immutable policy version; release decisions reference the
 exact version they used. A reviewer who did not write a version can approve it, and an environment can
-take only approved ones ([deployments](deployments.md#a-policy-a-second-person-has-read)).
+take only approved ones ([deployments](deployments.md#a-policy-and-tests-a-second-person-has-read)).
 
 ```yaml
 id: high-risk-financial-agent

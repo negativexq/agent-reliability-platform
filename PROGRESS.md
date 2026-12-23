@@ -1567,6 +1567,15 @@ Checks: full pytest and 14 browser tests pass; CI green through 7b4b09f.
 - **The guardrail policy in Cedar (ADR-0034, stage 3).** `agentrel policy export --cedar` writes the tool rules
   in an open policy language. Our engine and the real Cedar engine agree on 10,000 generated calls, and 83 of 85
   mistakes made in the translation on purpose are noticed (the other two change nothing).
+- **Tests a reviewer has read (ADR-0036).** A pipeline's key could take a check out of a scenario, or a
+  scenario out of a suite, and the defective version passed under a policy nobody touched. Production now
+  asks that a second person has read exactly what ran. Whoever wrote or chose any of what is new cannot
+  approve it, also when a colleague edited it afterwards.
+- **What a session has seen survives a restart of the gateway (ADR-0034).** A restart gave every session a
+  clean start: private data read before it no longer counted. The state is now on disk; a file that cannot be
+  read means unknown, and unknown is blocked.
+- **"There is no such order" is an answer.** A lookup's 404 counts as completed where the gateway's operator
+  says so for that route, and the receipt says it was a 404.
 - **Two account numbers that were one.** Translating `eq` showed that the engine compared numbers as floats: a
   rule, and an approval, for an account number of twenty digits also held for the next one. `not_in [5]` let
   `"5"` through and `true` was 1. There is now one definition of equal, for the engine, approvals and evaluators.

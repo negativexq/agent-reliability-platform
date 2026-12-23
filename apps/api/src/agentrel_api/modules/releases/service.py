@@ -31,6 +31,7 @@ from agentrel_api.modules.policies.service import approvals_of
 from agentrel_api.modules.releases.attestation import sign_decision
 from agentrel_api.modules.releases.gate import GateDecision, Review, decide, evidence_document
 from agentrel_api.modules.releases.models import Release, ReleaseDecision, ReleaseReview
+from agentrel_api.modules.scenarios.approvals import release_tests, run_suite
 from agentrel_api.modules.security.service import policy_security_context
 
 
@@ -361,6 +362,9 @@ def evaluate_release(db: Session, p: Principal, rel: Release) -> ReleaseDecision
                 "id": str(r.id),
                 "status": r.status,
                 "suite_id": str(r.suite_id) if r.suite_id else None,
+                # which scenarios ran, as one digest, and whether the run added faults of its own
+                "suite": run_suite(db, r.id) if r.suite_id else None,
+                "faults": len((r.config or {}).get("faults") or []),
                 "dataset_version": {"id": str(dv.id), "version": dv.version, "digest": dv.content_digest}
                 if dv
                 else None,
@@ -369,6 +373,14 @@ def evaluate_release(db: Session, p: Principal, rel: Release) -> ReleaseDecision
                 "finished_at": r.finished_at.isoformat() if r.finished_at else None,
             }
         )
+    # as it was when this was decided; an environment asks again (ADR-0036)
+    for tested in release_tests(db, run_evidence):
+        if (a := tested["approval"]) is not None:
+            a = {"reviewer": a["reviewer"], "at": a["at"].isoformat()}
+        r_ev = next(r for r in run_evidence if r["id"] == tested["run_id"])
+        part = r_ev["suite" if tested["kind"] == "suite" else "dataset_version"]
+        if part is not None:  # a run that ended before it ran anything has no content to approve
+            part["approval"] = a
     approval = approvals_of(db, [pv.id]).get(pv.id)
     evidence, digest = evidence_document(
         release={"id": str(rel.id), "name": rel.name, "artifact_digest": rel.artifact_digest},

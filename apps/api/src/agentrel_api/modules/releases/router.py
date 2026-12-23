@@ -16,6 +16,7 @@ from agentrel_api.modules.policies.models import Policy, PolicyVersion
 from agentrel_api.modules.policies.service import approval_out, approvals_of
 from agentrel_api.modules.releases import attestation, service
 from agentrel_api.modules.releases.models import Release, ReleaseDecision, ReleaseReview
+from agentrel_api.modules.scenarios.approvals import release_tests
 
 router = APIRouter(tags=["releases"])
 
@@ -103,6 +104,7 @@ def release_out(
             out["policy"]["approval"] = approval_out(approvals_of(db, [pv.id]).get(pv.id))
         if latest:
             out["decision"]["completeness"] = completeness(latest)
+            out["tests"] = release_tests(db, (latest.evidence or {}).get("evaluation_runs") or [])
         from agentrel_api.modules.evaluations.models import EvaluationRun
 
         ids = [UUID(str(r)) for r in rel.evaluation_run_ids] + (

@@ -28,6 +28,7 @@ platform deploys by (`{"sha256": "…"}`), not a registry manifest digest.
 | `release` | `id`, `name`, and `decisionId`: the decision this statement signs. |
 | `agent` | `slug` and `version`. |
 | `policy` | `slug`, `version` and `digest` of the policy version applied, and `approvedAt`: when a reviewer had approved that version, or null when nobody had at the time of the decision. Decisions from before 2026-12-23 do not have the field. |
+| `tests` | `runs`: how many evaluation runs the decision rests on; `approved`: how many of them ran only tests that a reviewer had approved at the time of the decision. Decisions from before 2026-12-23 do not have the field. |
 | `evidence` | `digest` of the evidence document (`GET /releases/{id}/evidence`) and the gate's `fingerprint`, which reviews are bound to. |
 | `rules` | Every rule with its `status` (`PASS`, `FAIL`, `MISSING_EVIDENCE`, `INCONCLUSIVE`, `NOT_APPLICABLE`). |
 | `reviews` | How many reviews `approved` and `rejected` it. Reviewers are not named. |

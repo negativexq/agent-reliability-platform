@@ -200,6 +200,10 @@ function EnvCard({ env, onDeploy }: { env: any; onDeploy: () => void }) {
           <dd className="font-medium text-muted">{!gated ? "—" : env.require_approved_policy ? "approved only" : "any"}</dd>
         </div>
         <div className="flex items-center justify-between gap-2">
+          <dt className="text-faint">Tests</dt>
+          <dd className="font-medium text-muted">{!gated ? "—" : env.require_approved_tests ? "approved only" : "any"}</dd>
+        </div>
+        <div className="flex items-center justify-between gap-2">
           <dt className="text-faint">Promotes from</dt>
           <dd className="font-medium text-muted">{env.promote_from ?? "—"}</dd>
         </div>
@@ -248,7 +252,7 @@ export function EnvironmentDetail() {
             </Panel>
             <div className="space-y-4">
               <Panel title="Serving"><Serving d={e.active} />{e.active && <div className="mt-2"><Link className="text-info hover:underline" to={`/deployments/${e.active.id}`}>Open deployment →</Link></div>}</Panel>
-              {e.gate === "release" && <PolicyRequirement env={e} />}
+              {e.gate === "release" && <><Requirement env={e} kind="policy" /><Requirement env={e} kind="tests" /></>}
               <Panel title="Target (operator configuration)">
                 {e.target.missing ? <ErrorState error={new Error(`target ${e.target.name} is not configured on the server`)} /> : (
                   <KV items={[
@@ -273,26 +277,42 @@ export function EnvironmentDetail() {
   );
 }
 
-/** Whether the environment takes only a release decided under an approved policy (ADR-0035). */
-function PolicyRequirement({ env }: { env: any }) {
+const REQUIREMENTS = {
+  policy: {
+    field: "require_approved_policy", title: "Release policy", any: "any policy", accept: "Accept any policy", require: "Require an approved policy",
+    on: "A release ships here only when a reviewer who did not write its policy approved that version of it. A rollback is not held up.",
+    off: "Any policy is accepted: a release that passes a policy nobody else has read ships here.",
+    warning: "Whoever may write a policy, a pipeline's key included, can then loosen it and ship a release that passes it. No second person takes part.",
+    done: ["Only approved policies are accepted now", "Any policy is accepted now"],
+  },
+  tests: {
+    field: "require_approved_tests", title: "Release tests", any: "any tests", accept: "Accept any tests", require: "Require approved tests",
+    on: "A release ships here only when a reviewer read the scenarios and datasets it was decided on, exactly as they ran. A rollback is not held up.",
+    off: "Any tests are accepted: a release that passes a test nobody else has read ships here.",
+    warning: "Whoever may write a scenario, a pipeline's key included, can then take a check out of it and ship a release that passes. No second person takes part.",
+    done: ["Only approved tests are accepted now", "Any tests are accepted now"],
+  },
+} as const;
+
+/** Whether the environment takes only a release whose policy (ADR-0035) or tests (ADR-0036) were read. */
+function Requirement({ env, kind }: { env: any; kind: keyof typeof REQUIREMENTS }) {
   const me = useMe();
   const qc = useQueryClient();
-  const on = env.require_approved_policy;
+  const t = REQUIREMENTS[kind];
+  const on = env[t.field];
   const save = useMutation({
-    meta: { success: on ? "Any policy is accepted now" : "Only approved policies are accepted now" },
-    mutationFn: () => api(`/environments/${env.slug}`, { method: "PATCH", json: { require_approved_policy: !on } }),
+    meta: { success: t.done[on ? 1 : 0] },
+    mutationFn: () => api(`/environments/${env.slug}`, { method: "PATCH", json: { [t.field]: !on } }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["environment", env.slug] }); qc.invalidateQueries({ queryKey: ["environments"] }); },
   });
   const change = async () => {
-    if (!on || await confirmAction({ title: `Accept any policy in ${env.name}?`, body: "Whoever may write a policy, a pipeline's key included, can then loosen it and ship a release that passes it. No second person takes part.", confirmLabel: "Accept any policy" })) save.mutate();
+    if (!on || await confirmAction({ title: `${t.accept} in ${env.name}?`, body: t.warning, confirmLabel: t.accept })) save.mutate();
   };
   return (
-    <Panel title="Release policy" actions={<Badge tone={on ? "pass" : "warn"}>{on ? "approved only" : "any policy"}</Badge>}>
-      <p className="text-muted">{on
-        ? "A release ships here only when a reviewer who did not write its policy approved that version of it. A rollback is not held up."
-        : "Any policy is accepted: a release that passes a policy nobody else has read ships here."}</p>
+    <Panel title={t.title} actions={<Badge tone={on ? "pass" : "warn"}>{on ? "approved only" : t.any}</Badge>}>
+      <p className="text-muted">{on ? t.on : t.off}</p>
       {me.data?.role === "admin"
-        ? <div className="mt-3"><Button size="sm" onClick={change} disabled={save.isPending}>{on ? "Accept any policy" : "Require an approved policy"}</Button></div>
+        ? <div className="mt-3"><Button size="sm" onClick={change} disabled={save.isPending}>{on ? t.accept : t.require}</Button></div>
         : <p className="mt-2 text-xs text-faint">An admin can change this.</p>}
       {save.error && <div className="mt-3"><ErrorState error={save.error} /></div>}
     </Panel>
@@ -319,6 +339,7 @@ export function DeployDialog({ env, release, onClose }: { env?: string; release?
   const versions = (agent.data?.versions ?? []) as any[];
   const version = versions.find((v) => v.id === versionId);
   const candidates = ((releases.data ?? []) as any[]).filter((r) => r.agent_version?.id === versionId);
+  const unread = unreadTests(release);
   const lowRole = target && me.data && ROLE_RANK[me.data.role]! < ROLE_RANK[target.required_role]!;
   const submit = useMutation({
     mutationFn: () => post("/deployments", {
@@ -378,6 +399,9 @@ export function DeployDialog({ env, release, onClose }: { env?: string; release?
         {release && target?.require_approved_policy && release.policy && !release.policy.approval && (
           <p className="text-xs text-warn">{target.name} takes only an approved policy, and nobody has approved <PolicyLink policy={release.policy} />. The request will be recorded and blocked by the <span className="mono">policy_approved</span> check.</p>
         )}
+        {target?.require_approved_tests && unread.length > 0 && (
+          <p className="text-xs text-warn">{target.name} takes only approved tests, and nobody has approved {unread.map((t, i) => <span key={`${t.kind}-${t.id}`}>{i > 0 && ", "}<TestLink test={t} /></span>)} as this release ran {unread.length === 1 ? "it" : "them"}. The request will be recorded and blocked by the <span className="mono">tests_approved</span> check.</p>
+        )}
         {lowRole && <p className="text-xs text-warn">Deploying to {target.slug} requires the {target.required_role} role; your key is {me.data.role}.</p>}
         {submit.error && <ErrorState error={submit.error} />}
         <div className="flex justify-end gap-2">
@@ -391,14 +415,24 @@ export function DeployDialog({ env, release, onClose }: { env?: string; release?
 
 // ------------------------------------------------------------------------------ deployment detail
 
+/** The release's tests that nobody has approved, each once. */
+function unreadTests(release: any): any[] {
+  const open = (release?.tests ?? []).filter((t: any) => t.problem || !t.approval);
+  return open.filter((t: any, i: number) => open.findIndex((x: any) => x.kind === t.kind && x.id === t.id) === i);
+}
+
+function TestLink({ test }: { test: any }) {
+  return <Link className="mono underline" to={test.kind === "suite" ? `/suites?review=${test.id}` : `/datasets/${test.id}`}>{test.name}</Link>;
+}
+
 function PolicyLink({ policy }: { policy: { id: string; slug: string; version: number } }) {
   return <Link className="mono underline" to={`/policies/${policy.id}?version=${policy.version}`}>{policy.slug} v{policy.version}</Link>;
 }
 
-/** What a check found; the policy one leads to the version somebody has to read. */
+/** What a check found; one about an approval leads to what somebody has to read. */
 function CheckDetail({ check }: { check: any }) {
   const p = check.data?.policy;
-  return <>{check.detail}{p && check.status !== "PASS" && <>. <Link className="text-info underline" to={`/policies/${p.id}?version=${p.version}`}>Open {p.slug} v{p.version}</Link></>}</>;
+  return <>{check.detail}{p && check.status !== "PASS" && <>. <Link className="text-info underline" to={`/policies/${p.id}?version=${p.version}`}>Open {p.slug} v{p.version}</Link></>}{check.status !== "PASS" && (check.data?.tests ?? []).filter((t: any) => t.id).map((t: any) => <span key={`${t.kind}-${t.id}`}>. <span className="text-info">Open <TestLink test={t} /></span></span>)}</>;
 }
 
 const CHECK_TONE: Record<string, string> = { PASS: "text-pass", FAIL: "text-fail", REVIEW: "text-warn", WARN: "text-warn" };

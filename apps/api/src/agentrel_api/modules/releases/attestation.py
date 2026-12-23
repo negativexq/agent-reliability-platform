@@ -67,6 +67,20 @@ def behavior_evaluated(evidence: dict[str, Any]) -> tuple[dict[str, dict[str, st
     return out, without
 
 
+def tests_read(evidence: dict[str, Any]) -> dict[str, int]:
+    """How many of the runs tested what a reviewer had read when this was decided (ADR-0036)."""
+    runs = evidence.get("evaluation_runs") or []
+    read = 0
+    for r in runs:
+        parts = [
+            r[k]
+            for k, asked in (("suite", "suite_id"), ("dataset_version", "dataset_version"))
+            if r.get(asked)
+        ]
+        read += bool(parts) and not r.get("faults") and all((p or {}).get("approval") for p in parts)
+    return {"runs": len(runs), "approved": read}
+
+
 def sign_decision(
     *,
     decision_id: str,
@@ -102,6 +116,7 @@ def sign_decision(
             "digest": pol["digest"],
             "approvedAt": (pol.get("approval") or {}).get("at"),  # the reviewer is not named
         },
+        "tests": tests_read(evidence),
         "evidence": {"digest": evidence_digest, "fingerprint": evidence["fingerprint"]},
         "rules": [{"rule": r.get("rule"), "status": r.get("status")} for r in rule_results],
         "reviews": {

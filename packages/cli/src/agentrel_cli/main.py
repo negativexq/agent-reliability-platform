@@ -280,6 +280,43 @@ def junit_xml(run: dict[str, Any], executions: list[dict[str, Any]]) -> str:
     return '<?xml version="1.0" encoding="UTF-8"?>\n' + ElementTree.tostring(suite, "unicode") + "\n"
 
 
+@test_app.command("approve")
+def test_approve(
+    suite: Annotated[str, typer.Argument(help="test suite slug, or a dataset's with --dataset")],
+    dataset: Annotated[bool, typer.Option("--dataset", help="the latest version of a dataset")] = False,
+    show: Annotated[bool, typer.Option("--show", help="only show what is new since it was read")] = False,
+    withdraw: Annotated[bool, typer.Option("--withdraw", help="take the approval back")] = False,
+    comment: str = "",
+) -> None:
+    """Say that you have read what a suite runs, or take that back (reviewer role; nobody who wrote or
+    chose something that is new in it)."""
+    api = state.api
+    try:
+        if dataset:
+            latest = api.by_slug("/datasets", suite, "dataset").get("latest_version")
+            if latest is None:
+                raise ApiError(404, f"dataset {suite} has no version")
+            path = f"/dataset-versions/{latest['id']}/approval"
+        else:
+            path = f"/test-suites/{api.by_slug('/test-suites', suite, 'suite')['id']}/approval"
+        now = api.get(path)
+        lines = [
+            f"  {kind:8} {c['key']}" + (f" v{c['from']} -> v{c['to']}" if c.get("from") else "")
+            for kind in ("added", "removed", "changed")
+            for c in now["changes"][kind]
+        ]
+        read = f"approved by {now['approval']['reviewer']}" if now["approval"] else "not approved"
+        if show:
+            out(now, "\n".join([f"{suite}: {now['count']} tests, {read}", *lines]))
+            return
+        body = {"verdict": "withdraw" if withdraw else "approve", "comment": comment}
+        res = api.post(path, body if dataset else {**body, "digest": now["digest"]})
+    except ApiError as exc:
+        fail(str(exc))
+        return
+    out(res, "\n".join([*lines, f"{suite}: " + ("approval withdrawn" if withdraw else "approved")]))
+
+
 @test_app.command("run")
 def test_run(
     agent: Annotated[str, typer.Option(help="agent slug")],
@@ -472,6 +509,8 @@ def env_list() -> None:
         gate = "release gate" if e["gate"] == "release" else "no gate"
         if e.get("require_approved_policy"):
             gate += ", approved policy"
+        if e.get("require_approved_tests"):
+            gate += ", approved tests"
         frm = f", from {e['promote_from']}" if e["promote_from"] else ""
         lines.append(
             f"{e['slug']:14} {e['kind']:12} {gate}{frm:18} target {e['target']['name']:18} {serving}"

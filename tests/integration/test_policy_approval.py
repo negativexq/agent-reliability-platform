@@ -52,6 +52,8 @@ def shop(api, worker, deploy_env, monkeypatch):  # noqa: F811
     monkeypatch.setattr(demo, "DEMO_ENVIRONMENTS", [ENVS[1], production])
     demo.setup(api, Path(__file__).resolve().parents[2], AGENT_URL, BACKEND_URL, log=lambda *_: None)
     demo.setup_release(api, Path("."), AGENT_URL, BACKEND_URL, log=lambda *_: None)
+    # its tests are the subject of ADR-0036 (test_test_approval.py)
+    api.request("PATCH", "/environments/production", json={"require_approved_tests": False})
     suite = api.by_slug("/test-suites", "cs-regression", "suite")
     return _run_on(api, worker, "5.1.1", suite["id"])["id"]
 

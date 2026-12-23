@@ -111,6 +111,9 @@ later with **Choose scenarios**, or use `POST /api/v1/test-suites` and
 `PUT /api/v1/test-suites/{id}/scenarios`. Start a run from the agent's page (**Run evaluation**)
 or with `agentrel test run`.
 
+An environment can ask that a reviewer has read the suite as it ran. **Approval** on the suite shows what is
+new since then ([deployments](deployments.md#a-policy-and-tests-a-second-person-has-read)).
+
 ## Several conversations at once
 
 Some defects need two conversations: both see an order as refundable, both refund it. Put

@@ -17,6 +17,7 @@ Only tables for implemented modules exist (§33). All workspace-owned rows carry
 | `traces` / `spans` | W3C ids; span kinds agent/llm/tool/retrieval/approval/guardrail/backend/internal. | insert-only |
 | `policies` / `policy_versions` | YAML + parsed definition + digest. | versions **immutable** |
 | `policy_approvals` | A reviewer approved a policy version (its digest), or withdrew that; the last row counts (ADR-0035). | **append-only** |
+| `test_approvals` | A reviewer approved what a suite runs (the digest of its scenario versions) or a dataset version, or withdrew that; and who changed a suite's choice of scenarios (ADR-0036). | **append-only** |
 | `releases` | Candidate: agent version, artifact digest, policy version, run ids, baseline. | frozen after creation |
 | `release_decisions` | Decision, per-rule results, evidence document, evidence digest. | **immutable** (append-only) |
 | `release_reviews` | Human approval/rejection bound to release + decision + artifact digest. | **immutable** |

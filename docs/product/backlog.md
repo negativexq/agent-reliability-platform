@@ -85,7 +85,8 @@ Future = documented, not exposed in UI until built.
 - [x] One test that calls every rule, evaluator and gateway decision with missing evidence
 - [x] Environments that accept only a policy a reviewer approved
       ([ADR-0035](../adr/0035-a-policy-a-reviewer-has-read.md))
-- [ ] The same for test suites: a suite whose content a reviewer approved
+- [x] The same for test suites and datasets: what ran is what a reviewer approved
+      ([ADR-0036](../adr/0036-tests-a-reviewer-has-read.md))
 - [x] A verified end user at the tool gateway ([ADR-0034](../adr/0034-who-a-tool-call-is-for.md), stage 1)
 - [x] The chain of delegation in receipts, and a check that rights only get narrower (stage 2)
 - [x] Risk across a session: private data, untrusted content and sending out (stage 4)
@@ -115,7 +116,7 @@ Future = documented, not exposed in UI until built.
       on-premise manifests ([ADR-0025](../adr/0025-signed-release-attestations.md))
 - [ ] Registry push/pull, image signatures (cosign) and SBOM checks
 - [ ] Kubernetes / Compose adapters, multi-replica and traffic shifting (canary)
-- [ ] Periodic health monitoring (Phase 6), migration compatibility metadata
+- [ ] Migration compatibility metadata
 
 ## Phase 6 — Production operations (in progress)
 - [x] Sampled online evaluation (monitors, deterministic sampling, immutable results)
@@ -124,7 +125,8 @@ Future = documented, not exposed in UI until built.
 - [x] Synthetic production traffic tool for the demo
 - [x] Alert delivery (webhooks, e-mail, Slack) and notification rules (ADR-0019)
 - [x] Incidents grouping findings, with timeline and owner (ADR-0020)
-- [ ] Periodic deployment health monitoring with auto-rollback (deferred)
+- [x] The health of a deployment is asked again every few minutes, with an alert
+- [ ] Roll back by itself when a deployment becomes unhealthy later (deferred)
 - [x] Monitoring dashboards per monitor (failure rate over time)
 
 ## Phase 7 — Hardening
@@ -143,7 +145,7 @@ Sessions/SSO, rate limits, retention, load tests, backup/restore, on-prem guide.
       category is inconclusive, on the security page and in `owasp_agentic:*` release rules;
       `attestation verify` refuses to pass without the artifact (and the tested behavior),
       `--signature-only` for audits
-- [ ] Tool gateway with signed receipts ([ADR-0021](../adr/0021-tool-gateway-and-signed-receipts.md)):
+- [x] Tool gateway with signed receipts ([ADR-0021](../adr/0021-tool-gateway-and-signed-receipts.md)):
       receipts and ingest, the gateway service, `authenticated` evidence and the
       receipt-to-trace match, monitors and alerts over receipts, the gateway list in the
       console, MCP tool calls with the gateway as OAuth client (all done,

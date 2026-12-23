@@ -31,7 +31,7 @@ def test_a_reviewer_reads_the_policy_that_held_up_a_deployment(
 
     # the person who asks is told before asking, and the refusal leads to the version
     admin_page.goto(f"/releases/{rel['id']}")
-    expect(admin_page.get_by_text("not approved")).to_be_visible()
+    expect(admin_page.get_by_text("not approved").first).to_be_visible()  # the policy; its tests follow
     admin_page.get_by_role("button", name="Deploy…").click()
     dialog = admin_page.get_by_role("dialog", name="Request deployment")
     dialog.get_by_label("Environment", exact=True).click()
@@ -66,7 +66,7 @@ def test_a_reviewer_reads_the_policy_that_held_up_a_deployment(
 
 def test_an_admin_decides_what_an_environment_accepts(admin_page, reviewer_page, api, shop):  # noqa: F811
     reviewer_page.goto("/environments/production")
-    expect(reviewer_page.get_by_text("An admin can change this.")).to_be_visible()
+    expect(reviewer_page.get_by_text("An admin can change this.").first).to_be_visible()
     page = admin_page
     page.goto("/environments/production")
     page.get_by_role("button", name="Accept any policy").click()

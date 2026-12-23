@@ -116,7 +116,9 @@ def _setup(api, monkeypatch):
     # production and on-premise take only a policy that a second person read (ADR-0035)
     second = api_for(api.http, REVIEWER)
     second.post(f"/policy-versions/{pol['latest']['id']}/approval", {"verdict": "approve"})
+    # ... and only tests that one read (ADR-0036)
     suite = api.by_slug("/test-suites", "cs-regression", "suite")
+    second.post(f"/test-suites/{suite['id']}/approval", {"verdict": "approve", "digest": suite["digest"]})
     return res, pol["latest"]["id"], suite["id"]
 
 

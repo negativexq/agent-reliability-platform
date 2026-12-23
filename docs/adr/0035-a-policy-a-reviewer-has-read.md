@@ -57,8 +57,8 @@ deployment after a change of the policy waits for a person, and the refusal says
 - **It does not close the tests.** A `ci` key can also write scenarios. Whoever has it can leave out an
   assertion instead of a rule, and the policy still passes. A policy can make that harder
   (`critical_constraints` with `min_cases` and `cover`, `required_suites`), and a comparison with a baseline
-  names the scenarios that changed. A suite whose content is approved like a policy is the next step, and
-  a decision of its own.
+  names the scenarios that changed. A suite whose content is approved like a policy is the next step:
+  [ADR-0036](0036-tests-a-reviewer-has-read.md), built the same day.
 - A team of one cannot approve its own policy. It turns the setting off, and the environment's page says so.
 - A full key of a reviewer can approve a policy, as it can approve a release (ADR-0032).
 - The demo gets one more step: its reviewer approves the policy before production.

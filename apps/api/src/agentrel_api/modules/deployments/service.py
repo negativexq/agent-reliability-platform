@@ -42,12 +42,17 @@ from agentrel_api.modules.policies.models import Policy, PolicyVersion
 from agentrel_api.modules.policies.service import approvals_of
 from agentrel_api.modules.releases.attestation import behavior_evaluated
 from agentrel_api.modules.releases.models import Release, ReleaseDecision
+from agentrel_api.modules.scenarios.approvals import release_tests
 from agentrel_api.workers import queue
 from agentrel_api.workers.queue import ClaimedJob
 
 log = logging.getLogger(__name__)
 
 SYSTEM = "system"
+
+
+# what a gated environment can ask a reviewer to have read (ADR-0035, ADR-0036)
+REQUIREMENTS = ("require_approved_policy", "require_approved_tests")
 
 
 # ----------------------------------------------------------------------------- helpers
@@ -165,8 +170,9 @@ def create_environment(db: Session, p: Principal, body: dict[str, Any]) -> Envir
     )
     if env.kind in ("staging", "production", "onprem") and env.gate != "release":
         raise ValidationFailed(f"a {env.kind} environment must be gated by a release decision")
-    asked = body.get("require_approved_policy")
-    env.require_approved_policy = env.kind in ("production", "onprem") if asked is None else asked
+    for name in REQUIREMENTS:
+        asked = body.get(name)
+        setattr(env, name, env.kind in ("production", "onprem") if asked is None else asked)
     _approval_needs_a_gate(env)
     db.add(env)
     db.flush()
@@ -178,7 +184,7 @@ def create_environment(db: Session, p: Principal, body: dict[str, Any]) -> Envir
         env.id,
         data={
             **{k: v for k, v in body.items() if k != "description"},
-            "require_approved_policy": env.require_approved_policy,
+            **{name: getattr(env, name) for name in REQUIREMENTS},
         },
     )
     db.commit()
@@ -186,18 +192,19 @@ def create_environment(db: Session, p: Principal, body: dict[str, Any]) -> Envir
 
 
 def _approval_needs_a_gate(env: Environment) -> None:
-    if env.require_approved_policy and env.gate != "release":
-        raise ValidationFailed("an environment without a release gate has no policy to approve")
+    if env.gate != "release" and any(getattr(env, name) for name in REQUIREMENTS):
+        raise ValidationFailed("an environment without a release gate has no policy or tests to approve")
 
 
-def require_approved_policy(db: Session, p: Principal, ref: str, wanted: bool) -> Environment:
-    """Whether the environment accepts only a release decided under an approved policy version."""
+def update_requirements(db: Session, p: Principal, ref: str, wanted: dict[str, bool]) -> Environment:
+    """What a reviewer must have read before a release may go to the environment."""
     env = get_environment(db, p, ref)
     db.refresh(env, with_for_update=True)
-    before = env.require_approved_policy
-    if before == wanted:
+    before = {name: getattr(env, name) for name in wanted if getattr(env, name) != wanted[name]}
+    if not before:
         return env
-    env.require_approved_policy = wanted
+    for name in before:
+        setattr(env, name, wanted[name])
     _approval_needs_a_gate(env)
     env.updated_at = utcnow()
     record(
@@ -208,8 +215,8 @@ def require_approved_policy(db: Session, p: Principal, ref: str, wanted: bool) -
         env.id,
         data={
             "slug": env.slug,
-            "before": {"require_approved_policy": before},
-            "after": {"require_approved_policy": wanted},
+            "before": before,
+            "after": {name: wanted[name] for name in before},
         },
     )
     db.commit()
@@ -345,6 +352,30 @@ def _policy_check(
     return _check("policy_approved", False, detail, **data)
 
 
+def _tests_check(db: Session, decision: ReleaseDecision, *, rollback: bool) -> dict[str, Any]:
+    """Whether a reviewer read the tests the release was decided on, asked now (ADR-0036)."""
+    tests = release_tests(db, (decision.evidence or {}).get("evaluation_runs") or [])
+    open_ = [t for t in tests if t["problem"] or t["approval"] is None]
+    data = {"tests": [{"kind": t["kind"], "id": t["id"], "name": t["name"]} for t in open_]}
+    if tests and not open_:
+        read = ", ".join(sorted({f"{t['name']} by {t['approval']['reviewer']}" for t in tests}))
+        return _check("tests_approved", True, f"the tests were approved: {read}")
+    problem = next((t for t in open_ if t["problem"]), None)
+    names = ", ".join(sorted({t["name"] for t in open_}))
+    if not tests:
+        detail = "the decision's evidence does not say which tests ran: evaluate the release again"
+    elif problem:
+        detail = f"{problem['name']}: {problem['problem']}"
+    else:
+        detail = (
+            f"no reviewer has approved {names} as this release ran it. Someone with the reviewer role who "
+            "did not write what is new in it approves it on its page; if it changed since, run it again"
+        )
+    if rollback:
+        return _check("tests_approved", "WARN", detail + " (not enforced for a rollback)", **data)
+    return _check("tests_approved", False, detail, **data)
+
+
 def gate_checks(
     db: Session,
     env: Environment,
@@ -420,6 +451,8 @@ def gate_checks(
                 )
                 if env.require_approved_policy:
                     checks.append(_policy_check(db, release, decision, rollback=rollback_of is not None))
+                if env.require_approved_tests:
+                    checks.append(_tests_check(db, decision, rollback=rollback_of is not None))
                 if behavior is not None:
                     checks.append(_behavior_check(decision, *behavior, rollback=rollback_of is not None))
     elif release is not None:
@@ -1247,7 +1280,7 @@ def environments_out(db: Session, envs: list[Environment]) -> list[dict[str, Any
                 "promote_from": src.slug if src else None,
                 "required_role": env.required_role,
                 "auto_rollback": env.auto_rollback,
-                "require_approved_policy": env.require_approved_policy,
+                **{name: getattr(env, name) for name in REQUIREMENTS},
                 "position": env.position,
                 "target": describe(env.target, t) if t else {"name": env.target, "missing": True},
                 "active": deployment_brief(db, active.get(env.id), refs),
