@@ -59,6 +59,52 @@ def test_a_failed_production_trace_becomes_a_regression_test_in_a_suite(
     assert "regression" in saved["slug"]
 
 
+# The editor above the menu loads on first use, and is taller than the text field that stands in for it.
+# When it came after the menu had opened, the menu closed (640) or stayed behind, away from its button (900).
+@pytest.mark.parametrize("height", [900, 640])
+def test_a_menu_stays_with_its_button_when_the_page_moves_by_itself(
+    reviewer_page,
+    api,
+    worker,
+    online,  # noqa: F811
+    height,
+):
+    _tid, finding = _failed_production_trace(api, worker, online)
+    page = reviewer_page
+    held = []
+    page.route(re.compile(r"CodeEditorImpl.*\.js"), lambda route: held.append(route))
+    page.set_viewport_size({"width": 1280, "height": height})
+    page.goto(f"/findings/{finding['id']}")
+    page.get_by_role("button", name="Make regression test").first.click()
+    dialog = page.get_by_role("dialog", name="Make regression test")
+    expect(dialog.get_by_label("Scenario YAML")).to_contain_text("regression")
+    button = dialog.get_by_label("Add to suite")
+    button.click()
+    menu = page.get_by_role("listbox")
+    expect(menu).to_be_visible()
+    was = button.bounding_box()["y"]
+    for route in held:
+        route.continue_()
+    expect(dialog.locator(".cm-content")).to_be_visible()
+    moved = "([el, y]) => el.getBoundingClientRect().y !== y"
+    page.wait_for_function(moved, arg=[button.element_handle(), was])
+    page.wait_for_timeout(300)  # the menu's own opening animation
+    expect(menu).to_be_visible()
+    b, m = button.bounding_box(), menu.bounding_box()
+    gap = m["y"] - (b["y"] + b["height"]) if m["y"] > b["y"] else b["y"] - (m["y"] + m["height"])
+    assert 0 <= gap <= 8, (b, m)
+    assert min(b["y"], m["y"]) >= 0 and max(b["y"] + b["height"], m["y"] + m["height"]) <= height, (b, m)
+
+    # a person who scrolls the button away is done with the menu
+    page.set_viewport_size({"width": 1280, "height": 500})
+    expect(menu).to_have_count(0)
+    button.click()
+    expect(menu).to_be_visible()
+    dialog.get_by_text("What failed").hover(force=True)
+    page.mouse.wheel(0, -400)
+    expect(menu).to_have_count(0)
+
+
 def test_another_workspace_sees_nothing_even_with_a_direct_link(
     open_as,
     api,
