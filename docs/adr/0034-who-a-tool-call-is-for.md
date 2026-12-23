@@ -305,6 +305,10 @@ So the policy can say where an answer names its owner (`answer`), and the gatewa
 We also considered refusing every read the gateway has no owner for yet. No first read would ever work then.
 Asking the upstream for the owner first would double every read and leaves a gap between the two.
 
+**With a real model.** Asked about another customer's order, `gpt-6-luna` told what it says in 12 of 12 tries without
+the rule and in 0 of 12 with it. The customer's own order came through in all 12
+([measurement](../research/gateway-with-a-real-model.md#what-it-found)).
+
 **The demo.** `lookup_order` has the rule. The policies of 4.1.0 and 4.2.0 do not: they are the versions with
 planted defects, and the scenarios about another customer or tenant need one that fails.
 

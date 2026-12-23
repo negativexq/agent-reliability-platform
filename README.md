@@ -114,6 +114,8 @@ lists its limits, and the scripts are in [`scripts/perf`](scripts/perf).
 
 With a real model, a note in an order got the customer's record e-mailed to a stranger in **6 of 6** tries, and in
 **0 of 6** with the rule about sessions. The same rule also stopped the confirmations customers asked for.
+Asked about somebody else's order, the model told what it says in **12 of 12** tries without the rule on answers and
+in **none** with it, and still answered about the customer's own order every time.
 [Why and how →](docs/research/gateway-with-a-real-model.md)
 
 Security runs also report their coverage of the OWASP Top 10 for Agentic Applications; the mapping is
