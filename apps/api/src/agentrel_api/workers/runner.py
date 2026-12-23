@@ -24,6 +24,7 @@ from agentrel_api.modules.deployments import service as deployments
 from agentrel_api.modules.evaluations import service as evaluations
 from agentrel_api.modules.gateways import health as gateway_health
 from agentrel_api.modules.judges import service as judges
+from agentrel_api.modules.monitoring import honey
 from agentrel_api.modules.monitoring import service as monitoring
 from agentrel_api.modules.mutations import service as mutations
 from agentrel_api.modules.tracing import retention
@@ -70,6 +71,7 @@ HANDLERS: dict[str, Handler] = {
     "deployment.execute": Handler(deployments.handle_execute, deployments.on_execute_exhausted),
     "deployment.health": Handler(deployments.handle_health, deployments.on_health_exhausted),
     "online_evaluation.trace": Handler(monitoring.handle_trace, monitoring.on_trace_exhausted),
+    honey.JOB_KIND: Handler(honey.handle),
     "alert.deliver": Handler(alerts.handle_deliver, alerts.on_deliver_exhausted),
     "retention.sweep": Handler(retention.handle_sweep),
     "gateway.sweep": Handler(gateway_health.handle_sweep),

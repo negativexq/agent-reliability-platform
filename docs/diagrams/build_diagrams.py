@@ -371,7 +371,7 @@ def release_loop() -> str:
         (xs[5], "Promote", "the same digest,\ndev → staging → prod", PASS),
         (xs[4], "Production", "traces from the\nagents in use", CYAN),
         (xs[3], "Monitors", "check each trace\nas it arrives", CYAN),
-        (xs[2], "Findings", "a critical rule failed\nor the rate rose", FAIL),
+        (xs[2], "Findings", "a critical rule failed,\nthe rate rose, a honey\nrecord was read", FAIL),
         (xs[1], "Regression draft", "you add the fixture,\nthen review it", WARN),
     ]
     for x, title, sub, color in bottom:
@@ -395,8 +395,8 @@ def release_loop() -> str:
     ]
     b += [
         text(xs[3], 532, "A protected environment refuses a digest that", size=12.5),
-        text(xs[3], 550, "did not pass its gate, production also one whose", size=12.5),
-        text(xs[3], 568, "policy no second person has read.", size=12.5),
+        text(xs[3], 550, "did not pass its gate or was taken back, production", size=12.5),
+        text(xs[3], 568, "also one whose policy or tests nobody else has read.", size=12.5),
     ]
 
     return svg(
@@ -565,8 +565,8 @@ def identity() -> str:
         230,
         136,
         "Tool gateway",
-        "signature, issuer, audience,\ntime and scopes; the receipt\nnames the user and "
-        "every\nagent in between",
+        "signature, issuer, audience,\ntime, scopes, and that the\ncaller holds the "
+        "token's key\n(DPoP, if you turn it on)",
         color=PASS,
         pulse=True,
     )
@@ -917,7 +917,7 @@ def audit_chain() -> str:
 
 def planted_secrets() -> str:
     b: list[str] = []
-    W, H = 1240, 700
+    W, H = 1240, 730
 
     b += [
         text(40, 48, "Follow a planted secret (honeytoken)", size=20, weight=650, cls="t"),
@@ -989,6 +989,15 @@ def planted_secrets() -> str:
     ):
         b += [dot(x, 622, color), text(x + 13, 626.5, name, size=13, weight=600, cls="m")]
         b.append(text(x + 13, 648, note))
+    b += [
+        dot(46, 700, FAIL, 4),
+        text(
+            58,
+            704.5,
+            "In production the same kind of value in a record nobody should read (a honey record) opens a "
+            "finding wherever it is seen, with no test and no monitor.",
+        ),
+    ]
 
     return svg(
         W,

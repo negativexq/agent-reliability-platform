@@ -97,7 +97,8 @@ Future = documented, not exposed in UI until built.
 - [ ] The signing key in a KMS
 - [x] Retention for the model proxy's records
 - [ ] The model proxy for other providers' APIs
-- [ ] Canaries in production data (honey records), so a monitor opens a finding on any match
+- [x] Canaries in production data (honey records): a finding on any match
+      ([ADR-0038](../adr/0038-honey-records-in-production.md))
 - [x] Masking in the agent: SDK `mask=`, OpenTelemetry `MaskingSpanExporter`
 - [x] Workspace personal-data policy: email, phone, custom RE2 rules
 - [x] Retention period for production traces, deletion per trace, end user or conversation

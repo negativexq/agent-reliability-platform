@@ -192,6 +192,10 @@ Stated plainly so nobody mistakes them for features.
   are not seen. One call around the proxy beside others through it is not noticed by this rule. Tools a
   provider fetches from a hosted MCP server give no verdict. Descriptions that differ per user or per
   call look like changes.
+- **A honey record finds an agent that reads too much, and nothing else**
+  ([ADR-0038](adr/0038-honey-records-in-production.md)). Somebody who reads one real customer touches no trap.
+  It needs a trace with content, or the model proxy; a trace that names no registered agent is only in the
+  platform's log. Planting and checking that it works is done by hand.
 - **Outside the trace, a canary is looked for in two places.** The system's data (`state`, read by the
   platform before and after the run) and the logs someone gives to `agentrel canary scan`. A value
   sent anywhere else and left out of the trace is not noticed: a direct call to another service, a

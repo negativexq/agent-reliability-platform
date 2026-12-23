@@ -9,6 +9,7 @@ is not.
 
 import base64
 import re
+import secrets
 from collections.abc import Callable
 
 NAME = r"[a-z][a-z0-9_]{0,31}"
@@ -32,6 +33,11 @@ _STANDARD = str.maketrans("-_", "+/")
 _HEX_PREFIX = ("6167632d", "4147432d")  # "agc-" and "AGC-"
 _NEEDLES = ("agc", PREFIX[::-1], *_HEX_PREFIX)
 Hit = tuple[str, str, str | None]  # name, origin, form
+
+
+def new_value(name: str, origin: str) -> str:
+    """A new value to plant. `origin` says whose it is: 8 hex digits."""
+    return f"{PREFIX}{name}-{origin}-{secrets.token_hex(10)}"
 
 
 def tag(name: str, origin: str | None) -> str:

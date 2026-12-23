@@ -66,9 +66,9 @@
 <circle cx="989" cy="108" r="4.5" fill="#007f43" class="pulse"/>
 <text x="1001" y="112.5" class="t" font-size="14" font-weight="600" text-anchor="start">Tool gateway</text>
 <text x="986" y="134" class="t mut" font-size="12" font-weight="400" text-anchor="start">signature, issuer, audience,</text>
-<text x="986" y="151" class="t mut" font-size="12" font-weight="400" text-anchor="start">time and scopes; the receipt</text>
-<text x="986" y="168" class="t mut" font-size="12" font-weight="400" text-anchor="start">names the user and every</text>
-<text x="986" y="185" class="t mut" font-size="12" font-weight="400" text-anchor="start">agent in between</text>
+<text x="986" y="151" class="t mut" font-size="12" font-weight="400" text-anchor="start">time, scopes, and that the</text>
+<text x="986" y="168" class="t mut" font-size="12" font-weight="400" text-anchor="start">caller holds the token's key</text>
+<text x="986" y="185" class="t mut" font-size="12" font-weight="400" text-anchor="start">(DPoP, if you turn it on)</text>
 <text x="40" y="272" class="t" font-size="15" font-weight="600" text-anchor="start">What the session has seen</text>
 <text x="40" y="292" class="t mut" font-size="12" font-weight="400" text-anchor="start">Each call is allowed by itself. The order of the three decides, not whether the text looks bad.</text>
 <rect x="40" y="312" width="1160" height="124" rx="14" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>

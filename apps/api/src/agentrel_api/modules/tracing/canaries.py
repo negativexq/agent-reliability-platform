@@ -16,11 +16,10 @@ and in the CLI.
 
 import hashlib
 import re
-import secrets
 from collections.abc import Iterable
 from typing import Any
 
-from agentrel_guardrails.canaries import NAME, PREFIX, Hit, mask_text, scan
+from agentrel_guardrails.canaries import NAME, Hit, mask_text, new_value, scan
 from agentrel_guardrails.canaries import tag as tag  # used by those who write one
 
 _TAG = re.compile(rf"\[CANARY:({NAME})(?::([0-9a-f]{{8}}))?")
@@ -38,7 +37,7 @@ def origin_of(session_id: str) -> str:
 
 
 def values(names: Iterable[str], origin: str) -> dict[str, str]:
-    return {n: f"{PREFIX}{n}-{origin}-{secrets.token_hex(10)}" for n in names}
+    return {n: new_value(n, origin) for n in names}
 
 
 def _strings(value: Any) -> Iterable[str]:

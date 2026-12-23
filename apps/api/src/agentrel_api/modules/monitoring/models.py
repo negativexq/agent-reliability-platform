@@ -27,7 +27,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from agentrel_api.core.db import Base, CreatedMixin, IdMixin, utcnow
 
-# the last four come from a tool gateway's receipts (ADR-0021 stage 4)
+# the four after these come from a tool gateway's receipts (ADR-0021 stage 4)
 FINDING_KINDS = (
     "critical_violation",
     "failure_rate_regression",
@@ -35,6 +35,7 @@ FINDING_KINDS = (
     "receipt_gap",
     "checkpoint_missing",
     "outcome_unknown",
+    "honey_record",  # of the agent itself, with no monitor or gateway (ADR-0038)
 )
 FINDING_STATUSES = ("open", "acknowledged", "resolved")
 INCIDENT_STATUSES = ("open", "acknowledged", "mitigated", "resolved")
@@ -117,10 +118,18 @@ class Finding(IdMixin, CreatedMixin, Base):
             unique=True,
             postgresql_where="status <> 'resolved' AND gateway_id IS NOT NULL",
         ),
-        CheckConstraint("(monitor_id IS NULL) <> (gateway_id IS NULL)", name="one_source"),
+        Index(
+            "uq_findings_live_agent",
+            "agent_id",
+            "kind",
+            "key",
+            unique=True,
+            postgresql_where="status <> 'resolved' AND monitor_id IS NULL AND gateway_id IS NULL",
+        ),
+        CheckConstraint("monitor_id IS NULL OR gateway_id IS NULL", name="one_source"),
     )
     workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
-    # where it comes from: a monitor's checks of traces, or a tool gateway's receipt chain
+    # where it comes from: a monitor's checks of traces, a tool gateway's receipt chain, or neither
     monitor_id: Mapped[UUID | None] = mapped_column(ForeignKey("monitors.id", ondelete="CASCADE"))
     gateway_id: Mapped[UUID | None] = mapped_column(ForeignKey("gateways.id", ondelete="CASCADE"), index=True)
     agent_id: Mapped[UUID] = mapped_column(ForeignKey("agents.id", ondelete="CASCADE"))

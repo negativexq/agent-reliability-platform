@@ -148,6 +148,7 @@ def test_a_receipt_says_whether_its_user_was_proved(admin_page, client, api):
         "nobody": {"verified": False},
         "silent": {},
         "handed": {**proved, "actor": "agent://shipping", "delegation": ["agent://pay"]},
+        "bound": {**proved, "proof_key": "NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs"},
     }
     calls = [chain.call(_call(tool=tool, sub=sub)) for tool, sub in subs.items()]
     why = "subject_changed: the session began with another user"
@@ -168,5 +169,8 @@ def test_a_receipt_says_whether_its_user_was_proved(admin_page, client, api):
         expect(rows.filter(has_text=tool)).to_contain_text(text)
     expect(rows.filter(has_text="silent")).not_to_contain_text("user")
     expect(page.get_by_title("issuer https://login.example.test, agent agent://pay").first).to_be_visible()
+    holds = page.get_by_title("proved that it holds the key")
+    expect(rows.filter(has=holds)).to_have_count(1)
+    expect(rows.filter(has=holds)).to_contain_text("bound")
     expect(page.get_by_title("agent agent://shipping, with rights from agent://pay")).to_be_visible()
     expect(rows.filter(has_text="second").get_by_title(why)).to_have_text("subject_changed")

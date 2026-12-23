@@ -1571,6 +1571,8 @@ Checks: full pytest and 14 browser tests pass; CI green through 7b4b09f.
   scenario out of a suite, and the defective version passed under a policy nobody touched. Production now
   asks that a second person has read exactly what ran. Whoever wrote or chose any of what is new cannot
   approve it, also when a colleague edited it afterwards.
+- **Honey records in production data (ADR-0038).** `agentrel canary new` makes a value for a record nobody
+  should read. Any trace or model request that holds it opens a critical finding, with no monitor and no sampling.
 - **A copied user token is worth nothing without its key.** The gateway checks DPoP proofs (RFC 9449) with
   `subject.proof`, each for one call, also after a restart.
 - **A signed decision can be taken back (ADR-0037).** A reviewer withdraws an image. Every release of it is

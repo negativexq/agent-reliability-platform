@@ -306,5 +306,6 @@ happens", not as a rate.
 - Between agents it sees what the sub-agent's span says it returned. A span that does not say gives
   INCONCLUSIVE, one that says something else is not noticed, and "main" and "sub" are read from
   which span is below which.
-- It is a test tool. Canaries are planted in fixtures and conversations of a scenario, not in
-  production data.
+- A test finds what its scenario asks for. For production data there are
+  [honey records](../guides/production-monitoring.md#honey-records), which only say that somebody touched
+  one ([ADR-0038](../adr/0038-honey-records-in-production.md)).

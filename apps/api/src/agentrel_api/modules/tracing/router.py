@@ -21,6 +21,7 @@ from agentrel_api.core.pagination import page
 from agentrel_api.modules.agents.models import Agent, AgentVersion
 from agentrel_api.modules.audit.service import record
 from agentrel_api.modules.evaluations.models import EvaluationResult, ScenarioExecution
+from agentrel_api.modules.monitoring import honey
 from agentrel_api.modules.monitoring import service as monitoring
 from agentrel_api.modules.tracing import end_users, metrics, pii_policy, retention, sessions, usage
 from agentrel_api.modules.tracing import span_cursor as span_cursor_lib
@@ -258,6 +259,9 @@ def _store(
             trace.user_key = ident["user_key"]
             db.flush()
             touched_sessions.update(x for x in (before, trace.session_id) if x)
+            honey.on_ingest(
+                db, trace, items, named_now=not created and pinned is None and version is not None
+            )
         stored.append((trace_id, version))
     if refused and not stored:
         raise ValidationFailed(

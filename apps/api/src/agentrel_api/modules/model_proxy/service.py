@@ -171,6 +171,10 @@ def add(db: Session, p: Principal, body: ReportIn) -> dict[str, Any]:
             )
             .on_conflict_do_nothing(index_elements=["agent_id", "request_id"])
         )
+        if held := [r.id for r in body.requests if r.found]:
+            from agentrel_api.modules.monitoring import honey  # which reads evaluations, which read this
+
+            honey.on_requests(db, p.workspace_id, agent_id, held)
     now = func.clock_timestamp()
     state: dict[str, Any] = {
         "holds_key": body.holds_key,

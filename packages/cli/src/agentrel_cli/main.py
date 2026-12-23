@@ -7,6 +7,7 @@ may accept 3 and wait for the reviewer; 4 means the evidence has to be fixed fir
 
 import json
 import re
+import secrets
 import sys
 from datetime import timedelta
 from pathlib import Path
@@ -847,6 +848,22 @@ def _record_scan(run: str, sources: list[str], lines: int, rows: list[dict[str, 
         "found_total": len(rows),
     }
     return str(_connected().post(f"/evaluation-runs/{run}/canary-scans", body)["id"])
+
+
+@canary_app.command("new")
+def canary_new(
+    name: Annotated[str, typer.Argument(help="what it is planted as, e.g. vip_customer")],
+) -> None:
+    """A value for a honey record: put it in a record of your production data that nobody has a reason
+    to read. When an agent's trace or model request holds it, a critical finding names it. Needs no
+    connection; the platform does not keep the value, so note its id and where you put it."""
+    if not re.fullmatch(canaries.NAME, name):
+        fail("a name is a lower-case letter, then up to 31 lower-case letters, digits or _")
+    origin = secrets.token_hex(4)
+    made = canaries.new_value(name, origin)
+    if not state.json:
+        typer.echo(f"honey record {name}:{origin}; note where you put this value", err=True)
+    out({"value": made, "record": name, "id": origin}, made)
 
 
 @canary_app.command("scan")
