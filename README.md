@@ -446,15 +446,18 @@ and [production monitoring](docs/guides/production-monitoring.md).
 
 The API is also an MCP server. Connect Claude Code (or any MCP client) with an API key and ask
 about your agents from the editor: what a trace did, why a monitor flagged it, why a release was
-blocked. It can also draft a regression test from a finding.
+blocked. It can also draft a regression test from a finding. The server brings skills for the four common jobs
+(investigate a finding, fix a blocked release, write a scenario, connect an agent), so there is nothing to explain first
+and no file to copy.
 
 ```bash
 claude mcp add --transport http agentreliability http://localhost:8000/api/v1/mcp \
   --header "Authorization: Bearer <api key>"
 ```
 
-`/api/v1/mcp` has read tools only (traces, findings, runs, gates, comparisons, policies, metrics,
-sessions), and `/api/v1/mcp/write` adds saving scenarios, starting runs, asking for a review and
+The console shows this command with your key in it when you make one. `/api/v1/mcp` has read tools only (traces, findings,
+runs, gates and a preview of them, comparisons, suites, policies, metrics, sessions, gateway receipts), and
+`/api/v1/mcp/write` adds saving scenarios, putting them into a suite, starting runs, asking for a review and
 resolving findings. Give the editor a key with the access **MCP: read only** (**Settings → API keys**):
 it opens nothing in the REST API and can never approve a release, whoever it belongs to. Recorded
 trace text comes back marked as untrusted data. See the [MCP guide](docs/guides/mcp.md).
@@ -509,7 +512,7 @@ See the [CI/CD guide](docs/guides/ci-cd.md).
 | **Releases & environments** | Image-bound artifacts, gated promotion, protected environments and rollback. A behavioral fingerprint binds a release to the settings it was evaluated with (model, temperature, ...), so a deployment that changes them is held (ADR-0024). Every decision is signed as an in-toto statement (DSSE, Ed25519) that `agentrel attestation verify` checks offline against the artifact and behavior about to run (ADR-0025). Production accepts only a policy and tests that somebody other than their author has approved (ADR-0035, ADR-0036), and a reviewer can take a signed decision back (ADR-0037) | [Deployments](docs/guides/deployments.md) |
 | **Production monitoring** | Monitors and their failure-rate charts, findings, incidents, alerts, trace → regression test, and honey records: `agentrel canary new` makes a value for a record nobody should read, and any trace that shows it opens a finding (ADR-0038) | [Production monitoring](docs/guides/production-monitoring.md) |
 | **Framework agents** | OTLP/HTTP protobuf or JSON ingest, OpenTelemetry GenAI and OpenInference spans, telemetry keys, a Collector config | [Agents built on frameworks](docs/guides/framework-integration.md) |
-| **MCP server** | Traces, findings, monitors, release gates and comparisons for coding agents, with recorded data marked untrusted | [MCP](docs/guides/mcp.md) |
+| **MCP server** | Traces, findings, monitors, release gates and comparisons for coding agents, with recorded data marked untrusted, and skills that say how a job is done with them | [MCP](docs/guides/mcp.md) |
 | **An audit log that shows changes** | Every entry is bound to the one before it and the end is signed. `agentrel audit verify` checks it without trusting the platform, and with a checkpoint kept elsewhere it notices even a complete rewrite (ADR-0033) | [Audit log](docs/guides/audit-log.md) |
 | **Keys that hold less** | A key can be for MCP, for CI, for one agent's traces or for a model proxy, and can end by itself. None of these can approve a release or a policy, whoever it belongs to (ADR-0032) | [Security](SECURITY.md) |
 | **CI/CD** | `agentrel` CLI with JUnit output and gate exit codes; the repository's pipeline also scans the code and the platform image with Trivy | [CI/CD](docs/guides/ci-cd.md) |
