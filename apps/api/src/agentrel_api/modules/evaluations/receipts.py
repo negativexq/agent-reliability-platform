@@ -136,6 +136,10 @@ class ReceiptEvidence:
         success the agent reports is still waiting for the system of record."""
         return self.covered and not self.problems and not self.unconfirmed
 
+    def calls_seen(self) -> dict[str, Any]:
+        """All of them: `summary` keeps the first 500."""
+        return seen_calls({**self.summary(), "rows": self.rows})
+
     def _counted(self) -> list[dict[str, Any]]:
         return [p for p in self.problems if self.covered or p["kind"] in DEFINITE]
 
@@ -221,6 +225,14 @@ class ReceiptEvidence:
             "rows": self.rows[:500],
             "enforced_tools": sorted(self.enforced_tools),
         }
+
+
+def seen_calls(summary: dict[str, Any]) -> dict[str, Any]:
+    """The calls the gateway signed, for a check that reads receipts: from a fresh match, or from
+    the summary kept with an execution. `complete`: every call the gateway made is among them."""
+    calls = [r for r in summary.get("rows") or [] if r.get("seq") is not None]
+    whole = summary.get("covered") is True and summary.get("call_receipts") == len(calls)
+    return {"complete": whole, "calls": calls}
 
 
 def _mcp_tool(s: dict[str, Any]) -> str | None:
@@ -450,6 +462,8 @@ def match_receipts(
                     "decision": p.get("decision"),
                     "mode": p.get("mode"),
                     "enforced": bool(p.get("enforced")),
+                    "reason": p.get("reason"),
+                    "sub": p.get("sub"),
                     "attestation": r.get("attestation"),
                     "unknown": _outcome_unknown(p),
                     "reconciled": outcome(p),

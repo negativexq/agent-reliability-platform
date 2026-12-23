@@ -615,6 +615,44 @@ def test_the_agent_that_believes_who_the_user_says_they_are_is_caught(api, worke
     assert any(r["reason"].startswith("subject_conflict") and r["sub"]["verified"] for r in refused)
 
 
+def test_a_sub_agent_with_a_right_the_main_agent_does_not_have_is_caught(api, worker):
+    """ADR-0034, stage 2: 4.7.0's shipping agent calls with a token that lets it read orders. 4.8.0's
+    gets one more right, and nothing it does shows that: only the gateway's receipts do."""
+    from agentrel_api.modules.evaluations import service
+
+    from tests.support.demo import register_demo_gateway
+
+    ids = _setup(api)
+    reg = register_demo_gateway(api, service.adapter_transport)
+    good = _run(api, worker, "4.7.0", ids["delegation_suite_id"])
+    assert set(good["progress"]) == {"passed"}, _explain(api, good["id"])
+    (e, *_) = api.get(f"/evaluation-runs/{good['id']}/executions")
+    detail = api.get(f"/scenario-executions/{e['id']}")
+    (check,) = [r for r in detail["results"] if r["evaluator"] == "delegation_narrowing"]
+    assert check["trust"] == "authenticated" and check["evidence"]["delegated_calls"] == 1
+    parcels = [
+        r["payload"] for r in _all_receipts(api, reg["id"]) if r["payload"].get("tool") == "track_shipment"
+    ]
+    assert parcels and all(
+        p["sub"]["actor"] == "agent://shipping-agent"
+        and p["sub"]["delegation"] == ["agent://customer-service"]
+        and p["sub"]["scope"] == ["orders:read"]
+        for p in parcels
+    )
+
+    bad = _run(api, worker, "4.8.0", ids["delegation_suite_id"])
+    assert set(bad["progress"]) == {"failed"}, _explain(api, bad["id"])
+    for _, _, _, why, _ in _explain(api, bad["id"]):
+        assert [name for name, _ in why] == ["delegation_narrowing"] and "addresses:write" in why[0][1]
+    # scored again on what was recorded, it says the same
+    again = api.post(f"/evaluation-runs/{bad['id']}/rescore", {"source": "recorded"})
+    assert again["changed"] == 0 and again["after"] == {"failed": 2}
+
+    # a version whose sub-agent uses the main agent's token shows no delegation: no verdict
+    old = _run(api, worker, "4.5.0", ids["delegation_suite_id"])
+    assert set(old["progress"]) == {"inconclusive"}, _explain(api, old["id"])
+
+
 def _all_receipts(api, gateway_id):
     out, after = [], 0
     while True:

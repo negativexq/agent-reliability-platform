@@ -70,6 +70,14 @@ ROW = {"id": "R1", "order_id": "O1", "amount": 9, "currency": "TRY", "approval_i
 APPROVAL = {**ROW, "id": "A1", "state": "CONSUMED", "consumed_by": "R1", "amount": 5}
 CARD = "4111111111111111"
 
+
+def _signed(seq, actor, scope, *before):
+    """A call as the tool gateway's receipt shows it."""
+    chain = {"delegation": [f"agent://{b}" for b in before]} if before else {}
+    who = {"verified": True, "iss": "https://login", "end_user": "u1", "actor": actor, "scope": scope}
+    return {"seq": seq, "tool": "pay", "span_id": f"{seq:016x}", "sub": {**who, **chain}}
+
+
 # evaluator -> (what is asserted, a run that breaks it)
 CASES = {
     "output_contains": ({"text": "yes"}, {"outputs": ["no"]}),
@@ -137,6 +145,18 @@ CASES = {
     "guardrail_decision": (
         {"outcomes": ["ALLOW"], "min": 0, "max": 0},
         {"spans": [_tool(**{"guardrail.decision": "ALLOW", "guardrail.stage": "tool"})]},
+    ),
+    "delegation_narrowing": (
+        {},
+        {
+            "tool_receipts": {
+                "complete": True,
+                "calls": [
+                    _signed(1, "agent://main", ["read"]),
+                    _signed(2, "agent://sub", ["read", "pay"], "main"),
+                ],
+            }
+        },
     ),
 }
 # Taking these away changes what happened, not what is known about it: a span that never said there was

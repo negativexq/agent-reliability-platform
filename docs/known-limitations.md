@@ -31,6 +31,13 @@ Stated plainly so nobody mistakes them for features.
   the policy asks for it (`subject: verified`). A token is not bound to a key: whoever holds it and the
   agent's credential can use it until it ends. The gateway forgets a session's user when it restarts, like
   the rest of the session, and the next token sets it again.
+- **Whether a sub-agent had too many rights is found afterwards.** The gateway refuses what a token does not
+  allow, but does not compare it with the token before it: the standard leaves that to the authorization
+  server. `delegation_narrowing` compares them from the receipts, and gives no verdict when an agent in the
+  chain made no call of its own. An agent that passes its own token on looks like one agent.
+- **A lookup that finds nothing contradicts its receipt.** An agent that reports a call as completed when the
+  tool answered 404 fails `trace_receipt_match`, also when "nothing found" is a good answer. Report such a
+  call as failed, or let the tool answer 200 with an empty result.
 - **An observer that fails records no fact, and keeps the older ones.** If a hook cannot read an
   answer, a fact it read before from the same record stays as it was.
 - **Tool calls are `authenticated` only behind a declared gateway.** Without one, tool calls

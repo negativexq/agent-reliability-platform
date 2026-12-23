@@ -265,6 +265,24 @@ tools:
   execute_refund: {subject: verified, scopes: [refunds:write]}   # else subject_required, scope_missing
 ```
 
+### Sub-agents
+
+Let a sub-agent call with a token of its own, made from the first agent's by token exchange, with only the
+rights it needs. List it with the credential it runs behind:
+
+```yaml
+agents:
+  - credential_id: cs-agent
+    token: env:CS_GATEWAY_AGENT_KEY
+    actor: agent://customer-service
+    delegates: [agent://shipping-agent]
+```
+
+The receipt then names the sub-agent as `actor`, and who it had its rights from as `delegation`. Only the
+sub-agent and its own scope count for access. Your authorization server has to see to it that they are not
+more than the first agent had. The evaluator [`delegation_narrowing`](evaluators.md#rights-handed-from-agent-to-agent)
+checks whether it did.
+
 Update the platform before the gateway: an older platform refuses receipts with the new fields. In
 `log_only` mode these refusals are recorded and not applied, like every other.
 
@@ -336,7 +354,8 @@ the call (`X-Agentrel-Receipt-Id`) and the result digest. The gateway copies tha
 registered key ([below](#upstream-attestations)). The security suite passes on 4.3.0 as it does
 on 4.0.0, which decides in the agent's process. Versions 4.5.0 and 4.6.0 also send a token that names the
 customer, from the demo's own login (`/login` on port 8101): 4.5.0 for the customer the backend verified,
-4.6.0, a defect, for whoever the user says they are.
+4.6.0, a defect, for whoever the user says they are. The shipping agent of 4.7.0 has a token of its own, to
+read orders; the one of 4.8.0, a defect, gets a right the main agent does not have.
 
 ## Registering a gateway
 

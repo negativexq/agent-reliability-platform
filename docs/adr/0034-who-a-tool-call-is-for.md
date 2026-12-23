@@ -1,6 +1,6 @@
 # ADR-0034: Who a tool call is for, proved by a token
 
-**Status:** accepted; stage 1 built 2026-12-23 · **Date:** 2026-12-23 · **Extends:** ADR-0015, ADR-0021
+**Status:** accepted; stages 1 and 2 built 2026-12-23 · **Date:** 2026-12-23 · **Extends:** ADR-0015, ADR-0021
 
 ## Context
 
@@ -50,7 +50,7 @@ It is the rule of the other gates again: what is not known is not written as if 
 
 1. The verified user (built).
 2. The chain of delegation: user, agent, sub-agent. In the receipt as evidence, with an evaluator that
-   checks that rights only get narrower.
+   checks that rights only get narrower (built, [below](#stage-2-rights-handed-from-agent-to-agent)).
 3. The guardrail policy as Cedar, and a test that both engines decide alike.
 4. Risk across a session: a session that read private data and saw untrusted content may not send
    anything out without a person.
@@ -95,8 +95,10 @@ They are built in the order 1, 2, 4, 3: the policy language should be complete b
   fails for 4.6.0 only.
 - Checking a token takes about 0.1 ms ([performance](../guides/performance.md#the-tool-gateway)).
 - 31 changes that each take one check out of the code were tried. The tests noticed 28 at first. Of the
-  other three, two were checks the JWT library or the key made as well, and one, a token for another
-  tenant than the system of record knows, had no test. All 31 are noticed now.
+  other three, one, a token for another tenant than the system of record knows, had no test. Two were
+  checks that something else made as well. One of those was dropped: the JWT library refuses unknown
+  critical headers itself from 2.15 on, which is now the oldest version accepted, and a test still sends
+  one. All of the remaining 30 are noticed.
 
 ## Done when (stage 1)
 
@@ -112,3 +114,38 @@ They are built in the order 1, 2, 4, 3: the policy language should be complete b
 9. A version of the demo agent that sends a wrong token is caught.
 
 All nine are done: `tests/unit/test_gateway_subject.py`, `tests/integration/test_phase4_security.py`.
+
+## Stage 2: rights handed from agent to agent
+
+An agent often lets another one do part of the work. If both use one token, the receipt cannot say which of
+them called, and the second has every right of the first. So the second should call with a token of its own,
+made from the first one's by token exchange, with fewer rights.
+
+**What the standard allows.** Such a token names its history: `act` is the agent that calls, and an `act`
+inside it is the one before. RFC 8693 (section 4.1) says the inner ones are for information only and must not
+decide access. So the gateway does not check them, and it does not check that rights got narrower. The
+authorization server has to do that when it makes the token. What nobody did was look afterwards whether it
+had.
+
+- **The gateway** reads the outermost `act` for access and writes the others to the receipt, as
+  `sub.delegation`, the nearest first. A sub-agent that runs behind the same credential is listed there
+  (`delegates`). At most eight agents before the caller; a chain that cannot be read makes the token invalid.
+- **The evaluator** `delegation_narrowing` compares the signed receipts of one execution. For each call with a
+  chain it looks up what every agent further up was allowed, from that agent's own calls. A right none of
+  that agent's tokens had, or another user, is a FAIL. It is `authenticated` evidence: no agent wrote it.
+- **It gives no verdict when it cannot tell:** nobody handed anything on, an agent in the chain made no call of
+  its own, a token names no scope, a later call came without a token, or receipts are missing. A FAIL stands in
+  each of these cases, because another receipt would not take it back.
+
+**The demo.** The shipping agent of 4.7.0 has a token that lets it read orders. The one of 4.8.0 also gets
+`addresses:write`, which the main agent does not have. Both give the same reply with the same tool calls, so
+no check of the reply, the calls or the data can tell them apart. `cs-delegation` passes for the first and
+fails for the second.
+
+**Done when:** in a chain that starts with the right to read, the sub-agent's refund is refused and the receipt
+shows why. It does: `scope_missing`, with the sub-agent, the agent before it and the scope it had
+(`test_a_chain_that_may_only_read_cannot_refund_and_the_receipt_says_why`). Of 28 changes that each take one part
+of this out, the tests noticed 26 at first and all 28 now.
+
+**What it does not show.** An authorization server that hands out too much is found when it did so in a test
+or in monitored traffic, not before. And an agent that gives its own token to a sub-agent looks like one agent.

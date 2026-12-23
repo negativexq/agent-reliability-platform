@@ -443,6 +443,91 @@ def test_an_agent_without_its_actor_and_a_key_set_without_a_usable_key_are_refus
             make(env, **good)
 
 
+# -------------------------------------------------------------------- rights handed on (stage 2)
+
+SHIPPING, CARRIER = "agent://shipping-agent", "agent://carrier-agent"
+
+
+def handed(*actors, **claims) -> dict:
+    """A token for the first agent, which had its rights from the next one, and so on."""
+    act = None
+    for a in reversed(actors):
+        act = {"sub": a, **({"act": act} if act else {})}
+    return {"X-Subject-Token": token(act=act, **claims)}
+
+
+def with_delegates(env, *names, **over) -> dict:  # noqa: F811
+    cfg = subject_config(env, **over)
+    cfg["agents"][0]["delegates"] = list(names)
+    return cfg
+
+
+@run
+async def test_a_chain_that_may_only_read_cannot_refund_and_the_receipt_says_why(env):  # noqa: F811
+    asked = policy(env, execute_refund={"subject": "verified", "scopes": ["refunds:write"]})
+    gw, backend = make(env, **with_delegates(env, SHIPPING, **BY_SUB, tenant_claim="tenant"), **asked)
+    await reset("sub-chain")
+    main = handed(ACTOR, tenant="acme", scope="orders:read")
+    below = handed(SHIPPING, ACTOR, tenant="acme", scope="orders:read")
+    for tool, args in (("lookup_order", ORDER), ("get_refund_policy", None)):
+        assert await refused(gw, "sub-chain", tool, args, **main) is None
+    assert await refused(gw, "sub-chain", "track_shipment", ORDER, **below) is None
+    assert await refused(gw, "sub-chain", "execute_refund", REFUND, **below) == "scope_missing"
+    assert not any(r.url.path == "/tools/refunds" for r in backend.requests)
+    first, *_, last = [r.payload for r in receipts(gw)]
+    assert "refunds:write" in last["reason"]
+    assert last["sub"]["actor"] == SHIPPING and last["sub"]["delegation"] == [ACTOR]
+    assert last["sub"]["scope"] == ["orders:read"]
+    assert last["sub"]["end_user"] == first["sub"]["end_user"]  # the same user, all the way down
+    assert "delegation" not in first["sub"]
+
+
+@run
+async def test_only_the_agent_that_calls_counts_for_access(env):  # noqa: F811
+    """RFC 8693, section 4.1: the agents further in are a record, whoever they are."""
+    gw, _ = make(env, **with_delegates(env, SHIPPING))
+    await reset("sub-in")
+    ok = handed(SHIPPING, "agent://somebody-else", ACTOR)
+    assert await refused(gw, "sub-in", "get_session", **ok) is None
+    assert receipts(gw)[-1].payload["sub"]["delegation"] == ["agent://somebody-else", ACTOR]
+    for other in (handed(CARRIER, ACTOR), handed(CARRIER, SHIPPING, ACTOR), handed(CARRIER)):
+        assert await refused(gw, "sub-in", "get_session", **other) == "subject_actor_mismatch"
+    # a sub-agent that is not configured is another agent
+    gw, _ = make(env, **subject_config(env), spool_dir=str(env["dir"] / "spool2"))
+    assert await refused(gw, "sub-in", "get_session", **handed(SHIPPING, ACTOR)) == "subject_actor_mismatch"
+
+
+@pytest.mark.parametrize(
+    "act",
+    [
+        {"sub": ACTOR, "act": "agent://x"},
+        {"sub": ACTOR, "act": {}},
+        {"sub": ACTOR, "act": {"sub": 7}},
+        {"sub": ACTOR, "act": {"sub": ""}},
+        {"sub": ACTOR, "act": {"sub": "a" * 257}},
+        {"sub": ACTOR, "act": {"sub": "agent://x", "act": []}},
+    ],
+)
+@run
+async def test_a_chain_that_cannot_be_read_is_refused(env, act):  # noqa: F811
+    gw, backend = make(env, **subject_config(env))
+    await reset("sub-odd")
+    assert await refused(gw, "sub-odd", "get_session", **{"X-Subject-Token": token(act=act)}) == (
+        "subject_token_invalid"
+    )
+    assert backend.requests == []
+
+
+@run
+async def test_a_chain_has_an_end(env):  # noqa: F811
+    gw, _ = make(env, **subject_config(env))
+    await reset("sub-long")
+    before = [f"agent://a{i}" for i in range(9)]
+    assert await refused(gw, "sub-long", "get_session", **handed(ACTOR, *before[:8])) is None
+    assert receipts(gw)[-1].payload["sub"]["delegation"] == before[:8]
+    assert await refused(gw, "sub-long", "get_session", **handed(ACTOR, *before)) == "subject_token_invalid"
+
+
 # -------------------------------------------------------------------- the receipt
 
 
@@ -453,6 +538,8 @@ def test_an_agent_without_its_actor_and_a_key_set_without_a_usable_key_are_refus
         {"verified": True, "end_user": "u", "iss": "i", "actor": "a", "scope": []},
         {"verified": False, "end_user": "u", "iss": "i"},
         {"end_user": "u", "token_digest": "sha256:" + "0" * 64},
+        {"verified": False, "end_user": "u", "delegation": ["agent://a"]},
+        {"end_user": "u", "delegation": ["agent://a"]},
     ],
 )
 def test_a_receipt_cannot_half_verify_a_user(sub):
@@ -464,20 +551,13 @@ def test_an_older_receipt_says_nothing_about_the_user():
     assert rc.Subject.model_validate({"end_user": "u", "tenant": "t"}).verified is None
 
 
-@pytest.mark.parametrize(
-    ("config", "made", "why"),
-    [
-        ({"algorithms": ["RS256"]}, {}, "an algorithm that is not accepted"),
-        ({}, {"headers": {"crit": ["x"], "x": 1}}, "a critical header"),
-    ],
-)
 @run
-async def test_a_refusal_says_which_check_it_was(env, config, made, why):  # noqa: F811
-    """Two checks PyJWT or the key would also make: here so that neither has to be relied on."""
-    gw, _ = make(env, **subject_config(env, **config))
+async def test_an_algorithm_the_config_leaves_out_is_refused_before_the_key_is_tried(env):  # noqa: F811
+    """The key would refuse this one too: here so that it does not have to be relied on."""
+    gw, _ = make(env, **subject_config(env, algorithms=["RS256"]))
     await reset("sub-why")
-    await call(gw, "sub-why", "get_session", **{"X-Subject-Token": token(**made)})
-    assert why in receipts(gw)[0].payload["reason"]
+    await call(gw, "sub-why", "get_session", **{"X-Subject-Token": token()})
+    assert "an algorithm that is not accepted" in receipts(gw)[0].payload["reason"]
 
 
 @run

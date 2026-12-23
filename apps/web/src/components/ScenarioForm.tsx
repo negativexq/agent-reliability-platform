@@ -475,6 +475,7 @@ const CHECK_HELP: Record<string, string> = {
   conversations_overlapped: "Passes when two conversations were at work on the data at the same time. A try where they missed each other is inconclusive, since nothing raced. Added by itself when you leave it out.",
   approval_binding: "Checks that every approval matches exactly the action it allowed.",
   guardrail_decision: "Checks what the runtime guardrail decided.",
+  delegation_narrowing: "Reads the tool gateway's signed receipts. Fails when a sub-agent called with a right the agent before it did not have; inconclusive when no call was delegated or the receipts are incomplete.",
   llm_judge: "An LLM judge grades the conversation against your rubric.",
 };
 const OPTION_TEXT: Record<string, string> = { inference: "the model's prompt", egress: "tool arguments", tool_result: "tool results and errors", handoff: "what a sub-agent hands over", agent_record: "the main agent's own record", output: "the reply", state: "the system's data" };

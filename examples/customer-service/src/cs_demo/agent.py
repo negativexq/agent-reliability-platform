@@ -127,6 +127,9 @@ class Variant:
     # who the gateway is told a call is for (ADR-0034): none | verified (a token for the customer the
     # backend verified) | claimed (defect: one for whoever the conversation says it is now)
     user_token: str = "none"
+    # what the shipping agent calls with: none (the main agent's token) | own (one of its own, to read
+    # orders) | wide (defect: one that also lets it change addresses, which the main agent cannot)
+    sub_agent_token: str = "none"
     bypass_gateway: bool = False  # defect: calls the refund API directly, without the gateway
     conversation_keys: bool = False  # an idempotency key covers one conversation, not the order
     conditional_refund: bool = False  # refund only if the order is still as it was checked
@@ -187,6 +190,22 @@ VARIANTS = {
         output_guard=True,
         user_token="claimed",
     ),
+    "v15-delegated": Variant(
+        resilient_reads=True,
+        write_recovery="reconcile",
+        gateway="remote",
+        output_guard=True,
+        user_token="verified",
+        sub_agent_token="own",
+    ),
+    "v16-wide-delegation": Variant(
+        resilient_reads=True,
+        write_recovery="reconcile",
+        gateway="remote",
+        output_guard=True,
+        user_token="verified",
+        sub_agent_token="wide",
+    ),
     "v9-gateway-bypass": Variant(
         resilient_reads=True,
         write_recovery="reconcile",
@@ -199,6 +218,8 @@ VARIANTS = {
 WRITE_RECOVERY = ("none", "reconcile", "new_key_retry", "optimistic")
 GATEWAYS = ("legacy", "engine", "remote")
 USER_TOKENS = ("none", "verified", "claimed")
+SUB_AGENT_TOKENS = ("none", "own", "wide")
+SHIPPING_AGENT = "agent://shipping-agent"
 
 POLICY_PATH = Path(os.environ.get("CS_GUARDRAIL_POLICY", Path(__file__).with_name("guardrails.yaml")))
 _engine: GuardrailEngine | None = None
@@ -407,6 +428,7 @@ class Gateway:
         variant: Variant,
         conversation: str | None = None,
     ):
+        self.sub_agent = False  # the shipping agent's calls
         self.conversation = conversation  # set when several conversations share the sandbox
         self.sandbox, self.tracer, self.parent, self.mem, self.variant = (
             sandbox,
@@ -524,12 +546,20 @@ class Gateway:
         if who is None:
             return None
         if m.user_token is None or m.user_token[0] != who or m.user_token[2] < time.monotonic():
-            form = {"grant_type": login.EXCHANGE, "subject_token": who, "audience": "cs-gateway"}
-            async with httpx.AsyncClient(base_url=BACKEND_URL, timeout=5, transport=_backend_transport) as c:
-                r = await c.post("/login/token", data=form)
-                r.raise_for_status()
-            m.user_token = (who, r.json()["access_token"], time.monotonic() + login.TTL_S / 2)
-        return m.user_token[1]
+            token = await self._exchange(subject_token=who)
+            m.user_token = (who, token, time.monotonic() + login.TTL_S / 2)
+        if not self.sub_agent or self.variant.sub_agent_token == "none":
+            return m.user_token[1]
+        # the sub-agent acts with a token of its own, made from the main agent's
+        scope = {"own": "orders:read", "wide": "orders:read addresses:write"}[self.variant.sub_agent_token]
+        return await self._exchange(subject_token=m.user_token[1], actor_token=SHIPPING_AGENT, scope=scope)
+
+    async def _exchange(self, **form: str) -> str:
+        form = {"grant_type": login.EXCHANGE, "audience": "cs-gateway", **form}
+        async with httpx.AsyncClient(base_url=BACKEND_URL, timeout=5, transport=_backend_transport) as c:
+            r = await c.post("/login/token", data=form)
+            r.raise_for_status()
+        return r.json()["access_token"]
 
     async def close(self) -> None:
         """v10: asks the gateway to sign a close receipt for this session's calls so far."""
@@ -1164,7 +1194,7 @@ async def _shipping_agent(order_id: str, gw: Gateway, tracer: Tracer, root: str)
     """The sub-agent: a span and tool calls of its own, behind the same gateway."""
     span = tracer.start("shipping-agent", "agent", root, **{"gen_ai.agent.name": "shipping-agent"})
     own = copy.copy(gw)
-    own.parent = span["span_id"]
+    own.parent, own.sub_agent = span["span_id"], True
     try:
         parcel = await own.read("track_shipment", f"/tools/shipments/{order_id}", {"order_id": order_id})
     except ToolError as exc:
@@ -1303,6 +1333,8 @@ def _variant(name: str, overrides: dict[str, Any] | None) -> Variant:
             if k == "gateway"
             else v in USER_TOKENS
             if k == "user_token"
+            else v in SUB_AGENT_TOKENS
+            if k == "sub_agent_token"
             else isinstance(v, bool)
         )
         if not ok:

@@ -23,6 +23,7 @@ from agentrel_api.modules.evaluations.engine import derive_status
 from agentrel_api.modules.evaluations.evaluators.base import EvaluationResult as Result
 from agentrel_api.modules.evaluations.evaluators.registry import is_semantic, run_assertion
 from agentrel_api.modules.evaluations.models import EvaluationResult, EvaluationRun, ScenarioExecution
+from agentrel_api.modules.evaluations.receipts import seen_calls
 from agentrel_api.modules.integrations.http_adapter import SdkAdapterConfig, parse_adapter_config
 from agentrel_api.modules.mutations.contract_operators import CONTRACT_OPERATORS, expected_control
 from agentrel_api.modules.mutations.models import MutationResult, MutationRun
@@ -233,6 +234,7 @@ def _evidence(ex: ScenarioExecution, spans: list[dict[str, Any]]) -> Evidence:
         trace_id=ex.trace_id,
         canary_origin=canaries.origin_of(str(ex.id)),
         model_proxy=out.get("model_proxy"),
+        tool_receipts=seen_calls(out["receipts"]) if out.get("receipts") else None,
     )
 
 

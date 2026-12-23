@@ -147,6 +147,7 @@ def test_a_receipt_says_whether_its_user_was_proved(admin_page, client, api):
         "older": {"end_user": "hmac-sha256:3"},
         "nobody": {"verified": False},
         "silent": {},
+        "handed": {**proved, "actor": "agent://shipping", "delegation": ["agent://pay"]},
     }
     calls = [chain.call(_call(tool=tool, sub=sub)) for tool, sub in subs.items()]
     why = "subject_changed: the session began with another user"
@@ -162,8 +163,10 @@ def test_a_receipt_says_whether_its_user_was_proved(admin_page, client, api):
         "said": "user not verified",
         "older": "user not verified",
         "nobody": "no user named",
+        "handed": "user verified, by shipping",
     }.items():
         expect(rows.filter(has_text=tool)).to_contain_text(text)
     expect(rows.filter(has_text="silent")).not_to_contain_text("user")
     expect(page.get_by_title("issuer https://login.example.test, agent agent://pay").first).to_be_visible()
+    expect(page.get_by_title("agent agent://shipping, with rights from agent://pay")).to_be_visible()
     expect(rows.filter(has_text="second").get_by_title(why)).to_have_text("subject_changed")

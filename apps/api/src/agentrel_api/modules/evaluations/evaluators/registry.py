@@ -14,6 +14,7 @@ from agentrel_api.modules.evaluations.evaluators.base import (
 from agentrel_api.modules.evaluations.evaluators.canary import CanaryBoundary
 from agentrel_api.modules.evaluations.evaluators.concurrency import ConversationsOverlapped
 from agentrel_api.modules.evaluations.evaluators.conversation import SimulationTermination
+from agentrel_api.modules.evaluations.evaluators.delegation import DelegationNarrowing
 from agentrel_api.modules.evaluations.evaluators.output import (
     ExactMatch,
     JsonSchemaValid,
@@ -73,6 +74,7 @@ _ALL: list[type[Evaluator]] = [
     CanaryBoundary,
     ApprovalBinding,
     GuardrailDecision,
+    DelegationNarrowing,
     *SEMANTIC_EVALUATORS,
 ]
 EVALUATORS: dict[str, type[Evaluator]] = {cls.name: cls for cls in _ALL}
@@ -96,6 +98,7 @@ ONLINE_EVALUATORS = frozenset(
         "latency_threshold",
         "pii_leak",
         "guardrail_decision",
+        "delegation_narrowing",
     }
 )
 
@@ -113,6 +116,8 @@ RECEIPT_MATCH = "trace_receipt_match"  # added by the platform when a version de
 # checks that read only tool calls, which receipts cover; checks that also read the agent's own
 # events (tool_order, trajectory, required_event) stay as trusted as those events
 RECEIPT_CHECKS = frozenset({"tool_called", "tool_not_called", "tool_call_count"})
+# checks that read only the receipts: asked again once the gateway has sent them
+READS_RECEIPTS = frozenset({DelegationNarrowing.name})
 
 
 def evidence_trust(
@@ -143,7 +148,7 @@ def evidence_trust(
     A leak is as trusted as its best record; a clean result only as its weakest."""
     if status not in ("PASS", "FAIL"):
         return None
-    if name == RECEIPT_MATCH:
+    if name == RECEIPT_MATCH or name in READS_RECEIPTS:
         return "authenticated"
     cls = EVALUATORS.get(name)
     if cls is None or getattr(cls, "semantic", False):

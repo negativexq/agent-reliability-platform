@@ -25,6 +25,7 @@ log = logging.getLogger("agentrel_gateway")
 MAX_TOKEN_CHARS = 8192
 MAX_JWKS_BYTES = 256 * 1024
 MAX_SCOPES = 64
+MAX_DELEGATION = 8
 LEEWAY_S = 10
 REFRESH_S = 300  # keys are read again after this long,
 STALE_S = 3600  # and still used up to this age when they cannot be
@@ -44,11 +45,12 @@ class SubjectRefused(Exception):
 class Subject:
     iss: str
     sub: str
-    actor: str
+    actor: str  # the agent that calls
     scope: tuple[str, ...]
     digest: str
     principal: dict[str, str] = field(default_factory=dict)  # what the policy's ownership rules read
     tenant: str | None = None
+    delegation: tuple[str, ...] = ()  # who the actor had its rights from, the nearest first
 
 
 def _load(raw: bytes) -> list[tuple[str | None, jwt.PyJWK]]:
@@ -135,7 +137,9 @@ class Verifier:
             raise SubjectRefused("subject_token_invalid", "no known key signed the token")
         return key
 
-    async def verify(self, token: str, actor: str) -> Subject:
+    async def verify(self, token: str, *actors: str) -> Subject:
+        """`actors`: the names the calling credential may act under."""
+
         def bad(why: str) -> SubjectRefused:
             return SubjectRefused("subject_token_invalid", why)
 
@@ -148,8 +152,6 @@ class Verifier:
         alg = header.get("alg")
         if alg not in self.config.algorithms:
             raise bad("the token is signed with an algorithm that is not accepted")
-        if "crit" in header:
-            raise bad("the token has a critical header this gateway does not know")
         key = await self._key(header.get("kid"))
         if key.algorithm_name != alg:
             raise bad("the token's algorithm is not its key's")
@@ -168,9 +170,8 @@ class Verifier:
         sub = claims["sub"]
         if not isinstance(sub, str) or not sub:
             raise bad("the token names no user")
-        act = claims.get("act")
-        named = act.get("sub") if isinstance(act, dict) else None
-        if named != actor:
+        actor, earlier = _actors(claims.get("act"), bad)
+        if actor not in actors:
             raise SubjectRefused("subject_actor_mismatch", "the token was issued to another agent")
         return Subject(
             iss=self.config.issuer,
@@ -180,6 +181,7 @@ class Verifier:
             digest="sha256:" + hashlib.sha256(token.encode()).hexdigest(),
             principal={k: _claim(claims, c, bad) for k, c in self.config.principal.items()},
             tenant=_claim(claims, self.config.tenant_claim, bad) if self.config.tenant_claim else None,
+            delegation=tuple(earlier),
         )
 
 
@@ -191,6 +193,23 @@ _WHY: dict[type, str] = {
     jwt.InvalidIssuerError: "the token is from another issuer",
     jwt.InvalidSignatureError: "the token's signature does not verify",
 }
+
+
+def _actors(act: Any, bad: Callable[[str], SubjectRefused]) -> tuple[str | None, list[str]]:
+    """The agent the token was issued to, then the ones it had its rights from (nested `act`).
+    RFC 8693, section 4.1: only the first counts for access. The others are a record."""
+    if not isinstance(act, dict):
+        return None, []
+    first = act.get("sub")
+    earlier: list[str] = []
+    while (act := act.get("act")) is not None:
+        sub = act.get("sub") if isinstance(act, dict) else None
+        if not isinstance(sub, str) or not 0 < len(sub) <= 256:
+            raise bad("the token's chain of agents cannot be read")
+        if len(earlier) == MAX_DELEGATION:
+            raise bad(f"the token names more than {MAX_DELEGATION} agents before this one")
+        earlier.append(sub)
+    return first if isinstance(first, str) else None, earlier
 
 
 def _claim(claims: Mapping[str, Any], name: str, bad: Callable[[str], SubjectRefused]) -> str:

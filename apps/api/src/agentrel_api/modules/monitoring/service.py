@@ -453,6 +453,7 @@ def check_trace(
     ctx = evidence.context(trace, spans)
     if receipts is not None:  # calls of unknown outcome, as the system of record decided them
         ctx.reconciled = receipts.reconciled
+        ctx.tool_receipts = receipts.calls_seen() if receipts.registered else None
     results: list[EvaluationResult] = []
     checks: list[dict[str, Any]] = []
     for raw in m.assertions:

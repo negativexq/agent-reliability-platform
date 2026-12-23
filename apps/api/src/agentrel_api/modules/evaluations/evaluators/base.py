@@ -85,6 +85,9 @@ class EvaluationContext:
     # what the proxy in front of the model provider saw of this execution (`model_proxy.service`),
     # for a version that declares one
     model_proxy: dict[str, Any] | None = None
+    # a tool gateway's receipts for this execution (`receipts.ReceiptEvidence.calls_seen`), for a
+    # version that declares one: {complete, calls: [{seq, tool, sub, ...}]}
+    tool_receipts: dict[str, Any] | None = None
     not_run: str | None = None  # why the agent was not run at all (a scenario it cannot take)
 
     def for_conversation(self, name: str) -> "EvaluationContext":
@@ -104,9 +107,21 @@ class EvaluationContext:
                     agent_input={**self.agent_input, **(c.get("agent_input") or {})},
                     conversations=[],
                     model_proxy=self._proxy_of(own, name),
+                    tool_receipts=self._receipts_of(own, name),
                 )
             start = end
         raise ValueError(f"no conversation named '{name}' in this execution")
+
+    def _receipts_of(self, owner: dict[str, str], name: str) -> dict[str, Any] | None:
+        """The gateway's receipts of one conversation. One that no conversation's span has may
+        belong to this one, so they are then not complete."""
+        if self.tool_receipts is None:
+            return None
+        calls = self.tool_receipts["calls"]
+        return {
+            "complete": self.tool_receipts["complete"] and all(str(c.get("span_id")) in owner for c in calls),
+            "calls": [c for c in calls if owner.get(str(c.get("span_id"))) == name],
+        }
 
     def _proxy_of(self, owner: dict[str, str], name: str) -> dict[str, Any] | None:
         """The proxy's records of one conversation. A request that names no span of any conversation

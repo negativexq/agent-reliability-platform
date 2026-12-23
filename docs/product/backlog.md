@@ -87,7 +87,7 @@ Future = documented, not exposed in UI until built.
       ([ADR-0035](../adr/0035-a-policy-a-reviewer-has-read.md))
 - [ ] The same for test suites: a suite whose content a reviewer approved
 - [x] A verified end user at the tool gateway ([ADR-0034](../adr/0034-who-a-tool-call-is-for.md), stage 1)
-- [ ] The chain of delegation in receipts, and a check that rights only get narrower (stage 2)
+- [x] The chain of delegation in receipts, and a check that rights only get narrower (stage 2)
 - [ ] Risk across a session: private data, untrusted content and sending out (stage 4)
 - [ ] The guardrail policy as Cedar, with a test that both engines decide alike (stage 3)
 - [ ] Tokens bound to a key (DPoP or mTLS)

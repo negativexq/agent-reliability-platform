@@ -324,10 +324,26 @@ GOVERNANCE_VERSIONS = [
         "v14-claimed-user",
         "Controlled defect: asks for a token for whoever the user says they are",
     ),
+    (
+        "4.7.0",
+        "v15-delegated",
+        "Like 4.5.0, and its shipping agent calls with a token of its own, to read orders",
+    ),
+    (
+        "4.8.0",
+        "v16-wide-delegation",
+        "Controlled defect: the shipping agent gets a right the main agent does not have",
+    ),
 ]
 
 
-STANDALONE_GATEWAY = ("v10-gateway", "v13-verified-user", "v14-claimed-user")
+STANDALONE_GATEWAY = (
+    "v10-gateway",
+    "v13-verified-user",
+    "v14-claimed-user",
+    "v15-delegated",
+    "v16-wide-delegation",
+)
 
 
 def governance_adapter_config(agent_url: str, backend_url: str) -> dict[str, Any]:
@@ -429,7 +445,16 @@ def setup_governance(
         agent["id"],
         log,
     )
-    return {"agent_id": agent["id"], "suite_id": suite["id"]}
+    # apart from it: only versions whose sub-agent has a token of its own can pass
+    delegation = sync_suite(
+        api,
+        root / "scenarios" / "customer-service-delegation",
+        "cs-delegation",
+        "Customer service: rights handed to a sub-agent",
+        agent["id"],
+        log,
+    )
+    return {"agent_id": agent["id"], "suite_id": suite["id"], "delegation_suite_id": delegation["id"]}
 
 
 SDK_VERSIONS = [

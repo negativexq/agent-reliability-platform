@@ -23,6 +23,7 @@ agents:
   - credential_id: cs-agent
     token: env:CS_GATEWAY_AGENT_KEY
     actor: agent://customer-service        # its name at the login: `act.sub` of its tokens
+    delegates: [agent://shipping-agent]    # its sub-agent, which calls with a token of its own
 
 # Who a call is for (ADR-0034): a token from the demo's login, sent as X-Subject-Token. Versions 4.5.0
 # and 4.6.0 send one; without it a receipt says `verified: false`.

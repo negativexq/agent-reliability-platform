@@ -44,6 +44,8 @@ class AgentCredential(_Strict):
     artifact_digest: str | None = None
     # how the authorization server names this agent: the `act.sub` of the tokens issued to it
     actor: str | None = Field(default=None, min_length=1, max_length=256)
+    # sub-agents that run behind this credential, and call with tokens issued to them
+    delegates: list[Annotated[str, Field(min_length=1, max_length=256)]] = []
 
 
 class SubjectTokens(_Strict):

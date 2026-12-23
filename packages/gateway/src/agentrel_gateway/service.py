@@ -382,6 +382,8 @@ class ToolGateway:
                 "scope": list(subject.scope),
                 "token_digest": subject.digest,
             }
+            if subject.delegation:
+                out["delegation"] = list(subject.delegation)
         return out
 
     async def _subject(
@@ -395,7 +397,7 @@ class ToolGateway:
             return None
         if not isinstance(given[0], str) or any(v != given[0] for v in given):
             raise SubjectRefused("subject_token_invalid", "the call has two tokens, or one that is no text")
-        return await self.subjects.verify(given[0], cred.actor)
+        return await self.subjects.verify(given[0], cred.actor, *cred.delegates)
 
     @staticmethod
     def _same_user(session: Session, subject: Subject | None) -> None:

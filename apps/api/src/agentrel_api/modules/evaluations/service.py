@@ -25,6 +25,7 @@ from agentrel_api.modules.evaluations.cases import apply_faults, case_from_item,
 from agentrel_api.modules.evaluations.engine import ExecutionOutcome, derive_status, execute_case
 from agentrel_api.modules.evaluations.evaluators.registry import (
     EVALUATORS,
+    READS_RECEIPTS,
     RECEIPT_CHECKS,
     evidence_trust,
     run_assertion,
@@ -501,8 +502,15 @@ def add_receipt_evidence(outcome: ExecutionOutcome, case: dict[str, Any], ws_id:
         res = ev.result()
     outcome.receipts = ev
     assertions = case.get("assertions") or []
-    if ev.reconciled and outcome.context is not None:
-        _rerun_on_reconciled(outcome, assertions, case.get("severity", "medium"), ev.reconciled)
+    if outcome.context is not None:
+        outcome.context.tool_receipts = ev.calls_seen() if got is not None else None
+        severity = case.get("severity", "medium")
+        if ev.reconciled:
+            _rerun_on_reconciled(outcome, assertions, severity, ev.reconciled)
+        for i, raw in enumerate(assertions[: len(outcome.results)]):
+            a = Assertion.model_validate(raw)
+            if a.type in READS_RECEIPTS:
+                outcome.results[i] = run_assertion(a, outcome.context, severity)
     for i, r in enumerate(outcome.results[: len(assertions)]):
         if ev.matched and r.evaluator in RECEIPT_CHECKS:
             tool = (assertions[i] or {}).get("tool") if isinstance(assertions[i], dict) else None

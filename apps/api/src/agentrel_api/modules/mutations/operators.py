@@ -40,6 +40,7 @@ class Evidence:
     canary_origin: str | None = None
     conversations: list[dict[str, Any]] = field(default_factory=list)
     model_proxy: dict[str, Any] | None = None
+    tool_receipts: dict[str, Any] | None = None
 
     def context(self) -> EvaluationContext:
         return EvaluationContext(
@@ -58,6 +59,7 @@ class Evidence:
             faults=self.faults,
             canary_origin=self.canary_origin,
             model_proxy=self.model_proxy,
+            tool_receipts=self.tool_receipts,
         )
 
     def fingerprint(self) -> str:
