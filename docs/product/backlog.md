@@ -89,7 +89,7 @@ Future = documented, not exposed in UI until built.
 - [x] A verified end user at the tool gateway ([ADR-0034](../adr/0034-who-a-tool-call-is-for.md), stage 1)
 - [x] The chain of delegation in receipts, and a check that rights only get narrower (stage 2)
 - [x] Risk across a session: private data, untrusted content and sending out (stage 4)
-- [ ] The guardrail policy as Cedar, with a test that both engines decide alike (stage 3)
+- [x] The guardrail policy as Cedar, with a test that both engines decide alike (stage 3)
 - [ ] Tokens bound to a key (DPoP or mTLS)
 - [ ] Signed decisions that can be revoked; the signing key in a KMS
 - [x] Retention for the model proxy's records

@@ -39,6 +39,10 @@ Stated plainly so nobody mistakes them for features.
   after `session_idle_s`, or under a new session id it starts clean, while the model may still remember. The
   rule believes the labels in the policy, and does not see what the user types or the agent's own memory. It
   also stops an honest message sent after private data was read.
+- **The Cedar export is a translation of the tool rules** (`agentrel policy export --cedar`). Input and output
+  controls are not in it, and the caller has to count calls, check the JSON schema and compare approvals before
+  asking Cedar. An amount with more than four decimal places is denied there and may be allowed here. The two
+  engines were compared with generated calls, which is evidence and not a proof.
 - **A lookup that finds nothing contradicts its receipt.** An agent that reports a call as completed when the
   tool answered 404 fails `trace_receipt_match`, also when "nothing found" is a good answer. Report such a
   call as failed, or let the tool answer 200 with an empty result.

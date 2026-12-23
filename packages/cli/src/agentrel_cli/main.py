@@ -14,7 +14,8 @@ from xml.etree import ElementTree
 
 import httpx
 import typer
-from agentrel_guardrails import canaries
+import yaml
+from agentrel_guardrails import canaries, cedar, load_policy, policy_digest
 
 from agentrel_cli import demo
 from agentrel_cli.client import Api, ApiError
@@ -76,6 +77,7 @@ def main(
         "attestation",
         "canary",
         "audit",
+        "policy",
     ):  # work on files; connect when needed
         return
     if not api_key:
@@ -144,8 +146,9 @@ def dataset_import(
 
 @policy_app.command("apply")
 def policy_apply(files: list[Path]) -> None:
+    api = _connected()
     for f in files:
-        res = state.api.post("/policies", {"yaml": f.read_text()})
+        res = api.post("/policies", {"yaml": f.read_text()})
         out(
             res,
             f"{res['slug']} v{res['latest_version']}"
@@ -162,7 +165,7 @@ def policy_approve(
     comment: str = "",
 ) -> None:
     """Say that you have read a policy version, or take that back (reviewer role; not its author)."""
-    api = state.api
+    api = _connected()
     try:
         found = api.get(f"/policies/{api.by_slug('/policies', policy, 'policy')['id']}")
         wanted = version or found["latest_version"]
@@ -175,6 +178,34 @@ def policy_approve(
         fail(str(exc))
         return
     out(res, f"{policy} v{wanted}: " + ("approval withdrawn" if withdraw else "approved"))
+
+
+@policy_app.command("export")
+def policy_export(
+    file: Annotated[Path, typer.Argument(help="guardrail policy, e.g. guardrails.yaml")],
+    to_cedar: Annotated[bool, typer.Option("--cedar", help="write the tool rules in Cedar")] = False,
+    output: Annotated[Path | None, typer.Option("--output", "-o", help="file (default: print it)")] = None,
+) -> None:
+    """Write the tool rules of a guardrail policy file in another policy language. Needs no API key.
+
+    A rule that the language cannot express is an error, never left out."""
+    if not to_cedar:
+        fail("say which language: --cedar is the only one so far")
+    try:
+        policy = load_policy(file.read_text())
+        text = cedar.export(policy)
+        if output is not None:
+            output.write_text(text)
+    except OSError as exc:
+        fail(f"{exc.filename}: {exc.strerror}")
+    except (ValueError, yaml.YAMLError) as exc:
+        fail(f"{file}: {exc}")
+    if output is None and not state.json:
+        typer.echo(text, nl=False)
+        return
+    result = {"policy": policy.id, "digest": policy_digest(policy), "tools": len(policy.tools)}
+    where = {"file": str(output)} if output is not None else {"cedar": text}
+    out(result | where, f"{output}: {len(policy.tools)} tools of {policy.id}, in Cedar")
 
 
 @app.command("apply")

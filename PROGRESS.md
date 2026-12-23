@@ -1564,6 +1564,12 @@ Checks: full pytest and 14 browser tests pass; CI green through 7b4b09f.
   session that has read private data and seen outside content sends nothing out without a person. Demo 4.9.0
   and 4.10.0 both obey a note that asks for the customer's record by e-mail; only the policy with the rule
   stops it, and the same tools in a harmless order all work.
+- **The guardrail policy in Cedar (ADR-0034, stage 3).** `agentrel policy export --cedar` writes the tool rules
+  in an open policy language. Our engine and the real Cedar engine agree on 10,000 generated calls, and 83 of 85
+  mistakes made in the translation on purpose are noticed (the other two change nothing).
+- **Two account numbers that were one.** Translating `eq` showed that the engine compared numbers as floats: a
+  rule, and an approval, for an account number of twenty digits also held for the next one. `not_in [5]` let
+  `"5"` through and `true` was 1. There is now one definition of equal, for the engine, approvals and evaluators.
 - **Small gaps closed.** Cards, IBANs and national ids are masked however they are grouped, also as keys and
   at the end of a long text; an agent cannot name a provider's or channel's secret; end users in receipts are
   hashed with a key; a log without entries is `empty`, not `intact`; only runs with a verdict count as
@@ -1585,4 +1591,4 @@ Checks: full pytest and 14 browser tests pass; CI green through 7b4b09f.
 
 ## Next recommended step
 
-Phase 6 is done. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Tool gateway (ADR-0021) stages 1 to 5 are done, with invariant tests over the receipt rules; its freeze ended on 2026-12-22. Identity (ADR-0034): stage 1, the verified user, stage 2, the chain of delegation, and stage 4, risk across a session, are done; next is the policy as Cedar. A Presidio adapter (names, addresses) stays in the backlog. Agent contract v0 (ADR-0022) covers two tools of the demo agent (`execute_refund`, `cancel_order`), with policy and contract-aware trace mutation. Next for it: an agent whose planner is an LLM (trip desk), where the phrases must be understood rather than parsed.
+Phase 6 is done. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Tool gateway (ADR-0021) stages 1 to 5 are done, with invariant tests over the receipt rules; its freeze ended on 2026-12-22. Identity (ADR-0034): stage 1, the verified user, stage 2, the chain of delegation, stage 3, the policy as Cedar, and stage 4, risk across a session, are done. A Presidio adapter (names, addresses) stays in the backlog. Agent contract v0 (ADR-0022) covers two tools of the demo agent (`execute_refund`, `cancel_order`), with policy and contract-aware trace mutation. Next for it: an agent whose planner is an LLM (trip desk), where the phrases must be understood rather than parsed.

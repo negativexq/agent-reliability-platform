@@ -51,7 +51,8 @@ It is the rule of the other gates again: what is not known is not written as if 
 1. The verified user (built).
 2. The chain of delegation: user, agent, sub-agent. In the receipt as evidence, with an evaluator that
    checks that rights only get narrower (built, [below](#stage-2-rights-handed-from-agent-to-agent)).
-3. The guardrail policy as Cedar, and a test that both engines decide alike.
+3. The guardrail policy as Cedar, and a test that both engines decide alike (built,
+   [below](#stage-3-the-policy-as-cedar)).
 4. Risk across a session: a session that read private data and saw untrusted content may not send
    anything out without a person (built, [below](#stage-4-what-a-session-has-seen)).
 
@@ -149,6 +150,70 @@ of this out, the tests noticed 26 at first and all 28 now.
 
 **What it does not show.** An authorization server that hands out too much is found when it did so in a test
 or in monitored traffic, not before. And an agent that gives its own token to a sub-agent looks like one agent.
+
+## Stage 3: the policy as Cedar
+
+The guardrail policy is a format of our own. [Cedar](https://docs.cedarpolicy.com/) is an open policy language
+with an engine of its own, and other agent gateways use it. `agentrel policy export --cedar guardrails.yaml`
+writes the tool rules in it, for a team that already decides with Cedar. The YAML stays the source, and our
+gateway does not use the export.
+
+**The idea** is that a translation is a claim, and a claim needs a second witness. Two engines that were
+written apart from each other get the same calls. Where they differ, one of them is wrong, or the translation
+is, or the two languages cannot say the same thing. Each of the three is worth knowing.
+
+**What shaped the translation**
+
+- **Cedar [skips a policy that raises an error](https://docs.cedarpolicy.com/auth/authorization.html#request-authorization-discussion).**
+  A `forbid` that meets a missing value is then no `forbid`, and the call goes through: unknown would be allowed.
+  So each tool has one `permit` that carries all its conditions, and no `forbid` protects anything. Whatever is
+  missing ends in a deny. A test shows Cedar doing this, so we learn if it changes.
+- **Cedar says permit or deny, our engine has more to say.** The `forbid` policies only name the reason of a
+  deny, with `@outcome("ESCALATE")` or `@outcome("REQUIRE_APPROVAL")`. A deny without one is a BLOCK.
+- **Cedar knows only the request.** Four things are worked out before it is asked: whether the arguments fit
+  the JSON schema, the facts, the session's earlier calls, and whether an approval is bound to this call.
+  `agentrel_guardrails.cedar.request` does that. The export's header lists the fields, for a caller in another
+  language.
+- **What Cedar cannot say is an error, not a gap.** It has no null, and
+  [four decimal places](https://docs.cedarpolicy.com/policies/syntax-datatypes.html#datatype-decimal). A policy that needs more is refused with
+  the name of the rule. A call with such a value is denied.
+
+**What was measured** (2026-12-23, Cedar through `cedarpy` 4.12.2, which is only a test dependency)
+
+| | |
+|---|---|
+| 250 random policies, 10,000 calls | the same outcome in all: 1,073 ALLOW, 134 REQUIRE_APPROVAL, 826 ESCALATE, 7,967 BLOCK; every rule of the engine had its turn |
+| 6,000 calls with values Cedar cannot hold | 183 differ, and each time Cedar denies |
+| 135,578 refused requests, each with one thing taken away or made null | none is allowed |
+| 85 mistakes made on purpose in one export | 83 noticed; the two others change nothing, because the next condition then fails and denies |
+| 54 mistakes made on purpose in the code, the comparisons below included | 52 noticed at first, all after two more tests |
+
+One of those two was a tool argument whose name holds a line break. The code already kept it inside its comment,
+where it could otherwise have become a rule. No test had asked.
+
+**What it found in our own engine.** To translate `eq` one has to say what equal means, and the answer was not
+good. Numbers were compared as floats, and a text was a number whenever Python could read it as one:
+
+| Rule | Call | Was | Is |
+|---|---|---|---|
+| `to eq "12345678901234567890"` | `"12345678901234567891"` | allowed | blocked |
+| an approval to pay account `12345678901234567890` | account `12345678901234567891` | good for it | another call |
+| `x not_in [5]` | `"5"` | allowed | blocked |
+| `x in [1]` | `true` | allowed | blocked |
+| `x lte 500` | `"-inf"` | allowed | blocked |
+| `x eq "7"` | `"007"` | allowed | blocked |
+
+The approval, the capability token and the idempotency check share one digest, which had the same fault for whole
+numbers above 2^53. Accounts sent as text were not affected there. Two evaluators and the `where` filters compared
+that way too. Now there is one definition (`agentrel_guardrails.values`): numbers are compared digit by digit, and
+only a text written like a plain number counts as one. The other side of `in` changed with it: `"5"` is now in
+`[5]`, as it always was `eq 5`. Digests of whole numbers up to 2^53 and of ordinary amounts did not change.
+
+**Not translated:** input and output controls, which are not decisions about a call, and the capability token,
+which the tool's backend checks.
+
+**Done when** both engines decide alike and a broken translation is noticed: both, in
+`tests/unit/test_cedar_export.py`.
 
 ## Stage 4: what a session has seen
 
