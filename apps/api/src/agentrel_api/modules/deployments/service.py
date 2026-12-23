@@ -331,7 +331,7 @@ def _policy_check(
     approval = approvals_of(db, [pv.id]).get(pv.id) if pv else None
     decided = ((decision.evidence or {}).get("policy") or {}).get("digest")
     name = f"{pol.slug} v{pv.version}" if pol and pv else "the release's policy"
-    data = {"policy_id": str(pol.id), "policy_version_id": str(pv.id)} if pol and pv else {}
+    data = {"policy": {"id": str(pol.id), "slug": pol.slug, "version": pv.version}} if pol and pv else {}
     if approval is not None and decided == approval.digest:
         return _check("policy_approved", True, f"{name} was approved by {approval.reviewer}", **data)
     detail = (

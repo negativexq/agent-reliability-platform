@@ -8,6 +8,7 @@ import {
 } from "../components/ui";
 import { api, post } from "../lib/api";
 import { metricLabel } from "../lib/evaluators";
+import { ApprovalBadge } from "../components/PolicyApproval";
 import { ReleaseDeployments } from "./deployments";
 import { EvidenceGaps } from "../components/EvidenceGaps";
 import { ToolDrift } from "../components/ToolDrift";
@@ -445,7 +446,7 @@ export function ReleaseDetail() {
                   <KV items={[
                     ["Artifact digest", <Mono copy={r.artifact_digest}>{short(r.artifact_digest, 16)}</Mono>],
                     ["Version digest", <span className={cx("mono", r.artifact_digest === r.agent_version?.artifact_digest ? "text-pass" : "text-fail")}>{short(r.agent_version?.artifact_digest, 16)}</span>],
-                    ["Policy", <Link className="mono hover:text-fg" to={`/policies/${r.policy?.id}`}>{r.policy?.slug} v{r.policy?.version}</Link>],
+                    ["Policy", <span className="flex flex-wrap items-center gap-x-2 gap-y-1"><Link className="mono hover:text-fg" to={`/policies/${r.policy?.id}?version=${r.policy?.version}`}>{r.policy?.slug} v{r.policy?.version}</Link><ApprovalBadge approval={r.policy?.approval} /></span>],
                     ["Evaluation runs", <span className="flex min-w-0 flex-col gap-0.5">{r.evaluation_run_ids.map((x: string) => <RunLink key={x} id={x} name={r.run_names?.[x]} />)}</span>],
                     ["Baseline run", r.baseline_run_id ? <RunLink id={r.baseline_run_id} name={r.run_names?.[r.baseline_run_id]} /> : "—"],
                   ]} />

@@ -304,11 +304,13 @@ Stated plainly so nobody mistakes them for features.
   hands can do what its member can, approving a release included. The console's session
   cookie needs the console and the API on the same site (ADR-0026). Admins cannot list or end
   other members' sessions; revoking the member's keys or membership cuts them off.
-- **Whoever may write a policy can loosen it**, a `ci` key included. A release under the looser version can
-  pass and be signed without a person. The decision names the version, and the audit log names the key. An
-  environment that takes only policies a reviewer approved is proposed
-  ([ADR-0035](adr/0035-a-policy-a-reviewer-has-read.md)), not built. The same key can write scenarios, which
-  that would not change.
+- **Whoever may write a policy can loosen it**, a `ci` key included, and a release under the looser version
+  can pass and be signed. New production and on-premise environments refuse it until a second person has
+  approved that version ([ADR-0035](adr/0035-a-policy-a-reviewer-has-read.md)). Environments made before
+  migration 0044, staging, and those where an admin turned it off accept any policy; their page says so.
+- **Tests are not approved like policies.** The same key can write scenarios. Whoever has it can leave out
+  an assertion, and an approved policy still passes. `required_suites`, and `min_cases` and `cover` on a
+  critical constraint, make that harder.
 - **Members join through links, not email** (ADR-0027): the admin passes on the invite or
   password link themselves. A person belongs to one workspace. Removing a member revokes every
   API key they own in it, including telemetry and gateway keys: issue those under a service

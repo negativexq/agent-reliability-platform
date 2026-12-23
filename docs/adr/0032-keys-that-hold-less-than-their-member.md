@@ -67,6 +67,6 @@ nothing gets safer by itself either: replace the key in each editor and pipeline
   pipeline over can therefore weaken a policy; its versions and author are in the audit log.
   What that means in full (tried 2026-12-22): a version that needed a review passes under a new version
   of its policy that asks for none, and the decision is signed. The decision names the policy version,
-  and since that day the audit log names the key (`via: ci`, `api_key_id`). Whether an environment
-  should accept only policies a reviewer approved is proposed in
-  [ADR-0035](0035-a-policy-a-reviewer-has-read.md) and not built.
+  and since that day the audit log names the key (`via: ci`, `api_key_id`). Since 2026-12-23
+  a new production environment refuses a release whose policy no second person has approved
+  ([ADR-0035](0035-a-policy-a-reviewer-has-read.md)).

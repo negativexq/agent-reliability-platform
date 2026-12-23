@@ -13,6 +13,7 @@ from agentrel_api.core.db import get_db
 from agentrel_api.core.errors import NotFound
 from agentrel_api.modules.agents.models import Agent, AgentVersion
 from agentrel_api.modules.policies.models import Policy, PolicyVersion
+from agentrel_api.modules.policies.service import approval_out, approvals_of
 from agentrel_api.modules.releases import attestation, service
 from agentrel_api.modules.releases.models import Release, ReleaseDecision, ReleaseReview
 
@@ -98,6 +99,8 @@ def release_out(
         "decision": decision_out(latest) if latest else None,
     }
     if detail:
+        if pv and out["policy"]:
+            out["policy"]["approval"] = approval_out(approvals_of(db, [pv.id]).get(pv.id))
         if latest:
             out["decision"]["completeness"] = completeness(latest)
         from agentrel_api.modules.evaluations.models import EvaluationRun

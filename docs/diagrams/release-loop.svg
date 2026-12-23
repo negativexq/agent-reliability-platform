@@ -121,7 +121,7 @@
 <text x="40" y="378" class="t mut" font-size="12.5" font-weight="400" text-anchor="start">executions that decided it.</text>
 <text x="40" y="410" class="t mut" font-size="12.5" font-weight="400" text-anchor="start">Production data is never</text>
 <text x="40" y="428" class="t mut" font-size="12.5" font-weight="400" text-anchor="start">copied into a test.</text>
-<text x="640" y="532" class="t mut" font-size="12.5" font-weight="400" text-anchor="start">A protected environment refuses any digest</text>
-<text x="640" y="550" class="t mut" font-size="12.5" font-weight="400" text-anchor="start">that did not pass its gate; rollback restores</text>
-<text x="640" y="568" class="t mut" font-size="12.5" font-weight="400" text-anchor="start">the previous approved one.</text>
+<text x="640" y="532" class="t mut" font-size="12.5" font-weight="400" text-anchor="start">A protected environment refuses a digest that</text>
+<text x="640" y="550" class="t mut" font-size="12.5" font-weight="400" text-anchor="start">did not pass its gate, production also one whose</text>
+<text x="640" y="568" class="t mut" font-size="12.5" font-weight="400" text-anchor="start">policy no second person has read.</text>
 </svg>

@@ -64,7 +64,7 @@ Read (20, on both endpoints):
 | `draft_regression_test` | A scenario YAML that replays a finding or a failed execution (nothing is saved). See [Regression drafts](#regression-drafts) |
 | `validate_scenario` | Checks a scenario YAML the way saving it would |
 | `list_evaluators` | The assertion types, or one type's parameters |
-| `get_policy` | The release policies, or one policy's definition: required suites, critical constraints, thresholds |
+| `get_policy` | The release policies, or one policy's definition: required suites, critical constraints, thresholds, and who approved it |
 | `trace_metrics` | Health of the whole workspace (no agent filter) over 24h, 7d, 30d or a custom range: volume, error rate, latency, tokens, cost, against the previous period, by model and by tool. `source` is `ingest` (traces running agents send: production traffic) or `evaluation` (test runs) |
 | `list_sessions` / `get_session` | Conversations (paged), and one conversation turn by turn with each turn's message and answer |
 | `list_agents`, `whoami` | The workspace's agents; the key's user and role |

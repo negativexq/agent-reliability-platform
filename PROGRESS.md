@@ -1,6 +1,6 @@
 # PROGRESS
 
-_Last updated: 2026-12-22_
+_Last updated: 2026-12-23_
 
 ## Current phase
 
@@ -1548,6 +1548,9 @@ Checks: full pytest and 14 browser tests pass; CI green through 7b4b09f.
   each value missing or null, and none may pass or allow. A new one without a case fails the test. Preparing
   it found more than twenty places that did, among them security findings nobody had looked up, a
   forbidden phrase in a reply that was never recorded, and a rate limit without the session's earlier calls.
+- **A policy a second person has read (ADR-0035).** The review loosened a policy with a pipeline's key, got a
+  signed PASS and shipped. A reviewer who did not write a policy version now approves it, on a page that
+  lists what changed, and new production and on-premise environments refuse a release without that.
 - **Small gaps closed.** Cards, IBANs and national ids are masked however they are grouped, also as keys and
   at the end of a long text; an agent cannot name a provider's or channel's secret; end users in receipts are
   hashed with a key; a log without entries is `empty`, not `intact`; only runs with a verdict count as

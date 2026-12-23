@@ -1,6 +1,6 @@
 # ADR-0035: An environment accepts only a policy that a reviewer has read
 
-**Status:** proposed, not built · **Date:** 2026-12-23 · **Extends:** ADR-0006, ADR-0016, ADR-0032
+**Status:** accepted, built 2026-12-23 · **Date:** 2026-12-23 · **Extends:** ADR-0006, ADR-0016, ADR-0032
 
 ## Context
 
@@ -63,12 +63,28 @@ deployment after a change of the policy waits for a person, and the refusal says
 - A full key of a reviewer can approve a policy, as it can approve a release (ADR-0032).
 - The demo gets one more step: its reviewer approves the policy before production.
 
+## As built
+
+- `policy_approvals` is append-only: `approve` or `withdraw`, and the last row of a version counts. The
+  approval names the digest that was read. The check compares it with the digest in the decision's evidence.
+- `POST /policy-versions/{id}/approval`, `agentrel policy approve`, and the policy's page, which shows a
+  reviewer every value that changed since the last approved version. It compares the whole definition, so
+  a field the page has no words for is listed too.
+- `PATCH /environments/{slug}` changes this one setting (admin, recorded as `environment.update`).
+  An environment without a release gate cannot ask for it: it takes no release, so there is no policy.
+- The evidence names the reviewer. The signed statement, which leaves the platform, only has the time
+  (`policy.approvedAt`), as it counts release reviews and does not name who gave them.
+- A version with the same text as an approved one is still a new version, and is approved again. The page
+  says that nothing changed.
+
 ## Done when
 
-1. The case above is a test that fails today: policy loosened with a `ci` key, signed PASS, and the
+1. The case above is a test that failed before: policy loosened with a `ci` key, signed PASS, and the
    deployment to production is `BLOCKED` by `policy_approved`.
 2. The author, a `ci` key and an MCP key are each refused when they approve; a second person is not.
 3. A new version of an approved policy is not approved, and a withdrawn approval blocks the next deployment.
 4. A rollback works without an approval and says so.
 5. Existing environments, signed decisions and their digests stay valid.
 6. The policy page, the environment page and the deployment page show it at 1280, 900 and 375 pixels.
+
+All six are done: `tests/integration/test_policy_approval.py`, `tests/browser/test_policy_approval_console.py`.

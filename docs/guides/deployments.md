@@ -8,7 +8,7 @@ Phase 5 connects release decisions to what actually runs. Design: [ADR-0016](../
 |---|---|
 | Artifact | An OCI image bound to an agent version when the version is created (`artifact: {type: oci_image, image_id, reference, labels}`). The image id becomes the version's `artifact_digest`; it cannot change. |
 | Target | Operator configuration in `infra/deploy-targets.yaml` (or `AGENTREL_DEPLOY_TARGETS_FILE`): adapter, container name, port, env, labels the image must carry. Users never edit it through the API. |
-| Environment | Workspace object pointing at a target: kind, gate (`none` / `release`), `promote_from`, required role, auto-rollback. |
+| Environment | Workspace object pointing at a target: kind, gate (`none` / `release`), `promote_from`, required role, auto-rollback, and whether it takes only an [approved policy](#a-policy-a-second-person-has-read). |
 | Deployment | One attempt to make an artifact serve an environment, with its checks, lifecycle events, adapter details and health. |
 
 ## Run the local demo
@@ -59,6 +59,13 @@ A reviewer approves a release in the UI (Releases) or with
 `agentrel release review --release <id> --verdict approve`. The reviewer must be a different
 principal than the release creator.
 
+`production` and `acme-onprem` also ask for an approved policy. The reviewer approves it once, on the
+policy's page or with their own key:
+
+```bash
+AGENTREL_API_KEY=<reviewer key> uv run agentrel policy approve high-risk-financial-release
+```
+
 Promotion:
 
 ```bash
@@ -87,6 +94,7 @@ the config ref and the authorizing decision.
 | `release_decision` | gated environment and no release, no decision, or a decision other than PASS (REVIEW → REVIEW_REQUIRED) |
 | `release_matches_version` | the release is for another version or digest |
 | `decision_artifact` | the decision's evidence names another digest |
+| `policy_approved` | the environment takes only an approved policy, and nobody has approved the version this release was decided under (WARN for a rollback) |
 | `promotion` | the digest has not been healthy in `promote_from` (with the same behavioral settings, when the target declares them) |
 | `behavior_tested` | the target declares behavior and the release was evaluated with other settings, or its evidence cannot show which for every run (WARN for a rollback) |
 
@@ -95,6 +103,22 @@ before any checks run.
 
 At deploy time the adapter verifies again that the image exists, that its id equals the
 digest, and that its labels match agent and version. It runs the image by id.
+
+## A policy a second person has read
+
+A release is decided by a policy, so whoever writes the policy decides what ships. A pipeline that keeps
+policies in git writes them with a `ci` key, and could loosen one and pass its own release. An environment
+can therefore take only a policy version that a reviewer approved
+([ADR-0035](../adr/0035-a-policy-a-reviewer-has-read.md)).
+
+- It is on for new production and on-premise environments. Others accept any policy, and their page says so.
+  An admin changes it on the environment's page, or with `PATCH /api/v1/environments/<slug>` and
+  `{"require_approved_policy": true}`.
+- A reviewer approves a version on the policy's page, which lists what changed since the last approved one.
+  Its author cannot, and no CI or MCP key can. Each new version needs its own approval.
+- The check runs when somebody deploys. Withdrawing an approval blocks the next deployment and leaves what
+  runs alone.
+- Working alone? You cannot approve your own policy: turn the setting off.
 
 ## Rollback
 

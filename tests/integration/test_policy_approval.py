@@ -11,8 +11,10 @@ import pytest
 from agentrel_api.core.config import get_settings
 from agentrel_api.core.db import get_engine
 from agentrel_cli import demo
-from agentrel_cli.client import ApiError
+from agentrel_cli.client import Api, ApiError
+from agentrel_cli.main import app
 from sqlalchemy import text
+from typer.testing import CliRunner
 
 from tests.conftest import REVIEWER, api_for
 from tests.integration.test_phase5_release import (  # noqa: F401 - deploy_env is a fixture
@@ -217,3 +219,25 @@ def test_an_approval_is_never_changed_and_names_the_text_it_was_for(api, reviewe
         c.execute(text("ALTER TABLE policy_approvals ENABLE TRIGGER policy_approvals_immutable"))
     dep = _deploy(api, worker, "production", release_id=rel["id"])
     assert dep["status"] == "BLOCKED" and _checks(dep)["policy_approved"] == "FAIL"
+
+
+def test_the_cli_approves_what_a_pipeline_applied(client, api, monkeypatch, tmp_path):
+    monkeypatch.setattr(Api, "connect", classmethod(lambda cls, url, key: cls(client, key)))
+
+    def cli(key, *args):
+        return CliRunner().invoke(app, ["--api-key", key, *args])
+
+    file = tmp_path / "policy.yaml"
+    file.write_text(STRICT)
+    ci = api.post("/api-keys", {"name": "pipeline", "use": "ci"})["key"]
+    assert (
+        "shipping v1 (new version), not approved by a reviewer"
+        in cli(ci, "policy", "apply", str(file)).output
+    )
+    assert cli(ci, "policy", "approve", "shipping").exit_code == 2
+    done = cli(REVIEWER, "policy", "approve", "shipping", "--comment", "read")
+    assert done.exit_code == 0 and "shipping v1: approved" in done.output
+    assert "not approved" not in cli(ci, "policy", "apply", str(file)).output
+    assert cli(REVIEWER, "policy", "approve", "shipping", "--version", "7").exit_code == 2
+    assert "withdrawn" in cli(REVIEWER, "policy", "approve", "shipping", "--withdraw").output
+    assert api.by_slug("/policies", "shipping", "policy")["latest"]["approval"] is None

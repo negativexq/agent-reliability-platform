@@ -83,8 +83,9 @@ Future = documented, not exposed in UI until built.
 - [x] The health of a deployment is asked again every few minutes, with an alert
 - [x] A log with no entries is not "intact"
 - [x] One test that calls every rule, evaluator and gateway decision with missing evidence
-- [ ] Environments that accept only a policy a reviewer approved
-      ([ADR-0035](../adr/0035-a-policy-a-reviewer-has-read.md), proposed)
+- [x] Environments that accept only a policy a reviewer approved
+      ([ADR-0035](../adr/0035-a-policy-a-reviewer-has-read.md))
+- [ ] The same for test suites: a suite whose content a reviewer approved
 - [ ] A verified end user and delegated rights at the tool gateway (ADR-0034)
 - [ ] Signed decisions that can be revoked; the signing key in a KMS
 - [x] Retention for the model proxy's records

@@ -394,9 +394,9 @@ def release_loop() -> str:
         text(xs[0], y2 + 88, "copied into a test.", size=12.5),
     ]
     b += [
-        text(xs[3], 532, "A protected environment refuses any digest", size=12.5),
-        text(xs[3], 550, "that did not pass its gate; rollback restores", size=12.5),
-        text(xs[3], 568, "the previous approved one.", size=12.5),
+        text(xs[3], 532, "A protected environment refuses a digest that", size=12.5),
+        text(xs[3], 550, "did not pass its gate, production also one whose", size=12.5),
+        text(xs[3], 568, "policy no second person has read.", size=12.5),
     ]
 
     return svg(
@@ -1212,7 +1212,7 @@ ONBOARDING = [
         "Review",
         "decide",
         "Releases › Human review",
-        ["A REVIEW waits for a reviewer", "other than the author to", "Approve or reject it."],
+        ["A second person approves the", "release, and once the policy", "that it was decided under."],
         "an approved, signed release",
     ),
     (

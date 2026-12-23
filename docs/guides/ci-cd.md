@@ -5,7 +5,9 @@ Configure `AGENTREL_API_URL` and `AGENTREL_API_KEY`. Create the key in **Setting
 keys** with the access **CI**, or with
 `uv run python -m agentrel_api.seed create-key ci@example.com engineer --use ci --days 90`. It runs
 evaluations and asks the gate, and it can never approve a release
-([ADR-0032](../adr/0032-keys-that-hold-less-than-their-member.md)).
+([ADR-0032](../adr/0032-keys-that-hold-less-than-their-member.md)). It can apply a policy from git but not
+approve it: after a change of the policy, the first deployment to production waits until a reviewer has
+read it ([why](deployments.md#a-policy-a-second-person-has-read)).
 
 ```bash
 agentrel --json test run --agent customer-service --version 2.0.1 --suite cs-regression \

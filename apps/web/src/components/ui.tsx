@@ -389,13 +389,13 @@ export function KV({ items }: { items: [string, ReactNode][] }) {
 export function Mono({ children, copy, className }: { children: ReactNode; copy?: string; className?: string }) {
   const [copied, setCopied] = useState(false);
   return (
-    <span className={cx("mono inline-flex items-center gap-1 text-muted", className)}>
-      {children}
+    <span className={cx("mono inline-flex max-w-full items-center gap-1 text-muted", className)}>
+      {copy ? <span className="min-w-0 break-all">{children}</span> : children}
       {copy && (
         <button
           title={copied ? "Copied" : "Copy"}
           aria-label={copied ? "Copied" : `Copy ${copy}`}
-          className={cx("grid h-5 w-5 place-items-center rounded transition-colors hover:bg-subtle", copied ? "text-pass" : "text-faint hover:text-fg")}
+          className={cx("grid h-5 w-5 shrink-0 place-items-center rounded transition-colors hover:bg-subtle", copied ? "text-pass" : "text-faint hover:text-fg")}
           onClick={(e) => {
             e.stopPropagation();
             navigator.clipboard.writeText(copy).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1200); });

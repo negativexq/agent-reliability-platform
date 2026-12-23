@@ -16,6 +16,7 @@ Only tables for implemented modules exist (§33). All workspace-owned rows carry
 | `evaluation_results` | One per assertion: evaluator + version, status, score, severity, control, reason, evidence (JSONB). | insert-only (idempotent) |
 | `traces` / `spans` | W3C ids; span kinds agent/llm/tool/retrieval/approval/guardrail/backend/internal. | insert-only |
 | `policies` / `policy_versions` | YAML + parsed definition + digest. | versions **immutable** |
+| `policy_approvals` | A reviewer approved a policy version (its digest), or withdrew that; the last row counts (ADR-0035). | **append-only** |
 | `releases` | Candidate: agent version, artifact digest, policy version, run ids, baseline. | frozen after creation |
 | `release_decisions` | Decision, per-rule results, evidence document, evidence digest. | **immutable** (append-only) |
 | `release_reviews` | Human approval/rejection bound to release + decision + artifact digest. | **immutable** |

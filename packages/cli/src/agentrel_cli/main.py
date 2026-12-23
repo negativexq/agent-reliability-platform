@@ -149,8 +149,32 @@ def policy_apply(files: list[Path]) -> None:
         out(
             res,
             f"{res['slug']} v{res['latest_version']}"
-            + (" (new version)" if res.get("new_version") else " (unchanged)"),
+            + (" (new version)" if res.get("new_version") else " (unchanged)")
+            + ("" if res["latest"].get("approval") else ", not approved by a reviewer"),
         )
+
+
+@policy_app.command("approve")
+def policy_approve(
+    policy: Annotated[str, typer.Argument(help="policy slug")],
+    version: Annotated[int | None, typer.Option(help="version (default: the latest)")] = None,
+    withdraw: Annotated[bool, typer.Option("--withdraw", help="take the approval back")] = False,
+    comment: str = "",
+) -> None:
+    """Say that you have read a policy version, or take that back (reviewer role; not its author)."""
+    api = state.api
+    try:
+        found = api.get(f"/policies/{api.by_slug('/policies', policy, 'policy')['id']}")
+        wanted = version or found["latest_version"]
+        pv = next((v for v in found["versions"] if v["version"] == wanted), None)
+        if pv is None:
+            raise ApiError(404, f"policy {policy} has no version {wanted}")
+        verdict = "withdraw" if withdraw else "approve"
+        res = api.post(f"/policy-versions/{pv['id']}/approval", {"verdict": verdict, "comment": comment})
+    except ApiError as exc:
+        fail(str(exc))
+        return
+    out(res, f"{policy} v{wanted}: " + ("approval withdrawn" if withdraw else "approved"))
 
 
 @app.command("apply")
@@ -415,6 +439,8 @@ def env_list() -> None:
             else "nothing deployed"
         )
         gate = "release gate" if e["gate"] == "release" else "no gate"
+        if e.get("require_approved_policy"):
+            gate += ", approved policy"
         frm = f", from {e['promote_from']}" if e["promote_from"] else ""
         lines.append(
             f"{e['slug']:14} {e['kind']:12} {gate}{frm:18} target {e['target']['name']:18} {serving}"
