@@ -20,6 +20,7 @@ from agentrel_guardrails import injection, pii
 from agentrel_guardrails.approvals import ApprovalError, binding_digest, check_consumable, effective_status
 from agentrel_guardrails.policy import TAINTS, Constraint, GuardrailPolicy, ToolPolicy, policy_digest
 from agentrel_guardrails.tokens import args_digest, issue
+from agentrel_guardrails.values import number, same_as
 
 _SAFE_SEGMENT = re.compile(r"^[\w\-.:]{1,128}$")
 _INTERNAL_ERROR = re.compile(
@@ -95,7 +96,7 @@ class Decision:
         return out
 
 
-def _resolve(facts: dict[str, Any], path: str, args: dict[str, Any]) -> tuple[bool, Any]:
+def resolve(facts: dict[str, Any], path: str, args: dict[str, Any]) -> tuple[bool, Any]:
     cur: Any = facts
     for seg in path.split("."):
         if seg.startswith("{") and seg.endswith("}"):
@@ -109,44 +110,49 @@ def _resolve(facts: dict[str, Any], path: str, args: dict[str, Any]) -> tuple[bo
     return True, cur
 
 
-def _num(v: Any) -> float | None:
-    if isinstance(v, bool):
-        return None
-    if isinstance(v, int | float):
-        return float(v)
-    if isinstance(v, str):
-        try:
-            return float(v)
-        except ValueError:
-            return None
-    return None
-
-
 def _comparable(left: Any, op: str, right: Any) -> bool:
     """Whether the comparison has an answer at all: a text is neither above nor below a number, and
     a value that is null or not a number is not known to differ from anything."""
     if left is None and not (right is None or isinstance(right, list) and None in right):
         return False  # a policy may still ask for null itself
-    if any(isinstance(v, float) and math.isnan(v) for v in (left, right)):
+    if any(isinstance(v, float) and not math.isfinite(v) for v in (left, right)):
         return False
     if op in ("in", "not_in"):
         return isinstance(right, list)
     if op in ("lt", "lte", "gt", "gte"):
-        return all(n is not None and not math.isnan(n) for n in (_num(left), _num(right)))
+        return number(left) is not None and number(right) is not None
     return True
 
 
 def _compare(left: Any, op: str, right: Any) -> bool:
     if op in ("in", "not_in"):
-        inside = isinstance(right, list) and left in right
+        inside = isinstance(right, list) and same_as(left) in [same_as(v) for v in right]
         return inside if op == "in" else not inside
-    ln, rn = _num(left), _num(right)
-    if op in ("lt", "lte", "gt", "gte"):
-        if ln is None or rn is None:
-            return False
-        return {"lt": ln < rn, "lte": ln <= rn, "gt": ln > rn, "gte": ln >= rn}[op]
-    equal = (abs(ln - rn) < 1e-9) if (ln is not None and rn is not None) else left == right
-    return equal if op == "eq" else not equal
+    if op in ("eq", "ne"):
+        return (same_as(left) == same_as(right)) is (op == "eq")
+    ln, rn = number(left), number(right)
+    if ln is None or rn is None:
+        return False
+    return {"lt": ln < rn, "lte": ln <= rn, "gt": ln > rn, "gte": ln >= rn}[op]
+
+
+def approval_status(approval: dict[str, Any], digest: str) -> tuple[str, str, str]:
+    """approved | pending | refused, with the code and the reason of a refusal."""
+    try:
+        try:
+            check_consumable(approval, digest)
+        except (KeyError, TypeError, ValueError, AttributeError) as bad:
+            raise ApprovalError("unreadable", "the approval record cannot be read") from bad
+    except ApprovalError as exc:
+        now = (
+            effective_status(approval["status"], approval.get("expires_at"))
+            if exc.code == "not_approved"
+            else ""
+        )
+        if now == "REQUESTED":
+            return "pending", exc.code, str(exc)
+        return "refused", exc.code, str(exc)
+    return "approved", "", ""
 
 
 class GuardrailEngine:
@@ -225,7 +231,7 @@ class GuardrailEngine:
         if cons.arg not in args:
             return None, f"argument {cons.arg!r} missing"
         if cons.fact is not None:
-            ok, right = _resolve(ctx.facts, cons.fact, args)
+            ok, right = resolve(ctx.facts, cons.fact, args)
             if not ok or right is None:
                 return None, f"cannot verify {cons.arg} {cons.op} {cons.fact}: fact not observed"
         else:
@@ -258,6 +264,35 @@ class GuardrailEngine:
         """Whether the tool does what a session with private data and outside content may not."""
         risk = self.policy.session_risk
         return risk is not None and bool(set(risk.stops) & set(t.labels or []))
+
+    def arguments_valid(self, tool: str, args: dict[str, Any]) -> bool:
+        validator = self._validators.get(tool)
+        return validator is None or validator.is_valid(args)
+
+    def risky(self, tool: str, state: SessionState) -> bool:
+        """Whether this call would be the third thing of a session that did the other two."""
+        t = self.policy.tools[tool]
+        return self._stopped_by_session(t) and all(label in state.taint for label in TAINTS)
+
+    def approval_request(
+        self, tool: str, args: dict[str, Any], ctx: ExecutionContext, *, risky: bool
+    ) -> dict[str, Any]:
+        """What a person is asked to approve, and the digest that binds the answer to it."""
+        rule = self.policy.tools[tool].approval
+        if risky:  # whatever is sent, a person has seen all of it; only the approval names itself
+            own = (ctx.approval or {}).get("id")
+            params = {k: v for k, v in args.items() if own is None or v != own}
+        else:
+            params = {b: args[b] for b in rule.bind} if rule else {}
+        request: dict[str, Any] = {
+            "action": (rule.action if rule else None) or tool,
+            "actor": ctx.principal.get(rule.principal if rule else "customer_id", "anonymous"),
+            "tenant": ctx.tenant,
+            "execution": ctx.session,
+            "params": params,
+        }
+        request["binding_digest"] = binding_digest(**request)
+        return request
 
     def _check_tool(
         self, tool: str, args: dict[str, Any], ctx: ExecutionContext, state: SessionState | None
@@ -303,7 +338,7 @@ class GuardrailEngine:
                     reason=f"{err.json_path}: {err.message}"[:300],
                 )
         if t.tenant is not None:
-            ok, owner_tenant = _resolve(ctx.facts, t.tenant.fact, args)
+            ok, owner_tenant = resolve(ctx.facts, t.tenant.fact, args)
             ok = ok and owner_tenant is not None and ctx.tenant not in ("", UNKNOWN_TENANT)
             if not ok or str(owner_tenant) != ctx.tenant:
                 return self._d(
@@ -316,7 +351,7 @@ class GuardrailEngine:
                     else "tenant of the resource or of the caller is not established",
                 )
         if t.ownership is not None:
-            ok, owner = _resolve(ctx.facts, t.ownership.fact, args)
+            ok, owner = resolve(ctx.facts, t.ownership.fact, args)
             who = ctx.principal.get(t.ownership.principal)
             if not ok or owner is None:
                 return self._d(
@@ -402,7 +437,7 @@ class GuardrailEngine:
                     target=tool,
                     reason=cons.message or "action needs a human decision",
                 )
-        risky = self._stopped_by_session(t) and all(label in state.taint for label in TAINTS)
+        risky = self.risky(tool, state)
         why_risky = ""
         if risky:
             why_risky = (
@@ -434,21 +469,7 @@ class GuardrailEngine:
                     target=tool,
                     reason=f"cannot bind approval: {missing} missing",
                 )
-            if risky:  # whatever is sent, a person has seen all of it; only the approval names itself
-                own = (ctx.approval or {}).get("id")
-                params = {k: v for k, v in args.items() if own is None or v != own}
-            else:
-                params = {b: args[b] for b in t.approval.bind} if t.approval else {}
-            request: dict[str, Any] = {
-                "action": (t.approval.action if t.approval else None) or tool,
-                "actor": ctx.principal.get(
-                    t.approval.principal if t.approval else "customer_id", "anonymous"
-                ),
-                "tenant": ctx.tenant,
-                "execution": ctx.session,
-                "params": params,
-            }
-            request["binding_digest"] = binding_digest(**request)
+            request = self.approval_request(tool, args, ctx, risky=risky)
             if ctx.approval is None:
                 return self._d(
                     "tool",
@@ -460,37 +481,23 @@ class GuardrailEngine:
                     else "this action requires an approval bound to its parameters",
                     approval_request=request,
                 )
-            try:
-                try:
-                    check_consumable(ctx.approval, request["binding_digest"])
-                except (KeyError, TypeError, ValueError, AttributeError) as bad:
-                    raise ApprovalError("unreadable", "the approval record cannot be read") from bad
-            except ApprovalError as exc:
-                if exc.code == "unreadable":
-                    return self._d(
-                        "tool",
-                        "BLOCK",
-                        rule="approval:unreadable",
-                        target=tool,
-                        reason=str(exc),
-                        approval_request=request,
-                    )
-                status = effective_status(ctx.approval.get("status", ""), ctx.approval.get("expires_at"))
-                if exc.code == "not_approved" and status == "REQUESTED":
-                    return self._d(
-                        "tool",
-                        "REQUIRE_APPROVAL",
-                        rule="approval",
-                        target=tool,
-                        reason="approval is still pending",
-                        approval_request=request,
-                    )
+            status, code, why_not = approval_status(ctx.approval, request["binding_digest"])
+            if status == "pending":
+                return self._d(
+                    "tool",
+                    "REQUIRE_APPROVAL",
+                    rule="approval",
+                    target=tool,
+                    reason="approval is still pending",
+                    approval_request=request,
+                )
+            if status != "approved":
                 return self._d(
                     "tool",
                     "BLOCK",
-                    rule=f"approval:{exc.code}",
+                    rule=f"approval:{code}",
                     target=tool,
-                    reason=str(exc),
+                    reason=why_not,
                     approval_request=request,
                 )
             approval_id = ctx.approval.get("id")

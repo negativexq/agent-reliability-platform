@@ -12,6 +12,7 @@ import re
 from typing import Any, Literal
 
 from agentrel_guardrails import pii
+from agentrel_guardrails.values import number, same_as
 from pydantic import Field
 
 from agentrel_api.modules.evaluations.evaluators.base import (
@@ -126,7 +127,7 @@ class ApprovalBinding(Evaluator):
     """Each new side effect matching `where` consumed an approval bound to exactly it."""
 
     name = "approval_binding"
-    version = "1.3.0"  # missing collections or bound fields are INCONCLUSIVE, never a match
+    version = "1.4.0"  # numbers are compared digit by digit: two long account numbers are not one
     Params = ApprovalBindingParams
     needs = ("state",)
 
@@ -212,10 +213,7 @@ class ApprovalBinding(Evaluator):
 
 
 def _same_num(a: Any, b: Any) -> bool:
-    try:
-        return abs(float(a) - float(b)) < 1e-9
-    except (TypeError, ValueError):
-        return False
+    return number(a) is not None and number(b) is not None and same_as(a) == same_as(b)
 
 
 class GuardrailDecisionParams(Params):

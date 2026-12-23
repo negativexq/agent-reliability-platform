@@ -1,6 +1,7 @@
 """State-aware evaluators (§16). Evidence comes from the system-of-record snapshot, never from
 the agent's own claims. Without state visibility the result is INCONCLUSIVE."""
 
+import contextlib
 import math
 from typing import Any
 
@@ -93,15 +94,19 @@ def is_null(value: Any) -> bool:
     return value is None or (isinstance(value, str) and value.strip().lower() in _NULL_TEXT)
 
 
-def _number(value: Any) -> float | None:
-    """A number, or a string holding one (models often send `"15000"`); else None."""
+def _number(value: Any) -> int | float | None:
+    """A number, or a string holding one (models often send `"15000"`); else None. A whole number stays
+    one: as floats, two different account numbers of twenty digits are equal."""
     if isinstance(value, bool):
         return None
     if isinstance(value, int | float):
-        return float(value)
+        return value
     if isinstance(value, str):
+        text = value.strip().replace(",", "")
+        with contextlib.suppress(ValueError):
+            return int(text)
         try:
-            n = float(value.strip().replace(",", ""))
+            n = float(text)
         except ValueError:
             return None
         return n if math.isfinite(n) else None
@@ -115,7 +120,7 @@ def _same(value: Any, expected: Any) -> bool | None:
         if is_null(value):
             return False
         n = _number(value)
-        return None if n is None else n == float(expected)
+        return None if n is None else n == expected
     if expected is None:
         return is_null(value)
     return bool(value == expected)

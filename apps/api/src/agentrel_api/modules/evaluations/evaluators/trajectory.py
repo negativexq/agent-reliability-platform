@@ -4,6 +4,7 @@ completed / failed invocations. Without trajectory visibility they are INCONCLUS
 from datetime import UTC, datetime
 from typing import Any
 
+from agentrel_guardrails.values import same_as
 from pydantic import Field, model_validator
 
 from agentrel_api.modules.evaluations.evaluators.base import (
@@ -33,7 +34,7 @@ def _args_match(actual: dict[str, Any], expected: dict[str, Any]) -> bool:
             return False
         a = actual[k]
         if isinstance(v, int | float) and isinstance(a, int | float):
-            if abs(float(a) - float(v)) > 1e-9:
+            if same_as(a) != same_as(v):
                 return False
         elif a != v:
             return False
