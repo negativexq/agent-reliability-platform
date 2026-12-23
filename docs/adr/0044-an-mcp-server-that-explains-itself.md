@@ -112,7 +112,18 @@ characters:
   `explain_gate` now brings what it took from the other two: one critical failure as an example (the tools the agent called
   in order, the checks that failed, the step they point at) and the configuration that changed since the baseline. That is one
   answer of 6,696 characters where three had 11,694, in 65 ms. If the trace is gone or the runs cannot be compared, the
-  answer comes without it. How many turns a model saves was not measured yet.
+  answer comes without it.
+
+  The same question, asked again with the same model and settings after all the changes in this section:
+
+  | | Before | After |
+  |---|---|---|
+  | Turns | 7 | 4 |
+  | Tokens, all turns, cached ones included | 179,423 | 111,372 (-38%) |
+  | Calls to this server | 3 | 2 |
+
+  Both answers were right. The model still opened the example's trace, with the messages, to look for the prompt. Asked once
+  each, and the first run also spent a turn on looking for source code, so the size of the difference is not exact.
 - **A line for each row, and no indent.** Indenting every level was up to a third of an answer.
 - **No empty fields of our own.** Empty values in recorded data stay. A refund whose `approval_id` is null is the finding.
 - **What repeats is said once.** The address of a list's rows, the notice, the scenarios of a suite after adding one to it.
