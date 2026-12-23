@@ -177,7 +177,9 @@ user_key: env:CS_USER_KEY        # the same secret for all, at least 16 characte
 ```
 
 Register the others as a copy of the first (`copy_of`, or "Another process of" in the console). The platform then opens a
-[finding](#in-production) when two running copies do not share the same folder, also when each has one of its own. Agent versions keep
+[finding](#in-production) when two running copies do not share the same folder, also when each has one of its own. Two that
+are not registered as copies are compared only once a session went through both. The agent needs the same `credential_id` at
+all of them. Agent versions keep
 declaring the first one's name. Balance on `X-Session-Id`, so that a session stays at one gateway: the limits hold
 anyway, but a trace whose calls are in two chains cannot be decided
 ([ADR-0041](../adr/0041-several-gateways-one-session.md)).
@@ -670,14 +672,14 @@ like a monitor's:
 |---|---|---|
 | `chain_event` | critical | at once, on a second receipt for a sequence number, a broken link, a checkpoint that disagrees with a stored receipt, or a checkpoint that goes back: newer than the last one but at a lower sequence number (a second gateway signing with the same key, or a lost spool). It is kept but does not move the last checkpoint back |
 | `receipt_gap` | high | receipts missing for longer than `AGENTREL_RECEIPT_GAP_GRACE_S` (default 300) since a later receipt or a checkpoint showed them missing |
-| `checkpoint_missing` | high | no checkpoint for `AGENTREL_CHECKPOINT_MAX_AGE_S` (default 300) from a gateway that has sent them before |
+| `checkpoint_missing` | high | no checkpoint for `AGENTREL_CHECKPOINT_MAX_AGE_S` (default 300) from a gateway that has sent them before, or none ever, `AGENTREL_GATEWAY_START_GRACE_S` (default 86400, a day) after it was registered: the agent may be calling its tools without it. One that is not meant to run: revoke its keys |
 | `outcome_unknown` | high | calls of unknown outcome that no reconcile receipt decides `AGENTREL_UNKNOWN_OUTCOME_GRACE_S` (default 900) after they arrived: their route has no `reconcile` lookup, the lookup keeps failing, or the gateway lost its disk. Check them in the system of record |
 | `tool_changed` | high | an MCP server describes a tool otherwise than it was [pinned](#over-mcp). The gateway refuses the tool; the finding clears when it is as pinned again |
-| `sessions_not_shared` | high | two running copies of a gateway do not name the same shared folder in their checkpoints, so a limit per session holds once per copy ([why](../adr/0041-several-gateways-one-session.md)). It clears when they do, or when only one is left running |
+| `sessions_not_shared` | high | two running copies of a gateway do not name the same shared folder in their checkpoints, so a limit per session holds once per copy ([why](../adr/0041-several-gateways-one-session.md)). Also two gateways of one agent that were registered apart, once a session's calls went through both in the last day. It clears when they name the same folder, or when only one is left running |
 
 The job `gateway.sweep` checks every gateway every five minutes, at once when a chain event is
 stored, when a gap's grace has passed, and when a call of unknown outcome is overdue. When the condition clears (the receipts arrive,
 checkpoints resume) the finding records `cleared_at` and stays live until a person resolves
-it. A gateway's `health` is `broken` while a chain event is not cleared, `silent` while
-checkpoints are missing, `gaps` while receipts are missing, otherwise `ok`.
+it. A gateway's `health` is `broken` while a chain event is not cleared, `not_started` while nothing has
+ever arrived from it, `silent` while checkpoints are missing, `gaps` while receipts are missing, otherwise `ok`.
 `GET /findings?gateway=<id>` lists a gateway's findings.

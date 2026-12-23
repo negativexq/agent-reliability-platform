@@ -1573,6 +1573,10 @@ Checks: full pytest and 14 browser tests pass; CI green through 7b4b09f.
   approve it, also when a colleague edited it afterwards.
 - **Honey records in production data (ADR-0038).** `agentrel canary new` makes a value for a record nobody
   should read. Any trace or model request that holds it opens a critical finding, with no monitor and no sampling.
+- **Three more quiet gaps closed.** Two gateways of one agent that nobody registered as copies open a finding once a
+  session went through both (ADR-0041). A gateway that was registered and never started was shown as healthy; now it says so,
+  and opens a finding after a day (ADR-0021). An error text that names another customer no longer reaches the agent
+  (ADR-0034). Run live: two refunds and a finding, and one refund with the shared folder.
 - **Three quiet gaps closed.** Two copies of a gateway that do not share a folder open a finding: before, both paid the
   refund and nobody was told (ADR-0041). A new API key cannot sign for its member unless it was made to, and an admin
   can no longer make one that signs for somebody else (ADR-0043). A key says that it ends: in the console, in the

@@ -299,8 +299,12 @@ So the policy can say where an answer names its owner (`answer`), and the gatewa
   The policy does not load.
 - **Not known is not the caller's.** No owner in the answer, a text that is not JSON, one foreign item in a list, or
   an MCP answer in several blocks of which only the first could be read: held back.
-- **Errors pass.** They have no record in them, and the agent needs them to say what went wrong. So it can still
-  tell an order that does not exist from one that is not the customer's.
+- **An error stays an error, without its text** (since 2026-12-24). It passed as it was before, because an error has no
+  record in it. That is true of the status and not of the words: "ORD-300 is locked: it belongs to Mehmet, C-2002" went to
+  the agent. Now the text passes only if it names the owner as the rule asks, and it is the caller. Otherwise the agent gets
+  the status and a sentence of the gateway's, and the receipt says that the text was kept back. The receipt stays an ALLOW:
+  the call was made and it failed, and nobody refused it. The price: a model no longer reads *why* such a tool failed.
+  By the status it can still tell an order that does not exist from one that is not the customer's.
 
 We also considered refusing every read the gateway has no owner for yet. No first read would ever work then.
 Asking the upstream for the owner first would double every read and leaves a gap between the two.

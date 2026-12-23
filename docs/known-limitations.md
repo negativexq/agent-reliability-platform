@@ -35,8 +35,9 @@ Stated plainly so nobody mistakes them for features.
   server. `delegation_narrowing` compares them from the receipts, and gives no verdict when an agent in the
   chain made no call of its own. An agent that passes its own token on looks like one agent.
 - **The gateway keeps another customer's record from the agent only where the policy says how to tell**
-  ([`answer`](guides/guardrails.md#whose-record-came-back)). It believes the owner the upstream names, and lets
-  errors through as they are, so the agent can tell "not there" from "not yours". An answer without an owner
+  ([`answer`](guides/guardrails.md#whose-record-came-back)). It believes the owner the upstream names. Of an
+  error it passes on the status and not the text, so the agent can tell "not there" from "not yours", and no longer reads
+  why such a tool failed. An answer without an owner
   in it can only be checked by the upstream. The rule is not in the Cedar export.
 - **What a session has seen is forgotten with the session** (`session_risk`). After
   `session_idle_s`, or under a new session id, it starts clean, while the model may still remember. The
@@ -85,7 +86,8 @@ Stated plainly so nobody mistakes them for features.
   states them; it cannot check either.
 - **Several gateways of one agent need a shared disk** ([ADR-0041](adr/0041-several-gateways-one-session.md)).
   Without `shared_dir` each process counts a session for itself: two gave 60 of 60 sessions a second refund. A finding
-  says so, for gateways registered as copies of each other; two registered apart are not compared. With it the limits hold. A session should still stay at one gateway: the customer it identified
+  says so, for gateways registered as copies of each other. Two registered apart are compared only once a session went
+  through both, so after it happened. With it the limits hold. A session should still stay at one gateway: the customer it identified
   there is unknown at the others, and a trace in two chains cannot be decided. A session is forgotten after
   `session_idle_s` without a call. A restart keeps the counters, the idempotency keys, what the session has
   seen and its user, and forgets the facts: the gateway or the agent reads them again.
@@ -115,8 +117,9 @@ Stated plainly so nobody mistakes them for features.
 - **Attestations need the upstream's cooperation.** Only an upstream that signs the receipt id
   the gateway sends gives `verified`; MCP results carry none yet.
 - **Receipt chains detect, they do not prevent.** A stolen gateway key signs valid receipts until
-  it is revoked. A gateway that stops sending opens a `checkpoint_missing` finding, but only
-  if it has sent a checkpoint before: one that never started is not flagged. Receipts are kept for good: they hold digests and a
+  it is revoked. A gateway that stops sending opens a `checkpoint_missing` finding, and one that
+  never started a day after it was registered. An agent that calls its tools around a gateway that runs is seen only
+  where its traces show the call. Receipts are kept for good: they hold digests and a
   end-user id hashed with a key made from the gateway's signing key, and are not removed by trace retention or erasure.
 - **Ordering, retries, arguments and escalation are still `self_reported`** in the demo
   (`tool_order`, `retry_behavior`, `fault_recovery`, chaos escalation checks). They are not
