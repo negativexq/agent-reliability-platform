@@ -75,13 +75,11 @@ class Remembered:
     def _name_folder(self) -> None:
         """Gives the folder an id, once, whichever gateway comes first. Gateways that name the same one do
         share it, which two that each have *a* shared folder may not."""
-        tmp = self.dir.parent / f"id.{os.getpid()}.{secrets.token_hex(4)}.tmp"
-        try:
-            tmp.write_text(secrets.token_hex(16))
-            with contextlib.suppress(FileExistsError):
-                os.link(tmp, self.dir.parent / "id")  # whole or not at all, and only the first
-        finally:
-            tmp.unlink(missing_ok=True)
+        with self._lock("id"):
+            if self.folder() is None:
+                tmp = self.dir.parent / "id.tmp"
+                tmp.write_text(secrets.token_hex(16))
+                os.replace(tmp, self.dir.parent / "id")
 
     def folder(self) -> str | None:
         """The id of the shared folder, read again each time: a disk can go away under a gateway."""
@@ -89,6 +87,8 @@ class Remembered:
             return None
         try:
             found = (self.dir.parent / "id").read_text().strip()
+        except FileNotFoundError:
+            return None
         except (OSError, ValueError) as exc:
             log.error("the shared folder does not say which it is: %s", exc)
             return None

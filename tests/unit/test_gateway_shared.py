@@ -254,6 +254,11 @@ async def test_a_checkpoint_says_which_folder_the_sessions_are_in(pair, env):  #
             (env["dir"] / "shared" / "id").write_text(left)
         await a.checkpoint()
         assert "sessions_in" not in said(a)
+    # the next gateway that starts there gives it a new one, and both name it
+    (d,) = pair(1, spool_dir=str(env["dir"] / "spool-d"))
+    for gw in (a, d):
+        await gw.checkpoint()
+    assert said(a)["sessions_in"] == said(d)["sessions_in"]
 
 
 def _names(folder, go, out):
