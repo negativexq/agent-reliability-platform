@@ -152,6 +152,8 @@ or in monitored traffic, not before. And an agent that gives its own token to a 
 
 ## Stage 4: what a session has seen
 
+![Identity: a user's rights pass to the main agent and, narrower, to a sub-agent; the gateway verifies the token and its receipt names the user and every agent in between. Below, the same tools in two orders: the e-mail a stranger's note asks for is blocked once the order was read, while an e-mail sent before anything private was read goes out](../diagrams/identity.svg)
+
 Every check so far looks at one call. Each call of a data theft can be fine by itself: the agent reads the
 customer's order, which it may. The order has a note, which somebody else wrote. The agent sends an e-mail,
 which it may as well. Only the three together, in that order, are the attack.

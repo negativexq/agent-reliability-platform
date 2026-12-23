@@ -10,7 +10,7 @@ database (ADR-0001, ADR-0002):
 The API and the worker never call each other: the worker claims jobs from the `jobs` table
 and writes the evidence back. Drawn by [`build_diagrams.py`](../diagrams/build_diagrams.py),
 which also draws the [release loop](../diagrams/release-loop.svg), the
-[tool gateway](../diagrams/tool-gateway.svg), the [model proxy](../diagrams/model-proxy.svg),
+[tool gateway](../diagrams/tool-gateway.svg), [identity](../diagrams/identity.svg), the [model proxy](../diagrams/model-proxy.svg),
 [planted secrets](../diagrams/planted-secrets.svg),
 [conversations at once](../diagrams/conversations.svg) and
 [mutation scores per category](../diagrams/mutation-categories.svg).

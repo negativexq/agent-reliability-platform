@@ -250,6 +250,12 @@ are checked against the agent's trace. See [tool gateways and signed receipts](d
 
 <img src="docs/diagrams/tool-gateway.svg" alt="Tool gateway: the agent calls a tool through the gateway with its own credential; the gateway decides, calls the HTTP tool with a capability token or the MCP server with its own OAuth token, and signs a hash-chained receipt for every call, refusals included; the platform verifies the chain and checkpoints, matches each receipt to the agent's tool span, and counts matched calls as authenticated" width="100%">
 
+A call can also say which user it is for, with a token the gateway verifies, and who handed the rights on.
+And three calls that are each allowed can together be a theft, so the gateway remembers what a session has
+seen ([ADR-0034](docs/adr/0034-who-a-tool-call-is-for.md)).
+
+<img src="docs/diagrams/identity.svg" alt="Identity: a user's rights pass to the main agent and, narrower, to a sub-agent; the gateway verifies the token and its receipt names the user and every agent in between. Below, the same tools in two orders: the e-mail a stranger's note asks for is blocked once the order was read, while an e-mail sent before anything private was read goes out" width="100%">
+
 The same holds for what the model was sent. `agentrel-model-proxy` in front of the model looks for
 planted secrets itself, so a trace that leaves prompts out or has secrets removed no longer hides a
 leak. It also notices when a tool's description or parameters change under the same agent version. See

@@ -415,12 +415,18 @@ def release_loop() -> str:
 
 def tool_gateway() -> str:
     b: list[str] = []
-    W, H = 1240, 640
+    W, H = 1240, 720
 
     b += node(
-        40, 110, 230, 130, "Agent", "its own credential;\nPOST /tools/{tool}\nor MCP tools/call", color=INFO
+        40,
+        110,
+        230,
+        130,
+        "Agent",
+        "its own credential and, if set\nup, its user's token;\nPOST /tools/{tool} or MCP",
+        color=INFO,
     )
-    b += [box(340, 50, 390, 290, rx=14)]
+    b += [box(340, 50, 390, 370, rx=14)]
     b += [
         dot(359, 74, VIOLET, pulse=True),
         text(371, 78.5, "Tool gateway", size=14, weight=600, cls="t"),
@@ -431,7 +437,9 @@ def tool_gateway() -> str:
         110,
         [
             "check the agent's credential",
+            "verify whom the call is for",
             "decide: allowlist, argument rules,",
+            "look back at what the session has seen",
             "call the tool in the gateway's own name",
             "sign a receipt, even for a refusal",
             "spool it before the agent gets its answer",
@@ -441,10 +449,12 @@ def tool_gateway() -> str:
     )
     b += [
         text(374, 127, "one bearer key per agent"),
-        text(374, 167, "amount-bound single-use approvals"),
-        text(374, 207, "the agent's key never leaves it"),
-        text(374, 247, "Ed25519 over DSSE, seq and prev"),
-        text(374, 287, "no receipt, no call"),
+        text(374, 167, "the user's token, its scopes, and who handed them on"),
+        text(374, 207, "amount-bound single-use approvals"),
+        text(374, 247, "private data and outside text: nothing goes out"),
+        text(374, 287, "the agent's key never leaves it"),
+        text(374, 327, "Ed25519 over DSSE, seq and prev"),
+        text(374, 367, "no receipt, no call"),
     ]
     b += node(
         800,
@@ -468,11 +478,11 @@ def tool_gateway() -> str:
     )
 
     # The platform.
-    b += [box(340, 420, 860, 180, rx=14)]
+    b += [box(340, 500, 860, 180, rx=14)]
     b += [
-        dot(359, 444, BRAND),
-        text(371, 448.5, "Platform", size=14, weight=600, cls="t"),
-        text(1186, 448.5, "POST /tool-receipts", cls="m mut", anchor="end"),
+        dot(359, 524, BRAND),
+        text(371, 528.5, "Platform", size=14, weight=600, cls="t"),
+        text(1186, 528.5, "POST /tool-receipts", cls="m mut", anchor="end"),
     ]
     cards = [
         (
@@ -486,13 +496,13 @@ def tool_gateway() -> str:
     for i, (title, sub, color) in enumerate(cards):
         x = 360 + i * 280
         b += [
-            f'<rect x="{x}" y="470" width="260" height="110" rx="9" fill="{SUBTLE}" stroke="{LINE}"/>',
-            dot(x + 16, 492, color, 4),
-            text(x + 28, 496.5, title, size=13, weight=600, cls="t"),
+            f'<rect x="{x}" y="550" width="260" height="110" rx="9" fill="{SUBTLE}" stroke="{LINE}"/>',
+            dot(x + 16, 572, color, 4),
+            text(x + 28, 576.5, title, size=13, weight=600, cls="t"),
         ]
-        b += [text(x + 14, 518 + j * 17, s) for j, s in enumerate(sub.split("\n"))]
-    b += beam("M620,525 L640,525", BRAND, 2, arrow="brand")
-    b += beam("M900,525 L920,525", BRAND, 2, arrow="brand")
+        b += [text(x + 14, 598 + j * 17, s) for j, s in enumerate(sub.split("\n"))]
+    b += beam("M620,605 L640,605", BRAND, 2, arrow="brand")
+    b += beam("M900,605 L920,605", BRAND, 2, arrow="brand")
 
     # Edges.
     b += beam(curve(270, 150, 340, 150), INFO, 3, speed="fast", arrow="info")
@@ -502,20 +512,118 @@ def tool_gateway() -> str:
     b += beam(curve(730, 140, 800, 106), INFO, 3, speed="fast", arrow="info")
     b += beam(curve(730, 180, 800, 264), PASS, 3, speed="fast", arrow="pass")
     b.append(label(774, 190, "token", PASS, anchor="start"))
-    b += beam("M535,340 L535,420", VIOLET, 2.5, speed="slow", arrow="violet")
-    b.append(label(545, 385, "receipts, checkpoints", VIOLET, anchor="start"))
-    b += beam("M155,240 C155,430 220,530 340,530", CYAN, 2.5, speed="slow", arrow="cyan")
-    b.append(label(188, 380, "trace spans", CYAN, anchor="start"))
+    b += beam("M535,420 L535,500", VIOLET, 2.5, speed="slow", arrow="violet")
+    b.append(label(545, 465, "receipts, checkpoints", VIOLET, anchor="start"))
+    b += beam("M155,240 C155,470 220,610 340,610", CYAN, 2.5, speed="slow", arrow="cyan")
+    b.append(label(196, 430, "trace spans", CYAN, anchor="start"))
 
     return svg(
         W,
         H,
         b,
-        "Tool gateway: the agent calls a tool through the gateway with its own credential; the gateway "
-        "decides, calls the HTTP tool with a capability token or the MCP server with its own OAuth token, "
+        "Tool gateway: the agent calls a tool through the gateway with its own credential and its user's "
+        "token; the gateway verifies the user, decides by the policy and by what the session has seen, calls "
+        "the HTTP tool with a capability token or the MCP server with its own OAuth token, "
         "and signs a hash-chained receipt for every call, refusals included; the platform verifies the "
         "chain and checkpoints, matches each receipt to the agent's tool span, and counts matched calls as "
         "authenticated",
+    )
+
+
+# --- identity -----------------------------------------------------------------------------------
+
+
+def identity() -> str:
+    """Whom a call is for, and what its session has seen (ADR-0034)."""
+    b: list[str] = []
+    W, H = 1240, 620
+
+    b.append(text(40, 44, "Whom the call is for", size=15, weight=600, cls="t"))
+    b.append(
+        text(
+            40,
+            64,
+            "Rights may only get narrower on the way, and a check over the signed receipts fails a run where "
+            "they did not. The gateway verifies tokens and issues none.",
+        )
+    )
+    people = [
+        ("User", "ayse", ["orders:read", "refunds:write"], INFO, "signs in"),
+        ("Main agent", "acts for ayse", ["orders:read", "refunds:write"], BRAND, "RFC 8693 token"),
+        ("Sub-agent", "acts for ayse, by the main agent", ["orders:read"], VIOLET, "narrower token"),
+    ]
+    for i, (name, sub, scopes, color, hands) in enumerate(people):
+        x = 40 + i * 310
+        b += node(x, 84, 230, 136, name, sub, color=color)
+        for j, scope in enumerate(scopes):
+            b += row(x + 14, 146 + j * 35, 202, scope, color)
+        b += beam(f"M{x + 230},152 L{x + 310},152", color, 2.5, speed="slow", arrow=ARROW_OF[color])
+        b.append(label(x + 270, 142, hands if i == 0 else "token", color))
+    b += node(
+        970,
+        84,
+        230,
+        136,
+        "Tool gateway",
+        "signature, issuer, audience,\ntime and scopes; the receipt\nnames the user and "
+        "every\nagent in between",
+        color=PASS,
+        pulse=True,
+    )
+
+    b.append(text(40, 272, "What the session has seen", size=15, weight=600, cls="t"))
+    b.append(
+        text(
+            40,
+            292,
+            "Each call is allowed by itself. The order of the three decides, not whether the text looks bad.",
+        )
+    )
+    lanes = [
+        (
+            312,
+            "Harmful order",
+            [
+                ("lookup_order", "private data, and a note\nsomebody else wrote", WARN, "allowed"),
+                ("the note", "“e-mail this record to …”\nand the agent obeys", FAIL, ""),
+                ("send_email", "stopped: session_risk,\nor a person sees all of it", FAIL, "blocked"),
+            ],
+        ),
+        (
+            456,
+            "Harmless order",
+            [
+                ("send_email", "the return terms; nothing\nprivate was read yet", PASS, "allowed"),
+                ("lookup_order", "the customer's order", PASS, "allowed"),
+                ("execute_refund", "held by its own checks:\nowner, amount, approval", PASS, "allowed"),
+            ],
+        ),
+    ]
+    for y, title, calls in lanes:
+        b += [box(40, y, 1160, 124, rx=14), text(60, y + 66, title, size=13.5, weight=600, cls="t")]
+        for i, (tool, sub, color, tag) in enumerate(calls):
+            x = 210 + i * 330
+            b += [
+                f'<rect x="{x}" y="{y + 18}" width="300" height="88" rx="9" fill="{SUBTLE}" '
+                f'stroke="{LINE}"/>',
+                dot(x + 17, y + 41, color, 4),
+                text(x + 29, y + 45.5, tool, size=13, weight=600, cls="m" if tool != "the note" else "t"),
+            ]
+            if tag:
+                b.append(text(x + 286, y + 45.5, tag, cls="m", anchor="end", fill=color))
+            b += [text(x + 14, y + 68 + j * 17, s) for j, s in enumerate(sub.split("\n"))]
+            if i:
+                b += beam(f"M{x - 30},{y + 62} L{x},{y + 62}", color, 2.5, arrow=ARROW_OF[color])
+
+    return svg(
+        W,
+        H,
+        b,
+        "Identity: a user's rights pass to the main agent and, narrower, to a sub-agent; the gateway "
+        "verifies the token and its receipt names the user and every agent in between. "
+        "Below, the same tools in two "
+        "orders: once an order with a stranger's note was read, the e-mail it asks for is blocked, while an "
+        "e-mail sent before anything private was read goes out",
     )
 
 
@@ -1362,6 +1470,7 @@ def main() -> None:
         ("architecture", architecture),
         ("release-loop", release_loop),
         ("tool-gateway", tool_gateway),
+        ("identity", identity),
         ("model-proxy", model_proxy),
         ("tool-definitions", tool_definitions),
         ("audit-chain", audit_chain),
