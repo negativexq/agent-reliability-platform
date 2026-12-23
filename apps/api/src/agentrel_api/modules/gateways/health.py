@@ -9,14 +9,17 @@ alerts, a person resolves them):
 - `receipt_gap`: receipts missing from the chain once the gap is older than
   `receipt_gap_grace_s`, since batches can arrive out of order.
 - `checkpoint_missing`: a gateway that has sent checkpoints and sends none for
-  `checkpoint_max_age_s`. A gateway that never sent one has not started; nothing is missed.
+  `checkpoint_max_age_s`. Also one that has never sent any, `gateway_start_grace_s` after it was
+  registered: the agent's calls may be going around it. Revoking its keys says that it will not run.
 - `outcome_unknown`: calls the gateway signed as of unknown outcome (no answer after sending:
   a timeout, or a stop) that no reconcile receipt has decided `unknown_outcome_grace_s` after
   they arrived: whether they took effect has to be checked by hand in the system of record.
 - `tool_changed`: an MCP server describes a tool otherwise than a person has read it (ADR-0039). The
   gateway says so in its checkpoints, and refuses the tool.
 - `sessions_not_shared`: two copies of one gateway are running and do not name the same shared folder
-  (ADR-0041), so each counts a session for itself and a limit holds once per copy.
+  (ADR-0041), so each counts a session for itself and a limit holds once per copy. Two gateways of one
+  agent that were registered apart may each have a job of their own, so there it takes a session whose
+  calls went through both.
 
 When the condition clears (the receipts arrive, checkpoints resume) the finding records
 `cleared_at` and stays for a person to resolve. The periodic sweep runs every few minutes.
@@ -26,7 +29,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import String, cast, exists, func, or_, select, text
+from sqlalchemy import String, cast, exists, func, select, text
 from sqlalchemy.orm import Session, aliased
 
 from agentrel_api.core.config import get_settings
@@ -36,6 +39,7 @@ from agentrel_api.modules.gateways.models import (
     ChainEvent,
     Gateway,
     GatewayCheckpoint,
+    GatewayKey,
     ToolReceipt,
 )
 from agentrel_api.modules.monitoring.models import Finding
@@ -44,6 +48,9 @@ from agentrel_api.workers.queue import ClaimedJob
 
 JOB_KIND = "gateway.sweep"
 MAX_GAPS = 50
+# how far back a session that two gateways took calls of is looked for
+SPLIT_WINDOW = timedelta(days=1)
+SPLIT_RECEIPTS = 5_000
 EVENT_TITLES = {
     "conflict": "Two different receipts for one sequence number",
     "link_mismatch": "A receipt does not link to the one before it",
@@ -77,12 +84,15 @@ def _live(db: Session, g: Gateway) -> list[Finding]:
 
 
 def health(db: Session, g: Gateway, live: list[Finding] | None = None) -> dict[str, Any]:
-    """`broken` (a chain event not resolved), `silent` (checkpoints stopped), `gaps` (receipts
-    missing now) or `ok`, and how many of its findings are not resolved."""
+    """`broken` (a chain event not resolved), `not_started` (nothing has ever arrived), `silent`
+    (checkpoints stopped), `gaps` (receipts missing now) or `ok`, and how many of its findings are
+    not resolved."""
     live = _live(db, g) if live is None else live
     uncleared = {f.kind for f in live if not (f.evidence or {}).get("cleared_at")}
     if "chain_event" in uncleared:
         status = "broken"
+    elif g.checkpoint_received_at is None and g.last_received_at is None:
+        status = "not_started"
     elif "checkpoint_missing" in uncleared:
         status = "silent"
     elif gaps(db, g):
@@ -196,7 +206,8 @@ def _gaps(db: Session, g: Gateway, now: datetime) -> None:
 
 def _checkpoints(db: Session, g: Gateway, now: datetime) -> None:
     if g.checkpoint_received_at is None:
-        return  # never sent one: not started, nothing to miss
+        _never_started(db, g, now)
+        return
     silent = (now - g.checkpoint_received_at).total_seconds()
     if silent <= get_settings().checkpoint_max_age_s:
         _clear(db, g, "checkpoint_missing", "checkpoint", now)
@@ -213,6 +224,31 @@ def _checkpoints(db: Session, g: Gateway, now: datetime) -> None:
             "last_checkpoint_seq": g.checkpoint_seq,
             "last_received_at": g.last_received_at.isoformat() if g.last_received_at else None,
             "silent_s": int(silent),
+        },
+        1,
+    )
+
+
+def _never_started(db: Session, g: Gateway, now: datetime) -> None:
+    waited = (now - g.created_at).total_seconds()
+    if waited < get_settings().gateway_start_grace_s:
+        return
+    in_use = select(GatewayKey.id).where(GatewayKey.gateway_ref == g.id, GatewayKey.revoked_at.is_(None))
+    if db.scalar(in_use.limit(1)) is None:  # a person took its keys away: it is not meant to run
+        _clear(db, g, "checkpoint_missing", "checkpoint", now)
+        return
+    _open(
+        db,
+        g,
+        "checkpoint_missing",
+        "checkpoint",
+        "Registered, and no checkpoint has ever arrived",
+        "high",
+        {
+            "last_checkpoint_received_at": None,
+            "registered_at": g.created_at.isoformat(),
+            "last_received_at": g.last_received_at.isoformat() if g.last_received_at else None,
+            "silent_s": int(waited),
         },
         1,
     )
@@ -308,35 +344,66 @@ def _tools(db: Session, g: Gateway, now: datetime) -> None:
     )
 
 
-def copies(db: Session, g: Gateway) -> list[Gateway]:
-    """The gateway, the one it is a copy of and the other copies, in the order they were registered."""
-    main = g.copy_of or g.id
-    q = select(Gateway).where(or_(Gateway.id == main, Gateway.copy_of == main))
-    return list(db.scalars(q.order_by(Gateway.created_at, Gateway.id)))
+def _recent_sessions(g: Gateway, now: datetime) -> Any:
+    """The sessions whose calls the gateway took lately, from its newest receipts."""
+    session = ToolReceipt.payload["context"]["session_id"].astext
+    return select(session.label("session")).where(
+        ToolReceipt.gateway_ref == g.id,
+        ToolReceipt.seq > g.max_seq - SPLIT_RECEIPTS,
+        ToolReceipt.received_at > now - SPLIT_WINDOW,
+        ToolReceipt.kind == "call",
+        session.is_not(None),
+    )
+
+
+def _split(db: Session, g: Gateway, running: list[Gateway], now: datetime) -> dict[str, Any] | None:
+    """A running gateway of the same agent, registered before `g` and not as its copy, that took calls of
+    the same sessions and does not share a folder with it."""
+    for other in running:
+        if other.id == g.id:
+            return None
+        if (other.copy_of or other.id) == (g.copy_of or g.id) or _shares(g, other):
+            continue
+        both = _recent_sessions(g, now).intersect(_recent_sessions(other, now)).subquery()
+        n, example = db.execute(select(func.count(), func.min(both.c.session))).one()
+        if n:
+            return {"other": other, "sessions": {"both": n, "example": example[:200]}}
+    return None
+
+
+def _shares(a: Gateway, b: Gateway) -> bool:
+    # a gateway that names no folder shares with nobody, or is from before it could say so
+    return a.sessions_in is not None and a.sessions_in == b.sessions_in
 
 
 def _sessions(db: Session, g: Gateway, now: datetime) -> None:
-    """Compares a running gateway with the first running one of its group; the later one gets the finding,
-    so two copies that do not share make one."""
-    alive = timedelta(seconds=get_settings().checkpoint_max_age_s)
-    running = [
-        c for c in copies(db, g) if c.checkpoint_received_at and now - c.checkpoint_received_at <= alive
-    ]
-    first = running[0] if running else g
-    # a gateway that names no folder shares with nobody, or is from before it could say so
-    if first.id == g.id or g not in running or (g.sessions_in and g.sessions_in == first.sessions_in):
+    """Compares a running gateway with those of its agent registered before it: the first running copy of
+    the same one, then the ones registered apart. The later one gets the finding, so two make one."""
+    alive = now - timedelta(seconds=get_settings().checkpoint_max_age_s)
+    q = select(Gateway).where(Gateway.agent_id == g.agent_id, Gateway.checkpoint_received_at >= alive)
+    running = list(db.scalars(q.order_by(Gateway.created_at, Gateway.id)))
+    found = None
+    if g in running:
+        first = next(c for c in running if (c.copy_of or c.id) == (g.copy_of or g.id))
+        if first.id != g.id and not _shares(g, first):
+            found = {"other": first}
+        else:
+            found = _split(db, g, running, now)
+    if found is None:
         _clear(db, g, "sessions_not_shared", "sessions", now)
         return
+    other = found.pop("other")
     _open(
         db,
         g,
         "sessions_not_shared",
         "sessions",
-        f"{g.name} and {first.name} do not share their sessions",
+        f"{g.name} and {other.name} do not share their sessions",
         "high",
         {
-            "with": {"id": str(first.id), "name": first.name},
-            "folders": {first.name: first.sessions_in, g.name: g.sessions_in},
+            "with": {"id": str(other.id), "name": other.name},
+            "folders": {other.name: other.sessions_in, g.name: g.sessions_in},
+            **found,
         },
         1,
     )

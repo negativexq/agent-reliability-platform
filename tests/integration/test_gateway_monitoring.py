@@ -303,6 +303,56 @@ def test_a_checkpoint_that_stops_arriving_opens_a_finding(prod, worker, monkeypa
     assert api.get(f"/gateways/{prod['reg']['id']}")["health"]["status"] == "ok"
 
 
+def test_a_gateway_that_never_started_is_not_healthy_and_opens_a_finding(prod, worker):
+    """It was shown as healthy, and nobody was told that the agent's calls may go around it."""
+    from agentrel_api.modules.gateways import health
+
+    api, now = prod["api"], datetime.now(UTC)
+    page = f"/gateways/{prod['reg']['id']}"
+    assert api.get(page)["health"] == {"status": "not_started", "live_findings": 0}
+    health.sweep(now=now + timedelta(hours=23))
+    assert _gateway_findings(api) == []  # a day to set it up
+    health.sweep(now=now + timedelta(hours=25))
+    health.sweep(now=now + timedelta(hours=26))
+    (f,) = _gateway_findings(api)
+    assert (f["kind"], f["severity"]) == ("checkpoint_missing", "high") and "ever arrived" in f["title"]
+    assert f["evidence"]["registered_at"] and f["evidence"]["last_checkpoint_received_at"] is None
+    assert api.get(page)["health"] == {"status": "not_started", "live_findings": 1}
+
+    prod["gw"].post("/tool-receipts", {"envelopes": [prod["chain"].checkpoint()]})
+    worker.drain()  # the first checkpoint is looked at now, not at the next sweep
+    (f,) = _gateway_findings(api)
+    assert f["evidence"]["cleared_at"] and api.get(page)["health"]["status"] == "ok"
+
+
+def test_receipts_without_any_checkpoint_open_it_too(prod, worker):
+    from agentrel_api.modules.gateways import health
+
+    api = prod["api"]
+    _production(prod)
+    page = f"/gateways/{prod['reg']['id']}"
+    assert api.get(page)["health"]["status"] == "ok"  # receipts came before the first checkpoint
+    health.sweep(now=datetime.now(UTC) + timedelta(hours=25))
+    (f,) = _gateway_findings(api, "checkpoint_missing")
+    assert f["evidence"]["last_received_at"] and api.get(page)["health"]["status"] == "silent"
+
+
+def test_a_gateway_whose_keys_were_revoked_is_not_waited_for(prod):
+    """The way to say that it will not run: resolved without it, the finding comes back."""
+    from agentrel_api.modules.gateways import health
+
+    api, later = prod["api"], datetime.now(UTC) + timedelta(hours=25)
+    health.sweep(now=later)
+    (f,) = _gateway_findings(api)
+    api.post(f"/gateways/{prod['reg']['id']}/keys/{prod['reg']['keys'][0]['id']}/revoke", {})
+    health.sweep(now=later)
+    (f,) = _gateway_findings(api)
+    assert f["evidence"]["cleared_at"]
+    api.post(f"/findings/{f['id']}/resolve", {"note": "registered by mistake"})
+    health.sweep(now=later)
+    assert [x["status"] for x in _gateway_findings(api)] == ["resolved"]
+
+
 def test_a_tool_that_is_not_as_pinned_opens_a_finding_until_it_is_again(prod, worker):
     """The gateway names it in a checkpoint (ADR-0039); no call has to be made for it."""
     chain, page = prod["chain"], f"/gateways/{prod['reg']['id']}"
@@ -374,6 +424,114 @@ def test_two_copies_that_do_not_share_their_sessions_open_a_finding(prod, client
     # with nobody else running there is nothing to share
     health.sweep(now=datetime.now(UTC) + timedelta(hours=1))
     assert live() == {}
+
+
+def test_two_gateways_registered_apart_are_compared_once_a_session_went_through_both(prod, client, worker):
+    """Nobody said that they are copies, so nothing compared them: each allowed the session a refund."""
+    from agentrel_api.modules.gateways import health
+
+    api, x = prod["api"], "a" * 32
+    chains, senders = {"cs-gateway": prod["chain"]}, {"cs-gateway": prod["gw"]}
+    agents = {n: "customer-service" for n in ("cs-gateway", "mail-gateway")} | {
+        "other-agents": "somebody-else"
+    }
+    for name, agent in list(agents.items())[1:]:
+        if agent != "customer-service":
+            api.post("/agents", {"slug": agent, "name": agent, "risk_level": "low", "agent_type": "rag"})
+        key = Ed25519PrivateKey.generate()
+        public = {"key_id": f"{name}/1", "public_key": rc.public_key_b64(key), "custody": "kms"}
+        reg = api.post("/gateways", {"name": name, "agent": agent, "keys": [public]})
+        chains[name], senders[name] = rc.ReceiptChain(name, f"{name}/1", key), api_for(client, reg["api_key"])
+    second = iter(range(60))
+    start = datetime.now(UTC) - timedelta(minutes=1)
+
+    def send(name: str, envelope: dict) -> None:
+        out = senders[name].post("/tool-receipts", {"envelopes": [envelope]})
+        assert out["results"][0]["status"] == "accepted", out
+
+    def took(name: str, *sessions: str | None) -> None:
+        for s in sessions:
+            body = {
+                "mode": "enforce",
+                "act": {"agent_id": agents[name], "credential_id": "cs-agent"},
+                "context": {"session_id": s},
+                "tool": "execute_refund",
+                "args_digest": rc.args_digest({}),
+                "args_preview": {},
+                "policy_digest": "sha256:" + "0" * 64,
+                "decision": "ALLOW",
+                "upstream": {"status": 200},
+                "enforced": True,
+            }
+            send(name, chains[name].call(body))
+
+    def says(name: str, folder: str | None = None) -> None:
+        send(name, chains[name].checkpoint(at=start + timedelta(seconds=next(second)), sessions_in=folder))
+
+    def live(now: datetime | None = None) -> dict[str, dict]:
+        worker.drain()
+        health.sweep(now=now)
+        found = _gateway_findings(api, "sessions_not_shared")
+        return {f["gateway"]["name"]: f["evidence"] for f in found if not f["evidence"].get("cleared_at")}
+
+    for name in chains:
+        says(name)
+    took("cs-gateway", "s-1", "s-2", None)
+    took("mail-gateway", "s-3", None)  # a job of its own, and calls that name no session
+    took("other-agents", "s-1")  # another agent's session of that name
+    assert live() == {}
+    took("mail-gateway", "s-2", "s-2", "s-1")
+    found = live()
+    assert list(found) == ["mail-gateway"]  # the later one, and one finding for the two
+    assert found["mail-gateway"]["with"]["name"] == "cs-gateway"
+    assert found["mail-gateway"]["sessions"] == {"both": 2, "example": "s-1"}
+    assert found["mail-gateway"]["folders"] == {"cs-gateway": None, "mail-gateway": None}
+    says("mail-gateway", x)
+    assert list(live()) == ["mail-gateway"]  # one of two is not enough
+    says("cs-gateway", x)
+    worker.drain()
+    found = _gateway_findings(api, "sessions_not_shared")
+    assert [bool(f["evidence"].get("cleared_at")) for f in found] == [True]  # without waiting for the sweep
+    says("cs-gateway", "b" * 32)
+    assert list(live()) == ["mail-gateway"]
+    assert live(datetime.now(UTC) + timedelta(hours=1)) == {}  # neither runs any more
+
+
+def test_a_session_split_long_ago_is_not_held_against_them(prod, client, worker, monkeypatch):
+    from agentrel_api.modules.gateways import health
+
+    api, key = prod["api"], Ed25519PrivateKey.generate()
+    public = {"key_id": "b/1", "public_key": rc.public_key_b64(key), "custody": "kms"}
+    reg = api.post("/gateways", {"name": "b", "agent": "customer-service", "keys": [public]})
+    second = {**prod, "chain": rc.ReceiptChain("b", "b/1", key), "gw": api_for(client, reg["api_key"])}
+    for g in (prod, second):
+        g["gw"].post("/tool-receipts", {"envelopes": [g["chain"].checkpoint()]})
+        body = {
+            "mode": "enforce",
+            "act": {"agent_id": "customer-service", "credential_id": "cs-agent"},
+            "context": {"session_id": "s-1"},
+            "tool": "lookup_order",
+            "args_digest": rc.args_digest({}),
+            "args_preview": {},
+            "policy_digest": "sha256:" + "0" * 64,
+            "decision": "ALLOW",
+            "upstream": {"status": 200},
+            "enforced": False,
+        }
+        g["gw"].post("/tool-receipts", {"envelopes": [g["chain"].call(body)]})
+
+    def live() -> int:
+        health.sweep()
+        found = _gateway_findings(api, "sessions_not_shared")
+        return len([f for f in found if not f["evidence"].get("cleared_at")])
+
+    assert live() == 1
+    with monkeypatch.context() as m:
+        m.setattr(health, "SPLIT_WINDOW", timedelta(0))
+        assert live() == 0
+    assert live() == 1
+    monkeypatch.setattr(health, "SPLIT_RECEIPTS", 0)  # only the newest receipts are read
+    assert live() == 0
 
 
 def test_the_periodic_sweep_is_scheduled(prod):

@@ -634,7 +634,8 @@ def _store_checkpoint(db: Session, g: Gateway, opened: rc.Opened, envelope: dict
         if first or g.sessions_in != m.sessions_in:
             g.sessions_in = m.sessions_in
             db.flush()
-            for one in health.copies(db, g):
+            # what it shares now decides about the agent's other gateways too
+            for one in db.scalars(select(Gateway).where(Gateway.agent_id == g.agent_id)):
                 health.queue_checkpoint_news(db, one)
     return "accepted"
 

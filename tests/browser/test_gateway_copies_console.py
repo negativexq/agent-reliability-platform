@@ -117,7 +117,7 @@ def test_two_copies_that_do_not_share_are_pointed_out(admin_page, gateway, api, 
     expect(page.get_by_text(re.compile(r"valid from .+ until \w{3} \d"))).to_be_visible()
     shot(page, "not-shared")
     page.get_by_role("link").filter(has_text="Sessions not shared").click()
-    expect(page.get_by_text("What the copies said")).to_be_visible()
+    expect(page.get_by_text("What the gateways said")).to_be_visible()
     expect(page.get_by_text("shares in folder aaaaaaaa")).to_be_visible()
     expect(page.get_by_text("does not say that it shares")).to_be_visible()
     expect(page.get_by_text("Set the same shared_dir for both")).to_be_visible()
@@ -155,3 +155,65 @@ def test_a_run_says_why_a_split_session_is_not_covered(admin_page, api, worker):
     expect(page.get_by_text("not covered", exact=True)).to_be_visible()
     page.get_by_text("2 copies of the gateway").scroll_into_view_if_needed()
     shot(page, "split-session")
+
+
+def test_a_gateway_that_never_started_is_not_shown_as_healthy(admin_page, gateway, api):
+    from agentrel_api.modules.gateways import health
+
+    page = admin_page
+    page.goto("/gateways")
+    row = page.get_by_role("link").filter(has_text="gw-pay")
+    expect(row.get_by_text("not started")).to_be_visible()
+    shot(page, "never-list")
+    health.sweep(now=utcnow() + timedelta(hours=25))
+    row.click()
+    expect(page.get_by_text("nothing has arrived from it yet")).to_be_visible()
+    shot(page, "never-gateway")
+    page.get_by_role("link").filter(has_text="Gateway is silent").click()
+    expect(page.get_by_text("it has never said that it runs")).to_be_visible()
+    expect(page.get_by_text("25 h when last checked: no checkpoint ever")).to_be_visible()
+    expect(page.get_by_text("Check where the agent sends its tool calls")).to_be_visible()
+    expect(page.get_by_text("is its spool draining")).to_have_count(0)
+    shot(page, "never-finding")
+    page.set_viewport_size({"width": 375, "height": 812})
+    assert fits(page)
+    shot(page, "never-finding-phone")
+
+
+def test_a_session_at_two_gateways_registered_apart_is_named(admin_page, gateway, api, client, worker):
+    from agentrel_api.modules.gateways import health
+
+    key = Ed25519PrivateKey.generate()
+    public = {"key_id": "gw-mail/1", "public_key": rc.public_key_b64(key), "custody": "kms"}
+    mail = api.post("/gateways", {"name": "gw-mail", "agent": "pay-agent", "keys": [public]})
+    chain = rc.ReceiptChain("gw-mail", "gw-mail/1", key)
+    session = "conversation-" + "7f3a" * 12  # as long as an id can be
+    both = ((gateway["chain"], gateway["send"]), (chain, api_for(client, mail["api_key"])))
+    for signs, send in both:
+        call = {
+            "mode": "enforce",
+            "act": {"agent_id": "pay-agent", "credential_id": "pay"},
+            "context": {"session_id": session},
+            "tool": "execute_refund",
+            "args_digest": rc.args_digest({}),
+            "args_preview": {},
+            "policy_digest": "sha256:" + "0" * 64,
+            "decision": "ALLOW",
+            "upstream": {"status": 200},
+            "enforced": True,
+        }
+        out = send.post("/tool-receipts", {"envelopes": [signs.call(call), signs.checkpoint()]})
+        assert {r["status"] for r in out["results"]} == {"accepted"}, out
+    worker.drain()
+    health.sweep()
+    page = admin_page
+    page.goto(f"/gateways/{mail['id']}")
+    page.get_by_role("link").filter(has_text="Sessions not shared").click()
+    expect(page.get_by_text("1 in the last day, such as")).to_be_visible()
+    expect(page.get_by_text(session)).to_be_visible()
+    expect(page.get_by_text("send each session to only one of them")).to_be_visible()
+    expect(page.get_by_text("a session belongs to it")).to_be_visible()
+    shot(page, "apart-finding")
+    page.set_viewport_size({"width": 375, "height": 812})
+    assert fits(page)
+    shot(page, "apart-finding-phone")

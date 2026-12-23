@@ -55,6 +55,9 @@ class Settings(BaseSettings):
     # a gateway that has sent checkpoints and sends none for this long opens a finding; it
     # signs one a minute
     checkpoint_max_age_s: float = Field(default=300, ge=60)
+    # a registered gateway that has never sent a checkpoint opens a finding after this
+    # long: a day to set it up
+    gateway_start_grace_s: float = Field(default=86_400, ge=0)
     # a call signed as of unknown outcome that no reconcile receipt decides for this long opens
     # a finding: the gateway looks it up in the system of record every `reconcile_s` (30 s)
     # after `settle_s` (60 s), so a decision normally arrives within minutes
