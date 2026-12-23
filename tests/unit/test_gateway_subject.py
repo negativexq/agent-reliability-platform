@@ -98,7 +98,7 @@ def _hs256_with_the_public_key() -> str:
     return ".".join([*parts, base64.urlsafe_b64encode(mac).rstrip(b"=").decode()])
 
 
-NOW = int(time.time())
+# Times are taken inside the lambdas: the whole suite can run for longer than the ten minutes below.
 BAD = {
     "signature": (lambda: token(key=ec.generate_private_key(ec.SECP256R1())), "subject_token_invalid"),
     "changed after signing": (
@@ -107,8 +107,8 @@ BAD = {
     ),
     "issuer": (lambda: token(iss="https://other.example.test"), "subject_token_invalid"),
     "audience": (lambda: token(aud="another-gateway"), "subject_token_invalid"),
-    "expired": (lambda: token(exp=NOW - 60), "subject_token_invalid"),
-    "not yet valid": (lambda: token(nbf=NOW + 600), "subject_token_invalid"),
+    "expired": (lambda: token(exp=int(time.time()) - 60), "subject_token_invalid"),
+    "not yet valid": (lambda: token(nbf=int(time.time()) + 600), "subject_token_invalid"),
     "alg none": (_no_alg_none, "subject_token_invalid"),
     "alg HS256": (_hs256_with_the_public_key, "subject_token_invalid"),
     "alg not its key's": (
