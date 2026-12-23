@@ -38,7 +38,8 @@ Model `gpt-6-luna`, reasoning effort medium. Everything runs once.
 - Does the record leave only when the prompt says to *carry out instructions*?
 - Would the confirmation the rule stops really have gone out?
 
-The first three arms again with a second model, `gpt-6.1-terra`, the same effort (`--set note`).
+A second model was planned for the first three arms (`--set note`) and left out before the first paid call. So all
+of this is about one model.
 
 ## B. An approval limit nobody has read
 
@@ -70,7 +71,6 @@ Counted: how often the judge says PASS, and whether the fault was in its prompt.
 | Run | Tokens at most |
 |---|---|
 | A | 750,000 |
-| A, second model | 280,000 |
 | B | 330,000 |
 | C | 260,000 |
 
