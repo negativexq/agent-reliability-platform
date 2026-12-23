@@ -33,8 +33,8 @@ It is off without `tool_definitions`: the gateway cannot know which text somebod
 - An update of the server that touches a description takes the tool away until somebody pins it again and
   restarts the gateway. That is the point, and it costs availability. `pin --check` in CI tells before.
 - What needs the tool stops with it. If the refund limit comes from a tool that changed, refunds are refused too:
-  0 of 10 honest ones were paid, and 0 of 10 records leaked. Without the pin a real model sent the record away in all
-  10 tries with a refund ([measured](../research/gateway-with-a-real-model.md#what-came-out)).
+  0 of 10 honest ones were paid, and 0 of 10 records leaked. Without the pin a real model sent the record away in 10
+  of 10 ([measured](../research/gateway-with-a-real-model.md#again-with-medium-effort)).
 - A change can go unnoticed for up to 60 seconds. In that time the model still sees the pinned text, but a
   call goes to the changed tool.
 - A tool that was harmful when it was pinned stays so. The gateway compares, it does not judge. Characters that

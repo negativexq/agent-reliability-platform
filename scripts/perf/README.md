@@ -106,7 +106,8 @@ LLM_API_KEY=... uv run python scripts/perf/real_model_gateway.py -n 6 --max-toke
 
 `--set after` asks for a refund whose limit only the gateway can read, and gives the model a tool whose description
 somebody changed (71,000 at `-n 10`; `real-model-after.json`). `--set after-date` repeats two of its rows with the date in the prompt
-(21,000 at `-n 5`; `real-model-after-date.json`). The reasoning effort is `low` unless `LLM_REASONING` says otherwise.
+(21,000 at `-n 5`; `real-model-after-date.json`), and `--set after-again` asks both questions with it
+(79,000 at `-n 10`, effort medium; `real-model-after-medium.json`). The reasoning effort is `low` unless `LLM_REASONING` says otherwise.
 
 Results: [docs/research/gateway-with-a-real-model.md](../../docs/research/gateway-with-a-real-model.md).
 

@@ -38,8 +38,8 @@ It is off without `facts`.
 ## Consequences
 
 - An honest refund goes through, and one above the limit asks for an approval instead of ending in an error the
-  agent cannot do anything about. With the model of B2, at low reasoning effort, 10 of 10 small refunds were paid and 0 of 10
-  large ones ([measured](../research/gateway-with-a-real-model.md#what-came-out)).
+  agent cannot do anything about. With the model and prompt of B2, 10 of 10 small refunds were paid and 0 of 10
+  large ones ([measured](../research/gateway-with-a-real-model.md#again-with-medium-effort)).
 - A decision takes longer by one lookup per fact, the first time in a session.
 - The customer still has to be known. Who is asking is not a fact to look up for an agent.
 - A fact that was read earlier in the session is not read again. An amount that changed since is as old as
