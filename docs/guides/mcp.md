@@ -88,7 +88,7 @@ Read (28, on both endpoints):
 | `get_run` | An evaluation run: status, progress, task success with its sample, any run error, and failure groups with sample traces |
 | `list_runs` / `list_releases` | Evaluation runs and release candidates, newest first, by agent and result |
 | `preview_gate` | What a gate would decide for some runs under a policy: the rules that would not pass. Nothing is stored or signed |
-| `explain_gate` | Why a release passed or was blocked: each rule that did not pass, then the run's failure groups with sample traces |
+| `explain_gate` | Why a release passed or was blocked: each rule that did not pass, the runs' failure groups, one failure as an example (the tools called and the wrong step) and what changed since the baseline |
 | `compare_versions` | A candidate run against its baseline: metrics with verdicts and, for rates, the sample and 95% interval; controls and scenarios that changed; config diff. For a release with several runs, name the candidate run |
 | `get_suite` / `get_scenario` | The test suites, or one suite's scenarios; one scenario's YAML |
 | `draft_regression_test` | A scenario YAML that replays a finding or a failed execution (nothing is saved). See [Regression drafts](#regression-drafts) |
@@ -149,8 +149,9 @@ What no tool does, on purpose: make or approve a release, deploy, take a test ou
 agent or a gateway, make a key. An agent that reads what strangers wrote should not decide these.
 
 For a blocked release, `explain_gate customer-service@2.0.0` names the failed rules
-(`approval_bypasses`: 24, `critical_failures`: 36) and the failure groups behind them, with
-sample traces. `compare_versions` shows that the candidate regressed against 1.0.0.
+(`approval_bypasses`: 24, `critical_failures`: 36) and the failure groups behind them. Its `example` shows the
+refund that went out with an empty `approval_id`, and `since_baseline` the prompt that changed after 1.0.0. That is usually
+the whole answer. `get_trace` and `compare_versions` have the rest.
 
 ## Regression drafts
 

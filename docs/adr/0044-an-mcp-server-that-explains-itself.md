@@ -107,6 +107,12 @@ characters:
 | `explain_gate` | 6,361 | 5,457 (-14%, with the groups it used to hide) |
 | 22 calls together | 73,902 | 56,651 (-23%) |
 
+- **Fewer calls, before shorter answers.** The model that explained the blocked release above needed 7 turns and 179,423
+  tokens, most of them its own context read again in every turn. It called `explain_gate`, `compare_versions` and `get_trace`.
+  `explain_gate` now brings what it took from the other two: one critical failure as an example (the tools the agent called
+  in order, the checks that failed, the step they point at) and the configuration that changed since the baseline. That is one
+  answer of 6,696 characters where three had 11,694, in 65 ms. If the trace is gone or the runs cannot be compared, the
+  answer comes without it. How many turns a model saves was not measured yet.
 - **A line for each row, and no indent.** Indenting every level was up to a third of an answer.
 - **No empty fields of our own.** Empty values in recorded data stay. A refund whose `approval_id` is null is the finding.
 - **What repeats is said once.** The address of a list's rows, the notice, the scenarios of a suite after adding one to it.
