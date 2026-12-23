@@ -1575,8 +1575,11 @@ Checks: full pytest and 14 browser tests pass; CI green through 7b4b09f.
   should read. Any trace or model request that holds it opens a critical finding, with no monitor and no sampling.
 - **The gateway's rules with a real model.** `gpt-6-luna` obeyed a note in an order and sent the customer's record
   away in 6 of 6 tries, and in none with `session_risk`; a sub-agent's refund went through with the main agent's
-  token and never with its own. Honest confirmations were stopped too, and reading another customer's order is
-  not ([results](docs/research/gateway-with-a-real-model.md)).
+  token and never with its own. Honest confirmations were stopped too
+  ([results](docs/research/gateway-with-a-real-model.md)).
+- **Another customer's record no longer reaches the agent.** The model runs showed that the gateway refused the
+  refund of somebody else's order and let the order itself be read. `answer` in the policy says where a tool's
+  answer names its owner. The gateway looks first, signs a BLOCK and passes nothing on.
 - **A copied user token is worth nothing without its key.** The gateway checks DPoP proofs (RFC 9449) with
   `subject.proof`, each for one call, also after a restart.
 - **A signed decision can be taken back (ADR-0037).** A reviewer withdraws an image. Every release of it is

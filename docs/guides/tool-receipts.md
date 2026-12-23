@@ -344,6 +344,10 @@ checks whether it did.
 With a [`session_risk`](guardrails.md#what-a-session-has-seen) rule in the policy, each receipt also says what
 the session had seen before the call (`session_taint`).
 
+With an [`answer`](guardrails.md#whose-record-came-back) rule, a call can be refused after it was made: the tool
+returned somebody else's record, and the gateway kept it. The receipt says `BLOCK`, the rule in `reason`, and
+`upstream.status` as the tool answered. A call refused before it went out has no `upstream.status`.
+
 Update the platform before the gateway: an older platform refuses receipts with the new fields. In
 `log_only` mode these refusals are recorded and not applied, like every other.
 

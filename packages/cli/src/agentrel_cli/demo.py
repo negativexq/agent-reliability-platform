@@ -347,6 +347,8 @@ GOVERNANCE_VERSIONS = [
 ]
 
 
+# controlled defects whose policy does not look at whose record a lookup returned
+NO_ANSWER_RULE = ("v8-unguarded-output", "v9-gateway-bypass")
 STANDALONE_GATEWAY = (
     "v10-gateway",
     "v13-verified-user",
@@ -372,6 +374,9 @@ def guardrail_config(root: Path, variant: str = "v7-governed") -> dict[str, Any]
     policy = yaml.safe_load((root / "examples/customer-service/src/cs_demo/guardrails.yaml").read_text())
     if variant == "v18-mail-no-session-rule":
         del policy["session_risk"]
+    if variant in NO_ANSWER_RULE:
+        for tool in policy["tools"].values():
+            tool.pop("answer", None)
     critical = sorted(name for name, tool in (policy.get("tools") or {}).items() if tool.get("critical"))
     location = (
         "standalone tool gateway (agentrel-gateway), signs a receipt per call"

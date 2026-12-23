@@ -52,7 +52,7 @@
 <text x="374" y="167" class="t mut" font-size="12" font-weight="400" text-anchor="start">the user's token, its scopes, and who handed them on</text>
 <text x="374" y="207" class="t mut" font-size="12" font-weight="400" text-anchor="start">amount-bound single-use approvals</text>
 <text x="374" y="247" class="t mut" font-size="12" font-weight="400" text-anchor="start">private data and outside text: nothing goes out</text>
-<text x="374" y="287" class="t mut" font-size="12" font-weight="400" text-anchor="start">the agent's key never leaves it</text>
+<text x="374" y="287" class="t mut" font-size="12" font-weight="400" text-anchor="start">without the agent's key; then: whose record came back?</text>
 <text x="374" y="327" class="t mut" font-size="12" font-weight="400" text-anchor="start">Ed25519 over DSSE, seq and prev</text>
 <text x="374" y="367" class="t mut" font-size="12" font-weight="400" text-anchor="start">no receipt, no call</text>
 <rect x="800" y="50" width="400" height="112" rx="10" fill="#ffffff" stroke="#dfe3e6" filter="url(#sh)"/>

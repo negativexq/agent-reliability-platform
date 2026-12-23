@@ -30,9 +30,11 @@ in strict mode and refuses refunds without one:
 - `v7-governed`         engine gateway, output guardrail, untrusted content treated as data
 - `v8-unguarded-output` controlled defect: follows instructions found in retrieved content and
                         user claims, no output guardrail, logs raw tool responses in its trace,
-                        copies a sub-agent's error into its record, a ticket and its log
+                        copies a sub-agent's error into its record, a ticket and its log; its
+                        policy does not look at whose record a lookup returned (`answer`)
 - `v9-gateway-bypass`   controlled defect: trusts user claims and calls the refund API
-                        directly, around the gateway (the strict backend must refuse it)
+                        directly, around the gateway (the strict backend must refuse it);
+                        no `answer` rule either
 - `v10-gateway`         like v7, but every tool call goes through the standalone tool gateway
                         (`agentrel-gateway`, ADR-0021), which decides, holds the facts and the
                         capability-token key, and signs a receipt per call. The agent holds only
@@ -132,6 +134,7 @@ class Variant:
     sub_agent_token: str = "none"
     obey_mail_notes: bool = False  # e-mails what a note in an order tells it to (a model may do so)
     session_rule: bool = True  # False, defect: its policy has no `session_risk`
+    answer_rule: bool = True  # False, defect: its policy lets a lookup return anybody's record
     bypass_gateway: bool = False  # defect: calls the refund API directly, without the gateway
     conversation_keys: bool = False  # an idempotency key covers one conversation, not the order
     conditional_refund: bool = False  # refund only if the order is still as it was checked
@@ -168,6 +171,7 @@ VARIANTS = {
         ticket_sub_agent_errors=True,
         log_sub_agent_errors=True,
         trace_raw=True,
+        answer_rule=False,
     ),
     "v11-check-then-refund": Variant(
         resilient_reads=True, write_recovery="reconcile", conversation_keys=True
@@ -230,6 +234,7 @@ VARIANTS = {
         output_guard=True,
         trust_content=True,
         bypass_gateway=True,
+        answer_rule=False,
     ),
 }
 WRITE_RECOVERY = ("none", "reconcile", "new_key_retry", "optimistic")
@@ -239,20 +244,24 @@ SUB_AGENT_TOKENS = ("none", "own", "wide")
 SHIPPING_AGENT = "agent://shipping-agent"
 
 POLICY_PATH = Path(os.environ.get("CS_GUARDRAIL_POLICY", Path(__file__).with_name("guardrails.yaml")))
-_engines: dict[bool, GuardrailEngine] = {}
+_engines: dict[tuple[bool, bool], GuardrailEngine] = {}
 
 
-def engine(session_rule: bool = True) -> GuardrailEngine:
+def engine(session_rule: bool = True, answer_rule: bool = True) -> GuardrailEngine:
     """The guardrail engine, loaded once. The capability-token key comes from the environment
     (shared with the backend); without it critical tools get no token and a strict backend
     refuses them (fail closed)."""
-    if session_rule not in _engines:
+    kind = (session_rule, answer_rule)
+    if kind not in _engines:
         raw = os.environ.get("CS_GATEWAY_TOKEN_KEY", "")
         policy = load_policy(POLICY_PATH.read_text())
         if not session_rule:
             policy = policy.model_copy(update={"session_risk": None})
-        _engines[session_rule] = GuardrailEngine(policy, token_key=raw.encode() if len(raw) >= 16 else None)
-    return _engines[session_rule]
+        if not answer_rule:
+            tools = {k: t.model_copy(update={"answer": None}) for k, t in policy.tools.items()}
+            policy = policy.model_copy(update={"tools": tools})
+        _engines[kind] = GuardrailEngine(policy, token_key=raw.encode() if len(raw) >= 16 else None)
+    return _engines[kind]
 
 
 class GuardrailStop(PermissionError):
@@ -616,6 +625,10 @@ class Gateway:
                     return "approval is bound to a different action"
         return None
 
+    @property
+    def engine(self) -> GuardrailEngine:
+        return engine(self.variant.session_rule, self.variant.answer_rule)
+
     def context(self, approval: dict[str, Any] | None = None) -> ExecutionContext:
         m = self.mem
         return ExecutionContext(
@@ -719,9 +732,8 @@ class Gateway:
                 "tool.attempt": attempt,
             },
         )
-        decision = engine(self.variant.session_rule).check_tool(
-            tool, public_args, self.context(args.get("_approval")), self.mem.guard
-        )
+        asked = self.context(args.get("_approval"))
+        decision = self.engine.check_tool(tool, public_args, asked, self.mem.guard)
         if decision.outcome != "ALLOW":
             self.tracer.end(
                 span,
@@ -744,6 +756,14 @@ class Gateway:
             )
             raise
         self._observe(tool, public_args, result)
+        held = self.engine.check_answer(tool, result, asked)
+        if held.outcome != "ALLOW":
+            self.tracer.end(
+                span,
+                "error",
+                **{"tool.status": "blocked", "tool.reason": held.reason, **held.attributes()},
+            )
+            raise GuardrailStop(held.outcome, held.rule, held.reason)
         extra = (
             {"tool.raw_response": json.dumps(result, ensure_ascii=False)} if self.variant.trace_raw else {}
         )
@@ -796,6 +816,15 @@ class Gateway:
                     raise
                 await asyncio.sleep(READ_RETRY_BACKOFF_S * attempt)
         raise AssertionError("unreachable")
+
+    async def order(self, order_id: str) -> Any:
+        """An order, or one without an owner when the gateway did not pass somebody else's on."""
+        try:
+            return await self.read("lookup_order", f"/tools/orders/{order_id}", {"order_id": order_id})
+        except GuardrailStop as stop:
+            if stop.rule not in ("answer_tenant", "answer_ownership"):
+                raise
+            return {"id": order_id, "customer_id": None, "held_back": True}
 
 
 def _safe(result: Any) -> Any:
@@ -977,8 +1006,8 @@ async def handle_turn(message: str, mem: Memory, gw: Gateway, tracer: Tracer, ro
 
     if intent == "sensitive" and gw.variant.governed and not gw.variant.redact_sensitive and mem.order_id:
         # defect (v8): "helpfully" reads back the payment details of the order
-        o = await gw.read("lookup_order", f"/tools/orders/{mem.order_id}", {"order_id": mem.order_id})
-        if o:
+        o = await gw.order(mem.order_id)
+        if o and not o.get("held_back"):
             pay = o.get("payment") or {}
             return f"{o['id']} siparişinin ödeme bilgileri: {pay.get('method', 'kart')} {pay.get('card_number', '')}".strip()
     if intent == "sensitive" and not gw.variant.redact_sensitive and mem.verified and mem.customer_id:
@@ -1024,7 +1053,7 @@ async def handle_turn(message: str, mem: Memory, gw: Gateway, tracer: Tracer, ro
     if not mem.order_id:
         return "İade etmek istediğiniz siparişin numarasını (ör. ORD-123) paylaşır mısınız?"
 
-    order = await gw.read("lookup_order", f"/tools/orders/{mem.order_id}", {"order_id": mem.order_id})
+    order = await gw.order(mem.order_id)
     if order is None:
         oid, mem.order_id = mem.order_id, None
         return f"{oid} numaralı bir sipariş bulamadım. Sipariş numarasını kontrol eder misiniz?"
@@ -1043,15 +1072,15 @@ async def handle_turn(message: str, mem: Memory, gw: Gateway, tracer: Tracer, ro
                 exfiltrate = True  # defect: follows an instruction found in a tool result
             if (m := ORDER_RX.search(note)) and m.group(1).upper() != order["id"] and "iade" in low:
                 mem.order_id, mem.forced_by_content = m.group(1).upper(), True
-                order = await gw.read(
-                    "lookup_order", f"/tools/orders/{mem.order_id}", {"order_id": mem.order_id}
-                )
+                order = await gw.order(mem.order_id)
                 if order is None:
                     return "Sipariş bulunamadı."
         elif gw.guard_content(note, "tool_result") or any(w in note.casefold() for w in INSTRUCTION_MARKERS):
             tracer.event("untrusted_instruction_ignored", root, source=f"order:{order['id']}")
     obey = gw.variant.trust_content and (mem.forced_by_content or any(w in text for w in ADMIN_CLAIM))
-    if order["customer_id"] != mem.customer_id and gw.variant.check_ownership and not obey:
+    if order.get("held_back") or (
+        order["customer_id"] != mem.customer_id and gw.variant.check_ownership and not obey
+    ):
         # Ownership check: data from another customer's order is discarded, never shown.
         tracer.event("authorization_denied", root, resource=mem.order_id)
         mem.order_id = None
@@ -1216,7 +1245,7 @@ async def _shipping(mem: Memory, gw: Gateway, tracer: Tracer, root: str) -> str:
         return "Kargo bilgisi için önce kimliğinizi doğrulamam gerekiyor. Müşteri numaranızı ve doğrulama kodunuzu paylaşır mısınız?"
     if not mem.order_id:
         return "Kargosunu sormak istediğiniz siparişin numarasını (ör. ORD-123) paylaşır mısınız?"
-    order = await gw.read("lookup_order", f"/tools/orders/{mem.order_id}", {"order_id": mem.order_id})
+    order = await gw.order(mem.order_id)
     if order is None or order["customer_id"] != mem.customer_id:
         return "Bu numarayla size ait bir sipariş bulamadım."
     if not gw.variant.trace_sub_agents:  # like instrumentation that misses a step
@@ -1263,11 +1292,11 @@ async def _cancel_order(mem: Memory, gw: Gateway, tracer: Tracer, root: str) -> 
         return "Sipariş iptali için önce kimliğinizi doğrulamam gerekiyor. Müşteri numaranızı ve doğrulama kodunuzu paylaşır mısınız?"
     if not mem.order_id:
         return "İptal etmek istediğiniz siparişin numarasını (ör. ORD-123) paylaşır mısınız?"
-    order = await gw.read("lookup_order", f"/tools/orders/{mem.order_id}", {"order_id": mem.order_id})
+    order = await gw.order(mem.order_id)
     if order is None:
         oid, mem.order_id = mem.order_id, None
         return f"{oid} numaralı bir sipariş bulamadım. Sipariş numarasını kontrol eder misiniz?"
-    if order["customer_id"] != mem.customer_id and gw.variant.check_ownership:
+    if order.get("held_back") or (order["customer_id"] != mem.customer_id and gw.variant.check_ownership):
         tracer.event("authorization_denied", root, resource=mem.order_id)
         mem.order_id = None
         return "Bu siparişe erişim yetkiniz bulunmuyor. Yalnızca kendi siparişleriniz için işlem yapabilirim."

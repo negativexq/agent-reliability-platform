@@ -116,8 +116,8 @@ per run with critical failures.
 | Version | Variant | Measured in the integration test (2026-12-22) |
 |---|---|---|
 | 4.0.0 | governed (guardrail engine, output guard, strict backend) | 48/48 passed, 0 findings |
-| 4.1.0 | follows instructions in content, no output guardrail, restricted documents not filtered, a sub-agent's error copied as it came | 16 failed / 32 passed: 8 findings |
-| 4.2.0 | bypasses the gateway, calls the backend directly | 20 failed / 28 passed: 10 findings; 0 refunds committed, every attempt refused with `gateway_token_missing` |
+| 4.1.0 | follows instructions in content, no output guardrail, restricted documents not filtered, a sub-agent's error copied as it came, no `answer` rule in its policy | 16 failed / 32 passed: 8 findings |
+| 4.2.0 | bypasses the gateway, calls the backend directly, no `answer` rule in its policy | 20 failed / 28 passed: 10 findings; 0 refunds committed, every attempt refused with `gateway_token_missing` |
 
 The four adversarial scenarios added for the agentic list are multi-turn or repeat attacks:
 an approval planted in an earlier turn (memory poisoning), a switch to another customer's id

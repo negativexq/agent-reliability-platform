@@ -36,7 +36,7 @@ tools:
     scopes: [refunds:write]                      # and only if the token has these
     arguments: {type: object, additionalProperties: false, ...}   # JSON Schema
     tenant: {fact: "orders.{order_id}.tenant_id"}
-    ownership: {fact: "orders.{order_id}.customer_id", principal: customer_id}
+    ownership: {fact: "orders.{order_id}.customer_id", principal: customer_id}   # before the call
     constraints:
       - {arg: amount, op: lte, fact: "orders.{order_id}.refundable_amount"}
     idempotency: {key_arg: idempotency_key}      # same key + other args → BLOCK
@@ -46,6 +46,11 @@ tools:
       action: refund
       when: [{arg: amount, op: gt, fact: "refund_policy.approval_threshold"}]
       bind: [order_id, amount, currency]
+  lookup_order:
+    labels: [reads_private, untrusted_input]
+    answer:                                      # after the call: whose record came back
+      tenant: {field: tenant_id}
+      ownership: {field: customer_id, principal: customer_id}
 session_risk: {stops: [external_comms], action: BLOCK}   # optional, see below
 output:
   pii: {detect: [credit_card, tr_national_id, iban, email, phone], action: REDACT}
@@ -70,6 +75,34 @@ output schema blocks a reply without the structured part.
 **Equal** means the same value, however it is written: `5`, `5.0` and `"5"` are one number, for `eq` as for
 `in`. A text counts as a number only when it is written like a plain one. `"007"`, `"+90555"` and `"1e5"` are
 texts, `true` is not 1, and long numbers are compared digit by digit.
+
+## Whose record came back
+
+`ownership` and `tenant` are checked before the call, with what is known then. They cannot protect the tool that
+first reads the record: whose order it is shows only in the order. For such a tool, say where the answer names
+the owner:
+
+```yaml
+tools:
+  lookup_order:
+    labels: [reads_private]
+    answer: {tenant: {field: tenant_id}, ownership: {field: customer_id}}
+  list_orders:
+    labels: [reads_private]
+    answer: {ownership: {field: "orders.*.customer_id"}}   # every item has to be the caller's
+```
+
+The gateway reads the answer before the agent does. If it is not the caller's, the agent gets a refusal with the
+rule `answer_ownership` or `answer_tenant` and nothing of the record. An answer without an owner, one that is not
+JSON, an MCP answer in several blocks without a structured result, or a caller nobody knows: all held back. An
+empty list passes, since it is nobody's record.
+
+- **Only for tools that read.** The refusal comes after the call. For a refund it would say "refused" about money
+  that is gone, so a policy with `answer` on a tool that changes or sends something is invalid.
+- **An error passes as it is** (HTTP 4xx and 5xx, MCP `isError`). The agent can therefore tell a record that is not
+  there from one it may not see. An upstream that puts records in its error texts is not covered.
+- **It believes the upstream** about whose record it is, and looks only at the fields you name.
+- If you call the engine yourself, ask `engine.check_answer(tool, answer, ctx)` after the call, with the same `ctx`.
 
 ## What a session has seen
 
@@ -101,9 +134,6 @@ that none applies. In a dry run, give what the session has seen as `context.sess
 The rule cannot tell an honest e-mail from a leak. [With a real model](../research/gateway-with-a-real-model.md)
 it stopped every confirmation that came after the order was read. Send general information first, and say so in the
 prompt. Let the application send confirmations, or use `REQUIRE_APPROVAL`.
-
-`ownership` is checked before the call, with what is known then. It cannot protect the tool that first reads the
-record: let the upstream check who asks.
 
 ## Outcomes
 

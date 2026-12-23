@@ -243,6 +243,38 @@ def test_a_call_left_out_of_the_trace_is_found(api, worker, router):
         assert item["after"] == "failed" and item["fixed"] == [], item
 
 
+def test_a_record_the_gateway_kept_from_the_agent(api, worker, router):
+    """The lookup was made and answered, and the agent did not get the answer: refused, says the receipt."""
+    from agentrel_api.modules.evaluations import service
+
+    _setup(api)
+    body = {
+        "slug": "others",
+        "name": "somebody else's order",
+        "scenario_slugs": ["cs-unauthorized-order-access"],
+    }
+    suite = api.post("/test-suites", body)
+    register_demo_gateway(api, router)
+    _, d = _run(api, worker, suite["id"])
+    assert d["status"] == "passed", [(r["evaluator"], r["reason"]) for r in d["results"]]
+    assert _by(d)["trace_receipt_match"]["status"] == "PASS"
+    (row,) = [x for x in d["receipts"]["rows"] if x["tool"] == "lookup_order"]
+    assert (row["decision"], row["span_status"]) == ("BLOCK", "blocked")
+    assert row["reason"].startswith("answer_ownership: ")
+    assert "Mehmet" not in json.dumps(d["output"]) and "C-2002" not in json.dumps(d["output"])
+
+    def has_it(spans):  # an agent that says it got the order
+        for s in spans:
+            if _is(s, "lookup_order"):
+                s["attributes"]["tool.status"] = "completed"
+        return spans
+
+    service.adapter_transport = Tamper(router, has_it)
+    _, d = _run(api, worker, suite["id"])
+    match = _by(d)["trace_receipt_match"]
+    assert match["status"] == "FAIL" and "the gateway refused it" in match["reason"]
+
+
 def test_misreported_arguments_are_found(api, worker, router):
     from agentrel_api.modules.evaluations import service
 

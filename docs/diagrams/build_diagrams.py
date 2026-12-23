@@ -452,7 +452,7 @@ def tool_gateway() -> str:
         text(374, 167, "the user's token, its scopes, and who handed them on"),
         text(374, 207, "amount-bound single-use approvals"),
         text(374, 247, "private data and outside text: nothing goes out"),
-        text(374, 287, "the agent's key never leaves it"),
+        text(374, 287, "without the agent's key; then: whose record came back?"),
         text(374, 327, "Ed25519 over DSSE, seq and prev"),
         text(374, 367, "no receipt, no call"),
     ]

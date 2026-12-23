@@ -677,7 +677,8 @@ def _check(rule, args, context, state="used"):
 
 def test_every_control_of_a_tool_has_a_case():
     # `critical` adds a token, it refuses nothing; `labels` say what a tool does, for `session_risk`
-    described = {"description", "critical", "labels"}
+    # `answer` looks at what came back, not at the call: tests/unit/test_answer_rule.py
+    described = {"description", "critical", "labels", "answer"}
     fields = set(guardrail_policy.ToolPolicy.model_fields) - described
     assert fields - {g.split()[0] for g in GUARDS} == set()
 

@@ -110,6 +110,16 @@ def resolve(facts: dict[str, Any], path: str, args: dict[str, Any]) -> tuple[boo
     return True, cur
 
 
+def _in_answer(value: Any, path: list[str]) -> list[Any]:
+    """Every value at the path, None for each that is not there. `*` stands for the items of a list;
+    of an empty list there are none."""
+    if not path:
+        return [value]
+    if path[0] == "*":
+        return [v for x in value for v in _in_answer(x, path[1:])] if isinstance(value, list) else [None]
+    return _in_answer(value[path[0]], path[1:]) if isinstance(value, dict) and path[0] in value else [None]
+
+
 def _comparable(left: Any, op: str, right: Any) -> bool:
     """Whether the comparison has an answer at all: a text is neither above nor below a number, and
     a value that is null or not a number is not known to differ from anything."""
@@ -259,6 +269,31 @@ class GuardrailEngine:
         if d.outcome == "ALLOW" and state is not None:
             self.saw(tool, state)
         return d
+
+    def check_answer(self, tool: str, answer: Any, ctx: ExecutionContext) -> Decision:
+        """Whether the agent may have what the tool answered. `ctx` is the one the call was allowed with:
+        an answer must not decide who is asking. Not for a tool that failed: it returned no record."""
+        t = self.policy.tools.get(tool)
+        rule = t.answer if t is not None else None
+        if rule is None:
+            return self._d("tool", "ALLOW", target=tool)
+        checks: list[tuple[str, str, Any]] = []
+        if rule.tenant is not None:
+            tenant = None if ctx.tenant in ("", UNKNOWN_TENANT) else ctx.tenant
+            checks.append(("answer_tenant", rule.tenant.field, tenant))
+        if rule.ownership is not None:
+            who = ctx.principal.get(rule.ownership.principal)
+            checks.append(("answer_ownership", rule.ownership.field, who))
+        for name, path, mine in checks:
+            theirs = _in_answer(answer, path.split("."))
+            if mine in (None, "") or None in theirs:
+                why = "it is not established whose record the answer is, or who is asking"
+            elif any(str(x) != str(mine) for x in theirs):
+                why = "the answer is a record of somebody else"
+            else:
+                continue
+            return self._d("tool", "BLOCK", rule=name, target=tool, reason=f"{why}: not passed on")
+        return self._d("tool", "ALLOW", target=tool)
 
     def _stopped_by_session(self, t: ToolPolicy) -> bool:
         """Whether the tool does what a session with private data and outside content may not."""

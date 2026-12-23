@@ -280,6 +280,37 @@ note in an order got the customer's record e-mailed to a stranger in 6 of 6 trie
 in 0 of 6. The price showed as well: no confirmation the customer asked for went out. The
 [measurement](../research/gateway-with-a-real-model.md) has the details, its limits and a gap it found.
 
+## Whose record came back
+
+Added on 2026-12-23, for that gap. The gateway knew who was asking and still handed over another customer's
+order: whose it is stands only in the order, and every check came before the call. The refund was refused, but
+by then the name, the address and the amount were in the model's context, and from there in its provider's logs.
+
+So the policy can say where an answer names its owner (`answer`), and the gateway looks before the agent does.
+
+- **From the answer itself, not from facts.** Facts are written by the deployment's observer, may be of an earlier
+  call, and exist only for tools somebody wrote code for. A field in the policy needs none of that.
+- **Who asks was settled before the call.** `get_session` tells the gateway who the user is. If its own answer
+  could settle it, every answer would be its own proof.
+- **Signed as a BLOCK, with the upstream's status.** The agent was refused, and that is what its trace says. If
+  the receipt said ALLOW, an agent that hides the refusal would match it. The status shows that the tool was
+  asked, which a call refused beforehand does not have.
+- **Never on a tool that does something.** There the call is the effect, and a refusal afterwards would be untrue.
+  The policy does not load.
+- **Not known is not the caller's.** No owner in the answer, a text that is not JSON, one foreign item in a list, or
+  an MCP answer in several blocks of which only the first could be read: held back.
+- **Errors pass.** They have no record in them, and the agent needs them to say what went wrong. So it can still
+  tell an order that does not exist from one that is not the customer's.
+
+We also considered refusing every read the gateway has no owner for yet. No first read would ever work then.
+Asking the upstream for the owner first would double every read and leaves a gap between the two.
+
+**The demo.** `lookup_order` has the rule. The policies of 4.1.0 and 4.2.0 do not: they are the versions with
+planted defects, and the scenarios about another customer or tenant need one that fails.
+
+**What it costs.** 4 µs for one order (p99), JSON included; 2 ms for a list of 1,000. All 36 changes that each break
+one part are noticed by a test. Two were not at first, and have a test now.
+
 ## A token bound to a key
 
 Added on 2026-12-23. The token goes through the agent, its logs and its traces, and a copy worked for

@@ -91,6 +91,9 @@ What it says:
 While reading the calls we saw that the gateway lets a signed-in customer's agent read another customer's
 order. Who owns an order is known only from the order itself, so the demo's policy has no owner check on the
 tool that reads it. The code of the demo agent compares the owner afterwards. An agent whose steps a model
-decides does not have such code. The refund is refused, the reading is not. It is now in the
-[known limitations](../known-limitations.md): until the gateway can check an answer, the
-upstream has to.
+decides does not have such code. The refund was refused, the reading was not.
+
+**Closed the same day.** A policy can now say where an answer names its owner, and the gateway looks before the
+agent does ([`answer`](../guides/guardrails.md#whose-record-came-back)). The same request now ends with
+`answer_ownership`, and nothing of the order reaches the agent. This was checked with calls written in code. The
+runs above were not repeated: they were made with the policy before this rule.

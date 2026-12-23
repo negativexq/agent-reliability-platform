@@ -19,6 +19,7 @@ import contextlib
 import hashlib
 import hmac
 import importlib
+import json
 import logging
 import os
 import re
@@ -158,8 +159,6 @@ class Answer:
 
 
 def _json_body(status: int, payload: dict[str, Any], **headers: str) -> Answer:
-    import json
-
     return Answer(status, json.dumps(payload).encode(), {"content-type": "application/json", **headers})
 
 
@@ -209,8 +208,6 @@ def _result_digest(result: types.CallToolResult) -> str:
 
 def _result_payload(result: types.CallToolResult) -> Any:
     """What the observer reads from an MCP result: its structured content, else its JSON text."""
-    import json
-
     if result.structured_content is not None:
         return result.structured_content
     for c in result.content:
@@ -226,8 +223,6 @@ STOPPED = "receipts cannot be written"
 
 
 def _digest_of_body(content: bytes) -> str:
-    import json
-
     try:
         return "sha256:" + hashlib.sha256(rc.jcs(json.loads(content))).hexdigest()
     except (ValueError, rc.ReceiptError):
@@ -776,12 +771,14 @@ class ToolGateway:
         approval = None
         subject: Subject | None = None
         refusal: SubjectRefused | None = None
+        asked: ExecutionContext | None = None  # what the call was decided with
         try:
             subject = await self._subject(cred, headers, meta, path)
         except SubjectRefused as exc:
             refusal = exc
 
         def decide() -> Decision:
+            nonlocal asked
             try:
                 if refusal is not None:
                     raise refusal
@@ -791,7 +788,7 @@ class ToolGateway:
                 return Decision("tool", "BLOCK", rule=exc.code, reason=str(exc), target=tool)
             # a verified user counts for the calls that carry the token, not for the session
             mine = subject.principal if subject else {}
-            ctx = ExecutionContext(
+            asked = ExecutionContext(
                 session=sid,
                 tenant=session.tenant or (subject.tenant if subject else None) or UNKNOWN_TENANT,
                 authenticated=session.authenticated or bool(mine),
@@ -800,7 +797,7 @@ class ToolGateway:
                 approval=approval,
                 scopes=frozenset(subject.scope) if subject else None,
             )
-            return self.engine.check_tool(tool, arguments, ctx, session.guard if session.known else None)
+            return self.engine.check_tool(tool, arguments, asked, session.guard if session.known else None)
 
         has_rule = self.engine.policy.session_risk is not None
         seen = sorted(session.guard.taint)
@@ -884,6 +881,8 @@ class ToolGateway:
                     done = await self._call_mcp(
                         mcp[0], tool, arguments, headers, token, context, receipt, session
                     )
+                if outcome == "ALLOW" and asked is not None:
+                    done = self._held_back(tool, asked, done, receipt)
             except Exception as exc:  # noqa: BLE001 - whatever it was, the call may have gone out
                 log.exception("call to %s failed inside the gateway", tool)
                 _unknown(receipt, f"gateway error: {type(exc).__name__}", began)
@@ -1002,6 +1001,30 @@ class ToolGateway:
             self._observe(tool, arguments, payload, session)
         return Outcome(result=result)
 
+    def _held_back(
+        self, tool: str, asked: ExecutionContext, done: Outcome, receipt: dict[str, Any]
+    ) -> Outcome:
+        """The policy's `answer` rule: whose record it is shows only in the answer. One that is not the
+        caller's is signed as a BLOCK, with the upstream's status, and does not reach the agent."""
+        payload: Any = None
+        if done.answer is not None and done.answer.status < 400:
+            with contextlib.suppress(ValueError):  # not JSON: nothing says whose it is
+                payload = json.loads(done.answer.body)
+        elif done.result is not None and not done.result.is_error:
+            # several blocks and no structured result: reading the first would vouch for the others
+            if done.result.structured_content is not None or len(done.result.content) == 1:
+                payload = _result_payload(done.result)
+        else:
+            return done  # the tool failed: there is no record in it
+        d = self.engine.check_answer(tool, payload, asked)
+        if d.outcome == "ALLOW":
+            return done
+        receipt["decision"], receipt["reason"] = d.outcome, f"{d.rule}: {d.reason}"[:1000]
+        if self.config.mode != "enforce":
+            return done
+        refusal = {"code": "guardrail", "outcome": d.outcome, "rule": d.rule, "reason": d.reason}
+        return Outcome(refusal={**refusal, "approval_request": None})
+
     def _observe(self, tool: str, arguments: dict[str, Any], payload: Any, session: Session) -> None:
         """Lets the deployment's hook read facts from an answer. A hook that fails has observed
         nothing, and a check that needs the fact then blocks: the call it read is still receipted."""
@@ -1084,8 +1107,6 @@ def _text(value: Any) -> str | None:
 
 
 def _token_nonce(token: str) -> str | None:
-    import json
-
     try:
         body = token.split(".")[1]
         return str(json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))["nonce"])
