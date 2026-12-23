@@ -161,13 +161,29 @@ export function Select({ value, onChange, children, className, disabled, id, "ar
       const t = e.target as Node;
       if (!menu.current?.contains(t) && !ref.current?.contains(t)) setOpen(false);
     };
-    // Close only when a scroll moved the button. A scroll's event can arrive just after the menu
-    // opened (bringing the button into view, then clicking it); the menu is placed after that scroll.
-    const scroll = (e: Event) => {
-      if (menu.current?.contains(e.target as Node)) return;
+    const moved = () => {
       const r = ref.current?.getBoundingClientRect();
-      if (!r || Math.abs(r.top - anchor.current.top) > 1 || Math.abs(r.left - anchor.current.left) > 1) setOpen(false);
+      return !r || Math.abs(r.top - anchor.current.top) > 1 || Math.abs(r.left - anchor.current.left) > 1;
     };
+    // Close when the person scrolls the button away. What moves by itself (a scroll from before the menu
+    // opened that reports late, an editor above that finishes loading) must not close it: the menu follows.
+    let byHand = false;
+    const hand = (e: Event) => {
+      if (e instanceof KeyboardEvent && !["PageUp", "PageDown"].includes(e.key)) return;
+      if (!menu.current?.contains(e.target as Node)) byHand = true;
+    };
+    const scroll = (e: Event) => {
+      if (byHand && !menu.current?.contains(e.target as Node) && moved()) setOpen(false);
+    };
+    let frame = requestAnimationFrame(function follow() {
+      if (moved()) {
+        ref.current?.scrollIntoView({ block: "nearest" }); // it may have been pushed out of sight
+        place();
+      }
+      frame = requestAnimationFrame(follow);
+    });
+    const hands = ["wheel", "touchmove", "keydown"] as const;
+    hands.forEach((h) => window.addEventListener(h, hand, { capture: true, passive: true }));
     const resize = () => setOpen(false);
     // Capture phase on window: an open menu takes Escape before a surrounding dialog or sheet does.
     const esc = (e: KeyboardEvent) => {
@@ -181,7 +197,7 @@ export function Select({ value, onChange, children, className, disabled, id, "ar
     document.addEventListener("mousedown", outside);
     window.addEventListener("scroll", scroll, true);
     window.addEventListener("resize", resize);
-    return () => { window.removeEventListener("keydown", esc, true); document.removeEventListener("mousedown", outside); window.removeEventListener("scroll", scroll, true); window.removeEventListener("resize", resize); };
+    return () => { cancelAnimationFrame(frame); hands.forEach((h) => window.removeEventListener(h, hand, true)); window.removeEventListener("keydown", esc, true); document.removeEventListener("mousedown", outside); window.removeEventListener("scroll", scroll, true); window.removeEventListener("resize", resize); };
   }, [open]);
   useEffect(() => {
     if (open) menu.current?.querySelector<HTMLElement>(`[data-i="${active}"]`)?.scrollIntoView({ block: "nearest" });
