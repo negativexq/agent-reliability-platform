@@ -420,6 +420,21 @@ function KeyEnd({ k }: { k: any }) {
   );
 }
 
+/** What to paste where the coding agent runs: one command for Claude Code, address and header for the rest. */
+function McpConnect({ use, apiKey }: { use: string; apiKey: string }) {
+  const write = use === "mcp:write";
+  const url = `${config.url}/api/v1/mcp${write ? "/write" : ""}`;
+  const command = `claude mcp add --transport http ${write ? "agentreliability-write" : "agentreliability"} ${url} --header "Authorization: Bearer ${apiKey}"`;
+  return (
+    <div>
+      <div className="mb-1.5 text-[12.5px] font-medium text-fg">Connect Claude Code</div>
+      <div className="rounded-lg border border-line bg-subtle px-3 py-2.5"><Mono copy={command} className="text-[12px]">{command}</Mono></div>
+      <p className="mt-1.5 text-[12px] text-muted">Run it in your project. The key is in it, and Claude Code keeps it in its own settings. Another client takes the address <Mono copy={url}>{url}</Mono> and this key as a bearer token.</p>
+      <p className="mt-1.5 text-[12px] text-muted">Then ask it, for example, “which findings are open, and what happened in the worst one?”</p>
+    </div>
+  );
+}
+
 function NewKeyButton({ isAdmin }: { isAdmin: boolean }) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
@@ -446,6 +461,7 @@ function NewKeyButton({ isAdmin }: { isAdmin: boolean }) {
           <div className="space-y-4">
             <p className="text-[13px] text-muted">{create.data.warning} {create.data.expires_at ? <>It works until <span className="font-medium text-fg">{endDay(create.data.expires_at)}</span>.</> : "It does not expire."}</p>
             <div className="rounded-lg border border-warn/40 bg-warn/5 px-3 py-2.5"><Mono copy={create.data.key} className="break-all text-fg">{create.data.key}</Mono></div>
+            {what === "mcp" && <McpConnect use={use} apiKey={create.data.key} />}
             <div className="flex justify-end"><Button variant="primary" onClick={close}>I've copied it</Button></div>
           </div>
         ) : (

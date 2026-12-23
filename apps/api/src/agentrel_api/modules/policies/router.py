@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from agentrel_api.core.auth import Principal, reader, require, writer
+from agentrel_api.core.auth import Principal, mcp_reader, reader, require, writer
 from agentrel_api.core.db import get_db
 from agentrel_api.core.errors import ValidationFailed
 from agentrel_api.core.yamls import load_yaml
@@ -108,7 +108,7 @@ def get_policy(policy_id: UUID, db: Session = Depends(get_db), p: Principal = De
 
 
 @router.post("/policies/simulate")
-def simulate_policy(body: SimulateBody, db: Session = Depends(get_db), p: Principal = Depends(reader)):
+def simulate_policy(body: SimulateBody, db: Session = Depends(get_db), p: Principal = Depends(mcp_reader)):
     """Release decision preview: evaluates a policy against runs without recording anything."""
     if body.yaml:
         definition = parse_policy_yaml(body.yaml)

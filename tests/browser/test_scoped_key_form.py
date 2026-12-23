@@ -34,6 +34,15 @@ def test_a_key_for_a_coding_agent(admin_page, api):
     form.get_by_role("button", name="Create key").click()
     expect(form.get_by_text(ends)).to_be_visible()
     expect(form.get_by_text(re.compile(r"^ar_[\w-]+$"))).to_be_visible()
+    # what to run in the editor is there to copy, for the endpoint this key works on
+    command = form.get_by_text("claude mcp add --transport http agentreliability http")
+    made = form.get_by_text(re.compile(r"^ar_[\w-]+$")).inner_text()
+    expect(command).to_contain_text(f'/api/v1/mcp --header "Authorization: Bearer {made}"')
+    shot(page, "key-mcp")
+    page.set_viewport_size({"width": 375, "height": 812})
+    assert fits(page)
+    shot(page, "key-mcp-phone")
+    page.set_viewport_size({"width": 1280, "height": 800})
     form.get_by_role("button", name="I've copied it").click()
     row = page.get_by_role("row").filter(has_text="my editor")
     expect(row.get_by_text("MCP, read only")).to_be_visible()
@@ -41,6 +50,23 @@ def test_a_key_for_a_coding_agent(admin_page, api):
     expect(row.get_by_text(re.compile(r"^\w{3} \d{1,2}, 20\d\d$"))).to_be_visible()
     key = next(k for k in api.get("/api-keys") if k["name"] == "my editor")
     assert key["use"] == "mcp:read" and key["expires_at"]
+
+
+def test_a_key_for_the_write_tools_names_their_endpoint_and_another_key_names_none(admin_page):
+    page = admin_page
+    form = _form(page)
+    form.get_by_placeholder("ci-pipeline").fill("my agent")
+    _choose(page, "Access", "MCP: read, and the write tools")
+    form.get_by_role("button", name="Create key").click()
+    expect(
+        form.get_by_text(re.compile("agentreliability-write http.*/api/v1/mcp/write --header"))
+    ).to_be_visible()
+    form.get_by_role("button", name="I've copied it").click()
+    form = _form(page)
+    form.get_by_placeholder("ci-pipeline").fill("nightly job")
+    form.get_by_role("button", name="Create key").click()
+    expect(form.get_by_text(re.compile(r"^ar_[\w-]+$"))).to_be_visible()
+    expect(form.get_by_text("claude mcp add")).to_have_count(0)
 
 
 def test_a_key_that_can_sign_is_a_choice_and_says_what_it_means(admin_page, api):

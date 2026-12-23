@@ -234,12 +234,15 @@ def create_suite(
 
 
 def set_suite_scenarios(
-    db: Session, p: Principal, suite: TestSuite, ids: list[UUID], slugs: list[str]
+    db: Session, p: Principal, suite: TestSuite, ids: list[UUID], slugs: list[str], *, keep: bool = False
 ) -> None:
+    """Makes these the suite's scenarios, or with `keep` adds them to what it has."""
     scenario_ids = _scenario_ids(db, p, ids, slugs)
     # one at a time with an approval, which is for the scenarios its reviewer saw
     db.execute(select(TestSuite.id).where(TestSuite.id == suite.id).with_for_update())
     before = db.scalars(select(SuiteScenario.scenario_id).where(SuiteScenario.suite_id == suite.id)).all()
+    if keep:
+        scenario_ids = list(dict.fromkeys([*before, *scenario_ids]))
     if set(before) != set(scenario_ids):
         note_change(db, p, suite)
     db.execute(delete(SuiteScenario).where(SuiteScenario.suite_id == suite.id))
