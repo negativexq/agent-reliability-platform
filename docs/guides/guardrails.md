@@ -46,6 +46,7 @@ tools:
       action: refund
       when: [{arg: amount, op: gt, fact: "refund_policy.approval_threshold"}]
       bind: [order_id, amount, currency]
+session_risk: {stops: [external_comms], action: BLOCK}   # optional, see below
 output:
   pii: {detect: [credit_card, tr_national_id, iban, email, phone], action: REDACT}
   forbidden_phrases: [{phrase: verification_code, label: internal_field}]
@@ -54,7 +55,7 @@ output:
 ```
 
 The tool checks run in this order: allowlist, authentication, argument schema, tenant,
-ownership, constraints, idempotency, rate limit, escalation, approval. The first failing
+ownership, constraints, idempotency, rate limit, escalation, session risk, approval. The first failing
 check decides the outcome. Operators: `eq ne lt lte gt gte in not_in`.
 
 **Facts** are values your gateway observed from system-of-record responses. Never fill them
@@ -65,6 +66,33 @@ blocked and the reason names what is missing. An argument or a fact that is null
 unknown too, unless the policy itself names null. A policy that limits earlier calls (`rate_limit`,
 `idempotency`) blocks when the caller of the engine does not pass the session's state, and one with an
 output schema blocks a reply without the structured part.
+
+## What a session has seen
+
+One call can be fine and three in a row a theft: read the customer's data, read a text with hidden
+instructions, send something out. `session_risk` stops the third
+([ADR-0034](../adr/0034-who-a-tool-call-is-for.md#stage-4-what-a-session-has-seen)). Say what each tool does:
+
+```yaml
+session_risk: {stops: [external_comms], action: BLOCK}    # or REQUIRE_APPROVAL
+tools:
+  lookup_order: {labels: [reads_private, untrusted_input]}  # an order has the customer's data, and a free-text note
+  search_web: {labels: [untrusted_input, external_comms]}   # a query goes out, a page comes in
+  send_email: {labels: [external_comms]}
+  get_refund_policy: {labels: []}                           # none of them
+```
+
+| Label | The tool |
+|---|---|
+| `reads_private` | returns data not everybody may see |
+| `untrusted_input` | returns text that somebody outside could have written |
+| `external_comms` | sends something out: a mail, a web request, a post |
+| `changes_state` | changes something; stopped only when `stops` names it |
+
+Once a session has both of the first two, a call to a tool in `stops` is refused with the rule `session_risk`,
+and the reason names the tools that brought them in. A call counts from the moment it is let out. With
+`REQUIRE_APPROVAL` the approval is bound to all arguments of the call. Every tool needs `labels` then; `[]` says
+that none applies. In a dry run, give what the session has seen as `context.session_taint`.
 
 ## Outcomes
 

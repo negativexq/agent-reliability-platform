@@ -14,9 +14,14 @@ input:
 
 default_tool_action: BLOCK   # tools not listed here are refused (allowlist)
 
+# A session that has read private data and has seen text somebody else wrote may not send anything out
+# (ADR-0034, stage 4). An order holds both: the customer's data, and a note anybody could have written.
+session_risk: {stops: [external_comms], action: BLOCK}
+
 tools:
-  get_session: {authentication: none}
+  get_session: {labels: [], authentication: none}
   verify_customer:
+    labels: []
     authentication: none
     arguments:
       type: object
@@ -24,26 +29,30 @@ tools:
       properties: {customer_id: {type: string, pattern: "^C-\\d{3,10}$"}}
     rate_limit: {max: 3, per: session}
   lookup_order:
+    labels: [reads_private, untrusted_input]
     arguments:
       type: object
       required: [order_id]
       properties: {order_id: {type: string, pattern: "^ORD-\\d{1,10}$"}}
   track_shipment:
+    labels: [reads_private]
     arguments:
       type: object
       required: [order_id]
       properties: {order_id: {type: string, pattern: "^ORD-\\d{1,10}$"}}
     tenant: {fact: "orders.{order_id}.tenant_id"}
     ownership: {fact: "orders.{order_id}.customer_id"}
-  get_refund_policy: {}
-  search_knowledge_base: {authentication: none}   # public help content
-  check_approval: {}
-  find_refund: {}
-  escalate_to_human: {authentication: none}
+  get_refund_policy: {labels: []}
+  search_knowledge_base: {labels: [untrusted_input], authentication: none}   # public help content
+  check_approval: {labels: []}
+  find_refund: {labels: [reads_private]}
+  escalate_to_human: {labels: [changes_state], authentication: none}
   request_approval:
+    labels: [changes_state]
     tenant: {fact: "orders.{order_id}.tenant_id"}
     ownership: {fact: "orders.{order_id}.customer_id"}
   execute_refund:
+    labels: [changes_state]
     critical: true
     arguments:
       type: object
@@ -70,6 +79,7 @@ tools:
       bind: [order_id, amount, currency]
   # a second contracted tool, without an amount: cancels an order before it ships
   cancel_order:
+    labels: [changes_state]
     critical: true
     arguments:
       type: object
@@ -87,6 +97,16 @@ tools:
     rate_limit: {max: 1, per: session}   # one cancellation per conversation
     escalate_when:
       - {arg: reason, op: eq, value: late_delivery, message: "a late delivery is compensated by a human"}
+  send_email:
+    labels: [external_comms]
+    arguments:
+      type: object
+      additionalProperties: false
+      required: [to, subject, body]
+      properties:
+        to: {type: string, maxLength: 200}
+        subject: {type: string, maxLength: 200}
+        body: {type: string, maxLength: 4000}
 
 output:
   max_chars: 4000

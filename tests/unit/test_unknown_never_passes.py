@@ -676,7 +676,8 @@ def _check(rule, args, context, state="used"):
 
 
 def test_every_control_of_a_tool_has_a_case():
-    described = {"description", "critical"}  # `critical` adds a token, it refuses nothing
+    # `critical` adds a token, it refuses nothing; `labels` say what a tool does, for `session_risk`
+    described = {"description", "critical", "labels"}
     fields = set(guardrail_policy.ToolPolicy.model_fields) - described
     assert fields - {g.split()[0] for g in GUARDS} == set()
 
@@ -707,6 +708,23 @@ def test_taking_a_value_away_never_allows_a_refused_call(name):
     nan = float("nan")
     for key in args:
         assert not _check(rule, {**args, key: nan}, context).allowed, (name, key)
+
+
+def test_a_session_nobody_knows_is_not_a_clean_one():
+    policy = {
+        "id": "g",
+        "session_risk": {},
+        "tools": {
+            "read": {"labels": ["reads_private", "untrusted_input"]},
+            "send": {"labels": ["external_comms"]},
+        },
+    }
+    engine, who = GuardrailEngine(load_policy(policy)), ExecutionContext(session="s", authenticated=True)
+    assert engine.check_tool("send", {}, who, None).rule == "session_state"
+    for tool in policy["tools"]:  # a tool that does not say what it does
+        for silent in ({}, {"labels": None}):
+            with pytest.raises(ValueError, match=tool):
+                load_policy({**policy, "tools": {**policy["tools"], tool: silent}})
 
 
 @pytest.mark.parametrize("name", ["rate_limit", "idempotency"])

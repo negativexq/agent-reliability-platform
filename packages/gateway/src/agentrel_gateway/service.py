@@ -768,6 +768,8 @@ class ToolGateway:
             )
             return self.engine.check_tool(tool, arguments, ctx, session.guard)
 
+        has_rule = self.engine.policy.session_risk is not None
+        seen = sorted(session.guard.taint)
         decision = decide()
         if spec and decision.outcome == "REQUIRE_APPROVAL":
             # looked up only for a call that is allowed but for its approval
@@ -796,6 +798,8 @@ class ToolGateway:
             "upstream": {"status": None, "latency_ms": None, "result_digest": None, "attestation": None},
             "enforced": bool(spec and spec.enforced),
         }
+        if has_rule:  # left out otherwise: a platform from before stage 4 refuses it
+            receipt["session_taint"] = seen
         refused = outcome != "ALLOW" and (enforce or spec is None)
         token = decision.token
         if (
@@ -809,6 +813,8 @@ class ToolGateway:
             token = issue_token(self.token_key, tool=tool, args=arguments, session=sid)
         if token:
             receipt["token_nonce"] = _token_nonce(token)
+        if not refused:  # also a call that log_only lets out
+            self.engine.saw(tool, session.guard)
         if refused:
             done = Outcome(
                 refusal={

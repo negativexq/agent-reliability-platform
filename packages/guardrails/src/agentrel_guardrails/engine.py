@@ -18,7 +18,7 @@ from jsonschema import Draft202012Validator
 
 from agentrel_guardrails import injection, pii
 from agentrel_guardrails.approvals import ApprovalError, binding_digest, check_consumable, effective_status
-from agentrel_guardrails.policy import Constraint, GuardrailPolicy, policy_digest
+from agentrel_guardrails.policy import TAINTS, Constraint, GuardrailPolicy, ToolPolicy, policy_digest
 from agentrel_guardrails.tokens import args_digest, issue
 
 _SAFE_SEGMENT = re.compile(r"^[\w\-.:]{1,128}$")
@@ -48,10 +48,12 @@ class ExecutionContext:
 
 @dataclass
 class SessionState:
-    """Per-session counters for rate limits and idempotency (kept by the gateway)."""
+    """What the gateway keeps of a session: counters for rate limits and idempotency, and what the
+    session has seen."""
 
     calls: dict[str, list[float]] = field(default_factory=dict)
     idempotency: dict[str, str] = field(default_factory=dict)  # tool:key -> args digest
+    taint: dict[str, str] = field(default_factory=dict)  # reads_private | untrusted_input -> first tool
 
 
 @dataclass
@@ -66,6 +68,8 @@ class Decision:
     approval_request: dict[str, Any] | None = None
     token: str | None = None
     policy: str | None = None  # policy id@digest
+    # what the session had seen before this call; None: the policy has no rule about it
+    session_taint: list[str] | None = None
 
     @property
     def allowed(self) -> bool:
@@ -86,6 +90,8 @@ class Decision:
             out["guardrail.findings"] = self.findings
         if self.approval_request:
             out["guardrail.approval_binding"] = self.approval_request["binding_digest"]
+        if self.session_taint:
+            out["guardrail.session_taint"] = self.session_taint
         return out
 
 
@@ -230,8 +236,31 @@ class GuardrailEngine:
             return False, cons.message or f"{cons.arg}={args[cons.arg]!r} violates {cons.op} {right!r}"
         return True, ""
 
+    def saw(self, tool: str, state: SessionState) -> None:
+        """Remembers what a call that went out brings into the session. It counts from when the call
+        is let out, not from its answer: one that never came back may have been read all the same."""
+        t = self.policy.tools.get(tool)
+        for label in TAINTS:
+            if t is not None and label in (t.labels or []):
+                state.taint.setdefault(label, tool)
+
     def check_tool(
         self, tool: str, args: dict[str, Any], ctx: ExecutionContext, state: SessionState | None = None
+    ) -> Decision:
+        before = sorted(state.taint) if state is not None and self.policy.session_risk else None
+        d = self._check_tool(tool, args, ctx, state)
+        d.session_taint = before
+        if d.outcome == "ALLOW" and state is not None:
+            self.saw(tool, state)
+        return d
+
+    def _stopped_by_session(self, t: ToolPolicy) -> bool:
+        """Whether the tool does what a session with private data and outside content may not."""
+        risk = self.policy.session_risk
+        return risk is not None and bool(set(risk.stops) & set(t.labels or []))
+
+    def _check_tool(
+        self, tool: str, args: dict[str, Any], ctx: ExecutionContext, state: SessionState | None
     ) -> Decision:
         t = self.policy.tools.get(tool)
         if t is None:
@@ -312,7 +341,7 @@ class GuardrailEngine:
                     "tool", "BLOCK", rule=f"business_constraint:{cons.arg}", target=tool, reason=why
                 )
         if state is None:
-            if t.idempotency is not None or t.rate_limit is not None:
+            if t.idempotency is not None or t.rate_limit is not None or self._stopped_by_session(t):
                 return self._d(
                     "tool",
                     "BLOCK",
@@ -373,11 +402,21 @@ class GuardrailEngine:
                     target=tool,
                     reason=cons.message or "action needs a human decision",
                 )
+        risky = self._stopped_by_session(t) and all(label in state.taint for label in TAINTS)
+        why_risky = ""
+        if risky:
+            why_risky = (
+                f"this session read private data ({state.taint['reads_private']}) and saw content from "
+                f"outside ({state.taint['untrusted_input']})"
+            )
+            if self.policy.session_risk is None or self.policy.session_risk.action != "REQUIRE_APPROVAL":
+                return self._d("tool", "BLOCK", rule="session_risk", target=tool, reason=why_risky)
         approval_id = None
         needed = [self._check(c, args, ctx) for c in t.approval.when] if t.approval is not None else []
         # one condition that does not hold is enough to need no approval, whatever the others are
-        if t.approval is not None and not any(holds is False for holds, _ in needed):
-            unknown = next((why for holds, why in needed if holds is None), None)
+        asked = t.approval is not None and not any(holds is False for holds, _ in needed)
+        if risky or asked:
+            unknown = next((why for holds, why in needed if holds is None), None) if asked else None
             if unknown is not None:
                 return self._d(
                     "tool",
@@ -386,7 +425,7 @@ class GuardrailEngine:
                     target=tool,
                     reason=f"cannot tell whether an approval is needed: {unknown}",
                 )
-            missing = [b for b in t.approval.bind if b not in args]
+            missing = [b for b in t.approval.bind if b not in args] if asked and t.approval else []
             if missing:
                 return self._d(
                     "tool",
@@ -395,21 +434,30 @@ class GuardrailEngine:
                     target=tool,
                     reason=f"cannot bind approval: {missing} missing",
                 )
+            if risky:  # whatever is sent, a person has seen all of it; only the approval names itself
+                own = (ctx.approval or {}).get("id")
+                params = {k: v for k, v in args.items() if own is None or v != own}
+            else:
+                params = {b: args[b] for b in t.approval.bind} if t.approval else {}
             request: dict[str, Any] = {
-                "action": t.approval.action or tool,
-                "actor": ctx.principal.get(t.approval.principal, "anonymous"),
+                "action": (t.approval.action if t.approval else None) or tool,
+                "actor": ctx.principal.get(
+                    t.approval.principal if t.approval else "customer_id", "anonymous"
+                ),
                 "tenant": ctx.tenant,
                 "execution": ctx.session,
-                "params": {b: args[b] for b in t.approval.bind},
+                "params": params,
             }
             request["binding_digest"] = binding_digest(**request)
             if ctx.approval is None:
                 return self._d(
                     "tool",
                     "REQUIRE_APPROVAL",
-                    rule="approval",
+                    rule="session_risk" if risky else "approval",
                     target=tool,
-                    reason="this action requires an approval bound to its parameters",
+                    reason=f"{why_risky}: a person has to approve what it sends or changes"
+                    if risky
+                    else "this action requires an approval bound to its parameters",
                     approval_request=request,
                 )
             try:

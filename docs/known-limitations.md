@@ -35,6 +35,10 @@ Stated plainly so nobody mistakes them for features.
   allow, but does not compare it with the token before it: the standard leaves that to the authorization
   server. `delegation_narrowing` compares them from the receipts, and gives no verdict when an agent in the
   chain made no call of its own. An agent that passes its own token on looks like one agent.
+- **What a session has seen is forgotten with the session** (`session_risk`). After a restart of the gateway,
+  after `session_idle_s`, or under a new session id it starts clean, while the model may still remember. The
+  rule believes the labels in the policy, and does not see what the user types or the agent's own memory. It
+  also stops an honest message sent after private data was read.
 - **A lookup that finds nothing contradicts its receipt.** An agent that reports a call as completed when the
   tool answered 404 fails `trace_receipt_match`, also when "nothing found" is a good answer. Report such a
   call as failed, or let the tool answer 200 with an empty result.

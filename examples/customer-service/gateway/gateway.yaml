@@ -51,6 +51,7 @@ tools:
   check_approval:      {upstream: backend, path: "/tools/approvals/{approval_id}"}
   find_refund:         {upstream: backend, path: /tools/refunds, query: {idempotency_key: idempotency_key}}
   request_approval:    {upstream: backend, method: POST, path: /tools/approvals, body: arguments}
+  send_email:          {upstream: backend, method: POST, path: /tools/emails, body: arguments}
   escalate_to_human:   {upstream: backend, method: POST, path: /tools/escalations, body: arguments}
   execute_refund:
     upstream: backend

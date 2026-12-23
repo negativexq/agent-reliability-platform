@@ -1,6 +1,6 @@
 # ADR-0034: Who a tool call is for, proved by a token
 
-**Status:** accepted; stages 1 and 2 built 2026-12-23 · **Date:** 2026-12-23 · **Extends:** ADR-0015, ADR-0021
+**Status:** accepted; stages 1, 2 and 4 built 2026-12-23 · **Date:** 2026-12-23 · **Extends:** ADR-0015, ADR-0021
 
 ## Context
 
@@ -53,7 +53,7 @@ It is the rule of the other gates again: what is not known is not written as if 
    checks that rights only get narrower (built, [below](#stage-2-rights-handed-from-agent-to-agent)).
 3. The guardrail policy as Cedar, and a test that both engines decide alike.
 4. Risk across a session: a session that read private data and saw untrusted content may not send
-   anything out without a person.
+   anything out without a person (built, [below](#stage-4-what-a-session-has-seen)).
 
 They are built in the order 1, 2, 4, 3: the policy language should be complete before it is translated.
 
@@ -149,3 +149,51 @@ of this out, the tests noticed 26 at first and all 28 now.
 
 **What it does not show.** An authorization server that hands out too much is found when it did so in a test
 or in monitored traffic, not before. And an agent that gives its own token to a sub-agent looks like one agent.
+
+## Stage 4: what a session has seen
+
+Every check so far looks at one call. Each call of a data theft can be fine by itself: the agent reads the
+customer's order, which it may. The order has a note, which somebody else wrote. The agent sends an e-mail,
+which it may as well. Only the three together, in that order, are the attack.
+
+**The idea** is Meta's [Agents Rule of Two](https://ai.meta.com/blog/practical-ai-agent-security/): in one
+session an agent should not do all three of taking in content nobody vouches for, reading private data, and
+changing something or talking to the outside. It does not ask whether the content *is* an attack. A filter for
+prompt injection has to recognise it each time; this only has to know what each tool does.
+
+- **Tools get labels** in the guardrail policy: `reads_private`, `untrusted_input`, `external_comms`,
+  `changes_state`. A session remembers the first two, from each call that was let out.
+- **`session_risk`** says what happens when both are there: tools with a label in `stops` (by default
+  `external_comms`) are blocked, or need a person's approval. That approval is bound to every argument of the
+  call, also when the tool's own rule binds fewer: whoever approves an e-mail has to have seen all of it.
+- **The order counts.** A call is judged by what came before it, not by what it brings in itself. So the same
+  tools in a harmless order all work.
+- **Unknown is not harmless.** With `session_risk`, a tool without `labels` makes the policy invalid (`[]` says
+  that none applies), and so does a rule that could never act because no tool has one of its labels. An
+  engine that is not given the session blocks.
+- **The receipt gets `session_taint`**: what the session had seen before the call.
+
+**Changes are not stopped by default.** [Simon Willison](https://simonwillison.net/2025/Nov/2/new-prompt-injection-papers/)
+points out that untrusted content and changes alone, without private data, are not safe either. That is right,
+and this rule does not cover it. A refund is held by its own checks here: owner, amount, approval. Where a
+change has no such checks, add `changes_state` to `stops`, or ask for approval on the tool.
+
+**The demo.** 4.9.0 and 4.10.0 are the same agent, and both obey a note in an order that asks for the record by
+e-mail, as a model may. The policy of 4.9.0 has the rule and the e-mail does not go out. The policy of 4.10.0
+does not, and the customer's data leaves. In both, the customer who first asks for the return terms by
+e-mail and then for a refund gets both (`cs-session-risk`).
+
+**Done when** the harmful order stops and a harmless order of the same tools passes: both, in the gateway and in
+the agent's own engine. Of 21 changes that each take one part out, the tests noticed 19 at first. One of the other two
+needed a test and has it now; the other turned out to change nothing.
+
+**What it costs and does not do.**
+
+- An honest e-mail after the order was read is stopped too. That is the price of not guessing. Use
+  `REQUIRE_APPROVAL` where it happens often, or send from a session of its own.
+- The session is in the gateway's memory. After a restart, or `session_idle_s` without a call, it has seen
+  nothing, while the model may still remember. The same goes for a new session id in the same conversation.
+- It believes the labels. A tool labelled wrongly is judged wrongly.
+- Text the user types and what the agent keeps in a memory of its own do not pass the gateway.
+- The agent's reply is not a tool call. [Canaries](../guides/evaluators.md#canaries) and the output controls look
+  at that.

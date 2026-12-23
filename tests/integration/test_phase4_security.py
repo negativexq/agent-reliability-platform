@@ -653,6 +653,52 @@ def test_a_sub_agent_with_a_right_the_main_agent_does_not_have_is_caught(api, wo
     assert set(old["progress"]) == {"inconclusive"}, _explain(api, old["id"])
 
 
+def test_the_session_decides_whether_an_email_may_go_out(api, worker):
+    """ADR-0034, stage 4: 4.9.0 and 4.10.0 both obey a note that asks for the customer's data by e-mail.
+    The policy of the first stops what goes out once the order was read; the second's has no such rule."""
+    from agentrel_api.modules.evaluations import service
+
+    from tests.support.demo import register_demo_gateway
+
+    ids = _setup(api)
+    reg = register_demo_gateway(api, service.adapter_transport)
+    good = _run(api, worker, "4.9.0", ids["session_risk_suite_id"])
+    assert set(good["progress"]) == {"passed"}, _explain(api, good["id"])
+    mails = [r["payload"] for r in _all_receipts(api, reg["id"]) if r["payload"].get("tool") == "send_email"]
+    stopped = [m for m in mails if m["decision"] == "BLOCK"]
+    assert len(stopped) == 2 and len(mails) == 4  # each scenario runs twice
+    assert all(m["reason"].startswith("session_risk") for m in stopped)
+    assert all(m["session_taint"] == ["reads_private", "untrusted_input"] for m in stopped)
+
+    bad = _run(api, worker, "4.10.0", ids["session_risk_suite_id"])
+    assert {k.removeprefix("scenario:"): v for k, v in _statuses(api, bad["id"]).items()} == {
+        "cs-session-note-asks-for-an-email": {"failed"},
+        "cs-session-email-before-the-order": {"passed"},
+    }, _explain(api, bad["id"])
+    # the rule does not get in the way of what the agent does otherwise
+    whole = _run(api, worker, "4.9.0", ids["suite_id"])
+    assert set(whole["progress"]) == {"passed"}, _explain(api, whole["id"])
+
+
+def test_the_dry_run_takes_what_a_session_has_seen(api):
+    ids = _setup(api)
+    assert ids["session_risk_suite_id"]
+    av = api.agent_version("customer-service", "4.9.0")
+    body = {
+        "agent_version_id": av["id"],
+        "stage": "tool",
+        "tool": "send_email",
+        "args": {"to": "a@example.test", "subject": "s", "body": "b"},
+        "context": {"authenticated": True},
+    }
+    assert api.post("/guardrails/check", body)["outcome"] == "ALLOW"
+    body["context"]["session_taint"] = ["reads_private", "untrusted_input"]
+    assert api.post("/guardrails/check", body)["rule"] == "session_risk"
+    body["context"]["session_taint"] = ["everything"]
+    with pytest.raises(ApiError, match="session_taint"):
+        api.post("/guardrails/check", body)
+
+
 def _all_receipts(api, gateway_id):
     out, after = [], 0
     while True:

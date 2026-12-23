@@ -283,6 +283,9 @@ sub-agent and its own scope count for access. Your authorization server has to s
 more than the first agent had. The evaluator [`delegation_narrowing`](evaluators.md#rights-handed-from-agent-to-agent)
 checks whether it did.
 
+With a [`session_risk`](guardrails.md#what-a-session-has-seen) rule in the policy, each receipt also says what
+the session had seen before the call (`session_taint`).
+
 Update the platform before the gateway: an older platform refuses receipts with the new fields. In
 `log_only` mode these refusals are recorded and not applied, like every other.
 
@@ -355,7 +358,8 @@ registered key ([below](#upstream-attestations)). The security suite passes on 4
 on 4.0.0, which decides in the agent's process. Versions 4.5.0 and 4.6.0 also send a token that names the
 customer, from the demo's own login (`/login` on port 8101): 4.5.0 for the customer the backend verified,
 4.6.0, a defect, for whoever the user says they are. The shipping agent of 4.7.0 has a token of its own, to
-read orders; the one of 4.8.0, a defect, gets a right the main agent does not have.
+read orders; the one of 4.8.0, a defect, gets a right the main agent does not have. 4.9.0 can send e-mail, and
+obeys a note that tells it to: the gateway refuses once the session has read an order.
 
 ## Registering a gateway
 

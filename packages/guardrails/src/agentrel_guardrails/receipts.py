@@ -210,6 +210,9 @@ class CallReceipt(_Chained):
     token_nonce: Short | None = None
     upstream: Upstream = Upstream()
     enforced: bool
+    # what the session had seen before this call (`reads_private`, `untrusted_input`), when the policy
+    # has a `session_risk` rule; [] is nothing, None is no rule
+    session_taint: Annotated[list[Short], Field(max_length=8)] | None = None
 
 
 class CloseReceipt(_Chained):
