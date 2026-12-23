@@ -1578,6 +1578,8 @@ Checks: full pytest and 14 browser tests pass; CI green through 7b4b09f.
   and releases can be listed, a gate can be previewed without a decision, and a gateway's receipts can be read. The console
   shows the finished command when an MCP key is made. Claude Code connected with it and picked the right skill in seven of
   seven questions. `explain_gate` alone now says what went wrong and what changed. Answers are 23% shorter, they stay under 32 KiB, and what is left out is counted.
+  Three jobs were tried with a model and the skills: no visible gain for writing a test, and `connect-agent` now has a
+  whole bot in code, which a test runs.
 - **Three more quiet gaps closed.** Two gateways of one agent that nobody registered as copies open a finding once a
   session went through both (ADR-0041). A gateway that was registered and never started was shown as healthy; now it says so,
   and opens a finding after a day (ADR-0021). An error text that names another customer no longer reaches the agent

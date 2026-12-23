@@ -93,6 +93,39 @@ In `claude -p`, without skills, the model explained the blocked release correctl
 `guide`. It also noticed that `explain_gate` accounted for 11 of 12 critical failures: the tool showed five failure groups
 and did not say that there were more. Now it counts what it leaves out.
 
+## Does a skill make the work better?
+
+Three jobs for Claude Sonnet 5.6 in `claude -p`, with the four skills as files in the project, on 2026-12-24. Each was asked
+once. The cap was 200,000 tokens for a run and 700,000 for all of them (693,013 used), so every run was cut off before its
+closing answer. What it had made by then was judged.
+
+| Job | Skills | What came out |
+|---|---|---|
+| A test that no order of another customer is refunded | yes | validated, saved, in a suite. Passes with the correct agent, fails with one that does not check the owner |
+| The same | no, and no `guide` | saved, in a suite, run started. Passes and fails with the same agents |
+| Connect a small Python bot | yes | spans, masking and the key in the environment, but no `reset` and `snapshot`, and its own HTTP server instead of the SDK |
+| INC-1 into a regression test | yes | incident, finding, trace, draft, as the skill says. The search for more cases came after the draft and not before. Cut off while it read other scenarios and runs, with no test saved |
+
+- **For writing a test the skill made no difference that shows.** Both runs read the agent's existing scenarios first and
+  wrote nearly the same test. The descriptions of the tools and the saved scenarios say enough for that.
+- **`connect-agent` was not concrete enough.** Nothing on the server shows what an agent looks like in code, and the skill
+  only named the function to call. The model looked for the SDK, then read traces of other agents to guess. The skill now has a
+  whole bot of 29 lines, and a test runs it. It was not tried with a model again.
+- **`investigate-finding` now says** that the draft brings the other scenarios' fixtures and checks. `write-scenario` says
+  what to do when a scenario already checks the rule.
+
+Not tried: whether a skill makes the model ask before it saves or runs something, because each request agreed to that in
+advance, and the last two jobs without the skills. One run each shows where a skill fails and not how often. A skill that keeps making no difference should go.
+
+### Why four
+
+[The authors of the format](https://agentskills.io/skill-creation/best-practices.md) say that skills cut too small load several
+at once for one job, and that ones too broad are hard to pick. Langfuse serves two over MCP.
+[Sentry](https://github.com/getsentry/sentry-for-ai) went from one per SDK to six by job. In
+[a study with made-up skills](https://arxiv.org/html/2601.04748v2) the choice stayed above 90% right with up to 20, and fell
+by 7 to 30% as soon as each had one that resembled it. A fifth is worth it for a job that people ask for alone, such as a
+gateway for an agent that is connected already.
+
 ## What an answer costs
 
 An answer stays in the context and is read again with every later call. Measured on the same data before and after, in
