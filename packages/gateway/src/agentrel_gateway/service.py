@@ -27,6 +27,7 @@ import stat
 import time
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID, uuid4
@@ -47,6 +48,7 @@ from agentrel_guardrails import receipts as rc
 from agentrel_guardrails.approvals import effective_status
 from agentrel_guardrails.engine import UNKNOWN_TENANT
 from agentrel_guardrails.tokens import issue as issue_token
+from agentrel_guardrails.vault import Signer, SignerUnavailable, VaultSigner
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from agentrel_gateway.config import ApprovalLookup, ConfigError, GatewayConfig, McpTool, Route, resolve
@@ -120,6 +122,26 @@ def load_signing_key(path: str | os.PathLike[str]) -> Ed25519PrivateKey:
     if len(seed) != 32:
         raise KeyFileError(f"{path}: an Ed25519 seed is 32 bytes")
     return rc.private_key_from_seed(seed)
+
+
+def signing_key(config: GatewayConfig) -> Signer:
+    """The configured key. Raises KeyFileError, ConfigError and OSError (`SignerUnavailable`)."""
+    if (v := config.signing.vault) is None:
+        assert config.signing.key_file is not None
+        return load_signing_key(config.path(config.signing.key_file))
+    try:
+        return VaultSigner(
+            v.url,
+            v.key,
+            key_version=v.key_version,
+            token=resolve(v.token) if v.token else None,
+            token_file=config.path(v.token_file) if v.token_file else None,
+            mount=v.mount,
+            namespace=v.namespace,
+            allow_http=v.allow_http,
+        )
+    except ValueError as exc:
+        raise ConfigError(f"signing: {exc}") from exc
 
 
 def write_signing_key(path: str | os.PathLike[str]) -> str:
@@ -307,7 +329,7 @@ class ToolGateway:
         self._reconciling = asyncio.Lock()
         self.spool = Spool(config.path(config.spool_dir), before_compact=self.intents.forget)
         seq, prev = self.spool.head()
-        key = load_signing_key(config.path(config.signing.key_file))
+        key = signing_key(config)
         self.chain = rc.ReceiptChain(config.gateway_id, config.signing.key_id, key, seq=seq, prev=prev)
         for name, tool in self.engine.policy.tools.items():
             # the keys a session used are kept on disk
@@ -321,7 +343,11 @@ class ToolGateway:
             shared=self.shared,
         )
         # end users in receipts: hashed with a key, so an e-mail address or number cannot be guessed
-        secret = resolve(config.user_key).encode() if config.user_key else key.private_bytes_raw()
+        if config.user_key:
+            secret = resolve(config.user_key).encode()
+        else:
+            assert isinstance(key, Ed25519PrivateKey)  # the config asks for a user_key otherwise
+            secret = key.private_bytes_raw()
         if len(secret) < 16:
             raise ConfigError("user_key is shorter than 16 bytes")
         self._user_key = hmac.digest(secret, b"agentrel end user", "sha256")
@@ -329,6 +355,7 @@ class ToolGateway:
         self._start()
         self.lock = asyncio.Lock()
         self.broken: str | None = None
+        self.no_signer: str | None = None  # why the last checkpoint could not be signed
         # one session per agent credential and session id: an id the agent picks is not a
         # boundary, so another credential sending it starts its own session
         self.sessions: dict[tuple[str, str], Session] = {}
@@ -786,16 +813,28 @@ class ToolGateway:
                 raise SpoolError(self.broken)
             saved = (self.chain.seq, self.chain.prev)
             rid = receipt_id or uuid4()
+            sign: Callable[[], dict[str, Any]]
             if body.get("kind") == "close":
-                envelope = self.chain.close(
-                    body["context"], calls=body["calls"], last_seq=body.get("last_seq"), receipt_id=rid
+                sign = partial(
+                    self.chain.close,
+                    body["context"],
+                    calls=body["calls"],
+                    last_seq=body.get("last_seq"),
+                    receipt_id=rid,
                 )
             elif body.get("kind") == "reconcile":
-                envelope = self.chain.reconcile(
-                    {k: v for k, v in body.items() if k != "kind"}, receipt_id=rid
+                sign = partial(
+                    self.chain.reconcile, {k: v for k, v in body.items() if k != "kind"}, receipt_id=rid
                 )
             else:
-                envelope = self.chain.call(body, receipt_id=rid)
+                sign = partial(self.chain.call, body, receipt_id=rid)
+            try:
+                envelope = await self._signature(sign)
+            except SignerUnavailable as exc:
+                # the call may have been made: its intent is on disk, and the next start signs it
+                stopped = SpoolError(str(exc))
+                self._stop(stopped)
+                raise stopped from exc
             try:
                 offset = self.spool.write(Record("receipt", self.chain.seq, self.chain.prev, envelope))
             except SpoolError as exc:
@@ -812,17 +851,40 @@ class ToolGateway:
             raise
         return str(rid)
 
+    async def _signature(self, sign: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+        """Adds one envelope to the chain; under the lock. A key that is elsewhere is asked in a thread, so
+        that the other calls go on. Raises SignerUnavailable, with the chain as it was."""
+        if isinstance(self.chain.key, Ed25519PrivateKey):
+            return sign()
+        head = (self.chain.seq, self.chain.prev)
+        asked = asyncio.ensure_future(asyncio.to_thread(sign))
+        try:
+            return await asyncio.shield(asked)
+        except asyncio.CancelledError:
+            # the thread goes on and would move the chain after the lock is gone
+            with contextlib.suppress(Exception):
+                await asked
+            self.chain.seq, self.chain.prev = head
+            raise
+
     def _stop(self, exc: SpoolError) -> None:
         if not self.broken:
             self.broken = str(exc)
-            log.error("spool write failed, refusing all calls: %s", exc)
+            log.error("a receipt cannot be signed or written, refusing all calls: %s", exc)
 
     async def checkpoint(self) -> None:
         async with self.lock:
             if self.broken:
                 return
             changed = self.changed_tools()
-            envelope = self.chain.checkpoint(tools_changed=changed)
+            try:
+                envelope = await self._signature(partial(self.chain.checkpoint, tools_changed=changed))
+            except SignerUnavailable as exc:
+                # nothing is lost yet: calls wait for a checkpoint that can be signed (app.py asks again soon)
+                self.no_signer = str(exc)
+                log.error("no signature, refusing calls until there is one: %s", exc)
+                return
+            self.no_signer = None
             try:
                 offset = self.spool.write(Record("checkpoint", self.chain.seq, self.chain.prev, envelope))
             except SpoolError as exc:
@@ -833,6 +895,10 @@ class ToolGateway:
             await self.spool.flushed(offset)
         except SpoolError as exc:
             self._stop(exc)
+
+    async def ask_signer_again(self) -> None:
+        if self.no_signer:
+            await self.checkpoint()
 
     # ------------------------------------------------------------------ pinned definitions (ADR-0039)
 
@@ -895,6 +961,8 @@ class ToolGateway:
             return Outcome(error=(401, "unauthenticated", "unknown agent credential"))
         if self.broken:
             return Outcome(error=(503, "gateway_stopped", STOPPED))
+        if self.no_signer:
+            return Outcome(error=(503, "signer_unavailable", "receipts cannot be signed right now"))
         sid = _text(meta.get(META_SESSION)) or headers.get("x-session-id")
         if not sid:
             return Outcome(error=(400, "session_required", "send X-Session-Id"))
@@ -1259,7 +1327,7 @@ class ToolGateway:
 
     def health(self) -> dict[str, Any]:
         return {
-            "status": "stopped" if self.broken else "ok",
+            "status": "stopped" if self.broken else "no_signer" if self.no_signer else "ok",
             "gateway_id": self.config.gateway_id,
             "mode": self.config.mode,
             "seq": self.chain.seq,

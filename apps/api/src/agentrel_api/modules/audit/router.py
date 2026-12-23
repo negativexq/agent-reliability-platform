@@ -96,7 +96,7 @@ def chain_state(db: Session = Depends(get_db), p: Principal = Depends(reader)) -
         "workspace_id": p.workspace_id,
         "entries": last.seq if last else 0,
         "head": last.hash if last else fmt.GENESIS,
-        "signing": attestation.signer() is not None,
+        "signing": attestation.configured(),
         "checkpoint": {"seq": signed.seq, "key_id": signed.key_id, "created_at": signed.created_at}
         if signed
         else None,
@@ -147,7 +147,7 @@ def sign_chain(db: Session = Depends(get_db), p: Principal = Depends(writer)) ->
     if made is None:
         raise ValidationFailed(
             "nothing to sign with: set AGENTREL_ATTESTATION_KEY"
-            if attestation.signer() is None
+            if not attestation.configured()
             else "the audit log is empty"
         )
     db.commit()

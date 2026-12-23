@@ -236,10 +236,36 @@ class Platform(_Strict):
     interval_s: float = Field(default=2, gt=0)
 
 
+class VaultKey(_Strict):
+    """An ed25519 key in the transit engine of HashiCorp Vault or OpenBao (ADR-0042)."""
+
+    url: str
+    key: str = Field(min_length=1, max_length=128)
+    key_version: int = Field(default=1, ge=1)  # a rotated key is another key: register it, then change this
+    token: str | None = Field(default=None, description="env:NAME")
+    token_file: str | None = None  # kept fresh by the vault's agent; relative to this file
+    mount: str = "transit"
+    namespace: str | None = None
+    allow_http: bool = False
+
+    @model_validator(mode="after")
+    def _one_token(self) -> "VaultKey":
+        if (self.token is None) == (self.token_file is None):
+            raise ValueError("give token or token_file, not both")
+        return self
+
+
 class Signing(_Strict):
     key_id: str
-    key_file: str  # base64 of the 32-byte Ed25519 seed, owner-only permissions
+    key_file: str | None = None  # base64 of the 32-byte Ed25519 seed, owner-only permissions
+    vault: VaultKey | None = None
     custody: Literal["file", "kms", "tee"] = "file"
+
+    @model_validator(mode="after")
+    def _one_key(self) -> "Signing":
+        if (self.key_file is None) == (self.vault is None):
+            raise ValueError("give key_file or vault, not both")
+        return self
 
 
 class GatewayConfig(_Strict):
@@ -310,6 +336,8 @@ class GatewayConfig(_Strict):
                 raise ValueError("shared_dir is for every gateway, spool_dir for this one: give two folders")
             if self.user_key is None:
                 raise ValueError("gateways that share sessions need the same `user_key` to know a user again")
+        if self.signing.vault is not None and self.user_key is None:
+            raise ValueError("a key in a vault cannot hash end users too: give `user_key`")
         if self.facts and self.observer is None:
             raise ValueError("facts are read from answers by the `observer`, and there is none")
         if self.tool_definitions is not None and not self.mcp_servers:

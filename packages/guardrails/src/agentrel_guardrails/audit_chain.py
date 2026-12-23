@@ -12,10 +12,11 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from agentrel_guardrails.attestation import UnknownKey, open_signed
 from agentrel_guardrails.receipts import sign
+from agentrel_guardrails.vault import Signer
 
 CHECKPOINT_TYPE = "application/vnd.agentrel.audit-checkpoint+json"
 GENESIS = "0" * 64
@@ -27,7 +28,7 @@ def link(previous: str, payload: str) -> str:
 
 
 def sign_checkpoint(
-    workspace: str, seq: int, digest: str, at: str, key_id: str, key: Ed25519PrivateKey
+    workspace: str, seq: int, digest: str, at: str, key_id: str, key: Signer
 ) -> dict[str, Any]:
     doc = {"v": 1, "workspace": workspace, "seq": seq, "hash": digest, "at": at}
     return sign(CHECKPOINT_TYPE, json.dumps(doc, sort_keys=True, separators=(",", ":")).encode(), key_id, key)

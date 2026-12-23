@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
+from agentrel_guardrails.vault import SignerUnavailable
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -102,6 +103,11 @@ def create_app() -> FastAPI:
     @app.exception_handler(AppError)
     async def apperror_response(_: Request, exc: AppError) -> JSONResponse:
         return error_response(exc.status_code, exc.code, exc.message, exc.details)
+
+    @app.exception_handler(SignerUnavailable)
+    async def no_signature(_: Request, exc: SignerUnavailable) -> JSONResponse:
+        log.error("nothing was signed: %s", exc)
+        return error_response(503, "signer_unavailable", "the signing key cannot be reached; try again")
 
     @app.exception_handler(RequestValidationError)
     async def validationerror_response(_: Request, exc: RequestValidationError) -> JSONResponse:

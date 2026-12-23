@@ -6,6 +6,7 @@ from typing import Any
 
 from agentrel_guardrails import attestation as fmt
 from agentrel_guardrails.receipts import public_key_b64
+from agentrel_guardrails.vault import Signer, VaultSigner
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from agentrel_api.core.config import get_settings
@@ -19,15 +20,46 @@ def _signing_key(seed: str) -> Ed25519PrivateKey:
     return fmt.private_key(seed)
 
 
-def signer() -> tuple[str, Ed25519PrivateKey] | None:
-    """The key that signs new decisions, or None when the platform has none."""
+@lru_cache
+def _vault_key(
+    url: str, key: str, version: int, mount: str, namespace: str | None, token: str | None, file: str | None
+) -> VaultSigner:
+    return VaultSigner(
+        url, key, key_version=version, mount=mount, namespace=namespace, token=token, token_file=file
+    )
+
+
+def signer() -> tuple[str, Signer] | None:
+    """The key that signs new decisions, or None when the platform has none. Raises SignerUnavailable
+    (answered as 503) when it is in a vault that cannot be asked."""
     s = get_settings()
+    if s.attestation_vault_url:
+        if s.attestation_key:
+            raise ValidationFailed("set AGENTREL_ATTESTATION_KEY or AGENTREL_ATTESTATION_VAULT_URL, not both")
+        try:
+            return s.attestation_key_id, _vault_key(
+                s.attestation_vault_url,
+                s.attestation_vault_key,
+                s.attestation_vault_key_version,
+                s.attestation_vault_mount,
+                s.attestation_vault_namespace,
+                s.attestation_vault_token or None,
+                s.attestation_vault_token_file or None,
+            )
+        except ValueError as exc:
+            raise ValidationFailed(f"AGENTREL_ATTESTATION_VAULT_*: {exc}") from exc
     if not s.attestation_key:
         return None
     try:
         return s.attestation_key_id, _signing_key(s.attestation_key)
     except ValueError as exc:  # a misconfigured key must not silently stop signing
         raise ValidationFailed(f"AGENTREL_ATTESTATION_KEY: {exc}") from exc
+
+
+def configured() -> bool:
+    """Whether there is a key to sign with, without asking for it."""
+    s = get_settings()
+    return bool(s.attestation_key or s.attestation_vault_url)
 
 
 def keys() -> list[dict[str, Any]]:

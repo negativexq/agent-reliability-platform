@@ -23,7 +23,7 @@ from agentrel_guardrails.receipts import public_key_b64
 from agentrel_gateway.config import ConfigError, GatewayConfig, load_config
 from agentrel_gateway.mcp_client import McpUpstream, UpstreamError
 from agentrel_gateway.pins import GONE, Pins, definition, differs, dump, hidden, load
-from agentrel_gateway.service import KeyFileError, load_signing_key, write_signing_key
+from agentrel_gateway.service import KeyFileError, load_signing_key, signing_key, write_signing_key
 
 
 def _overrides(args: argparse.Namespace) -> dict[str, Any]:
@@ -132,8 +132,10 @@ def main(argv: list[str] | None = None) -> int:
     pins.add_argument("--mcp-issuer", action="append", default=[], metavar="NAME=URL")
     keygen = sub.add_parser("keygen", help="create a signing key file")
     keygen.add_argument("--out", required=True)
-    pubkey = sub.add_parser("pubkey", help="print the public key of a signing key file")
-    pubkey.add_argument("--key-file", required=True)
+    pubkey = sub.add_parser("pubkey", help="print the public key of a signing key")
+    which = pubkey.add_mutually_exclusive_group(required=True)
+    which.add_argument("--key-file")
+    which.add_argument("--config", help="the key this configuration signs with, also one in a vault")
     args = parser.parse_args(argv)
 
     if args.cmd == "keygen":
@@ -146,8 +148,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "pubkey":
         try:
-            print(public_key_b64(load_signing_key(args.key_file)))
-        except (KeyFileError, OSError) as exc:
+            key = signing_key(load_config(args.config)) if args.config else load_signing_key(args.key_file)
+            print(public_key_b64(key))
+        except (ConfigError, KeyFileError, OSError, yaml.YAMLError) as exc:
             print(f"cannot read the key: {exc}", file=sys.stderr)
             return 2
         return 0

@@ -152,6 +152,22 @@ The receipt then says `upstream.empty` and the call counts as completed. It is t
 agent's, and only for `GET`: a change that finds nothing did not happen. Leave it out where the same service
 also answers 404 for an address it does not know.
 
+**Keep the signing key in a vault.** An ed25519 key in the transit engine of HashiCorp Vault or OpenBao signs
+without leaving it:
+
+```yaml
+signing:
+  key_id: cs-gateway/2026-12
+  custody: kms
+  vault: {url: "https://vault.example.com:8200", key: cs-gateway, token_file: /run/vault/token}   # or token: env:VAULT_TOKEN
+user_key: env:CS_USER_KEY        # end users are hashed with this, at least 16 characters
+```
+
+Make the key with `vault write -f transit/keys/cs-gateway type=ed25519`; the token needs `read` on
+`transit/keys/cs-gateway` and `update` on `transit/sign/cs-gateway`. `agentrel-gateway pubkey --config gateway.yaml` prints
+the public key to register. What happens when the vault is away:
+[ADR-0042](../adr/0042-signing-keys-that-stay-in-a-vault.md).
+
 **More than one gateway process.** Without this, each counts a session's calls for itself and a limit of one
 becomes two. Give each its own `gateway_id`, signing key and `spool_dir`, and all of them:
 

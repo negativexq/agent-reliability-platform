@@ -6,11 +6,13 @@ each release gets a new decision, BLOCK, which is the one everything reads. Outs
 still in somebody's hands, a signed list says which artifacts were withdrawn.
 """
 
+import logging
 from collections.abc import Iterable
 from typing import Any
 from uuid import UUID, uuid4
 
 from agentrel_guardrails import attestation as fmt
+from agentrel_guardrails.vault import SignerUnavailable
 from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
@@ -25,6 +27,8 @@ from agentrel_api.modules.identity.models import Workspace
 from agentrel_api.modules.policies.engine import RuleResult
 from agentrel_api.modules.releases.attestation import sign_decision, signer
 from agentrel_api.modules.releases.models import ArtifactWithdrawal, Release, ReleaseDecision
+
+log = logging.getLogger("agentrel_api")
 
 
 def lock_artifact(db: Session, workspace_id: UUID, digest: str) -> None:
@@ -145,6 +149,19 @@ def _block(db: Session, p: Principal, d: ReleaseDecision, w: ArtifactWithdrawal,
         *(r for r in d.rule_results if r.get("rule") != "not_withdrawn"),
     ]
     decision_id, digest = uuid4(), sha256_digest(evidence)
+    try:
+        envelope = sign_decision(
+            decision_id=str(decision_id),
+            workspace=workspace,
+            evidence=evidence,
+            evidence_digest=digest,
+            rule_results=rules,
+        )
+    except SignerUnavailable as exc:
+        # taking an artifact back does not wait for a signature: this decision allows nothing, and the
+        # signed list of withdrawals names the artifact once there is a key again
+        log.error("a withdrawal is recorded without a signature: %s", exc)
+        envelope = None
     db.add(
         ReleaseDecision(
             id=decision_id,
@@ -156,13 +173,7 @@ def _block(db: Session, p: Principal, d: ReleaseDecision, w: ArtifactWithdrawal,
             evidence=evidence,
             evidence_digest=digest,
             created_by=p.email,
-            attestation=sign_decision(
-                decision_id=str(decision_id),
-                workspace=workspace,
-                evidence=evidence,
-                evidence_digest=digest,
-                rule_results=rules,
-            ),
+            attestation=envelope,
         )
     )
 

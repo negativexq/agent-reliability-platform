@@ -88,6 +88,15 @@ class Settings(BaseSettings):
     # stay listed as retired (`id=base64 public key`, comma separated), so what they signed still
     # verifies.
     attestation_key: str | None = None
+    # Or an ed25519 key in the transit engine of HashiCorp Vault or OpenBao, which signs without giving the
+    # key out (ADR-0042). The token itself, or a file the vault's agent keeps fresh.
+    attestation_vault_url: str | None = None
+    attestation_vault_key: str = "agentrel-release"
+    attestation_vault_key_version: int = Field(default=1, ge=1)
+    attestation_vault_mount: str = "transit"
+    attestation_vault_namespace: str | None = None
+    attestation_vault_token: str | None = None
+    attestation_vault_token_file: str | None = None
     attestation_key_id: str = Field(default="agentrel-release-1", pattern=r"^[A-Za-z0-9._:/-]{1,128}$")
     attestation_retired_keys: str = ""
     # The secrets agents may name in their headers, e.g. "CS_AGENT_TOKEN,BILLING_AGENT_TOKEN". Empty: any

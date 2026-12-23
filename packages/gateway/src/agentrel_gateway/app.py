@@ -27,6 +27,7 @@ from agentrel_gateway.mcp_server import Endpoint
 from agentrel_gateway.service import ToolGateway
 
 log = logging.getLogger("agentrel_gateway")
+SIGNER_RETRY_S = 5
 
 
 class CallBody(BaseModel):
@@ -54,6 +55,8 @@ def create_app(gw: ToolGateway, *, background: bool = True) -> FastAPI:
             if gw.unresolved.count():
                 tasks.append(asyncio.create_task(gw.reconcile()))
             tasks.append(asyncio.create_task(_every(gw.config.reconcile_s, gw.reconcile)))
+            if gw.config.signing.vault is not None:
+                tasks.append(asyncio.create_task(_every(SIGNER_RETRY_S, gw.ask_signer_again)))
             if gw.config.tool_definitions is not None:
                 tasks.append(asyncio.create_task(gw.watch_tools()))
                 tasks.append(asyncio.create_task(_every(TOOLS_TTL_S / 2, gw.watch_tools)))

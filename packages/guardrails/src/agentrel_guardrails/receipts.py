@@ -31,6 +31,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from agentrel_guardrails.policy import OUTCOMES
+from agentrel_guardrails.vault import Signer
 
 RECEIPT_TYPE = "application/vnd.agentrel.tool-receipt+json"
 CHECKPOINT_TYPE = "application/vnd.agentrel.gateway-checkpoint+json"
@@ -324,8 +325,8 @@ def private_key_from_seed(seed: bytes) -> Ed25519PrivateKey:
     return Ed25519PrivateKey.from_private_bytes(seed)
 
 
-def public_key_b64(key: Ed25519PrivateKey | Ed25519PublicKey) -> str:
-    pub = key.public_key() if isinstance(key, Ed25519PrivateKey) else key
+def public_key_b64(key: Signer | Ed25519PublicKey) -> str:
+    pub = key if isinstance(key, Ed25519PublicKey) else key.public_key()
     return base64.b64encode(pub.public_bytes(Encoding.Raw, PublicFormat.Raw)).decode()
 
 
@@ -400,7 +401,7 @@ def envelope_digest(envelope: Mapping[str, Any]) -> str:
     return _digest_of(envelope["payloadType"], _b64decode(envelope["payload"], "payload", "invalid_envelope"))
 
 
-def sign(payload_type: str, payload: bytes, key_id: str, key: Ed25519PrivateKey) -> dict[str, Any]:
+def sign(payload_type: str, payload: bytes, key_id: str, key: Signer) -> dict[str, Any]:
     sig = key.sign(pae(payload_type, payload))
     return {
         "payloadType": payload_type,
@@ -490,7 +491,7 @@ class ReceiptChain:
         self,
         gateway_id: str,
         key_id: str,
-        key: Ed25519PrivateKey,
+        key: Signer,
         *,
         seq: int = 0,
         prev: str | None = None,
@@ -498,7 +499,7 @@ class ReceiptChain:
         self.gateway_id, self.key_id, self.key = gateway_id, key_id, key
         self.seq, self.prev = seq, prev
 
-    def rotate(self, key_id: str, key: Ed25519PrivateKey) -> None:
+    def rotate(self, key_id: str, key: Signer) -> None:
         self.key_id, self.key = key_id, key
 
     def _append(self, body: dict[str, Any], at: datetime | None, receipt_id: UUID | None) -> dict[str, Any]:

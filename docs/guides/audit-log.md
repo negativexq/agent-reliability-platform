@@ -26,7 +26,7 @@ database by hand has no place in the chain: the console reports it, and an expor
 ## Sign it
 
 Set `AGENTREL_ATTESTATION_KEY`, the key that also
-[signs release decisions](deployments.md#signed-release-decisions). The worker then signs the log once an
+[signs release decisions](deployments.md#signed-release-decisions), or name one in a vault. The worker then signs the log once an
 hour when something was added. Without a key the log is chained but not signed, and someone who rewrites
 all of it goes unnoticed.
 
