@@ -7,6 +7,7 @@ import os
 import re
 from pathlib import Path
 from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -41,6 +42,38 @@ class AgentCredential(_Strict):
     token: str = Field(description="env:NAME holding the bearer token the agent sends")
     version_id: str | None = None
     artifact_digest: str | None = None
+    # how the authorization server names this agent: the `act.sub` of the tokens issued to it
+    actor: str | None = Field(default=None, min_length=1, max_length=256)
+
+
+class SubjectTokens(_Strict):
+    """Tokens that say who a call is for, from an authorization server the operator trusts
+    (ADR-0034). The gateway verifies them and issues none."""
+
+    issuer: str = Field(min_length=1, max_length=256)
+    audience: str = Field(min_length=1, max_length=256, description="this gateway, as the token names it")
+    jwks_url: str | None = None
+    jwks_file: str | None = None  # relative to this file
+    algorithms: list[Literal["ES256", "RS256", "EdDSA"]] = Field(
+        default=["ES256", "RS256", "EdDSA"], min_length=1
+    )
+    # what the policy's ownership rules may read from a verified token: {customer_id: sub}
+    principal: dict[str, str] = {}
+    tenant_claim: str | None = None
+
+    @model_validator(mode="after")
+    def _one_source(self) -> "SubjectTokens":
+        if (self.jwks_url is None) == (self.jwks_file is None):
+            raise ValueError("give jwks_url or jwks_file, not both")
+        if self.jwks_url is not None and not _safe_url(self.jwks_url):
+            raise ValueError("jwks_url must be https (http only on this machine)")
+        return self
+
+
+def _safe_url(url: str) -> bool:
+    """Whoever can change the answer of this address can name any user."""
+    u = urlsplit(url)
+    return u.scheme == "https" or (u.scheme == "http" and u.hostname in ("localhost", "127.0.0.1", "::1"))
 
 
 class Upstream(_Strict):
@@ -96,7 +129,7 @@ class Route(_Strict):
     reconcile: Reconcile | None = None
 
 
-_BANNED_FORWARD = {"authorization", "cookie", "proxy-authorization"}
+_BANNED_FORWARD = {"authorization", "cookie", "proxy-authorization", "x-subject-token"}
 
 
 class McpAuth(_Strict):
@@ -184,6 +217,7 @@ class GatewayConfig(_Strict):
     token_header: str = "X-Gateway-Token"
     platform: Platform | None = None
     agents: list[AgentCredential] = Field(min_length=1)
+    subject: SubjectTokens | None = None
     upstreams: dict[str, Upstream] = {}
     tools: dict[str, Route] = {}
     mcp_servers: dict[Name, McpServer] = {}
@@ -215,6 +249,9 @@ class GatewayConfig(_Strict):
                 seen.add(name)
                 if t.approval and t.approval.tool not in self.tools:
                     raise ValueError(f"tool {name!r}: approval lookup {t.approval.tool!r} is not a route")
+        if self.subject is not None and (no := [a.credential_id for a in self.agents if not a.actor]):
+            # a token issued to one agent must not be taken from another
+            raise ValueError(f"with `subject`, every agent needs its `actor`: {', '.join(no)}")
         if not seen:
             raise ValueError("configure at least one tool (tools or mcp_servers)")
         return self

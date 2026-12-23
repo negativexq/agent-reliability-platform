@@ -598,6 +598,8 @@ def _guard_context(**over):
 
 # field of a tool's policy -> (the rule, a call it refuses: changes to the arguments and the context)
 GUARDS = {
+    "subject": ("subject: verified", {}, {}),
+    "scopes": ("scopes: [refunds:write]", {}, {"scopes": frozenset({"orders:read"})}),
     "authentication": ("authentication: required", {}, {"authenticated": False}),
     "arguments": (
         "arguments: {type: object, required: [amount], properties: {amount: {type: integer, maximum: 10}}}",

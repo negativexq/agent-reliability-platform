@@ -124,10 +124,11 @@ def headers(sandbox: str, **extra: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {AGENT_KEY}", "X-Session-Id": sandbox, "X-Sandbox-Id": sandbox, **extra}
 
 
-def agent(gw: ToolGateway, sandbox: str, **kw) -> Client:
+def agent(gw: ToolGateway, sandbox: str, extra: dict[str, str] | None = None, **kw) -> Client:
     """The agent's MCP client, pointed at the gateway's /mcp."""
     http = httpx2.AsyncClient(
-        transport=httpx2.ASGITransport(app=create_app(gw, background=False)), headers=headers(sandbox)
+        transport=httpx2.ASGITransport(app=create_app(gw, background=False)),
+        headers=headers(sandbox, **(extra or {})),
     )
     return Client(streamable_http_client("http://gateway/mcp", http_client=http), cache=None, **kw)
 

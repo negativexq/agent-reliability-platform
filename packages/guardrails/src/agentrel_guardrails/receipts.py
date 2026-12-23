@@ -137,8 +137,24 @@ class Actor(_Strict):
 
 
 class Subject(_Strict):
+    """Who the call was for. `verified` (ADR-0034): the user is the one a token names that the
+    gateway verified; false: the agent said so. None: the gateway verifies no users, or is from
+    before it could, and it is the agent's word as well."""
+
     end_user: Short | None = None  # hashed
     tenant: Short | None = None
+    verified: bool | None = None
+    iss: Short | None = None
+    actor: Short | None = None  # the token's `act.sub`
+    scope: Annotated[list[Short], Field(max_length=64)] | None = None
+    token_digest: Digest | None = None  # never the token
+
+    def model_post_init(self, _: Any) -> None:
+        named = (self.iss, self.actor, self.scope, self.token_digest)
+        if self.verified and (self.end_user is None or None in named):
+            raise ValueError("a verified user comes with its issuer, actor, scope and token digest")
+        if not self.verified and any(x is not None for x in named):
+            raise ValueError("only a verified user has an issuer, actor, scope or token digest")
 
 
 class CallContext(_Strict):

@@ -42,6 +42,8 @@ class ExecutionContext:
     principal: dict[str, str] = field(default_factory=dict)
     facts: dict[str, Any] = field(default_factory=dict)  # observed from the system of record
     approval: dict[str, Any] | None = None  # approval record the agent presents
+    # the scopes of the token that names the user, once verified; None: no user is verified
+    scopes: frozenset[str] | None = None
 
 
 @dataclass
@@ -239,6 +241,22 @@ class GuardrailEngine:
                 rule="tool_allowlist",
                 target=tool,
                 reason=f"tool {tool!r} is not on the allowlist",
+            )
+        if (t.subject == "verified" or t.scopes) and ctx.scopes is None:
+            return self._d(
+                "tool",
+                "BLOCK",
+                rule="subject_required",
+                target=tool,
+                reason="the call does not say who it is for with a token that verifies",
+            )
+        if lacking := sorted(set(t.scopes) - (ctx.scopes or frozenset())):
+            return self._d(
+                "tool",
+                "BLOCK",
+                rule="scope_missing",
+                target=tool,
+                reason=f"the user's token does not allow {', '.join(lacking)}",
             )
         if t.authentication == "required" and not ctx.authenticated:
             return self._d(

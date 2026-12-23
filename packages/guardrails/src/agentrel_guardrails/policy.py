@@ -104,6 +104,9 @@ class ApprovalRule(_Strict):
 
 class ToolPolicy(_Strict):
     critical: bool = False  # system of record requires a capability token
+    # `verified`: the call names its user with a token the gateway verified (ADR-0034)
+    subject: Literal["verified", "any"] = "any"
+    scopes: list[str] = Field(default_factory=list, max_length=20)  # the token must have all of them
     authentication: Literal["required", "none"] = "required"
     arguments: dict[str, Any] | None = None  # JSON schema of the arguments
     ownership: OwnershipRule | None = None
