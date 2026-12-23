@@ -360,6 +360,8 @@ def test_a_run_is_read_with_get_run_and_resolve_points_to_it(client, evaluated):
     assert run["status"] == "completed" and run["version"] == "2.0.0"
     group = run["failure_groups"][0]
     assert group["control"] == "approval_bypass" and group["sample_trace_ids"]
+    good = recorded(tool(client, "get_run", run_id=evaluated["v1"])[1])
+    assert good["failure_groups"] == [] and good["failing_executions"] == 0  # said, not left out
 
 
 def test_comparisons_keep_the_sample_and_name_the_run_of_a_multi_run_release(client, evaluated):

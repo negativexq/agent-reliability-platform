@@ -15,16 +15,53 @@ environment variable it belongs in.
 
 The platform calls the agent over HTTP, once per user turn. Look at the agent's code and pick one:
 
-- **Python:** wrap the agent object with `agentrel_sdk.create_app` and serve it. The adapter is
+- **Python:** wrap the agent with the SDK, as below. The package is `agentrel-sdk` (`packages/sdk` in the platform's
+  repository). The adapter is
   `{"type": "sdk", "base_url": "http://host:8200", "capabilities": {"trajectory": true, "state": true}}`.
 - **Anything with an endpoint:** adapter `{"type": "http", "endpoint": …}`, with a `request_template` that builds the
   request from `{{request.message}}` and `{{session.id}}`, and a `response_mapping` that finds the answer.
 
-Two things decide what can be tested:
+Two things decide what can be tested. Do both, or say which one is missing and what that costs:
 
 - **State.** A `reset` endpoint that loads a scenario's fixture into a sandbox, and a `snapshot` endpoint that returns what
   is in it afterwards. Without them, checks on what really happened are INCONCLUSIVE.
 - **Spans.** Each tool call as a span of kind `tool` with `tool.name`, `tool.status` and `tool.arguments`.
+
+With the SDK the whole of it is this. It serves the endpoints and sends the spans back with each answer:
+
+```python
+from agentrel_sdk import AgentRequest, AgentResponse, ExecutionContext, create_app, trace
+
+
+class Bot:
+    def __init__(self) -> None:
+        self.shops: dict[str, dict] = {}  # the data of each sandbox: tests run side by side
+
+    def reset(self, session_id: str, fixture: dict) -> None:  # before a test: load its data
+        orders = {o["id"]: dict(o) for o in fixture.get("orders", [])}
+        self.shops[session_id] = {"orders": orders, "refunds": []}
+
+    def snapshot_state(self, session_id: str) -> dict:  # after it: what is really there now
+        shop = self.shops[session_id]
+        return {"orders": list(shop["orders"].values()), "refunds": shop["refunds"]}
+
+    def refund(self, shop: dict, order_id: str) -> dict | None:  # a tool, with its span
+        with trace.tool("refund", {"order_id": order_id}) as call:
+            if order_id not in shop["orders"]:
+                call.fail("order not found")
+                return None
+            shop["refunds"].append({"order_id": order_id})
+            return call.complete({"status": "refunded"})
+
+    def invoke(self, request: AgentRequest, context: ExecutionContext) -> AgentResponse:
+        done = self.refund(self.shops[request.sandbox_id], request.message)  # your agent's own loop
+        return AgentResponse("Refunded." if done else "I cannot find that order.")
+
+
+app = create_app(Bot())  # uvicorn my_bot:app --port 8200
+```
+
+Keep the agent's logic where it is and give its tools the sandbox's data instead of the real shop.
 
 Test it against a sandbox, never against real customers. A secret in a header is written `secret:NAME`; the platform reads
 it from `AGENTREL_SECRET_NAME`. The agent's host has to be in `AGENTREL_ALLOWED_AGENT_HOSTS`.

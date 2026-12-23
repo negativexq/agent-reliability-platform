@@ -11,7 +11,8 @@ would this agent have to do wrong for it to fail?**
 ## 1. Learn the agent's shape
 
 - `list_agents`, then `get_suite` to find the agent's suites and `get_scenario` for one or two of them. Copy the shape of
-  their `fixture`: only the agent's own reset endpoint knows it.
+  their `fixture`: only the agent's own reset endpoint knows it. If one of them already checks the rule, say so, and write
+  only what it misses.
 - `list_evaluators` for the checks there are, and with `name` for one check's parameters.
 
 ## 2. Write it

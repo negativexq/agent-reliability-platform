@@ -34,7 +34,8 @@ let the person decide.
 ## 4. Turn it into a test
 
 1. `draft_regression_test` with `finding_id`. A production trace has no fixture (the data the tools read in a test),
-   so this draft cannot run yet.
+   so this draft cannot run yet. It brings `fixture_examples` and `suggested_assertions` from the agent's other scenarios, so
+   there is no need to read those one by one.
 2. Write `fixture` in the shape of `fixture_examples`, with the values of `recorded_tool_results`. Use invented
    people and numbers, never those of a real customer.
 3. Call it again with `fixture` and `add_assertions`. Fix what `errors` names until `valid` is true.

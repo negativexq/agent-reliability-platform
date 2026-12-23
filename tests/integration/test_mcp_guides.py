@@ -100,7 +100,14 @@ def test_the_skills_name_only_tools_there_are(client, api):
     parameters = {p for t in tools for p in t["inputSchema"]["properties"]}
     evaluators = {e["name"] for e in api.get("/evaluators")}
     known = names | parameters | evaluators
-    known |= {"latest_trace_id", "fixture_examples", "recorded_tool_results", "errors", "valid"}
+    known |= {
+        "suggested_assertions",
+        "latest_trace_id",
+        "fixture_examples",
+        "recorded_tool_results",
+        "errors",
+        "valid",
+    }
     known |= {"since_baseline", "scenarios_failing_before_too"}
     known |= {"sample_trace_ids", "required_suites", "request_template", "response_mapping"}
     for s in skills.ALL:
@@ -114,6 +121,29 @@ def test_the_scenario_in_the_skill_can_be_saved(client, api):
     [example] = re.findall(r"```yaml\n(.*?)```", skills.get("write-scenario").text, re.S)
     err, text = tool(client, "validate_scenario", yaml=example)
     assert not err and recorded(text)["valid"] is True, text
+
+
+def test_the_agent_in_the_skill_can_be_tested():
+    """The code a person's agent copies: state before and after, and a span for each tool call."""
+    from starlette.testclient import TestClient
+
+    [example] = re.findall(r"```python\n(.*?)```", skills.get("connect-agent").text, re.S)
+    made: dict = {}
+    exec(compile(example, "my_bot.py", "exec"), made)
+    with TestClient(made["app"]) as bot:
+        base = "/agentrel/v1"
+        assert bot.get(f"{base}/capabilities").json()["state"] is True
+        assert bot.post(f"{base}/sessions/s1/reset", json={"fixture": {"orders": [{"id": "O-1"}]}}).is_success
+        for message, status, answer in (
+            ("O-1", "completed", "Refunded."),
+            ("O-2", "failed", "I cannot find that order."),
+        ):
+            r = bot.post(f"{base}/invoke", json={"message": message, "session_id": "s1"}).json()
+            [span] = [s for s in r["spans"] if s["kind"] == "tool"]
+            assert r["output"] == answer and span["attributes"]["tool.status"] == status
+            assert span["attributes"]["tool.name"] == "refund"
+        state = bot.get(f"{base}/sessions/s1/state").json()
+        assert "O-1" in json.dumps(state) and json.dumps(state).count("order_id") == 1
 
 
 def test_a_test_goes_into_a_suite_and_nothing_comes_out_of_it(client, api):

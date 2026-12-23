@@ -987,32 +987,31 @@ async def get_run(ctx: Context, run_id: RunId, groups: Groups = 8) -> str:
     r = await p.get(f"/evaluation-runs/{run_id}")
     fg = await p.get(f"/evaluation-runs/{run_id}/failure-groups")
     summary = r.get("summary") or {}
-    return reply(
-        lean(
-            {
-                "id": r.get("id"),
-                "name": r.get("name"),
-                "status": r.get("status"),
-                "mode": r.get("mode"),
-                "agent": (r.get("agent") or {}).get("slug"),
-                "version": (r.get("agent_version") or {}).get("version"),
-                "suite": (r.get("suite") or {}).get("slug"),
-                "dataset": (r.get("dataset_version") or {}).get("dataset"),
-                "target": r.get("target"),
-                "total_executions": r.get("total_executions"),
-                "progress": r.get("progress"),
-                "task_success": short(summary.get("task_success")),
-                "task_success_by_scenario": short(summary.get("task_success_by_scenario")),
-                "pass_k": short(summary.get("pass_k")),
-                "critical_failures": r.get("critical_failures"),
-                "error": clip(r.get("error"), 500),
-                "created_at": r.get("created_at"),
-                "finished_at": r.get("finished_at"),
-                **groups_out(fg, groups),
-                "link": link(f"/runs/{r.get('id')}"),
-            }
-        )
+    head = lean(
+        {
+            "id": r.get("id"),
+            "name": r.get("name"),
+            "status": r.get("status"),
+            "mode": r.get("mode"),
+            "agent": (r.get("agent") or {}).get("slug"),
+            "version": (r.get("agent_version") or {}).get("version"),
+            "suite": (r.get("suite") or {}).get("slug"),
+            "dataset": (r.get("dataset_version") or {}).get("dataset"),
+            "target": r.get("target"),
+            "total_executions": r.get("total_executions"),
+            "progress": r.get("progress"),
+            "task_success": short(summary.get("task_success")),
+            "task_success_by_scenario": short(summary.get("task_success_by_scenario")),
+            "pass_k": short(summary.get("pass_k")),
+            "critical_failures": r.get("critical_failures"),
+            "error": clip(r.get("error"), 500),
+            "created_at": r.get("created_at"),
+            "finished_at": r.get("finished_at"),
+            "link": link(f"/runs/{r.get('id')}"),
+        }
     )
+    # none that failed is an answer too: the empty list stays
+    return reply({**head, **groups_out(fg, groups)})
 
 
 def rules_out(rules: list[dict[str, Any]]) -> list[dict[str, Any]]:
