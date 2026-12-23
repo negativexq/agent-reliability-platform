@@ -21,8 +21,7 @@ Stated plainly so nobody mistakes them for features.
   parses. Adversarial, fault and LLM cases stay hand-written. The policy cannot put a
   condition on a fact alone, such as "only an order that has not shipped". The policy
   mutants and contract trace mutation on the demo leave no survivor.
-- **The tool gateway** (ADR-0021; frozen from 2026-12-09 to 2026-12-22). Not done: HA and shared
-  session state across gateway instances, keys in a KMS or HSM, reconciliation and attestation
+- **The tool gateway** (ADR-0021; frozen from 2026-12-09 to 2026-12-22). Not done: reconciliation and attestation
   over MCP, a lookup contract with a *pending* state. The receipt rules have invariant tests over
   generated executions (`test_receipt_invariants.py`), from a seeded generator rather than a
   property-testing library, so they do not shrink a failure to its smallest case.
@@ -66,9 +65,15 @@ Stated plainly so nobody mistakes them for features.
   decided (a session that went on after it closed): a decision they no longer support becomes
   `INCONCLUSIVE` again. The argument digest is kept on the span after masking: an argument with few
   possible values could be guessed from it.
-- **The gateway passes an MCP server's tool descriptions on as they come.** It does not pin them, so
-  a changed description reaches a live agent. The model proxy and `tool_definitions_stable`
-  (ADR-0031) catch the change in a test run, not in production traffic.
+- **The gateway pins tool descriptions only when it is told to**
+  ([ADR-0039](adr/0039-tool-definitions-a-person-has-read.md)). Without `tool_definitions` a changed description
+  reaches a live agent. With it, a change is noticed within a minute, a text that was harmful when somebody
+  pinned it stays, and what a tool does behind an unchanged text is not seen.
+- **A limit nobody has read stops honest calls too.** The policy refuses what it cannot decide: with a real model
+  that had no tool for the refund policy, all 30 refunds below the limit
+  ([measured](research/real-model-30.md#b2-nobody-can-read-the-limit)). Say where the gateway reads the fact
+  (`facts`, [ADR-0040](adr/0040-facts-the-gateway-reads-itself.md)). It does not read a fact again that the
+  session already has, so an amount can be as old as the last lookup.
 - **MCP through the gateway covers tool calls only** (ADR-0021 stage 5). Upstream
   attestations, tools that ask the user for input during a call (elicitation, sampling),
   resources and prompts are not passed through. The agent authenticates at the gateway with a
@@ -78,11 +83,15 @@ Stated plainly so nobody mistakes them for features.
 - **Key custody and `enforced` are declarations.** The platform shows where a gateway's key is
   kept and whether a route's upstream refuses calls without the gateway's token as the operator
   states them; it cannot check either.
-- **One gateway process per agent deployment.** Session state lives in the process, per agent credential and
-  session id: two processes behind one load balancer would each count separately. It is forgotten after
+- **Several gateways of one agent need a shared disk** ([ADR-0041](adr/0041-several-gateways-one-session.md)).
+  Without `shared_dir` each process counts a session for itself, and nothing warns about it: two gave 60 of 60
+  sessions a second refund. With it the limits hold. A session should still stay at one gateway: the customer it identified
+  there is unknown at the others, and a trace in two chains cannot be decided. A session is forgotten after
   `session_idle_s` without a call. A restart keeps the counters, the idempotency keys, what the session has
-  seen and its user, and forgets the facts: the agent has to look them up again before the policy lets it act.
-  The chain survives through the spool.
+  seen and its user, and forgets the facts: the gateway or the agent reads them again.
+- **A gateway key in a vault is tried against a stand-in only** ([ADR-0042](adr/0042-signing-keys-that-stay-in-a-vault.md)).
+  Vault and OpenBao are supported, a cloud KMS and PKCS#11 are not. The vault's answer time limits how many calls one
+  gateway can take, and when it is away no calls are made.
 - **A call of unknown outcome is reconciled only if its route says how.** A timeout or dropped
   connection after the call was sent signs it so at once; the intent journal makes a
   restarted gateway do the same for a call a crash cut short (`upstream.unknown: true`). A route with a
@@ -275,8 +284,8 @@ Stated plainly so nobody mistakes them for features.
 - **The `docker_local` adapter needs the worker to have Docker access, which is
   root-equivalent on that host.** Web users cannot reach it: targets are operator YAML and
   the argv is fixed. Still, run such a worker only on a host where that is acceptable.
-- **Release attestations are signed with a key from the environment** (ADR-0025): no KMS or
-  HSM, so whoever reads the platform's environment can sign. A decision can be taken back
+- **Release attestations are signed with a key from the environment** (ADR-0025) unless it is
+  [in a vault](adr/0042-signing-keys-that-stay-in-a-vault.md), so whoever reads the platform's environment can sign. A decision can be taken back
   ([ADR-0037](adr/0037-a-signed-decision-can-be-taken-back.md)), but a verifier learns it from a list that
   somebody has to bring to it, and accepts one of up to seven days. The subject is the image id, not a registry digest, so cosign and admission
   controllers cannot use it yet; compatibility with cosign's commands is not claimed or tested.

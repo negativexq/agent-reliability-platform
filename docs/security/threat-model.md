@@ -67,11 +67,14 @@ the ability to promote a release.
 | T46 | A signed PASS that outlives what it said: a version found to be bad, whose decision somebody still holds or gets again with a second release of the same image | A reviewer withdraws the artifact: every release of it is BLOCK, a later PASS needs a person, and a signed list tells verifiers outside; `attestation verify` refuses without a recent list (ADR-0037) | implemented; a verifier with an older list accepts for up to seven days |
 | T47 | An agent in production talked into reading more than it was asked for, with calls that are all allowed | Honey records: a planted value in any trace or model request opens a critical finding, without a monitor and without sampling, and says how far it got (ADR-0038) | implemented + tested; finds a wide search and not a targeted one, and only where traces carry content |
 | T48 | An agent reading a record of another customer or tenant: the owner is known only from the record, so no check before the call can refuse it (ADR-0034) | `answer` in the policy says where the answer names its owner. The gateway compares it with who asked, before the agent gets the answer; no owner, no JSON or an unknown caller is a refusal, and the receipt is a signed BLOCK with the upstream's status | implemented + tested; it believes the upstream about the owner, and an error passes as it is |
+| T49 | An MCP server that changes what it says about a tool while agents use it: the model reads the new text as instructions | The gateway offers the definitions a person has read (`tools.lock.json`), refuses a tool that is described otherwise, and the platform opens a finding (ADR-0039) | implemented + tested; only with `tool_definitions`, and not what a tool does behind an unchanged text |
+| T50 | Getting around a limit by spreading a session over two gateways | A shared folder: a session is read, decided and written under a lock (ADR-0041) | implemented + tested with real processes; only with `shared_dir` |
+| T51 | Taking a signing key along and signing somewhere else | The key can stay in Vault or OpenBao, which signs; one that can be exported is refused (ADR-0042) | implemented; tested against a stand-in, not a real vault |
 
 ## Known limitations
 - Deployment worker has root-equivalent Docker access; no image signature verification;
   rollback does not undo business side effects or migrations.
 - No SSO (OIDC/SAML not planned). Sign-in is throttled; there is no general rate limiting.
-- The release signing key comes from the environment (no KMS/HSM). Whoever has it can also sign an empty
+- The release signing key comes from the environment unless it is kept in Vault or OpenBao (ADR-0042). Whoever has it can also sign an empty
   list of withdrawals.
 - The audit log is tamper-evident, not tamper-proof (ADR-0033). Runs, results and releases are not chained.

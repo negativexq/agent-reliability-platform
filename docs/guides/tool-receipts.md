@@ -152,6 +152,49 @@ The receipt then says `upstream.empty` and the call counts as completed. It is t
 agent's, and only for `GET`: a change that finds nothing did not happen. Leave it out where the same service
 also answers 404 for an address it does not know.
 
+**Keep the signing key in a vault.** An ed25519 key in the transit engine of HashiCorp Vault or OpenBao signs
+without leaving it:
+
+```yaml
+signing:
+  key_id: cs-gateway/2026-12
+  custody: kms
+  vault: {url: "https://vault.example.com:8200", key: cs-gateway, token_file: /run/vault/token}   # or token: env:VAULT_TOKEN
+user_key: env:CS_USER_KEY        # end users are hashed with this, at least 16 characters
+```
+
+Make the key with `vault write -f transit/keys/cs-gateway type=ed25519`; the token needs `read` on
+`transit/keys/cs-gateway` and `update` on `transit/sign/cs-gateway`. `agentrel-gateway pubkey --config gateway.yaml` prints
+the public key to register. What happens when the vault is away:
+[ADR-0042](../adr/0042-signing-keys-that-stay-in-a-vault.md).
+
+**More than one gateway process.** Without this, each counts a session's calls for itself and a limit of one
+becomes two. Give each its own `gateway_id`, signing key and `spool_dir`, and all of them:
+
+```yaml
+shared_dir: /shared/cs-gateway   # a disk they all write, with file locks (local, or NFS 4)
+user_key: env:CS_USER_KEY        # the same secret for all, at least 16 characters
+```
+
+Register the others as a copy of the first (`copy_of`, or "Another process of" in the console). Agent versions keep
+declaring the first one's name. Balance on `X-Session-Id`, so that a session stays at one gateway: the limits hold
+anyway, but a trace whose calls are in two chains cannot be decided
+([ADR-0041](../adr/0041-several-gateways-one-session.md)).
+
+**A fact the agent did not look up.** The policy decides with facts, and refuses when nobody has read them.
+Say where they come from, and the gateway reads a missing one itself before it decides:
+
+```yaml
+facts:
+  refund_policy: {tool: get_refund_policy}
+  "orders.{order_id}": {tool: lookup_order}   # called with the order_id of the call; `args` maps other names
+```
+
+The key is the beginning of the fact's path in the policy. The tool is a `GET` route, or an MCP tool whose
+`labels` say that it changes nothing, and the `observer` turns its answer into the fact. The agent does not see
+the answer. The receipt lists the lookup in `facts_read`. If it fails, the call is refused as before
+([ADR-0040](../adr/0040-facts-the-gateway-reads-itself.md)).
+
 A tool with no route is refused (`no_route`). Secrets are `env:NAME` references; the signing key
 file must be readable by its owner only.
 
@@ -164,8 +207,8 @@ uv run agentrel-gateway serve --config gateway.yaml --port 8300 \
 
 The flags override the file for one deployment. With `--platform` (and the gateway key in
 `AGENTREL_GATEWAY_KEY`) the gateway sends what the spool holds every 2 seconds and a checkpoint
-every minute; a platform outage only grows the spool. Session state is kept in memory, so run one gateway
-process per agent deployment.
+every minute; a platform outage only grows the spool. To run more than one gateway
+for an agent, give them a shared folder (above).
 
 **What a restart forgets, and what not.** The facts and the customer a session knew are gone, and the policy
 refuses until the agent has looked them up again. How often a tool was called, which idempotency keys were
@@ -393,6 +436,20 @@ The agent reaches these tools either way:
   `structuredContent.error`; every result carries `_meta["agentrel/receipt"]` and
   `_meta["agentrel/decision"]`.
 
+**Pin what the servers say about their tools.** The model follows a tool's description, and the server can
+change it at any time. Write the descriptions down, read them, and commit the file:
+
+```bash
+uv run agentrel-gateway pin --config gateway.yaml           # writes tools.lock.json, prints what differs
+uv run agentrel-gateway pin --config gateway.yaml --check   # only compares; exit code 1 if a tool differs
+```
+
+With `tool_definitions: tools.lock.json` in the config the agent gets the text of the file. A tool that its
+server describes otherwise is taken off the list and refused (`tool_changed`), and the platform opens a
+`tool_changed` finding. If the change is meant, pin again, read the diff and restart the gateway. The gateway
+looks every 30 seconds; `/health` lists the tools it refuses
+([ADR-0039](../adr/0039-tool-definitions-a-person-has-read.md)).
+
 Receipts are the same as for HTTP routes. `upstream.status` is 200 when the server answered (a
 tool that reported an error says so in `reason`), and `result_digest` is over the result
 without `_meta`. An enforced server gets the capability token in `_meta["agentrel/token"]`,
@@ -613,6 +670,7 @@ like a monitor's:
 | `receipt_gap` | high | receipts missing for longer than `AGENTREL_RECEIPT_GAP_GRACE_S` (default 300) since a later receipt or a checkpoint showed them missing |
 | `checkpoint_missing` | high | no checkpoint for `AGENTREL_CHECKPOINT_MAX_AGE_S` (default 300) from a gateway that has sent them before |
 | `outcome_unknown` | high | calls of unknown outcome that no reconcile receipt decides `AGENTREL_UNKNOWN_OUTCOME_GRACE_S` (default 900) after they arrived: their route has no `reconcile` lookup, the lookup keeps failing, or the gateway lost its disk. Check them in the system of record |
+| `tool_changed` | high | an MCP server describes a tool otherwise than it was [pinned](#over-mcp). The gateway refuses the tool; the finding clears when it is as pinned again |
 
 The job `gateway.sweep` checks every gateway every five minutes, at once when a chain event is
 stored, when a gap's grace has passed, and when a call of unknown outcome is overdue. When the condition clears (the receipts arrive,

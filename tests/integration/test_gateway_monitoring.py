@@ -15,6 +15,7 @@ from uuid import UUID
 
 import pytest
 from agentrel_cli import demo
+from agentrel_cli.client import ApiError
 from agentrel_guardrails import receipts as rc
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
@@ -73,8 +74,11 @@ CALLS = [
 ]
 
 
-def _production(prod, *, hide=(), span_args=None, extra_attrs=None, close=True, calls=CALLS, unknown=None):
-    """One production turn: the agent's spans, and the gateway's receipts for the same trace."""
+def _production(
+    prod, *, hide=(), span_args=None, extra_attrs=None, close=True, calls=CALLS, unknown=None, elsewhere=None
+):
+    """One production turn: the agent's spans, and the gateway's receipts for the same trace. `elsewhere`:
+    tool -> the chain of another gateway that signs it, and the list its receipt goes to."""
     at = datetime.now(UTC) - timedelta(seconds=5)
     tid, root = secrets.token_hex(16), secrets.token_hex(8)
     spans = [
@@ -92,8 +96,9 @@ def _production(prod, *, hide=(), span_args=None, extra_attrs=None, close=True, 
     envelopes = []
     for i, (tool, args) in enumerate(calls):
         sid, call_id = secrets.token_hex(8), f"call-{i}-{tid[:6]}"
-        envelopes.append(
-            prod["chain"].call(
+        chain, signed = (elsewhere or {}).get(tool, (prod["chain"], envelopes))
+        signed.append(
+            chain.call(
                 {
                     "mode": "enforce",
                     "act": {"agent_id": "customer-service", "credential_id": "cs-agent"},
@@ -132,7 +137,7 @@ def _production(prod, *, hide=(), span_args=None, extra_attrs=None, close=True, 
             }
         )
     if close:
-        envelopes.append(prod["chain"].close({"trace_id": tid}, calls=len(calls)))
+        envelopes.append(prod["chain"].close({"trace_id": tid}, calls=len(envelopes)))
     out = prod["gw"].post("/tool-receipts", {"envelopes": envelopes})
     assert {x["status"] for x in out["results"]} == {"accepted"}, out["results"]
     prod["api"].post("/traces/ingest", {"spans": spans, "agent_version_id": prod["version"]})
@@ -296,6 +301,34 @@ def test_a_checkpoint_that_stops_arriving_opens_a_finding(prod, worker, monkeypa
     health.sweep()
     assert api.get(f"/findings/{f['id']}")["evidence"]["cleared_at"]
     assert api.get(f"/gateways/{prod['reg']['id']}")["health"]["status"] == "ok"
+
+
+def test_a_tool_that_is_not_as_pinned_opens_a_finding_until_it_is_again(prod, worker):
+    """The gateway names it in a checkpoint (ADR-0039); no call has to be made for it."""
+    chain, page = prod["chain"], f"/gateways/{prod['reg']['id']}"
+    start = datetime.now(UTC) - timedelta(minutes=4)
+
+    def checkpoint(minute: int, changed=None) -> list:
+        sent = chain.checkpoint(at=start + timedelta(minutes=minute), tools_changed=changed)
+        out = prod["gw"].post("/tool-receipts", {"envelopes": [sent]})
+        assert out["results"][0]["status"] == "accepted", out
+        worker.drain()
+        return _gateway_findings(prod["api"], "tool_changed")
+
+    assert checkpoint(0) == []
+    changed = {"search_knowledge_base": ["description"]}
+    (f,) = checkpoint(1, changed)
+    assert (
+        f["severity"] == "high"
+        and "search_knowledge_base" in f["title"]
+        and f["evidence"]["tools"] == changed
+    )
+    assert prod["api"].get(page)["chain"]["tools_changed"] == changed
+    (same,) = checkpoint(2, changed)
+    assert same["id"] == f["id"] and not same["evidence"].get("cleared_at")
+    (cleared,) = checkpoint(3)
+    assert cleared["id"] == f["id"] and cleared["evidence"]["cleared_at"] and cleared["status"] == "open"
+    assert prod["api"].get(page)["chain"]["tools_changed"] == {}
 
 
 def test_the_periodic_sweep_is_scheduled(prod):
@@ -629,3 +662,87 @@ def test_a_finding_clears_only_on_a_verified_reconciliation_that_agrees(prod, wo
         if x["kind"] == "outcome_unknown" and not x["evidence"].get("cleared_at")
     ]
     assert open_
+
+
+# ------------------------------------------------------------------ copies of one gateway (ADR-0041)
+
+
+@pytest.fixture
+def copy(prod, client):
+    key = Ed25519PrivateKey.generate()
+    body = {
+        "name": "cs-gateway-b",
+        "agent": "customer-service",
+        "copy_of": "cs-gateway",
+        "keys": [{"key_id": "cs-gateway-b/1", "public_key": rc.public_key_b64(key), "custody": "file"}],
+    }
+    reg = prod["api"].post("/gateways", body)
+    assert reg["copy_of"] == "cs-gateway"
+    chain = rc.ReceiptChain("cs-gateway-b", "cs-gateway-b/1", key)
+    return {**prod, "gw": api_for(client, reg["api_key"]), "reg": reg, "chain": chain, "key": key}
+
+
+def test_a_trace_is_matched_to_the_copy_that_signed_it(prod, copy, worker):
+    """The agent version declares `cs-gateway`; a session its copy served is in the copy's chain."""
+    api = prod["api"]
+    mine, others = _production(prod), _production(copy)
+    worker.drain()
+    for tid, name in ((mine, "cs-gateway"), (others, "cs-gateway-b")):
+        e, checks = _check(api, tid)
+        m = checks["trace_receipt_match"]
+        assert e["status"] == "passed" and m["status"] == "PASS" and m["evidence"]["gateway"] == name
+        assert checks["tool_called"]["trust"] == "authenticated"
+    hidden = _production(copy, hide=("lookup_order",))  # a copy's receipts contradict a trace too
+    worker.drain()
+    _, checks = _check(api, hidden)
+    assert checks["trace_receipt_match"]["status"] == "FAIL"
+
+
+def test_a_session_that_went_through_two_copies_is_not_decided(prod, copy, worker):
+    api = prod["api"]
+    tid = _production(prod)
+    stray = copy["chain"].call(_payload(copy["chain"], tid))  # signed for the trace, and in no span
+    worker.drain()
+    e, checks = _check(api, tid)
+    assert checks["trace_receipt_match"]["status"] == "PASS"
+    assert copy["gw"].post("/tool-receipts", {"envelopes": [stray]})["results"][0]["status"] == "accepted"
+    worker.drain()
+    e, checks = _check(api, tid)
+    m = checks["trace_receipt_match"]
+    assert e["revision"] == 2 and m["status"] == "FAIL"  # a call the agent left out is one, whoever signed it
+    assert m["evidence"]["copies"] == ["cs-gateway", "cs-gateway-b"]
+
+
+def test_a_receipt_of_the_other_copy_that_comes_late_takes_a_false_alarm_back(prod, copy, worker):
+    """The same seq in both chains: the second check must not be taken for the first."""
+    api = prod["api"]
+    first = copy["chain"].call(_payload(copy["chain"], "f" * 32))
+    assert copy["gw"].post("/tool-receipts", {"envelopes": [first]})["results"][0]["status"] == "accepted"
+    late = []
+    tid = _production(prod, elsewhere={"lookup_order": (copy["chain"], late)})
+    (envelope,) = late
+    worker.drain()
+    e, checks = _check(api, tid)
+    assert checks["trace_receipt_match"]["status"] == "FAIL"  # closed, and a span has no receipt
+    assert copy["gw"].post("/tool-receipts", {"envelopes": [envelope]})["results"][0]["status"] == "accepted"
+    worker.drain()
+    e, checks = _check(api, tid)
+    m = checks["trace_receipt_match"]
+    assert e["revision"] == 2 and m["status"] == "INCONCLUSIVE" and "2 copies" in m["reason"], m
+    assert checks["tool_called"]["trust"] == "self_reported"
+
+
+def test_what_a_copy_may_be_registered_as(prod, copy):
+    api = prod["api"]
+    key = rc.public_key_b64(Ed25519PrivateKey.generate())
+    body = {
+        "name": "x",
+        "agent": "customer-service",
+        "keys": [{"key_id": "x/1", "public_key": key, "custody": "file"}],
+    }
+    for of, said in (("nobody", "has no gateway named"), ("cs-gateway-b", "is itself a copy")):
+        with pytest.raises(ApiError, match=said) as refused:
+            api.post("/gateways", {**body, "copy_of": of})
+        assert refused.value.status == 422
+    listed = {g["name"]: g["copy_of"] for g in api.get("/gateways")}
+    assert listed == {"cs-gateway": None, "cs-gateway-b": "cs-gateway"}

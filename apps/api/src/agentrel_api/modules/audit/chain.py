@@ -122,7 +122,7 @@ def sign_head(db: Session, workspace_id: UUID) -> AuditCheckpoint | None:
 
 def sweep() -> None:
     """Signs every workspace's log that grew since its last checkpoint. Hourly (workers/runner)."""
-    if attestation.signer() is None:
+    if not attestation.configured():
         return
     with session_scope() as db:
         workspaces = db.scalars(select(AuditLink.workspace_id).where(AuditLink.seq == 1)).all()

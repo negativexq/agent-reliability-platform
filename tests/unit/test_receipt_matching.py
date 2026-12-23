@@ -384,7 +384,9 @@ def test_an_evaluation_run_checks_the_tool_path_again_on_reconciled_calls(monkey
     outcome = ExecutionOutcome("failed", TRACE, outputs=["iade edildi"], spans=spans, context=ctx)
     outcome.results = [run_assertion(Assertion.model_validate(a), ctx, "high") for a in case["assertions"]]
     assert [r.status for r in outcome.results] == ["FAIL", "PASS"]
-    monkeypatch.setattr(service, "_receipts_for", lambda *a: (receipts, set(), None, []))
+    monkeypatch.setattr(
+        service, "_receipts_for", lambda *a: ({"receipts": receipts, "gateway": "cs-gateway"}, False)
+    )
     monkeypatch.setattr(service.get_settings(), "receipt_wait_s", 0)
     service.add_receipt_evidence(outcome, case, None, "cs-gateway")
     called, contains, match = outcome.results

@@ -26,6 +26,10 @@ WHY = "it sends card numbers to the log"
 
 @pytest.fixture
 def live(api, worker, shop):  # noqa: F811
+    return go_live(api, worker, shop)
+
+
+def go_live(api, worker, shop):  # noqa: F811
     """5.1.1 passed and serves production; its signed decision is outside."""
     api.request("PATCH", "/environments/production", json={"require_approved_tests": False})
     policy = api.post("/policies", {"yaml": POLICY})["latest"]["id"]

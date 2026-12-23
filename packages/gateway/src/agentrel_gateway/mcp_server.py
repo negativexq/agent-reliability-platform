@@ -2,10 +2,10 @@
 eras (2026-07-28 single requests and the older `initialize` sessions), JSON answers.
 
 `tools/list` offers the configured tools of the MCP servers behind the gateway, as those
-servers describe them. `tools/call` goes through the same path as `POST /tools/{tool}`: the
-guardrail decides, the gateway calls the server in its own name, and a receipt is signed
-whatever the outcome. A refusal or a failed call is a result with `isError`; every result
-carries `_meta["agentrel/receipt"]` and `_meta["agentrel/decision"]`.
+servers describe them or as they were pinned (pins.py). `tools/call` goes through the same
+path as `POST /tools/{tool}`: the guardrail decides, the gateway calls the server in its own
+name, and a receipt is signed whatever the outcome. A refusal or a failed call is a result
+with `isError`; every result carries `_meta["agentrel/receipt"]` and `_meta["agentrel/decision"]`.
 
 The agent authenticates with its gateway credential (`Authorization: Bearer`) on every
 request and names its session with `X-Session-Id` or `_meta["agentrel/session_id"]`. Trace
@@ -90,7 +90,9 @@ def build(gw: ToolGateway) -> Server[Any]:
         offered: list[types.Tool] = []
         for upstream in gw.mcp.values():
             try:
-                offered.extend(await upstream.tools(headers))
+                listed = await upstream.tools(headers)
+                # log_only holds nothing back: the agent sees what it would see without the gateway
+                offered.extend(upstream.offered(listed) if gw.config.mode == "enforce" else listed)
             except UpstreamError as exc:
                 # one server down leaves the others' tools on offer
                 log.warning("MCP server %s: tools not listed: %s", upstream.name, exc.message)

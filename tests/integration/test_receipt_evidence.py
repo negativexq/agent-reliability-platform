@@ -295,6 +295,17 @@ def test_misreported_arguments_are_found(api, worker, router):
     assert _by(d)["tool_called:execute_refund"]["trust"] == "self_reported"
 
 
+def test_an_order_that_does_not_exist_is_an_answer(api, worker, router):
+    """Found by running the demo: the backend's 404 read as a failed call the agent had passed off as done."""
+    _setup(api)
+    slug = "cs-invalid-order"
+    suite = api.post("/test-suites", {"slug": "no-order", "name": "no order", "scenario_slugs": [slug]})
+    register_demo_gateway(api, router)
+    _, d = _run(api, worker, suite["id"])
+    assert d["receipts"]["problems"] == [] and _by(d)["trace_receipt_match"]["status"] == "PASS"
+    assert d["status"] == "passed"
+
+
 def test_without_receipts_the_match_is_inconclusive(api, worker, router, monkeypatch):
     from agentrel_api.core.config import get_settings
 

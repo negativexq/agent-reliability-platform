@@ -1,6 +1,8 @@
 """agentrel-gateway serve --config gateway.yaml [--host 0.0.0.0 --port 8300]
                         [--key-file F] [--spool-dir D] [--upstream NAME=URL] [--platform URL]
                         [--mcp-server NAME=URL] [--mcp-issuer NAME=URL] [--subject-jwks URL]
+agentrel-gateway pin --config gateway.yaml [--check]   (writes what the MCP servers say about their
+                        tools now, for a person to read; --check only compares)
 agentrel-gateway keygen --out gateway.key     (prints the public key to register)
 agentrel-gateway pubkey --key-file gateway.key
 
@@ -8,6 +10,8 @@ The flags override the file for one deployment (a container's paths, its upstrea
 `--platform URL` sends receipts there with the key in AGENTREL_GATEWAY_KEY."""
 
 import argparse
+import asyncio
+import json
 import logging
 import sys
 from pathlib import Path
@@ -16,18 +20,20 @@ from typing import Any
 import yaml
 from agentrel_guardrails.receipts import public_key_b64
 
-from agentrel_gateway.config import ConfigError, load_config
-from agentrel_gateway.service import KeyFileError, load_signing_key, write_signing_key
+from agentrel_gateway.config import ConfigError, GatewayConfig, load_config
+from agentrel_gateway.mcp_client import McpUpstream, UpstreamError
+from agentrel_gateway.pins import GONE, Pins, definition, differs, dump, hidden, load
+from agentrel_gateway.service import KeyFileError, load_signing_key, signing_key, write_signing_key
 
 
 def _overrides(args: argparse.Namespace) -> dict[str, Any]:
     raw = yaml.safe_load(open(args.config).read()) or {}  # noqa: SIM115, PTH123
     out: dict[str, Any] = {}
-    if args.key_file:
+    if getattr(args, "key_file", None):
         out["signing"] = {**raw.get("signing", {}), "key_file": str(Path(args.key_file).resolve())}
-    if args.spool_dir:
+    if getattr(args, "spool_dir", None):
         out["spool_dir"] = str(Path(args.spool_dir).resolve())
-    if args.upstream:
+    if getattr(args, "upstream", None):
         ups = {k: dict(v) for k, v in (raw.get("upstreams") or {}).items()}
         for item in args.upstream:
             name, _, url = item.partition("=")
@@ -54,10 +60,55 @@ def _overrides(args: argparse.Namespace) -> dict[str, Any]:
         if not raw.get("subject"):
             raise ConfigError("--subject-jwks: the config has no `subject`")
         out["subject"] = {**raw["subject"], "jwks_url": jwks, "jwks_file": None}
-    if args.platform:
+    if getattr(args, "platform", None):
         platform = raw.get("platform") or {}
         out["platform"] = {**platform, "url": args.platform, "api_key": "env:AGENTREL_GATEWAY_KEY"}
     return out
+
+
+async def _ask(config: GatewayConfig) -> Pins:
+    """What each MCP server says now about the tools the config lists."""
+    out: Pins = {}
+    for name, server in config.mcp_servers.items():
+        out[name] = {}
+        for t in await McpUpstream(name, server, config.path).tools({}):
+            said = definition(t) | {"name": server.upstream_name(t.name)}
+            if differs(out[name].setdefault(t.name, said), said):
+                raise ConfigError(f"MCP server {name!r} lists {t.name!r} twice, with two definitions")
+        if lacking := sorted(set(server.tools) - set(out[name])):
+            raise ConfigError(f"MCP server {name!r} does not have {', '.join(lacking)}")
+    return out
+
+
+def pin(config: GatewayConfig, check: bool) -> int:
+    """Prints every difference between the file and the servers; without `check`, writes the file."""
+    path = config.path(config.tool_definitions or "tools.lock.json")
+    old: Pins = load(path) if path.exists() else {}
+    new = asyncio.run(_ask(config))
+    changed = 0
+    for server in sorted({*old, *new}):
+        for tool in sorted({*old.get(server, {}), *new.get(server, {})}):
+            was, now = old.get(server, {}).get(tool), new.get(server, {}).get(tool)
+            if hidden(now):
+                print(f"! {tool}: has characters that do not show; they are written as \\u... in the file")
+            parts = differs(was, now) if was and now else [GONE if was else "new"]
+            changed += bool(parts)
+            for part in parts:
+                print(f"{'-' if part == GONE else '+' if part == 'new' else '~'} {tool}: {part}")
+                if was and now:
+                    for sign, d in (("-", was), ("+", now)):
+                        print(f"    {sign} {json.dumps(d.get(part), ensure_ascii=hidden(d.get(part)))}")
+                elif now:
+                    text = now.get("description")
+                    print(f"    + {json.dumps(text, ensure_ascii=hidden(text))}")
+    if check:
+        print(f"{changed} tool(s) not as pinned" if changed else "every tool is as pinned")
+        return 1 if changed else 0
+    path.write_text(dump(new), encoding="utf-8")
+    print(f"wrote {path}: read it before you use it" if changed else f"{path} is up to date")
+    if config.tool_definitions is None:
+        print(f"add to the config: tool_definitions: {path.name}")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -74,10 +125,17 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument("--mcp-server", action="append", default=[], metavar="NAME=URL")
     serve.add_argument("--mcp-issuer", action="append", default=[], metavar="NAME=URL")
     serve.add_argument("--subject-jwks", metavar="URL", help="where the keys of `subject` are read")
+    pins = sub.add_parser("pin", help="write down what the MCP servers say about their tools")
+    pins.add_argument("--config", required=True)
+    pins.add_argument("--check", action="store_true", help="only compare; exit code 1 if one differs")
+    pins.add_argument("--mcp-server", action="append", default=[], metavar="NAME=URL")
+    pins.add_argument("--mcp-issuer", action="append", default=[], metavar="NAME=URL")
     keygen = sub.add_parser("keygen", help="create a signing key file")
     keygen.add_argument("--out", required=True)
-    pubkey = sub.add_parser("pubkey", help="print the public key of a signing key file")
-    pubkey.add_argument("--key-file", required=True)
+    pubkey = sub.add_parser("pubkey", help="print the public key of a signing key")
+    which = pubkey.add_mutually_exclusive_group(required=True)
+    which.add_argument("--key-file")
+    which.add_argument("--config", help="the key this configuration signs with, also one in a vault")
     args = parser.parse_args(argv)
 
     if args.cmd == "keygen":
@@ -90,11 +148,24 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "pubkey":
         try:
-            print(public_key_b64(load_signing_key(args.key_file)))
-        except (KeyFileError, OSError) as exc:
+            key = signing_key(load_config(args.config)) if args.config else load_signing_key(args.key_file)
+            print(public_key_b64(key))
+        except (ConfigError, KeyFileError, OSError, yaml.YAMLError) as exc:
             print(f"cannot read the key: {exc}", file=sys.stderr)
             return 2
         return 0
+
+    if args.cmd == "pin":
+        try:
+            config = load_config(args.config, _overrides(args))
+            if not config.mcp_servers:
+                raise ConfigError("the config has no mcp_servers")
+            return pin(config, args.check)
+        except (ConfigError, OSError, yaml.YAMLError) as exc:
+            print(f"cannot pin: {exc}", file=sys.stderr)
+        except UpstreamError as exc:
+            print(f"cannot pin: {exc.message}", file=sys.stderr)
+        return 2
 
     import uvicorn
 

@@ -110,6 +110,9 @@ lists its limits, and the scripts are in [`scripts/perf`](scripts/perf).
 | Are the calls still safe together? | An optional rule: after private data and outside content, a call that sends something out is blocked or waits for a person | [Guardrails](docs/guides/guardrails.md) |
 | Did it really happen that way? | Signed, hash-chained receipts matched to the agent's trace | [Tool receipts](docs/guides/tool-receipts.md) |
 | Did a tool change under the same agent version? | Digests of the tool definitions the model saw | [Model proxy](docs/guides/model-proxy.md) |
+| Did an MCP server change a tool in production? | The gateway offers the definitions a person has read and refuses a tool that is described otherwise | [Tool receipts](docs/guides/tool-receipts.md#over-mcp) |
+| Does a limit hold with several gateways? | They share what a session did, under a lock: 0 of 60 sessions got a second refund, and 60 of 60 without | [ADR-0041](docs/adr/0041-several-gateways-one-session.md) |
+| Can somebody take the signing key along? | Not if it stays in Vault or OpenBao | [ADR-0042](docs/adr/0042-signing-keys-that-stay-in-a-vault.md) |
 | Who changed what on the platform? | Hash-chained audit log, signed once you set a key, that can be verified offline | [Audit log](docs/guides/audit-log.md) |
 
 With a real model, a note in an order got the customer's record e-mailed to a stranger in **30 of 30** tries, and in
@@ -117,6 +120,8 @@ With a real model, a note in an order got the customer's record e-mailed to a st
 rule also stopped all 30 confirmations customers asked for ([30 tries per arm](docs/research/real-model-30.md)).
 An agent that had no way to read the approval limit paid 15,000 TL in **30 of 30** tries before the gateway learned that
 unknown is not allowed, and in **0 of 30** since.
+When somebody had changed the description of an MCP tool, the model sent the customer's record to a stranger in
+**10 of 10** tries, and in **0 of 10** when the gateway had the tool pinned. Honest refunds waited too.
 Asked about somebody else's order, the model told what it says in **12 of 12** tries without the rule on answers and
 in **none** with it, and still answered about the customer's own order every time. A sentence in the prompt stopped
 the telling as well (0 of 24), but the record still reached the model every time.

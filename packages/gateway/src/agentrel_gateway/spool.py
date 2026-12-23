@@ -17,6 +17,7 @@ Files in the spool directory:
 
 import asyncio
 import base64
+import fcntl
 import json
 import logging
 import os
@@ -48,6 +49,14 @@ class Spool:
         self.before_compact = before_compact
         self.dir = Path(directory)
         self.dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        # two processes writing one chain would fork it; the lock goes with the process
+        self._held = open(self.dir / "in-use", "a")  # noqa: SIM115
+        try:
+            fcntl.lockf(self._held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except (BlockingIOError, PermissionError) as exc:
+            raise SpoolError(
+                f"{self.dir} is in use by another gateway: each needs its own spool_dir"
+            ) from exc
         self.file = self.dir / "spool.jsonl"
         self.file.touch(mode=0o600, exist_ok=True)
         self._set_aside_torn_tail()

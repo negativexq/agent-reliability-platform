@@ -4,10 +4,10 @@ signs a receipt for every call, whatever the decision. A tool is an HTTP route o
 MCP server (`mcp_servers`); the agent may call either over HTTP (`POST /tools/{tool}`) or MCP
 (`/mcp`), and both go through `invoke`.
 
-Order of a call: authenticate → decide → if only an approval is missing, read it from the system
-of record and decide again → call upstream (unless refused in `enforce` mode) → record facts from the
-answer → sign the receipt and write it to the spool → answer the agent. If the spool cannot be
-written the gateway stops taking calls: no call may happen without a receipt.
+Order of a call: authenticate → decide → if a fact the policy asks for is missing, or only an approval,
+read it from the system of record and decide again → call upstream (unless refused in `enforce`
+mode) → record facts from the answer → sign the receipt and write it to the spool → answer the
+agent. If the spool cannot be written the gateway stops taking calls: no call may happen without a receipt.
 
 State per session (facts, identity, counters) is kept in memory: run one gateway process per
 agent deployment, or the counters split between processes.
@@ -25,8 +25,9 @@ import os
 import re
 import stat
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID, uuid4
@@ -47,13 +48,15 @@ from agentrel_guardrails import receipts as rc
 from agentrel_guardrails.approvals import effective_status
 from agentrel_guardrails.engine import UNKNOWN_TENANT
 from agentrel_guardrails.tokens import issue as issue_token
+from agentrel_guardrails.vault import Signer, SignerUnavailable, VaultSigner
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from agentrel_gateway.config import ApprovalLookup, ConfigError, GatewayConfig, McpTool, Route, resolve
 from agentrel_gateway.intents import Intents, Unresolved
 from agentrel_gateway.mcp_client import McpUpstream, UpstreamError
+from agentrel_gateway.pins import for_config as pinned_definitions
 from agentrel_gateway.proof import ProofChecker
-from agentrel_gateway.remembered import Past, Remembered
+from agentrel_gateway.remembered import Past, Remembered, SessionBusy
 from agentrel_gateway.spool import Record, Spool, SpoolError
 from agentrel_gateway.subject import Subject, SubjectRefused, Verifier
 
@@ -119,6 +122,26 @@ def load_signing_key(path: str | os.PathLike[str]) -> Ed25519PrivateKey:
     if len(seed) != 32:
         raise KeyFileError(f"{path}: an Ed25519 seed is 32 bytes")
     return rc.private_key_from_seed(seed)
+
+
+def signing_key(config: GatewayConfig) -> Signer:
+    """The configured key. Raises KeyFileError, ConfigError and OSError (`SignerUnavailable`)."""
+    if (v := config.signing.vault) is None:
+        assert config.signing.key_file is not None
+        return load_signing_key(config.path(config.signing.key_file))
+    try:
+        return VaultSigner(
+            v.url,
+            v.key,
+            key_version=v.key_version,
+            token=resolve(v.token) if v.token else None,
+            token_file=config.path(v.token_file) if v.token_file else None,
+            mount=v.mount,
+            namespace=v.namespace,
+            allow_http=v.allow_http,
+        )
+    except ValueError as exc:
+        raise ConfigError(f"signing: {exc}") from exc
 
 
 def write_signing_key(path: str | os.PathLike[str]) -> str:
@@ -272,10 +295,11 @@ class ToolGateway:
             load_policy(config.path(config.policy).read_text()), token_key=self.token_key
         )
         self.policy_digest = policy_digest(self.engine.policy)
+        self._facts_make_sense()
         self.credentials = {resolve(a.token): a for a in config.agents}
         self.subjects = None
         if (users := config.subject) is not None:
-            folder = config.path(config.spool_dir) / "proofs"
+            folder = config.path(config.shared_dir or config.spool_dir) / "proofs"
             proofs = ProofChecker(users.proof, [*users.algorithms], folder) if users.proof else None
             self.subjects = Verifier(users, config.path, subject_transport, proofs)
         if self.subjects is None and (
@@ -288,8 +312,9 @@ class ToolGateway:
             name: {h: resolve(v) for h, v in u.headers.items()} for name, u in config.upstreams.items()
         }
         self.platform_key = resolve(config.platform.api_key) if config.platform else None
+        pins = pinned_definitions(config)
         self.mcp = {
-            name: McpUpstream(name, server, config.path, mcp_transport)
+            name: McpUpstream(name, server, config.path, mcp_transport, pins[name] if pins else None)
             for name, server in config.mcp_servers.items()
         }
         # each MCP tool the agent may call: its server and options
@@ -304,24 +329,64 @@ class ToolGateway:
         self._reconciling = asyncio.Lock()
         self.spool = Spool(config.path(config.spool_dir), before_compact=self.intents.forget)
         seq, prev = self.spool.head()
-        key = load_signing_key(config.path(config.signing.key_file))
+        key = signing_key(config)
         self.chain = rc.ReceiptChain(config.gateway_id, config.signing.key_id, key, seq=seq, prev=prev)
         for name, tool in self.engine.policy.tools.items():
             # the keys a session used are kept on disk
             if tool.idempotency is not None and tool.idempotency.key_arg in self._secret_args(name):
                 raise ConfigError(f"tool {name!r}: its idempotency key cannot be a secret argument")
-        self.remembered = Remembered(config.path(config.spool_dir), self.engine.policy, config.session_idle_s)
+        self.shared = config.shared_dir is not None
+        self.remembered = Remembered(
+            config.path(config.shared_dir or config.spool_dir),
+            self.engine.policy,
+            config.session_idle_s,
+            shared=self.shared,
+        )
         # end users in receipts: hashed with a key, so an e-mail address or number cannot be guessed
-        self._user_key = hmac.digest(key.private_bytes_raw(), b"agentrel end user", "sha256")
+        if config.user_key:
+            secret = resolve(config.user_key).encode()
+        else:
+            assert isinstance(key, Ed25519PrivateKey)  # the config asks for a user_key otherwise
+            secret = key.private_bytes_raw()
+        if len(secret) < 16:
+            raise ConfigError("user_key is shorter than 16 bytes")
+        self._user_key = hmac.digest(secret, b"agentrel end user", "sha256")
         self.recovered = self._recover()
         self._start()
         self.lock = asyncio.Lock()
         self.broken: str | None = None
+        self.no_signer: str | None = None  # why the last checkpoint could not be signed
         # one session per agent credential and session id: an id the agent picks is not a
         # boundary, so another credential sending it starts its own session
         self.sessions: dict[tuple[str, str], Session] = {}
         self.clock = time.monotonic
+        self.told: dict[str, list[str]] = {}  # the changed tools the last checkpoint named
         self.rejected = 0  # envelopes the platform refused (logged, dropped from the spool)
+
+    def _facts_make_sense(self) -> None:
+        policy = self.engine.policy
+        used = [
+            fact
+            for t in policy.tools.values()
+            for fact in (
+                t.ownership and t.ownership.fact,
+                t.tenant and t.tenant.fact,
+                *(
+                    c.fact
+                    for c in (*t.constraints, *t.escalate_when, *(t.approval.when if t.approval else []))
+                ),
+            )
+            if fact
+        ]
+        for path, source in self.config.facts.items():
+            if not any(_under(path, fact) for fact in used):
+                raise ConfigError(f"fact {path!r}: no rule of the policy asks for it")
+            t = policy.tools.get(source.tool)
+            acts = t is None or t.labels is None or {"changes_state", "external_comms"} & set(t.labels)
+            if source.tool not in self.config.tools and (t is None or acts or t.critical):
+                raise ConfigError(  # a GET is a read by itself; what an MCP tool does, only the policy says
+                    f"fact {path!r}: the policy does not say with `labels` that {source.tool!r} only reads"
+                )
 
     # ------------------------------------------------------------------ the agent
 
@@ -344,13 +409,33 @@ class ToolGateway:
         key = (cred.credential_id, sid)
         session = self.sessions.get(key)
         if session is None:
-            past = self.remembered.load(*key)
+            # shared, it is read each time a call is decided (`_turn`)
+            past = Past() if self.shared else self.remembered.load(*key)
             session = Session(sid, guard=past.guard, user=past.user, known=past.known)
             self.sessions[key] = session
         else:
             self.remembered.used(*key)
         session.used = now
         return session
+
+    @contextlib.contextmanager
+    def _turn(self, cred: Any, session: Session) -> Iterator[None]:
+        """The session as every gateway knows it, for as long as it takes to decide and `_keep` it. Nothing
+        is awaited inside. Raises SessionBusy."""
+        with self.remembered.turn(cred.credential_id, session.id):
+            if self.shared:
+                past = self.remembered.load(cred.credential_id, session.id)
+                g, now = session.guard, past.guard
+                # what this gateway knows is in the file too, unless another one found the file idle
+                g.calls, g.idempotency = {**g.calls, **now.calls}, {**g.idempotency, **now.idempotency}
+                g.taint = {**g.taint, **now.taint}
+                session.user, session.known = past.user or session.user, session.known and past.known
+            yield
+
+    def _keep(self, cred: Any, session: Session, tool: str) -> None:
+        """What the session did, before the call goes out. Raises SpoolError."""
+        self.engine.saw(tool, session.guard)
+        self.remembered.save(cred.credential_id, session.id, session.past())
 
     def _context(
         self, headers: Mapping[str, str], session: Session, meta: Mapping[str, Any] | None = None
@@ -515,6 +600,46 @@ class ToolGateway:
             "binding_digest": a.get("binding_digest"),
             "expires_at": a.get("expires_at"),
         }
+
+    async def _read_fact(
+        self,
+        path: str,
+        args: Mapping[str, Any],
+        headers: Mapping[str, str],
+        session: Session,
+    ) -> dict[str, Any]:
+        """Asks the system of record for a fact, as the agent could have. The answer goes to the observer
+        and not to the agent. What cannot be read stays unknown, and the policy refuses as before."""
+        source = self.config.facts[path]
+        wanted = source.args or {name: name for name in _PLACEHOLDER.findall(path)}
+        given = {param: args.get(arg) for param, arg in wanted.items()}
+        out: dict[str, Any] = {
+            "tool": source.tool,
+            "status": None,
+            "result_digest": None,
+            "attestation": None,
+        }
+        try:
+            if (route := self.config.tools.get(source.tool)) is not None:
+                r = await self._upstream(route, given, headers, None)
+                out |= {"status": r.status_code, "result_digest": _digest_of_body(r.content)}
+                payload = r.json() if r.is_success else None
+            else:
+                if None in given.values():
+                    return out
+                upstream, _ = self.mcp_tools[source.tool]
+                if (held := await self._as_pinned(upstream, source.tool, headers)) is not None:
+                    log.warning("a fact was not read: %s", held[0].reason)
+                    return out
+                result = await upstream.call(source.tool, given, {}, headers)
+                out |= {"status": 200, "result_digest": _result_digest(result)}
+                payload = None if result.is_error else _result_payload(result)
+        except (httpx.HTTPError, UpstreamError, KeyError, ValueError) as exc:
+            log.warning("a fact could not be read with %s: %s", source.tool, type(exc).__name__)
+            return out
+        if payload is not None:
+            self._observe(source.tool, given, payload, session)
+        return out
 
     # ------------------------------------------------------------------ receipts
 
@@ -688,16 +813,28 @@ class ToolGateway:
                 raise SpoolError(self.broken)
             saved = (self.chain.seq, self.chain.prev)
             rid = receipt_id or uuid4()
+            sign: Callable[[], dict[str, Any]]
             if body.get("kind") == "close":
-                envelope = self.chain.close(
-                    body["context"], calls=body["calls"], last_seq=body.get("last_seq"), receipt_id=rid
+                sign = partial(
+                    self.chain.close,
+                    body["context"],
+                    calls=body["calls"],
+                    last_seq=body.get("last_seq"),
+                    receipt_id=rid,
                 )
             elif body.get("kind") == "reconcile":
-                envelope = self.chain.reconcile(
-                    {k: v for k, v in body.items() if k != "kind"}, receipt_id=rid
+                sign = partial(
+                    self.chain.reconcile, {k: v for k, v in body.items() if k != "kind"}, receipt_id=rid
                 )
             else:
-                envelope = self.chain.call(body, receipt_id=rid)
+                sign = partial(self.chain.call, body, receipt_id=rid)
+            try:
+                envelope = await self._signature(sign)
+            except SignerUnavailable as exc:
+                # the call may have been made: its intent is on disk, and the next start signs it
+                stopped = SpoolError(str(exc))
+                self._stop(stopped)
+                raise stopped from exc
             try:
                 offset = self.spool.write(Record("receipt", self.chain.seq, self.chain.prev, envelope))
             except SpoolError as exc:
@@ -714,25 +851,93 @@ class ToolGateway:
             raise
         return str(rid)
 
+    async def _signature(self, sign: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+        """Adds one envelope to the chain; under the lock. A key that is elsewhere is asked in a thread, so
+        that the other calls go on. Raises SignerUnavailable, with the chain as it was."""
+        if isinstance(self.chain.key, Ed25519PrivateKey):
+            return sign()
+        head = (self.chain.seq, self.chain.prev)
+        asked = asyncio.ensure_future(asyncio.to_thread(sign))
+        try:
+            return await asyncio.shield(asked)
+        except asyncio.CancelledError:
+            # the thread goes on and would move the chain after the lock is gone
+            with contextlib.suppress(Exception):
+                await asked
+            self.chain.seq, self.chain.prev = head
+            raise
+
     def _stop(self, exc: SpoolError) -> None:
         if not self.broken:
             self.broken = str(exc)
-            log.error("spool write failed, refusing all calls: %s", exc)
+            log.error("a receipt cannot be signed or written, refusing all calls: %s", exc)
 
     async def checkpoint(self) -> None:
         async with self.lock:
             if self.broken:
                 return
-            envelope = self.chain.checkpoint()
+            changed = self.changed_tools()
+            try:
+                envelope = await self._signature(partial(self.chain.checkpoint, tools_changed=changed))
+            except SignerUnavailable as exc:
+                # nothing is lost yet: calls wait for a checkpoint that can be signed (app.py asks again soon)
+                self.no_signer = str(exc)
+                log.error("no signature, refusing calls until there is one: %s", exc)
+                return
+            self.no_signer = None
             try:
                 offset = self.spool.write(Record("checkpoint", self.chain.seq, self.chain.prev, envelope))
             except SpoolError as exc:
                 self._stop(exc)
                 return
+            self.told = changed
         try:
             await self.spool.flushed(offset)
         except SpoolError as exc:
             self._stop(exc)
+
+    async def ask_signer_again(self) -> None:
+        if self.no_signer:
+            await self.checkpoint()
+
+    # ------------------------------------------------------------------ pinned definitions (ADR-0039)
+
+    def changed_tools(self) -> dict[str, list[str]]:
+        return {t: parts for u in self.mcp.values() for t, parts in sorted(u.changed.items())}
+
+    async def watch_tools(self) -> None:
+        """Lists the tools of each server with pins, whether or not an agent asks, and tells the platform
+        in a checkpoint when one has changed or is again as pinned."""
+        for upstream in self.mcp.values():
+            if upstream.pins is not None:
+                try:
+                    await upstream.tools({})
+                except UpstreamError as exc:
+                    log.warning("MCP server %s: definitions not checked: %s", upstream.name, exc.message)
+        if (changed := self.changed_tools()) != self.told:
+            for tool, parts in changed.items():
+                log.error("tool %s is not as pinned (%s): refused until it is read", tool, ", ".join(parts))
+            await self.checkpoint()
+
+    async def _as_pinned(
+        self, upstream: McpUpstream, tool: str, headers: Mapping[str, str]
+    ) -> tuple[Decision, tuple[int, str, str] | None] | None:
+        """A refusal, if the server describes the tool otherwise than a person has read it. If it does not
+        answer, nobody can tell: the call does not go out, and the agent hears of the outage."""
+        if upstream.pins is None:
+            return None
+        rule, error = "tool_changed", None
+        try:
+            await upstream.tools(headers)
+        except UpstreamError as exc:
+            rule, (status, code, _) = "tool_unchecked", _UPSTREAM_ERRORS[exc.kind]
+            error = (status, code, exc.message)
+            why = f"cannot tell whether the tool is still as pinned: {exc.message}"
+        else:
+            if (parts := upstream.changed.get(tool)) is None:
+                return None
+            why = f"the server no longer describes the tool as pinned ({', '.join(parts)})"
+        return Decision("tool", "BLOCK", rule=rule, reason=why[:900], target=tool), error
 
     # ------------------------------------------------------------------ a tool call
 
@@ -756,6 +961,8 @@ class ToolGateway:
             return Outcome(error=(401, "unauthenticated", "unknown agent credential"))
         if self.broken:
             return Outcome(error=(503, "gateway_stopped", STOPPED))
+        if self.no_signer:
+            return Outcome(error=(503, "signer_unavailable", "receipts cannot be signed right now"))
         sid = _text(meta.get(META_SESSION)) or headers.get("x-session-id")
         if not sid:
             return Outcome(error=(400, "session_required", "send X-Session-Id"))
@@ -772,13 +979,23 @@ class ToolGateway:
         subject: Subject | None = None
         refusal: SubjectRefused | None = None
         asked: ExecutionContext | None = None  # what the call was decided with
+        seen: list[str] = []  # what the session had seen before it
         try:
             subject = await self._subject(cred, headers, meta, path)
         except SubjectRefused as exc:
             refusal = exc
+        repinned = await self._as_pinned(mcp[0], tool, headers) if mcp else None
 
         def decide() -> Decision:
-            nonlocal asked
+            with self._turn(cred, session):
+                d = judge()
+                if d.outcome == "ALLOW" and spec is not None:
+                    self._keep(cred, session, tool)
+                return d
+
+        def judge() -> Decision:
+            nonlocal asked, seen
+            seen = sorted(session.guard.taint)
             try:
                 if refusal is not None:
                     raise refusal
@@ -786,6 +1003,8 @@ class ToolGateway:
                 self._same_user(session, subject)
             except SubjectRefused as exc:
                 return Decision("tool", "BLOCK", rule=exc.code, reason=str(exc), target=tool)
+            if repinned is not None:
+                return repinned[0]
             # a verified user counts for the calls that carry the token, not for the session
             mine = subject.principal if subject else {}
             asked = ExecutionContext(
@@ -800,17 +1019,33 @@ class ToolGateway:
             return self.engine.check_tool(tool, arguments, asked, session.guard if session.known else None)
 
         has_rule = self.engine.policy.session_risk is not None
-        seen = sorted(session.guard.taint)
-        decision = decide()
-        if spec and decision.outcome == "REQUIRE_APPROVAL":
-            # looked up only for a call that is allowed but for its approval
-            approval = await self._approval(spec.approval, arguments, headers)
-            if approval is not None:
+        enforce = self.config.mode == "enforce"
+        read: dict[str, dict[str, Any]] = {}  # by the fact's path, each asked for once
+        try:
+            decision = decide()
+            while spec and decision.missing:
+                path_of = next((p for p in self.config.facts if _under(p, decision.missing)), None)
+                if path_of is None or path_of in read:
+                    break
+                read[path_of] = await self._read_fact(path_of, arguments, headers, session)
                 decision = decide()
+            if spec and decision.outcome == "REQUIRE_APPROVAL":
+                # looked up only for a call that is allowed but for its approval
+                approval = await self._approval(spec.approval, arguments, headers)
+                if approval is not None:
+                    decision = decide()
+            if not enforce and spec is not None and decision.outcome != "ALLOW":  # log_only lets it out
+                with self._turn(cred, session):
+                    self._keep(cred, session, tool)
+        except SessionBusy as exc:
+            log.error("a call was not made: %s", exc)
+            return Outcome(error=(503, "session_busy", str(exc)))
+        except SpoolError as exc:
+            self._stop(exc)
+            return Outcome(error=(503, "gateway_stopped", STOPPED))
         outcome, rule, reason = decision.outcome, decision.rule, decision.reason
         if spec is None and outcome == "ALLOW":
             outcome, rule, reason = "BLOCK", "no_route", f"no upstream route for {tool!r}"
-        enforce = self.config.mode == "enforce"
         context = self._context(headers, session, meta)
         rid = uuid4()  # chosen now: the upstream gets it with the call, the intent is filed under it
         receipt: dict[str, Any] = {
@@ -829,6 +1064,8 @@ class ToolGateway:
             "upstream": {"status": None, "latency_ms": None, "result_digest": None, "attestation": None},
             "enforced": bool(spec and spec.enforced),
         }
+        if read:  # left out otherwise, as below
+            receipt["facts_read"] = list(read.values())
         if has_rule:  # left out otherwise: a platform from before stage 4 refuses it
             receipt["session_taint"] = seen
         refused = outcome != "ALLOW" and (enforce or spec is None)
@@ -844,9 +1081,9 @@ class ToolGateway:
             token = issue_token(self.token_key, tool=tool, args=arguments, session=sid)
         if token:
             receipt["token_nonce"] = _token_nonce(token)
-        if not refused:  # also a call that log_only lets out
-            self.engine.saw(tool, session.guard)
-        if refused:
+        if refused and repinned is not None and repinned[1] is not None and rule == repinned[0].rule:
+            done = Outcome(error=repinned[1])
+        elif refused:
             done = Outcome(
                 refusal={
                     "code": "guardrail",
@@ -860,7 +1097,6 @@ class ToolGateway:
             try:
                 # on disk before the call can have an effect; in a thread, so the loop goes on
                 lookup = self._reconcile_entry(route, arguments, headers)
-                self.remembered.save(cred.credential_id, sid, session.past())
                 await asyncio.to_thread(self.intents.open, rid, receipt, lookup)
             except SpoolError as exc:
                 self.broken = str(exc)
@@ -1091,14 +1327,20 @@ class ToolGateway:
 
     def health(self) -> dict[str, Any]:
         return {
-            "status": "stopped" if self.broken else "ok",
+            "status": "stopped" if self.broken else "no_signer" if self.no_signer else "ok",
             "gateway_id": self.config.gateway_id,
             "mode": self.config.mode,
             "seq": self.chain.seq,
             "backlog_bytes": self.spool.backlog(),
             "unresolved": self.unresolved.count(),
             "rejected": self.rejected,
+            "tools_changed": self.changed_tools(),
         }
+
+
+def _under(path: str, fact: str) -> bool:
+    """Whether the policy's fact is one of those under `path`: `orders.{order_id}` has its `.currency`."""
+    return fact == path or fact.startswith(path + ".")
 
 
 def _text(value: Any) -> str | None:

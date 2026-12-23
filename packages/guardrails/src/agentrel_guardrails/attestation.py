@@ -18,6 +18,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 from agentrel_guardrails.receipts import ReceiptError, load_public_key, pae, sign
+from agentrel_guardrails.vault import Signer
 
 PAYLOAD_TYPE = "application/vnd.in-toto+json"
 STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
@@ -57,7 +58,7 @@ def statement(subject_name: str, artifact_digest: str, predicate: Mapping[str, A
     }
 
 
-def sign_statement(stmt: Mapping[str, Any], key_id: str, key: Ed25519PrivateKey) -> dict[str, Any]:
+def sign_statement(stmt: Mapping[str, Any], key_id: str, key: Signer) -> dict[str, Any]:
     return sign(PAYLOAD_TYPE, _serialize(stmt), key_id, key)
 
 
@@ -151,7 +152,7 @@ def open_signed(
     return data, key_id
 
 
-def sign_withdrawals(doc: Mapping[str, Any], key_id: str, key: Ed25519PrivateKey) -> dict[str, Any]:
+def sign_withdrawals(doc: Mapping[str, Any], key_id: str, key: Signer) -> dict[str, Any]:
     return sign(WITHDRAWALS_TYPE, _serialize(doc), key_id, key)
 
 

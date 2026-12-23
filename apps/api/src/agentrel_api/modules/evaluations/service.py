@@ -8,7 +8,7 @@ import time
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select, tuple_, update
+from sqlalchemy import func, or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import distinct_on, insert
 from sqlalchemy.orm import Session
 
@@ -428,23 +428,37 @@ def declared_gateway(guardrail_config: dict[str, Any] | None) -> str | None:
     return gw if isinstance(gw, str) and gw else None
 
 
-def _receipts_for(
-    ws_id: UUID, gateway: str, trace_id: str
-) -> tuple[list[dict[str, Any]], set[str], int, list[int]] | None:
-    """The gateway's receipts for the trace, the tools it last signed as enforced, its verified
-    chain head, and the seqs of its `start` receipts among the trace's (a start names no trace).
-    None when the gateway is not registered."""
+def _receipts_for(ws_id: UUID, gateway: str, trace_id: str) -> tuple[dict[str, Any], bool] | None:
+    """What `match_receipts` needs of the gateway: its receipts for the trace, the tools it last signed as
+    enforced, its verified chain head, and the seqs of its `start` receipts among the trace's (a start
+    names no trace). A copy of the gateway (ADR-0041) signs for the sessions it was given, so the trace is
+    read from the chain it is in. Also whether the gateway has copies, whose receipts may come later than
+    this one's. None when it is not registered."""
     with session_scope() as db:
-        g = db.scalar(select(Gateway).where(Gateway.workspace_id == ws_id, Gateway.name == gateway))
-        if g is None:
+        main = db.scalar(select(Gateway).where(Gateway.workspace_id == ws_id, Gateway.name == gateway))
+        if main is None:
             return None
+        group = {
+            g.id: g
+            for g in db.scalars(select(Gateway).where(or_(Gateway.id == main.id, Gateway.copy_of == main.id)))
+        }
         rows = db.scalars(
             select(ToolReceipt)
-            .where(ToolReceipt.gateway_ref == g.id, ToolReceipt.trace_id == trace_id)
+            .where(ToolReceipt.gateway_ref.in_(group), ToolReceipt.trace_id == trace_id)
             .order_by(ToolReceipt.seq)
         ).all()
-        receipts = [
-            {"seq": r.seq, "kind": r.kind, "payload": r.payload, "attestation": r.attestation} for r in rows
+        signed = sorted({r.gateway_ref for r in rows}, key=lambda ref: group[ref].name)
+        g = group[signed[0]] if len(signed) == 1 else main
+        several = [group[ref].name for ref in signed] if len(signed) > 1 else []
+        receipts: list[dict[str, Any]] = [
+            {
+                "seq": r.seq,
+                "kind": r.kind,
+                "payload": r.payload,
+                "attestation": r.attestation,
+                **({"gateway": group[r.gateway_ref].name} if several else {}),
+            }
+            for r in rows
         ]
         # what the gateway last signed about each tool: enforced at the upstream or not
         latest = db.execute(
@@ -453,9 +467,8 @@ def _receipts_for(
             .order_by(ToolReceipt.tool, ToolReceipt.seq.desc())
             .ext(distinct_on(ToolReceipt.tool))
         ).all()
-        enforced = {t for t, mode, flag in latest if t and flag and mode == "enforce"}
         starts: list[int] = []
-        if receipts:
+        if receipts and not several:
             starts = list(
                 db.scalars(
                     select(ToolReceipt.seq).where(
@@ -466,7 +479,14 @@ def _receipts_for(
                     )
                 )
             )
-        return receipts, enforced, g.verified_seq, starts
+        return {
+            "receipts": receipts,
+            "gateway": g.name,
+            "known_enforced": {t for t, mode, flag in latest if t and flag and mode == "enforce"},
+            "verified_seq": g.verified_seq,
+            "starts": starts,
+            "copies": several,
+        }, len(group) > 1
 
 
 def add_receipt_evidence(outcome: ExecutionOutcome, case: dict[str, Any], ws_id: UUID, gateway: str) -> None:
@@ -476,20 +496,22 @@ def add_receipt_evidence(outcome: ExecutionOutcome, case: dict[str, Any], ws_id:
     deadline = time.monotonic() + get_settings().receipt_wait_s
     while True:
         got = _receipts_for(ws_id, gateway, outcome.trace_id)
-        receipts, enforced, verified, starts = got if got is not None else ([], set(), None, [])
         ev = match_receipts(
             outcome.trace_id,
             outcome.spans,
             outcome.tool_digests,
-            receipts,
-            gateway=gateway,
-            known_enforced=enforced,
-            verified_seq=verified,
-            starts=starts,
+            **(got[0] if got is not None else {"receipts": [], "gateway": gateway}),
+        )
+        elsewhere = (
+            got is not None and got[1] and any(p["kind"] == "span_without_receipt" for p in ev.problems)
         )
         # a call of unknown outcome is reconciled once the restarted gateway asks the system
         # of record: worth the same wait as the closing receipt
-        if got is None or (ev.covered and not ev.awaiting_reconcile) or time.monotonic() >= deadline:
+        if (
+            got is None
+            or (ev.covered and not ev.awaiting_reconcile and not elsewhere)
+            or time.monotonic() >= deadline
+        ):
             break
         time.sleep(0.25)
     if got is None:

@@ -31,6 +31,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from agentrel_guardrails.policy import OUTCOMES
+from agentrel_guardrails.vault import Signer
 
 RECEIPT_TYPE = "application/vnd.agentrel.tool-receipt+json"
 CHECKPOINT_TYPE = "application/vnd.agentrel.gateway-checkpoint+json"
@@ -200,6 +201,16 @@ class _Chained(_Strict):
             raise ValueError("prev is empty exactly for the first receipt (seq 1)")
 
 
+class Lookup(_Strict):
+    """A call the gateway made to the system of record itself: to find out what became of a call, or a
+    fact it had to decide with."""
+
+    tool: Annotated[str, Field(min_length=1, max_length=128)]
+    status: int | None = None
+    result_digest: Digest | None = None
+    attestation: dict[str, Any] | None = None  # the upstream's signature over its answer
+
+
 class CallReceipt(_Chained):
     kind: Literal["call"]
     mode: Literal["enforce", "log_only"]
@@ -219,6 +230,8 @@ class CallReceipt(_Chained):
     # what the session had seen before this call (`reads_private`, `untrusted_input`), when the policy
     # has a `session_risk` rule; [] is nothing, None is no rule
     session_taint: Annotated[list[Short], Field(max_length=8)] | None = None
+    # facts the policy needed and the session had not seen, read by the gateway for this decision
+    facts_read: Annotated[list[Lookup], Field(max_length=20)] | None = None
 
 
 class CloseReceipt(_Chained):
@@ -246,15 +259,6 @@ class StartReceipt(_Chained):
     context: CallContext = CallContext()  # names no execution or trace; never sent
 
 
-class Lookup(_Strict):
-    """The gateway's call to the system of record that found out what became of a call."""
-
-    tool: Annotated[str, Field(min_length=1, max_length=128)]
-    status: int | None = None
-    result_digest: Digest | None = None
-    attestation: dict[str, Any] | None = None  # the upstream's signature over its answer
-
-
 class ReconcileReceipt(_Chained):
     """What became of a call whose answer the gateway never saw (`upstream.unknown`), as the
     system of record told the gateway afterwards. `reconciles` is that call's receipt id;
@@ -277,6 +281,18 @@ class Checkpoint(_Strict):
     seq: int = Field(ge=0)
     digest: Digest | None
     at: AwareDatetime
+    # MCP tools their server no longer describes as pinned, and in which parts (ADR-0039). Left out when
+    # there are none: a platform from before it refuses the field
+    tools_changed: (
+        Annotated[
+            dict[
+                Annotated[str, Field(min_length=1, max_length=64)],
+                Annotated[list[Short], Field(max_length=20)],
+            ],
+            Field(max_length=200),
+        ]
+        | None
+    ) = None
 
     def model_post_init(self, _: Any) -> None:
         if (self.seq == 0) != (self.digest is None):
@@ -309,8 +325,8 @@ def private_key_from_seed(seed: bytes) -> Ed25519PrivateKey:
     return Ed25519PrivateKey.from_private_bytes(seed)
 
 
-def public_key_b64(key: Ed25519PrivateKey | Ed25519PublicKey) -> str:
-    pub = key.public_key() if isinstance(key, Ed25519PrivateKey) else key
+def public_key_b64(key: Signer | Ed25519PublicKey) -> str:
+    pub = key if isinstance(key, Ed25519PublicKey) else key.public_key()
     return base64.b64encode(pub.public_bytes(Encoding.Raw, PublicFormat.Raw)).decode()
 
 
@@ -385,7 +401,7 @@ def envelope_digest(envelope: Mapping[str, Any]) -> str:
     return _digest_of(envelope["payloadType"], _b64decode(envelope["payload"], "payload", "invalid_envelope"))
 
 
-def sign(payload_type: str, payload: bytes, key_id: str, key: Ed25519PrivateKey) -> dict[str, Any]:
+def sign(payload_type: str, payload: bytes, key_id: str, key: Signer) -> dict[str, Any]:
     sig = key.sign(pae(payload_type, payload))
     return {
         "payloadType": payload_type,
@@ -475,7 +491,7 @@ class ReceiptChain:
         self,
         gateway_id: str,
         key_id: str,
-        key: Ed25519PrivateKey,
+        key: Signer,
         *,
         seq: int = 0,
         prev: str | None = None,
@@ -483,7 +499,7 @@ class ReceiptChain:
         self.gateway_id, self.key_id, self.key = gateway_id, key_id, key
         self.seq, self.prev = seq, prev
 
-    def rotate(self, key_id: str, key: Ed25519PrivateKey) -> None:
+    def rotate(self, key_id: str, key: Signer) -> None:
         self.key_id, self.key = key_id, key
 
     def _append(self, body: dict[str, Any], at: datetime | None, receipt_id: UUID | None) -> dict[str, Any]:
@@ -534,8 +550,10 @@ class ReceiptChain:
     ) -> dict[str, Any]:
         return self._append({"kind": "reconcile", **body}, at, receipt_id)
 
-    def checkpoint(self, *, at: datetime | None = None) -> dict[str, Any]:
-        payload = {
+    def checkpoint(
+        self, *, at: datetime | None = None, tools_changed: dict[str, list[str]] | None = None
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
             "v": 1,
             "gateway_id": self.gateway_id,
             "key_id": self.key_id,
@@ -543,5 +561,7 @@ class ReceiptChain:
             "digest": self.prev,
             "at": _iso(at or datetime.now(UTC)),
         }
+        if tools_changed:
+            payload["tools_changed"] = tools_changed
         validate_payload(CHECKPOINT_TYPE, payload)
         return sign(CHECKPOINT_TYPE, _serialize(payload), self.key_id, self.key)

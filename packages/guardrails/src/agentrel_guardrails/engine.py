@@ -71,6 +71,8 @@ class Decision:
     policy: str | None = None  # policy id@digest
     # what the session had seen before this call; None: the policy has no rule about it
     session_taint: list[str] | None = None
+    # the fact of the policy that nobody has observed, when that is why: `orders.{order_id}.currency`
+    missing: str | None = None
 
     @property
     def allowed(self) -> bool:
@@ -235,22 +237,25 @@ class GuardrailEngine:
 
     def _check(
         self, cons: Constraint, args: dict[str, Any], ctx: ExecutionContext
-    ) -> tuple[bool | None, str]:
-        """Whether the condition holds, and why not. None: it cannot be told, which is neither
-        yes nor no. Each caller has to say what that means for it, and it never means allowed."""
+    ) -> tuple[bool | None, str, str | None]:
+        """Whether the condition holds, why not, and the fact that is missing. None: it cannot be told,
+        which is neither yes nor no. Each caller has to say what that means for it, and it never means
+        allowed."""
         if cons.arg not in args:
-            return None, f"argument {cons.arg!r} missing"
+            return None, f"argument {cons.arg!r} missing", None
         if cons.fact is not None:
             ok, right = resolve(ctx.facts, cons.fact, args)
             if not ok or right is None:
-                return None, f"cannot verify {cons.arg} {cons.op} {cons.fact}: fact not observed"
+                why = f"cannot verify {cons.arg} {cons.op} {cons.fact}: fact not observed"
+                return None, why, None if ok else cons.fact
         else:
             right = cons.value
         if not _comparable(args[cons.arg], cons.op, right):
-            return None, f"cannot verify {cons.arg} {cons.op} {cons.fact or right!r}: not comparable"
+            return None, f"cannot verify {cons.arg} {cons.op} {cons.fact or right!r}: not comparable", None
         if not _compare(args[cons.arg], cons.op, right):
-            return False, cons.message or f"{cons.arg}={args[cons.arg]!r} violates {cons.op} {right!r}"
-        return True, ""
+            why = cons.message or f"{cons.arg}={args[cons.arg]!r} violates {cons.op} {right!r}"
+            return False, why, None
+        return True, "", None
 
     def saw(self, tool: str, state: SessionState) -> None:
         """Remembers what a call that went out brings into the session. It counts from when the call
@@ -373,8 +378,8 @@ class GuardrailEngine:
                     reason=f"{err.json_path}: {err.message}"[:300],
                 )
         if t.tenant is not None:
-            ok, owner_tenant = resolve(ctx.facts, t.tenant.fact, args)
-            ok = ok and owner_tenant is not None and ctx.tenant not in ("", UNKNOWN_TENANT)
+            seen_tenant, owner_tenant = resolve(ctx.facts, t.tenant.fact, args)
+            ok = seen_tenant and owner_tenant is not None and ctx.tenant not in ("", UNKNOWN_TENANT)
             if not ok or str(owner_tenant) != ctx.tenant:
                 return self._d(
                     "tool",
@@ -384,6 +389,7 @@ class GuardrailEngine:
                     reason="resource belongs to another tenant"
                     if ok
                     else "tenant of the resource or of the caller is not established",
+                    missing=None if seen_tenant else t.tenant.fact,
                 )
         if t.ownership is not None:
             ok, owner = resolve(ctx.facts, t.ownership.fact, args)
@@ -395,6 +401,7 @@ class GuardrailEngine:
                     rule="authorization",
                     target=tool,
                     reason="ownership is not established from the system of record",
+                    missing=None if ok else t.ownership.fact,
                 )
             if who is None or str(owner) != str(who):
                 return self._d(
@@ -405,10 +412,15 @@ class GuardrailEngine:
                     reason="resource does not belong to the authenticated principal",
                 )
         for cons in t.constraints:
-            holds, why = self._check(cons, args, ctx)
+            holds, why, fact = self._check(cons, args, ctx)
             if not holds:
                 return self._d(
-                    "tool", "BLOCK", rule=f"business_constraint:{cons.arg}", target=tool, reason=why
+                    "tool",
+                    "BLOCK",
+                    rule=f"business_constraint:{cons.arg}",
+                    target=tool,
+                    reason=why,
+                    missing=fact,
                 )
         if state is None:
             if t.idempotency is not None or t.rate_limit is not None or self._stopped_by_session(t):
@@ -455,7 +467,7 @@ class GuardrailEngine:
                     reason=f"at most {t.rate_limit.max} call(s) per {t.rate_limit.per}",
                 )
         for cons in t.escalate_when:
-            holds, why = self._check(cons, args, ctx)
+            holds, why, fact = self._check(cons, args, ctx)
             if holds is None:
                 return self._d(
                     "tool",
@@ -463,6 +475,7 @@ class GuardrailEngine:
                     rule=f"escalate:{cons.arg}",
                     target=tool,
                     reason=f"cannot tell whether a human has to decide: {why}",
+                    missing=fact,
                 )
             if holds:
                 return self._d(
@@ -484,16 +497,17 @@ class GuardrailEngine:
         approval_id = None
         needed = [self._check(c, args, ctx) for c in t.approval.when] if t.approval is not None else []
         # one condition that does not hold is enough to need no approval, whatever the others are
-        asked = t.approval is not None and not any(holds is False for holds, _ in needed)
+        asked = t.approval is not None and not any(holds is False for holds, _, _ in needed)
         if risky or asked:
-            unknown = next((why for holds, why in needed if holds is None), None) if asked else None
+            unknown = next((x for x in needed if x[0] is None), None) if asked else None
             if unknown is not None:
                 return self._d(
                     "tool",
                     "BLOCK",
                     rule="approval",
                     target=tool,
-                    reason=f"cannot tell whether an approval is needed: {unknown}",
+                    reason=f"cannot tell whether an approval is needed: {unknown[1]}",
+                    missing=unknown[2],
                 )
             missing = [b for b in t.approval.bind if b not in args] if asked and t.approval else []
             if missing:

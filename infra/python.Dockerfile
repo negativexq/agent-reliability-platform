@@ -36,7 +36,7 @@ COPY scenarios scenarios
 COPY policies policies
 COPY datasets datasets
 COPY infra/deploy-targets.yaml infra/
-COPY examples/customer-service/gateway/gateway.yaml examples/customer-service/gateway/
+COPY examples/customer-service/gateway/gateway.yaml examples/customer-service/gateway/tools.lock.json examples/customer-service/gateway/
 
 FROM python:3.12-slim
 # Debian security fixes land before the python base image is rebuilt with them

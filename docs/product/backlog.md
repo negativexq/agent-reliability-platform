@@ -96,7 +96,12 @@ Future = documented, not exposed in UI until built.
 - [x] The gateway checks the owner in an answer too, before the agent gets another customer's record
 - [x] Signed decisions that can be taken back
       ([ADR-0037](../adr/0037-a-signed-decision-can-be-taken-back.md))
-- [ ] The signing key in a KMS
+- [x] The signing key in a vault ([ADR-0042](../adr/0042-signing-keys-that-stay-in-a-vault.md));
+      later: a cloud KMS, and a run against a real Vault
+- [x] MCP tool definitions a person has read, kept by the gateway
+      ([ADR-0039](../adr/0039-tool-definitions-a-person-has-read.md))
+- [x] Facts the gateway reads itself ([ADR-0040](../adr/0040-facts-the-gateway-reads-itself.md))
+- [x] Several gateways that share a session ([ADR-0041](../adr/0041-several-gateways-one-session.md))
 - [x] Retention for the model proxy's records
 - [ ] The model proxy for other providers' APIs
 - [x] Canaries in production data (honey records): a finding on any match

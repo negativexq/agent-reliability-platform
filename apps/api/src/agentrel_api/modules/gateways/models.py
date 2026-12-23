@@ -35,6 +35,8 @@ class Gateway(IdMixin, CreatedMixin, Base):
     name: Mapped[str] = mapped_column(String(64))  # `gateway_id` inside its receipts
     agent_id: Mapped[UUID] = mapped_column(ForeignKey("agents.id", ondelete="CASCADE"))
     description: Mapped[str] = mapped_column(String(500), default="")
+    # another process of the same gateway, with a key and a chain of its own (ADR-0041)
+    copy_of: Mapped[UUID | None] = mapped_column(ForeignKey("gateways.id", ondelete="CASCADE"), index=True)
     created_by: Mapped[str] = mapped_column(String(320))
     # receipts 1..verified_seq are all present and each links to the one before
     verified_seq: Mapped[int] = mapped_column(Integer, default=0)
@@ -44,6 +46,8 @@ class Gateway(IdMixin, CreatedMixin, Base):
     checkpoint_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     checkpoint_received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # MCP tools that are not as pinned, by the last checkpoint: {tool: [part, ...]} (ADR-0039)
+    tools_changed: Mapped[dict[str, list[str]]] = mapped_column(JSONB, default=dict, server_default="{}")
 
 
 class GatewayKey(IdMixin, CreatedMixin, Base):

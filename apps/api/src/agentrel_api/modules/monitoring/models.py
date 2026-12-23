@@ -27,7 +27,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from agentrel_api.core.db import Base, CreatedMixin, IdMixin, utcnow
 
-# the four after these come from a tool gateway's receipts (ADR-0021 stage 4)
+# the five from `chain_event` on come from a tool gateway's receipts (ADR-0021 stage 4)
 FINDING_KINDS = (
     "critical_violation",
     "failure_rate_regression",
@@ -35,6 +35,7 @@ FINDING_KINDS = (
     "receipt_gap",
     "checkpoint_missing",
     "outcome_unknown",
+    "tool_changed",
     "honey_record",  # of the agent itself, with no monitor or gateway (ADR-0038)
 )
 FINDING_STATUSES = ("open", "acknowledged", "resolved")

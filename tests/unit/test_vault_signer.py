@@ -1,0 +1,285 @@
+"""ADR-0042: a signing key that stays in a vault, and a gateway that signs with it."""
+
+import asyncio
+import json
+import threading
+import time
+
+import pytest
+import yaml
+from agentrel_gateway import __main__ as cli
+from agentrel_gateway.config import ConfigError
+from agentrel_guardrails import receipts as rc
+from agentrel_guardrails import vault as v
+from agentrel_guardrails.vault import SignerUnavailable, VaultSigner
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+from tests.support.vault import FakeVault
+from tests.unit.test_gateway import CONFIG, call, reset, run
+from tests.unit.test_gateway_mcp import env, helpdesk, make  # noqa: F401 - fixtures
+
+
+@pytest.fixture
+def vault(monkeypatch):
+    monkeypatch.setattr(v.time, "sleep", lambda s: None)
+    fake = FakeVault()
+    yield fake
+    fake.stop()
+
+
+def signer(vault, **kw) -> VaultSigner:
+    return VaultSigner(vault.url, "gw", **{"token": vault.token, **kw})
+
+
+# ------------------------------------------------------------------ the signer
+
+
+def test_it_signs_what_the_public_key_verifies(vault):
+    s = signer(vault)
+    s.public_key().verify(s.sign(b"receipt"), b"receipt")
+    big = b"x" * 200_000  # a receipt can be larger than what AWS KMS takes
+    s.public_key().verify(s.sign(big), big)
+    assert rc.public_key_b64(s) == rc.public_key_b64(vault.keys[1])
+
+
+def test_an_envelope_signed_there_is_the_one_a_key_here_makes(vault):
+    """Ed25519 signatures are the same each time, so the platform cannot tell where the key is."""
+    chain = [rc.ReceiptChain("g", "g/1", k) for k in (signer(vault), vault.keys[1])]
+    from datetime import UTC, datetime
+
+    at = datetime(2026, 12, 23, tzinfo=UTC)
+    assert chain[0].checkpoint(at=at) == chain[1].checkpoint(at=at)
+
+
+def test_a_public_key_in_pem_is_read_too(vault):
+    pem = vault.keys[1].public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo).decode()
+    vault.meta = {"keys": {"1": {"public_key": pem}}}
+    assert rc.public_key_b64(signer(vault)) == rc.public_key_b64(vault.keys[1])
+
+
+def test_a_rotated_key_is_used_only_once_it_is_named(vault):
+    vault.keys[2] = Ed25519PrivateKey.generate()
+    assert rc.public_key_b64(signer(vault)) == rc.public_key_b64(vault.keys[1])
+    assert rc.public_key_b64(signer(vault, key_version=2)) == rc.public_key_b64(vault.keys[2])
+
+
+@pytest.mark.parametrize(
+    ("meta", "said"),
+    [
+        ({"type": "aes256-gcm96"}, "need ed25519"),
+        ({"exportable": True}, "can give this key out"),
+        ({"allow_plaintext_backup": True}, "can give this key out"),
+        ({"keys": {"2": {"public_key": "x"}}}, "no version 1"),
+        ({"keys": {"1": 1766448000}}, "no version 1"),  # as symmetric keys are listed
+    ],
+)
+def test_a_key_that_cannot_be_the_one_is_refused(vault, meta, said):
+    vault.meta = meta
+    with pytest.raises(ValueError, match=said):
+        signer(vault)
+
+
+def test_a_wrong_signature_is_no_signature(vault):
+    s = signer(vault)
+    vault.keys[1] = Ed25519PrivateKey.generate()
+    with pytest.raises(SignerUnavailable, match="not one of version 1"):
+        s.sign(b"receipt")
+    for answer in (
+        {"data": {"signature": "vault:v2:AAAA"}},
+        {"data": {"signature": "nonsense"}},
+        {"data": {}},
+        {"data": None},
+        {"errors": []},
+    ):
+        vault.fail = [answer]
+        with pytest.raises(SignerUnavailable):
+            s.sign(b"receipt")
+    with pytest.raises(SignerUnavailable):  # another key's public half: found at the start
+        vault.meta = {"keys": {"1": {"public_key": rc.public_key_b64(Ed25519PrivateKey.generate())}}}
+        signer(vault)
+
+
+def test_a_short_outage_is_waited_out_and_a_no_is_final(vault):
+    s = signer(vault)
+    vault.fail = [503, "hang up"]
+    s.sign(b"receipt")
+    vault.seen.clear()
+    vault.fail = [500, 429, 503]
+    with pytest.raises(SignerUnavailable, match="answered 503"):
+        s.sign(b"receipt")
+    assert len(vault.seen) == 3
+    vault.fail, vault.token = [], "s.another"
+    vault.seen.clear()
+    with pytest.raises(SignerUnavailable, match="refused .403.") as exc:
+        s.sign(b"receipt")
+    assert len(vault.seen) == 1 and "permission denied" not in str(exc.value)
+
+
+def test_the_token_goes_to_the_vault_and_nowhere_else(vault):
+    s = signer(vault, namespace="team-a")
+    assert vault.seen[-1][2]["X-Vault-Namespace"] == "team-a"
+    other = FakeVault()
+    try:
+        vault.fail = [(307, {"Location": f"{other.url}/v1/transit/sign/gw"})]
+        with pytest.raises(SignerUnavailable) as exc:
+            s.sign(b"receipt")
+        assert vault.token not in str(exc.value)
+        vault.fail = [(302, {"Location": f"{other.url}/v1/transit/keys/gw"})]
+        with pytest.raises(SignerUnavailable):
+            signer(vault)
+        assert other.seen == []
+    finally:
+        other.stop()
+    for url in ("http://vault.example", "ftp://localhost", "vault"):
+        with pytest.raises(ValueError, match="must be https"):
+            VaultSigner(url, "gw", token="x")
+    with pytest.raises(ValueError, match="not both"):
+        VaultSigner(vault.url, "gw")
+
+
+def test_a_renewed_token_file_is_read_again(vault, tmp_path):
+    f = tmp_path / "token"
+    f.write_text(vault.token + "\n")
+    s = VaultSigner(vault.url, "gw", token_file=f)
+    vault.token = "s.renewed"
+    with pytest.raises(SignerUnavailable):
+        s.sign(b"receipt")
+    f.write_text("s.renewed")
+    s.sign(b"receipt")
+    f.unlink()
+    with pytest.raises(SignerUnavailable):
+        s.sign(b"receipt")
+
+
+# ------------------------------------------------------------------ the gateway
+
+
+@pytest.fixture
+def with_vault(env, vault, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("VAULT_TOKEN", vault.token)
+    monkeypatch.setenv("CS_USER_KEY", "a-key-for-end-users")
+    signing = {"key_id": "cs-gateway/1", "custody": "kms", "vault": {"url": vault.url, "key": "gw"}}
+    signing["vault"]["token"] = "env:VAULT_TOKEN"
+    return lambda **kw: make(env, **{"signing": signing, "user_key": "env:CS_USER_KEY", **kw})[0]
+
+
+def opened(gw, vault) -> list:
+    key = {"cs-gateway/1": vault.keys[1].public_key()}
+    return [rc.open_envelope(r.envelope, key) for r in gw.spool.pending(1000)[0]]
+
+
+def linked(got: list) -> bool:
+    calls = [o.payload for o in got if o.payload.get("seq") and "tool" in o.payload]
+    return [p["seq"] for p in calls] == list(range(1, len(calls) + 1))
+
+
+@run
+async def test_calls_at_the_same_time_make_one_chain(with_vault, vault):
+    gw = with_vault()
+    await reset("v-1")
+    got = await asyncio.gather(*(call(gw, "v-1", "get_session") for _ in range(12)))
+    assert [a.status for a in got] == [200] * 12
+    receipts = opened(gw, vault)
+    assert len(receipts) == 12 and linked(receipts)
+    assert not list(gw.spool.dir.glob("*.key"))
+
+
+@run
+async def test_the_other_calls_go_on_while_one_waits_for_its_signature(with_vault, vault, monkeypatch):
+    gw = with_vault()
+    release = threading.Event()
+    real = gw.chain.key.sign
+    monkeypatch.setattr(gw.chain.key, "sign", lambda data: (release.wait(5), real(data))[1])
+    await reset("v-2")
+    waiting = asyncio.create_task(call(gw, "v-2", "get_session"))
+    began = time.monotonic()
+    for _ in range(20):
+        await asyncio.sleep(0.005)
+    assert time.monotonic() - began < 1 and not waiting.done()
+    release.set()
+    assert (await waiting).status == 200
+
+
+@run
+async def test_a_call_given_up_while_it_is_signed_leaves_the_chain_whole(with_vault, vault, monkeypatch):
+    gw = with_vault()
+    began, release = threading.Event(), threading.Event()
+    real = gw.chain.key.sign
+
+    def slow(data):
+        began.set()
+        release.wait(5)
+        return real(data)
+
+    monkeypatch.setattr(gw.chain.key, "sign", slow)
+    await reset("v-3")
+    task = asyncio.create_task(call(gw, "v-3", "get_session"))
+    while not began.is_set():
+        await asyncio.sleep(0.005)
+    task.cancel()
+    await asyncio.sleep(0.02)
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert gw.chain.seq == 0
+    assert (await call(gw, "v-3", "get_session")).status == 200
+    assert linked(opened(gw, vault)) and len(opened(gw, vault)) == 1
+
+
+@run
+async def test_a_call_whose_receipt_cannot_be_signed_stops_the_gateway_and_is_signed_later(with_vault, vault):
+    gw = with_vault()
+    await reset("v-4")
+    assert (await call(gw, "v-4", "get_session")).status == 200
+    vault.fail = [503] * 3
+    a = await call(gw, "v-4", "verify_customer", {"customer_id": "C-1001", "code": "4321"})
+    assert a.status == 503 and json.loads(a.body)["error"]["code"] == "gateway_stopped"
+    assert gw.health()["status"] == "stopped" and gw.chain.seq == 1
+    assert (await call(gw, "v-4", "get_session")).status == 503
+
+    again = with_vault()  # the vault is back
+    got = [o.payload for o in opened(again, vault)]
+    (lost,) = [p for p in got if p.get("tool") == "verify_customer"]
+    assert lost["upstream"]["unknown"] is True and again.health()["status"] == "ok"
+
+
+@run
+async def test_a_vault_known_to_be_away_costs_no_call(with_vault, vault):
+    gw = with_vault()
+    await reset("v-5")
+    vault.fail = [503] * 3
+    await gw.checkpoint()
+    assert gw.health()["status"] == "no_signer"
+    a = await call(gw, "v-5", "get_session")
+    assert a.status == 503 and json.loads(a.body)["error"]["code"] == "signer_unavailable"
+    await gw.ask_signer_again()
+    assert gw.health()["status"] == "ok" and (await call(gw, "v-5", "get_session")).status == 200
+
+
+def test_what_the_configuration_asks_for(env, with_vault, vault):  # noqa: F811
+    with pytest.raises(ConfigError, match="give `user_key`"):
+        with_vault(user_key=None)
+    with pytest.raises(ConfigError, match="key_file or vault"):
+        make(env, signing={"key_id": "a"})
+    with pytest.raises(ConfigError, match="token or token_file"):
+        with_vault(signing={"key_id": "a", "vault": {"url": vault.url, "key": "gw"}})
+    vault.meta = {"exportable": True}
+    with pytest.raises(ConfigError, match="can give this key out"):
+        with_vault()
+    vault.meta, vault.fail = {}, [503] * 3
+    with pytest.raises(SignerUnavailable):
+        with_vault()
+
+
+def test_pubkey_prints_the_key_to_register(env, vault, monkeypatch, capsys):  # noqa: F811
+    monkeypatch.setenv("VAULT_TOKEN", vault.token)
+    raw = yaml.safe_load(CONFIG.read_text())
+    raw |= {"policy": str(CONFIG.parent / raw["policy"]), "user_key": "env:CS_USER_KEY"}
+    raw["signing"] = {"key_id": "a", "vault": {"url": vault.url, "key": "gw", "token": "env:VAULT_TOKEN"}}
+    raw.pop("tool_definitions")
+    (env["dir"] / "g.yaml").write_text(yaml.safe_dump(raw))
+    assert cli.main(["pubkey", "--config", str(env["dir"] / "g.yaml")]) == 0
+    assert capsys.readouterr().out.strip() == rc.public_key_b64(vault.keys[1])
+    vault.token = "s.other"
+    assert cli.main(["pubkey", "--config", str(env["dir"] / "g.yaml")]) == 2

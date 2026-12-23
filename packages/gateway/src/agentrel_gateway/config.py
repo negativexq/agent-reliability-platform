@@ -139,6 +139,14 @@ class Reconcile(_Strict):
     settle_s: float = Field(default=60, ge=0)
 
 
+class FactSource(_Strict):
+    """Where the gateway reads a fact itself when the policy needs it and the session has not seen it."""
+
+    tool: Name  # a GET route or an MCP tool, whose answer the observer turns into the fact
+    # the lookup's argument -> the call's argument; by default the placeholders of the fact's own path
+    args: dict[str, str] | None = None
+
+
 class Route(_Strict):
     upstream: str
     method: Literal["GET", "POST", "PUT", "PATCH", "DELETE"] = "GET"
@@ -228,10 +236,36 @@ class Platform(_Strict):
     interval_s: float = Field(default=2, gt=0)
 
 
+class VaultKey(_Strict):
+    """An ed25519 key in the transit engine of HashiCorp Vault or OpenBao (ADR-0042)."""
+
+    url: str
+    key: str = Field(min_length=1, max_length=128)
+    key_version: int = Field(default=1, ge=1)  # a rotated key is another key: register it, then change this
+    token: str | None = Field(default=None, description="env:NAME")
+    token_file: str | None = None  # kept fresh by the vault's agent; relative to this file
+    mount: str = "transit"
+    namespace: str | None = None
+    allow_http: bool = False
+
+    @model_validator(mode="after")
+    def _one_token(self) -> "VaultKey":
+        if (self.token is None) == (self.token_file is None):
+            raise ValueError("give token or token_file, not both")
+        return self
+
+
 class Signing(_Strict):
     key_id: str
-    key_file: str  # base64 of the 32-byte Ed25519 seed, owner-only permissions
+    key_file: str | None = None  # base64 of the 32-byte Ed25519 seed, owner-only permissions
+    vault: VaultKey | None = None
     custody: Literal["file", "kms", "tee"] = "file"
+
+    @model_validator(mode="after")
+    def _one_key(self) -> "Signing":
+        if (self.key_file is None) == (self.vault is None):
+            raise ValueError("give key_file or vault, not both")
+        return self
 
 
 class GatewayConfig(_Strict):
@@ -240,7 +274,11 @@ class GatewayConfig(_Strict):
     mode: Literal["enforce", "log_only"] = "enforce"
     policy: str = Field(description="guardrail policy file (ADR-0015), relative to this file")
     signing: Signing
-    spool_dir: str
+    spool_dir: str  # this gateway's own: its chain is in it
+    # a folder that the gateways of one agent share, so that what a session did counts at each (ADR-0041)
+    shared_dir: str | None = None
+    # what end users are hashed with in receipts; by default made from the signing key
+    user_key: str | None = Field(default=None, description="env:NAME")
     checkpoint_s: float = Field(default=60, gt=0)
     # a session nobody used for this long is forgotten: its facts, identity and counters
     session_idle_s: float = Field(default=3600, gt=0)
@@ -254,6 +292,10 @@ class GatewayConfig(_Strict):
     upstreams: dict[str, Upstream] = {}
     tools: dict[str, Route] = {}
     mcp_servers: dict[Name, McpServer] = {}
+    # the definitions of the MCP tools a person has read, relative to this file (`agentrel-gateway pin`)
+    tool_definitions: str | None = None
+    # facts the gateway looks up when the agent has not: {"orders.{order_id}": {tool: lookup_order}}
+    facts: dict[str, FactSource] = {}
     # Python hook `module:function(tool, args, result, session)` that records facts and the
     # caller's identity from upstream answers (ADR-0015: facts come from the system of record)
     observer: str | None = None
@@ -285,6 +327,21 @@ class GatewayConfig(_Strict):
         if self.subject is not None and (no := [a.credential_id for a in self.agents if not a.actor]):
             # a token issued to one agent must not be taken from another
             raise ValueError(f"with `subject`, every agent needs its `actor`: {', '.join(no)}")
+        for path, source in self.facts.items():
+            route = self.tools.get(source.tool)
+            if source.tool not in seen or (route is not None and route.method != "GET"):
+                raise ValueError(f"fact {path!r}: {source.tool!r} is not a GET route or an MCP tool")
+        if self.shared_dir is not None:
+            if self.path(self.shared_dir).resolve() == self.path(self.spool_dir).resolve():
+                raise ValueError("shared_dir is for every gateway, spool_dir for this one: give two folders")
+            if self.user_key is None:
+                raise ValueError("gateways that share sessions need the same `user_key` to know a user again")
+        if self.signing.vault is not None and self.user_key is None:
+            raise ValueError("a key in a vault cannot hash end users too: give `user_key`")
+        if self.facts and self.observer is None:
+            raise ValueError("facts are read from answers by the `observer`, and there is none")
+        if self.tool_definitions is not None and not self.mcp_servers:
+            raise ValueError("tool_definitions is for the tools of mcp_servers, and there are none")
         if not seen:
             raise ValueError("configure at least one tool (tools or mcp_servers)")
         return self

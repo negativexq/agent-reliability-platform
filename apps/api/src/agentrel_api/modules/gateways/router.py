@@ -68,6 +68,9 @@ class GatewayIn(BaseModel):
     name: str = Field(pattern=r"^[A-Za-z0-9._-]{1,64}$", description="the gateway_id in its receipts")
     agent: str = Field(description="slug or id of the agent whose tool calls go through it")
     description: str = Field(default="", max_length=500)
+    copy_of: str | None = Field(
+        default=None, max_length=64, description="name of the gateway this one is another process of"
+    )
     keys: list[KeyIn] = Field(min_length=1, max_length=10)
 
 
@@ -161,6 +164,7 @@ def _chain(db: Session, g: Gateway) -> dict[str, Any]:
         "checkpoint_at": g.checkpoint_at,
         "checkpoint_received_at": g.checkpoint_received_at,
         "last_received_at": g.last_received_at,
+        "tools_changed": g.tools_changed,
         "gaps": health.gaps(db, g),
         "events": [
             {"kind": e.kind, "seq": e.seq, "detail": e.detail, "created_at": e.created_at} for e in events
@@ -180,6 +184,7 @@ def _gateway_out(db: Session, g: Gateway, agent_slug: str | None = None) -> dict
             "slug": agent_slug or db.scalar(select(Agent.slug).where(Agent.id == g.agent_id)),
         },
         "description": g.description,
+        "copy_of": db.scalar(select(Gateway.name).where(Gateway.id == g.copy_of)) if g.copy_of else None,
         "created_by": g.created_by,
         "created_at": g.created_at,
         "keys": [_key_out(k) for k in keys],
@@ -231,11 +236,21 @@ def register(body: GatewayIn, p: Principal = Depends(admin), db: Session = Depen
         raise Conflict(f"a gateway named '{body.name}' already exists")
     if len({k.key_id for k in body.keys}) != len(body.keys):
         raise ValidationFailed("key ids must be different")
+    main = None
+    if body.copy_of is not None:
+        main = db.scalar(
+            select(Gateway).where(Gateway.workspace_id == p.workspace_id, Gateway.name == body.copy_of)
+        )
+        if main is None or main.agent_id != agent.id:
+            raise ValidationFailed(f"copy_of: agent '{agent.slug}' has no gateway named '{body.copy_of}'")
+        if main.copy_of is not None:
+            raise ValidationFailed(f"copy_of: '{body.copy_of}' is itself a copy; name the gateway it copies")
     g = Gateway(
         workspace_id=p.workspace_id,
         name=body.name,
         agent_id=agent.id,
         description=body.description,
+        copy_of=main.id if main else None,
         created_by=p.email,
         verified_seq=0,
         max_seq=0,
@@ -252,7 +267,12 @@ def register(body: GatewayIn, p: Principal = Depends(admin), db: Session = Depen
         "gateway.register",
         "gateway",
         g.id,
-        data={"name": g.name, "agent": agent.slug, "keys": [k.key_id for k in body.keys]},
+        data={
+            "name": g.name,
+            "agent": agent.slug,
+            "keys": [k.key_id for k in body.keys],
+            **({"copy_of": main.name} if main else {}),
+        },
     )
     db.commit()
     return {
@@ -486,7 +506,11 @@ def _check_receipt(
 def _upstream_keys(db: Session, g: Gateway, tool: str) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for k in db.scalars(
-        select(UpstreamKey).where(UpstreamKey.gateway_ref == g.id, UpstreamKey.revoked_at.is_(None))
+        # a copy calls the same upstreams, so the keys registered with the gateway it copies count too
+        select(UpstreamKey).where(
+            UpstreamKey.gateway_ref.in_([g.id, *([g.copy_of] if g.copy_of else [])]),
+            UpstreamKey.revoked_at.is_(None),
+        )
     ):
         if not k.tools or tool in k.tools:
             out[k.key_id] = rc.load_public_key(k.public_key)
@@ -600,6 +624,9 @@ def _store_checkpoint(db: Session, g: Gateway, opened: rc.Opened, envelope: dict
         return "accepted"  # stored as evidence; it does not move the last checkpoint back
     if g.checkpoint_at is None or m.at >= g.checkpoint_at:
         g.checkpoint_seq, g.checkpoint_at, g.checkpoint_received_at = m.seq, m.at, now
+        if g.tools_changed != (changed := m.tools_changed or {}):
+            g.tools_changed = changed
+            health.queue_tools_changed(db, g)
     return "accepted"
 
 
@@ -702,7 +729,7 @@ def ingest(
     events = _event_count(db, g)
     health.queue_after_ingest(db, g, events if events > events_before else 0, chain["gaps"], unknown)
     # traces already checked before their receipts arrived are checked again
-    monitoring.recheck_after_receipts(db, g.workspace_id, traces, chain=g.verified_seq)
+    monitoring.recheck_after_receipts(db, g.workspace_id, traces, chain=g.verified_seq, source=g.name)
     db.commit()
     return {"results": results, "chain": chain}
 

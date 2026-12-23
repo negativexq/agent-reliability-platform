@@ -38,6 +38,7 @@ from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import ValidationError
 
 from agentrel_gateway.config import McpServer, resolve
+from agentrel_gateway.pins import GONE, Definition, definition, differs
 
 log = logging.getLogger("agentrel_gateway")
 CLIENT_INFO = types.Implementation(name="agentrel-gateway", version="0.1.0")
@@ -110,7 +111,10 @@ class McpUpstream:
         server: McpServer,
         path: Callable[[str], Path],
         transport: httpx2.AsyncBaseTransport | None = None,
+        pins: dict[str, Definition] | None = None,
     ) -> None:
+        self.pins = pins
+        self.changed: dict[str, list[str]] = {}  # tool -> the parts that are not as pinned
         self.name, self.server, self.transport = name, server, transport
         self.headers = {h: resolve(v) for h, v in server.headers.items()}
         self.auth = self._provider(path)
@@ -194,8 +198,19 @@ class McpUpstream:
                 self.mode, self.discovered = "auto", None
             raise err from None
 
+    def offered(self, listed: list[types.Tool]) -> list[types.Tool]:
+        """What the agent gets to see: with pins, their text, of the tools that are still as pinned."""
+        if self.pins is None:
+            return listed
+        return [
+            types.Tool.model_validate({**self.pins[name], "name": name})
+            for name in dict.fromkeys(t.name for t in listed)
+            if name not in self.changed
+        ]
+
     async def tools(self, headers: Mapping[str, str]) -> list[types.Tool]:
-        """The configured tools as the server describes them, under the names the agent uses."""
+        """The configured tools as the server describes them, under the names the agent uses. Listed at
+        most `TOOLS_TTL_S` ago; with pins, `changed` is as old as that."""
         if self._tools is not None and time.monotonic() - self._tools_at < TOOLS_TTL_S:
             return self._tools
 
@@ -215,6 +230,14 @@ class McpUpstream:
             for t in await self._run(headers, listing)
             if t.name in self.by_upstream
         ]
+        if self.pins is not None:
+            found: dict[str, set[str]] = {}
+            for t in offered:  # one listed twice is as pinned when each of them is
+                d = definition(t) | {"name": self.server.upstream_name(t.name)}
+                found.setdefault(t.name, set()).update(differs(self.pins[t.name], d))
+            self.changed = {
+                tool: sorted(parts) for tool in self.server.tools if (parts := found.get(tool, {GONE}))
+            }
         self._tools, self._tools_at = offered, time.monotonic()
         return offered
 
