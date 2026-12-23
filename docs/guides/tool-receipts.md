@@ -164,8 +164,16 @@ uv run agentrel-gateway serve --config gateway.yaml --port 8300 \
 
 The flags override the file for one deployment. With `--platform` (and the gateway key in
 `AGENTREL_GATEWAY_KEY`) the gateway sends what the spool holds every 2 seconds and a checkpoint
-every minute; a platform outage only grows the spool. Session state (facts, counters) is kept in
-memory, so run one gateway process per agent deployment.
+every minute; a platform outage only grows the spool. Session state is kept in memory, so run one gateway
+process per agent deployment.
+
+**What a restart forgets, and what not.** The facts and the customer a session knew are gone, and the policy
+refuses until the agent has looked them up again. How often a tool was called, which idempotency keys were
+used, what the session has seen (`session_risk`) and whose session it is are kept in
+`<spool_dir>/sessions`, because without them the session would get a clean start. A file there that cannot be
+read does not count as empty: what the policy limits is refused in that session (`session_state`). The files
+hold no arguments and no answers. They are written before the call goes out but not flushed, so a power loss,
+unlike a stop, can lose the last call. Keep `spool_dir` on a volume.
 
 ## Reconciliation
 

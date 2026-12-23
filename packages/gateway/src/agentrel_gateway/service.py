@@ -51,6 +51,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from agentrel_gateway.config import ApprovalLookup, ConfigError, GatewayConfig, McpTool, Route, resolve
 from agentrel_gateway.intents import Intents, Unresolved
 from agentrel_gateway.mcp_client import McpUpstream, UpstreamError
+from agentrel_gateway.remembered import Past, Remembered
 from agentrel_gateway.spool import Record, Spool, SpoolError
 from agentrel_gateway.subject import Subject, SubjectRefused, Verifier
 
@@ -140,6 +141,11 @@ class Session:
     last_seq: int | None = None
     used: float = 0.0  # the gateway's clock, at the last call
     subject: Subject | None = None  # the first user a token named; a session has one
+    user: str | None = None  # the same as a keyed hash, which a restart does not forget
+    known: bool = True  # False: what it did before a restart cannot be read
+
+    def past(self) -> Past:
+        return Past(self.guard, self.user, self.known)
 
 
 @dataclass
@@ -301,6 +307,11 @@ class ToolGateway:
         seq, prev = self.spool.head()
         key = load_signing_key(config.path(config.signing.key_file))
         self.chain = rc.ReceiptChain(config.gateway_id, config.signing.key_id, key, seq=seq, prev=prev)
+        for name, tool in self.engine.policy.tools.items():
+            # the keys a session used are kept on disk
+            if tool.idempotency is not None and tool.idempotency.key_arg in self._secret_args(name):
+                raise ConfigError(f"tool {name!r}: its idempotency key cannot be a secret argument")
+        self.remembered = Remembered(config.path(config.spool_dir), self.engine.policy, config.session_idle_s)
         # end users in receipts: hashed with a key, so an e-mail address or number cannot be guessed
         self._user_key = hmac.digest(key.private_bytes_raw(), b"agentrel end user", "sha256")
         self.recovered = self._recover()
@@ -330,7 +341,15 @@ class ToolGateway:
         idle = self.config.session_idle_s
         for key in [k for k, s in self.sessions.items() if now - s.used > idle]:
             del self.sessions[key]
-        session = self.sessions.setdefault((cred.credential_id, sid), Session(sid))
+            self.remembered.forget(*key)
+        key = (cred.credential_id, sid)
+        session = self.sessions.get(key)
+        if session is None:
+            past = self.remembered.load(*key)
+            session = Session(sid, guard=past.guard, user=past.user, known=past.known)
+            self.sessions[key] = session
+        else:
+            self.remembered.used(*key)
         session.used = now
         return session
 
@@ -386,6 +405,9 @@ class ToolGateway:
                 out["delegation"] = list(subject.delegation)
         return out
 
+    def _user(self, subject: Subject) -> str:
+        return hmac.new(self._user_key, rc.jcs([subject.iss, subject.sub]), "sha256").hexdigest()
+
     async def _subject(
         self, cred: Any, headers: Mapping[str, str], meta: Mapping[str, Any]
     ) -> Subject | None:
@@ -399,13 +421,17 @@ class ToolGateway:
             raise SubjectRefused("subject_token_invalid", "the call has two tokens, or one that is no text")
         return await self.subjects.verify(given[0], cred.actor, *cred.delegates)
 
-    @staticmethod
-    def _same_user(session: Session, subject: Subject | None) -> None:
+    def _same_user(self, session: Session, subject: Subject | None) -> None:
         """A session is for one user: the first a token named, and the one the system of record
         knows. Checked on every call, so leaving the token out does not end a conflict; a token
         that conflicts does not become the session's."""
         first = session.subject
         if first and subject and (first.iss, first.sub) != (subject.iss, subject.sub):
+            raise SubjectRefused("subject_changed", "the session began with another user")
+        if subject and not session.known:
+            raise SubjectRefused("subject_changed", "whom this session began with cannot be read")
+        user = self._user(subject) if subject else None
+        if user and session.user and not hmac.compare_digest(user, session.user):  # before a restart
             raise SubjectRefused("subject_changed", "the session began with another user")
         for s in (first, subject):
             if s is None:
@@ -418,8 +444,8 @@ class ToolGateway:
                 raise SubjectRefused(
                     "subject_conflict", "the system of record knows another customer in this session"
                 )
-        if first is None:
-            session.subject = subject
+        if first is None and subject is not None:
+            session.subject, session.user = subject, user
 
     # ------------------------------------------------------------------ upstream
 
@@ -766,7 +792,7 @@ class ToolGateway:
                 approval=approval,
                 scopes=frozenset(subject.scope) if subject else None,
             )
-            return self.engine.check_tool(tool, arguments, ctx, session.guard)
+            return self.engine.check_tool(tool, arguments, ctx, session.guard if session.known else None)
 
         has_rule = self.engine.policy.session_risk is not None
         seen = sorted(session.guard.taint)
@@ -829,10 +855,11 @@ class ToolGateway:
             try:
                 # on disk before the call can have an effect; in a thread, so the loop goes on
                 lookup = self._reconcile_entry(route, arguments, headers)
+                self.remembered.save(cred.credential_id, sid, session.past())
                 await asyncio.to_thread(self.intents.open, rid, receipt, lookup)
             except SpoolError as exc:
                 self.broken = str(exc)
-                log.error("intent journal write failed, refusing all calls: %s", exc)
+                log.error("a call cannot be put on disk, refusing all calls: %s", exc)
                 return Outcome(error=(503, "gateway_stopped", STOPPED))
             if self.broken:  # stopped while the intent was written: the call does not go out
                 self.intents.done(rid)

@@ -29,14 +29,13 @@ Stated plainly so nobody mistakes them for features.
 - **A user is only verified with a token** ([ADR-0034](adr/0034-who-a-tool-call-is-for.md)). Without one a
   receipt repeats what the agent said and says `verified: false`. An agent can leave the token out unless
   the policy asks for it (`subject: verified`). A token is not bound to a key: whoever holds it and the
-  agent's credential can use it until it ends. The gateway forgets a session's user when it restarts, like
-  the rest of the session, and the next token sets it again.
+  agent's credential can use it until it ends.
 - **Whether a sub-agent had too many rights is found afterwards.** The gateway refuses what a token does not
   allow, but does not compare it with the token before it: the standard leaves that to the authorization
   server. `delegation_narrowing` compares them from the receipts, and gives no verdict when an agent in the
   chain made no call of its own. An agent that passes its own token on looks like one agent.
-- **What a session has seen is forgotten with the session** (`session_risk`). After a restart of the gateway,
-  after `session_idle_s`, or under a new session id it starts clean, while the model may still remember. The
+- **What a session has seen is forgotten with the session** (`session_risk`). After
+  `session_idle_s`, or under a new session id, it starts clean, while the model may still remember. The
   rule believes the labels in the policy, and does not see what the user types or the agent's own memory. It
   also stops an honest message sent after private data was read.
 - **The Cedar export is a translation of the tool rules** (`agentrel policy export --cedar`). Input and output
@@ -73,11 +72,11 @@ Stated plainly so nobody mistakes them for features.
 - **Key custody and `enforced` are declarations.** The platform shows where a gateway's key is
   kept and whether a route's upstream refuses calls without the gateway's token as the operator
   states them; it cannot check either.
-- **The tool gateway keeps session state in memory.** Facts, identity and rate-limit counters
-  live in the gateway process, per agent credential and session id, and are forgotten after
-  `session_idle_s` without a call: a restart forgets them (calls are then decided as in a new
-  session), and two processes behind one load balancer would each count separately. Run one
-  process per agent deployment. The chain itself survives restarts through the spool.
+- **One gateway process per agent deployment.** Session state lives in the process, per agent credential and
+  session id: two processes behind one load balancer would each count separately. It is forgotten after
+  `session_idle_s` without a call. A restart keeps the counters, the idempotency keys, what the session has
+  seen and its user, and forgets the facts: the agent has to look them up again before the policy lets it act.
+  The chain survives through the spool.
 - **A call of unknown outcome is reconciled only if its route says how.** A timeout or dropped
   connection after the call was sent signs it so at once; the intent journal makes a
   restarted gateway do the same for a call a crash cut short (`upstream.unknown: true`). A route with a

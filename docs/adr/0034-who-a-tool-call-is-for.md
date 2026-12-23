@@ -258,8 +258,14 @@ needed a test and has it now; the other turned out to change nothing.
 
 - An honest e-mail after the order was read is stopped too. That is the price of not guessing. Use
   `REQUIRE_APPROVAL` where it happens often, or send from a session of its own.
-- The session is in the gateway's memory. After a restart, or `session_idle_s` without a call, it has seen
-  nothing, while the model may still remember. The same goes for a new session id in the same conversation.
+- After `session_idle_s` without a call a session has seen nothing, while the model may still remember. The
+  same goes for a new session id in the same conversation.
+- ~~After a restart it had seen nothing either.~~ Solved on 2026-12-23. Restarting a gateway is ordinary, and it
+  gave every session its clean start back, with it one more refund where the policy allows one. What a session
+  has seen, its counters, its idempotency keys and its user are now on the gateway's disk, written before a
+  call goes out (0.2 ms). What the gateway forgets on purpose are facts: a policy that misses one refuses. A
+  file that cannot be read is not an empty one, and the session is refused what the policy limits.
+  All 40 changes that each break one part of this (and of `empty_status` in ADR-0021) are noticed by a test.
 - It believes the labels. A tool labelled wrongly is judged wrongly.
 - Text the user types and what the agent keeps in a memory of its own do not pass the gateway.
 - The agent's reply is not a tool call. [Canaries](../guides/evaluators.md#canaries) and the output controls look
