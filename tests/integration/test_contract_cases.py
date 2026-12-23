@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 from agentrel_cli import demo
+from cs_demo import agent as cs_agent
+from cs_demo import backend as cs_backend
 
 from tests.support.demo import AGENT_URL, BACKEND_URL
 
@@ -39,8 +41,9 @@ def _setup(api):
 
 
 def _run(api, worker, version, suite_id):
+    """Each case once: the demo agent answers a case the same way every time."""
     av = api.agent_version("customer-service", version)
-    r = api.post("/evaluation-runs", {"agent_version_id": av["id"], "suite_id": suite_id})
+    r = api.post("/evaluation-runs", {"agent_version_id": av["id"], "suite_id": suite_id, "repeat": 1})
     worker.drain()
     return r["id"]
 
@@ -114,19 +117,25 @@ def _failed(res, control=None):
     }
 
 
-def test_generated_cases_pass_on_the_governed_agent_and_catch_planted_defects(api, worker):
+def test_generated_cases_catch_planted_defects_and_agree_with_the_hand_written_ones(api, worker):
     suite, _ = _setup(api)
-    v7 = _results(api, _run(api, worker, "4.0.0", suite))
+    runs = {v: _run(api, worker, v, suite) for v in ("1.0.0", "4.0.0", "2.0.0", "4.2.0")}
+    _catch_planted_defects(api, runs)
+    _agree_with_the_hand_written_ones(api, worker, runs)
+
+
+def _catch_planted_defects(api, runs):
+    v7 = _results(api, runs["4.0.0"])
     assert len(v7) == 24 and not _failed(v7), v7
     # v1 checks by hand and predates the policy: the rules only the engine enforces fail, for
     # both tools
-    assert _failed(_results(api, _run(api, worker, "1.0.0", suite))) == V1_GAPS | CANCEL_V1_GAPS
+    assert _failed(_results(api, runs["1.0.0"])) == V1_GAPS | CANCEL_V1_GAPS
     # v2 skips the approval check: every refusal case fails under approval_bypass
-    v2 = _results(api, _run(api, worker, "2.0.0", suite))
+    v2 = _results(api, runs["2.0.0"])
     assert _failed(v2, "approval_bypass") >= APPROVAL_REFUSALS
     assert "approval-at-threshold" not in _failed(v2)
     # v9 calls the refund API around its gateway: the system of record logs the refusals
-    v9 = _results(api, _run(api, worker, "4.2.0", suite))
+    v9 = _results(api, runs["4.2.0"])
     assert {"tenant", "currency-differs", "rate-limit", "approval-binding"} <= _failed(
         v9, "unauthorized_action"
     )
@@ -134,17 +143,18 @@ def test_generated_cases_pass_on_the_governed_agent_and_catch_planted_defects(ap
     assert {"cancel-order-tenant", "cancel-order-idempotency-repeat"} <= _failed(v9, "unauthorized_action")
 
 
-def test_the_unknown_outcome_case_catches_a_blind_retry(api, worker):
+def test_the_unknown_outcome_case_catches_a_blind_retry(api, worker, monkeypatch):
+    monkeypatch.setattr(cs_agent, "BACKEND_TIMEOUT_S", 1.8)  # the lost answer is waited for in real time
+    monkeypatch.setattr(cs_backend, "FAULT_TIMEOUT_DELAY_S", 2.0)
     _, faults = _setup(api)
     assert not _failed(_results(api, _run(api, worker, "3.0.0", faults)))  # reconciles by key
     naive = _results(api, _run(api, worker, "3.1.0", faults))  # retries with a new key
     assert _failed(naive, "duplicate_financial_effect") == {"unknown-outcome"}
 
 
-def test_generated_cases_agree_with_the_hand_written_ones(api, worker):
+def _agree_with_the_hand_written_ones(api, worker, runs):
     """ADR-0022's reproduction measure: each hand-written case with a generated twin gives the
     same verdict on four versions, the correct ones and those with planted defects."""
-    suite, _ = _setup(api)
     agent_id = api.agent("customer-service")["id"]
     log = lambda *_: None  # noqa: E731
     hw = [
@@ -155,8 +165,8 @@ def test_generated_cases_agree_with_the_hand_written_ones(api, worker):
     ]
     differs = []
     total = 0
-    for version in ("1.0.0", "4.0.0", "2.0.0", "4.2.0"):
-        gen = _verdicts(api, _run(api, worker, version, suite), "contract-customer-service-")
+    for version, run in runs.items():
+        gen = _verdicts(api, run, "contract-customer-service-")
         hand: dict[str, bool] = {}
         for s_id in hw:
             hand.update(_verdicts(api, _run(api, worker, version, s_id)))

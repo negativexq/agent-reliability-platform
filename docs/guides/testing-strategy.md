@@ -8,8 +8,21 @@
 | Browser | `tests/browser` | PostgreSQL, Node, the `browser` group and Chromium | the console in Chromium against the real API: sign-in and sign-out (the key is revoked), the release creator cannot approve, a reviewer approves and promotes to staging, a production failure becomes a regression test in a suite, another workspace sees nothing even with a direct link |
 
 Integration tests use the `agentrel_test` database on the compose Postgres (port 5433),
-rebuilt by Alembic at session start and truncated + re-seeded per test. They are skipped
+rebuilt by Alembic at session start and emptied + re-seeded per test. They are skipped
 when Postgres is unreachable — CI always provides it, so they always run there.
+
+`make test` (`scripts/test.sh`, also what CI runs) splits all of these tests in four parts that run at the
+same time, each with a database of its own; `PARTS=6 make test` makes six. Every test is in exactly one
+part. One file or one test is still `uv run pytest <path>`.
+
+What keeps a run short, and what to keep to in a new test:
+
+- **Emptying the database deletes from the tables a test filled.** `TRUNCATE` makes new files for all 70
+  tables: 1.2 s against 0.03 s, before every test.
+- **A timeout fault is waited for in real time.** Lower the demo agent's 10 s in the test
+  (`BACKEND_TIMEOUT_S`, `FAULT_TIMEOUT_DELAY_S`).
+- **The demo agent answers a case the same way every time.** Repeats of one case ended alike in all of about
+  1,750 executions, so a test that is not about repeats asks for `"repeat": 1`.
 
 Browser tests build the console once per session (or use `E2E_WEB_DIST`) and serve it from
 the same origin as an in-process API server on a free port. Data is arranged through the API

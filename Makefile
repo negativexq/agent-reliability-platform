@@ -47,7 +47,8 @@ tool-gateway: ## run the demo's tool gateway (8300) for agent 4.3.0; set AGENTRE
 web: ## run the web UI (Vite)
 	cd apps/web && npm run dev
 
-test: test-unit test-integration ## all tests (needs `make db`)
+test: db ## unit, integration and e2e tests, in PARTS (default 4) parts at the same time
+	UV=$(UV) ./scripts/test.sh
 
 test-unit: ## unit tests (no database)
 	$(UV) run pytest tests/unit

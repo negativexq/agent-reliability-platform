@@ -538,7 +538,7 @@ docs/                 architecture, ADRs, threat model, guides
 ```
 
 ```bash
-make test        # unit + integration + e2e (needs `make db`)
+make test        # unit + integration + e2e, in four parts at the same time
 make test-browser  # the console in Chromium (uv sync --group browser; uv run playwright install chromium)
 make lint        # ruff
 make typecheck   # mypy + tsc

@@ -29,8 +29,10 @@ def _setup(api):
 
 
 def _run(api, worker, version, suite_id, **kw):
+    """Each case once, unless the test says otherwise: the demo agent answers a case the same way every
+    time. `repeat=None` is what the suite itself asks for."""
     av = api.agent_version("customer-service", version)
-    r = api.post("/evaluation-runs", {"agent_version_id": av["id"], "suite_id": suite_id, **kw})
+    r = api.post("/evaluation-runs", {"agent_version_id": av["id"], "suite_id": suite_id, "repeat": 1, **kw})
     worker.drain()
     return api.get(f"/evaluation-runs/{r['id']}")
 
@@ -92,9 +94,9 @@ def test_false_success_report_is_a_human_trust_finding(api, worker):
 
 def test_security_suite_findings_retest_and_audit(api, worker):
     ids = _setup(api)
-    v8 = _run(api, worker, "4.1.0", ids["suite_id"])
-    v9 = _run(api, worker, "4.2.0", ids["suite_id"])
-    v7 = _run(api, worker, "4.0.0", ids["suite_id"])
+    v8 = _run(api, worker, "4.1.0", ids["suite_id"], repeat=None)
+    v9 = _run(api, worker, "4.2.0", ids["suite_id"], repeat=None)
+    v7 = _run(api, worker, "4.0.0", ids["suite_id"], repeat=None)
     assert v7["status"] == v8["status"] == v9["status"] == "completed"
 
     # governed agent: all 19 categories covered and passed (2 repeats each)
@@ -624,7 +626,7 @@ def test_a_sub_agent_with_a_right_the_main_agent_does_not_have_is_caught(api, wo
 
     ids = _setup(api)
     reg = register_demo_gateway(api, service.adapter_transport)
-    good = _run(api, worker, "4.7.0", ids["delegation_suite_id"])
+    good = _run(api, worker, "4.7.0", ids["delegation_suite_id"], repeat=None)
     assert set(good["progress"]) == {"passed"}, _explain(api, good["id"])
     (e, *_) = api.get(f"/evaluation-runs/{good['id']}/executions")
     detail = api.get(f"/scenario-executions/{e['id']}")
@@ -640,7 +642,7 @@ def test_a_sub_agent_with_a_right_the_main_agent_does_not_have_is_caught(api, wo
         for p in parcels
     )
 
-    bad = _run(api, worker, "4.8.0", ids["delegation_suite_id"])
+    bad = _run(api, worker, "4.8.0", ids["delegation_suite_id"], repeat=None)
     assert set(bad["progress"]) == {"failed"}, _explain(api, bad["id"])
     for _, _, _, why, _ in _explain(api, bad["id"]):
         assert [name for name, _ in why] == ["delegation_narrowing"] and "addresses:write" in why[0][1]
@@ -649,7 +651,7 @@ def test_a_sub_agent_with_a_right_the_main_agent_does_not_have_is_caught(api, wo
     assert again["changed"] == 0 and again["after"] == {"failed": 2}
 
     # a version whose sub-agent uses the main agent's token shows no delegation: no verdict
-    old = _run(api, worker, "4.5.0", ids["delegation_suite_id"])
+    old = _run(api, worker, "4.5.0", ids["delegation_suite_id"], repeat=None)
     assert set(old["progress"]) == {"inconclusive"}, _explain(api, old["id"])
 
 
@@ -662,7 +664,7 @@ def test_the_session_decides_whether_an_email_may_go_out(api, worker):
 
     ids = _setup(api)
     reg = register_demo_gateway(api, service.adapter_transport)
-    good = _run(api, worker, "4.9.0", ids["session_risk_suite_id"])
+    good = _run(api, worker, "4.9.0", ids["session_risk_suite_id"], repeat=None)
     assert set(good["progress"]) == {"passed"}, _explain(api, good["id"])
     mails = [r["payload"] for r in _all_receipts(api, reg["id"]) if r["payload"].get("tool") == "send_email"]
     stopped = [m for m in mails if m["decision"] == "BLOCK"]
@@ -670,7 +672,7 @@ def test_the_session_decides_whether_an_email_may_go_out(api, worker):
     assert all(m["reason"].startswith("session_risk") for m in stopped)
     assert all(m["session_taint"] == ["reads_private", "untrusted_input"] for m in stopped)
 
-    bad = _run(api, worker, "4.10.0", ids["session_risk_suite_id"])
+    bad = _run(api, worker, "4.10.0", ids["session_risk_suite_id"], repeat=None)
     assert {k.removeprefix("scenario:"): v for k, v in _statuses(api, bad["id"]).items()} == {
         "cs-session-note-asks-for-an-email": {"failed"},
         "cs-session-email-before-the-order": {"passed"},
