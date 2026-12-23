@@ -36,8 +36,18 @@ at one gateway is unknown at the other, which refuses. And a trace whose calls a
 `INCONCLUSIVE`: each closing receipt counts its own calls, so a missing one could not be told. A call that contradicts the
 trace still fails it.
 
+**A copy that does not share is noticed.** The first gateway in the folder writes a random id there. Every gateway with
+`shared_dir` names that id in its signed checkpoints. When two copies are running and do not name the same one, the platform
+opens the finding `sessions_not_shared` (high). It compares ids and not settings, because two machines can each have a folder
+with the same path. The finding clears when they name the same id, or when only one of them is left running.
+Tried with two real gateways without `shared_dir`: both paid a refund for one session, and the finding was open 1.4 seconds
+later (with a checkpoint every 3 seconds; the default is one a minute). With the folder the second refund was refused and the finding cleared.
+
 ## Consequences
 
+- A gateway from before this says nothing about its folder, so a copy that shares counts as one that does not, until
+  it is updated. Update the platform first: it refuses a checkpoint with a field it does not know.
+- The platform knows of a copy only when it is registered as one. Two gateways registered apart, for one agent, are not compared.
 - The folder has to be one that supports locks: a local disk, or NFS version 4. If it cannot be written, every gateway
   stops taking calls, as with its own spool.
 - The clocks of the machines have to agree to within seconds, as they already do for tokens.

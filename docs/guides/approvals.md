@@ -33,7 +33,7 @@ refused and audited:
 |---|---|---|
 | `POST /approvals` | engineer+ | body: action, actor, tenant, execution, params, reason, ttl_seconds (30 s–7 d), agent; the server computes the digest |
 | `GET /approvals?state=` | viewer+ | with counts per state; `REQUESTED` excludes expired requests |
-| `POST /approvals/{id}/decide` | reviewer/admin | `{decision: approve|reject, comment}`; a rejection needs a comment; **the requester cannot decide its own request** |
+| `POST /approvals/{id}/decide` | reviewer/admin | `{decision: approve|reject, comment}`; a rejection needs a comment; **the requester cannot decide its own request**. Takes a console session or a [full key](../adr/0043-a-key-does-not-sign.md) |
 | `POST /approvals/{id}/cancel` | requester or admin | |
 | `POST /approvals/{id}/consume` | engineer+ | body: the same binding fields plus `consumed_ref`; row-locked, single use |
 

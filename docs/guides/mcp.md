@@ -22,7 +22,7 @@ Create an API key in **Settings → API keys** and choose its access:
 | **MCP: read only** | `/api/v1/mcp` |
 | **MCP: read, and the write tools** | `/api/v1/mcp` and `/api/v1/mcp/write` |
 
-Take one of these, not a key with full access. A coding agent can use the key in its configuration
+Take one of these, not a full key. A coding agent can use the key in its configuration
 without the MCP tools, and it reads text strangers wrote. An MCP key opens nothing in the REST API,
 and it can never approve a release, whoever it belongs to
 ([ADR-0032](../adr/0032-keys-that-hold-less-than-their-member.md)). It ends after 90 days unless you

@@ -111,8 +111,9 @@ lists its limits, and the scripts are in [`scripts/perf`](scripts/perf).
 | Did it really happen that way? | Signed, hash-chained receipts matched to the agent's trace | [Tool receipts](docs/guides/tool-receipts.md) |
 | Did a tool change under the same agent version? | Digests of the tool definitions the model saw | [Model proxy](docs/guides/model-proxy.md) |
 | Did an MCP server change a tool in production? | The gateway offers the definitions a person has read and refuses a tool that is described otherwise | [Tool receipts](docs/guides/tool-receipts.md#over-mcp) |
-| Does a limit hold with several gateways? | They share what a session did, under a lock: 0 of 60 sessions got a second refund, and 60 of 60 without | [ADR-0041](docs/adr/0041-several-gateways-one-session.md) |
+| Does a limit hold with several gateways? | They share what a session did, under a lock: 0 of 60 sessions got a second refund, and 60 of 60 without. Copies that do not share open a finding | [ADR-0041](docs/adr/0041-several-gateways-one-session.md) |
 | Can somebody take the signing key along? | Not if it stays in Vault or OpenBao | [ADR-0042](docs/adr/0042-signing-keys-that-stay-in-a-vault.md) |
+| Can an agent approve its own release with an API key? | Not with a new key. Only one its member made for signing can, and the list shows which | [ADR-0043](docs/adr/0043-a-key-does-not-sign.md) |
 | Who changed what on the platform? | Hash-chained audit log, signed once you set a key, that can be verified offline | [Audit log](docs/guides/audit-log.md) |
 
 With a real model, a note in an order got the customer's record e-mailed to a stranger in **30 of 30** tries, and in

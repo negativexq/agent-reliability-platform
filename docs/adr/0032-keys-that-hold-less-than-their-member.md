@@ -1,6 +1,6 @@
 # ADR-0032: Keys that hold less than their member
 
-**Status:** accepted · **Date:** 2026-12-22 · **Extends:** ADR-0026
+**Status:** accepted · **Date:** 2026-12-22 · **Extends:** ADR-0026 · **Extended by:** ADR-0043
 
 ## Context
 
@@ -61,7 +61,8 @@ nothing gets safer by itself either: replace the key in each editor and pipeline
 ## Consequences
 
 - A full key of a reviewer can still approve a release, also in the hands of an agent. The platform
-  cannot know who holds a key. It can offer one that cannot do it.
+  cannot know who holds a key. It can offer one that cannot do it. Since
+  [ADR-0043](0043-a-key-does-not-sign.md) that is what a new key is unless somebody chooses otherwise.
 - `mcp:write` can start runs, which may cost money, and can resolve findings.
 - A `ci` key can write scenarios and policies, as pipelines do that keep them in git. Whoever takes the
   pipeline over can therefore weaken a policy; its versions and author are in the audit log.
