@@ -3,9 +3,11 @@ second process of a gateway, registered in the form. `AGENTREL_SHOTS` names a fo
 
 import os
 import re
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from agentrel_api.core.db import utcnow
 from agentrel_guardrails import receipts as rc
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from playwright.sync_api import expect
@@ -100,6 +102,7 @@ def test_a_tool_that_changed_is_named_on_the_gateway_and_in_the_finding(admin_pa
 def test_two_copies_that_do_not_share_are_pointed_out(admin_page, gateway, api, client, worker):
     key = Ed25519PrivateKey.generate()
     public = {"key_id": "gw-pay-b/1", "public_key": rc.public_key_b64(key), "custody": "kms"}
+    public["valid_until"] = (utcnow() + timedelta(days=90)).isoformat()
     body = {"name": "gw-pay-b", "agent": "pay-agent", "copy_of": "gw-pay", "keys": [public]}
     copy = api.post("/gateways", body)
     chain = rc.ReceiptChain("gw-pay-b", "gw-pay-b/1", key)
@@ -111,9 +114,10 @@ def test_two_copies_that_do_not_share_are_pointed_out(admin_page, gateway, api, 
     expect(page.get_by_text("yes, folder aaaaaaaa")).to_be_visible()
     page.goto(f"/gateways/{copy['id']}")
     expect(page.get_by_text("it does not say so: set shared_dir")).to_be_visible()
+    expect(page.get_by_text(re.compile(r"valid from .+ until \w{3} \d"))).to_be_visible()
     shot(page, "not-shared")
     page.get_by_role("link").filter(has_text="Sessions not shared").click()
-    expect(page.get_by_text("What the copies say")).to_be_visible()
+    expect(page.get_by_text("What the copies said")).to_be_visible()
     expect(page.get_by_text("shares in folder aaaaaaaa")).to_be_visible()
     expect(page.get_by_text("does not say that it shares")).to_be_visible()
     expect(page.get_by_text("Set the same shared_dir for both")).to_be_visible()

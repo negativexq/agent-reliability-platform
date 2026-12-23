@@ -45,7 +45,7 @@ export function AlertsPage() {
     <>
       <PageHeader
         title="Alerts"
-        subtitle="Where findings, incidents and unhealthy deployments are reported: webhooks, Slack and e-mail."
+        subtitle="Where findings, incidents, unhealthy deployments and keys that end soon are reported: webhooks, Slack and e-mail."
         actions={isAdmin && <Button variant="primary" onClick={() => setChannel({})}><Plus size={13} /> Add channel</Button>}
       />
       {me.data && !isAdmin && <p className="mb-3 text-[12.5px] text-muted">Only admins can change channels and rules. You can see them and the delivery history.</p>}

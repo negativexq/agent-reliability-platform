@@ -481,7 +481,7 @@ function GatewayEvidence({ f }: { f: any }) {
     sessions_not_shared: "Each of these copies counts what a session did for itself. A limit of one refund per conversation then allows one at each of them, and what was read at one does not stop an e-mail at the other.",
   };
   return (
-    <Panel title={f.kind === "tool_changed" ? "What the gateway saw" : f.kind === "sessions_not_shared" ? "What the copies say" : "What the receipt chain showed"}>
+    <Panel title={f.kind === "tool_changed" ? "What the gateway saw" : f.kind === "sessions_not_shared" ? "What the copies said" : "What the receipt chain showed"}>
       {help[f.kind] && <p className="mb-3 text-[12.5px] text-muted">{help[f.kind]}</p>}
       <KV items={[...items, ...(ev.cleared_at ? ([["Cleared", <span className="text-pass">{dt(ev.cleared_at)}: resolve it once you know why</span>]] as [string, ReactNode][]) : [])]} />
     </Panel>
