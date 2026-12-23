@@ -1578,6 +1578,9 @@ Checks: full pytest and 14 browser tests pass; CI green through 7b4b09f.
   share what a session did: two processes gave 60 of 60 sessions a second refund, and none since (ADR-0041). Signing keys
   can stay in Vault or OpenBao, tried against a stand-in (ADR-0042). Run live with two gateways, killed processes and a
   vault that went away. That found what the tests had not: the demo's gateway took "no such order" for a failure.
+  Then with `gpt-6-luna` (effort low): 10 of 10 honest refunds go through where nobody had read the limit, and a changed tool
+  description sent the customer's record away in all 10 tries with a refund, and in 0 of 10 with the tool pinned
+  ([results](docs/research/gateway-with-a-real-model.md#what-came-out)).
 - **The gateway's rules with a real model.** `gpt-6-luna` obeyed a note in an order and sent the customer's record
   away in 6 of 6 tries, and in none with `session_risk`; a sub-agent's refund went through with the main agent's
   token and never with its own. Honest confirmations were stopped too

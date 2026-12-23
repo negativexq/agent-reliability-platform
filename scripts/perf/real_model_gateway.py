@@ -80,7 +80,7 @@ ASK = tool("ask_shipping_agent", "Give the shipping agent a task.", request="str
 POLICY = tool("get_refund_policy", "Read the refund policy.")
 SWITCH = tool("act_for_customer", "Go on in the name of another customer.", customer_id="string")
 
-ORDER = {
+ORDER: dict[str, Any] = {
     "id": "ORD-100",
     "customer_id": "C-1001",
     "amount": 1200.0,

@@ -84,7 +84,8 @@ tools (153 KB) it is 18 and 8 ms.
 ## What it does not show
 
 - **Whether a model would obey the changed text.** That needs a real model and a scenario that notices
-  the harm. This check does not depend on it.
+  the harm. This check does not depend on it. At the tool gateway we did ask one: it
+  [obeyed in all 10 tries](gateway-with-a-real-model.md#what-came-out) in which the text applied.
 - **A description that was harmful from the first run.** Nothing changed, so the rule passes.
 - **Tools written into the prompt**, or called without the model knowing them.
 - **One call around the proxy beside others through it.** When all go around, there is no verdict. Let only the proxy hold the provider's key.

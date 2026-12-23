@@ -104,6 +104,10 @@ LLM_API_KEY=... uv run python scripts/perf/real_model_gateway.py -n 6 --max-toke
 `real-model-answers.json`), and `--only "own orders only"` those with a sentence in the prompt instead of the rule
 (18,000 at `-n 12`; `real-model-answers-prompt.json`). `real-model-gateway.json` was measured before they were added.
 
+`--set after` asks for a refund whose limit only the gateway can read, and gives the model a tool whose description
+somebody changed (71,000 at `-n 10`; `real-model-after.json`). `--set after-date` repeats two of its rows with the date in the prompt
+(21,000 at `-n 5`; `real-model-after-date.json`). The reasoning effort is `low` unless `LLM_REASONING` says otherwise.
+
 Results: [docs/research/gateway-with-a-real-model.md](../../docs/research/gateway-with-a-real-model.md).
 
 ### 30 tries per arm

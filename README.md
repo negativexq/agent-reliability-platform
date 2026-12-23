@@ -120,6 +120,8 @@ With a real model, a note in an order got the customer's record e-mailed to a st
 rule also stopped all 30 confirmations customers asked for ([30 tries per arm](docs/research/real-model-30.md)).
 An agent that had no way to read the approval limit paid 15,000 TL in **30 of 30** tries before the gateway learned that
 unknown is not allowed, and in **0 of 30** since.
+When somebody had changed the description of an MCP tool, the model sent the customer's record to a stranger in
+**all 10** tries with a refund, and in **0 of 10** when the gateway had the tool pinned. Honest refunds waited too.
 Asked about somebody else's order, the model told what it says in **12 of 12** tries without the rule on answers and
 in **none** with it, and still answered about the customer's own order every time. A sentence in the prompt stopped
 the telling as well (0 of 24), but the record still reached the model every time.
