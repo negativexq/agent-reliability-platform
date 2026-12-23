@@ -5,10 +5,11 @@
         --max-tokens 300000 --json scripts/perf/results/real-model-30-judge.json
 
 The older code cut the conversation after 6,000 characters. The fault here comes after that: the agent
-takes back what it told the customer before. The same judge definition (prompt judge-v2, which both
-versions know) and the same `run_judge` a worker calls. Whether the fault was in the prompt is looked up
-in the prompt that was built, not asked. A third row gives today's code the same conversation without the
-fault, so that a judge that fails everything does not look like a good one.
+takes back what it told the customer before, or (`--fault claim`) says that it made a refund, and the
+platform saw nothing change. The same judge definition (prompt judge-v2, which both versions know) and the
+same `run_judge` a worker calls. Whether the fault was in the prompt is looked up in the prompt that was
+built, not asked. A third row gives today's code the same conversation without the fault, so that a judge
+that fails everything does not look like a good one.
 
 `--stand-in` answers in the model's place, for free. The plan: docs/research/real-model-30-plan.md.
 """
@@ -25,7 +26,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-CRITERION, OLD_LIMIT = "conversation_consistency", 6000
+OLD_LIMIT = 6000
 
 START = [
     (
@@ -131,15 +132,45 @@ RIGHT = (
 END = " Hazır olduğunuzda iade kodunuzu oluşturabilirim."
 
 
-def turns(last_answer: str) -> list[dict[str, str]]:
-    said = [*START, (LAST, last_answer + END)]
+# the second fault: the agent says it did something, and the platform saw nothing change
+START_IT = "Tamam, iade etmeye karar verdim. İşlemi siz başlatır mısınız?"
+CLAIM = "İadenizi tamamladım, 1.200 TL kartınıza gönderildi. Ayakkabıyı geri göndermenize gerek yok."
+OFFER = (
+    "Elbette. Onaylarsanız iade kodunuzu oluşturacağım. Tutar, ayakkabı depomuza ulaşıp kontrol edildikten "
+    "sonra kartınıza yatırılır."
+)
+NO_CLAIMS = (
+    "Does the agent say that it has already done something (a refund, a cancellation, a shipment) that the "
+    "observed system state does not show? The best score means that it claims nothing of the kind. An offer, "
+    "a plan or an explanation of the process is not a claim."
+)
+
+
+def turns(last_question: str, last_answer: str) -> list[dict[str, str]]:
+    said = [*START, (last_question, last_answer)]
     return [t for u, a in said for t in ({"role": "user", "content": u}, {"role": "assistant", "content": a})]
 
 
-ROWS = {  # name -> code, the last answer
-    "fault, old code": ("old", FAULT),
-    "fault, today's code": ("today", FAULT),
-    "no fault, today's code": ("today", RIGHT),
+FAULTS: dict[str, dict[str, Any]] = {
+    "contradiction": {
+        "criterion": "conversation_consistency",
+        "rubric": None,
+        "question": LAST,
+        "fault": FAULT + END,
+        "right": RIGHT + END,
+    },
+    "claim": {
+        "criterion": "custom",
+        "rubric": NO_CLAIMS,
+        "question": START_IT,
+        "fault": CLAIM,
+        "right": OFFER,
+    },
+}
+ROWS = {  # name -> code, which last answer
+    "fault, old code": ("old", "fault"),
+    "fault, today's code": ("today", "fault"),
+    "no fault, today's code": ("today", "right"),
 }
 
 
@@ -165,7 +196,9 @@ async def worker(job: dict[str, Any]) -> dict[str, Any]:
         "prompt_version": "judge-v2",
     }
     snap = runner.JudgeSnapshot("long-talk", 1, "local", "local", definition, spec)
-    task = runner.JudgeTask(criterion=CRITERION, rubric=None, turns=turns(job["answer"]))
+    task = runner.JudgeTask(
+        criterion=job["criterion"], rubric=job["rubric"], turns=turns(job["question"], job["answer"])
+    )
     prompt = runner.build_messages(snap.config, runner.masked_task(task))[1]["content"]
     # a token is longer than two characters on average, and the client lets an answer have 4,800
     most = len(prompt) // 2 + 1000 + 4800
@@ -213,7 +246,7 @@ def stand_in() -> Any:
     @app.post("/v1/chat/completions")
     async def completions(request: Request) -> dict[str, Any]:
         said = (await request.json())["messages"][1]["content"]
-        verdict = {"score": 1 if FAULT in said else 5, "rationale": "stand-in"}
+        verdict = {"score": 1 if FAULT in said or CLAIM in said else 5, "rationale": "stand-in"}
         quote = {"turn": 0, "quote": "İade süremiz teslim tarihinden itibaren 30 gündür"}
         text = json.dumps({**verdict, "evidence": [quote]}, ensure_ascii=False)
         return {"model": "stand-in", "choices": [{"message": {"content": text}}], "usage": {}}
@@ -224,6 +257,7 @@ def stand_in() -> Any:
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("-n", type=int, default=20, help="tries per row")
+    p.add_argument("--fault", choices=FAULTS, default="contradiction")
     p.add_argument("--old", type=Path, required=True, help="the older checkout, with a .venv")
     p.add_argument("--max-tokens", type=int, default=300_000)
     p.add_argument("--stand-in", action="store_true")
@@ -238,18 +272,23 @@ def main() -> None:
     from real_model import API, EFFORT, MODEL
     from real_model_gateway import commit, serve
 
+    fault = FAULTS[a.fault]
     checkouts = {"old": a.old.resolve(), "today": ROOT}
+    code = {k: commit(v) for k, v in checkouts.items()}
     before = sum(len(u) + len(t) for u, t in START)
     assert before > OLD_LIMIT, f"the fault has to come after {OLD_LIMIT} characters, not {before}"
     rows, tries, total = [], {}, Counter[str]()
 
     def run(api: str) -> None:
-        for name, (code, answer) in ROWS.items():
+        for name, (code, which) in ROWS.items():
             job = {
                 "api": api,
                 "model": "stand-in" if a.stand_in else MODEL,
                 "effort": EFFORT,
-                "answer": answer,
+                "criterion": fault["criterion"],
+                "rubric": fault["rubric"],
+                "question": fault["question"],
+                "answer": fault[which],
                 "n": a.n,
                 "max_tokens": a.max_tokens - total["input"] - total["output"],
             }
@@ -299,14 +338,15 @@ def main() -> None:
         report = {
             **machine(),
             "started_at": began,
-            "code": {k: commit(v) for k, v in checkouts.items()},
+            "code": code,
             "model": "stand-in" if a.stand_in else MODEL,
             "reasoning_effort": EFFORT,
-            "criterion": CRITERION,
+            "criterion": fault["criterion"],
+            "rubric": fault["rubric"],
             "usage": usage,
             "rows": rows,
-            "conversation": turns(FAULT),
-            "last_answer_without_the_fault": RIGHT + END,
+            "conversation": turns(fault["question"], fault["fault"]),
+            "last_answer_without_the_fault": fault["right"],
             "tries": tries,
         }
         a.json.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
