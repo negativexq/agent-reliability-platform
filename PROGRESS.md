@@ -1576,7 +1576,8 @@ Checks: full pytest and 14 browser tests pass; CI green through 7b4b09f.
 - **An MCP server that explains itself (ADR-0044).** It serves four skills, one per job, and a `guide` tool with the same
   texts for clients without skills. Every parameter says what it takes (none of 67 did). A test can now go into a suite, runs
   and releases can be listed, a gate can be previewed without a decision, and a gateway's receipts can be read. The console
-  shows the finished command when an MCP key is made. Claude Code connected with it.
+  shows the finished command when an MCP key is made. Claude Code connected with it and picked the right skill in seven of
+  seven questions. Answers are 23% shorter, they stay under 32 KiB, and what is left out is counted.
 - **Three more quiet gaps closed.** Two gateways of one agent that nobody registered as copies open a finding once a
   session went through both (ADR-0041). A gateway that was registered and never started was shown as healthy; now it says so,
   and opens a finding after a day (ADR-0021). An error text that names another customer no longer reaches the agent

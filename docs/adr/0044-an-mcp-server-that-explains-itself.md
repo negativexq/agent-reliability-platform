@@ -45,8 +45,9 @@ serve `SKILL.md` files, and Claude Code loads them from version 2.1.331 on.
   policy and the runs itself would get a signature for its own choice.
 - **An agent can add tests, not take them out.** Adding has a route of its own that an MCP key may use. The one that
   replaces a suite's scenarios refuses it, whatever tool is in front.
-- **Answers fit.** `get_trace` and `get_session` stay under 48 KiB (was 60, and no limit), a list under 50 rows. Claude Code
-  puts longer answers into a file instead of in front of the model.
+- **Answers fit.** They stay under 32 KiB, about 10,000 tokens, where Claude Code
+  [starts to warn](https://code.claude.com/docs/en/mcp). Long traces and conversations come in parts. Any other answer that
+  would be longer loses rows at its end and says how many, in `cut_short`. A single long text stays whole. See [What an answer costs](#what-an-answer-costs).
 - **The console hands out the command** when an MCP key is made, with the address and the key in it.
 
 ## Alternatives
@@ -62,10 +63,56 @@ serve `SKILL.md` files, and Claude Code loads them from version 2.1.331 on.
 
 ## Consequences
 
-- A client loads 34 tool descriptions (about 24,000 characters) unless it searches tools.
+- A client loads 34 tool definitions (about 25,000 characters) unless it searches tools.
 - Claude Code does not load skills from servers in `claude -p`, in the Agent SDK or in GitHub Actions
   ([docs](https://code.claude.com/docs/en/skills)). There, `guide` is what remains.
 - `mcp:write` keys made before can use `add_to_suite` after the update.
 - Sign-in is still by key. OAuth, as Sentry and Datadog have it, needs an authorization server.
 - Tried with a real server: Claude Code 2.1.357 connects with the console's command, and the official Python client goes from
-  the guide to a saved scenario in a suite over protocol 2026-07-28. How well a model picks the right skill was not measured.
+  the guide to a saved scenario in a suite over protocol 2026-07-28.
+
+## Does a model pick the right skill?
+
+Asked in Claude Code 2.1.357 with Claude Sonnet 5.6, a fresh session for each question, on 2026-12-24. No question names a
+skill, and two are in Turkish.
+
+| Question about | Asked for |
+|---|---|
+| what went wrong in INC-1 | `investigate-finding` |
+| a critical finding in production (Turkish) | `investigate-finding` |
+| why 2.0.0 was blocked (Turkish) | `fix-blocked-release` |
+| a test that no refund goes out without an approval | `write-scenario` |
+| getting a Python support bot onto the platform | `connect-agent` |
+| which agents are registered | no skill, `list_agents` |
+| the last evaluation runs | no skill, `list_runs` |
+
+Seven of seven, each asked once, so this shows that it works and not how often. Every session was stopped where Claude Code
+asks whether the skill may be used. So how well a model follows the text of a skill was not tried.
+
+In `claude -p`, without skills, the model explained the blocked release correctly from the tools alone. It did not call
+`guide`. It also noticed that `explain_gate` accounted for 11 of 12 critical failures: the tool showed five failure groups
+and did not say that there were more. Now it counts what it leaves out.
+
+## What an answer costs
+
+An answer stays in the context and is read again with every later call. Measured on the same data before and after, in
+characters:
+
+| | Before | After |
+|---|---|---|
+| Definitions of the 34 tools | 29,811 | 24,722 (-17%) |
+| `search_traces`, 20 rows | 11,157 | 6,654 (-40%) |
+| `list_evaluators` | 12,637 | 8,941 (-29%) |
+| `get_trace`, 6 steps | 3,933 | 2,925 (-26%) |
+| `explain_gate` | 6,361 | 5,457 (-14%, with the groups it used to hide) |
+| 22 calls together | 73,902 | 56,651 (-23%) |
+
+- **A line for each row, and no indent.** Indenting every level was up to a third of an answer.
+- **No empty fields of our own.** Empty values in recorded data stay. A refund whose `approval_id` is null is the finding.
+- **What repeats is said once.** The address of a list's rows, the notice, the scenarios of a suite after adding one to it.
+- **Nothing grows with the data without an end.** A failure group names 10 scenarios and an incident shows its last 50
+  events, each with the number left out.
+- **Still JSON.** TOON takes up to 18% fewer tokens, but an [independent study](https://arxiv.org/html/2605.29676) saw it cost about
+  nine points of accuracy with agents that call tools. Leaving out fields saves more than a new format does.
+- **No `response_format` parameter.** [Anthropic suggests](https://www.anthropic.com/engineering/writing-tools-for-agents) a
+  short and a long form of an answer. Here the lists are the short form and the `get_` tools the long one.

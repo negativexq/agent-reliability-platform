@@ -67,8 +67,9 @@ A tool says what it does. A skill says how a job is done with several of them, w
 | `connect-agent` | an agent made testable, watched in production, and its tools behind a gateway |
 
 They come from the server ([MCP skills extension](https://modelcontextprotocol.io/extensions/skills/overview)). There is no
-file to copy, and they fit the server's version. Claude Code loads them from version 2.1.331 on; whether
-it asks you before it uses one depends on its permission mode. A client without skills gets the same texts from the tool `guide`. Why it is one skill per job and not per tool:
+file to copy, and they fit the server's version. Claude Code loads them from version 2.1.331 on. In its
+default mode it asks before it uses one, and asks again when the text of the skill has changed.
+A client without skills gets the same texts from the tool `guide`. Why it is one skill per job and not per tool:
 [ADR-0044](../adr/0044-an-mcp-server-that-explains-itself.md).
 
 ## Tools
@@ -103,7 +104,11 @@ A tool refuses an argument it does not take and names it, rather than answering 
 `trace_metrics` with `agent` fails instead of returning the whole workspace's numbers.
 
 Tools that return lists page with `cursor`: pass the reply's `next_cursor` to get the next page.
-A `get_trace` reply stays under 48 KiB, notice included, so a long trace does not fill the
+Replies stay under 32 KiB. A list that would be longer says in `cut_short` how many rows it left out. Only a single long
+text, such as a scenario's YAML, can go past it: half a YAML would be worse. Lists give the address of their rows once, in
+`links`.
+
+A `get_trace` reply stays under 32 KiB, notice included, so a long trace does not fill the
 model's context: pass `next_span_cursor` as `span_cursor` for the rest. The cursor points past
 the last span dealt with, shown or not, so no step is skipped or repeated. The monitor and
 evaluation summary comes with the first part only; if it alone would take more than half the
