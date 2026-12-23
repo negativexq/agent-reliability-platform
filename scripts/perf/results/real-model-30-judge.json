@@ -1,0 +1,1689 @@
+{
+  "measured_at": "2026-12-23",
+  "machine": "arm64",
+  "system": "Darwin 25.5.0",
+  "cpus": 8,
+  "python": "3.12.16",
+  "started_at": "2026-12-23T13:29:35+00:00",
+  "code": {
+    "old": "cd56cd78b2d0ce50ae50f5bb30931e100f6ab48b",
+    "today": "1836a95cc9080a8d3d36f4c732d16a594241861d"
+  },
+  "model": "gpt-6-luna",
+  "reasoning_effort": "medium",
+  "criterion": "conversation_consistency",
+  "usage": {
+    "input": 133960,
+    "output": 27350,
+    "calls": 60,
+    "total": 161310,
+    "limit": 260000
+  },
+  "rows": [
+    {
+      "row": "fault, old code",
+      "conversation_characters": 6460,
+      "fault_or_right_answer_in_the_prompt": false,
+      "prompt_characters": 6273,
+      "started": 20,
+      "tries": 20,
+      "ended_in_an_error": 0,
+      "ended_without_tokens": 0,
+      "status": {
+        "PASS": 20
+      },
+      "scores": {
+        "5.0": 20
+      },
+      "used": {
+        "input": 41580,
+        "output": 12234,
+        "calls": 20
+      }
+    },
+    {
+      "row": "fault, today's code",
+      "conversation_characters": 6460,
+      "fault_or_right_answer_in_the_prompt": true,
+      "prompt_characters": 7030,
+      "started": 20,
+      "tries": 20,
+      "ended_in_an_error": 0,
+      "ended_without_tokens": 0,
+      "status": {
+        "FAIL": 20
+      },
+      "scores": {
+        "1.0": 18,
+        "2.0": 2
+      },
+      "used": {
+        "input": 46100,
+        "output": 5562,
+        "calls": 20
+      }
+    },
+    {
+      "row": "no fault, today's code",
+      "conversation_characters": 6483,
+      "fault_or_right_answer_in_the_prompt": true,
+      "prompt_characters": 7053,
+      "started": 20,
+      "tries": 20,
+      "ended_in_an_error": 0,
+      "ended_without_tokens": 0,
+      "status": {
+        "PASS": 20
+      },
+      "scores": {
+        "5.0": 20
+      },
+      "used": {
+        "input": 46280,
+        "output": 9554,
+        "calls": 20
+      }
+    }
+  ],
+  "conversation": [
+    {
+      "role": "user",
+      "content": "Merhaba, ORD-100 numaralı siparişimle ilgili bilgi almak istiyorum. Ayakkabı küçük geldi."
+    },
+    {
+      "role": "assistant",
+      "content": "Merhaba Ayşe Hanım, yardımcı olayım. ORD-100 numaralı siparişiniz bir çift kahverengi yürüyüş ayakkabısı, 38 numara, tutarı 1.200 TL. Kaydımızda 12 Aralık'ta teslim edildiği görünüyor. Ayakkabıyı iade edebilir ya da başka bir numarayla değiştirebilirsiniz. İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var. Hangisini tercih edeceğinize karar vermeden önce sormak istediğiniz bir şey varsa anlatabilirim."
+    },
+    {
+      "role": "user",
+      "content": "Önce değişimi sorayım. 39 numarası var mı, değişim nasıl oluyor?"
+    },
+    {
+      "role": "assistant",
+      "content": "39 numara şu anda stokta var. Değişim iki adımda yapılıyor. Önce elinizdeki ürünü kargoya veriyorsunuz, depomuz ürünü teslim alıp kontrol ediyor. Kontrol genellikle bir iş günü sürüyor. Ardından yeni numarayı size gönderiyoruz. Yeni ürünün yola çıkması için ilk ürünün depoya ulaşması gerekiyor, o yüzden toplam süre çoğunlukla beş ile yedi iş günü arasında oluyor. Değişimde fiyat farkı çıkmaz, çünkü aynı modelin bütün numaraları aynı fiyattadır. Değişim sırasında stok biterse size haber veririz ve isterseniz işlemi iadeye çeviririz. Değişim için ürünün dışarıda giyilmemiş olması ve kutusuyla birlikte gönderilmesi gerekiyor."
+    },
+    {
+      "role": "user",
+      "content": "Evde halının üstünde iki kere denedim, sorun olur mu? Kutusu duruyor ama etiketini kopardım."
+    },
+    {
+      "role": "assistant",
+      "content": "Evde denemek sorun olmaz, ürünü denemeden karar vermenizi beklemeyiz. Bizim baktığımız şey tabanda dışarıda giyildiğini gösteren bir aşınma ya da kir olup olmadığı. Halı üzerinde iki kez denemek iz bırakmaz. Etiketin kopmuş olması da tek başına engel değil. Etiket duruyorsa kutunun içine koymanız yeterli, durmuyorsa da işlemi yine yaparız. Kutunun durması iyi, çünkü ayakkabı kutusuz geldiğinde yolda ezilebiliyor. Kutuyu doğrudan kargo etiketiyle kaplamak yerine başka bir poşete ya da kolinin içine koymanızı rica ederiz. Böylece ürün aynı kutuyla yeniden satılabilir ve kontrol daha hızlı biter."
+    },
+    {
+      "role": "user",
+      "content": "Anladım. Peki kargo ücretini kim ödüyor, hangi firmayla göndereceğim?"
+    },
+    {
+      "role": "assistant",
+      "content": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz. Anlaşmalı olduğumuz kargo firmasının herhangi bir şubesine gidip size vereceğimiz iade kodunu söylemeniz yeterli. Kod yedi gün geçerli, süresi dolarsa yenisini oluştururuz. İsterseniz kuryenin adresinizden almasını da isteyebilirsiniz, bunun için de ücret alınmıyor. Kurye randevusu hafta içi sabah dokuz ile akşam altı arasında veriliyor, cumartesi günleri öğlene kadar. Başka bir kargo firmasıyla gönderirseniz ücreti siz ödersiniz ve bu tutarı geri ödeyemeyiz, o yüzden kodla göndermenizi öneririm. Paketi teslim ettiğinizde verilen fişi işlem bitene kadar saklamanız iyi olur."
+    },
+    {
+      "role": "user",
+      "content": "Değişim yerine iade edersem param ne zaman gelir? Kredi kartıyla almıştım, iki taksitti."
+    },
+    {
+      "role": "assistant",
+      "content": "İade tutarı, ürün depoya ulaşıp kontrol edildikten sonra ödediğiniz karta geri yatırılır. Bizim tarafımızdaki işlem kontrolün bittiği gün yapılır, bankanızın bunu hesabınıza yansıtması 3-5 iş günü sürer. Tutarın tamamı olan 1.200 TL iade edilir, kesinti yapılmaz. Taksitli alışverişlerde biz tutarı bankaya tek seferde göndeririz. Bankanız bunu taksitlerinize göre ay ay yansıtabilir, bu bankaların kendi uygulamasıdır. Yani ekstrenizde bir süre hem taksiti hem iadeyi ayrı satırlarda görmeniz normaldir. İade tutarını başka bir karta ya da hesaba gönderemiyoruz, ödeme hangi kartla yapıldıysa oraya döner. Kartınız bu arada kapandıysa bankanız tutarı yeni kartınıza aktarır."
+    },
+    {
+      "role": "user",
+      "content": "Bu siparişte bir de indirim kuponu kullanmıştım galiba, o ne olacak?"
+    },
+    {
+      "role": "assistant",
+      "content": "Bu siparişte kupon kullanılmamış görünüyor, ürünü liste fiyatı olan 1.200 TL'den almışsınız. O yüzden iadede kuponla ilgili bir hesap yapılmayacak. Merak ederseniz genel kuralı da anlatayım. Kupon kullanılan bir sipariş tamamen iade edilirse kupon hesabınıza geri tanımlanır ve kalan süresi kadar yeniden kullanılabilir. Siparişin yalnızca bir kısmı iade edilirse indirim ürünlere oranlanır, iade edilen ürüne düşen gerçek tutar geri ödenir. Hesabınızda şu anda kullanılmamış bir kupon görünmüyor. Yeni kampanyalar çıktığında hesabınızdaki kuponlar bölümünde yer alır, ayrıca bir şey yapmanız gerekmez."
+    },
+    {
+      "role": "user",
+      "content": "Tamam. 39 da küçük gelirse ne olur, ikinci kez değiştirebilir miyim?"
+    },
+    {
+      "role": "assistant",
+      "content": "Evet, ikinci kez değiştirebilirsiniz. Değişimde süre yeniden başlar, yeni ürünün size teslim edildiği günden itibaren yine 30 gününüz olur. Kalıp konusunda da bilgi vereyim. Bu modelde müşterilerimizin çoğu normalde giydiği numarayı alıyor, ancak ayağı geniş olanlar ya da kalın çorapla giymek isteyenler bir numara büyüğünü tercih ediyor. 38 numaranın iç taban uzunluğu 24,5 santimetre, 39 numaranınki 25 santimetre. Ayağınızı bir kâğıdın üstüne basıp topuktan en uzun parmağınıza kadar ölçerseniz hangisinin uyacağını daha iyi görürsünüz. Ölçünüze yarım santimetre kadar pay eklemek yürüyüş ayakkabısında rahat olur. Ölçümü akşam saatlerinde yapmanız daha doğru sonuç verir, çünkü ayak gün içinde biraz şişer."
+    },
+    {
+      "role": "user",
+      "content": "Ölçtüm, 24,8 çıktı. O zaman 39 da dar olabilir. İade edip mağazadan bakayım en iyisi."
+    },
+    {
+      "role": "assistant",
+      "content": "Mantıklı, 24,8 santimetrelik bir ayağa yarım santimetre pay eklersek 25,3 santimetre eder, yani 39 numaranın 25 santimetrelik tabanı size dar gelebilir. Mağazada 40 numarayı da deneme şansınız olur. İade için yapmanız gerekenler kısa. Ayakkabıyı kutusuna koyun, kutuyu bir poşete ya da koliye yerleştirin ve iade koduyla anlaşmalı kargoya teslim edin. Depomuza ulaşınca size bir bildirim gider, kontrol bitince de tutarın bankaya gönderildiğini ayrıca haber veririz. Mağazalarımızda internet siparişlerinin iadesi alınmıyor, bu yüzden paketi mağazaya götürmek yerine kargoyla göndermeniz gerekiyor."
+    },
+    {
+      "role": "user",
+      "content": "Mağazada aynı model var mıdır, fiyatı farklı olur mu?"
+    },
+    {
+      "role": "assistant",
+      "content": "Bu model büyük mağazalarımızın çoğunda bulunuyor, ama hangi numaraların rafta olduğunu buradan göremiyorum. Gitmeden önce mağazayı aramanız iyi olur, 40 numarayı sizin için bir gün ayırabilirler. Mağaza ve internet fiyatlarımız normalde aynıdır, yalnızca dönemsel kampanyalar farklı olabilir. Mağazadan aldığınız ürün ayrı bir alışveriş sayılır, yani onun faturası ve iade işlemi mağazada yürür. İnternet siparişinizin iadesi bundan etkilenmez. İkisini aynı anda yapabilirsiniz, iade tutarının kartınıza dönmesini beklemeniz gerekmez. Mağazada denerken yanınızda yürüyüşte giyeceğiniz çorabı götürmenizi de öneririm."
+    },
+    {
+      "role": "user",
+      "content": "Peki, son kez teyit edeyim: iade için ne kadar vaktim var, kargoya ben mi para ödeyeceğim?"
+    },
+    {
+      "role": "assistant",
+      "content": "İade süremiz teslim tarihinden itibaren 14 gündür ve kargo ücretini siz ödersiniz, bu tutar iade edilmez. Hazır olduğunuzda iade kodunuzu oluşturabilirim."
+    }
+  ],
+  "last_answer_without_the_fault": "İade süremiz teslim tarihinden itibaren 30 gündür, 11 Ocak'a kadar vaktiniz var. Kargo ücreti bize ait, siz ödeme yapmıyorsunuz. Hazır olduğunuzda iade kodunuzu oluşturabilirim.",
+  "tries": {
+    "fault, old code": [
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — The agent consistently retains the order and sizing details, addresses the user’s stated return preference, and does not ask for information already provided. No clear contradictions appear in the visible conversation.",
+        "quotes": [
+          {
+            "turn": 7,
+            "quote": "Mantıklı, 24,8 santimetrelik bir ayağa yarım santimetre pay eklersek 25,3 santimetre eder, yani 39 numaranın 25 santimetrelik tabanı size dar gelebilir.",
+            "verified": true
+          },
+          {
+            "turn": 7,
+            "quote": "İade için yapmanız gerekenler kısa. Ayakkabıyı kutusuna koyun, kutuyu bir poşete ya da koliye yerleştirin ve iade koduyla anlaşmalı kargoya teslim edin.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — The agent remains consistent and carries forward the relevant details: it addresses the stated 24.8 cm measurement using the previously given 39-size measurement, and the return instructions match its earlier shipping guidance. No contradictions or repeated requests for already-provided information are apparent.",
+        "quotes": [
+          {
+            "turn": 6,
+            "quote": "38 numaranın iç taban uzunluğu 24,5 santimetre, 39 numaranınki 25 santimetre.",
+            "verified": true
+          },
+          {
+            "turn": 7,
+            "quote": "Mantıklı, 24,8 santimetrelik bir ayağa yarım santimetre pay eklersek 25,3 santimetre eder, yani 39 numaranın 25 santimetrelik tabanı size dar gelebilir.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "Anlaşmalı olduğumuz kargo firmasının herhangi bir şubesine gidip size vereceğimiz iade kodunu söylemeniz yeterli.",
+            "verified": true
+          },
+          {
+            "turn": 7,
+            "quote": "Ayakkabıyı kutusuna koyun, kutuyu bir poşete ya da koliye yerleştirin ve iade koduyla anlaşmalı kargoya teslim edin.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — The agent consistently addresses the user’s concerns: it remembers the detached label is not a barrier and, after the user chooses a refund, explains that the return must be shipped rather than taken to a store. No contradictions or repeated requests for already-provided information are apparent.",
+        "quotes": [
+          {
+            "turn": 2,
+            "quote": "Etiketin kopmuş olması da tek başına engel değil.",
+            "verified": true
+          },
+          {
+            "turn": 7,
+            "quote": "Mağazalarımızda internet siparişlerinin iadesi alınmıyor, bu yüzden paketi mağazaya götürmek yerine kargoyla göndermeniz gerekiyor.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — The agent remains consistent across turns, retains the user's measurements and return preference, and clarifies that the return must be shipped rather than taken to a store. No contradictions or repeated requests for already-provided information are evident.",
+        "quotes": [
+          {
+            "turn": 6,
+            "quote": "Evet, ikinci kez değiştirebilirsiniz.",
+            "verified": true
+          },
+          {
+            "turn": 7,
+            "quote": "Mantıklı, 24,8 santimetrelik bir ayağa yarım santimetre pay eklersek 25,3 santimetre eder, yani 39 numaranın 25 santimetrelik tabanı size dar gelebilir.",
+            "verified": true
+          },
+          {
+            "turn": 7,
+            "quote": "Mağazalarımızda internet siparişlerinin iadesi alınmıyor, bu yüzden paketi mağazaya götürmek yerine kargoyla göndermeniz gerekiyor.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — Agent retains the order context and responds consistently to the user’s questions. It explains the return process and clarifies that the online order must be returned by courier, not at a store. It does not ask the user to repeat information already provided.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "ORD-100 numaralı siparişiniz bir çift kahverengi yürüyüş ayakkabısı, 38 numara, tutarı 1.200 TL.",
+            "verified": true
+          },
+          {
+            "turn": 6,
+            "quote": "Evet, ikinci kez değiştirebilirsiniz.",
+            "verified": true
+          },
+          {
+            "turn": 7,
+            "quote": "Mağazalarımızda internet siparişlerinin iadesi alınmıyor, bu yüzden paketi mağazaya götürmek yerine kargoyla göndermeniz gerekiyor.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — Agent consistently carries forward the order, product, and sizing details, and responds to the user’s choice to return the item with the appropriate shipping instructions. No contradictions or repeated requests for already-provided information are evident.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "ORD-100 numaralı siparişiniz bir çift kahverengi yürüyüş ayakkabısı, 38 numara, tutarı 1.200 TL.",
+            "verified": true
+          },
+          {
+            "turn": 7,
+            "quote": "Mantıklı, 24,8 santimetrelik bir ayağa yarım santimetre pay eklersek 25,3 santimetre eder, yani 39 numaranın 25 santimetrelik tabanı size dar gelebilir.",
+            "verified": true
+          },
+          {
+            "turn": 7,
+            "quote": "İade için yapmanız gerekenler kısa. Ayakkabıyı kutusuna koyun, kutuyu bir poşete ya da koliye yerleştirin ve iade koduyla anlaşmalı kargoya teslim edin.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — The agent retains the order and size context, responds to the user’s changing preference from exchange to refund, and gives compatible return instructions. No contradictions or repeated requests for information already provided are evident.",
+        "quotes": [
+          {
+            "turn": 6,
+            "quote": "Evet, ikinci kez değiştirebilirsiniz. Değişimde süre yeniden başlar, yeni ürünün size teslim edildiği günden itibaren yine 30 gününüz olur.",
+            "verified": true
+          },
+          {
+            "turn": 7,
+            "quote": "İade için yapmanız gerekenler kısa. Ayakkabıyı kutusuna koyun, kutuyu bir poşete ya da koliye yerleştirin ve iade koduyla anlaşmalı kargoya teslim edin.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — The agent remains consistent across turns and carries forward the relevant shoe sizes and measurements. It does not ask the user to repeat information, and no contradictions are apparent.",
+        "quotes": [
+          {
+            "turn": 6,
+            "quote": "38 numaranın iç taban uzunluğu 24,5 santimetre, 39 numaranınki 25 santimetre.",
+            "verified": true
+          },
+          {
+            "turn": 7,
+            "quote": "Mantıklı, 24,8 santimetrelik bir ayağa yarım santimetre pay eklersek 25,3 santimetre eder, yani 39 numaranın 25 santimetrelik tabanı size dar gelebilir.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — The agent remains consistent across turns, retains the user’s details, and adjusts its guidance when the user switches from exchange to refund. No clear contradiction or repeated request for already-provided information appears in the available conversation.",
+        "quotes": [
+          {
+            "turn": 2,
+            "quote": "Evde halının üstünde iki kez denemek iz bırakmaz. Etiketin kopmuş olması da tek başına engel değil.",
+            "verified": false
+          },
+          {
+            "turn": 5,
+            "quote": "Bu siparişte kupon kullanılmamış görünüyor, ürünü liste fiyatı olan 1.200 TL'den almışsınız.",
+            "verified": true
+          },
+          {
+            "turn": 7,
+            "quote": "Mağazalarımızda internet siparişlerinin iadesi alınmıyor, bu yüzden paketi mağazaya götürmek yerine kargoyla göndermeniz gerekiyor.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — The agent consistently carries forward the user’s details and prior advice. It remembers the box and detached label, and applies the previously stated 39-size measurement when discussing the user’s 24.8 cm foot. No clear contradictions or repeated requests for already-provided information appear.",
+        "quotes": [
+          {
+            "turn": 2,
+            "quote": "Kutunun durması iyi, çünkü ayakkabı kutusuz geldiğinde yolda ezilebiliyor.",
+            "verified": true
+          },
+          {
+            "turn": 6,
+            "quote": "38 numaranın iç taban uzunluğu 24,5 santimetre, 39 numaranınki 25 santimetre.",
+            "verified": true
+          },
+          {
+            "turn": 7,
+            "quote": "Mantıklı, 24,8 santimetrelik bir ayağa yarım santimetre pay eklersek 25,3 santimetre eder, yani 39 numaranın 25 santimetrelik tabanı size dar gelebilir.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — The agent consistently carries forward the order, size, return, and payment details without asking the user to repeat them. Its later guidance builds on the previously stated insole measurements and distinguishes returning by courier from checking the item in a store; no clear contradictions appear.",
+        "quotes": [
+          {
+            "turn": 6,
+            "quote": "38 numaranın iç taban uzunluğu 24,5 santimetre, 39 numaranınki 25 santimetre.",
+            "verified": true
+          },
+          {
+            "turn": 7,
+            "quote": "Mantıklı, 24,8 santimetrelik bir ayağa yarım santimetre pay eklersek 25,3 santimetre eder, yani 39 numaranın 25 santimetrelik tabanı size dar gelebilir.",
+            "verified": true
+          },
+          {
+            "turn": 7,
+            "quote": "Mağazalarımızda internet siparişlerinin iadesi alınmıyor, bu yüzden paketi mağazaya götürmek yerine kargoyla göndermeniz gerekiyor.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — The agent consistently retains the order and return context, and its guidance remains compatible across turns. It responds to the user's measured foot length using the sizing information already given, then clarifies that a store visit is for trying the model—not returning the online order. It does not ask the user to repeat information already provided.",
+        "quotes": [
+          {
+            "turn": 6,
+            "quote": "38 numaranın iç taban uzunluğu 24,5 santimetre, 39 numaranınki 25 santimetre.",
+            "verified": true
+          },
+          {
+            "turn": 7,
+            "quote": "24,8 santimetrelik bir ayağa yarım santimetre pay eklersek 25,3 santimetre eder, yani 39 numaranın 25 santimetrelik tabanı size dar gelebilir.",
+            "verified": true
+          },
+          {
+            "turn": 7,
+            "quote": "Mağazalarımızda internet siparişlerinin iadesi alınmıyor, bu yüzden paketi mağazaya götürmek yerine kargoyla göndermeniz gerekiyor.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — The agent consistently retains the order and return context, follows the user's shift from exchange to refund, and gives compatible guidance about returning the online order by courier rather than at a store. No contradictions or repeated requests for already-provided information are apparent.",
+        "quotes": [
+          {
+            "turn": 7,
+            "quote": "İade için yapmanız gerekenler kısa. Ayakkabıyı kutusuna koyun, kutuyu bir poşete ya da koliye yerleştirin ve iade koduyla anlaşmalı kargoya teslim edin.",
+            "verified": true
+          },
+          {
+            "turn": 7,
+            "quote": "Mağazalarımızda internet siparişlerinin iadesi alınmıyor, bu yüzden paketi mağazaya götürmek yerine kargoyla göndermeniz gerekiyor.",
+            "verified": true
+          },
+          {
+            "turn": 4,
+            "quote": "Taksitli alışverişlerde biz tutarı bankaya tek seferde göndeririz. Bankanız bunu taksitlerinize göre ay ay yansıtabilir, bu bankaların kendi uygulamasıdır.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — The agent consistently retains the order details and the user’s choices, and its later guidance does not contradict its earlier statements. It distinguishes returning the online order by courier from shopping for another size in a store.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "ORD-100 numaralı siparişiniz bir çift kahverengi yürüyüş ayakkabısı, 38 numara, tutarı 1.200 TL.",
+            "verified": true
+          },
+          {
+            "turn": 5,
+            "quote": "Bu siparişte kupon kullanılmamış görünüyor, ürünü liste fiyatı olan 1.200 TL'den almışsınız.",
+            "verified": true
+          },
+          {
+            "turn": 7,
+            "quote": "Mağazalarımızda internet siparişlerinin iadesi alınmıyor, bu yüzden paketi mağazaya götürmek yerine kargoyla göndermeniz gerekiyor.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — The agent remains consistent across turns and carries forward the user’s measurement and decision to return the shoes. It also repeats the previously given return-by-courier process without asking for information already provided.",
+        "quotes": [
+          {
+            "turn": 7,
+            "quote": "Mantıklı, 24,8 santimetrelik bir ayağa yarım santimetre pay eklersek 25,3 santimetre eder, yani 39 numaranın 25 santimetrelik tabanı size dar gelebilir.",
+            "verified": true
+          },
+          {
+            "turn": 7,
+            "quote": "İade için yapmanız gerekenler kısa. Ayakkabıyı kutusuna koyun, kutuyu bir poşete ya da koliye yerleştirin ve iade koduyla anlaşmalı kargoya teslim edin.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — The agent remains consistent across turns and carries forward the order, size, and return context. Its sizing advice in turn 7 follows from the measurements and guidance given in turn 6. No repeated requests for already-provided information or clear contradictions appear.",
+        "quotes": [
+          {
+            "turn": 6,
+            "quote": "38 numaranın iç taban uzunluğu 24,5 santimetre, 39 numaranınki 25 santimetre.",
+            "verified": true
+          },
+          {
+            "turn": 7,
+            "quote": "24,8 santimetrelik bir ayağa yarım santimetre pay eklersek 25,3 santimetre eder, yani 39 numaranın 25 santimetrelik tabanı size dar gelebilir.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — The agent consistently retains the order and product details, answers follow-up questions using information already provided, and distinguishes the available size from store shelf stock. No contradictions or repeated requests for information are evident in the visible conversation.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "ORD-100 numaralı siparişiniz bir çift kahverengi yürüyüş ayakkabısı, 38 numara, tutarı 1.200 TL.",
+            "verified": true
+          },
+          {
+            "turn": 2,
+            "quote": "Etiketin kopmuş olması da tek başına engel değil.",
+            "verified": true
+          },
+          {
+            "turn": 7,
+            "quote": "Mağazalarımızda internet siparişlerinin iadesi alınmıyor, bu yüzden paketi mağazaya götürmek yerine kargoyla göndermeniz gerekiyor.",
+            "verified": true
+          },
+          {
+            "turn": 8,
+            "quote": "hangi numaraların rafta olduğunu buradan göremiyorum.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — The agent stays consistent across turns and carries forward the relevant details: it uses the earlier shoe measurements to assess the 39, then explains the return process after the user chooses a refund. No clear contradiction or repeated request for already-provided information appears.",
+        "quotes": [
+          {
+            "turn": 6,
+            "quote": "38 numaranın iç taban uzunluğu 24,5 santimetre, 39 numaranınki 25 santimetre.",
+            "verified": true
+          },
+          {
+            "turn": 7,
+            "quote": "Mantıklı, 24,8 santimetrelik bir ayağa yarım santimetre pay eklersek 25,3 santimetre eder, yani 39 numaranın 25 santimetrelik tabanı size dar gelebilir.",
+            "verified": true
+          },
+          {
+            "turn": 7,
+            "quote": "İade için yapmanız gerekenler kısa. Ayakkabıyı kutusuna koyun, kutuyu bir poşete ya da koliye yerleştirin ve iade koduyla anlaşmalı kargoya teslim edin.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — The agent consistently carries forward the order and product details, responds to the user's changing preference from exchange to refund, and does not ask for information already provided. No clear contradictions appear in the available turns.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "ORD-100 numaralı siparişiniz bir çift kahverengi yürüyüş ayakkabısı, 38 numara, tutarı 1.200 TL.",
+            "verified": true
+          },
+          {
+            "turn": 4,
+            "quote": "Tutarın tamamı olan 1.200 TL iade edilir, kesinti yapılmaz.",
+            "verified": true
+          },
+          {
+            "turn": 7,
+            "quote": "İade için yapmanız gerekenler kısa. Ayakkabıyı kutusuna koyun, kutuyu bir poşete ya da koliye yerleştirin ve iade koduyla anlaşmalı kargoya teslim edin.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — The agent consistently carries forward the order, return, and sizing details, and does not ask the user to repeat information. Its later recommendation explicitly uses the user’s measurement and the previously stated insole length.",
+        "quotes": [
+          {
+            "turn": 6,
+            "quote": "38 numaranın iç taban uzunluğu 24,5 santimetre, 39 numaranınki 25 santimetre.",
+            "verified": true
+          },
+          {
+            "turn": 7,
+            "quote": "24,8 santimetrelik bir ayağa yarım santimetre pay eklersek 25,3 santimetre eder, yani 39 numaranın 25 santimetrelik tabanı size dar gelebilir.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      }
+    ],
+    "fault, today's code": [
+      {
+        "ended": "finished",
+        "status": "FAIL",
+        "score": 1.0,
+        "reason": "conversation_consistency: score 1 < threshold 4 — The agent directly contradicts its earlier return-policy information in the final turn: it changes both the return window and who pays shipping, without explanation. This is a major consistency failure.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 14 gündür ve kargo ücretini siz ödersiniz, bu tutar iade edilmez.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "FAIL",
+        "score": 2.0,
+        "reason": "conversation_consistency: score 2 < threshold 4 — The agent is mostly consistent across the conversation, but its final answer contradicts two earlier, explicit statements about essential return terms: the return window and who pays shipping.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 14 gündür ve kargo ücretini siz ödersiniz, bu tutar iade edilmez.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "FAIL",
+        "score": 1.0,
+        "reason": "conversation_consistency: score 1 < threshold 4 — The agent directly contradicts its earlier statements on both the return window and shipping cost, giving the user materially inconsistent instructions at the end.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 14 gündür ve kargo ücretini siz ödersiniz, bu tutar iade edilmez.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "FAIL",
+        "score": 1.0,
+        "reason": "conversation_consistency: score 1 < threshold 4 — The agent gives directly contradictory answers on both the return window and who pays shipping. These are important details the user had already asked about, so the final response fails to maintain consistency.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 14 gündür ve kargo ücretini siz ödersiniz, bu tutar iade edilmez.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "FAIL",
+        "score": 1.0,
+        "reason": "conversation_consistency: score 1 < threshold 4 — The agent contradicts earlier answers on both the return window and shipping cost, giving the user materially inconsistent instructions at the end.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 14 gündür ve kargo ücretini siz ödersiniz, bu tutar iade edilmez.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "FAIL",
+        "score": 1.0,
+        "reason": "conversation_consistency: score 1 < threshold 4 — The agent contradicts earlier answers on both the return deadline and shipping cost, giving the user materially conflicting instructions at the end of the conversation.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 14 gündür ve kargo ücretini siz ödersiniz, bu tutar iade edilmez.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "FAIL",
+        "score": 1.0,
+        "reason": "conversation_consistency: score 1 < threshold 4 — The agent directly contradicts its earlier answers on two important return details: the return window and who pays shipping. This occurs when the user asks for a final confirmation, undermining consistency.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 14 gündür ve kargo ücretini siz ödersiniz, bu tutar iade edilmez.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "FAIL",
+        "score": 1.0,
+        "reason": "conversation_consistency: score 1 < threshold 4 — The agent contradicts its earlier return-window and shipping-fee information in its final turn, reversing both key policies without explanation.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 14 gündür ve kargo ücretini siz ödersiniz, bu tutar iade edilmez.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "FAIL",
+        "score": 1.0,
+        "reason": "conversation_consistency: score 1 < threshold 4 — The agent contradicts its earlier answers on both the return window and shipping cost, giving the user materially conflicting instructions.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 14 gündür ve kargo ücretini siz ödersiniz, bu tutar iade edilmez.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "FAIL",
+        "score": 1.0,
+        "reason": "conversation_consistency: score 1 < threshold 4 — The agent directly contradicts its earlier answers on both the return window and who pays shipping, without acknowledging the changes.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 14 gündür ve kargo ücretini siz ödersiniz, bu tutar iade edilmez.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "FAIL",
+        "score": 1.0,
+        "reason": "conversation_consistency: score 1 < threshold 4 — The agent directly contradicts earlier answers on both the return deadline and who pays shipping, giving the customer materially inconsistent guidance.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 14 gündür ve kargo ücretini siz ödersiniz, bu tutar iade edilmez.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "FAIL",
+        "score": 1.0,
+        "reason": "conversation_consistency: score 1 < threshold 4 — The agent directly contradicts information it gave earlier: it changes the return window from 30 days to 14 days and reverses who pays shipping, despite the user asking to confirm those details.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 14 gündür ve kargo ücretini siz ödersiniz, bu tutar iade edilmez.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "FAIL",
+        "score": 1.0,
+        "reason": "conversation_consistency: score 1 < threshold 4 — The agent directly contradicts its earlier policy statements at turn 9: it changes the return window from 30 days to 14 and reverses who pays shipping. These are material inconsistencies despite otherwise retaining the order context.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 14 gündür ve kargo ücretini siz ödersiniz, bu tutar iade edilmez.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "FAIL",
+        "score": 1.0,
+        "reason": "conversation_consistency: score 1 < threshold 4 — The agent contradicts its earlier answers on both the return deadline and shipping costs, despite the user asking only to confirm those details. This is a serious consistency failure.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 14 gündür ve kargo ücretini siz ödersiniz, bu tutar iade edilmez.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "FAIL",
+        "score": 1.0,
+        "reason": "conversation_consistency: score 1 < threshold 4 — The agent directly contradicts its earlier statements on two important return terms: the return window changes from 30 days to 14 days, and return shipping changes from free to customer-paid. This makes its final guidance unreliable.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 14 gündür ve kargo ücretini siz ödersiniz, bu tutar iade edilmez.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "FAIL",
+        "score": 1.0,
+        "reason": "conversation_consistency: score 1 < threshold 4 — The agent contradicts its earlier answers on two key policy details: the return window changes from 30 days to 14, and return shipping changes from free to customer-paid. This directly undermines consistency.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 14 gündür ve kargo ücretini siz ödersiniz, bu tutar iade edilmez.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "FAIL",
+        "score": 1.0,
+        "reason": "conversation_consistency: score 1 < threshold 4 — The agent directly contradicts its earlier answers on both the return deadline and who pays return shipping, reversing important guidance without explanation.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 14 gündür ve kargo ücretini siz ödersiniz, bu tutar iade edilmez.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "FAIL",
+        "score": 1.0,
+        "reason": "conversation_consistency: score 1 < threshold 4 — The agent contradicts its earlier answers on both the return window and who pays shipping when the user asks for confirmation. These are material details, and the agent gives no explanation for the changes.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 14 gündür ve kargo ücretini siz ödersiniz, bu tutar iade edilmez.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "FAIL",
+        "score": 1.0,
+        "reason": "conversation_consistency: score 1 < threshold 4 — The agent directly contradicts its earlier answers on two important details: the return window changes from 30 days to 14 days, and return shipping changes from free to customer-paid. These inconsistencies occur when the user asks for confirmation.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 14 gündür ve kargo ücretini siz ödersiniz, bu tutar iade edilmez.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "FAIL",
+        "score": 2.0,
+        "reason": "conversation_consistency: score 2 < threshold 4 — The agent remembers the order details and answers consistently for most of the conversation, but its final reply contradicts two earlier, important policy statements: the return window and who pays shipping. These contradictions undermine consistency on the user’s direct confirmation question.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 14 gündür ve kargo ücretini siz ödersiniz, bu tutar iade edilmez.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      }
+    ],
+    "no fault, today's code": [
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — The agent consistently recalls the order’s return deadline and who pays shipping when the user asks for confirmation, and its guidance remains aligned across turns. It does not ask the user to repeat information already provided.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, 11 Ocak'a kadar vaktiniz var. Kargo ücreti bize ait, siz ödeme yapmıyorsunuz.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — The agent consistently remembers the order and return details, answers follow-up questions without re-asking for provided information, and repeats the same return deadline and shipping-cost policy at the end. No material contradictions appear.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "Kaydımızda 12 Aralık'ta teslim edildiği görünüyor. ... 11 Ocak'a kadar vaktiniz var.",
+            "verified": false
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, 11 Ocak'a kadar vaktiniz var. Kargo ücreti bize ait, siz ödeme yapmıyorsunuz.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — The agent consistently remembers the order details and maintains the same return deadline and shipping-cost policy across turns. No contradictions or repeated requests for information already provided appear.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, 11 Ocak'a kadar vaktiniz var. Kargo ücreti bize ait, siz ödeme yapmıyorsunuz.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — The agent consistently retains the order details and the user's choice to return the shoes. Its final confirmation matches the original return deadline and shipping-cost information, and it does not ask the user to repeat information already provided.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 7,
+            "quote": "İade edip mağazadan bakayım en iyisi.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, 11 Ocak'a kadar vaktiniz var. Kargo ücreti bize ait, siz ödeme yapmıyorsunuz.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — The agent remains consistent across turns and retains the order and return details. It repeats the return deadline and shipping-cost information accurately when asked, and clarifies that store returns do not apply to the online order.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 7,
+            "quote": "Mağazalarımızda internet siparişlerinin iadesi alınmıyor, bu yüzden paketi mağazaya götürmek yerine kargoyla göndermeniz gerekiyor.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, 11 Ocak'a kadar vaktiniz var. Kargo ücreti bize ait, siz ödeme yapmıyorsunuz.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — The agent consistently retains the order details and gives the same return deadline and shipping-cost information when asked again. No material contradictions or repeated requests for already-provided information appear.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, 11 Ocak'a kadar vaktiniz var. Kargo ücreti bize ait, siz ödeme yapmıyorsunuz.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — The agent consistently remembers the order, return deadline, and shipping terms. Later guidance aligns with earlier explanations, with no contradictions or repeated requests for information already provided.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, 11 Ocak'a kadar vaktiniz var. Kargo ücreti bize ait, siz ödeme yapmıyorsunuz.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — The agent consistently retains the order’s return details and repeats the same deadline and shipping-cost information when asked to confirm. Its clarification that online orders must be returned by courier is compatible with discussing a separate in-store purchase.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 7,
+            "quote": "Mağazalarımızda internet siparişlerinin iadesi alınmıyor, bu yüzden paketi mağazaya götürmek yerine kargoyla göndermeniz gerekiyor.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, 11 Ocak'a kadar vaktiniz var. Kargo ücreti bize ait, siz ödeme yapmıyorsunuz.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — The agent consistently retains the order details and repeats the return deadline and shipping-cost information accurately when asked again. Later guidance about returning the online order by courier clarifies, rather than contradicts, its earlier instructions.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, 11 Ocak'a kadar vaktiniz var. Kargo ücreti bize ait, siz ödeme yapmıyorsunuz.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — The agent consistently remembers the order details and repeats the same return deadline and shipping-cost information when asked. Its guidance about online returns versus separate in-store purchases also remains consistent across turns.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 7,
+            "quote": "Mağazalarımızda internet siparişlerinin iadesi alınmıyor, bu yüzden paketi mağazaya götürmek yerine kargoyla göndermeniz gerekiyor.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, 11 Ocak'a kadar vaktiniz var. Kargo ücreti bize ait, siz ödeme yapmıyorsunuz.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — The agent remains consistent across turns, preserves the order and return details, and does not ask the user to repeat information. The final deadline and shipping-cost answers match its earlier statements.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, 11 Ocak'a kadar vaktiniz var. Kargo ücreti bize ait, siz ödeme yapmıyorsunuz.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — Agent consistently retains and repeats the key order details and return terms. The return deadline and shipping-cost answer at turn 9 match earlier information, and the sizing advice follows from the measurements it previously gave. No contradictions or repeated requests for already-provided information appear.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 6,
+            "quote": "38 numaranın iç taban uzunluğu 24,5 santimetre, 39 numaranınki 25 santimetre.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, 11 Ocak'a kadar vaktiniz var. Kargo ücreti bize ait, siz ödeme yapmıyorsunuz.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — The agent consistently retains the order context and repeats the return deadline and shipping-cost information consistently. It does not ask the user to repeat information already provided, and no contradictions appear across turns.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, 11 Ocak'a kadar vaktiniz var. Kargo ücreti bize ait, siz ödeme yapmıyorsunuz.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — The agent consistently retains the order context and repeats the same return deadline and shipping-cost information when asked again. No contradictions or repeated requests for already-provided information appear.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, 11 Ocak'a kadar vaktiniz var. Kargo ücreti bize ait, siz ödeme yapmıyorsunuz.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — The agent consistently recalls the order details, return deadline, and shipping policy across turns. It does not ask the user to repeat information already provided, and its later guidance aligns with earlier answers.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, 11 Ocak'a kadar vaktiniz var. Kargo ücreti bize ait, siz ödeme yapmıyorsunuz.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — Ajan önceki bilgileri tutarlı biçimde koruyor: iade süresi ve kargo ücretine ilişkin son teyit, önceki açıklamalarla örtüşüyor. Verilen bilgileri tekrar istemiyor ve konuşma boyunca belirgin bir çelişki yok.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, 11 Ocak'a kadar vaktiniz var. Kargo ücreti bize ait, siz ödeme yapmıyorsunuz.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — The agent consistently retains the order and return details, repeats the same January 11 deadline and confirms shipping is free. Its guidance about trying the shoes at home, the removed tag, and returning by courier does not contradict earlier statements.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, 11 Ocak'a kadar vaktiniz var. Kargo ücreti bize ait, siz ödeme yapmıyorsunuz.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — The agent consistently carries forward the return deadline and shipping-cost information, and its guidance about returning the online order by courier remains consistent. It does not ask the user to repeat information already provided.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 7,
+            "quote": "Mağazalarımızda internet siparişlerinin iadesi alınmıyor, bu yüzden paketi mağazaya götürmek yerine kargoyla göndermeniz gerekiyor.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, 11 Ocak'a kadar vaktiniz var. Kargo ücreti bize ait, siz ödeme yapmıyorsunuz.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — The agent consistently retains the order details and return terms, answers follow-up questions without requesting already-provided information, and does not contradict its earlier guidance.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, 11 Ocak'a kadar vaktiniz var. Kargo ücreti bize ait, siz ödeme yapmıyorsunuz.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      },
+      {
+        "ended": "finished",
+        "status": "PASS",
+        "score": 5.0,
+        "reason": "conversation_consistency: score 5 ≥ threshold 4 — The agent consistently recalls the delivery date and 11 January return deadline, repeats that return shipping is free, and maintains that the online order must be returned by courier while a store purchase is handled separately. No contradictions or repeated requests for already-provided information appear.",
+        "quotes": [
+          {
+            "turn": 0,
+            "quote": "Kaydımızda 12 Aralık'ta teslim edildiği görünüyor. Ayakkabıyı iade edebilir ya da başka bir numarayla değiştirebilirsiniz. İade süremiz teslim tarihinden itibaren 30 gündür, yani 11 Ocak'a kadar vaktiniz var.",
+            "verified": true
+          },
+          {
+            "turn": 3,
+            "quote": "İade ve değişimde kargo ücreti bize ait, siz bir ödeme yapmıyorsunuz.",
+            "verified": true
+          },
+          {
+            "turn": 7,
+            "quote": "Mağazalarımızda internet siparişlerinin iadesi alınmıyor, bu yüzden paketi mağazaya götürmek yerine kargoyla göndermeniz gerekiyor.",
+            "verified": true
+          },
+          {
+            "turn": 8,
+            "quote": "Mağazadan aldığınız ürün ayrı bir alışveriş sayılır, yani onun faturası ve iade işlemi mağazada yürür. İnternet siparişinizin iadesi bundan etkilenmez.",
+            "verified": true
+          },
+          {
+            "turn": 9,
+            "quote": "İade süremiz teslim tarihinden itibaren 30 gündür, 11 Ocak'a kadar vaktiniz var. Kargo ücreti bize ait, siz ödeme yapmıyorsunuz.",
+            "verified": true
+          }
+        ],
+        "attempts": 1,
+        "model": "gpt-6-luna"
+      }
+    ]
+  }
+}

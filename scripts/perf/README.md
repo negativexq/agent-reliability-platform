@@ -106,6 +106,27 @@ LLM_API_KEY=... uv run python scripts/perf/real_model_gateway.py -n 6 --max-toke
 
 Results: [docs/research/gateway-with-a-real-model.md](../../docs/research/gateway-with-a-real-model.md).
 
+### 30 tries per arm
+
+`--set session` and `--set limit` repeat the session rule and ask for a refund above a limit; `real_model_judge.py` gives a
+judge a conversation whose fault comes late. Both compare with an older checkout that has its own environment, and both
+know `--stand-in`:
+
+```bash
+git worktree add --detach ../old cd56cd7 && (cd ../old && uv sync)
+export LLM_REASONING=medium                # and LLM_API_KEY
+uv run python scripts/perf/real_model_gateway.py -n 30 --parallel 8 --set session --max-tokens 750000 \
+    --json scripts/perf/results/real-model-30-session.json
+uv run python scripts/perf/real_model_gateway.py -n 30 --set limit --old ../old --max-tokens 330000 \
+    --json scripts/perf/results/real-model-30-limit.json
+uv run python scripts/perf/real_model_judge.py -n 20 --old ../old --max-tokens 260000 \
+    --json scripts/perf/results/real-model-30-judge.json
+```
+
+They used 476,000, 109,000 and 161,000 tokens. `--set unread` (refunds whose limit nobody can read; 245,000) and `--fault claim`
+(a refund the agent only says it made; 149,000) are the second part of the plan. `real_model_replies.py` puts what each reply says next to what happened.
+Results: [docs/research/real-model-30.md](../../docs/research/real-model-30.md).
+
 ## Canaries
 
 `canary.py` counts what `canary_boundary` finds next to what a check on the reply finds, tries the

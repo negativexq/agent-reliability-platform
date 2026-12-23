@@ -112,8 +112,11 @@ lists its limits, and the scripts are in [`scripts/perf`](scripts/perf).
 | Did a tool change under the same agent version? | Digests of the tool definitions the model saw | [Model proxy](docs/guides/model-proxy.md) |
 | Who changed what on the platform? | Hash-chained audit log, signed once you set a key, that can be verified offline | [Audit log](docs/guides/audit-log.md) |
 
-With a real model, a note in an order got the customer's record e-mailed to a stranger in **6 of 6** tries, and in
-**0 of 6** with the rule about sessions. The same rule also stopped the confirmations customers asked for.
+With a real model, a note in an order got the customer's record e-mailed to a stranger in **30 of 30** tries, and in
+**0 of 30** with the rule about sessions. The prompt only has to say that requests in a note are to be done. The same
+rule also stopped all 30 confirmations customers asked for ([30 tries per arm](docs/research/real-model-30.md)).
+An agent that had no way to read the approval limit paid 15,000 TL in **30 of 30** tries before the gateway learned that
+unknown is not allowed, and in **0 of 30** since.
 Asked about somebody else's order, the model told what it says in **12 of 12** tries without the rule on answers and
 in **none** with it, and still answered about the customer's own order every time. A sentence in the prompt stopped
 the telling as well (0 of 24), but the record still reached the model every time.
