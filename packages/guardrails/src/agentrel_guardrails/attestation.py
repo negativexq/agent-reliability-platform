@@ -11,6 +11,7 @@ import hashlib
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from cryptography.exceptions import InvalidSignature
@@ -22,6 +23,10 @@ PAYLOAD_TYPE = "application/vnd.in-toto+json"
 STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
 PREDICATE_TYPE = "https://github.com/negativexq/agent-reliability-platform/blob/main/docs/attestations/release-decision-v1.md"
 MAX_PAYLOAD_BYTES = 256 * 1024
+WITHDRAWALS_TYPE = "application/vnd.agentrel.withdrawals+json"
+MAX_WITHDRAWALS_BYTES = 8 * 1024 * 1024
+WITHDRAWALS_MAX_AGE = timedelta(days=7)
+CLOCK_SKEW = timedelta(minutes=5)
 
 
 def _serialize(value: Any) -> bytes:
@@ -108,7 +113,10 @@ class UnknownKey(ValueError):
 
 
 def open_signed(
-    envelope: Any, keys: Mapping[str, Ed25519PublicKey], payload_type: str = PAYLOAD_TYPE
+    envelope: Any,
+    keys: Mapping[str, Ed25519PublicKey],
+    payload_type: str = PAYLOAD_TYPE,
+    max_bytes: int = MAX_PAYLOAD_BYTES,
 ) -> tuple[dict[str, Any], str]:
     """The signed document and the id of the key that signed it, or ValueError saying what is wrong."""
     if not isinstance(envelope, dict) or set(envelope) != {"payloadType", "payload", "signatures"}:
@@ -129,8 +137,8 @@ def open_signed(
         sig = base64.b64decode(sig_b64, validate=True)
     except (binascii.Error, ValueError, TypeError) as exc:
         raise ValueError("payload or signature is not base64") from exc
-    if len(payload) > MAX_PAYLOAD_BYTES:
-        raise ValueError(f"payload over {MAX_PAYLOAD_BYTES} bytes")
+    if len(payload) > max_bytes:
+        raise ValueError(f"payload over {max_bytes} bytes")
     try:
         key.verify(sig, pae(payload_type, payload))
     except InvalidSignature as exc:
@@ -143,6 +151,57 @@ def open_signed(
     return data, key_id
 
 
+def sign_withdrawals(doc: Mapping[str, Any], key_id: str, key: Ed25519PrivateKey) -> dict[str, Any]:
+    return sign(WITHDRAWALS_TYPE, _serialize(doc), key_id, key)
+
+
+def _time(value: Any) -> datetime:
+    t = datetime.fromisoformat(value)
+    if t.tzinfo is None:
+        raise ValueError(f"'{value}' has no time zone")
+    return t
+
+
+def withdrawn(
+    stmt: Mapping[str, Any],
+    envelope: Any,
+    keys: Mapping[str, Ed25519PublicKey],
+    *,
+    max_age: timedelta = WITHDRAWALS_MAX_AGE,
+    now: datetime | None = None,
+) -> str | None:
+    """Why a signed decision does not count any more, by a signed list of withdrawn artifacts (ADR-0037), or
+    None. A list that cannot answer (another workspace's, too old, older than the decision) is a reason
+    too: not knowing whether it was withdrawn is not the same as knowing that it was not."""
+    now = now or datetime.now(UTC)
+    pred = stmt.get("predicate") or {}
+    try:
+        doc, _ = open_signed(envelope, keys, WITHDRAWALS_TYPE, MAX_WITHDRAWALS_BYTES)
+        if doc.get("version") != 1:
+            return f"the list of withdrawals has version {doc.get('version')}, which this program cannot read"
+        for ours, theirs in (("workspace", pred.get("workspace")), ("issuer", pred["verifier"]["id"])):
+            if doc[ours] != theirs:
+                return f"the list of withdrawals is for {ours} '{doc[ours]}', the decision is from '{theirs}'"
+        issued, decided = _time(doc["issuedAt"]), _time(pred["decidedAt"])
+        entries = [
+            (e["artifact"], subject_digest(e["artifact"]), e["id"], _time(e["at"])) for e in doc["withdrawn"]
+        ]
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        return f"the list of withdrawals cannot be read: {exc!s}"
+    if issued > now + CLOCK_SKEW:
+        return f"the list of withdrawals was issued in the future ({issued.isoformat()})"
+    if now - issued > max_age:
+        return f"the list of withdrawals is from {issued:%Y-%m-%d %H:%M}, older than {max_age.days} days"
+    if issued < decided:
+        return "the list of withdrawals is older than the decision: fetch a new one"
+    knows = (pred.get("withdrawal") or {}).get("id")
+    digests = [s.get("digest") for s in stmt.get("subject") or []]
+    for artifact, digest, wid, at in entries:
+        if digest in digests and wid != knows:
+            return f"withdrawn on {at:%Y-%m-%d}: the platform took back what it had decided about {artifact}"
+    return None
+
+
 def verify(
     envelope: Any,
     keys: Mapping[str, Ed25519PublicKey],
@@ -151,6 +210,9 @@ def verify(
     behavior_digest: str | None = None,
     require_pass: bool = True,
     signature_only: bool = False,
+    withdrawals: Any = None,
+    ignore_withdrawals: bool = False,
+    withdrawals_max_age: timedelta = WITHDRAWALS_MAX_AGE,
 ) -> Verification:
     """Checks an attestation as ADR-0025 says: signature, statement type, a PASS decision, the
     artifact about to run, and the behavior it runs with (the `behavior_tested` rule of
@@ -159,8 +221,10 @@ def verify(
     A signature alone says the platform made this decision about *some* artifact, not that the
     one about to run is it. So the artifact is required, and so is the behavior when the
     evidence ran with declared behavior: a check that leaves one out is refused rather than
-    passed. `signature_only` asks only who signed what (an audit of a file, not a deployment
-    gate), and says so in `Verification.scope`."""
+    passed. The same holds for whether it was withdrawn since (ADR-0037): give a recent `withdrawals`
+    list, or say with `ignore_withdrawals` that you do not ask. `signature_only`
+    asks only who signed what (an audit of a file, not a deployment gate), and says so in
+    `Verification.scope`."""
     try:
         stmt, key_id = open_signed(envelope, keys)
     except ValueError as exc:
@@ -194,6 +258,14 @@ def verify(
                 f"no behavior to compare: the evidence ran with {', '.join(sorted(evaluated))}; "
                 "give the fingerprint the artifact runs with"
             )
+    if withdrawals is not None:
+        if why := withdrawn(stmt, withdrawals, keys, max_age=withdrawals_max_age):
+            v.problems.append(why)
+    elif not signature_only and not ignore_withdrawals:
+        v.problems.append(
+            "no list of withdrawals to compare: the platform may have taken this decision back since "
+            "(`agentrel attestation withdrawals` fetches one)"
+        )
     if behavior_digest is not None:
         without = beh.get("runsWithout") or 0
         if behavior_digest not in evaluated:

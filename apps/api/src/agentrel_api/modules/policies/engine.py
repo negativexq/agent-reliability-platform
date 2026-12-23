@@ -54,6 +54,8 @@ class PolicyContext:
     # runs of the version that are not part of the release (`releases.service.other_runs`), only
     # when the policy requires them all
     other_runs: dict[str, Any] | None = None
+    # the artifact's last withdrawal, {id, at}: a decision after it needs a person (ADR-0037)
+    withdrawal: dict[str, str] | None = None
 
 
 def _rate(metrics: dict[str, Any], name: str) -> dict[str, Any] | None:

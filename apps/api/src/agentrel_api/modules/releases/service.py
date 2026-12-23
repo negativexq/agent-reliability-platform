@@ -31,6 +31,7 @@ from agentrel_api.modules.policies.service import approvals_of
 from agentrel_api.modules.releases.attestation import sign_decision
 from agentrel_api.modules.releases.gate import GateDecision, Review, decide, evidence_document
 from agentrel_api.modules.releases.models import Release, ReleaseDecision, ReleaseReview
+from agentrel_api.modules.releases.withdrawals import last_withdrawals, lock_artifact, reference
 from agentrel_api.modules.scenarios.approvals import release_tests, run_suite
 from agentrel_api.modules.security.service import policy_security_context
 
@@ -184,7 +185,7 @@ def _evaluate(
     run_ids: list[UUID],
     baseline_run_id: UUID | None,
     reviews: list[Review],
-) -> tuple[GateDecision, dict[str, Any], list[EvaluationRun], dict[str, Any]]:
+) -> tuple[GateDecision, dict[str, Any], list[EvaluationRun], dict[str, Any], dict[str, str] | None]:
     runs = _runs(db, p, run_ids)
     others = other_runs(db, release_av_id, runs, baseline_run_id)
     metrics = run_metrics(db, run_ids)
@@ -223,6 +224,7 @@ def _evaluate(
         },
         # likewise: otherwise a run started after the review would undo it
         other_runs=others if policy.evidence.require_all_runs else None,
+        withdrawal=reference(last_withdrawals(db, p.workspace_id, [release_digest]).get(release_digest)),
     )
     rules = evaluate_policy(policy, metrics, ctx)
     # without what the policy leaves at its default and what was not looked at: a new setting that
@@ -231,7 +233,9 @@ def _evaluate(
         "policy": sha256_digest(policy.model_dump(mode="json", exclude_defaults=True)),
         "context": {k: v for k, v in asdict(ctx).items() if v is not None},
     }
-    return decide(policy, rules, release_digest, reviews, bound=bound), metrics, runs, others
+    withdrawn = ctx.withdrawal["at"] if ctx.withdrawal else None
+    gate = decide(policy, rules, release_digest, reviews, bound=bound, withdrawn=withdrawn)
+    return gate, metrics, runs, others, ctx.withdrawal
 
 
 def simulate(
@@ -242,7 +246,7 @@ def simulate(
     assert av is not None
     agent = db.get(Agent, av.agent_id)
     assert agent is not None
-    gd, metrics, _, others = _evaluate(
+    gd, metrics, _, others, _ = _evaluate(
         db,
         p,
         policy,
@@ -333,6 +337,7 @@ def _reviews(db: Session, rel: Release) -> list[Review]:
 def evaluate_release(db: Session, p: Principal, rel: Release) -> ReleaseDecision:
     # Serialize concurrent evaluations of the same release.
     db.execute(select(Release.id).where(Release.id == rel.id).with_for_update())
+    lock_artifact(db, p.workspace_id, rel.artifact_digest)
     av = db.get(AgentVersion, rel.agent_version_id)
     pv = db.get(PolicyVersion, rel.policy_version_id)
     assert av is not None and pv is not None
@@ -342,7 +347,7 @@ def evaluate_release(db: Session, p: Principal, rel: Release) -> ReleaseDecision
     policy = PolicyDefinition.model_validate(pv.definition)
     run_ids = [UUID(r) for r in rel.evaluation_run_ids]
     reviews = _reviews(db, rel)
-    gd, metrics, runs, others = _evaluate(
+    gd, metrics, runs, others, withdrawal = _evaluate(
         db,
         p,
         policy,
@@ -412,6 +417,7 @@ def evaluate_release(db: Session, p: Principal, rel: Release) -> ReleaseDecision
         metrics={k: v for k, v in metrics.items() if k != "per_case"},
         per_case=metrics["per_case"],
         reviews=[r.__dict__ for r in reviews],
+        withdrawal=withdrawal,
         decision=gd.decision,
         reason=gd.reason,
         fingerprint=gd.fingerprint,

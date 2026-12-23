@@ -443,7 +443,8 @@ without an API key:
 
 ```bash
 agentrel attestation verify decision.intoto.json --key <id>=<public key> \
-  --artifact sha256:<image> --behavior sha256:<fingerprint>   # exit 0 only for a PASS about these
+  --artifact sha256:<image> --behavior sha256:<fingerprint> \
+  --withdrawals withdrawals.json   # exit 0 only for a PASS about these that nobody took back
 ```
 
 See the [CI/CD guide](docs/guides/ci-cd.md).

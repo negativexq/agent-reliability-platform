@@ -1,7 +1,7 @@
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, ForeignKey, String, Text
+from sqlalchemy import BigInteger, CheckConstraint, ForeignKey, Identity, Index, String, Text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -52,3 +52,16 @@ class ReleaseReview(IdMixin, CreatedMixin, Base):
     reviewer: Mapped[str] = mapped_column(String(320))
     verdict: Mapped[str] = mapped_column(String(16))
     comment: Mapped[str] = mapped_column(Text, default="")
+
+
+class ArtifactWithdrawal(IdMixin, CreatedMixin, Base):
+    """Somebody took back what was decided about an artifact. Append-only: the last row of an artifact
+    counts, and a later PASS has to name it (ADR-0037)."""
+
+    __tablename__ = "artifact_withdrawals"
+    __table_args__ = (Index("ix_artifact_withdrawals_artifact", "workspace_id", "artifact_digest", "seq"),)
+    workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
+    seq: Mapped[int] = mapped_column(BigInteger, Identity(always=True))
+    artifact_digest: Mapped[str] = mapped_column(String(80))
+    actor: Mapped[str] = mapped_column(String(320))
+    reason: Mapped[str] = mapped_column(Text)

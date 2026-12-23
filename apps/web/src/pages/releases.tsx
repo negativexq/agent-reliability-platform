@@ -1,6 +1,6 @@
 import { type Phase, ProgressDialog, type Step } from "../components/ProgressDialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowsClockwiseIcon as ArrowsClockwise, CaretLeftIcon as ChevronLeft, CaretRightIcon as ChevronRight, DownloadSimpleIcon as Download, PlusIcon as Plus, ShieldWarningIcon as ShieldAlert, ShieldCheckIcon as ShieldCheck, ShieldIcon as ShieldQuestion } from "@phosphor-icons/react";
+import { ArrowsClockwiseIcon as ArrowsClockwise, CaretLeftIcon as ChevronLeft, CaretRightIcon as ChevronRight, DownloadSimpleIcon as Download, PlusIcon as Plus, ProhibitIcon as Prohibit, ShieldWarningIcon as ShieldAlert, ShieldCheckIcon as ShieldCheck, ShieldIcon as ShieldQuestion } from "@phosphor-icons/react";
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
@@ -157,6 +157,43 @@ const STATUS_MEANING: Record<string, string> = {
   PASS: "The evidence satisfies this rule.",
   NOT_APPLICABLE: "This rule does not apply to this release.",
 };
+
+/** Somebody took back what was decided about this artifact (ADR-0037): who, why, and where it still runs. */
+function WithdrawalNote({ w }: { w: any }) {
+  return (
+    <div className={cx("mb-4 rounded-lg border p-4", w.signed_off ? "border-line bg-subtle/45" : "border-fail/30 bg-fail/5")}>
+      <div className="font-semibold">{w.signed_off ? "Withdrawn before, and let through again" : "This artifact was withdrawn"}</div>
+      <div className="mt-0.5 [overflow-wrap:anywhere]">{w.reason}</div>
+      <div className="mt-1 text-xs text-muted">{w.by} · {dt(w.at)}</div>
+      <p className="mt-2 text-[12.5px] text-muted">{w.signed_off
+        ? "A reviewer signed it off after that. Decisions from before the withdrawal stay void."
+        : "Every decision about it until then is void, in every release of it. Evaluate a release again to ask for a new one: it needs a reviewer, whatever the policy says."}</p>
+      {!w.signed_off && w.serving.length > 0 && (
+        <p className="mt-2 text-[12.5px] text-warn">Still serving in {w.serving.map((s: any, i: number) => <span key={s.id}>{i > 0 && ", "}<Link className="underline" to={`/deployments/${s.id}`}>{s.environment}</Link></span>)}. Withdrawing stops nothing that runs: roll it back there.</p>
+      )}
+    </div>
+  );
+}
+
+function WithdrawDialog({ release: r, onClose, onDone }: { release: any; onClose: () => void; onDone: () => void }) {
+  const [reason, setReason] = useState("");
+  const save = useMutation({ meta: { success: "Artifact withdrawn" }, mutationFn: () => post(`/releases/${r.id}/withdraw`, { reason: reason.trim() }), onSuccess: onDone });
+  return (
+    <Dialog open onClose={onClose} title="Withdraw this artifact">
+      <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); if (reason.trim()) save.mutate(); }}>
+        <p>Takes back every decision about <Mono>{short(r.artifact_digest, 16)}</Mono> until now, in every release of it. It cannot be undone; a reviewer can let the artifact through again after a new evaluation.</p>
+        <ul className="list-disc space-y-1 pl-5 text-muted">
+          <li>No environment with a release gate accepts it.</li>
+          <li>Its signed decisions stop counting for whoever checks them with a new list of withdrawals.</li>
+          <li>What runs now keeps running. Roll it back separately.</li>
+        </ul>
+        <div><Label>Reason</Label><Textarea rows={3} aria-label="Reason" placeholder="What is wrong with it" value={reason} onChange={(e) => setReason(e.target.value)} /><p className="mt-1 text-xs text-faint">Kept in the audit log. It is not in the signed list.</p></div>
+        {save.error && <ErrorState error={save.error} />}
+        <div className="flex justify-end gap-2"><Button type="button" onClick={onClose}>Cancel</Button><Button type="submit" variant="danger" disabled={!reason.trim() || save.isPending}>Withdraw</Button></div>
+      </form>
+    </Dialog>
+  );
+}
 
 const BANNER_TONE: Record<string, string> = {
   FAIL: "border-fail/30 bg-fail/5",
@@ -392,6 +429,7 @@ export function ReleaseDetail() {
   const refresh = () => qc.invalidateQueries({ queryKey: ["release", id] });
   // Re-evaluation is synchronous; the dialog stays up at least briefly so the result reads as an answer.
   const [ev, setEv] = useState<null | { prev: any; started: number; result?: any; error?: unknown }>(null);
+  const [withdrawing, setWithdrawing] = useState(false);
   const evaluate = useMutation({
     mutationFn: () => post(`/releases/${id}/evaluate`),
     onSuccess: (dec) => {
@@ -416,11 +454,14 @@ export function ReleaseDetail() {
               title={r.name}
               subtitle={<span className="flex flex-wrap items-center gap-3"><Link className="hover:text-fg" to={`/agents/${r.agent?.id}`}>{r.agent?.slug}<span className="mono">@{r.agent_version?.version}</span></Link><Status value={r.agent?.risk_level} /><span>created by {r.created_by} · {ago(r.created_at)}</span></span>}
               actions={<>
+                {d && ["reviewer", "admin"].includes(me.data?.role) && (!r.withdrawal || r.withdrawal.signed_off) && <Button onClick={() => setWithdrawing(true)}><Prohibit size={13} /> Withdraw…</Button>}
                 <Button onClick={() => startEvaluate(r)} disabled={evaluate.isPending}><ArrowsClockwise size={13} /> Re-evaluate</Button>
                 <Button onClick={exportEvidence} disabled={!d}><Download size={13} /> Evidence</Button>
                 <Button onClick={() => exportAttestation(d)} disabled={!d?.attestation} title={d && !d.attestation ? "This decision is not signed: the platform had no attestation key when it decided." : "The decision signed as an in-toto statement. Check it with agentrel attestation verify."}><Download size={13} /> Attestation</Button>
               </>}
             />
+            {withdrawing && <WithdrawDialog release={r} onClose={() => setWithdrawing(false)} onDone={() => { setWithdrawing(false); refresh(); }} />}
+            {r.withdrawal && <WithdrawalNote w={r.withdrawal} />}
             {review.error && <div className="mb-3"><ErrorState error={review.error} /></div>}
             {ev && <EvaluateDialog ev={ev} release={r} onClose={() => setEv(null)} onRetry={() => startEvaluate(r)} />}
             {b && d && (
@@ -429,7 +470,7 @@ export function ReleaseDetail() {
                 <div className="min-w-0">
                   <div className="text-base font-semibold">{d.decision} — {b.text}</div>
                   <div className="mt-0.5 text-fg">{d.reason}</div>
-                  <div className="mt-1 text-xs text-muted">Decided {dt(d.created_at)} by the deterministic policy engine · evidence <Mono copy={d.evidence_digest}>{short(d.evidence_digest, 16)}</Mono> · {d.attestation ? <>signed with key <Mono copy={d.attestation.key_id}>{d.attestation.key_id}</Mono></> : "not signed"}</div>
+                  <div className="mt-1 text-xs text-muted">Decided {dt(d.created_at)} {d.rule_results.some((x: any) => x.rule === "not_withdrawn") ? "by a person" : "by the deterministic policy engine"} · evidence <Mono copy={d.evidence_digest}>{short(d.evidence_digest, 16)}</Mono> · {d.attestation ? <>signed with key <Mono copy={d.attestation.key_id}>{d.attestation.key_id}</Mono></> : "not signed"}</div>
                 </div>
               </div>
             )}

@@ -8,6 +8,7 @@ may accept 3 and wait for the reviewer; 4 means the evidence has to be fixed fir
 import json
 import re
 import sys
+from datetime import timedelta
 from pathlib import Path
 from typing import Annotated, Any
 from xml.etree import ElementTree
@@ -590,6 +591,22 @@ def release_review(
     raise typer.Exit(DECISION_EXIT[d["decision"]])
 
 
+@release_app.command("withdraw")
+def release_withdraw(
+    release: Annotated[str, typer.Option(help="release id")],
+    reason: Annotated[str, typer.Option(help="why, for the audit log")],
+) -> None:
+    """Take back every decision about this release's artifact (reviewer role). What runs keeps running."""
+    try:
+        r = state.api.post(f"/releases/{release}/withdraw", {"reason": reason})
+    except ApiError as exc:
+        fail(str(exc))
+        return
+    lines = [f"withdrawn: {r['artifact_digest']}"]
+    lines += [f"  still serving in {x['environment']}" for x in r["withdrawal"]["serving"]]
+    out(r, "\n".join(lines))
+
+
 @release_app.command("show")
 def release_show(release: Annotated[str, typer.Option(help="release id")]) -> None:
     try:
@@ -966,6 +983,23 @@ def attestation_key() -> None:
     )
 
 
+@attestation_app.command("withdrawals")
+def attestation_withdrawals(
+    output: Annotated[Path | None, typer.Option("-o", "--output", help="write it here")] = None,
+) -> None:
+    """The artifacts whose decisions were taken back, signed now: give it to `verify --withdrawals`."""
+    try:
+        text = json.dumps(_connected().get("/attestation-withdrawals"), indent=2) + "\n"
+    except ApiError as exc:
+        fail(str(exc))
+        return
+    if output:
+        output.write_text(text)
+        typer.echo(f"wrote {output}", err=True)
+    else:
+        typer.echo(text, nl=False)
+
+
 @attestation_app.command("verify")
 def attestation_verify(
     file: Annotated[
@@ -990,9 +1024,17 @@ def attestation_verify(
             "an audit of the file, never a deployment gate"
         ),
     ] = False,
+    withdrawals: Annotated[
+        Path | None, typer.Option(help="the platform's list, from `agentrel attestation withdrawals`")
+    ] = None,
+    max_age_days: Annotated[int, typer.Option(min=1, help="how old that list may be")] = 7,
+    no_withdrawals: Annotated[
+        bool, typer.Option("--no-withdrawals", help="do not ask whether the decision was withdrawn since")
+    ] = False,
 ) -> None:
     """Check a signed release decision offline (ADR-0025). Exit 0 when the signature verifies with a
-    trusted key, the decision is PASS, and it is about this artifact and behavior; 1 otherwise.
+    trusted key, the decision is PASS, it is about this artifact and behavior, and the platform has not
+    withdrawn it; 1 otherwise.
     The artifact (--artifact or --manifest) is required, and the behavior too when the evidence
     ran with one, unless --signature-only says that only the signature is in question."""
     from agentrel_guardrails import attestation as att
@@ -1028,6 +1070,7 @@ def attestation_verify(
                     )
         if file:
             envelope = json.loads(file.read_text())
+        taken_back = json.loads(withdrawals.read_text()) if withdrawals else None
     except (OSError, ValueError) as exc:
         fail(str(exc))
         return
@@ -1035,6 +1078,8 @@ def attestation_verify(
         fail("give the attestation file or --manifest")
     if signature_only and (artifact or behavior or manifest):
         fail("--signature-only compares nothing: leave out --artifact, --behavior and --manifest")
+    if withdrawals and no_withdrawals:
+        fail("give either --withdrawals or --no-withdrawals")
     v = att.verify(
         envelope,
         keys,
@@ -1042,6 +1087,9 @@ def attestation_verify(
         behavior_digest=behavior,
         require_pass=not any_decision,
         signature_only=signature_only,
+        withdrawals=taken_back,
+        ignore_withdrawals=no_withdrawals,
+        withdrawals_max_age=timedelta(days=max_age_days),
     )
     p = v.predicate
     head = (
@@ -1059,7 +1107,8 @@ def attestation_verify(
             "  signature verified (--signature-only: no artifact or behavior was compared; "
             "this does not clear a deployment)"
             if signature_only
-            else f"  verified: {', '.join(checked)} match"
+            else f"  verified: {', '.join(checked)} match, "
+            + ("not withdrawn" if withdrawals else "not asked whether it was withdrawn (--no-withdrawals)")
         )
     out(
         {"ok": v.ok, "scope": v.scope, "problems": v.problems, "key_id": v.key_id, "predicate": p},

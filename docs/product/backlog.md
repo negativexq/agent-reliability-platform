@@ -92,7 +92,9 @@ Future = documented, not exposed in UI until built.
 - [x] Risk across a session: private data, untrusted content and sending out (stage 4)
 - [x] The guardrail policy as Cedar, with a test that both engines decide alike (stage 3)
 - [ ] Tokens bound to a key (DPoP or mTLS)
-- [ ] Signed decisions that can be revoked; the signing key in a KMS
+- [x] Signed decisions that can be taken back
+      ([ADR-0037](../adr/0037-a-signed-decision-can-be-taken-back.md))
+- [ ] The signing key in a KMS
 - [x] Retention for the model proxy's records
 - [ ] The model proxy for other providers' APIs
 - [ ] Canaries in production data (honey records), so a monitor opens a finding on any match

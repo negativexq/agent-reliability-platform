@@ -42,6 +42,7 @@ from agentrel_api.modules.policies.models import Policy, PolicyVersion
 from agentrel_api.modules.policies.service import approvals_of
 from agentrel_api.modules.releases.attestation import behavior_evaluated
 from agentrel_api.modules.releases.models import Release, ReleaseDecision
+from agentrel_api.modules.releases.withdrawals import last_withdrawals
 from agentrel_api.modules.scenarios.approvals import release_tests
 from agentrel_api.workers import queue
 from agentrel_api.workers.queue import ClaimedJob
@@ -673,10 +674,20 @@ def rollback_candidate(db: Session, current: Deployment) -> Deployment | None:
         .order_by(Deployment.deployed_at.desc())
     ).all()
     for d in rows:
+        if _withdrawn(db, d):
+            continue  # its gate would refuse it, and an older one may still be allowed
         healthy = d.healthy_at is not None or d.health_status == "not_observable"
         if healthy and restores_something(d, current):
             return d
     return None
+
+
+def _withdrawn(db: Session, dep: Deployment) -> bool:
+    """Somebody took back what was decided about its artifact, and nobody let it through since (ADR-0037)."""
+    if not last_withdrawals(db, dep.workspace_id, [dep.artifact_digest]):
+        return False
+    decision = latest_decision(db, dep.release_id) if dep.release_id else None
+    return decision is None or decision.decision != "PASS"
 
 
 def _start_rollback(

@@ -42,7 +42,12 @@ from agentrel_api.modules.model_proxy.models import ModelProxy, ModelRequest, Mo
 from agentrel_api.modules.monitoring.models import Finding, Incident, IncidentEvent, Monitor, OnlineEvaluation
 from agentrel_api.modules.mutations.models import MutationResult, MutationRun
 from agentrel_api.modules.policies.models import Policy, PolicyVersion
-from agentrel_api.modules.releases.models import Release, ReleaseDecision, ReleaseReview
+from agentrel_api.modules.releases.models import (
+    ArtifactWithdrawal,
+    Release,
+    ReleaseDecision,
+    ReleaseReview,
+)
 from agentrel_api.modules.scenarios.models import (
     Scenario,
     ScenarioVersion,
@@ -86,6 +91,7 @@ __all__ = [
     "Policy",
     "PolicyVersion",
     "Release",
+    "ArtifactWithdrawal",
     "ReleaseDecision",
     "ReleaseReview",
     "Scenario",

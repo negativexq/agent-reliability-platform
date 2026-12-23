@@ -207,17 +207,20 @@ export AGENTREL_ATTESTATION_KEY_ID=acme-release-2026
 
 agentrel attestation key                       # acme-release-2026=<public key>: hand it over
 agentrel release attestation --release <id> -o decision.intoto.json
+agentrel attestation withdrawals -o withdrawals.json   # what was taken back since; a new one every week
 
 # the operator, offline: exit 0 only for a PASS about this image and this behavior
 agentrel attestation verify decision.intoto.json --key acme-release-2026=<public key> \
-  --artifact sha256:<image id> --behavior sha256:<fingerprint>
-agentrel attestation verify --manifest acme-onprem-….json --key acme-release-2026=<public key>
+  --artifact sha256:<image id> --behavior sha256:<fingerprint> --withdrawals withdrawals.json
+agentrel attestation verify --manifest acme-onprem-….json --key acme-release-2026=<public key> \
+  --withdrawals withdrawals.json
 ```
 
 `verify` refuses an envelope whose signature does not verify with a key given to it, a decision
 other than PASS (`--any-decision` reads one anyway), another artifact, and evidence that did not
 run with exactly the given behavior or has runs that show none. It also refuses a check that
-leaves out the artifact, or the behavior when the evidence ran with one: a valid signature does
+leaves out the artifact, the behavior when the evidence ran with one, or the list of withdrawals
+(`--no-withdrawals` goes on without it, and says so): a valid signature does
 not make the artifact about to run the one decided on. To audit only who signed a file, pass
 `--signature-only`; it says it cleared no deployment. Given a manifest, it takes the
 image from it and recomputes the fingerprint from the manifest's settings, so a setting changed
@@ -227,6 +230,20 @@ after the decision is caught. The console shows whether a decision is signed and
 Rotate by setting a new key and id, and list the old public key in
 `AGENTREL_ATTESTATION_RETIRED_KEYS` (`old-id=<public key>`) so earlier attestations still verify.
 Decisions made without a key are never signed later.
+
+### Taking a decision back
+
+Something turned out to be wrong with a version that passed. A reviewer opens its release and clicks
+**Withdraw…**, or:
+
+```bash
+agentrel release withdraw --release <id> --reason "logs card numbers"
+```
+
+This is about the image, so every release of it is BLOCK from then on. A new evaluation needs a reviewer,
+whatever the policy says. Signed decisions already handed out stop counting for whoever checks them with a list
+made after that ([ADR-0037](../adr/0037-a-signed-decision-can-be-taken-back.md)). What runs keeps running: the
+page says where, and you roll it back there. A rollback never brings a withdrawn image back.
 
 ## Adding a target
 

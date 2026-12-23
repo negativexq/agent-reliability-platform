@@ -45,14 +45,20 @@ def decide(
     reviews: list[Review],
     *,
     bound: dict[str, Any] | None = None,
+    withdrawn: str | None = None,
 ) -> GateDecision:
+    """`withdrawn`: when somebody took back what was decided about this artifact before (ADR-0037). The
+    tests did not know why, so passing them again is not enough: a person signs it off, whatever the
+    policy asks."""
     rules = list(rules)
+    needs_person = policy.release.require_human_review or withdrawn is not None
+    again = f"; this artifact was withdrawn on {withdrawn[:10]}" if withdrawn else ""
     fp = fingerprint(rules, artifact_digest, bound)
     relevant = [r for r in reviews if r.fingerprint == fp and r.artifact_digest == artifact_digest]
     rejected = [r for r in relevant if r.verdict == "reject"]
     approved = [r for r in relevant if r.verdict == "approve"]
 
-    if policy.release.require_human_review:
+    if needs_person:
         if rejected:
             rules.append(
                 RuleResult(
@@ -86,7 +92,7 @@ def decide(
                     "high",
                     "approve",
                     "pending",
-                    "human review required for this evidence",
+                    "human review required for this evidence" + again,
                 )
             )
 
@@ -118,8 +124,8 @@ def decide(
     if unsettled or not any(r.status == "PASS" for r in automated):
         reason = f"no verdict from: {', '.join(unsettled)}" if unsettled else "no rule was evaluated"
         return GateDecision("INCONCLUSIVE", reason, rules, fp)
-    if policy.release.require_human_review and not approved:
-        return GateDecision("REVIEW", "all automated rules passed; human review required", rules, fp)
+    if needs_person and not approved:
+        return GateDecision("REVIEW", "all automated rules passed; human review required" + again, rules, fp)
     return GateDecision("PASS", "all policy rules satisfied", rules, fp)
 
 

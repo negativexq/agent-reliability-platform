@@ -72,8 +72,9 @@ rotation still verify. `GET /attestation-keys` lists them.
   artifact digest are enough. A forged or edited decision does not verify.
 - A signature says the platform decided this; it does not make the decision better than its
   evidence. A BLOCK is signed too, so a verifier must check the decision, which the CLI does.
-- There is no revocation. A later decision for the same release does not withdraw an earlier
-  attestation; a verifier that cares about freshness checks `decidedAt`.
+- There was no revocation at first: a later decision did not withdraw an earlier attestation. Since
+  2026-12-23 there is a signed list of withdrawn artifacts, and `verify` asks for it
+  ([ADR-0037](0037-a-signed-decision-can-be-taken-back.md)).
 - The key is a secret in the platform's environment: anyone who can read it can sign. No KMS or
   HSM, as for the gateway's key.
 - The subject is the image id, which a registry does not know. Registry digests, cosign and

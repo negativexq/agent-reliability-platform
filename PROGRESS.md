@@ -1571,6 +1571,9 @@ Checks: full pytest and 14 browser tests pass; CI green through 7b4b09f.
   scenario out of a suite, and the defective version passed under a policy nobody touched. Production now
   asks that a second person has read exactly what ran. Whoever wrote or chose any of what is new cannot
   approve it, also when a colleague edited it afterwards.
+- **A signed decision can be taken back (ADR-0037).** A reviewer withdraws an image. Every release of it is
+  BLOCK, a later PASS needs a person, and a signed list tells whoever checks decisions without the platform.
+  Before, a second release of a rejected image passed at once from the same runs.
 - **What a session has seen survives a restart of the gateway (ADR-0034).** A restart gave every session a
   clean start: private data read before it no longer counted. The state is now on disk; a file that cannot be
   read means unknown, and unknown is blocked.

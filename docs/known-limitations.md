@@ -266,9 +266,9 @@ Stated plainly so nobody mistakes them for features.
   root-equivalent on that host.** Web users cannot reach it: targets are operator YAML and
   the argv is fixed. Still, run such a worker only on a host where that is acceptable.
 - **Release attestations are signed with a key from the environment** (ADR-0025): no KMS or
-  HSM, so whoever reads the platform's environment can sign. There is no revocation: a later
-  decision does not withdraw an earlier attestation, and a verifier that cares checks
-  `decidedAt`. The subject is the image id, not a registry digest, so cosign and admission
+  HSM, so whoever reads the platform's environment can sign. A decision can be taken back
+  ([ADR-0037](adr/0037-a-signed-decision-can-be-taken-back.md)), but a verifier learns it from a list that
+  somebody has to bring to it, and accepts one of up to seven days. The subject is the image id, not a registry digest, so cosign and admission
   controllers cannot use it yet; compatibility with cosign's commands is not claimed or tested.
 - **Local images only:** no registry push/pull, no signature or SBOM verification. The image
   id proves identity on this engine, not where the image came from.

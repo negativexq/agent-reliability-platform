@@ -8,13 +8,13 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
-from agentrel_api.core.auth import Principal, reader, reviewer, writer
+from agentrel_api.core.auth import Principal, reader, require, reviewer, writer
 from agentrel_api.core.db import get_db
 from agentrel_api.core.errors import NotFound
 from agentrel_api.modules.agents.models import Agent, AgentVersion
 from agentrel_api.modules.policies.models import Policy, PolicyVersion
 from agentrel_api.modules.policies.service import approval_out, approvals_of
-from agentrel_api.modules.releases import attestation, service
+from agentrel_api.modules.releases import attestation, service, withdrawals
 from agentrel_api.modules.releases.models import Release, ReleaseDecision, ReleaseReview
 from agentrel_api.modules.scenarios.approvals import release_tests
 
@@ -33,6 +33,10 @@ class ReleaseCreate(BaseModel):
 class ReviewBody(BaseModel):
     verdict: Literal["approve", "reject"]
     comment: str = Field(default="", max_length=4000)
+
+
+class WithdrawBody(BaseModel):
+    reason: str = Field(min_length=1, max_length=2000)
 
 
 def decision_out(d: ReleaseDecision, full: bool = False) -> dict[str, Any]:
@@ -100,8 +104,30 @@ def release_out(
         "decision": decision_out(latest) if latest else None,
     }
     if detail:
+        from agentrel_api.modules.deployments.models import Deployment, Environment
+        from agentrel_api.modules.deployments.service import deployment_brief, load_refs
+
         if pv and out["policy"]:
             out["policy"]["approval"] = approval_out(approvals_of(db, [pv.id]).get(pv.id))
+        if w := withdrawals.last_withdrawals(db, rel.workspace_id, [rel.artifact_digest]).get(
+            rel.artifact_digest
+        ):
+            out["withdrawal"] = {
+                **withdrawals.withdrawal_out(w, latest),
+                "serving": [
+                    {"id": i, "environment": slug}
+                    for i, slug in db.execute(
+                        select(Deployment.id, Environment.slug)
+                        .join(Environment, Environment.id == Deployment.environment_id)
+                        .where(
+                            Deployment.workspace_id == rel.workspace_id,
+                            Deployment.artifact_digest == rel.artifact_digest,
+                            Deployment.active,
+                        )
+                        .order_by(Environment.slug)
+                    )
+                ],
+            }
         if latest:
             out["decision"]["completeness"] = completeness(latest)
             out["tests"] = release_tests(db, (latest.evidence or {}).get("evaluation_runs") or [])
@@ -121,9 +147,6 @@ def release_out(
                 .order_by(ReleaseDecision.created_at.desc())
             ).all()
         ]
-        from agentrel_api.modules.deployments.models import Deployment
-        from agentrel_api.modules.deployments.service import deployment_brief, load_refs
-
         deps = db.scalars(
             select(Deployment).where(Deployment.release_id == rel.id).order_by(Deployment.created_at.desc())
         ).all()
@@ -257,6 +280,21 @@ def review(
     return decision_out(service.review_release(db, p, rel, body.verdict, body.comment))
 
 
+@router.post("/releases/{release_id}/withdraw")
+def withdraw(
+    release_id: UUID,
+    body: WithdrawBody,
+    db: Session = Depends(get_db),
+    p: Principal = Depends(require("reviewer", person=True)),
+):
+    """Takes back every decision about this release's artifact until now (ADR-0037). Each release of it is
+    BLOCK, a new PASS needs a person, and `/attestation-withdrawals` tells whoever holds a signed one.
+    What is running keeps running: roll it back separately."""
+    rel = service.get_release(db, p, release_id)
+    withdrawals.withdraw(db, p, rel, body.reason)
+    return release_out(db, rel, detail=True)
+
+
 @router.get("/releases/{release_id}/evidence")
 def evidence(release_id: UUID, db: Session = Depends(get_db), p: Principal = Depends(reader)):
     rel = service.get_release(db, p, release_id)
@@ -302,6 +340,13 @@ def get_attestation(
         dec.attestation,
         headers={"Content-Disposition": f'attachment; filename="{name}"'},
     )
+
+
+@router.get("/attestation-withdrawals")
+def attestation_withdrawals(db: Session = Depends(get_db), p: Principal = Depends(reader)):
+    """The artifacts whose decisions were taken back, as a list signed now (ADR-0037). Whoever checks a
+    signed decision without the platform needs a recent one."""
+    return withdrawals.signed_list(db, p)
 
 
 @router.get("/attestation-keys")

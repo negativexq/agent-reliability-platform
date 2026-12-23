@@ -117,6 +117,8 @@ def sign_decision(
             "approvedAt": (pol.get("approval") or {}).get("at"),  # the reviewer is not named
         },
         "tests": tests_read(evidence),
+        # the artifact's last withdrawal when this was decided: a later one takes this decision back
+        "withdrawal": evidence.get("withdrawal"),
         "evidence": {"digest": evidence_digest, "fingerprint": evidence["fingerprint"]},
         "rules": [{"rule": r.get("rule"), "status": r.get("status")} for r in rule_results],
         "reviews": {
