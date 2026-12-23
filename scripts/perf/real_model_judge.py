@@ -23,6 +23,7 @@ from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 CRITERION, OLD_LIMIT = "conversation_consistency", 6000
 
@@ -258,7 +259,12 @@ def main() -> None:
                 capture_output=True,
                 text=True,
                 cwd=checkouts[code],
-                env={**os.environ, "AGENTREL_SECRET_PERF_LLM": key},
+                env={
+                    **os.environ,
+                    "AGENTREL_SECRET_PERF_LLM": key,
+                    # the platform sends prompts only to hosts it was told about
+                    "AGENTREL_ALLOWED_MODEL_HOSTS": urlsplit(api).hostname or "",
+                },
             )
             if out.returncode:
                 sys.exit(out.stderr[-2000:].replace(key, "…"))
