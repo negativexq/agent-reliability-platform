@@ -207,8 +207,8 @@ uv run agentrel-gateway serve --config gateway.yaml --port 8300 \
 
 The flags override the file for one deployment. With `--platform` (and the gateway key in
 `AGENTREL_GATEWAY_KEY`) the gateway sends what the spool holds every 2 seconds and a checkpoint
-every minute; a platform outage only grows the spool. Session state is kept in memory, so run one gateway
-process per agent deployment.
+every minute; a platform outage only grows the spool. To run more than one gateway
+for an agent, give them a shared folder (above).
 
 **What a restart forgets, and what not.** The facts and the customer a session knew are gone, and the policy
 refuses until the agent has looked them up again. How often a tool was called, which idempotency keys were

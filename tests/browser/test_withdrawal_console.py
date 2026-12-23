@@ -3,6 +3,7 @@ again after a new evaluation."""
 
 import re
 
+from agentrel_api.core.config import get_settings
 from agentrel_api.seed import create_key
 from playwright.sync_api import expect
 
@@ -45,3 +46,20 @@ def test_an_engineer_is_not_offered_it(open_as, live, capsys):  # noqa: F811 - f
     page.goto(f"/releases/{live['release']['id']}")
     expect(page.get_by_role("button", name="Re-evaluate")).to_be_visible()
     expect(page.get_by_role("button", name="Withdraw…")).to_have_count(0)
+
+
+def test_a_decision_that_cannot_be_signed_says_so_at_that_step(admin_page, live, monkeypatch):  # noqa: F811
+    """Found by running it: the vault was away, and the dialog blamed the evidence (ADR-0042)."""
+    s = get_settings()
+    monkeypatch.setattr(s, "attestation_key", None)
+    monkeypatch.setattr(s, "attestation_vault_url", "http://127.0.0.1:9")  # nobody answers there
+    monkeypatch.setattr(s, "attestation_vault_token", "t")
+    page = admin_page
+    page.goto(f"/releases/{live['release']['id']}")
+    page.get_by_role("button", name="Re-evaluate").click()
+    dialog = page.get_by_role("dialog", name="Re-evaluate release")
+    step = dialog.get_by_role("listitem").filter(has_text="Record an immutable decision")
+    expect(step).to_contain_text("the signing key cannot be reached; try again")
+    expect(dialog.get_by_role("listitem").filter(has_text="Collect evidence")).not_to_contain_text("signing")
+    dialog.get_by_role("button", name="Done").click()
+    expect(page.get_by_text(re.compile("^PASS —"))).to_be_visible()  # the decision before still stands

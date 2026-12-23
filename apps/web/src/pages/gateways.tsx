@@ -53,7 +53,7 @@ export function GatewaysPage() {
             <DataTable data={rows} pageSize={false} rowHref={(g: any) => `/gateways/${g.id}`}
               empty="No gateways registered. Register one to have its receipts checked and kept."
               columns={[
-                { header: "Gateway", accessorKey: "name", cell: ({ row }) => <div className="min-w-0 leading-tight"><div className="mono truncate font-medium">{row.original.name}</div><div className="truncate text-[11.5px] text-muted">agent {row.original.agent?.slug ?? "—"}{row.original.copy_of && <> · copy of {row.original.copy_of}</>}</div></div> },
+                { header: "Gateway", accessorKey: "name", cell: ({ row }) => <div className="min-w-0 leading-tight"><div className="mono truncate font-medium">{row.original.name}</div><div className="truncate text-[11.5px] text-muted">agent {row.original.agent?.slug ?? "—"}</div>{row.original.copy_of && <div className="truncate text-[11.5px] text-muted">copy of {row.original.copy_of}</div>}</div> },
                 { header: "Chain", accessorKey: "health", meta: { width: "9.5rem" }, cell: ({ row }) => <Health h={row.original.health} /> },
                 { header: "Receipts", id: "seq", meta: { width: "8rem", hideBelow: "md" }, cell: ({ row }) => <span className="tabular-nums" title="verified up to / highest received">{row.original.chain.verified_seq} / {row.original.chain.max_seq}</span> },
                 { header: "Last checkpoint", id: "cp", meta: { width: "9rem", hideBelow: "md" }, cell: ({ row }) => <span className="text-muted" title={dt(row.original.chain.checkpoint_received_at)}>{row.original.chain.checkpoint_received_at ? ago(row.original.chain.checkpoint_received_at) : "none yet"}</span> },

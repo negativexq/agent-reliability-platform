@@ -31,7 +31,7 @@ export function AuditChain() {
           <p className="text-[12px] text-muted">
             {!s ? " " : signed ? <span title={dt(r?.signed_at ?? s.checkpoint?.created_at)}>Signed up to entry {n(signed)}, {ago(r?.signed_at ?? s.checkpoint?.created_at)}</span>
               : s.signing ? "Not signed yet: the worker signs it once an hour"
-                : "Not signed: until AGENTREL_ATTESTATION_KEY is set, someone who rewrites the whole log goes unnoticed"}
+                : "Not signed: until the platform has a signing key, someone who rewrites the whole log goes unnoticed"}
           </p>
         </div>
         <Button onClick={() => check.mutate()} disabled={check.isPending || !s}>{check.isPending ? "Checking…" : r ? "Check again" : "Check the log"}</Button>

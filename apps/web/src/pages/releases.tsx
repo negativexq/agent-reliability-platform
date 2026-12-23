@@ -6,7 +6,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   Button, cx, DataTable, Dialog, Empty, ErrorState, FilterChips, Json, KV, Sheet, Label, Mono, PageHeader, Panel, Query, Select, Status, Textarea,
 } from "../components/ui";
-import { api, post } from "../lib/api";
+import { ApiError, api, post } from "../lib/api";
 import { metricLabel } from "../lib/evaluators";
 import { ApprovalBadge } from "../components/PolicyApproval";
 import { ReleaseDeployments } from "./deployments";
@@ -398,10 +398,12 @@ function EvaluateDialog({ ev, release, onClose, onRetry }: { ev: { prev: any; re
   const phase: Phase = ev.error ? "failure" : !d ? "running" : d.decision === "PASS" ? "success" : d.decision === "REVIEW" ? "warning" : "failure";
   const runs = release.evaluation_run_ids?.length ?? 0;
   const ruleCount = rules.length || release.decision?.rule_results?.length;
+  const why = ev.error ? (ev.error instanceof Error ? ev.error.message : String(ev.error)) : undefined;
+  const unsigned = ev.error instanceof ApiError && ev.error.code === "signer_unavailable"; // decided, and not recorded
   const steps: Step[] = [
-    { label: `Collect evidence from ${runs} evaluation run${runs === 1 ? "" : "s"}`, state: ev.error ? "fail" : d ? "done" : "active", detail: ev.error ? (ev.error instanceof Error ? ev.error.message : String(ev.error)) : undefined },
-    { label: <>Apply policy <span className="mono">{release.policy?.slug} v{release.policy?.version}</span>{ruleCount ? ` (${ruleCount} rules)` : ""}</>, state: ev.error ? "skip" : d ? "done" : "active", detail: d ? [["PASS", "passed"], ["NOT_APPLICABLE", "not applicable"], ["FAIL", "failed"], ["MISSING_EVIDENCE", "missing evidence"], ["INCONCLUSIVE", "inconclusive"]].filter(([s]) => n(s!) > 0).map(([s, l]) => `${n(s!)} ${l}`).join(" · ") : undefined },
-    { label: "Record an immutable decision bound to the artifact", state: ev.error ? "skip" : d ? "done" : "active", detail: d?.evidence_digest ? <>evidence <span className="mono">{short(d.evidence_digest, 16)}</span></> : undefined },
+    { label: `Collect evidence from ${runs} evaluation run${runs === 1 ? "" : "s"}`, state: d || unsigned ? "done" : ev.error ? "fail" : "active", detail: unsigned ? undefined : why },
+    { label: <>Apply policy <span className="mono">{release.policy?.slug} v{release.policy?.version}</span>{ruleCount ? ` (${ruleCount} rules)` : ""}</>, state: d || unsigned ? "done" : ev.error ? "skip" : "active", detail: d ? [["PASS", "passed"], ["NOT_APPLICABLE", "not applicable"], ["FAIL", "failed"], ["MISSING_EVIDENCE", "missing evidence"], ["INCONCLUSIVE", "inconclusive"]].filter(([s]) => n(s!) > 0).map(([s, l]) => `${n(s!)} ${l}`).join(" · ") : undefined },
+    { label: "Record an immutable decision bound to the artifact", state: unsigned ? "fail" : ev.error ? "skip" : d ? "done" : "active", detail: unsigned ? why : d?.evidence_digest ? <>evidence <span className="mono">{short(d.evidence_digest, 16)}</span></> : undefined },
   ];
   const headline = ev.error ? "Evaluation failed" : !d ? "Evaluating release…" : d.decision === "PASS" ? "PASS · approved" : d.decision === "REVIEW" ? "REVIEW · needs a human" : "BLOCK · release blocked";
   const changed = d && ev.prev && ev.prev.decision !== d.decision;
@@ -457,7 +459,7 @@ export function ReleaseDetail() {
                 {d && ["reviewer", "admin"].includes(me.data?.role) && (!r.withdrawal || r.withdrawal.signed_off) && <Button onClick={() => setWithdrawing(true)}><Prohibit size={13} /> Withdraw…</Button>}
                 <Button onClick={() => startEvaluate(r)} disabled={evaluate.isPending}><ArrowsClockwise size={13} /> Re-evaluate</Button>
                 <Button onClick={exportEvidence} disabled={!d}><Download size={13} /> Evidence</Button>
-                <Button onClick={() => exportAttestation(d)} disabled={!d?.attestation} title={d && !d.attestation ? "This decision is not signed: the platform had no attestation key when it decided." : "The decision signed as an in-toto statement. Check it with agentrel attestation verify."}><Download size={13} /> Attestation</Button>
+                <Button onClick={() => exportAttestation(d)} disabled={!d?.attestation} title={d && !d.attestation ? "This decision is not signed: the platform had no attestation key, or could not reach it, when it decided." : "The decision signed as an in-toto statement. Check it with agentrel attestation verify."}><Download size={13} /> Attestation</Button>
               </>}
             />
             {withdrawing && <WithdrawDialog release={r} onClose={() => setWithdrawing(false)} onDone={() => { setWithdrawing(false); refresh(); }} />}
