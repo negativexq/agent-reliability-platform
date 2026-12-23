@@ -334,8 +334,8 @@ async def test_a_session_id_does_not_carry_state_to_another_credential(env, monk
     inherit the first one's verified customer and facts, and is refused the refund."""
     monkeypatch.setenv("CS_GATEWAY_OTHER_KEY", OTHER_KEY)
     agents = [
-        {"credential_id": "cs-agent", "token": "env:CS_GATEWAY_AGENT_KEY"},
-        {"credential_id": "other-agent", "token": "env:CS_GATEWAY_OTHER_KEY"},
+        {"credential_id": "cs-agent", "token": "env:CS_GATEWAY_AGENT_KEY", "actor": "agent://cs"},
+        {"credential_id": "other-agent", "token": "env:CS_GATEWAY_OTHER_KEY", "actor": "agent://other"},
     ]
     gw, backend = make(env, agents=agents)
     await reset("gw-iso")

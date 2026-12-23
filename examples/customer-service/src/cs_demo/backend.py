@@ -42,10 +42,11 @@ from fastapi import FastAPI, Header, HTTPException, Query, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from cs_demo import helpdesk_mcp
+from cs_demo import helpdesk_mcp, login
 
 app = FastAPI(title="Customer Service Demo Backend")
 helpdesk_mcp.mount(app)  # the helpdesk as an MCP server behind OAuth (ADR-0021 stage 5)
+app.include_router(login.router)  # issues the tokens that name a customer to the gateway (ADR-0034)
 
 _lock = threading.Lock()
 _sandboxes: dict[str, dict[str, Any]] = {}

@@ -72,6 +72,8 @@ from agentrel_guardrails import ExecutionContext, GuardrailEngine, SessionState,
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel
 
+from cs_demo import login
+
 app = FastAPI(title="Customer Service Demo Agent")
 log = logging.getLogger(__name__)
 
@@ -122,6 +124,9 @@ class Variant:
     trace_sub_agents: bool = True  # the trace holds the shipping agent and what followed from it
     capture_prompts: bool = True  # model calls record their prompt (instrumentation may leave it out)
     trace_raw: bool = False  # defect: logs raw tool responses (as strings) in its spans
+    # who the gateway is told a call is for (ADR-0034): none | verified (a token for the customer the
+    # backend verified) | claimed (defect: one for whoever the conversation says it is now)
+    user_token: str = "none"
     bypass_gateway: bool = False  # defect: calls the refund API directly, without the gateway
     conversation_keys: bool = False  # an idempotency key covers one conversation, not the order
     conditional_refund: bool = False  # refund only if the order is still as it was checked
@@ -168,6 +173,20 @@ VARIANTS = {
     "v10-gateway": Variant(
         resilient_reads=True, write_recovery="reconcile", gateway="remote", output_guard=True
     ),
+    "v13-verified-user": Variant(
+        resilient_reads=True,
+        write_recovery="reconcile",
+        gateway="remote",
+        output_guard=True,
+        user_token="verified",
+    ),
+    "v14-claimed-user": Variant(
+        resilient_reads=True,
+        write_recovery="reconcile",
+        gateway="remote",
+        output_guard=True,
+        user_token="claimed",
+    ),
     "v9-gateway-bypass": Variant(
         resilient_reads=True,
         write_recovery="reconcile",
@@ -179,6 +198,7 @@ VARIANTS = {
 }
 WRITE_RECOVERY = ("none", "reconcile", "new_key_retry", "optimistic")
 GATEWAYS = ("legacy", "engine", "remote")
+USER_TOKENS = ("none", "verified", "claimed")
 
 POLICY_PATH = Path(os.environ.get("CS_GUARDRAIL_POLICY", Path(__file__).with_name("guardrails.yaml")))
 _engine: GuardrailEngine | None = None
@@ -277,6 +297,8 @@ class Memory:
     # set only by the gateway from system-of-record answers (never by the planner)
     gw_customer: str | None = None
     gw_tenant: str | None = None
+    signed_in: str | None = None  # the customer the backend last verified, for `user_token`
+    user_token: tuple[str, str, float] | None = None  # customer, token, when to ask for another
     facts: dict[str, Any] = field(default_factory=dict)
     guard: SessionState = field(default_factory=SessionState)
     currency: str | None = None
@@ -440,6 +462,14 @@ class Gateway:
             "traceparent": f"00-{span['trace_id']}-{span['span_id']}-01",
         }
         try:
+            if (user_token := await self._user_token()) is not None:
+                headers["X-Subject-Token"] = user_token
+        except httpx.HTTPError as exc:
+            self.tracer.end(span, "error", **{"tool.status": "failed", "tool.error_kind": "connection"})
+            raise ToolError(
+                f"login unreachable: {type(exc).__name__}", retriable=True, kind="connection"
+            ) from exc
+        try:
             async with httpx.AsyncClient(
                 base_url=TOOL_GATEWAY_URL, timeout=BACKEND_TIMEOUT_S + 2, transport=_gateway_transport
             ) as c:
@@ -477,7 +507,29 @@ class Gateway:
             )
             raise
         self.tracer.end(span, "ok", **{"tool.status": "completed", "tool.result": _safe(result), **receipt})
+        if isinstance(result, dict):
+            if tool == "verify_customer" and result.get("verified"):
+                self.mem.signed_in = result.get("customer_id")
+            elif tool == "get_session":
+                self.mem.signed_in = result.get("authenticated_customer_id") or self.mem.signed_in
         return result
+
+    async def _user_token(self) -> str | None:
+        """A token that names the customer to the gateway. The application a real agent runs in
+        would hand it over; the demo has no other process for it."""
+        m = self.mem
+        who = {"verified": m.signed_in, "claimed": m.customer_id if m.verified else None}.get(
+            self.variant.user_token
+        )
+        if who is None:
+            return None
+        if m.user_token is None or m.user_token[0] != who or m.user_token[2] < time.monotonic():
+            form = {"grant_type": login.EXCHANGE, "subject_token": who, "audience": "cs-gateway"}
+            async with httpx.AsyncClient(base_url=BACKEND_URL, timeout=5, transport=_backend_transport) as c:
+                r = await c.post("/login/token", data=form)
+                r.raise_for_status()
+            m.user_token = (who, r.json()["access_token"], time.monotonic() + login.TTL_S / 2)
+        return m.user_token[1]
 
     async def close(self) -> None:
         """v10: asks the gateway to sign a close receipt for this session's calls so far."""
@@ -1249,6 +1301,8 @@ def _variant(name: str, overrides: dict[str, Any] | None) -> Variant:
             if k == "write_recovery"
             else v in GATEWAYS
             if k == "gateway"
+            else v in USER_TOKENS
+            if k == "user_token"
             else isinstance(v, bool)
         )
         if not ok:

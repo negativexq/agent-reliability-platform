@@ -496,6 +496,9 @@ than more case-by-case fixes.
 *2026-12-22: the freeze is lifted.* The gateway is the place where a verified end user and delegated
 rights belong, and that work comes next. See the last section.
 
+*2026-12-23:* its first part is built: a user in a receipt can be proved by a token
+([ADR-0034](0034-who-a-tool-call-is-for.md)).
+
 ### As built: invariant tests (2026-12-09)
 
 `tests/unit/test_receipt_invariants.py` checks the three rules above on 3,000 executions

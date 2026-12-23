@@ -378,6 +378,8 @@ def match_receipts(
             "decision": p.get("decision"),
             "mode": p.get("mode"),
             "enforced": bool(p.get("enforced")),
+            "reason": p.get("reason"),
+            "sub": p.get("sub"),
             "attestation": r.get("attestation"),
             "unknown": _outcome_unknown(p),
             "reconciled": outcome(p),

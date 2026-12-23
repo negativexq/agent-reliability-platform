@@ -272,7 +272,7 @@ async def test_a_tool_can_ask_for_a_verified_user_and_scopes(env):  # noqa: F811
 
 def test_a_policy_that_asks_for_a_user_nobody_can_verify_does_not_start(env):  # noqa: F811
     with pytest.raises(ConfigError, match="execute_refund"):
-        make(env, **policy(env, execute_refund={"subject": "verified"}))
+        make(env, subject=None, **policy(env, execute_refund={"subject": "verified"}))
 
 
 def test_the_new_fields_leave_the_digest_of_an_older_policy_alone():
@@ -287,7 +287,7 @@ def test_the_new_fields_leave_the_digest_of_an_older_policy_alone():
 
 @run
 async def test_without_subject_in_the_config_nothing_changes(env):  # noqa: F811
-    gw, _ = make(env)
+    gw, _ = make(env, subject=None)
     await reset("sub-off")
     await call(gw, "sub-off", "get_session", **{"X-End-User": "bora", "X-Subject-Token": token()})
     assert receipts(gw)[0].payload["sub"] == {"end_user": user(gw, "bora"), "tenant": None}
@@ -415,6 +415,7 @@ async def test_the_keys_are_kept_rotated_and_not_trusted_for_ever():
     [
         {"jwks_url": "http://login.example.test/jwks", "jwks_file": None},
         {"jwks_url": "https://login.example.test/jwks"},
+        {"jwks_url": "ftp://login.example.test/jwks", "jwks_file": None, "allow_http": True},
         {"jwks_file": None},
         {"jwks_file": "nowhere.json"},
         {"algorithms": ["HS256"]},
@@ -429,7 +430,8 @@ def test_a_subject_config_that_verifies_nothing_is_refused(env, over):  # noqa: 
 def test_an_agent_without_its_actor_and_a_key_set_without_a_usable_key_are_refused(env):  # noqa: F811
     good = subject_config(env)
     with pytest.raises(ConfigError, match="cs-agent"):
-        make(env, subject=good["subject"])
+        agents = [{k: v for k, v in good["agents"][0].items() if k != "actor"}]
+        make(env, subject=good["subject"], agents=agents)
     weak = rsa.generate_private_key(65537, 1024).public_key()  # noqa: S505 - weak on purpose
     for keys in (
         [],
@@ -460,3 +462,32 @@ def test_a_receipt_cannot_half_verify_a_user(sub):
 
 def test_an_older_receipt_says_nothing_about_the_user():
     assert rc.Subject.model_validate({"end_user": "u", "tenant": "t"}).verified is None
+
+
+@pytest.mark.parametrize(
+    ("config", "made", "why"),
+    [
+        ({"algorithms": ["RS256"]}, {}, "an algorithm that is not accepted"),
+        ({}, {"headers": {"crit": ["x"], "x": 1}}, "a critical header"),
+    ],
+)
+@run
+async def test_a_refusal_says_which_check_it_was(env, config, made, why):  # noqa: F811
+    """Two checks PyJWT or the key would also make: here so that neither has to be relied on."""
+    gw, _ = make(env, **subject_config(env, **config))
+    await reset("sub-why")
+    await call(gw, "sub-why", "get_session", **{"X-Subject-Token": token(**made)})
+    assert why in receipts(gw)[0].payload["reason"]
+
+
+@run
+async def test_another_tenant_than_the_system_of_record_knows_is_a_conflict(env):  # noqa: F811
+    gw, _ = make(env, **subject_config(env, tenant_claim="tenant"))
+    await reset("sub-tenant")
+    assert (
+        await refused(gw, "sub-tenant", "verify_customer", {"customer_id": "C-1001", "code": "4321"}) is None
+    )
+    other = {"X-Subject-Token": token(tenant="globex")}
+    assert await refused(gw, "sub-tenant", "lookup_order", ORDER, **other) == "subject_conflict"
+    mine = {"X-Subject-Token": token(tenant="acme")}
+    assert await refused(gw, "sub-tenant", "lookup_order", ORDER, **mine) is None

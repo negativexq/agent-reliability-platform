@@ -226,6 +226,48 @@ session that had no call in flight when the gateway stopped stays undecided.
 The lookup's answer is the system of record's word as the gateway signed it; it is attested
 only where that upstream signs its answers. MCP tools cannot be reconciled yet.
 
+## Who the call is for
+
+By default the receipt repeats the user the agent names in `X-End-User` (as a keyed hash), and says
+nothing about whether that is true. To have it proved, let your application send a token with each call
+([ADR-0034](../adr/0034-who-a-tool-call-is-for.md)):
+
+```yaml
+agents:
+  - {credential_id: cs-agent, token: env:CS_GATEWAY_AGENT_KEY, actor: agent://customer-service}
+subject:
+  issuer: https://login.example            # the token's iss
+  audience: cs-gateway                     # its aud: this gateway
+  jwks_url: https://login.example/jwks     # or jwks_file
+  principal: {customer_id: sub}            # what ownership rules may read from it (optional)
+  tenant_claim: tenant                     # optional
+```
+
+The token is a signed JWT (ES256, RS256 or EdDSA) from your authorization server, usually by token
+exchange (RFC 8693): `sub` is the user, `act.sub` is this agent's `actor`, `aud` the gateway, and `scope`
+what it may do. Send it as `X-Subject-Token`, or over MCP as `_meta["agentrel/subject_token"]`. It never goes
+upstream, and a receipt keeps only its digest.
+
+| The call | The receipt |
+|---|---|
+| has a token that verifies | names the token's user, `verified: true`, with `iss`, `actor`, `scope`, `token_digest` |
+| has no token | names the user the agent said, `verified: false` |
+| has a bad or expired token | BLOCK, `subject_token_invalid` |
+| has a token issued to another agent | BLOCK, `subject_actor_mismatch` |
+| names another user than the session's first token | BLOCK, `subject_changed` |
+| names another customer than the system of record knows in this session | BLOCK, `subject_conflict` |
+
+Give each conversation its own session id: a session has one user. To refuse calls without a token, or
+without a right, say so in the policy, per tool:
+
+```yaml
+tools:
+  execute_refund: {subject: verified, scopes: [refunds:write]}   # else subject_required, scope_missing
+```
+
+Update the platform before the gateway: an older platform refuses receipts with the new fields. In
+`log_only` mode these refusals are recorded and not applied, like every other.
+
 ## Over MCP
 
 Tools of MCP servers go through the gateway like HTTP routes. List each server and the tools
@@ -264,7 +306,7 @@ The agent reaches these tools either way:
   servers describe them. Send the gateway credential and `X-Session-Id` as headers, and per
   call in `_meta`: `traceparent` (an MCP client usually adds it), and when the headers do not
   carry them `agentrel/session_id`, `agentrel/tool_call_id`, `agentrel/execution_id`,
-  `agentrel/end_user`. A refusal or a failed call is a result with `isError` and
+  `agentrel/end_user`, `agentrel/subject_token`. A refusal or a failed call is a result with `isError` and
   `structuredContent.error`; every result carries `_meta["agentrel/receipt"]` and
   `_meta["agentrel/decision"]`.
 
@@ -292,7 +334,9 @@ performs: `X-Agentrel-Attestation: keyid=…, sig=…` over the receipt id the g
 the call (`X-Agentrel-Receipt-Id`) and the result digest. The gateway copies that into
 `upstream.attestation`, and the platform checks it against the backend's
 registered key ([below](#upstream-attestations)). The security suite passes on 4.3.0 as it does
-on 4.0.0, which decides in the agent's process.
+on 4.0.0, which decides in the agent's process. Versions 4.5.0 and 4.6.0 also send a token that names the
+customer, from the demo's own login (`/login` on port 8101): 4.5.0 for the customer the backend verified,
+4.6.0, a defect, for whoever the user says they are.
 
 ## Registering a gateway
 

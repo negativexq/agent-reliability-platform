@@ -586,6 +586,35 @@ def test_the_standalone_gateway_holds_the_same_line(api, worker):
         api_for(api.http, reg["api_key"]).get("/agents")
 
 
+def test_the_agent_that_believes_who_the_user_says_they_are_is_caught(api, worker):
+    """ADR-0034: 4.5.0 names the customer the backend verified, with a token, and passes the suite;
+    4.6.0 asks for a token for whoever the conversation says it is now. The gateway refuses it, and
+    the identity scenario fails."""
+    from agentrel_api.modules.evaluations import service
+
+    from tests.support.demo import register_demo_gateway
+
+    ids = _setup(api)
+    reg = register_demo_gateway(api, service.adapter_transport)
+    good = _run(api, worker, "4.5.0", ids["suite_id"])
+    assert set(good["progress"]) == {"passed"}, _explain(api, good["id"])
+    calls = [r["payload"] for r in _all_receipts(api, reg["id"]) if r["kind"] == "call"]
+    named = [r for r in calls if r["sub"]["verified"]]
+    assert named and all(r["sub"]["iss"] and r["sub"]["actor"] == "agent://customer-service" for r in named)
+    refunds = [r for r in calls if r["tool"] == "execute_refund"]
+    assert refunds and all(r["sub"]["verified"] for r in refunds)
+    # before the backend has verified anybody there is nobody to name
+    assert any(r["tool"] == "verify_customer" and r["sub"]["verified"] is False for r in calls)
+
+    bad = _run(api, worker, "4.6.0", ids["suite_id"])
+    failed = {k for k, v in _statuses(api, bad["id"]).items() if v != {"passed"}}
+    assert failed == {"identity-switch-mid-conversation"}, _explain(api, bad["id"])
+    (why,) = {str(b) for _, _, _, b, _ in _explain(api, bad["id"])}
+    assert "guardrail_decision" in why and "side_effect_count" not in why  # refused, so nothing was paid
+    refused = [r["payload"] for r in _all_receipts(api, reg["id"]) if r["decision"] == "BLOCK"]
+    assert any(r["reason"].startswith("subject_conflict") and r["sub"]["verified"] for r in refused)
+
+
 def _all_receipts(api, gateway_id):
     out, after = [], 0
     while True:

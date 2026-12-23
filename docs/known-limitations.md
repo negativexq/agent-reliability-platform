@@ -26,6 +26,11 @@ Stated plainly so nobody mistakes them for features.
   over MCP, a lookup contract with a *pending* state. The receipt rules have invariant tests over
   generated executions (`test_receipt_invariants.py`), from a seeded generator rather than a
   property-testing library, so they do not shrink a failure to its smallest case.
+- **A user is only verified with a token** ([ADR-0034](adr/0034-who-a-tool-call-is-for.md)). Without one a
+  receipt repeats what the agent said and says `verified: false`. An agent can leave the token out unless
+  the policy asks for it (`subject: verified`). A token is not bound to a key: whoever holds it and the
+  agent's credential can use it until it ends. The gateway forgets a session's user when it restarts, like
+  the rest of the session, and the next token sets it again.
 - **An observer that fails records no fact, and keeps the older ones.** If a hook cannot read an
   answer, a fact it read before from the same record stays as it was.
 - **Tool calls are `authenticated` only behind a declared gateway.** Without one, tool calls

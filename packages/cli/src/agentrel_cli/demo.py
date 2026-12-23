@@ -318,7 +318,16 @@ GOVERNANCE_VERSIONS = [
         "v7-governed",
         "Guardrail engine with the contract v0 policy: refunds and order cancellations",
     ),
+    ("4.5.0", "v13-verified-user", "Like 4.3.0, and names the verified customer to the gateway with a token"),
+    (
+        "4.6.0",
+        "v14-claimed-user",
+        "Controlled defect: asks for a token for whoever the user says they are",
+    ),
 ]
+
+
+STANDALONE_GATEWAY = ("v10-gateway", "v13-verified-user", "v14-claimed-user")
 
 
 def governance_adapter_config(agent_url: str, backend_url: str) -> dict[str, Any]:
@@ -337,10 +346,10 @@ def guardrail_config(root: Path, variant: str = "v7-governed") -> dict[str, Any]
     critical = sorted(name for name, tool in (policy.get("tools") or {}).items() if tool.get("critical"))
     location = (
         "standalone tool gateway (agentrel-gateway), signs a receipt per call"
-        if variant == "v10-gateway"
+        if variant in STANDALONE_GATEWAY
         else "in-process tool gateway (agentrel-guardrails)"
     )
-    gateway = {"gateway": "cs-gateway"} if variant == "v10-gateway" else {}  # its receipts are evidence
+    gateway = {"gateway": "cs-gateway"} if variant in STANDALONE_GATEWAY else {}  # its receipts are evidence
     return {
         "policy": policy,
         "enforcement": {

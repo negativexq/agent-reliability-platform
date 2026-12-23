@@ -54,6 +54,7 @@ class SubjectTokens(_Strict):
     audience: str = Field(min_length=1, max_length=256, description="this gateway, as the token names it")
     jwks_url: str | None = None
     jwks_file: str | None = None  # relative to this file
+    allow_http: bool = False  # jwks_url over plain http, on a network where nobody else can answer
     algorithms: list[Literal["ES256", "RS256", "EdDSA"]] = Field(
         default=["ES256", "RS256", "EdDSA"], min_length=1
     )
@@ -65,15 +66,16 @@ class SubjectTokens(_Strict):
     def _one_source(self) -> "SubjectTokens":
         if (self.jwks_url is None) == (self.jwks_file is None):
             raise ValueError("give jwks_url or jwks_file, not both")
-        if self.jwks_url is not None and not _safe_url(self.jwks_url):
-            raise ValueError("jwks_url must be https (http only on this machine)")
+        if self.jwks_url is not None and not _safe_url(self.jwks_url, self.allow_http):
+            raise ValueError("jwks_url must be https (http only on this machine, or with allow_http)")
         return self
 
 
-def _safe_url(url: str) -> bool:
+def _safe_url(url: str, allow_http: bool) -> bool:
     """Whoever can change the answer of this address can name any user."""
     u = urlsplit(url)
-    return u.scheme == "https" or (u.scheme == "http" and u.hostname in ("localhost", "127.0.0.1", "::1"))
+    local = allow_http or u.hostname in ("localhost", "127.0.0.1", "::1")
+    return bool(u.hostname) and (u.scheme == "https" or (u.scheme == "http" and local))
 
 
 class Upstream(_Strict):

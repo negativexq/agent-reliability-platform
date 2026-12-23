@@ -32,6 +32,8 @@ tools:
   execute_refund:
     critical: true                               # ALLOW issues a capability token
     authentication: required                     # default
+    subject: verified                            # only with a token that proves the user (tool gateway)
+    scopes: [refunds:write]                      # and only if the token has these
     arguments: {type: object, additionalProperties: false, ...}   # JSON Schema
     tenant: {fact: "orders.{order_id}.tenant_id"}
     ownership: {fact: "orders.{order_id}.customer_id", principal: customer_id}
