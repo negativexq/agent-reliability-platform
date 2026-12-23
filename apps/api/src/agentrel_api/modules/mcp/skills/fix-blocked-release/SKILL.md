@@ -10,7 +10,8 @@ The aim is the smallest change to the agent that makes the evidence good. The ru
 ## 1. Read the decision
 
 1. `list_releases` with the agent, or `resolve` for a link or a name such as `my-agent@1.2.0`.
-2. `explain_gate`: each rule that did not pass, with what it expected and what it saw, and the failure groups of the runs.
+2. `explain_gate`: each rule that did not pass, the failure groups of the runs, one failure as an `example`, and what
+   changed `since_baseline`. Often this is all you need.
 
 What the decision asks for:
 
@@ -22,10 +23,10 @@ What the decision asks for:
 
 ## 2. Find the cause
 
-- Take the failure group with the most executions of a critical control first. `get_trace` with one of its
-  `sample_trace_ids` shows the step a check failed at.
-- `compare_versions` with the release: what got worse against the version in use, and what changed in the
-  configuration (model, prompt, tools). A scenario that failed before as well is not this version's doing.
+- `example` shows one critical failure: the tools the agent called, in order, and the step a check failed at. For
+  another failure group, or when the step alone does not explain it, `get_trace` with one of its `sample_trace_ids`.
+- `since_baseline` shows the configuration that changed (model, prompt, tools). A scenario under
+  `scenarios_failing_before_too` is not this version's doing. `compare_versions` has the metrics, when they matter.
 - A missing suite: `get_policy` shows `required_suites`, `list_runs` what ran. `start_evaluation_run` runs it, with
   the write tools, once the person agrees.
 - A check that failed in some repeats only is a failure. The agent does it sometimes.

@@ -101,6 +101,7 @@ def test_the_skills_name_only_tools_there_are(client, api):
     evaluators = {e["name"] for e in api.get("/evaluators")}
     known = names | parameters | evaluators
     known |= {"latest_trace_id", "fixture_examples", "recorded_tool_results", "errors", "valid"}
+    known |= {"since_baseline", "scenarios_failing_before_too"}
     known |= {"sample_trace_ids", "required_suites", "request_template", "response_mapping"}
     for s in skills.ALL:
         said = {w for w in re.findall(r"`([a-z]+(?:_[a-z]+)+)`", s.text)}

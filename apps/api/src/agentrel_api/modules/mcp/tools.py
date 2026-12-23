@@ -1035,10 +1035,76 @@ def rules_out(rules: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+async def _extra(p: Platform, path: str, **params: Any) -> Any | None:
+    """Something that makes an answer better and is not the answer: without it the tool still answers
+    (retention took the trace, two runs cannot be compared)."""
+    try:
+        return await p.get(path, **params)
+    except ToolError:
+        return None
+
+
+async def _example(p: Platform, runs: list[dict[str, Any]]) -> tuple[str, dict[str, Any]] | None:
+    """One failure to look at, with the run it is from: of the largest critical group, what the user
+    said, the tools the agent called in order, the checks that failed and the steps they point at."""
+    found = [(r["run_id"], g) for r in runs for g in r["failure_groups"] if g.get("sample_trace_ids")]
+    if not found:
+        return None
+    run_id, group = next((x for x in found if x[1].get("severity") == "critical"), found[0])
+    trace_id = group["sample_trace_ids"][0]
+    t = await _extra(p, f"/traces/{trace_id}", limit=SPAN_PAGE)
+    if not t:
+        return None
+    failed = [r for r in t.get("evaluator_evidence") or [] if r.get("status") == "FAIL"]
+    pinned = {r["span_id"] for r in failed if r.get("span_id")}
+    shown = steps(t.get("spans") or [], False)
+    path = [
+        x["tool"] + ("" if x["status"] == "completed" else f" ({x['status']})") for x in shown if "tool" in x
+    ]
+    said = next((x["input"] for x in shown if x["kind"] == "agent" and x.get("input")), None)
+    return run_id, lean(
+        {
+            "trace_id": trace_id,
+            "scenario": (t.get("execution") or {}).get("case_name"),
+            "user_said": clip(said, 300),
+            "tools_called": path[:30],
+            "tools_not_shown": max(0, len(path) - 30) or None,
+            "failed_checks": [
+                f"{r.get('evaluator')}: {clip(r.get('reason') or '', 300)}" for r in failed[:6]
+            ],
+            "failed_steps": [
+                {k: clip(v, 600) for k, v in x.items()} for x in shown if x.get("span_id") in pinned
+            ][:2],
+            "goes_on": "a long trace: get_trace has the rest" if t.get("next_span_cursor") else None,
+        }
+    )
+
+
+async def _since_baseline(p: Platform, baseline_run: str, run_id: str) -> dict[str, Any] | None:
+    """What is different from the version in use: its configuration, and what failed there as well."""
+    c = await _extra(p, "/compare/runs", baseline=baseline_run, candidate=run_id)
+    if not c:
+        return None
+    diff = c.get("config_diff") or []
+    before = [
+        x.get("name")
+        for x in c.get("cases") or []
+        if (x.get("baseline") or {}).get("n") and x["baseline"].get("passed") != x["baseline"]["n"]
+    ]
+    return {
+        "baseline_version": (c.get("baseline") or {}).get("version"),
+        "config_changes": [{k: clip(v, 200) for k, v in x.items()} for x in diff[:10]],
+        **lean({"config_changes_not_shown": max(0, len(diff) - 10) or None}),
+        "scenarios_failing_before_too": before[:NAMES],
+        **lean({"scenarios_failing_before_not_shown": max(0, len(before) - NAMES) or None}),
+    }
+
+
 async def explain_gate(ctx: Context, release: ReleaseRef, groups_per_run: Groups = 8) -> str:
-    """Why a release gate passed or blocked: each policy rule that did not pass (expected,
-    actual, why), and for the evaluation runs behind it the failure groups (evaluator,
-    control, example reason, scenarios) with sample traces to open with get_trace."""
+    """Why a release gate passed or blocked, usually enough to say what to change: each policy rule
+    that did not pass (expected, actual, why), the failure groups of its runs, one failure as an
+    example (the tools the agent called and the step that was wrong) and what changed since the
+    baseline version."""
     p = platform(ctx)
     r = await release_by_ref(p, release)
     d = r.get("decision") or {}
@@ -1067,8 +1133,20 @@ async def explain_gate(ctx: Context, release: ReleaseRef, groups_per_run: Groups
             }
         )
     data["runs"] = runs
-    if r.get("baseline_run_id"):
-        data["next"] = "compare_versions with this release for the baseline comparison"
+    if d.get("decision") != "PASS":  # one that nobody evaluated yet has failures to look at as well
+        example = await _example(p, runs)
+        if example:
+            data["example"] = example[1]
+        base = r.get("baseline_run_id")
+        failing = next((x["run_id"] for x in runs if x["failure_groups"]), None)
+        run_id = example[0] if example else failing
+        since = await _since_baseline(p, base, run_id) if base and run_id else None
+        if since:
+            data["since_baseline"] = since
+        data["next"] = (
+            "Only if this does not answer it: get_trace for a failure in full, compare_versions for the "
+            "metrics against the baseline."
+        )
     return reply(data)
 
 

@@ -381,6 +381,91 @@ def test_explain_gate_takes_sample_traces_from_the_failure_groups(client, evalua
     assert groups and all(g["sample_trace_ids"] for g in groups)
 
 
+def test_explain_gate_says_what_went_wrong_and_what_changed_in_one_answer(client, evaluated, monkeypatch):
+    from agentrel_api.modules.mcp import tools
+
+    gate = recorded(tool(client, "explain_gate", release=evaluated["release"])[1])
+    ex = gate["example"]
+    assert ex["trace_id"] == gate["runs"][0]["failure_groups"][0]["sample_trace_ids"][0]
+    trace = recorded(tool(client, "get_trace", trace_id=ex["trace_id"])[1])
+    called = [s["tool"] for s in trace["steps"] if s["kind"] == "tool"]
+    assert [x.split(" (")[0] for x in ex["tools_called"]] == called and "execute_refund" in called
+    failing = [c for c in trace["evaluation"]["checks"] if c["status"] == "FAIL"]
+    assert len(ex["failed_checks"]) == min(6, len(failing))
+    assert ex["failed_checks"][0] == f"{failing[0]['evaluator']}: {failing[0]['reason']}"
+    pinned = {c["span_id"] for c in failing if c.get("span_id")}
+    assert ex["failed_steps"] and {s["span_id"] for s in ex["failed_steps"]} <= pinned
+    # what the refund was called with, the empty approval included: that is the defect
+    [refund] = [s for s in ex["failed_steps"] if s["tool"] == "execute_refund"]
+    assert refund["arguments"]["approval_id"] is None
+
+    since = gate["since_baseline"]
+    assert since["baseline_version"] == "1.0.0" and since["scenarios_failing_before_too"] == []
+    changed = {x["path"]: (x["before"], x["after"]) for x in since["config_changes"]}
+    assert changed["prompt_version"] == ("cs-prompt-v1", "cs-prompt-v2-approval-bypass")
+
+    # neither is the answer itself: without them the rules and the groups still come
+    real = tools.Platform.get
+
+    async def gone(self, path, **params):
+        if path.startswith(("/traces/", "/compare/")):
+            raise tools.ToolError("the runs cannot be compared")
+        return await real(self, path, **params)
+
+    monkeypatch.setattr(tools.Platform, "get", gone)
+    err, text = tool(client, "explain_gate", release=evaluated["release"])
+    bare = recorded(text)
+    assert not err and "example" not in bare and "since_baseline" not in bare
+    assert bare["rules_not_passed"] == gate["rules_not_passed"] and bare["runs"] == gate["runs"]
+
+
+def test_the_example_of_a_gate_stays_small(client):
+    import asyncio
+
+    from agentrel_api.modules.mcp import tools
+
+    def call_of(n, tool_name, status="completed"):
+        attrs = {"tool.name": tool_name, "tool.status": status, "tool.arguments": {"text": "x" * 5000}}
+        return {
+            "span_id": f"s{n}",
+            "kind": "tool",
+            "status": "ok",
+            "start_time": f"{n:04}",
+            "attributes": attrs,
+        }
+
+    spans = [call_of(n, "search", "blocked" if n == 1 else "completed") for n in range(80)]
+    evidence = [
+        {"evaluator": "e", "status": "FAIL", "reason": "r" * 900, "span_id": f"s{n}"} for n in range(9)
+    ]
+
+    evidence.insert(0, {"evaluator": "fine", "status": "PASS", "reason": "", "span_id": "s70"})
+
+    class Fake:
+        async def get(self, path, **_):
+            if path.startswith("/traces/"):
+                return {"spans": spans, "evaluator_evidence": evidence, "next_span_cursor": "more"}
+            old = {"name": "old", "baseline": {"passed": 1, "n": 3}}
+            fine = {"name": "fine", "baseline": {"passed": 3, "n": 3}}
+            new = {"name": "new", "baseline": None}
+            diff = [{"path": f"p{n}", "before": "b" * 4000, "after": None} for n in range(40)]
+            return {"baseline": {"version": "1"}, "config_diff": diff, "cases": [old, fine, new]}
+
+    minor = {"severity": "medium", "sample_trace_ids": ["t1"]}
+    major = {"severity": "critical", "sample_trace_ids": ["t2"]}
+    runs = [{"run_id": "r1", "failure_groups": [minor]}, {"run_id": "r2", "failure_groups": [major]}]
+    run_id, ex = asyncio.run(tools._example(Fake(), runs))
+    assert (run_id, ex["trace_id"]) == ("r2", "t2")  # a critical one before a larger one
+    assert ex["tools_called"][:2] == ["search", "search (blocked)"] and ex["tools_not_shown"] == 50
+    assert all(c.startswith("e: ") for c in ex["failed_checks"])  # not the one that passed
+    assert len(ex["failed_steps"]) == 2 and len(ex["failed_checks"]) == 6 and "goes_on" in ex
+    since = asyncio.run(tools._since_baseline(Fake(), "b", "r2"))
+    assert since["config_changes_not_shown"] == 30 and since["config_changes"][0]["after"] is None
+    assert since["scenarios_failing_before_too"] == ["old"]
+    assert len(tools.wrap({"example": ex, "since_baseline": since})) < 8000
+    assert asyncio.run(tools._example(Fake(), [{"run_id": "r", "failure_groups": []}])) is None
+
+
 def test_a_regression_draft_gets_a_fixture_and_the_missing_checks(client, production):
     finding = recorded(tool(client, "list_findings")[1])["findings"][0]
     draft = recorded(tool(client, "draft_regression_test", finding_id=finding["id"])[1])
