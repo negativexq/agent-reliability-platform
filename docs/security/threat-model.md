@@ -71,6 +71,7 @@ the ability to promote a release.
 | T50 | Getting around a limit by spreading a session over two gateways | A shared folder: a session is read, decided and written under a lock; copies that do not name the same folder in their signed checkpoints open a finding (ADR-0041) | implemented + tested with real processes; gateways registered apart are compared only once a session went through both |
 | T51 | Taking a signing key along and signing somewhere else | The key can stay in Vault or OpenBao, which signs; one that can be exported is refused (ADR-0042) | implemented; tested against a stand-in, not a real vault |
 | T52 | An agent or a script approving its own release, or inviting somebody who will, with the key it was given | A key cannot do what a person signs for, nor change who can, unless its member made it a full one; nobody can make a full key for somebody else; a test lists every reviewer and admin route (ADR-0043) | implemented + tested; keys from before keep what they could |
+| T53 | A coding agent on the MCP server talked into weakening the tests, or given instructions through the server's own skills (ADR-0044) | An MCP key can add scenarios to a suite and not take them out, previews a gate and makes no release. Skills are files of the program, with nothing in them that a user, an agent or a member wrote | implemented + tested; it can still save a new version of a scenario, which an environment can have a person read (ADR-0036) |
 
 ## Known limitations
 - Deployment worker has root-equivalent Docker access; no image signature verification;

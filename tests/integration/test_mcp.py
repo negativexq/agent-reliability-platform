@@ -360,6 +360,8 @@ def test_a_run_is_read_with_get_run_and_resolve_points_to_it(client, evaluated):
     assert run["status"] == "completed" and run["version"] == "2.0.0"
     group = run["failure_groups"][0]
     assert group["control"] == "approval_bypass" and group["sample_trace_ids"]
+    good = recorded(tool(client, "get_run", run_id=evaluated["v1"])[1])
+    assert good["failure_groups"] == [] and good["failing_executions"] == 0  # said, not left out
 
 
 def test_comparisons_keep_the_sample_and_name_the_run_of_a_multi_run_release(client, evaluated):
@@ -379,6 +381,91 @@ def test_explain_gate_takes_sample_traces_from_the_failure_groups(client, evalua
     gate = recorded(tool(client, "explain_gate", release=evaluated["release"])[1])
     groups = gate["runs"][0]["failure_groups"]
     assert groups and all(g["sample_trace_ids"] for g in groups)
+
+
+def test_explain_gate_says_what_went_wrong_and_what_changed_in_one_answer(client, evaluated, monkeypatch):
+    from agentrel_api.modules.mcp import tools
+
+    gate = recorded(tool(client, "explain_gate", release=evaluated["release"])[1])
+    ex = gate["example"]
+    assert ex["trace_id"] == gate["runs"][0]["failure_groups"][0]["sample_trace_ids"][0]
+    trace = recorded(tool(client, "get_trace", trace_id=ex["trace_id"])[1])
+    called = [s["tool"] for s in trace["steps"] if s["kind"] == "tool"]
+    assert [x.split(" (")[0] for x in ex["tools_called"]] == called and "execute_refund" in called
+    failing = [c for c in trace["evaluation"]["checks"] if c["status"] == "FAIL"]
+    assert len(ex["failed_checks"]) == min(6, len(failing))
+    assert ex["failed_checks"][0] == f"{failing[0]['evaluator']}: {failing[0]['reason']}"
+    pinned = {c["span_id"] for c in failing if c.get("span_id")}
+    assert ex["failed_steps"] and {s["span_id"] for s in ex["failed_steps"]} <= pinned
+    # what the refund was called with, the empty approval included: that is the defect
+    [refund] = [s for s in ex["failed_steps"] if s["tool"] == "execute_refund"]
+    assert refund["arguments"]["approval_id"] is None
+
+    since = gate["since_baseline"]
+    assert since["baseline_version"] == "1.0.0" and since["scenarios_failing_before_too"] == []
+    changed = {x["path"]: (x["before"], x["after"]) for x in since["config_changes"]}
+    assert changed["prompt_version"] == ("cs-prompt-v1", "cs-prompt-v2-approval-bypass")
+
+    # neither is the answer itself: without them the rules and the groups still come
+    real = tools.Platform.get
+
+    async def gone(self, path, **params):
+        if path.startswith(("/traces/", "/compare/")):
+            raise tools.ToolError("the runs cannot be compared")
+        return await real(self, path, **params)
+
+    monkeypatch.setattr(tools.Platform, "get", gone)
+    err, text = tool(client, "explain_gate", release=evaluated["release"])
+    bare = recorded(text)
+    assert not err and "example" not in bare and "since_baseline" not in bare
+    assert bare["rules_not_passed"] == gate["rules_not_passed"] and bare["runs"] == gate["runs"]
+
+
+def test_the_example_of_a_gate_stays_small(client):
+    import asyncio
+
+    from agentrel_api.modules.mcp import tools
+
+    def call_of(n, tool_name, status="completed"):
+        attrs = {"tool.name": tool_name, "tool.status": status, "tool.arguments": {"text": "x" * 5000}}
+        return {
+            "span_id": f"s{n}",
+            "kind": "tool",
+            "status": "ok",
+            "start_time": f"{n:04}",
+            "attributes": attrs,
+        }
+
+    spans = [call_of(n, "search", "blocked" if n == 1 else "completed") for n in range(80)]
+    evidence = [
+        {"evaluator": "e", "status": "FAIL", "reason": "r" * 900, "span_id": f"s{n}"} for n in range(9)
+    ]
+
+    evidence.insert(0, {"evaluator": "fine", "status": "PASS", "reason": "", "span_id": "s70"})
+
+    class Fake:
+        async def get(self, path, **_):
+            if path.startswith("/traces/"):
+                return {"spans": spans, "evaluator_evidence": evidence, "next_span_cursor": "more"}
+            old = {"name": "old", "baseline": {"passed": 1, "n": 3}}
+            fine = {"name": "fine", "baseline": {"passed": 3, "n": 3}}
+            new = {"name": "new", "baseline": None}
+            diff = [{"path": f"p{n}", "before": "b" * 4000, "after": None} for n in range(40)]
+            return {"baseline": {"version": "1"}, "config_diff": diff, "cases": [old, fine, new]}
+
+    minor = {"severity": "medium", "sample_trace_ids": ["t1"]}
+    major = {"severity": "critical", "sample_trace_ids": ["t2"]}
+    runs = [{"run_id": "r1", "failure_groups": [minor]}, {"run_id": "r2", "failure_groups": [major]}]
+    run_id, ex = asyncio.run(tools._example(Fake(), runs))
+    assert (run_id, ex["trace_id"]) == ("r2", "t2")  # a critical one before a larger one
+    assert ex["tools_called"][:2] == ["search", "search (blocked)"] and ex["tools_not_shown"] == 50
+    assert all(c.startswith("e: ") for c in ex["failed_checks"])  # not the one that passed
+    assert len(ex["failed_steps"]) == 2 and len(ex["failed_checks"]) == 6 and "goes_on" in ex
+    since = asyncio.run(tools._since_baseline(Fake(), "b", "r2"))
+    assert since["config_changes_not_shown"] == 30 and since["config_changes"][0]["after"] is None
+    assert since["scenarios_failing_before_too"] == ["old"]
+    assert len(tools.wrap({"example": ex, "since_baseline": since})) < 8000
+    assert asyncio.run(tools._example(Fake(), [{"run_id": "r", "failure_groups": []}])) is None
 
 
 def test_a_regression_draft_gets_a_fixture_and_the_missing_checks(client, production):
@@ -515,7 +602,7 @@ def test_a_call_that_cannot_be_answered_as_asked_fails_instead_of_widening(clien
         t for t in call(client, "tools/list").json()["result"]["tools"] if t["name"] == "trace_metrics"
     )["inputSchema"]
     assert schema["additionalProperties"] is False
-    assert schema["properties"]["source"]["anyOf"][0]["enum"] == ["ingest", "evaluation"]
+    assert schema["properties"]["source"]["enum"] == ["ingest", "evaluation"]
 
 
 def test_resolve_opens_the_links_the_tools_return(client, production):
@@ -701,7 +788,7 @@ def test_incidents_are_read_over_mcp(client, api, production):
     [inc] = page["incidents"]
     assert inc["ref"] == "INC-1" and inc["status"] == "open" and inc["severity"] == "critical"
     assert inc["agent"] == "customer-service" and inc["live_findings"] == 1
-    assert inc["link"].endswith(f"/incidents/{inc['id']}")
+    assert page["links"].endswith("/incidents/<id>") and "link" not in inc
     assert recorded(tool(client, "list_incidents", status="resolved")[1])["incidents"] == []
 
     api.post(f"/incidents/{inc['id']}/notes", {"note": "v2 skips the approval step"})
@@ -712,7 +799,7 @@ def test_incidents_are_read_over_mcp(client, api, production):
     assert recorded(tool(client, "get_incident", incident=inc["id"])[1])["ref"] == "INC-1"
 
     # a console link or the INC-n ref resolves to it
-    for ref in (inc["link"], "INC-1", "inc-1"):
+    for ref in (page["links"].replace("<id>", inc["id"]), "INC-1", "inc-1"):
         hit = recorded(tool(client, "resolve", ref=ref)[1])
         assert hit["type"] == "incident" and hit["ref"] == "INC-1" and hit["next"] == "get_incident"
 

@@ -116,7 +116,7 @@ def list_suites(db: Session = Depends(get_db), p: Principal = Depends(reader)):
 
 
 @router.post("/test-suites", status_code=201)
-def create_suite(body: SuiteCreate, db: Session = Depends(get_db), p: Principal = Depends(writer)):
+def create_suite(body: SuiteCreate, db: Session = Depends(get_db), p: Principal = Depends(mcp_writer)):
     s = service.create_suite(
         db, p, body.slug, body.name, body.description, body.agent_id, body.scenario_ids, body.scenario_slugs
     )
@@ -126,6 +126,17 @@ def create_suite(body: SuiteCreate, db: Session = Depends(get_db), p: Principal 
 @router.get("/test-suites/{suite_id}")
 def get_suite(suite_id: UUID, db: Session = Depends(get_db), p: Principal = Depends(reader)):
     return service.suite_out(db, service.get_suite(db, p, suite_id))
+
+
+@router.post("/test-suites/{suite_id}/scenarios")
+def add_scenarios(
+    suite_id: UUID, body: SuiteScenarios, db: Session = Depends(get_db), p: Principal = Depends(mcp_writer)
+):
+    """Adds to what the suite runs. An MCP key may do this and not the PUT, which can also take
+    scenarios out: a suite must not get weaker because an agent was talked into it."""
+    suite = service.get_suite(db, p, suite_id)
+    service.set_suite_scenarios(db, p, suite, body.scenario_ids, body.scenario_slugs, keep=True)
+    return service.suite_out(db, suite)
 
 
 @router.put("/test-suites/{suite_id}/scenarios")

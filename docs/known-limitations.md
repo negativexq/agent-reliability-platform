@@ -75,6 +75,12 @@ Stated plainly so nobody mistakes them for features.
   ([measured](research/real-model-30.md#b2-nobody-can-read-the-limit)). Say where the gateway reads the fact
   (`facts`, [ADR-0040](adr/0040-facts-the-gateway-reads-itself.md)). It does not read a fact again that the
   session already has, so an amount can be as old as the last lookup.
+- **The MCP server's skills need a client that knows them** ([ADR-0044](adr/0044-an-mcp-server-that-explains-itself.md)):
+  Claude Code from 2.1.331, and not in `claude -p`, the Agent SDK or GitHub Actions. Others use the tool `guide`. A model
+  chose right in seven of seven questions (five need a skill, two do not), each asked once. With one run
+  per job, a skill made no visible difference for writing a test. With `connect-agent` the model connected a small bot that
+  could be tested, after the skill had been made more concrete. A workspace cannot add skills of its own, and sign-in is by
+  key, not OAuth.
 - **MCP through the gateway covers tool calls only** (ADR-0021 stage 5). Upstream
   attestations, tools that ask the user for input during a call (elicitation, sampling),
   resources and prompts are not passed through. The agent authenticates at the gateway with a

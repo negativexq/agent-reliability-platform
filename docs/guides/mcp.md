@@ -3,7 +3,8 @@
 The API serves a [Model Context Protocol](https://modelcontextprotocol.io) server, so a coding
 agent (Claude Code, or any MCP client) can ask about your agents without leaving the editor:
 what a trace did, why a monitor flagged it, why a release gate blocked a version. The agent can
-also turn a failure into a regression test.
+also turn a failure into a regression test. The server brings its own [skills](#skills), so nobody has to explain
+the platform to the agent first.
 
 | Endpoint | Tools |
 |---|---|
@@ -15,7 +16,8 @@ API replica with no session store.
 
 ## Connect
 
-Create an API key in **Settings → API keys** and choose its access:
+Create an API key in **Settings → API keys** and choose its access. The console then shows the finished command for
+Claude Code to copy.
 
 | Access | Works on |
 |---|---|
@@ -46,12 +48,37 @@ claude mcp add --transport http agentreliability http://localhost:8000/api/v1/mc
 Use `/api/v1/mcp/write` instead to give the agent the write tools. Any client that takes a URL
 and headers needs the same two values: the endpoint URL and `Authorization: Bearer <api key>`.
 
+Then ask, for example:
+
+- "Which findings are open, and what happened in the worst one?"
+- "Why was customer-service@2.0.0 blocked, and what do I have to change?"
+- "Write a test that no refund above 5,000 goes out without an approval."
+- "Connect the agent in this repository to the platform."
+
+## Skills
+
+A tool says what it does. A skill says how a job is done with several of them, what to ask you first, and what not to do:
+
+| Skill | For |
+|---|---|
+| `investigate-finding` | from a problem in production to its cause and a regression test |
+| `fix-blocked-release` | why a gate blocked or did not decide, the change that helps, and a preview before the next try |
+| `write-scenario` | a test that proves what the agent did, saved, in a suite and run |
+| `connect-agent` | an agent made testable, watched in production, and its tools behind a gateway |
+
+They come from the server ([MCP skills extension](https://modelcontextprotocol.io/extensions/skills/overview)). There is no
+file to copy, and they fit the server's version. Claude Code loads them from version 2.1.331 on. In its
+default mode it asks before it uses one, and asks again when the text of the skill has changed.
+A client without skills gets the same texts from the tool `guide`. Why it is one skill per job and not per tool:
+[ADR-0044](../adr/0044-an-mcp-server-that-explains-itself.md).
+
 ## Tools
 
-Read (20, on both endpoints):
+Read (28, on both endpoints):
 
 | Tool | Answers |
 |---|---|
+| `guide` | How to do one of the jobs above, step by step |
 | `resolve` | What a console link, id, incident (`INC-4`), release name (`agent@1.2.0`) or slug is, and which tool reads it. It opens every link the tools return |
 | `search_traces` | Traces by agent and version, status, tool called, failed or blocked tool calls, model, time |
 | `get_trace` | One trace as steps (tool calls with arguments, results and status; model calls with tokens; errors), what the monitors concluded and, for an evaluation run's trace, every assertion result, each attached to the step it points at |
@@ -59,21 +86,29 @@ Read (20, on both endpoints):
 | `list_incidents` / `get_incident` | Incidents (paged): findings of one agent grouped with an owner and a status; one incident with its summary, resolution, findings and timeline (`INC-4`, `4` or its id) |
 | `monitor_results` | A monitor's checks, its last-24h pass and fail counts, and its latest evaluations (paged) |
 | `get_run` | An evaluation run: status, progress, task success with its sample, any run error, and failure groups with sample traces |
-| `explain_gate` | Why a release passed or was blocked: each rule that did not pass, then the run's failure groups with sample traces |
+| `list_runs` / `list_releases` | Evaluation runs and release candidates, newest first, by agent and result |
+| `preview_gate` | What a gate would decide for some runs under a policy: the rules that would not pass. Nothing is stored or signed |
+| `explain_gate` | Why a release passed or was blocked: each rule that did not pass, the runs' failure groups, one failure as an example (the tools called and the wrong step) and what changed since the baseline |
 | `compare_versions` | A candidate run against its baseline: metrics with verdicts and, for rates, the sample and 95% interval; controls and scenarios that changed; config diff. For a release with several runs, name the candidate run |
+| `get_suite` / `get_scenario` | The test suites, or one suite's scenarios; one scenario's YAML |
 | `draft_regression_test` | A scenario YAML that replays a finding or a failed execution (nothing is saved). See [Regression drafts](#regression-drafts) |
 | `validate_scenario` | Checks a scenario YAML the way saving it would |
 | `list_evaluators` | The assertion types, or one type's parameters |
 | `get_policy` | The release policies, or one policy's definition: required suites, critical constraints, thresholds, and who approved it |
 | `trace_metrics` | Health of the whole workspace (no agent filter) over 24h, 7d, 30d or a custom range: volume, error rate, latency, tokens, cost, against the previous period, by model and by tool. `source` is `ingest` (traces running agents send: production traffic) or `evaluation` (test runs) |
 | `list_sessions` / `get_session` | Conversations (paged), and one conversation turn by turn with each turn's message and answer |
+| `get_gateway` / `list_receipts` | Tool gateways with their health and chain; what one signed, newest first, by decision |
 | `list_agents`, `whoami` | The workspace's agents; the key's user and role |
 
 A tool refuses an argument it does not take and names it, rather than answering without it:
 `trace_metrics` with `agent` fails instead of returning the whole workspace's numbers.
 
 Tools that return lists page with `cursor`: pass the reply's `next_cursor` to get the next page.
-A `get_trace` reply stays under 60 KiB, notice included, so a long trace does not fill the
+Replies stay under 32 KiB. A list that would be longer says in `cut_short` how many rows it left out. Only a single long
+text, such as a scenario's YAML, can go past it: half a YAML would be worse. Lists give the address of their rows once, in
+`links`.
+
+A `get_trace` reply stays under 32 KiB, notice included, so a long trace does not fill the
 model's context: pass `next_span_cursor` as `span_cursor` for the rest. The cursor points past
 the last span dealt with, shown or not, so no step is skipped or repeated. The monitor and
 evaluation summary comes with the first part only; if it alone would take more than half the
@@ -93,6 +128,7 @@ Write (only on `/api/v1/mcp/write`):
 | Tool | Does | Role |
 |---|---|---|
 | `save_scenario` | Saves a scenario, or a new version of it | engineer |
+| `add_to_suite` | Puts saved scenarios into a suite, or makes the suite. It takes none out | engineer |
 | `start_evaluation_run` | Queues a run of an agent version on a suite | engineer |
 | `request_review` | Opens a review task for a scenario execution in the console's review queue | engineer |
 | `acknowledge_finding` / `resolve_finding` | Changes a finding's status (a resolution can name the regression scenario) | reviewer |
@@ -106,12 +142,16 @@ A typical session, checked against the bundled examples:
    in between, flagged `approval_bypass`.
 4. `draft_regression_test` returns the scenario YAML, the tool results the trace recorded and
    the checks to add. Called again with a `fixture` and `add_assertions`, it returns the merged
-   YAML, checked like a save. `save_scenario` stores it after review, and `resolve_finding` links
-   the finding to it.
+   YAML, checked like a save. `save_scenario` stores it after review, `add_to_suite` makes sure it runs, and
+   `resolve_finding` links the finding to it.
+
+What no tool does, on purpose: make or approve a release, deploy, take a test out of a suite, change a policy, register an
+agent or a gateway, make a key. An agent that reads what strangers wrote should not decide these.
 
 For a blocked release, `explain_gate customer-service@2.0.0` names the failed rules
-(`approval_bypasses`: 24, `critical_failures`: 36) and the failure groups behind them, with
-sample traces. `compare_versions` shows that the candidate regressed against 1.0.0.
+(`approval_bypasses`: 24, `critical_failures`: 36) and the failure groups behind them. Its `example` shows the
+refund that went out with an empty `approval_id`, and `since_baseline` the prompt that changed after 1.0.0. That is usually
+the whole answer. `get_trace` and `compare_versions` have the rest.
 
 ## Regression drafts
 
@@ -181,4 +221,5 @@ behind other names.
 
 Code: [`modules/mcp`](../../apps/api/src/agentrel_api/modules/mcp). Tests:
 [`test_mcp.py`](../../tests/integration/test_mcp.py),
+[`test_mcp_guides.py`](../../tests/integration/test_mcp_guides.py),
 [`test_scoped_keys.py`](../../tests/integration/test_scoped_keys.py).

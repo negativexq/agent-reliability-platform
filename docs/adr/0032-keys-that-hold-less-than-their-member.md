@@ -1,6 +1,6 @@
 # ADR-0032: Keys that hold less than their member
 
-**Status:** accepted · **Date:** 2026-12-22 · **Extends:** ADR-0026 · **Extended by:** ADR-0043
+**Status:** accepted · **Date:** 2026-12-22 · **Extends:** ADR-0026 · **Extended by:** ADR-0043, ADR-0044
 
 ## Context
 
