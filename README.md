@@ -11,6 +11,9 @@ good-looking demo. AgentReliability tests every agent version against real scena
 attacks, shows exactly what the agent did, and lets a versioned policy decide whether it ships.
 After release, it keeps watching production and drafts a regression test from every new failure.
 
+At runtime, a tool gateway (HTTP and MCP) decides each call with a deny-by-default policy, can
+verify which user the call is for, and signs a receipt that is checked against the agent's own trace.
+
 [![MCP server](https://img.shields.io/badge/MCP-server-000000?style=for-the-badge&logo=modelcontextprotocol&logoColor=white)](#ask-from-the-editor-mcp)
 
 **Comes with an MCP server:** ask Claude Code, or any MCP client, why a release was blocked or
@@ -35,7 +38,8 @@ what a trace did, without leaving the editor. [Connect in one command →](#ask-
 ## Contents
 
 - [What it does](#what-it-does)
-- [Five failures an ordinary test misses](#five-failures-an-ordinary-test-misses)
+- [Six failures an ordinary test misses](#six-failures-an-ordinary-test-misses)
+- [Security controls](#security-controls)
 - [A tour of the console](#a-tour-of-the-console)
 - [How it works](#how-it-works)
 - [Quickstart](#quickstart)
@@ -66,7 +70,7 @@ workspace adds, are masked before traces and results are stored or a prompt is s
 provider. A reply that leaked one of them still fails its check. Everything works from the web console, the REST API, the
 `agentrel` CLI and the MCP server, and results never depend on a paid LLM.
 
-## Five failures an ordinary test misses
+## Six failures an ordinary test misses
 
 Each of these looks fine if you read the agent's reply. Each has a check here, and a measurement
 of what the check finds, what it misses and what it costs.
@@ -94,6 +98,22 @@ lists its limits, and the scripts are in [`scripts/perf`](scripts/perf).
 **A mutation score** is split by category, so an average cannot hide a missing test:
 
 <img src="docs/diagrams/mutation-categories.svg" alt="Two safeguards are switched off one at a time and the suite notices one: the total of 50 percent passes the gate, while the score per category shows 0 percent for authorization" width="100%">
+
+## Security controls
+
+| Question | Control | Guide |
+|---|---|---|
+| May the agent make this call? | Deny-by-default tool policy with argument, tenant and ownership checks. What is not known is refused | [Guardrails](docs/guides/guardrails.md) |
+| Did a person approve exactly this? | Single-use approvals bound to the actor, tenant, action and the parameters the policy names | [Approvals](docs/guides/approvals.md) |
+| Which user is it for, and who passed the rights on? | Verified user tokens, with the delegation chain kept in the receipt | [ADR-0034](docs/adr/0034-who-a-tool-call-is-for.md) |
+| Are the calls still safe together? | An optional rule: after private data and outside content, a call that sends something out is blocked or waits for a person | [Guardrails](docs/guides/guardrails.md) |
+| Did it really happen that way? | Signed, hash-chained receipts matched to the agent's trace | [Tool receipts](docs/guides/tool-receipts.md) |
+| Did a tool change under the same agent version? | Digests of the tool definitions the model saw | [Model proxy](docs/guides/model-proxy.md) |
+| Who changed what on the platform? | Hash-chained audit log, signed once you set a key, that can be verified offline | [Audit log](docs/guides/audit-log.md) |
+
+Security runs also report their coverage of the OWASP Top 10 for Agentic Applications; the mapping is
+indicative ([security testing](docs/guides/security-testing.md)). What these controls do not cover is in
+[known limitations](docs/known-limitations.md).
 
 ## A tour of the console
 
