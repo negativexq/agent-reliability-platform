@@ -43,7 +43,7 @@ from agentrel_api.modules.identity.models import (
 from agentrel_api.modules.identity.router import _open_session, _refuse_foreign_origin, _session_out
 
 router = APIRouter(tags=["identity"])
-admin = require("admin")
+admin = require("admin", person=True)  # who is a member decides who can sign
 
 INVITE_TTL = timedelta(days=7)
 PASSWORD_LINK_TTL = timedelta(hours=24)

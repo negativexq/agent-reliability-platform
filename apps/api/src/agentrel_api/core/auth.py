@@ -20,9 +20,14 @@ Keys for one use by a person's tools hold less than the person's role:
   in a coding agent's configuration opens nothing when the agent calls the REST API itself. With
   `mcp:write` it reaches the routes marked `mcp=True` (those of the write tools).
 - A **CI key** (`ci`) has at most the engineer role: it runs evaluations and asks the gate.
+- An **API key** (`api`) has its member's role. A key is this one unless it was made otherwise.
 
-None of them can approve a release, decide an approval, open a console session or handle keys,
-whoever they belong to: those are a person's. Any key may have an end (`expires_at`).
+None of them can do what a person signs for, whoever they belong to: approve a release, a policy or
+a test, decide an approval, give a verdict, open a console session, or decide who and what is trusted
+(members, keys, gateways, what an environment asks for). Such routes are marked `person=True`.
+
+A **full key** (no scope, or `*`) can do all of that in its member's name (ADR-0043). A member makes one
+for themselves. Any key may have an end (`expires_at`).
 
 The console authenticates with a **session cookie** instead (ADR-0026): a random token in an
 HttpOnly cookie, stored as its SHA-256 in `console_sessions`. A request that carries the cookie
@@ -56,7 +61,7 @@ TELEMETRY_SCOPE = "telemetry:"
 GATEWAY_SCOPE = "gateway:"
 MODEL_PROXY_SCOPE = "model_proxy:"
 # scope -> the highest role the key can use, whatever its member's
-USE_SCOPES = {"mcp:read": "viewer", "mcp:write": "reviewer", "ci": "engineer"}
+USE_SCOPES = {"mcp:read": "viewer", "mcp:write": "reviewer", "ci": "engineer", "api": "admin"}
 # In the ASGI scope of a request the MCP endpoints make in process (`mcp.platform`). A client
 # cannot set it: only headers, path and body come from the network.
 VIA_MCP = "agentrel.via_mcp"
@@ -87,6 +92,11 @@ def model_proxy_agent_of(scopes: list[str] | None) -> UUID | None:
 
 def use_of(scopes: list[str] | None) -> str | None:
     return next((s for s in scopes or [] if s in USE_SCOPES), None)
+
+
+def is_full(scopes: list[str] | None) -> bool:
+    """The key can sign for its member."""
+    return not any(f(scopes) for f in (use_of, telemetry_agent_of, gateway_of, model_proxy_agent_of))
 
 
 @dataclass(frozen=True)
@@ -233,7 +243,7 @@ def require(
     """`telemetry=True` marks the trace ingest endpoints, the only ones a telemetry key may call;
     `gateway=True` the receipt ingest, the only one a gateway key may call;
     `model_proxy=True` the same for a model proxy key; `mcp=True` a change an MCP key may make;
-    `person=True` what no key for one use may do, whatever its role."""
+    `person=True` what a person signs for, or what decides who can: only a session or a full key may."""
 
     def dep(request: Request, principal: Principal = Depends(get_principal)) -> Principal:
         if principal.telemetry_agent_id is not None and not telemetry:
@@ -244,7 +254,7 @@ def require(
             raise Forbidden("this is a model proxy key: it can only send what the proxy saw")
         if principal.use and person:
             raise Forbidden(
-                f"this is a key for one use ({principal.use}): it cannot do what a person signs for"
+                f"this key ({principal.use}) cannot do what a person signs for: do it in the console"
             )
         if principal.use and principal.use.startswith("mcp:"):
             if not principal.via_mcp:

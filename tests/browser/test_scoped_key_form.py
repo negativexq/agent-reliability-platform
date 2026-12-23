@@ -37,6 +37,29 @@ def test_a_key_for_a_coding_agent(admin_page, api):
     assert key["use"] == "mcp:read" and key["expires_at"]
 
 
+def test_a_key_that_can_sign_is_a_choice_and_says_what_it_means(admin_page, api):
+    page = admin_page
+    form = _form(page)
+    form.get_by_placeholder("ci-pipeline").fill("nightly job")
+    expect(form.get_by_label("Access")).to_contain_text("by the member's role")
+    expect(form.get_by_text("except what a person signs for")).to_be_visible()
+    form.get_by_role("button", name="Create key").click()
+    form.get_by_role("button", name="I've copied it").click()
+    row = page.get_by_role("row").filter(has_text="nightly job")
+    expect(row.get_by_text("API, cannot sign")).to_be_visible()
+    # the keys from before, and those chosen so, can
+    expect(page.get_by_role("row").filter(has_text="bootstrap-admin")).to_contain_text("everything, can sign")
+    form = _form(page)
+    _choose(page, "Access", "Everything, signing included")
+    expect(form.get_by_text("can approve a release in your name")).to_be_visible()
+    # not for somebody else
+    form.get_by_label("For member").click()
+    page.get_by_role("option", name="reviewer@agentrel.local").click()
+    expect(form.get_by_label("Access")).to_contain_text("by the member's role")
+    form.get_by_label("Access").click()
+    expect(page.get_by_role("option", name="Everything, signing included")).to_have_count(0)
+
+
 def test_a_key_of_a_component_does_not_end_by_itself(admin_page, api):
     api.post("/agents", {"slug": "silent", "name": "silent", "risk_level": "low", "agent_type": "rag"})
     form = _form(admin_page)

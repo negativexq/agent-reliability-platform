@@ -104,7 +104,7 @@ def test_an_api_key_opens_a_session_without_the_console_keeping_the_key(client):
 
 
 def test_revoking_the_key_ends_the_sessions_opened_with_it(client, api):
-    created = api.post("/api-keys", {"name": "laptop"})
+    created = api.post("/api-keys", {"name": "laptop", "use": "full"})
     r = client.post("/api/v1/auth/session", headers={"Authorization": f"Bearer {created['key']}"})
     assert r.status_code == 200
     assert client.get("/api/v1/me").status_code == 200

@@ -14,7 +14,7 @@ from agentrel_api.modules.deployments.models import ENV_KINDS, Deployment
 from agentrel_api.modules.deployments.targets import describe, load_targets
 
 router = APIRouter(tags=["deployments"])
-admin = require("admin")
+admin = require("admin", person=True)  # what an environment asks of a release
 
 
 class EnvironmentCreate(BaseModel):

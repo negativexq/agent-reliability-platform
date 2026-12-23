@@ -47,7 +47,7 @@ from agentrel_api.modules.identity.models import ApiKey
 from agentrel_api.modules.monitoring import service as monitoring
 
 router = APIRouter(tags=["tool gateways"])
-admin = require("admin")
+admin = require("admin", person=True)  # whose receipts count as evidence
 
 MAX_SKEW = timedelta(minutes=5)  # how far ahead of the platform a gateway's clock may run
 REVOCATION_GRACE = timedelta(hours=1)  # receipts signed before a revocation, still in a spool
