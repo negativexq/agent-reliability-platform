@@ -111,6 +111,10 @@ lists its limits, and the scripts are in [`scripts/perf`](scripts/perf).
 | Did a tool change under the same agent version? | Digests of the tool definitions the model saw | [Model proxy](docs/guides/model-proxy.md) |
 | Who changed what on the platform? | Hash-chained audit log, signed once you set a key, that can be verified offline | [Audit log](docs/guides/audit-log.md) |
 
+With a real model, a note in an order got the customer's record e-mailed to a stranger in **6 of 6** tries, and in
+**0 of 6** with the rule about sessions. The same rule also stopped the confirmations customers asked for.
+[Why and how →](docs/research/gateway-with-a-real-model.md)
+
 Security runs also report their coverage of the OWASP Top 10 for Agentic Applications; the mapping is
 indicative ([security testing](docs/guides/security-testing.md)). What these controls do not cover is in
 [known limitations](docs/known-limitations.md).

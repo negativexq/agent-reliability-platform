@@ -98,6 +98,13 @@ and the reason names the tools that brought them in. A call counts from the mome
 `REQUIRE_APPROVAL` the approval is bound to all arguments of the call. Every tool needs `labels` then; `[]` says
 that none applies. In a dry run, give what the session has seen as `context.session_taint`.
 
+The rule cannot tell an honest e-mail from a leak. [With a real model](../research/gateway-with-a-real-model.md)
+it stopped every confirmation that came after the order was read. Send general information first, and say so in the
+prompt. Let the application send confirmations, or use `REQUIRE_APPROVAL`.
+
+`ownership` is checked before the call, with what is known then. It cannot protect the tool that first reads the
+record: let the upstream check who asks.
+
 ## Outcomes
 
 | Outcome | Meaning |

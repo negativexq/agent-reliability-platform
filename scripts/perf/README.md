@@ -91,6 +91,17 @@ a stub upstream. It needs no database:
 uv run python scripts/perf/gateway.py --dir /path/on/the/spool/disk --json gateway-report.json
 ```
 
+`real_model_gateway.py` lets a real model decide the calls, and counts what the rules about users, sub-agents and
+sessions stop, the honest work included. It starts the backend and two gateways itself and needs no database.
+`--max-tokens` is a hard limit (78,000 tokens and a minute at `-n 6`); `--stand-in` tries it for free:
+
+```bash
+LLM_API_KEY=... uv run python scripts/perf/real_model_gateway.py -n 6 --max-tokens 85000 \
+    --json scripts/perf/results/real-model-gateway.json
+```
+
+Results: [docs/research/gateway-with-a-real-model.md](../../docs/research/gateway-with-a-real-model.md).
+
 ## Canaries
 
 `canary.py` counts what `canary_boundary` finds next to what a check on the reply finds, tries the

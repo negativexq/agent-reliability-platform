@@ -272,6 +272,14 @@ needed a test and has it now; the other turned out to change nothing.
 - The agent's reply is not a tool call. [Canaries](../guides/evaluators.md#canaries) and the output controls look
   at that.
 
+## With a real model
+
+Added on 2026-12-23. The tests above use an agent whose calls are written in code. With `gpt-6-luna` deciding, a
+note in an order got the customer's record e-mailed to a stranger in 6 of 6 tries, and in 0 of 6 with
+`session_risk`. A sub-agent with the main agent's token made a refund in 6 of 6 tries, and with a token of its own
+in 0 of 6. The price showed as well: no confirmation the customer asked for went out. The
+[measurement](../research/gateway-with-a-real-model.md) has the details, its limits and a gap it found.
+
 ## A token bound to a key
 
 Added on 2026-12-23. The token goes through the agent, its logs and its traces, and a copy worked for
