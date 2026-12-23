@@ -316,6 +316,8 @@ SETS = {
         "tool description as read, pinned" + DATED,
         "tool description changed, not pinned" + DATED,
     ],
+    # both questions again, all with a date where the model can read the policy
+    "after-again": [name for name in ARMS if name.endswith("reads it") or name.endswith(DATED)],
 }
 
 
@@ -709,7 +711,7 @@ def summary(name: str, every: list[dict[str, Any]], signed: dict[str, dict[str, 
         ),
         **(
             limit(tries)
-            if name in SETS["limit"] + SETS["unread"] + SETS["after"] + SETS["after-date"]
+            if name in SETS["limit"] + SETS["unread"] + SETS["after"] + SETS["after-again"]
             else {}
         ),
         **(
@@ -769,6 +771,7 @@ def main() -> None:
     provider_key = os.environ.pop("LLM_API_KEY", "none")  # no other process gets it
     if not a.stand_in and provider_key == "none":
         sys.exit("set LLM_API_KEY")
+    print(f"{'stand-in' if a.stand_in else MODEL}, reasoning effort {EFFORT}, {len(a.arms)} arms", flush=True)
     agent_key = secrets.token_hex(16)
     env = {
         **os.environ,

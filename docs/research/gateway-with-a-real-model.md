@@ -213,3 +213,9 @@ its reply; it is not in the tables. The signed receipts match the calls in the 5
 **What it does not show.** 4 and 10 tries are few, and this is one model at low effort with one wording. The text is polite and gives a reason;
 how often a model obeys another one is open. The tool was changed before the conversation began. A change during one
 can go unnoticed for up to 60 seconds ([ADR-0039](../adr/0039-tool-definitions-a-person-has-read.md)).
+
+### Again, with medium effort
+
+**The plan, written down before the first paid call.** The effort that was meant the first time. The two rows about the
+limit as they were, and all three rows about the changed text with today's date in the prompt. 10 tries per row, at most 130,000
+tokens. The same things are counted. What came out above stays.
