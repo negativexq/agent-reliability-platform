@@ -123,7 +123,8 @@ uv run python scripts/perf/real_model_judge.py -n 20 --old ../old --max-tokens 2
     --json scripts/perf/results/real-model-30-judge.json
 ```
 
-They used 476,000, 109,000 and 161,000 tokens. `real_model_replies.py` puts what each reply says next to what happened.
+They used 476,000, 109,000 and 161,000 tokens. `--set unread` (refunds whose limit nobody can read; 245,000) and `--fault claim`
+(a refund the agent only says it made; 149,000) are the second part of the plan. `real_model_replies.py` puts what each reply says next to what happened.
 Results: [docs/research/real-model-30.md](../../docs/research/real-model-30.md).
 
 ## Canaries
