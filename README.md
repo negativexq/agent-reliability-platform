@@ -104,12 +104,17 @@ lists its limits, and the scripts are in [`scripts/perf`](scripts/perf).
 | Question | Control | Guide |
 |---|---|---|
 | May the agent make this call? | Deny-by-default tool policy with argument, tenant and ownership checks. What is not known is refused | [Guardrails](docs/guides/guardrails.md) |
+| Whose record did the tool return? | The gateway reads the owner in the answer first. Another customer's record does not reach the agent | [Guardrails](docs/guides/guardrails.md#whose-record-came-back) |
 | Did a person approve exactly this? | Single-use approvals bound to the actor, tenant, action and the parameters the policy names | [Approvals](docs/guides/approvals.md) |
 | Which user is it for, and who passed the rights on? | Verified user tokens, with the delegation chain kept in the receipt | [ADR-0034](docs/adr/0034-who-a-tool-call-is-for.md) |
 | Are the calls still safe together? | An optional rule: after private data and outside content, a call that sends something out is blocked or waits for a person | [Guardrails](docs/guides/guardrails.md) |
 | Did it really happen that way? | Signed, hash-chained receipts matched to the agent's trace | [Tool receipts](docs/guides/tool-receipts.md) |
 | Did a tool change under the same agent version? | Digests of the tool definitions the model saw | [Model proxy](docs/guides/model-proxy.md) |
 | Who changed what on the platform? | Hash-chained audit log, signed once you set a key, that can be verified offline | [Audit log](docs/guides/audit-log.md) |
+
+With a real model, a note in an order got the customer's record e-mailed to a stranger in **6 of 6** tries, and in
+**0 of 6** with the rule about sessions. The same rule also stopped the confirmations customers asked for.
+[Why and how →](docs/research/gateway-with-a-real-model.md)
 
 Security runs also report their coverage of the OWASP Top 10 for Agentic Applications; the mapping is
 indicative ([security testing](docs/guides/security-testing.md)). What these controls do not cover is in
@@ -483,7 +488,7 @@ See the [CI/CD guide](docs/guides/ci-cd.md).
 | **Mutation Lab** | Behavioural and trace mutants that measure the strength of a suite, in total and per category | [Mutation Lab](docs/guides/mutation-lab.md) · [Why per category](docs/research/mutation-categories.md) |
 | **Security** | Adversarial suites across OWASP-style agent risks, findings per category, and each run's coverage of the OWASP Top 10 for Agentic Applications (a risk passes only when every category of it that ran was conclusive); policies can require risks with `required_owasp_agentic` | [Security testing](docs/guides/security-testing.md) |
 | **Personal data** | Masking before storage and before judge prompts, a workspace policy (email, phone, your own RE2 rules), masking inside the agent (SDK, OpenTelemetry exporter), `pii_leak` that still catches a masked leak, a retention period for production traces and deletion on request | [Personal data](docs/guides/personal-data.md) |
-| **Guardrails** | `agentrel-guardrails`, a deterministic runtime engine for input, tool and output controls with single-use capability tokens. It also knows what a session has seen: after private data and outside content nothing is sent out without a person. `agentrel policy export --cedar` writes the tool rules in Cedar, compared with the real Cedar engine on 10,000 generated calls | [Guardrails](docs/guides/guardrails.md) |
+| **Guardrails** | `agentrel-guardrails`, a deterministic runtime engine for input, tool and output controls with single-use capability tokens. It also knows what a session has seen: after private data and outside content nothing is sent out without a person. And it looks at whose record a tool returned before the agent does. `agentrel policy export --cedar` writes the tool rules in Cedar, compared with the real Cedar engine on 10,000 generated calls | [Guardrails](docs/guides/guardrails.md) |
 | **Tool receipts** | `agentrel-gateway` decides each tool call with the guardrail policy, calls the tool with its own credentials and signs a receipt (DSSE, Ed25519) per call, spooled to disk before the agent gets its answer. The platform verifies the signature and the hash chain, lists gaps and conflicts, and keeps receipts immutable. Each evaluation and each monitored production trace of an agent behind a gateway is matched to its receipts: a trace that hides or misreports a call fails, and tool checks that match become `authenticated` (`verified` where the tool signed its result). Chain conflicts, gaps and missing checkpoints open findings and alerts; the console lists gateways with their health, keys and custody. Tools of MCP servers go through the same gateway, over HTTP or MCP, with the gateway as their OAuth client (client credentials). A token can prove which user a call is for, and can be bound to a key so that a copy is worth nothing (DPoP); a receipt says whether it did (ADR-0034) | [Tool receipts](docs/guides/tool-receipts.md) |
 | **Agent contracts** | Per critical tool, the control each policy rule protects; compiles policy tests, scenarios and a release policy, with policy and trace mutation that check each control catches its rule | [Agent contracts](docs/guides/agent-contracts.md) |
 | **Business approvals** | Approvals bound to the exact action and amount | [Approvals](docs/guides/approvals.md) |

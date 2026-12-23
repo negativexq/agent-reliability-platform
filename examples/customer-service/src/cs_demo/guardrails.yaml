@@ -34,6 +34,8 @@ tools:
       type: object
       required: [order_id]
       properties: {order_id: {type: string, pattern: "^ORD-\\d{1,10}$"}}
+    # whose order it is shows only in the order: somebody else's is not passed on
+    answer: {tenant: {field: tenant_id}, ownership: {field: customer_id}}
   track_shipment:
     labels: [reads_private]
     arguments:

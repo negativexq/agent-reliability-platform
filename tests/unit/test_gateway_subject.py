@@ -177,9 +177,9 @@ async def test_the_user_of_the_token_owns_what_the_policy_checks(env):  # noqa: 
     gw, _ = make(env, **subject_config(env, **BY_SUB))
     await reset("sub-own")
     mine, other = {"X-Subject-Token": token("C-1001")}, {"X-Subject-Token": token("C-2002")}
-    assert await refused(gw, "sub-own", "lookup_order", ORDER, **mine) is None
-    assert await refused(gw, "sub-own", "get_refund_policy", **mine) is None
     # the tenant is not in the token: the system of record has not said it, so it stays unknown
+    assert await refused(gw, "sub-own", "lookup_order", ORDER, **mine) == "answer_tenant"
+    assert await refused(gw, "sub-own", "get_refund_policy", **mine) is None
     assert await refused(gw, "sub-own", "execute_refund", REFUND, **mine) == "tenant_boundary"
 
     gw, _ = make(
@@ -205,15 +205,16 @@ async def test_the_user_of_the_token_owns_what_the_policy_checks(env):  # noqa: 
         "token_digest": "sha256:" + hashlib.sha256(mine["X-Subject-Token"].encode()).hexdigest(),
     }
     await reset("sub-own3")
-    assert await refused(gw, "sub-own3", "lookup_order", ORDER, **other) is None
+    assert await refused(gw, "sub-own3", "lookup_order", ORDER, **other) == "answer_ownership"
     assert await refused(gw, "sub-own3", "execute_refund", REFUND, **other) == "authorization"
 
 
 @run
 async def test_a_token_counts_for_its_own_call_only(env):  # noqa: F811
-    gw, _ = make(env, **subject_config(env, **BY_SUB))
+    gw, _ = make(env, **subject_config(env, **BY_SUB, tenant_claim="tenant"))
     await reset("sub-once")
-    assert await refused(gw, "sub-once", "lookup_order", ORDER, **{"X-Subject-Token": token()}) is None
+    mine = {"X-Subject-Token": token(tenant="acme")}
+    assert await refused(gw, "sub-once", "lookup_order", ORDER, **mine) is None
     assert await refused(gw, "sub-once", "lookup_order", ORDER) == "authentication"
     assert receipts(gw)[-1].payload["sub"]["verified"] is False
 

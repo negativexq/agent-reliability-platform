@@ -263,7 +263,8 @@ HEADER = """\
 //   session          saw, calls (in the rate limit's window), key (none | new | retry | reused)
 //   approval         none | pending | approved | refused, for exactly this call
 //
-// Not here: input and output controls, and the capability token a critical tool's backend checks."""
+// Not here: input and output controls, the capability token a critical tool's backend checks, and the
+// `answer` rules, which look at what a tool returned: whoever calls it has to check that afterwards."""
 
 
 def export(policy: GuardrailPolicy) -> str:

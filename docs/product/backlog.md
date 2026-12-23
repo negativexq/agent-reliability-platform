@@ -92,6 +92,8 @@ Future = documented, not exposed in UI until built.
 - [x] Risk across a session: private data, untrusted content and sending out (stage 4)
 - [x] The guardrail policy as Cedar, with a test that both engines decide alike (stage 3)
 - [x] Tokens bound to a key (DPoP, RFC 9449)
+- [x] The rules about users, sub-agents and sessions with a real model deciding
+- [x] The gateway checks the owner in an answer too, before the agent gets another customer's record
 - [x] Signed decisions that can be taken back
       ([ADR-0037](../adr/0037-a-signed-decision-can-be-taken-back.md))
 - [ ] The signing key in a KMS

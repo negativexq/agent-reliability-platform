@@ -31,6 +31,23 @@ def test_an_unknown_outcome_is_marked_on_the_gateway_page(admin_page, client, ap
     expect(rows.filter(has_text="lookup_order")).not_to_contain_text("outcome unknown")
 
 
+def test_a_record_the_gateway_kept_says_which_rule_kept_it(admin_page, client, api):
+    _agent(api)
+    key = Ed25519PrivateKey.generate()
+    reg = api.post("/gateways", {"name": "gw-pay", "agent": "pay-agent", "keys": [_key_in(key)]})
+    chain = rc.ReceiptChain("gw-pay", "gw-pay/1", key)
+    why = "answer_ownership: the answer is a record of somebody else: not passed on"
+    kept = _call(tool="lookup_order", decision="BLOCK", reason=why)
+    out = api_for(client, reg["api_key"]).post("/tool-receipts", {"envelopes": [chain.call(kept)]})
+    assert [x["status"] for x in out["results"]] == ["accepted"]
+
+    page = admin_page
+    page.goto(f"/gateways/{reg['id']}")
+    row = page.get_by_role("row").filter(has_text="lookup_order")
+    expect(row).to_contain_text("BLOCK")
+    expect(row.get_by_title(why)).to_have_text("answer_ownership")
+
+
 def test_a_reconciled_call_shows_what_became_of_it(admin_page, client, api):
     _agent(api)
     key = Ed25519PrivateKey.generate()

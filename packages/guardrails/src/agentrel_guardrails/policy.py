@@ -86,6 +86,30 @@ class TenantRule(_Strict):
     fact: str = Field(max_length=200)  # e.g. orders.{order_id}.tenant_id
 
 
+class AnswerField(_Strict):
+    """Where the answer names it: `customer_id`, or `orders.*.customer_id` for every item of a list."""
+
+    field: str = Field(max_length=200, pattern=r"^[^.]+(\.[^.]+)*$")
+
+
+class AnswerOwner(AnswerField):
+    principal: str = "customer_id"  # key in the execution context's principal
+
+
+class AnswerRule(_Strict):
+    """Whose record an answer may be. Before the call nobody knows the owner of a record that this
+    very call reads, so `ownership` and `tenant` cannot protect the tool that reads it."""
+
+    ownership: AnswerOwner | None = None
+    tenant: AnswerField | None = None
+
+    @model_validator(mode="after")
+    def _asks(self) -> "AnswerRule":
+        if self.ownership is None and self.tenant is None:
+            raise ValueError("`answer` needs `ownership`, `tenant` or both")
+        return self
+
+
 class RateLimit(_Strict):
     max: int = Field(ge=1, le=100_000)
     per: Literal["session", "minute"] = "session"
@@ -133,11 +157,23 @@ class ToolPolicy(_Strict):
     idempotency: IdempotencyRule | None = None
     escalate_when: list[Constraint] = Field(default_factory=list, max_length=20)  # any holds
     approval: ApprovalRule | None = None
+    answer: AnswerRule | None = None  # checked after the call, before the agent gets the answer
 
     @field_validator("arguments")
     @classmethod
     def _schema(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
         return _check_schema(v)
+
+    @model_validator(mode="after")
+    def _answer_of_a_read(self) -> "ToolPolicy":
+        """An answer held back is signed as a BLOCK. That is only true of a call that did nothing."""
+        acts = {"changes_state", "external_comms"} & set(self.labels or [])
+        if self.answer is not None and (self.labels is None or acts or self.critical):
+            raise ValueError(
+                "`answer` is for tools that only read: give the tool `labels` without changes_state and "
+                "external_comms, and not `critical`"
+            )
+        return self
 
 
 class ForbiddenPhrase(_Strict):

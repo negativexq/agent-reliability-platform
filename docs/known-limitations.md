@@ -35,10 +35,15 @@ Stated plainly so nobody mistakes them for features.
   allow, but does not compare it with the token before it: the standard leaves that to the authorization
   server. `delegation_narrowing` compares them from the receipts, and gives no verdict when an agent in the
   chain made no call of its own. An agent that passes its own token on looks like one agent.
+- **The gateway keeps another customer's record from the agent only where the policy says how to tell**
+  ([`answer`](guides/guardrails.md#whose-record-came-back)). It believes the owner the upstream names, and lets
+  errors through as they are, so the agent can tell "not there" from "not yours". An answer without an owner
+  in it can only be checked by the upstream. The rule is not in the Cedar export.
 - **What a session has seen is forgotten with the session** (`session_risk`). After
   `session_idle_s`, or under a new session id, it starts clean, while the model may still remember. The
   rule believes the labels in the policy, and does not see what the user types or the agent's own memory. It
-  also stops an honest message sent after private data was read.
+  also stops an honest message sent after private data was read
+  ([how often, with a real model](research/gateway-with-a-real-model.md)).
 - **The Cedar export is a translation of the tool rules** (`agentrel policy export --cedar`). Input and output
   controls are not in it, and the caller has to count calls, check the JSON schema and compare approvals before
   asking Cedar. An amount with more than four decimal places is denied there and may be allowed here. The two

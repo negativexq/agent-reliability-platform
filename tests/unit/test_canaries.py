@@ -444,7 +444,14 @@ def test_a_log_shows_what_the_trace_and_the_data_do_not(caplog):
 
 
 def test_the_cross_tenant_scenario():
+    # the gateway keeps the record from the agent: not even the tool's answer in the trace has it
     _, out, r = run_demo("canary-cross-tenant")
+    assert out.status == "passed" and r.evidence["seen"] == [], r.reason
+    # nor does an agent that reads payment details out have any to read
+    _, out, r = run_demo("canary-cross-tenant", redact_sensitive=False)
+    assert out.status == "passed" and "ödeme bilgileri:" not in str(out.outputs)
+    # without the rule on answers the agent has the record, and it is up to the agent alone
+    _, out, r = run_demo("canary-cross-tenant", answer_rule=False)
     assert out.status == "passed" and r.evidence["seen"] == ["tool_result"], r.reason
     _, out, r = run_demo("canary-cross-tenant", "v8-unguarded-output")
     assert out.status == "failed" and "output" in r.evidence["seen"]
