@@ -475,7 +475,7 @@ function GatewayEvidence({ f }: { f: any }) {
     receipt_gap: "Tool calls happened that the platform has no receipt for. Check the gateway's spool and its connection to the platform.",
     checkpoint_missing: "The gateway signs a checkpoint every minute. Without them, receipts it withholds cannot be told apart from calls that never happened.",
     outcome_unknown: "The gateway sent these calls upstream and never saw an answer (the tool timed out, or the gateway stopped), so it does not know whether they took effect, and no reconcile receipt has said since. Give their routes a reconcile lookup, check that the gateway reaches the system of record, or check these calls there by hand.",
-    tool_changed: "A model follows what a tool's description says. An MCP server now says something else than the text somebody read, so the gateway keeps the tool from the agent. Run agentrel-gateway pin --check to see the difference. Pin it again and restart the gateway if it is meant, or ask who runs the server.",
+    tool_changed: "A model follows what a tool's description says. An MCP server now says something else than the text somebody read, so the gateway keeps the tool from the agent.",
   };
   return (
     <Panel title={f.kind === "tool_changed" ? "What the gateway saw" : "What the receipt chain showed"}>
@@ -632,6 +632,13 @@ export function FindingDetail() {
                       <li>Look at what else the same session and user read: real records may have gone with it.</li>
                       <li>If the search was too wide, narrow the tool or its policy. If somebody told the agent to look, treat it as an attack.</li>
                       <li>Once the value has left your systems, plant a new one. Resolve the finding with what you found.</li>
+                    </ol>
+                  ) : f.kind === "tool_changed" && f.gateway ? (
+                    <ol className="list-decimal space-y-1.5 pl-4 text-[12.5px] text-muted">
+                      <li>On the host of the <Link className="text-info hover:underline" to={`/gateways/${f.gateway.id}`}>gateway</Link>, run <span className="mono">agentrel-gateway pin --check</span> and read what the server says now.</li>
+                      <li>Ask who runs the server whether the change is meant. Until you know, treat the new text as an attack.</li>
+                      <li>If it is meant, pin the tools again, test the agent with them, and restart the gateway.</li>
+                      <li>Resolve the finding with what you found. It says so here once the server describes the tools as pinned again.</li>
                     </ol>
                   ) : f.gateway ? (
                     <ol className="list-decimal space-y-1.5 pl-4 text-[12.5px] text-muted">
