@@ -98,6 +98,25 @@ expected no rows and sorted what it found. With the index that names the version
 that know a version and with statistics that have never seen it, no plan may sort or read many more
 results than it returns.
 
+**With a million.** The same load on 1,000,000 stored traces of 6 spans with their results, spread over 90
+days (4.7 GB with indexes, statistics current), 2 workers:
+
+| Traces/s | Checks/s | Backlog in 20 s | Lag p95 |
+|---|---|---|---|
+| 60 | 59 | at most 30 | 0.6 s |
+| 120 | 119 | at most 90 | 0.7 s |
+| 180 | 176 | at most 238, 70 at the end | 1.2 s |
+| 240 | 176 | 1,050, growing | 5.3 s |
+
+None of the 12,000 checks failed. The code from before the change, on the same data and with 1 GB of shared
+memory, checked 16 of 400 traces in 80 s. It lost none, so the memory ended the failures and the index
+and the job of its own ended the slowness.
+
+The console's pages do slow down (p50 of 5 requests, nothing else running): a monitor's newest results
+1.3 s, the list of monitors and a monitor's page 0.6 s, its trend over 30 days 0.5 s, the list of traces
+0.2 s; one trace, findings and incidents stay under 10 ms. The newest results have no index in the order the
+page shows them, and the monitor's total counts every result.
+
 **Left.** In the first minute of a new, empty database under heavy load, PostgreSQL keeps the plans it made
 for empty tables until it has analyzed them for the first time, and looks a trace up among all of the
 workspace. 4 workers then checked 188 traces/s of 240 and the database used twice the CPU. It passes by
