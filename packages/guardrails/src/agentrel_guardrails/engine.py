@@ -236,12 +236,14 @@ class GuardrailEngine:
     # ------------------------------------------------------------------ tools
 
     def _check(
-        self, cons: Constraint, args: dict[str, Any], ctx: ExecutionContext
+        self, cons: Constraint, args: dict[str, Any], ctx: ExecutionContext, *, left_out: bool
     ) -> tuple[bool | None, str, str | None]:
         """Whether the condition holds, why not, and the fact that is missing. None: it cannot be told,
         which is neither yes nor no. Each caller has to say what that means for it, and it never means
-        allowed."""
+        allowed. `left_out`: the answer for an `if_given` condition whose argument the call does not have."""
         if cons.arg not in args:
+            if cons.if_given:
+                return left_out, "", None
             return None, f"argument {cons.arg!r} missing", None
         if cons.fact is not None:
             ok, right = resolve(ctx.facts, cons.fact, args)
@@ -412,7 +414,7 @@ class GuardrailEngine:
                     reason="resource does not belong to the authenticated principal",
                 )
         for cons in t.constraints:
-            holds, why, fact = self._check(cons, args, ctx)
+            holds, why, fact = self._check(cons, args, ctx, left_out=True)
             if not holds:
                 return self._d(
                     "tool",
@@ -467,7 +469,7 @@ class GuardrailEngine:
                     reason=f"at most {t.rate_limit.max} call(s) per {t.rate_limit.per}",
                 )
         for cons in t.escalate_when:
-            holds, why, fact = self._check(cons, args, ctx)
+            holds, why, fact = self._check(cons, args, ctx, left_out=False)
             if holds is None:
                 return self._d(
                     "tool",
@@ -495,7 +497,8 @@ class GuardrailEngine:
             if self.policy.session_risk is None or self.policy.session_risk.action != "REQUIRE_APPROVAL":
                 return self._d("tool", "BLOCK", rule="session_risk", target=tool, reason=why_risky)
         approval_id = None
-        needed = [self._check(c, args, ctx) for c in t.approval.when] if t.approval is not None else []
+        when = t.approval.when if t.approval is not None else []
+        needed = [self._check(c, args, ctx, left_out=False) for c in when]
         # one condition that does not hold is enough to need no approval, whatever the others are
         asked = t.approval is not None and not any(holds is False for holds, _, _ in needed)
         if risky or asked:

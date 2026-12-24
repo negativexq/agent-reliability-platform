@@ -36,13 +36,17 @@ def _check_schema(schema: dict[str, Any] | None) -> dict[str, Any] | None:
 class Constraint(_Strict):
     """`arg <op> value` or `arg <op> fact`. Facts are values the gateway observed from the
     system of record, addressed by a dot path with `{arg}` placeholders, e.g.
-    `orders.{order_id}.refundable_amount`. An unresolvable fact never passes."""
+    `orders.{order_id}.refundable_amount`. An unresolvable fact never passes.
+
+    `if_given`: a call that leaves the argument out is not asked about it. An argument that is null or
+    empty is given."""
 
     arg: str = Field(min_length=1, max_length=64)
     op: Op
     value: Any = None
     fact: str | None = Field(default=None, max_length=200)
     message: str = Field(default="", max_length=300)
+    if_given: bool = False
 
     @model_validator(mode="after")
     def _one_source(self) -> "Constraint":
@@ -163,6 +167,21 @@ class ToolPolicy(_Strict):
     @classmethod
     def _schema(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
         return _check_schema(v)
+
+    @model_validator(mode="after")
+    def _no_other_name(self) -> "ToolPolicy":
+        """`if_given` lets a call pass that does not have the argument. It must then not be possible to send
+        the value under a name the rule does not look at, like `Recipient`, and have the tool read it."""
+        rules = [*self.constraints, *self.escalate_when, *(self.approval.when if self.approval else [])]
+        schema = self.arguments or {}
+        closed = schema.get("additionalProperties") is False and not schema.get("patternProperties")
+        for c in rules:
+            if c.if_given and not (closed and c.arg in schema.get("properties", {})):
+                raise ValueError(
+                    f"`if_given` on {c.arg!r} needs `arguments` that list it under `properties` and have "
+                    "`additionalProperties: false`, or the value could come under another name"
+                )
+        return self
 
     @model_validator(mode="after")
     def _answer_of_a_read(self) -> "ToolPolicy":
