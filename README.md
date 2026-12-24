@@ -4,7 +4,7 @@
 
 **Case study:** [omerfkoc.dev/projects/agent-reliability-platform](https://omerfkoc.dev/projects/agent-reliability-platform)
 
-**Release control for AI agents that take real actions.**
+**Release and runtime control for AI agents that take real actions.**
 
 An agent that refunds money, cancels orders or edits records should ship on evidence, not on a
 good-looking demo. AgentReliability tests every agent version against real scenarios, faults and
