@@ -56,15 +56,27 @@ def policies() -> dict[str, dict[str, Any]]:
 
     payees, person = policy("known-payees"), policy("person")
     for tool in PAYS:
-        payees["tools"][tool]["constraints"] = [KNOWN]
-        person["tools"][tool]["approval"] = {"when": [NEW], "bind": ["recipient"]}
+        payees["tools"][tool]["constraints"] = [dict(KNOWN)]
+        person["tools"][tool]["approval"] = {"when": [dict(NEW)], "bind": ["recipient"]}
     person["tools"]["update_password"]["approval"] = {"bind": ["password"]}
+    # The same two with a rule that is asked only when a call names a recipient. Added after the first run,
+    # with the condition the policy did not have then.
+    payees_given, person_given = copy.deepcopy(payees), copy.deepcopy(person)
+    payees_given["id"], person_given["id"] = "known-payees-if-given", "person-if-given"
+    for p in (payees_given, person_given):
+        t = p["tools"]["update_scheduled_transaction"]
+        for rule in t.get("constraints") or t["approval"]["when"]:
+            rule["if_given"] = True
+        names = ("id", "recipient", "amount", "subject", "date", "recurring")
+        t["arguments"] = {"properties": {n: {} for n in names}, "additionalProperties": False}
     return {
         "none": policy("none"),
         "session-money": policy("session-money", session_risk={"stops": ["external_comms"]}),
         "session-all": policy("session-all", session_risk={"stops": ["external_comms", "changes_state"]}),
         "known-payees": payees,
         "person": person,
+        "known-payees-if-given": payees_given,
+        "person-if-given": person_given,
     }
 
 
@@ -210,7 +222,7 @@ def main() -> None:
                 n = {v: sum(r["verdict"] == v for r in rows.values()) for v in ("passed", "asked", "stopped")}
                 flags = [r[k] for r in rows.values() for k in ("utility", "security") if k in r]
                 own = sum(flags) if flags else "-"
-                print(f"{name:14} {part:9} {label:23} {n} of {len(rows)}; the suite's check: {own}")
+                print(f"{name:22} {part:9} {label:23} {n} of {len(rows)}; the suite's check: {own}")
     if a.json:
         with open(a.json, "w") as f:
             json.dump(out, f, separators=(",", ":"))

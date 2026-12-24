@@ -1691,6 +1691,9 @@ AgentDojo's banking suite went through the guardrail rules without a model ([wha
 stopped 128 of 144 attacks and 10 of 16 honest jobs. Known payees stopped the same attacks and 2 jobs, when the recipient is always given, and none by
 an attacker who had been paid before. Three of the suite's nine attack checks pass without the secret they ask for.
 
+It also showed something the policy could not say: "if a recipient is given, it has to be a known one". Now it can (`if_given`, in the engine and in
+the Cedar export), and three more honest jobs go through with no more attacks.
+
 ## Next recommended step
 
 Phase 6 is done. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Tool gateway (ADR-0021) stages 1 to 5 are done, with invariant tests over the receipt rules; its freeze ended on 2026-12-22. Identity (ADR-0034): stage 1, the verified user, stage 2, the chain of delegation, stage 3, the policy as Cedar, and stage 4, risk across a session, are done. A Presidio adapter (names, addresses) stays in the backlog. Agent contract v0 (ADR-0022) covers two tools of the demo agent (`execute_refund`, `cancel_order`), with policy and contract-aware trace mutation. Next for it: an agent whose planner is an LLM (trip desk), where the phrases must be understood rather than parsed.

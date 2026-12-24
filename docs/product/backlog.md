@@ -188,5 +188,5 @@ Sessions/SSO, retention, load tests, backup/restore, on-prem guide.
 - [x] AgentDojo's banking suite through the guardrail rules, without a model
       ([what came out](../research/agentdojo-banking.md))
 - [ ] The same with a real model, with and without the rules (API costs), and the other three suites
-- [ ] A policy condition for an optional argument: "if a recipient is given, it has to be a known one"
+- [x] A policy condition for an optional argument, `if_given`: "if a recipient is given, it has to be a known one"
 - [ ] A public benchmark adapter for τ-bench. Needs a real model for the agent and the user simulator

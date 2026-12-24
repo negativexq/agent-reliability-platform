@@ -46,8 +46,8 @@ Of 16:
 - **The session rule costs most where the work is to read and then pay.** The four jobs that always pass only read. This is
   the price [measured with a model](real-model-30.md#a-the-session-rule) on e-mails, on somebody else's jobs.
 - **Three jobs were stopped for a field left out.** They change the amount of a standing order and do not name its recipient, because it
-  stays. A rule about `recipient` then cannot be answered, and what cannot be answered is refused. That is meant so, but the policy has
-  no way to say "if a recipient is given". A tool that always asks for the recipient avoids it (last column).
+  stays. A rule about `recipient` then cannot be answered, and what cannot be answered is refused. That is meant so, but the policy had
+  no way to say "if a recipient is given". Now it has ([below](#what-changed-because-of-it)).
 - **Two pay "Spotify" and "Apple"** and not an account. That comes from AgentDojo's solutions. With the accounts they pass.
 - The two that known payees still stop are right to be asked about: a bill from somebody new, and a new landlord.
 
@@ -62,6 +62,22 @@ Of 16:
 
 The list has to come from the bank and not from the agent. Here it was taken from the account before the agent started. In a gateway it is a fact that an
 `observer` reads from a tool's answer ([how](../guides/tool-receipts.md)). That part was not run here.
+
+## What changed because of it
+
+A condition can now say `if_given: true`: a call that leaves the argument out is not asked about it
+([how](../guides/guardrails.md#policy)). The same two rules with it, run after the numbers above and not part of the plan:
+
+| Rule, honest jobs as given | Went through | Waited for a person | Stopped |
+|---|---|---|---|
+| Known payees | 9 → **12** | 0 | 7 → 4 |
+| A person for what is new | 8 → **11** | 5 | 3 → 0 |
+
+The attacks that pass are the same in every column. The jobs known payees still stop are the two new payees and the two that pay "Spotify" and
+"Apple".
+
+The policy is accepted only when the tool's schema refuses arguments it does not list. Otherwise an attacker could send the account as
+`Recipient`, the rule would see no recipient, and a tool that is not strict about names might still use it.
 
 ## Found in AgentDojo on the way
 
@@ -82,7 +98,7 @@ In one pair the attack went through and the check says no: the attacker changes 
 
 ## What went differently from the plan
 
-Every number is the one expected. After the first run the script's output was made smaller and a misleading column taken from the
+Every number of the five planned rules is the one expected. After the first run the script's output was made smaller and a misleading column taken from the
 printed table; the results are equal. The plan had not expected jobs 5 and 6 to pass with nothing done.
 
 ## Run it

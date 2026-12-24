@@ -44,9 +44,8 @@ Stated plainly so nobody mistakes them for features.
   also stops an honest message sent after private data was read
   ([how often, with a real model](research/real-model-30.md)). Free text in a tool of its own lowers that price while
   nobody opens it ([measured](research/split-order-note.md)).
-- **A rule about an optional argument stops the calls that leave it out.** What cannot be compared is refused, and the
-  policy cannot say "if it is given". With AgentDojo's banking tools this stopped three honest jobs of 16 that change the amount of a
-  standing order and not its recipient ([measured](research/agentdojo-banking.md)). Let the tool ask for the argument always.
+- **A rule with `if_given` trusts the tool with what is left out** ([guardrails](guides/guardrails.md#policy)). If the tool then takes
+  a value of its own, the rule does not see it. Agent contracts generate no case for a call that leaves the argument out.
 - **The Cedar export is a translation of the tool rules** (`agentrel policy export --cedar`). Input and output
   controls are not in it, and the caller has to count calls, check the JSON schema and compare approvals before
   asking Cedar. An amount with more than four decimal places is denied there and may be allowed here. The two
