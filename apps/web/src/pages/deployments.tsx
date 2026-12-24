@@ -336,7 +336,7 @@ function LaterRollback({ env }: { env: any }) {
   const choices = WAITS.includes(value) || value === 0 ? WAITS : [...WAITS, value].sort((a, b) => a - b);
   if (env.target.missing || !env.target.health_observable) return null;
   return (
-    <Panel title="When a version stops working later" actions={<Badge tone="neutral">{value ? "rolls back" : "reports"}</Badge>}>
+    <Panel title="If it breaks later" actions={<Badge tone="neutral">{value ? "rolls back" : "reports"}</Badge>}>
       <p className="text-muted">
         {value
           ? `A version that worked and then fails its health check for ${value} minutes is rolled back to the last healthy one, once.`

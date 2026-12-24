@@ -164,7 +164,7 @@ needs, a database or a model provider, and an older version would need it too. *
 page is one click. A version that was never healthy is rolled back as after the deploy.
 
 If your versions rather break by their own fault, let the platform go back
-([ADR-0047](../adr/0047-going-back-by-itself-later.md)): on the environment's page, *When a version stops working later*, or
+([ADR-0047](../adr/0047-going-back-by-itself-later.md)): on the environment's page, *If it breaks later*, or
 
 ```http
 PATCH /api/v1/environments/production   {"rollback_after_minutes": 30}    (0 to 1440; 0: never)

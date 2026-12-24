@@ -29,7 +29,7 @@ It is tried **once per outage**, and a version that an automatic rollback brough
 every version needs what is down, the platform goes one step back and stays there.
 
 The rollback itself is the same one a person starts: the release's latest decision must still be PASS, a withdrawn artifact does not come
-back ([ADR-0037](0037-a-release-that-is-taken-back.md)), and the configuration comes back with the image. The event `deployment.rolled_back`
+back ([ADR-0037](0037-a-signed-decision-can-be-taken-back.md)), and the configuration comes back with the image. The event `deployment.rolled_back`
 goes to the channels whose rules ask for it, also for the rollback right after a deploy.
 
 ## Consequences

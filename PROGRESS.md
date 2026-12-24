@@ -6,7 +6,7 @@ _Last updated: 2026-12-24_
 
 **Phase 6: production operations, in progress.** Online evaluation, findings and
 trace → regression, alert delivery, the metrics dashboard, incidents and per-monitor failure-rate
-charts are done; periodic deployment health monitoring is deferred (see bottom).
+charts are done, and so is watching a deployment's health after the deploy.
 
 ## Phase 0 — foundations (done)
 
@@ -1660,6 +1660,18 @@ Checks: full pytest and 14 browser tests pass; CI green through 7b4b09f.
 - **Answers have a largest size** (`max_response_bytes`). With an answer of 300 MB a gateway grew by 12 MB, and by 1.1 GB before.
 - **MCP calls of unknown outcome** are told apart from calls that were never sent, and can be looked up (`reconcile`).
 - **Production does not start** until `AGENTREL_SESSION_COOKIE_SECURE=true`.
+
+## Five gaps closed (2026-12-24)
+
+- **Isolation tried with real containers.** An agent deployed with `isolation` works through its gateway and reaches nothing
+  else; the test runs in CI and fails there when it is skipped.
+- **Failed sign-ins are counted** in PostgreSQL, 10 per email and 100 per address in ten minutes, before the password is looked at
+  (migration 0054, ADR-0026).
+- **Check results can have a retention period** (30 days or more, migration 0055). What comparisons and open findings need stays. With a
+  million results 751,927 were deleted in 6.4 s ([measured](docs/guides/performance.md)).
+- **A version that breaks later can be rolled back by itself** ([ADR-0047](docs/adr/0047-going-back-by-itself-later.md), migration 0056): off by
+  default, after a time and three failed looks in a row, once per outage.
+- **A read-only API key** (`read`, ADR-0032): it reads what a viewer can. A test tries every route that changes something with it.
 
 ## Next recommended step
 
