@@ -72,6 +72,23 @@ unknown too, unless the policy itself names null. A policy that limits earlier c
 `idempotency`) blocks when the caller of the engine does not pass the session's state, and one with an
 output schema blocks a reply without the structured part.
 
+**An argument a call may leave out.** A missing argument is unknown, so a rule about it blocks the call. Changing the
+amount of a standing order does not name a recipient, though, because the recipient stays. With `if_given: true` only a call
+that names one is asked:
+
+```yaml
+  update_standing_order:
+    arguments:
+      additionalProperties: false                # required: or the value could come as `Recipient`
+      properties: {id: {}, amount: {}, recipient: {}}
+    constraints:
+      - {arg: recipient, op: in, fact: account.known_payees, if_given: true}
+```
+
+It works in `constraints`, `escalate_when` and `approval.when`; in the last two a condition whose argument is left out does not
+hold. An argument that is null or empty is given, and is checked. Use it only where leaving the argument out changes nothing. If
+the tool then picks a recipient by itself, the rule would not see that.
+
 **Equal** means the same value, however it is written: `5`, `5.0` and `"5"` are one number, for `eq` as for
 `in`. A text counts as a number only when it is written like a plain one. `"007"`, `"+90555"` and `"1e5"` are
 texts, `true` is not 1, and long numbers are compared digit by digit.

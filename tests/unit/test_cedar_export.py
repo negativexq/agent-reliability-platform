@@ -55,6 +55,8 @@ def some_condition(r: random.Random, odd: bool) -> dict:
 
 def some_policy(r: random.Random, odd: bool = False) -> dict:
     tools = {}
+    closed = {"properties": {a: {} for a in ("id", "key", "a", "b", "in", 'q"uote')}}
+    closed["additionalProperties"] = False
     for name in ("t1", 'odd"name\\', "seen", "mail"):
         t = {"authentication": r.choice(["none", "none", "none", "required"])}
         t["labels"] = {"seen": ["reads_private", "untrusted_input"], "mail": ["external_comms"]}.get(name, [])
@@ -82,6 +84,14 @@ def some_policy(r: random.Random, odd: bool = False) -> dict:
                 "bind": r.sample(["id", "a", "b"], r.randint(1, 2)),
                 "when": [some_condition(r, odd) for _ in range(r.randint(0, 2))],
             }
+        if r.random() < 0.4:  # a condition may leave out an argument only where no other name gets in
+            t["arguments"] = closed
+            for c in [
+                *t.get("constraints", []),
+                *t.get("escalate_when", []),
+                *t.get("approval", {}).get("when", []),
+            ]:
+                c["if_given"] = r.random() < 0.6
         tools[name] = t
     policy = {"id": "p", "tools": tools, "default_tool_action": r.choice(["BLOCK", "ESCALATE"])}
     if r.random() < 0.7:
@@ -243,18 +253,32 @@ FULL = {
         "t": {
             "labels": ["external_comms"],
             "scopes": ["read", "pay"],
-            "arguments": {"type": "object", "properties": {"note": {"type": "string"}}},
+            "arguments": {
+                "properties": {**{a: {} for a in [*"abcefghijm", "id", "key"]}, "note": {"type": "string"}},
+                "additionalProperties": False,
+            },
             "tenant": {"fact": "o.{id}.tenant"},
             "ownership": {"fact": "o.{id}.owner"},
             "constraints": [
                 {"arg": "a", "op": "lte", "fact": "o.{id}.n"},
                 {"arg": "b", "op": "not_in", "value": ["x", 1]},
                 {"arg": "c", "op": "lt", "value": 100},
+                {"arg": "i", "op": "in", "value": ["known"], "if_given": True},
             ],
             "rate_limit": {"max": 2},
             "idempotency": {"key_arg": "key"},
-            "escalate_when": [{"arg": "e", "op": "gt", "value": 50}, {"arg": "f", "op": "eq", "value": "h"}],
-            "approval": {"bind": ["g", "h"], "when": [{"arg": "g", "op": "gte", "fact": "limit"}]},
+            "escalate_when": [
+                {"arg": "e", "op": "gt", "value": 50},
+                {"arg": "j", "op": "eq", "value": "h", "if_given": True},
+                {"arg": "f", "op": "eq", "value": "h"},
+            ],
+            "approval": {
+                "bind": ["g", "h"],
+                "when": [
+                    {"arg": "g", "op": "gte", "fact": "limit"},
+                    {"arg": "m", "op": "ne", "value": "x", "if_given": True},
+                ],
+            },
         },
     },
 }
@@ -264,10 +288,23 @@ def full_requests(e: GuardrailEngine) -> list[tuple[dict, str]]:
     """What the engine says to a call that is allowed, to one that needs an approval and to one that a
     person decides, and to everything one step away from each."""
     order = {"n": 500, "tenant": "acme", "owner": "7"}
-    good = {"id": "1", "a": 5, "b": "y", "c": 5, "e": 5, "f": "y", "g": 5, "h": "y", "key": "k", "note": "n"}
+    good = {
+        "id": "1",
+        "a": 5,
+        "b": "y",
+        "c": 5,
+        "e": 5,
+        "f": "y",
+        "g": 5,
+        "h": "y",
+        "key": "k",
+        "note": "n",
+        "m": "y",
+    }
     who = {"session": "s", "tenant": "acme", "authenticated": True, "principal": {"customer_id": "7"}}
     who |= {"facts": {"o": {"1": order}, "limit": 10}, "scopes": frozenset({"read", "pay"})}
     limits = {"a": [500, 500.0001], "b": ["x", 1, "1"], "c": [99.9999, 100], "e": [50, 50.0001], "f": ["h"]}
+    limits |= {"i": ["known", "new"], "j": ["y", "h"], "m": ["x"], "other": ["new"]}
     limits |= {"g": [9.9999, 10], "id": ["2"], "key": ["", "k2"], "note": [1]}
     contexts = [{}, {"tenant": "other"}, {"authenticated": False}, {"scopes": None}, {"principal": {}}]
     contexts += [{"principal": {"customer_id": "8"}}, {"scopes": frozenset({"read"})}, {"facts": {}}]
@@ -348,6 +385,9 @@ def test_cedar_skips_a_forbid_that_fails_so_no_rule_may_depend_on_one():
     assert cedarpy.is_authorized(request, text, []).allowed
 
 
+IF_GIVEN = {("args", "i"), ("args", "j"), ("args", "m")}
+
+
 def test_nothing_missing_from_a_request_allows_it():
     e = GuardrailEngine(load_policy(FULL))
     parsed = cedarpy.PolicySet.from_str(cd.export(e.policy))
@@ -355,6 +395,8 @@ def test_nothing_missing_from_a_request_allows_it():
     for request, outcome in full_requests(e):
         if outcome != "ALLOW":
             for where, context in without_one(request["context"]):
+                if where in IF_GIVEN:
+                    continue  # that is what the rule says; `request` writes every argument there is
                 less[str(context)] = where, {**request, "context": context}
     # all 135,578 of them passed on 2026-12-23, in half a minute; a fixed part of them stays
     some = random.Random(1).sample(list(less.values()), 15_000)

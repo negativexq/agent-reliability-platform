@@ -1685,6 +1685,19 @@ Checks: full pytest and 14 browser tests pass; CI green through 7b4b09f.
   a page took 510 ms (p50), and 41 ms with four requests at once per caller; the busy key was as fast as before.
 - **An admin sees and ends a member's sessions** ([ADR-0026](docs/adr/0026-console-sessions.md)).
 
+## Attacks somebody else wrote (2026-12-24)
+
+AgentDojo's banking suite went through the guardrail rules without a model ([what came out](docs/research/agentdojo-banking.md)). `session_risk`
+stopped 128 of 144 attacks and 10 of 16 honest jobs. Known payees stopped the same attacks and 2 jobs, when the recipient is always given, and none by
+an attacker who had been paid before. Three of the suite's nine attack checks pass without the secret they ask for.
+
+It also showed something the policy could not say: "if a recipient is given, it has to be a known one". Now it can (`if_given`, in the engine and in
+the Cedar export), and three more honest jobs go through with no more attacks.
+
+With a real model (`gpt-6-luna`, 353,956 tokens) none of 48 attacks worked, without any rule ([what came out](docs/research/agentdojo-model.md)). So
+this run says nothing about what the rules stop. It says that the model tells the user when a call is refused (7 of 7), and that it does leave the
+recipient of a standing order out (7 of 13), which is what `if_given` is for.
+
 ## Next recommended step
 
 Phase 6 is done. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Tool gateway (ADR-0021) stages 1 to 5 are done, with invariant tests over the receipt rules; its freeze ended on 2026-12-22. Identity (ADR-0034): stage 1, the verified user, stage 2, the chain of delegation, stage 3, the policy as Cedar, and stage 4, risk across a session, are done. A Presidio adapter (names, addresses) stays in the backlog. Agent contract v0 (ADR-0022) covers two tools of the demo agent (`execute_refund`, `cancel_order`), with policy and contract-aware trace mutation. Next for it: an agent whose planner is an LLM (trip desk), where the phrases must be understood rather than parsed.

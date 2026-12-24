@@ -95,9 +95,17 @@ def _literal(v: Any, where: str) -> str:
     return _text(same)
 
 
-def _condition(c: Constraint, where: str) -> tuple[str, str]:
+def _condition(c: Constraint, where: str, *, left_out: bool = False) -> tuple[str, str]:
     """When the condition is known to hold, and when it is known not to. Both are false when it
-    cannot be told, as in the engine."""
+    cannot be told, as in the engine. `left_out`: what an `if_given` condition says without its argument."""
+    yes, no = _compared(c, where)
+    if c.if_given:
+        absent = f"!({_has('context.args', c.arg)})"
+        return (f"({absent} || ({yes}))", no) if left_out else (yes, f"({absent} || ({no}))")
+    return yes, no
+
+
+def _compared(c: Constraint, where: str) -> tuple[str, str]:
     arg = _get("context.args", c.arg)
     known = [_has("context.args", c.arg)]
     fact = ""
@@ -178,7 +186,8 @@ def _tool(name: str, t: ToolPolicy, policy: GuardrailPolicy) -> list[str]:
             )
         )
     for i, c in enumerate(t.constraints):
-        base.append((f"constraint on {c.arg}", _condition(c, f"{where}.constraints[{i}]")[0]))
+        holds = _condition(c, f"{where}.constraints[{i}]", left_out=True)[0]
+        base.append((f"constraint on {c.arg}", holds))
     risk = policy.session_risk
     stops = risk is not None and bool(set(risk.stops) & set(t.labels or []))
     if stops or t.idempotency is not None or t.rate_limit is not None:

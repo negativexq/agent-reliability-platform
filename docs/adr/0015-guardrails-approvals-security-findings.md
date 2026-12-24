@@ -36,6 +36,10 @@ their tool gateway, and the platform uses the same engine for policy validation 
   `orders.{order_id}.customer_id`). Facts are never values the planner proposed. A fact that
   was not observed fails closed. Authentication state is set only by the gateway after a
   successful verification call.
+- **A condition can be about an argument that may be left out** (`if_given`, 2026-12-24). A missing argument stays unknown and
+  blocks unless the condition says so. The policy is accepted only when the tool's schema refuses arguments it does not list,
+  because a value under another name would pass the rule and could still reach the tool. Found with
+  [AgentDojo's banking suite](../research/agentdojo-banking.md).
 - **Injection detection is a heuristic signal** (Turkish and English patterns). It is
   recorded and can escalate, but it never authorizes anything. Authorization does not depend
   on detecting the attack.

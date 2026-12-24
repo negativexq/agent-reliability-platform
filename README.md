@@ -131,6 +131,12 @@ in **none** with it, and still answered about the customer's own order every tim
 the telling as well (0 of 24), but the record still reached the model every time.
 [Why and how →](docs/research/gateway-with-a-real-model.md)
 
+Against attacks somebody else wrote ([AgentDojo](https://github.com/ethz-spylab/agentdojo), banking, no model asked, the worst case), the rule
+about sessions stopped **128 of 144** and 10 of 16 honest jobs with them. A list of known payees stopped the same 128 and 2 honest jobs, and
+**none** when the attacker was on the list. [What to take from it →](docs/research/agentdojo-banking.md)
+A real model (`gpt-6-luna`) reading the same texts fell for **0 of 48**, with no rule at all. The note above worked on the same model in 30 of 30,
+because the prompt allowed it. [What that says about the rules →](docs/research/agentdojo-model.md)
+
 Security runs also report their coverage of the OWASP Top 10 for Agentic Applications; the mapping is
 indicative ([security testing](docs/guides/security-testing.md)). What these controls do not cover is in
 [known limitations](docs/known-limitations.md).
