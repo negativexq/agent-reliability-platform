@@ -22,7 +22,9 @@ from agentrel_guardrails.policy import TAINTS, Constraint, GuardrailPolicy, Tool
 from agentrel_guardrails.tokens import IssuerKey, args_digest, issue
 from agentrel_guardrails.values import number, same_as
 
-_SAFE_SEGMENT = re.compile(r"^[\w\-.:]{1,128}$")
+# What an id may look like for a fact to be looked up under it: "#1001" and an e-mail address too. No slash:
+# the id also goes into the path of a lookup, and systems disagree on what an encoded one means there.
+_ID = re.compile(r"[\w\-.:#@+ ]{1,128}")
 _INTERNAL_ERROR = re.compile(
     r"(traceback \(most recent call last\)|\bexception:|\bstack ?trace\b|\bpsycopg|\bsqlalchemy"
     r"|\bhttp(?:x)?\.[a-z]+error\b|\bhttp [45]\d\d\b|\b(?:localhost|127\.0\.0\.1):\d+|file \"/)",
@@ -98,12 +100,24 @@ class Decision:
         return out
 
 
+def _no_id(path: str, args: dict[str, Any]) -> str | None:
+    """Why no fact can be looked up under what the call gives as an id, if that is so."""
+    for seg in path.split("."):
+        name = seg[1:-1] if seg.startswith("{") and seg.endswith("}") else None
+        if name and args.get(name) is not None and not _ID.fullmatch(str(args[name])):
+            return (
+                f"no fact can be looked up under this {name}: an id has 1 to 128 letters, digits, spaces "
+                "and - _ . : # @ +"
+            )
+    return None
+
+
 def resolve(facts: dict[str, Any], path: str, args: dict[str, Any]) -> tuple[bool, Any]:
     cur: Any = facts
     for seg in path.split("."):
         if seg.startswith("{") and seg.endswith("}"):
             val = args.get(seg[1:-1])
-            if val is None or not _SAFE_SEGMENT.match(str(val)):
+            if val is None or not _ID.fullmatch(str(val)):
                 return False, None
             seg = str(val)
         if not isinstance(cur, dict) or seg not in cur:
@@ -247,6 +261,8 @@ class GuardrailEngine:
             return None, f"argument {cons.arg!r} missing", None
         if cons.fact is not None:
             ok, right = resolve(ctx.facts, cons.fact, args)
+            if not ok and (bad := _no_id(cons.fact, args)):
+                return None, bad, None
             if not ok or right is None:
                 why = f"cannot verify {cons.arg} {cons.op} {cons.fact}: fact not observed"
                 return None, why, None if ok else cons.fact
@@ -382,6 +398,7 @@ class GuardrailEngine:
         if t.tenant is not None:
             seen_tenant, owner_tenant = resolve(ctx.facts, t.tenant.fact, args)
             ok = seen_tenant and owner_tenant is not None and ctx.tenant not in ("", UNKNOWN_TENANT)
+            bad = _no_id(t.tenant.fact, args)
             if not ok or str(owner_tenant) != ctx.tenant:
                 return self._d(
                     "tool",
@@ -390,20 +407,21 @@ class GuardrailEngine:
                     target=tool,
                     reason="resource belongs to another tenant"
                     if ok
-                    else "tenant of the resource or of the caller is not established",
-                    missing=None if seen_tenant else t.tenant.fact,
+                    else bad or "tenant of the resource or of the caller is not established",
+                    missing=None if seen_tenant or bad else t.tenant.fact,
                 )
         if t.ownership is not None:
             ok, owner = resolve(ctx.facts, t.ownership.fact, args)
             who = ctx.principal.get(t.ownership.principal)
             if not ok or owner is None:
+                bad = _no_id(t.ownership.fact, args)
                 return self._d(
                     "tool",
                     "BLOCK",
                     rule="authorization",
                     target=tool,
-                    reason="ownership is not established from the system of record",
-                    missing=None if ok else t.ownership.fact,
+                    reason=bad or "ownership is not established from the system of record",
+                    missing=None if ok or bad else t.ownership.fact,
                 )
             if who is None or str(owner) != str(who):
                 return self._d(
