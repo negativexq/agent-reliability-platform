@@ -382,6 +382,38 @@ def test_a_tool_that_is_not_as_pinned_opens_a_finding_until_it_is_again(prod, wo
     assert prod["api"].get(page)["chain"]["tools_changed"] == {}
 
 
+def test_a_way_around_the_gateway_is_a_finding_until_a_try_finds_none(prod, worker):
+    """What `agentrel-gateway probe` found, signed into a checkpoint (ADR-0045)."""
+    chain, page = prod["chain"], f"/gateways/{prod['reg']['id']}"
+    start = datetime.now(UTC) - timedelta(minutes=1)
+    second = iter(range(8))
+
+    def tried(tools: dict | None, **addresses) -> list:
+        at = start + timedelta(seconds=next(second))
+        found = tools and {
+            "at": at.isoformat(),
+            "tools": {t: {"network": n, "token": k} for t, (n, k) in tools.items()},
+            "addresses": {a.replace("_", ".") + ":5432": v for a, v in addresses.items()},
+        }
+        sent = chain.checkpoint(at=at, boundary=found)
+        out = prod["gw"].post("/tool-receipts", {"envelopes": [sent]})
+        assert out["results"][0]["status"] == "accepted", out
+        worker.drain()
+        return _gateway_findings(prod["api"], "bypass_possible")
+
+    assert tried(None) == [] and prod["api"].get(page)["chain"]["boundary"] is None
+    # not known is not a way, and the page says that it is not known
+    assert tried({"lookup_order": ("unknown", "unknown"), "execute_refund": ("open", "refused")}) == []
+    (f,) = tried({"lookup_order": ("open", "unknown"), "execute_refund": ("open", "refused")}, db_test="open")
+    assert f["severity"] == "high" and "lookup_order, db.test:5432" in f["title"]
+    assert list(f["evidence"]["tools"]) == ["lookup_order"] and f["evidence"]["addresses"] == ["db.test:5432"]
+    # a checkpoint without a try says nothing about it
+    (same,) = tried(None)
+    assert not same["evidence"].get("cleared_at") and prod["api"].get(page)["chain"]["boundary"]["tools"]
+    (cleared,) = tried({"lookup_order": ("closed", "not_refused")}, db_test="closed")
+    assert cleared["id"] == f["id"] and cleared["evidence"]["cleared_at"]
+
+
 def test_two_copies_that_do_not_share_their_sessions_open_a_finding(prod, client, worker):
     """Two gave 60 of 60 sessions a second refund, and nobody was told (ADR-0041)."""
     from agentrel_api.modules.gateways import health

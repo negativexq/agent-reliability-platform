@@ -284,6 +284,11 @@ class ToolWay(_Strict):
     def closed(self) -> bool:
         return self.network == "closed" or self.token == "refused"  # noqa: S105 - a result, not a secret
 
+    @property
+    def open(self) -> bool:
+        """The try found a way. Neither `closed` nor `open`: it could not tell."""
+        return not self.closed and (self.network == "open" or self.token == "not_refused")  # noqa: S105
+
 
 class BoundaryResult(_Strict):
     """Whether the agent can go around the gateway (ADR-0045), as it was tried `at` that time."""
@@ -295,6 +300,22 @@ class BoundaryResult(_Strict):
     ]
     # other addresses the operator says the agent must not reach
     addresses: Annotated[dict[Short, Literal["closed", "open", "unknown"]], Field(max_length=50)] = {}
+
+    @property
+    def ways(self) -> dict[str, Any]:
+        """What the agent can reach around the gateway: the tools, and the other addresses."""
+        return {
+            "tools": {t: w.model_dump() for t, w in sorted(self.tools.items()) if w.open},
+            "addresses": sorted(a for a, found in self.addresses.items() if found == "open"),
+        }
+
+    @property
+    def closed_tools(self) -> set[str]:
+        """The tools with no way around the gateway. None while another address is open: whatever answers
+        there can do what a tool does."""
+        if "open" in self.addresses.values():
+            return set()
+        return {t for t, w in self.tools.items() if w.closed}
 
 
 class Checkpoint(_Strict):

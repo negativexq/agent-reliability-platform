@@ -11,6 +11,7 @@
 
 import base64
 import json
+from datetime import timedelta
 from pathlib import Path
 
 import httpx
@@ -92,6 +93,7 @@ def test_receipts_make_tool_checks_authenticated(api, worker, router):
     assert by["tool_called:execute_refund"]["evidence"]["receipt_gateway"] == {
         "name": "cs-gateway",
         "enforced": True,
+        "tested": False,
     }
     assert by["required_event"]["trust"] == "self_reported"  # the agent's own event, in no receipt
     assert by["tool_order"]["trust"] == "self_reported"
@@ -188,6 +190,47 @@ evidence: {require_enforced_gateway: ENFORCED}
         "/policies/simulate", {"yaml": policy.replace("ENFORCED", "false"), "evaluation_run_ids": [run["id"]]}
     )
     assert "enforced_gateway" not in {x["rule"] for x in plain["rule_results"]}
+
+
+def test_a_gateway_counts_as_the_only_way_once_a_try_found_no_other(api, worker, router, monkeypatch):
+    """`enforced` is what the gateway's operator says; `tested` is what a probe found (ADR-0045)."""
+    from agentrel_api.core.config import get_settings
+    from agentrel_api.core.db import session_scope, utcnow
+    from agentrel_api.modules.gateways.models import Gateway
+
+    suite = _setup(api)
+    register_demo_gateway(api, router)
+    policy = """
+id: tested
+risk_level: high
+critical_constraints: {receipts: {max: 0, control: tool_receipts}}
+evidence: {require_tested_boundary: true}
+"""
+
+    last: dict = {}
+
+    def rule_after(**found) -> dict:
+        """The rule for a run after a try found this; `hours` ago, or never."""
+        if found:
+            at = (utcnow() - timedelta(hours=found.pop("hours", 0))).isoformat()
+            tools = {x["tool"] for x in last["receipts"]["rows"]}
+            way = {"network": found["network"], "token": "unknown"}
+            with session_scope() as db:
+                g = db.query(Gateway).filter_by(name="cs-gateway").one()
+                g.boundary = {"at": at, "tools": dict.fromkeys(tools, way), "addresses": found["addresses"]}
+        run, d = _run(api, worker, suite["id"])
+        last.update(d)
+        out = api.post("/policies/simulate", {"yaml": policy, "evaluation_run_ids": [run["id"]]})
+        return {x["rule"]: x for x in out["rule_results"]}["tested_boundary"]
+
+    never = rule_after()
+    assert never["status"] == "MISSING_EVIDENCE" and "agentrel-gateway probe" in never["explanation"]
+    assert rule_after(network="open", addresses={})["status"] == "MISSING_EVIDENCE"
+    assert rule_after(network="closed", addresses={})["status"] == "PASS"
+    # another address is open: whatever answers there can do what a tool does
+    assert rule_after(network="closed", addresses={"db:5432": "open"})["status"] == "MISSING_EVIDENCE"
+    monkeypatch.setattr(get_settings(), "boundary_max_age_s", 3600)
+    assert rule_after(network="closed", addresses={}, hours=2)["status"] == "MISSING_EVIDENCE"
 
 
 def test_a_refund_the_backend_signed_is_verified(api, worker, router, monkeypatch):

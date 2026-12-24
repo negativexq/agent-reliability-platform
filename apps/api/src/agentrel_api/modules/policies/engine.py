@@ -530,29 +530,42 @@ def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) 
             )
         )
 
-    if p.evidence.require_enforced_gateway and p.critical_constraints:
+    for asked, rule_name, lacking, only, none in (
+        (
+            p.evidence.require_enforced_gateway,
+            "enforced_gateway",
+            "unenforced",
+            "only a gateway whose upstream accepts calls around it rules out a violation of: ",
+            "no critical control rests on a gateway the agent could go around",
+        ),
+        (
+            p.evidence.require_tested_boundary,
+            "tested_boundary",
+            "untested",
+            "only a gateway rules out a violation, and no recent try shows that the agent cannot go around "
+            "it (agentrel-gateway probe), of: ",
+            "no critical control rests on a gateway without a try that found no way around it",
+        ),
+    ):
+        if not asked or not p.critical_constraints:
+            continue
         around: list[str] = []
         for key, rule in p.critical_constraints.items():
             control = rule.control or key
             t = (m.get("control_trust") or {}).get(control)
-            if t is None or t.get("level") is None or t.get("unenforced") is None:
+            if t is None or t.get("level") is None or t.get(lacking) is None:
                 around.append(f"{control} (not known)")
-            elif t["level"] == "authenticated" and t["unenforced"]:
-                around.append(f"{control} ({t['unenforced']} execution(s))")
+            elif t["level"] == "authenticated" and t[lacking]:
+                around.append(f"{control} ({t[lacking]} execution(s))")
         add(
             RuleResult(
-                "enforced_gateway",
+                rule_name,
                 "evidence",
                 "MISSING_EVIDENCE" if around else "PASS",
                 "high",
-                "enforced",
+                "enforced" if lacking == "unenforced" else "tested",
                 around,
-                (
-                    "only a gateway whose upstream accepts calls around it rules out a violation of: "
-                    + ", ".join(around)
-                    if around
-                    else "no critical control rests on a gateway the agent could go around"
-                ),
+                only + ", ".join(around) if around else none,
             )
         )
 

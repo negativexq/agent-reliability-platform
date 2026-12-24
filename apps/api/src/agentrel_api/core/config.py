@@ -61,6 +61,9 @@ class Settings(BaseSettings):
     # a registered gateway that has never sent a checkpoint opens a finding after this
     # long: a day to set it up
     gateway_start_grace_s: float = Field(default=86_400, ge=0)
+    # how long a try of the way around a gateway (`agentrel-gateway probe`, ADR-0045) counts as
+    # evidence for `require_tested_boundary`: networks change without anybody trying again
+    boundary_max_age_s: float = Field(default=7 * 86_400, ge=0)
     # a call signed as of unknown outcome that no reconcile receipt decides for this long opens
     # a finding: the gateway looks it up in the system of record every `reconcile_s` (30 s)
     # after `settle_s` (60 s), so a decision normally arrives within minutes

@@ -5,6 +5,7 @@ holds the chain's verified head, which ingest moves forward under a row lock.
 """
 
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import (
@@ -50,6 +51,9 @@ class Gateway(IdMixin, CreatedMixin, Base):
     tools_changed: Mapped[dict[str, list[str]]] = mapped_column(JSONB, default=dict, server_default="{}")
     # the folder it shares its sessions in, by the last checkpoint; NULL: it named none (ADR-0041)
     sessions_in: Mapped[str | None] = mapped_column(String(32))
+    # whether the agent can go around it, by the last try: `receipts.BoundaryResult`. NULL: never tried
+    # (ADR-0045)
+    boundary: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
 
 
 class GatewayKey(IdMixin, CreatedMixin, Base):

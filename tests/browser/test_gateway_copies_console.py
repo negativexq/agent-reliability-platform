@@ -217,3 +217,37 @@ def test_a_session_at_two_gateways_registered_apart_is_named(admin_page, gateway
     page.set_viewport_size({"width": 375, "height": 812})
     assert fits(page)
     shot(page, "apart-finding-phone")
+
+
+def test_a_way_around_the_gateway_is_shown_with_what_to_do(admin_page, gateway, worker):
+    way = lambda n, t: {"network": n, "token": t}  # noqa: E731
+    tools = {
+        "execute_refund": way("open", "refused"),
+        "lookup_order": way("open", "not_refused"),
+        "search_docs": way("unknown", "unknown"),
+    }
+    found = {"tools": tools, "addresses": {"db.internal:5432": "open"}}
+    page = admin_page
+    page.goto(f"/gateways/{gateway['id']}")
+    expect(page.get_by_text("not tried: run agentrel-gateway probe")).to_be_visible()
+    out = gateway["send"].post("/tool-receipts", {"envelopes": [gateway["chain"].checkpoint(boundary=found)]})
+    assert out["results"][0]["status"] == "accepted"
+    worker.drain()
+    page.reload()
+    expect(page.get_by_text("open: lookup_order, db.internal:5432")).to_be_visible()
+    expect(page.get_by_text("closed for 1 of 3 tools")).to_be_visible()
+    expect(page.get_by_text("not known: search_docs")).to_be_visible()
+    shot(page, "around")
+    page.get_by_role("link").filter(has_text="The agent can go around").click()
+    expect(page.get_by_text("What the agent can reach")).to_be_visible()
+    expect(page.get_by_text("it takes a call without the gateway's token")).to_be_visible()
+    expect(
+        page.get_by_text("Put the agent in a network that has the gateway and nothing else")
+    ).to_be_visible()
+    shot(page, "around-finding")
+    page.set_viewport_size({"width": 375, "height": 812})
+    assert fits(page)
+    shot(page, "around-finding-phone")
+    page.go_back()
+    assert fits(page)
+    shot(page, "around-phone")

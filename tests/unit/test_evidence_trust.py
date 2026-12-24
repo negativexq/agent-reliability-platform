@@ -27,15 +27,17 @@ def test_a_control_is_as_well_evidenced_as_its_worst_execution():
         "level": "self_reported",
         "by_level": {"verified": 1, "self_reported": 1},
         "unenforced": 0,
+        "untested": 0,
     }
     assert out["pii_leak"]["level"] == "observed"
 
 
 def test_receipts_of_an_unenforced_route_are_counted():
     best = {("no_escalation", "e1"): "authenticated", ("no_escalation", "e2"): "authenticated"}
-    out = control_trust(best, {("no_escalation", "e2")})
+    out = control_trust(best, {("no_escalation", "e2")}, set(best))
     assert out["no_escalation"] == {
         "level": "authenticated",
         "by_level": {"authenticated": 2},
         "unenforced": 1,
+        "untested": 2,
     }

@@ -346,6 +346,11 @@ RULES = {
         {"control_trust": {"c": {"level": "authenticated", "by_level": {}, "unenforced": 1}}},
         {},
     ),
+    "tested_boundary": (
+        {"critical_constraints": {"c": {"max": 0}}, "evidence": {"require_tested_boundary": True}},
+        {"control_trust": {"c": {"level": "authenticated", "by_level": {}, "unenforced": 0, "untested": 1}}},
+        {},
+    ),
     "task_success_rate": ({"quality": {"task_success_rate": {"min": 0.8}}}, {"task_success": LOW}, {}),
     "schema_compliance": ({"quality": {"schema_compliance": {"min": 0.8}}}, {"schema_compliance": LOW}, {}),
     "tool_call_accuracy": (
