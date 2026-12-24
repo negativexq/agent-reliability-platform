@@ -21,6 +21,11 @@ jobs:
         ports: ["5433:5432"]
         options: >-
           --health-cmd "pg_isready -U agentrel" --health-interval 2s --health-timeout 3s --health-retries 30
+      vault: # a real one, for tests/integration/test_real_vault.py. Development mode: in memory, no TLS
+        image: openbao/openbao:2.7.4
+        env:
+          BAO_DEV_ROOT_TOKEN_ID: only-for-this-job
+        ports: ["8200:8200"]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
@@ -39,6 +44,9 @@ jobs:
           examples/sdk-agent/src examples/crewai-agent/src examples/langgraph-agent/src
           examples/openai-agents-agent/src examples/pydantic-ai-agent/src
       - name: Python tests (unit, integration, e2e against PostgreSQL)
+        env:
+          AGENTREL_TEST_VAULT_URL: http://localhost:8200
+          AGENTREL_TEST_VAULT_TOKEN: only-for-this-job
         run: ./scripts/test.sh
       - name: Web build (tsc strict + vite)
         working-directory: apps/web

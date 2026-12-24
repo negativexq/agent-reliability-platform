@@ -246,6 +246,7 @@ class VaultKey(_Strict):
     token_file: str | None = None  # kept fresh by the vault's agent; relative to this file
     mount: str = "transit"
     namespace: str | None = None
+    ca_file: str | None = None  # PEM, for a certificate of a CA of your own; relative to this file
     allow_http: bool = False
 
     @model_validator(mode="after")

@@ -100,6 +100,7 @@ class Settings(BaseSettings):
     attestation_vault_namespace: str | None = None
     attestation_vault_token: str | None = None
     attestation_vault_token_file: str | None = None
+    attestation_vault_ca_file: str | None = None  # PEM, when its certificate is of a CA of your own
     attestation_key_id: str = Field(default="agentrel-release-1", pattern=r"^[A-Za-z0-9._:/-]{1,128}$")
     attestation_retired_keys: str = ""
     # The secrets agents may name in their headers, e.g. "CS_AGENT_TOKEN,BILLING_AGENT_TOKEN". Empty: any
