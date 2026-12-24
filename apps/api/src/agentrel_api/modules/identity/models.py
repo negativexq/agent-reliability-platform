@@ -69,6 +69,15 @@ class ConsoleSession(IdMixin, CreatedMixin, Base):
     user_agent: Mapped[str | None] = mapped_column(String(300))
 
 
+class SignInFailures(Base):
+    """Failed sign-ins of one email or one address in the current window (identity/throttle.py)."""
+
+    __tablename__ = "sign_in_failures"
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)  # a hash: neither is kept in clear
+    failures: Mapped[int] = mapped_column(Integer)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class AccessLink(IdMixin, CreatedMixin, Base):
     """A single-use link an admin hands to a person: an **invite** to join the workspace with a
     role, or a **password** link for an existing member to set or reset their password. Only the

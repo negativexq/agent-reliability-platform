@@ -75,11 +75,12 @@ the ability to promote a release.
 | T54 | A backend that checks capability tokens is broken into and makes its own | With `token_key_file` the gateway signs tokens with Ed25519 and the backend holds the public key only; a backend takes the kind of token its key is for | implemented + tested; the shared key (`token_key`) still works and still allows it |
 | T55 | A limit per session that breaks when gateways run on several machines, or when their shared state is lost | One PostgreSQL transaction per decision, committed before the call goes out; no answer from the database means no call ([ADR-0046](../adr/0046-sessions-in-postgresql.md)) | implemented + tested with three processes and a database killed during the race; a failover was not tried |
 | T56 | A tool, or whoever controls its server, filling the gateway's memory with an endless answer | An answer is counted while it is read and cut off at `max_response_bytes` (5 MB), after decompression; the receipt says that the call was made | implemented + tested |
+| T57 | Guessing a password: many guesses at once, spread over API replicas, or one address at many accounts | Counted in PostgreSQL before the password is looked at: 10 per email and 100 per address in ten minutes; a client cannot choose its address with a header (ADR-0026) | implemented + tested; many addresses at one account end at the limit per email, which also locks out its owner |
 
 ## Known limitations
 - Deployment worker has root-equivalent Docker access; no image signature verification;
   rollback does not undo business side effects or migrations.
-- No SSO (OIDC/SAML not planned). Sign-in is throttled; there is no general rate limiting.
+- No SSO (OIDC/SAML not planned). Sign-in is throttled per email and address; there is no general rate limiting.
 - The release signing key comes from the environment unless it is kept in Vault or OpenBao (ADR-0042). Whoever has it can also sign an empty
   list of withdrawals.
 - The audit log is tamper-evident, not tamper-proof (ADR-0033). Runs, results and releases are not chained.

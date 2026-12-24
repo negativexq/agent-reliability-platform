@@ -24,6 +24,7 @@ from agentrel_api.modules.deployments import service as deployments
 from agentrel_api.modules.evaluations import service as evaluations
 from agentrel_api.modules.gateways import health as gateway_health
 from agentrel_api.modules.identity import ending as key_ending
+from agentrel_api.modules.identity import throttle
 from agentrel_api.modules.judges import service as judges
 from agentrel_api.modules.monitoring import honey
 from agentrel_api.modules.monitoring import service as monitoring
@@ -42,7 +43,8 @@ class Handler:
 
 
 def handle_job_sweep(_: ClaimedJob) -> None:
-    """Deletes finished jobs past `job_retention_days`, one transaction per batch."""
+    """Deletes finished jobs past `job_retention_days`, one transaction per batch, and the counts of failed
+    sign-ins whose window is over."""
     days, total = get_settings().job_retention_days, 0
     while True:
         with session_scope() as db:
@@ -52,6 +54,8 @@ def handle_job_sweep(_: ClaimedJob) -> None:
             break
     if total:
         log.info("deleted %d finished jobs older than %d days", total, days)
+    with session_scope() as db:
+        throttle.prune(db)
 
 
 def handle_resume(_: ClaimedJob) -> None:

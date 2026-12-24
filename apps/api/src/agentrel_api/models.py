@@ -26,6 +26,7 @@ from agentrel_api.modules.identity.models import (
     ApiKey,
     ConsoleSession,
     Membership,
+    SignInFailures,
     User,
     Workspace,
 )
@@ -85,6 +86,7 @@ __all__ = [
     "AccessLink",
     "ApiKey",
     "ConsoleSession",
+    "SignInFailures",
     "Membership",
     "User",
     "Workspace",

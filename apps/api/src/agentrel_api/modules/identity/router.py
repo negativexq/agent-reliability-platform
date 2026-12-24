@@ -7,9 +7,6 @@ People sign in with an email and password, or with an API key they already have.
 
 import contextlib
 import secrets
-import threading
-import time
-from collections import deque
 from datetime import timedelta
 from typing import Any, Literal
 from uuid import UUID
@@ -41,11 +38,12 @@ from agentrel_api.core.auth import (
 )
 from agentrel_api.core.config import get_settings
 from agentrel_api.core.db import get_db, utcnow
-from agentrel_api.core.errors import AppError, Conflict, Forbidden, NotFound, Unauthorized, ValidationFailed
+from agentrel_api.core.errors import Conflict, Forbidden, NotFound, Unauthorized, ValidationFailed
 from agentrel_api.core.passwords import verify_password
 from agentrel_api.modules.agents.models import Agent
 from agentrel_api.modules.audit.service import record
 from agentrel_api.modules.gateways.models import Gateway
+from agentrel_api.modules.identity import throttle
 from agentrel_api.modules.identity.models import ApiKey, ConsoleSession, Membership, User, Workspace
 from agentrel_api.modules.tracing import pii_policy
 
@@ -76,40 +74,9 @@ def key_out(
     }
 
 
-# Failed sign-ins per email in this process: after MAX_FAILURES within WINDOW seconds, wait.
-# Ordered by the latest failure and bounded: anyone can send any number of made-up emails.
-MAX_FAILURES, WINDOW, MAX_TRACKED = 10, 600, 10_000
-_failures: dict[str, deque[float]] = {}
-_failures_lock = threading.Lock()
-
-
-def _recent_failures(email: str, now: float) -> int:
-    with _failures_lock:
-        return sum(now - t <= WINDOW for t in _failures.get(email, ()))
-
-
-def _note_failure(email: str, now: float) -> None:
-    with _failures_lock:
-        times = _failures.pop(email, None) or deque(maxlen=MAX_FAILURES)
-        times.append(now)
-        _failures[email] = times
-        while len(_failures) > MAX_TRACKED or now - next(iter(_failures.values()))[-1] > WINDOW:
-            del _failures[next(iter(_failures))]
-
-
-def _forget_failures(email: str) -> None:
-    with _failures_lock:
-        _failures.pop(email, None)
-
-
 # Expired or revoked sessions are kept this long (for `/me` and the audit trail), then deleted
 # when their user next signs in.
 SESSION_RETENTION = timedelta(days=1)
-
-
-class TooManyAttempts(AppError):
-    status_code = 429
-    code = "too_many_attempts"
 
 
 class SignIn(BaseModel):
@@ -192,9 +159,8 @@ def sign_in(
 ) -> dict[str, Any]:
     _refuse_foreign_origin(request)
     email = body.email.strip().lower()
-    now = time.monotonic()
-    if _recent_failures(email, now) >= MAX_FAILURES:
-        raise TooManyAttempts("Too many failed sign-ins for this email. Try again in a few minutes.")
+    address = throttle.address_of(request)
+    throttle.attempt(db, email, address)
     user = db.scalar(select(User).where(func.lower(User.email) == email))
     membership = (
         db.scalar(select(Membership).where(Membership.user_id == user.id).order_by(Membership.created_at))
@@ -202,9 +168,8 @@ def sign_in(
         else None
     )
     if not verify_password(body.password, user.password_hash if user else None) or membership is None:
-        _note_failure(email, now)
         raise Unauthorized("Wrong email or password.")
-    _forget_failures(email)
+    throttle.succeeded(db, email, address)
     assert user is not None  # verify_password fails without a stored hash
     session = _open_session(db, request, response, membership.workspace_id, user.id)
     p = Principal(membership.workspace_id, user.id, user.email, membership.role, None, session_id=session.id)

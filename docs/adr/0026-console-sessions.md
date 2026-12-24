@@ -55,4 +55,7 @@ exporters. It is the wrong one to leave in a browser.
   (`DELETE /api/v1/auth/sessions/{id}`) or all but the current one
   (`POST /api/v1/auth/sessions/revoke-others`); both are audited. Nobody sees or ends another
   person's sessions: an admin cuts someone off by revoking their keys or membership.
+- Guessing is limited to ten failures per email and 100 per address in ten minutes (since 2026-12-24 in PostgreSQL, before that in
+  the memory of each API process). An attempt is counted before its password is looked at, so guesses sent at once do not slip
+  through together. The email and address are kept as a hash, until an hour after the window at most.
 - Not done: OIDC/SSO (not planned, decided 2026-12-04).

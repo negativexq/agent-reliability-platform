@@ -92,8 +92,8 @@ Stated plainly so nobody mistakes them for features.
   states them. The second can be [tried](adr/0045-no-way-around-the-gateway.md); the first cannot be checked.
 - **The try for a way around the gateway knows only what it is told**
   ([ADR-0045](adr/0045-no-way-around-the-gateway.md)): the gateway's upstreams and the addresses in `boundary.also`. It opens TCP
-  connections. A way out through DNS, or through a service nobody named, is not found. The isolated Docker network was tried
-  on a Mac with stand-in images and not with the platform's own image or on Linux, and the Kubernetes policy in the guide was not tried at all.
+  connections. A way out through DNS, or through a service nobody named, is not found. The isolated Docker network is
+  tried with the platform's own image at each push, on Linux. The Kubernetes policy in the guide was not tried at all.
 - **Several gateways of one agent need a shared disk or a PostgreSQL** ([ADR-0041](adr/0041-several-gateways-one-session.md),
   [ADR-0046](adr/0046-sessions-in-postgresql.md)). Without `shared_dir` or `shared_db` each process counts a session for itself: two gave 60 of 60 sessions a second refund. A finding
   says so, for gateways registered as copies of each other. Two registered apart are compared only once a session went
@@ -375,9 +375,10 @@ Stated plainly so nobody mistakes them for features.
   `AGENTREL_ATTESTATION_KEY` it is chained but not signed. The last hour is never signed yet, entries
   from before migration 0041 were chained as they were, and other tables are not in the chain. A
   complete rewrite shows only against a checkpoint kept outside the platform.
-- **Sign-in throttling is per email and per API process.** Ten failures in ten minutes lock an email
-  for the rest of that window. The count is kept in memory, for the 10,000 emails that failed last:
-  a restart forgets it, and two replicas count separately. There is no limit per address.
+- **Somebody who wants to can keep an account from signing in with its password**: ten wrong passwords in ten minutes lock the email
+  for the rest of that window, whoever sent them. Sessions that are open stay open, and an API key still signs in. Guesses from
+  one address are limited too (100 in ten minutes), but behind a proxy only if `FORWARDED_ALLOW_IPS` names it ([how](../SECURITY.md)). Many
+  addresses together are not seen as one. There is no general rate limit on the API.
 - **Single-node worker scheduling**: no autoscaling and no per-workspace quotas. Claims are
   fair between workspaces at the same priority (the one with fewest running jobs goes next), but
   one workspace can still use every worker while no other workspace has work queued, and a

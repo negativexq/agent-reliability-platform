@@ -27,7 +27,9 @@ repository. To serve others:
 2. Use a database of your own with its own password, not reachable from outside.
 3. Put a proxy with TLS in front of the console, and set `AGENTREL_SESSION_COOKIE_SECURE=true` and
    `AGENTREL_CORS_ORIGINS`. Production does not start until the first is set: behind a proxy the API sees
-   plain HTTP and would leave `Secure` out.
+   plain HTTP and would leave `Secure` out. Give the API process `FORWARDED_ALLOW_IPS` with the addresses of your
+   proxies, and never `*`: else it cannot tell clients apart, and guesses at passwords are limited per
+   account only. The console's own nginx is one of these proxies when it is in front of the API.
 4. Set `AGENTREL_ALLOWED_AGENT_HOSTS` and `AGENTREL_ALLOWED_MODEL_HOSTS` to the hosts you mean.
 5. Set `AGENTREL_ATTESTATION_KEY`, keep it away from the database, and store a checkpoint of the audit log
    outside the platform ([how](docs/guides/audit-log.md)).
