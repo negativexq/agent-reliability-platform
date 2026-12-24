@@ -36,7 +36,7 @@ from typing import Any, Literal
 
 from agentrel_guardrails import receipts as rc
 from agentrel_guardrails.approvals import ApprovalError, binding_digest, check_consumable, effective_status
-from agentrel_guardrails.tokens import TokenError
+from agentrel_guardrails.tokens import CheckerKey, TokenError
 from agentrel_guardrails.tokens import verify as verify_token
 from fastapi import FastAPI, Header, HTTPException, Query, Response
 from fastapi.responses import JSONResponse
@@ -190,9 +190,13 @@ def _refresh(a: dict[str, Any]) -> dict[str, Any]:
     return a
 
 
-def _token_key() -> bytes | None:
-    raw = os.environ.get("CS_GATEWAY_TOKEN_KEY", "")
-    return raw.encode() if len(raw) >= 16 else None
+def _token_keys() -> list[CheckerKey]:
+    """The gateway's public key, which only checks tokens, and the key the in-agent versions share."""
+    shared, public = os.environ.get("CS_GATEWAY_TOKEN_KEY", ""), os.environ.get("CS_GATEWAY_TOKEN_PUBLIC_KEY")
+    return [
+        *([rc.load_public_key(public)] if public else []),
+        *([shared.encode()] if len(shared) >= 16 else []),
+    ]
 
 
 def _security_event(s: dict[str, Any], kind: str, tool: str, detail: str, **extra: Any) -> None:
@@ -446,13 +450,13 @@ def _check_token(
 ) -> None:
     """Strict mode: the call must carry a valid, unused gateway capability token for exactly
     these arguments and this sandbox."""
-    key = _token_key()
-    if key is None:
+    keys = _token_keys()
+    if not keys:
         _security_event(s, "enforcement_unavailable", tool, "token key not configured")
         raise HTTPException(503, "gateway token verification is not configured (fail closed)")
     try:
         verify_token(
-            key,
+            keys,
             token,
             tool=tool,
             args=body.model_dump(exclude_unset=True),  # exactly what the caller sent

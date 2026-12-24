@@ -19,7 +19,7 @@ from jsonschema import Draft202012Validator
 from agentrel_guardrails import injection, pii
 from agentrel_guardrails.approvals import ApprovalError, binding_digest, check_consumable, effective_status
 from agentrel_guardrails.policy import TAINTS, Constraint, GuardrailPolicy, ToolPolicy, policy_digest
-from agentrel_guardrails.tokens import args_digest, issue
+from agentrel_guardrails.tokens import IssuerKey, args_digest, issue
 from agentrel_guardrails.values import number, same_as
 
 _SAFE_SEGMENT = re.compile(r"^[\w\-.:]{1,128}$")
@@ -168,7 +168,7 @@ def approval_status(approval: dict[str, Any], digest: str) -> tuple[str, str, st
 
 
 class GuardrailEngine:
-    def __init__(self, policy: GuardrailPolicy, token_key: bytes | None = None):
+    def __init__(self, policy: GuardrailPolicy, token_key: IssuerKey | None = None):
         self.policy = policy
         self.token_key = token_key
         self.ref = f"{policy.id}@{policy_digest(policy)}"

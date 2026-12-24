@@ -287,7 +287,10 @@ class GatewayConfig(_Strict):
     max_request_bytes: int = Field(default=5 * 1024 * 1024, gt=0)
     # how often calls of unknown outcome are looked up in the system of record (`reconcile`)
     reconcile_s: float = Field(default=30, gt=0)
-    token_key: str | None = Field(default=None, description="env:NAME of the capability token key")
+    # what the capability tokens of critical calls are made with: a file with an Ed25519 seed, of which the
+    # backends get the public key, or env:NAME of a key that they share
+    token_key_file: str | None = None
+    token_key: str | None = Field(default=None, description="env:NAME")
     token_header: str = "X-Gateway-Token"
     platform: Platform | None = None
     agents: list[AgentCredential] = Field(min_length=1)
@@ -334,6 +337,8 @@ class GatewayConfig(_Strict):
             route = self.tools.get(source.tool)
             if source.tool not in seen or (route is not None and route.method != "GET"):
                 raise ValueError(f"fact {path!r}: {source.tool!r} is not a GET route or an MCP tool")
+        if self.token_key is not None and self.token_key_file is not None:
+            raise ValueError("give token_key or token_key_file, not both")
         if self.shared_dir is not None:
             if self.path(self.shared_dir).resolve() == self.path(self.spool_dir).resolve():
                 raise ValueError("shared_dir is for every gateway, spool_dir for this one: give two folders")

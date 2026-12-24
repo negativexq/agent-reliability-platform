@@ -47,6 +47,7 @@ from agentrel_guardrails import (
 from agentrel_guardrails import receipts as rc
 from agentrel_guardrails.approvals import effective_status
 from agentrel_guardrails.engine import UNKNOWN_TENANT
+from agentrel_guardrails.tokens import IssuerKey
 from agentrel_guardrails.tokens import issue as issue_token
 from agentrel_guardrails.vault import Signer, SignerUnavailable, VaultSigner
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -148,6 +149,16 @@ def signing_key(config: GatewayConfig) -> Signer:
         )
     except ValueError as exc:
         raise ConfigError(f"signing: {exc}") from exc
+
+
+def _token_key(config: GatewayConfig) -> IssuerKey | None:
+    if config.token_key_file is not None:
+        return load_signing_key(config.path(config.token_key_file))
+    raw = resolve(config.token_key).encode() if config.token_key else None
+    if raw is not None and len(raw) < 16:
+        # without a key critical calls would go out with no token, and nobody would be told
+        raise ConfigError("token_key is shorter than 16 bytes")
+    return raw
 
 
 def write_signing_key(path: str | os.PathLike[str]) -> str:
@@ -292,11 +303,7 @@ class ToolGateway:
     ):
         self.config = config
         self.upstream_transport, self.platform_transport = upstream_transport, platform_transport
-        raw_token_key = resolve(config.token_key).encode() if config.token_key else None
-        if raw_token_key is not None and len(raw_token_key) < 16:
-            # without a key critical calls would go out with no token, and nobody would be told
-            raise ConfigError("token_key is shorter than 16 bytes")
-        self.token_key = raw_token_key
+        self.token_key = _token_key(config)
         self.engine = GuardrailEngine(
             load_policy(config.path(config.policy).read_text()), token_key=self.token_key
         )
