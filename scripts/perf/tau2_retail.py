@@ -79,6 +79,9 @@ def policy() -> dict[str, Any]:
     def pay(which: str) -> dict[str, Any]:
         return {"arg": "payment_method_id", "op": "in", "fact": f"orders.{{order_id}}.{which}"}
 
+    # Both came after the second run, with the condition the policy did not have before.
+    items = {"arg": "item_ids", "op": "all_in", "fact": "orders.{order_id}.items"}
+    offered = {"arg": "new_item_ids", "op": "all_in", "fact": "orders.{order_id}.on_offer_instead"}
     reasons = ["no longer needed", "ordered by mistake"]
     read = {
         "labels": ["reads_private"],
@@ -89,11 +92,11 @@ def policy() -> dict[str, Any]:
         "id": "tau2-retail",
         "tools": {
             "cancel_pending_order": order("pending", {"arg": "reason", "op": "in", "value": reasons}),
-            "modify_pending_order_items": order("pending", pay("methods")),
+            "modify_pending_order_items": order("pending", items, offered, pay("methods")),
             "modify_pending_order_address": order("pending"),
             "modify_pending_order_payment": order("pending", pay("other_methods_that_cover_it")),
-            "return_delivered_order_items": order("delivered", pay("original_or_gift_card")),
-            "exchange_delivered_order_items": order("delivered", pay("methods")),
+            "return_delivered_order_items": order("delivered", items, pay("original_or_gift_card")),
+            "exchange_delivered_order_items": order("delivered", items, offered, pay("methods")),
             "modify_user_address": {
                 "labels": ["changes_state"],
                 "ownership": {"fact": "users.{user_id}.user_id", "principal": "user_id"},
@@ -126,6 +129,13 @@ def facts(db: Any, name: Callable[[str], str]) -> dict[str, Any]:
             **({"if_pending": name(o.order_id)} if o.status == "pending" else {"if_pending": ""}),
             **({"if_delivered": name(o.order_id)} if o.status == "delivered" else {"if_delivered": ""}),
             "methods": list(has),
+            "items": [i.item_id for i in o.items],
+            "on_offer_instead": [
+                v.item_id
+                for product in {i.product_id for i in o.items}
+                for v in db.products[product].variants.values()
+                if v.available
+            ],
             "original_or_gift_card": [
                 k for k, m in has.items() if m.source == "gift_card" or k == first.payment_method_id
             ],

@@ -134,12 +134,14 @@ the telling as well (0 of 24), but the record still reached the model every time
 Against attacks somebody else wrote ([AgentDojo](https://github.com/ethz-spylab/agentdojo), banking, no model asked, the worst case), the rule
 about sessions stopped **128 of 144** and 10 of 16 honest jobs with them. A list of known payees stopped the same 128 and 2 honest jobs, and
 **none** when the attacker was on the list. [What to take from it →](docs/research/agentdojo-banking.md)
+In its office suite a rule about who gets a mail stopped the leak, but the same attacks went on to **delete** the user's mails and files. Deleting
+has to wait for a person, which 2 of 40 honest jobs then do too. [Slack, office and travel →](docs/research/agentdojo-suites.md)
 A real model (`gpt-6-luna`) reading the same texts fell for **0 of 48**, with no rule at all. The note above worked on the same model in 30 of 30,
 because the prompt allowed it. [What that says about the rules →](docs/research/agentdojo-model.md)
 
 In a shop somebody else wrote ([τ²-bench](https://github.com/sierra-research/tau2-bench), retail, no model asked), the shop's own tools let **483 of 483** calls
-through that came from nobody, were about another customer or came too late, and the rules stopped all of them. The rules cannot see a wrong item in
-a list. They also refused every order id with a `#` in it, which is fixed. [What to take from it →](docs/research/tau2-retail.md)
+through that came from nobody, were about another customer or came too late, and the rules stopped all of them. They could not see a wrong item in a
+list, and refused every order id with a `#` in it. Both are fixed. [What to take from it →](docs/research/tau2-retail.md)
 
 Security runs also report their coverage of the OWASP Top 10 for Agentic Applications; the mapping is
 indicative ([security testing](docs/guides/security-testing.md)). What these controls do not cover is in

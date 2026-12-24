@@ -40,6 +40,10 @@ their tool gateway, and the platform uses the same engine for policy validation 
   blocks unless the condition says so. The policy is accepted only when the tool's schema refuses arguments it does not list,
   because a value under another name would pass the rule and could still reach the tool. Found with
   [AgentDojo's banking suite](../research/agentdojo-banking.md).
+- **A condition about a list says "all" or "at least one is not"** (`all_in`, `not_all_in`, 2026-12-25). There is no switch that puts
+  "each" in front of the other operators, because `each` with `not_in` would mean "all are new" to some and "one is new" to others, and in an
+  approval the first lets a stranger through next to a colleague. An empty list is unknown and blocks. Found with
+  [AgentDojo's office suite](../research/agentdojo-suites.md).
 - **Injection detection is a heuristic signal** (Turkish and English patterns). It is
   recorded and can escalate, but it never authorizes anything. Authorization does not depend
   on detecting the attack.

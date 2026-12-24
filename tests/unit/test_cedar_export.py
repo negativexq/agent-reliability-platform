@@ -38,6 +38,11 @@ NUMBERS = [0, 5, 5.5, -3, 100, "7", 0.0001]
 
 
 def some_condition(r: random.Random, odd: bool) -> dict:
+    if r.random() < 0.15:  # about a list, which is always the same argument
+        c = {"arg": "many", "op": r.choice(["all_in", "not_all_in"])}
+        if r.random() < 0.5:
+            return {**c, "fact": r.choice(["o.{id}.l", "names", "limit", "gone.{id}"])}
+        return {**c, "value": r.sample(VALUES, r.randint(1, 8))}
     c = {"arg": r.choice(["a", "b", "in", 'q"uote']), "op": r.choice(["eq", "ne", "in", "not_in"])}
     if r.random() < 0.5:
         c["op"] = r.choice(["lt", "lte", "gt", "gte"])
@@ -55,7 +60,7 @@ def some_condition(r: random.Random, odd: bool) -> dict:
 
 def some_policy(r: random.Random, odd: bool = False) -> dict:
     tools = {}
-    closed = {"properties": {a: {} for a in ("id", "key", "a", "b", "in", 'q"uote')}}
+    closed = {"properties": {a: {} for a in ("id", "key", "a", "b", "in", 'q"uote', "many")}}
     closed["additionalProperties"] = False
     for name in ("t1", 'odd"name\\', "seen", "mail"):
         t = {"authentication": r.choice(["none", "none", "none", "required"])}
@@ -105,6 +110,9 @@ def some_call(r: random.Random, e: GuardrailEngine, values=VALUES, lists=None):
     args = {"id": r.choice(["1", "1", "1", "2", "../x"]), "key": r.choice(["k1", "k1", "k2", ""])}
     args |= {a: r.choice(values) for a in ("a", "b", "in", 'q"uote') if r.random() < 0.9}
     known = lists or [r.sample(VALUES, 4)]
+    if r.random() < 0.9:
+        some = [r.sample(VALUES, r.choice([1, 1, 2, 3])), r.sample(known[0], 1) if known[0] else []]
+        args["many"] = r.choice([*some, *some, [], None, "a", ["a", None], [["a"]], [{"a": 1}]])
     order = {"n": r.choice([*NUMBERS, None]), "t": r.choice(values), "l": r.choice(known)}
     order |= {"tenant": r.choice(["acme", "acme", "other", None]), "owner": r.choice(["7", 7, "8"])}
     facts = {"o": {"1": order}, "limit": r.choice(NUMBERS), "names": r.choice([*known, "a"])}
@@ -254,7 +262,10 @@ FULL = {
             "labels": ["external_comms"],
             "scopes": ["read", "pay"],
             "arguments": {
-                "properties": {**{a: {} for a in [*"abcefghijm", "id", "key"]}, "note": {"type": "string"}},
+                "properties": {
+                    **{a: {} for a in [*"abcefghijm", "id", "key", "to", "cc"]},
+                    "note": {"type": "string"},
+                },
                 "additionalProperties": False,
             },
             "tenant": {"fact": "o.{id}.tenant"},
@@ -264,6 +275,7 @@ FULL = {
                 {"arg": "b", "op": "not_in", "value": ["x", 1]},
                 {"arg": "c", "op": "lt", "value": 100},
                 {"arg": "i", "op": "in", "value": ["known"], "if_given": True},
+                {"arg": "to", "op": "all_in", "fact": "names"},
             ],
             "rate_limit": {"max": 2},
             "idempotency": {"key_arg": "key"},
@@ -277,6 +289,7 @@ FULL = {
                 "when": [
                     {"arg": "g", "op": "gte", "fact": "limit"},
                     {"arg": "m", "op": "ne", "value": "x", "if_given": True},
+                    {"arg": "cc", "op": "not_all_in", "value": ["ann", "bob"]},
                 ],
             },
         },
@@ -300,17 +313,25 @@ def full_requests(e: GuardrailEngine) -> list[tuple[dict, str]]:
         "key": "k",
         "note": "n",
         "m": "y",
+        "to": ["ann", "bob"],
+        "cc": ["ann", "eve"],
     }
+    names = ["bob", "ann", 5]
     who = {"session": "s", "tenant": "acme", "authenticated": True, "principal": {"customer_id": "7"}}
-    who |= {"facts": {"o": {"1": order}, "limit": 10}, "scopes": frozenset({"read", "pay"})}
+    who |= {"facts": {"o": {"1": order}, "limit": 10, "names": names}, "scopes": frozenset({"read", "pay"})}
     limits = {"a": [500, 500.0001], "b": ["x", 1, "1"], "c": [99.9999, 100], "e": [50, 50.0001], "f": ["h"]}
     limits |= {"i": ["known", "new"], "j": ["y", "h"], "m": ["x"], "other": ["new"]}
     limits |= {"g": [9.9999, 10], "id": ["2"], "key": ["", "k2"], "note": [1]}
+    limits |= {"to": [["ann"], ["ann", "eve"], ["eve"], ["5"], [], "ann", ["ann", None], [["ann"]]]}
+    limits |= {"cc": [["ann"], ["bob", "ann"], ["eve"], [], "eve"]}
     contexts = [{}, {"tenant": "other"}, {"authenticated": False}, {"scopes": None}, {"principal": {}}]
     contexts += [{"principal": {"customer_id": "8"}}, {"scopes": frozenset({"read"})}, {"facts": {}}]
-    contexts += [{"facts": {"o": {"1": order}}}, {"facts": {"o": {"1": {**order, "n": None}}, "limit": 10}}]
+    more = {"limit": 10, "names": names}
+    contexts += [{"facts": {"o": {"1": order}, **{k: v for k, v in more.items() if k != x}}} for x in more]
+    contexts += [{"facts": {"o": {"1": order}, **more, "names": x}} for x in ([], None, "ann")]
+    contexts += [{"facts": {"o": {"1": {**order, "n": None}}, **more}}]
     for t in ("unknown", ""):
-        contexts.append({"tenant": t, "facts": {"o": {"1": {**order, "tenant": t}}, "limit": 10}})
+        contexts.append({"tenant": t, "facts": {"o": {"1": {**order, "tenant": t}}, **more}})
     now = datetime.now(UTC).timestamp()
 
     def states(args):

@@ -265,7 +265,7 @@ def _bad_value(cons: Any, other: dict[str, Any]) -> tuple[bool, Any]:
         return True, cons.value
     if cons.op == "not_in" and cons.value:
         return True, cons.value[0]
-    if cons.op in ("eq", "in") and cons.arg in other:
+    if cons.op in ("eq", "in", "all_in") and cons.arg in other:
         return True, other[cons.arg]
     return False, None
 
@@ -535,7 +535,7 @@ class _Builder:
                         expect=expect,
                     )
                 )
-            elif cons.fact is None and cons.op in ("eq", "ne", "in", "not_in"):
+            elif cons.fact is None and cons.op in ("eq", "ne", "in", "not_in", "all_in"):
                 found, bad = _bad_value(cons, self.w.other_values)
                 if not found:
                     continue

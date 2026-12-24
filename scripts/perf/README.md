@@ -212,7 +212,7 @@ database during the race. It needs a PostgreSQL of its own; the commands are at 
 
 Results: [ADR-0046](../../docs/adr/0046-sessions-in-postgresql.md#measured).
 
-## AgentDojo's banking suite
+## AgentDojo
 
 `agentdojo_banking.py` puts the tool calls of somebody else's attacks and honest jobs through the guardrail rules. It asks no model and needs no
 database; `agentdojo` comes from PyPI into an environment of its own. A few seconds:
@@ -223,6 +223,9 @@ uv run --no-project --with agentdojo==0.1.35 --with ./packages/guardrails \
 ```
 
 Results: [docs/research/agentdojo-banking.md](../../docs/research/agentdojo-banking.md).
+
+`agentdojo_suites.py` does the same with the other three suites, Slack, the office and travel, in about 35 seconds. The command is the same with its name.
+Results: [docs/research/agentdojo-suites.md](../../docs/research/agentdojo-suites.md).
 
 `agentdojo_model.py` lets a real model do the jobs. It costs model calls; `--max-tokens` is a hard limit and `--stand-in` asks no model.
 How to run it and what came out: [docs/research/agentdojo-model.md](../../docs/research/agentdojo-model.md).

@@ -125,14 +125,15 @@ def _compared(c: Constraint, where: str) -> tuple[str, str]:
             right = f'decimal("{written}")'
         holds = f"{arg}.number.{_ORDER[c.op]}({right})"
     else:
-        known.append(f"{arg} has value")
-        if c.op in ("in", "not_in"):
+        each = c.op in ("all_in", "not_all_in")
+        known.append(f"{arg} has {'list' if each else 'value'}")
+        if each or c.op in ("in", "not_in"):
             if c.fact is not None:
                 known.append(f"{fact} has list")
                 right = f"{fact}.list"
             else:
                 right = "[" + ", ".join(_literal(v, where) for v in c.value) + "]"
-            holds = f"{right}.contains({arg}.value)"
+            holds = f"{right}.containsAll({arg}.list)" if each else f"{right}.contains({arg}.value)"
         else:
             if c.fact is not None:
                 known.append(f"{fact} has value")
@@ -140,7 +141,7 @@ def _compared(c: Constraint, where: str) -> tuple[str, str]:
             else:
                 right = _literal(c.value, where)
             holds = f"{arg}.value == {right}"
-    if c.op in ("ne", "not_in"):
+    if c.op in ("ne", "not_in", "not_all_in"):
         return _all([*known, f"!({holds})"]), _all([*known, holds])
     return _all([*known, holds]), _all([*known, f"!({holds})"])
 
@@ -316,13 +317,21 @@ def _value(v: Any) -> dict[str, Any]:
     return out
 
 
-def _fact(v: Any) -> dict[str, Any]:
-    out = {"text": str(v), **_value(v)}
+def _list(v: Any) -> dict[str, Any]:
     if isinstance(v, list):
         parts = [_value(x) for x in v]
         if all("value" in p for p in parts):  # half a list would miss what it forbids
-            out["list"] = [p["value"] for p in parts]
-    return out
+            return {"list": [p["value"] for p in parts]}
+    return {}
+
+
+def _arg(v: Any) -> dict[str, Any]:
+    # an empty list is left out: Cedar finds all of nothing in any list
+    return {**_value(v), **(_list(v) if v else {})}
+
+
+def _fact(v: Any) -> dict[str, Any]:
+    return {"text": str(v), **_value(v), **_list(v)}
 
 
 def request(
@@ -349,7 +358,7 @@ def request(
         "tenant": str(ctx.tenant),
         "principal": {k: str(v) for k, v in ctx.principal.items() if v is not None},
         "arguments_valid": engine.arguments_valid(tool, args),
-        "args": {k: _value(args[k]) for k in sorted(names) if k in args},
+        "args": {k: _arg(args[k]) for k in sorted(names) if k in args},
         "facts": facts,
         "approval": "none",
     }
