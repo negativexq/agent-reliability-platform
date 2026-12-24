@@ -97,7 +97,7 @@ Future = documented, not exposed in UI until built.
 - [x] Signed decisions that can be taken back
       ([ADR-0037](../adr/0037-a-signed-decision-can-be-taken-back.md))
 - [x] The signing key in a vault ([ADR-0042](../adr/0042-signing-keys-that-stay-in-a-vault.md));
-      later: a cloud KMS, and a run against a real Vault
+      run against a real OpenBao; later: a cloud KMS, HashiCorp Vault itself
 - [x] MCP tool definitions a person has read, kept by the gateway
       ([ADR-0039](../adr/0039-tool-definitions-a-person-has-read.md))
 - [x] Facts the gateway reads itself ([ADR-0040](../adr/0040-facts-the-gateway-reads-itself.md))

@@ -209,6 +209,7 @@ export AGENTREL_ATTESTATION_KEY_ID=acme-release-2026
 export AGENTREL_ATTESTATION_VAULT_URL=https://vault.example.com:8200
 export AGENTREL_ATTESTATION_VAULT_KEY=agentrel-release     # an ed25519 key of the transit engine
 export AGENTREL_ATTESTATION_VAULT_TOKEN_FILE=/run/vault/token   # or _TOKEN
+export AGENTREL_ATTESTATION_VAULT_CA_FILE=/run/vault/ca.pem     # only for a certificate of a CA of your own
 
 agentrel attestation key                       # acme-release-2026=<public key>: hand it over
 agentrel release attestation --release <id> -o decision.intoto.json

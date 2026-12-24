@@ -18,6 +18,8 @@ calls and without a new dependency.
   key, a wrong version or a wrong answer shows at once.
 - **A key that can be given out is refused** (`exportable`, `allow_plaintext_backup`). It would not be better than a file.
 - **The version is fixed** (`key_version`). A rotated key is another key: register its public half, then change the number.
+- **A retired version and a derived key are refused at the start**, with the reason. The vault only answers 500 for the first.
+- **A certificate of a CA of your own** is trusted when it is named (`ca_file`), and then only that CA.
 - **The token** comes from the environment or from a file that the vault's agent renews, which is read for each request.
   It is sent to the configured address only; a redirect is not followed.
 
@@ -40,12 +42,52 @@ When the vault does not answer, it is asked three times. Then:
   and the vault's own log shows each use.
 - End users in receipts are hashed with a secret that is not the signing key (`user_key`).
 - `custody` stays the operator's word. The platform sees a public key and cannot tell where the other half is.
-- **Tried against a stand-in that follows the API documentation, not against a real Vault.** The check at the start is there
-  for what the stand-in gets wrong.
+- **Whether the key can be given out is looked at when the gateway or the platform starts.** An administrator of the vault can
+  allow it later, and nothing notices until the next start. The vault's own log shows it.
+
+## Tried against a real one
+
+First there was only a stand-in written from the API documentation. On 2026-12-24 it was OpenBao 2.7.4, set up as in
+production: TLS from a CA of its own, raft storage, sealed at the start, a token with the two rights the guide names, and an
+audit log. **HashiCorp Vault itself was not tried**, nor a cluster of several nodes.
+
+What had been built worked. The stand-in had hidden three things, which are corrected:
+
+| | Before | Now |
+|---|---|---|
+| A certificate of a private CA | "cannot be reached: URLError", and no setting for it | says that it is not trusted, and `ca_file` |
+| A version that was retired (`min_encryption_version`) | read as an outage, asked three times | refused at the start, with the reason |
+| A `derived` key | "the public key cannot be read" | refused, with the reason |
+
+A gateway process was then run with it, and the vault was taken away in four ways:
+
+| | |
+|---|---|
+| Sealed, or the token taken back | Calls refused. They went on by themselves about 4 s after it was put right |
+| The token in the file replaced | Not noticed by the calls |
+| Restarted while calls came in | The gateway stopped, as decided above. Started again, it signed the one open call as of unknown outcome |
+| The version retired | Calls refused |
+
+All 508 receipts verified with the vault's public key, without a gap in the numbers. A call took 9.2 ms instead of 6.2 with a
+key file (median, on one laptop), and 16 callers at once got 157 calls a second instead of 200.
+
+`tests/integration/test_real_vault.py` asks a real OpenBao in CI at each push.
+
+### Why OpenBao
+
+It is the fork of Vault from before Vault's licence changed: [MPL 2.0, at the Linux
+Foundation](https://www.techtarget.com/searchitoperations/news/366563095/IBM-engineers-hatch-Linux-Foundation-HashiCorp-Vault-fork).
+So everybody can run the test, also in CI, without an account. The two calls used here are the same in both. It is what we test
+with and not what a user has to have.
+
+There is no standard for *which* product keeps the key. There is agreement on the rule: [SLSA](https://slsa.dev/spec/v1.0/requirements)
+wants the signing key in a system made for it, out of reach of the steps it vouches for. Cosign has
+[the same idea with several providers](https://docs.sigstore.dev/cosign/key_management/overview/), Vault, OpenBao and the clouds'
+own among them.
 
 ## Alternatives
 
-- **AWS KMS.** Signs with ed25519 too, but takes 4,096 bytes of a message at most, and a receipt can be longer. The format would
+- **AWS KMS.** Signs with ed25519 too ([since November 2025](https://aws.amazon.com/about-aws/whats-new/2025/11/aws-kms-edwards-curve-digital-signature-algorithm)), but takes 4,096 bytes of a message at most, and a receipt can be longer. The format would
   need a digest in between, which every verifier has to know.
 - **PKCS#11.** The way to an HSM directly. It needs a native library per vendor. Vault can sit in front of one.
 - **Sign batches.** One signature for many receipts would take the vault out of the way, and a receipt would no longer

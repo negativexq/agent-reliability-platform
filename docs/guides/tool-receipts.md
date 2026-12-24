@@ -163,9 +163,11 @@ signing:
 user_key: env:CS_USER_KEY        # end users are hashed with this, at least 16 characters
 ```
 
-Make the key with `vault write -f transit/keys/cs-gateway type=ed25519`; the token needs `read` on
+If its certificate is of a CA of your own, add `ca_file: company-ca.pem`. Make the key with
+`vault write -f transit/keys/cs-gateway type=ed25519` (or `bao write …`); the token needs `read` on
 `transit/keys/cs-gateway` and `update` on `transit/sign/cs-gateway`. `agentrel-gateway pubkey --config gateway.yaml` prints
-the public key to register. What happens when the vault is away:
+the public key to register. When the vault is away, `/health` answers 503 and calls are refused. `no_signer` goes away by itself.
+`stopped` means that a call was under way: the gateway has to be started again, so let whatever runs it do that on a 503. More:
 [ADR-0042](../adr/0042-signing-keys-that-stay-in-a-vault.md).
 
 **More than one gateway process.** Without this, each counts a session's calls for itself and a limit of one
