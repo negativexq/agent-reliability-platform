@@ -345,7 +345,7 @@ async def test_an_error_of_an_mcp_tool(env, monkeypatch, how, mode):  # noqa: F8
         if how == "result":
             text = [types.TextContent(type="text", text=said)]
             return types.CallToolResult(content=text, structured_content={"owner": "C-2002"}, is_error=True)
-        raise UpstreamError(how, said)
+        raise UpstreamError(how, said, unknown=how == "timeout")
 
     monkeypatch.setenv("CS_HELPDESK_CLIENT_SECRET", over_mcp.SECRET)
     gw, _ = over_mcp.make(env, {"get_refund_policy": {**READS, "answer": OWNER}}, mode=mode)

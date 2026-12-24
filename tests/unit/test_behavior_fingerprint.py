@@ -61,7 +61,8 @@ def test_behavior_must_name_literal_settings_of_the_target(extra, error):
 def test_a_target_without_behavior_keeps_its_config_reference():
     t = _target()
     before = t.model_dump(mode="json")
-    before.pop("behavior")
+    for later in ("behavior", "isolation"):  # fields that came after the first references were stored
+        before.pop(later)
     assert config_ref("tt", t) == f"tt@{sha256_digest(before)}"
 
 

@@ -3,6 +3,7 @@
     POST /tools/{tool}             {"arguments": {...}}  → the upstream's answer, or a refusal
     POST /mcp                      the same calls over MCP (streamable HTTP; mcp_server.py)
     POST /sessions/{id}/close      signs a close receipt with the calls seen in the session
+    GET, POST /boundary            what a probe has to try, and what it reached (boundary.py)
     GET  /health
 
 The agent sends `Authorization: Bearer <its credential>`, `X-Session-Id`, and, when it has
@@ -35,6 +36,11 @@ class CallBody(BaseModel):
     arguments: dict[str, Any] = Field(default_factory=dict)
 
 
+class ProbeBody(BaseModel):
+    check: str
+    reached: dict[str, bool]
+
+
 async def _every(seconds: float, job: Any) -> None:
     while True:
         await asyncio.sleep(seconds)
@@ -56,6 +62,8 @@ def create_app(gw: ToolGateway, *, background: bool = True) -> FastAPI:
             if gw.unresolved.count():
                 tasks.append(asyncio.create_task(gw.reconcile()))
             tasks.append(asyncio.create_task(_every(gw.config.reconcile_s, gw.reconcile)))
+            if gw.shared_db is not None:
+                tasks.append(asyncio.create_task(_every(gw.config.checkpoint_s, gw.shared_db.sweep)))
             if gw.config.signing.vault is not None:
                 tasks.append(asyncio.create_task(_every(SIGNER_RETRY_S, gw.ask_signer_again)))
             if gw.config.tool_definitions is not None:
@@ -69,19 +77,26 @@ def create_app(gw: ToolGateway, *, background: bool = True) -> FastAPI:
         if background and gw.config.platform is not None:
             with contextlib.suppress(Exception):
                 await gw.ship()
+        if gw.shared_db is not None:
+            await gw.shared_db.close()
 
     class ForAgents(APIRoute):
         """The credential is checked before the body is read: who has none makes the gateway read nothing."""
+
+        refuse = staticmethod(gw.unknown_agent)
 
         def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
             handle = super().get_route_handler()
 
             async def checked(request: Request) -> Response:
-                if (refused := gw.unknown_agent(request.headers)) is not None:
+                if (refused := self.refuse(request.headers)) is not None:
                     return Response(refused.body, status_code=refused.status, headers=refused.headers)
                 return await handle(request)
 
             return checked
+
+    class ForProbes(ForAgents):
+        refuse = staticmethod(gw.unknown_probe)
 
     app = FastAPI(
         title=f"agentrel-gateway {gw.config.gateway_id}",
@@ -100,7 +115,20 @@ def create_app(gw: ToolGateway, *, background: bool = True) -> FastAPI:
         a = await gw.close(session_id, request.headers)
         return Response(a.body, status_code=a.status, headers=a.headers)
 
+    probes = APIRouter(route_class=ForProbes)
+
+    @probes.get("/boundary")
+    async def begin_probe() -> Response:
+        a = await gw.begin_probe()
+        return Response(a.body, status_code=a.status, headers=a.headers)
+
+    @probes.post("/boundary")
+    async def end_probe(body: ProbeBody) -> Response:
+        a = await gw.end_probe(body.check, body.reached)
+        return Response(a.body, status_code=a.status, headers=a.headers)
+
     app.include_router(agents)
+    app.include_router(probes)
     app.router.routes.append(Route("/mcp", Endpoint(gw), methods=["GET", "POST", "DELETE"]))
 
     @app.get("/health")

@@ -3,6 +3,9 @@
                         [--mcp-server NAME=URL] [--mcp-issuer NAME=URL] [--subject-jwks URL]
 agentrel-gateway pin --config gateway.yaml [--check]   (writes what the MCP servers say about their
                         tools now, for a person to read; --check only compares)
+agentrel-gateway probe --gateway URL   (from the agent's network, with AGENTREL_PROBE_TOKEN: can the agent
+                        go around the gateway? exit code 0: no, 1: yes or not known, 2: not checked)
+agentrel-gateway forward --port P --to HOST:PORT   (the published port of an agent on an internal network)
 agentrel-gateway keygen --out gateway.key     (prints the public key to register)
 agentrel-gateway pubkey --key-file gateway.key
 
@@ -11,6 +14,7 @@ The flags override the file for one deployment (a container's paths, its upstrea
 
 import argparse
 import asyncio
+import contextlib
 import json
 import logging
 import sys
@@ -20,6 +24,7 @@ from typing import Any
 import yaml
 from agentrel_guardrails.receipts import public_key_b64
 
+from agentrel_gateway import boundary
 from agentrel_gateway.config import ConfigError, GatewayConfig, load_config
 from agentrel_gateway.mcp_client import McpUpstream, UpstreamError
 from agentrel_gateway.pins import GONE, Pins, definition, differs, dump, hidden, load
@@ -130,6 +135,12 @@ def main(argv: list[str] | None = None) -> int:
     pins.add_argument("--check", action="store_true", help="only compare; exit code 1 if one differs")
     pins.add_argument("--mcp-server", action="append", default=[], metavar="NAME=URL")
     pins.add_argument("--mcp-issuer", action="append", default=[], metavar="NAME=URL")
+    around = sub.add_parser("probe", help="try to go around the gateway, from the agent's network")
+    around.add_argument("--gateway", required=True, metavar="URL", help="as the agent calls it")
+    fwd = sub.add_parser("forward", help="pass connections on to one address")
+    fwd.add_argument("--host", default="0.0.0.0")  # noqa: S104 - a container's own; publish it on 127.0.0.1
+    fwd.add_argument("--port", type=int, required=True)
+    fwd.add_argument("--to", required=True, metavar="HOST:PORT")
     keygen = sub.add_parser("keygen", help="create a signing key file")
     keygen.add_argument("--out", required=True)
     pubkey = sub.add_parser("pubkey", help="print the public key of a signing key")
@@ -138,6 +149,21 @@ def main(argv: list[str] | None = None) -> int:
     which.add_argument("--config", help="the key this configuration signs with, also one in a vault")
     args = parser.parse_args(argv)
 
+    if args.cmd == "probe":
+        return boundary.probe(args.gateway)
+    if args.cmd == "forward":
+        host, _, port = args.to.rpartition(":")
+        if not host or not port.isdigit():
+            print("--to: give HOST:PORT", file=sys.stderr)
+            return 2
+
+        async def forever() -> None:
+            async with await boundary.forward(args.host, args.port, (host, int(port))) as server:
+                await server.serve_forever()
+
+        with contextlib.suppress(KeyboardInterrupt):
+            asyncio.run(forever())
+        return 0
     if args.cmd == "keygen":
         try:
             public = write_signing_key(args.out)

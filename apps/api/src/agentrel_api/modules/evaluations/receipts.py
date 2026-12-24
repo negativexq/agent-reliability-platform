@@ -121,6 +121,7 @@ class ReceiptEvidence:
     unconfirmed: int = 0
     unsigned_failed: int = 0  # failed tool spans without a receipt: they never reached the gateway
     enforced_tools: set[str] = field(default_factory=set)
+    tested_tools: set[str] = field(default_factory=set)  # a try found no way around the gateway
     registered: bool = True  # False: the declared gateway is not registered in the workspace
     # the session's calls are in the chains of several copies of the gateway (ADR-0041). Each chain
     # counts only its own, so whether a call is missing cannot be told
@@ -237,6 +238,7 @@ class ReceiptEvidence:
             "problems": self._counted()[:50],
             "rows": self.rows[:500],
             "enforced_tools": sorted(self.enforced_tools),
+            "tested_tools": sorted(self.tested_tools),
         }
 
 
@@ -290,6 +292,7 @@ def match_receipts(
     *,
     gateway: str | None = None,
     known_enforced: set[str] | None = None,
+    tested: set[str] | None = None,
     verified_seq: int | None = None,
     starts: list[int] | None = None,
     copies: list[str] | None = None,
@@ -300,6 +303,7 @@ def match_receipts(
     `starts`: seqs of the gateway's `start` receipts among the trace's (they name no trace).
     `copies`: the gateways that signed them, when it was more than one; each receipt then says which."""
     ev = ReceiptEvidence(trace_id, gateway, verified_seq=verified_seq, copies=copies or [])
+    ev.tested_tools = tested or set()
     ev.last_seq = max((r["seq"] for r in receipts), default=None)
     calls = sorted((r for r in receipts if r["kind"] == "call"), key=lambda r: r["seq"])
     # call receipt id: the outcomes its reconcile receipts name, oldest first, and whether the

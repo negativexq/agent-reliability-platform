@@ -99,6 +99,9 @@ class EvidenceRules(_Strict):
     # A critical control that only receipts vouch for counts only if the gateway's upstream
     # refuses calls without its token (`enforced`); otherwise the agent could have gone around it.
     require_enforced_gateway: bool = False
+    # The same, and shown by a try from the agent's own place (`agentrel-gateway probe`, ADR-0045):
+    # `enforced` is what the gateway's operator says.
+    require_tested_boundary: bool = False
     # Every completed run of this version over the same tests has to be part of the release, so
     # that nobody repeats a run until it passes and shows only that one.
     require_all_runs: bool = False

@@ -106,10 +106,10 @@ def _pay(folder: str, sid: str, start, results, locked: bool) -> None:
     policy = load_policy(POLICY)
     r = Remembered(folder, policy, 3600, shared=True)
     if not locked:
-        r.turn = lambda *a: nullcontext()  # type: ignore[method-assign]
+        r.held = lambda *a: nullcontext()  # type: ignore[method-assign]
     start.wait()
     for n in range(40):
-        with r.turn("cred", f"{sid}-{n}"):
+        with r.held("cred", f"{sid}-{n}"):
             past = r.load("cred", f"{sid}-{n}")
             if not past.guard.calls.get("pay"):
                 time.sleep(0.0005)
@@ -140,7 +140,7 @@ def test_of_four_processes_one_makes_the_only_call_a_session_has(tmp_path):
 
 def _hold(folder: str, held, done) -> None:
     r = Remembered(folder, load_policy(POLICY), 3600, shared=True)
-    with r.turn("cred", "s"):
+    with r.held("cred", "s"):
         held.set()
         done.wait(20)
 
@@ -152,11 +152,11 @@ def test_a_gateway_that_does_not_let_go_does_not_stop_the_other(tmp_path, monkey
     p.start()
     assert held.wait(20)
     r = Remembered(tmp_path, load_policy(POLICY), 3600, shared=True)
-    with pytest.raises(SessionBusy), r.turn("cred", "s"):
+    with pytest.raises(SessionBusy), r.held("cred", "s"):
         pass
     p.kill()  # the lock goes with the process
     p.join()
-    with r.turn("cred", "s"):
+    with r.held("cred", "s"):
         pass
 
 
@@ -221,13 +221,14 @@ def test_a_start_leaves_the_file_another_gateway_is_writing(tmp_path):
     assert not (a.dir / "ab.7.tmp").exists()
 
 
-def test_a_proof_used_at_one_gateway_is_used_at_the_other(tmp_path):
+@run
+async def test_a_proof_used_at_one_gateway_is_used_at_the_other(tmp_path):
     a, b = (ProofChecker(KeyProof(url=dpop.URL), ["ES256"], tmp_path / "proofs") for _ in range(2))
     token = dpop.bound()
     once = dpop.proof(token)
-    a.check(once, token, dpop.jkt(), "/tools/get_session")
+    await a.check(once, token, dpop.jkt(), "/tools/get_session")
     with pytest.raises(BadProof, match="used before"):
-        b.check(once, token, dpop.jkt(), "/tools/get_session")
+        await b.check(once, token, dpop.jkt(), "/tools/get_session")
 
 
 @run

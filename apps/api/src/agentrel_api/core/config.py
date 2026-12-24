@@ -29,7 +29,8 @@ class Settings(BaseSettings):
 
     cors_origins: str = "http://localhost:5173"
     # Console sessions (ADR-0026): the cookie ends after this long without use, or this long
-    # after sign-in, whichever comes first. `Secure` follows the request's scheme unless set.
+    # after sign-in, whichever comes first. `Secure` follows the request's scheme unless set, and
+    # production needs it set.
     session_idle_minutes: int = Field(default=120, ge=5, le=24 * 60)
     session_max_hours: int = Field(default=12, ge=1, le=24 * 30)
     session_cookie_secure: bool | None = None
@@ -61,6 +62,9 @@ class Settings(BaseSettings):
     # a registered gateway that has never sent a checkpoint opens a finding after this
     # long: a day to set it up
     gateway_start_grace_s: float = Field(default=86_400, ge=0)
+    # how long a try of the way around a gateway (`agentrel-gateway probe`, ADR-0045) counts as
+    # evidence for `require_tested_boundary`: networks change without anybody trying again
+    boundary_max_age_s: float = Field(default=7 * 86_400, ge=0)
     # a call signed as of unknown outcome that no reconcile receipt decides for this long opens
     # a finding: the gateway looks it up in the system of record every `reconcile_s` (30 s)
     # after `settle_s` (60 s), so a decision normally arrives within minutes
@@ -180,8 +184,11 @@ def check_production(s: Settings) -> None:
     for name in ("bootstrap_admin_key", "bootstrap_reviewer_key", "bootstrap_admin_password"):
         if getattr(s, name):
             wrong.append(f"AGENTREL_{name.upper()} is set: it is for development")
-    if s.session_cookie_secure is False:
-        wrong.append("AGENTREL_SESSION_COOKIE_SECURE is false")
+    if s.session_cookie_secure is not True:
+        # unset, `Secure` follows the request, which behind a proxy that ends TLS is always plain HTTP
+        wrong.append(
+            "AGENTREL_SESSION_COOKIE_SECURE is not true: the console's cookie could go out without TLS"
+        )
     if "*" in s.cors_origin_list:
         wrong.append("AGENTREL_CORS_ORIGINS allows every site")
     if wrong:

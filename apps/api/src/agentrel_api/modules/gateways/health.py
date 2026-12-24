@@ -20,6 +20,8 @@ alerts, a person resolves them):
   (ADR-0041), so each counts a session for itself and a limit holds once per copy. Two gateways of one
   agent that were registered apart may each have a job of their own, so there it takes a session whose
   calls went through both.
+- `bypass_possible`: the last try found a way around the gateway (ADR-0045): the agent can connect to a
+  tool's upstream, which takes calls without the gateway's token, or to an address it must not reach.
 
 When the condition clears (the receipts arrive, checkpoints resume) the finding records
 `cleared_at` and stays for a person to resolve. The periodic sweep runs every few minutes.
@@ -29,6 +31,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+from agentrel_guardrails.receipts import BoundaryResult
 from sqlalchemy import String, cast, exists, func, select, text
 from sqlalchemy.orm import Session, aliased
 
@@ -344,6 +347,25 @@ def _tools(db: Session, g: Gateway, now: datetime) -> None:
     )
 
 
+def _boundary(db: Session, g: Gateway, now: datetime) -> None:
+    ways = BoundaryResult(**g.boundary).ways if g.boundary else {}
+    around = [*ways.get("tools", ()), *ways.get("addresses", ())]
+    if not around:
+        _clear(db, g, "bypass_possible", "boundary", now)
+        return
+    assert g.boundary is not None
+    _open(
+        db,
+        g,
+        "bypass_possible",
+        "boundary",
+        f"The agent can go around the gateway: {', '.join(around)[:200]}",
+        "high",
+        {**ways, "tried_at": g.boundary["at"]},
+        len(around),
+    )
+
+
 def _recent_sessions(g: Gateway, now: datetime) -> Any:
     """The sessions whose calls the gateway took lately, from its newest receipts."""
     session = ToolReceipt.payload["context"]["session_id"].astext
@@ -428,6 +450,7 @@ def sweep(now: datetime | None = None, gateway_id: UUID | None = None) -> int:
             _checkpoints(db, g, now)
             _unknown(db, g, now)
             _tools(db, g, now)
+            _boundary(db, g, now)
             _sessions(db, g, now)
     return len(ids)
 
@@ -476,8 +499,8 @@ def queue_after_ingest(
 
 
 def queue_checkpoint_news(db: Session, g: Gateway) -> None:
-    """A checkpoint, of this gateway or of a copy, named other changed tools or another shared folder than
-    the one before it."""
+    """A checkpoint, of this gateway or of a copy, named other changed tools, another shared folder or
+    another way around the gateway than the one before it."""
     queue.enqueue(
         db,
         JOB_KIND,

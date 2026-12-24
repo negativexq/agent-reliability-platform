@@ -14,13 +14,16 @@ import os
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote, urlsplit
 
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agentrel_gateway.config import MAX_PROOF_AGE_S, KeyProof
+
+if TYPE_CHECKING:
+    from agentrel_gateway.shared_db import SharedDb
 
 MAX_PROOF_CHARS = 4096
 MAX_REMEMBERED = 100_000
@@ -54,11 +57,12 @@ def _address(url: str) -> tuple[str, str, int | None, str]:
 
 
 class ProofChecker:
-    """Used proofs are empty files in `folder`, so that a restart does not let one be used again."""
+    """Used proofs are empty files in `folder`, so that a restart does not let one be used again, or rows in
+    the database that the gateways share."""
 
-    def __init__(self, config: KeyProof, algorithms: list[str], folder: Path):
+    def __init__(self, config: KeyProof, algorithms: list[str], folder: Path, db: "SharedDb | None" = None):
         self.ends: list[tuple[float, str]]
-        self.config, self.algorithms, self.folder = config, algorithms, folder
+        self.config, self.algorithms, self.folder, self.db = config, algorithms, folder, db
         self.clock: Callable[[], float] = time.time
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.ends = []
@@ -67,7 +71,7 @@ class ProofChecker:
                 self.ends.append((f.stat().st_mtime + REMEMBER_S, f.name))
         heapq.heapify(self.ends)
 
-    def check(self, proof: str, token: str, bound_to: str, path: str) -> None:
+    async def check(self, proof: str, token: str, bound_to: str, path: str) -> None:
         """Raises BadProof unless `proof` is for this token, this address and this moment, and new."""
         if len(proof) > MAX_PROOF_CHARS:
             raise BadProof("the proof is too long")
@@ -99,7 +103,16 @@ class ProofChecker:
                 raise
             raise BadProof("the proof does not verify") from exc
         self._for_this_call(claims, token, path)
-        self._once(hashlib.sha256(f"{bound_to}.{claims['jti']}".encode()).hexdigest())
+        name = hashlib.sha256(f"{bound_to}.{claims['jti']}".encode()).hexdigest()
+        if self.db is None:
+            self._once(name)
+            return
+        try:
+            new = await self.db.first_use(name, REMEMBER_S)
+        except OSError as exc:
+            raise BadProof("the proof cannot be recorded as used") from exc
+        if not new:
+            raise BadProof("the proof was used before")
 
     def _for_this_call(self, claims: dict[str, Any], token: str, path: str) -> None:
         jti, iat, htu = claims["jti"], claims["iat"], claims["htu"]

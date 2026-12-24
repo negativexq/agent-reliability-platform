@@ -668,7 +668,7 @@ async def test_an_error_inside_the_gateway_still_leaves_a_receipt(env, monkeypat
     async def broken(*_, **__):
         raise RuntimeError("a bug")
 
-    monkeypatch.setattr(gw, "_upstream", broken)
+    monkeypatch.setattr(gw, "upstream", broken)
     a = await call(gw, "gw-u3", "lookup_order", {"order_id": "ORD-100"})
     assert a.status == 502 and "a bug" not in a.body.decode()
     p = receipts(gw)[-1].payload

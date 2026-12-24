@@ -126,10 +126,11 @@ class ApprovalLookup(_Strict):
 
 class Reconcile(_Strict):
     """How the gateway asks the system of record what became of a call whose answer it never
-    saw (it stopped after sending it). Looked up with another route, by values of the call's
-    own arguments, typically its idempotency key."""
+    saw (it stopped after sending it, or the connection was lost). Looked up with another tool, by
+    values of the call's own arguments, typically its idempotency key."""
 
-    tool: str  # a configured route that finds the call's effect
+    # a route, or a tool of an MCP server that the policy's `labels` say only reads
+    tool: str
     args: dict[str, str] = Field(min_length=1)  # the lookup's argument -> the call's argument
     # the field of the lookup's answer that is non-empty exactly when the call took effect; a
     # 404 answer counts as empty, an answer without the field decides nothing
@@ -202,6 +203,7 @@ class McpTool(_Strict):
     secret_args: list[str] = []
     enforced: bool = False  # the server refuses calls without this gateway's capability token
     approval: ApprovalLookup | None = None
+    reconcile: Reconcile | None = None
 
 
 class McpServer(_Strict):
@@ -269,6 +271,26 @@ class Signing(_Strict):
         return self
 
 
+class RefusalTest(_Strict):
+    """A call to an `enforced` tool that has no effect even where it is taken: an order that does not exist,
+    an amount of zero. It is sent once without the gateway's token and once with one."""
+
+    arguments: dict[str, Any]
+    headers: dict[str, str] = {}  # as from the agent; those of `forward_headers` go to the upstream
+    session: str = Field(default="boundary-test", min_length=1, max_length=256)
+
+
+class Boundary(_Strict):
+    """Trying whether the agent can go around the gateway (ADR-0045): `agentrel-gateway probe`."""
+
+    token: str = Field(description="env:NAME holding the probe's bearer token, which the agent must not have")
+    # what the agent must not reach besides the upstreams: a database, the internet ("1.1.1.1:443")
+    also: list[Annotated[str, Field(pattern=r"^(\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]+):[0-9]{1,5}$")]] = Field(
+        default=[], max_length=50
+    )
+    refusals: dict[Name, RefusalTest] = {}
+
+
 class GatewayConfig(_Strict):
     gateway_id: Name
     agent: str = Field(description="agent slug or id in the platform: the receipt's act.agent_id")
@@ -278,6 +300,8 @@ class GatewayConfig(_Strict):
     spool_dir: str  # this gateway's own: its chain is in it
     # a folder that the gateways of one agent share, so that what a session did counts at each (ADR-0041)
     shared_dir: str | None = None
+    # the same in PostgreSQL, for gateways on different machines (ADR-0046): env:NAME of its URL
+    shared_db: str | None = None
     # what end users are hashed with in receipts; by default made from the signing key
     user_key: str | None = Field(default=None, description="env:NAME")
     checkpoint_s: float = Field(default=60, gt=0)
@@ -285,9 +309,14 @@ class GatewayConfig(_Strict):
     session_idle_s: float = Field(default=3600, gt=0)
     # a request with a larger body is refused (413) before it is read to the end
     max_request_bytes: int = Field(default=5 * 1024 * 1024, gt=0)
+    # an answer of a tool with more is not read to the end, and the agent gets a 502 for it
+    max_response_bytes: int = Field(default=5 * 1024 * 1024, gt=0)
     # how often calls of unknown outcome are looked up in the system of record (`reconcile`)
     reconcile_s: float = Field(default=30, gt=0)
-    token_key: str | None = Field(default=None, description="env:NAME of the capability token key")
+    # what the capability tokens of critical calls are made with: a file with an Ed25519 seed, of which the
+    # backends get the public key, or env:NAME of a key that they share
+    token_key_file: str | None = None
+    token_key: str | None = Field(default=None, description="env:NAME")
     token_header: str = "X-Gateway-Token"
     platform: Platform | None = None
     agents: list[AgentCredential] = Field(min_length=1)
@@ -302,6 +331,7 @@ class GatewayConfig(_Strict):
     # Python hook `module:function(tool, args, result, session)` that records facts and the
     # caller's identity from upstream answers (ADR-0015: facts come from the system of record)
     observer: str | None = None
+    boundary: Boundary | None = None
     base_dir: Path = Field(default=Path("."), exclude=True)
 
     @model_validator(mode="after")
@@ -311,12 +341,6 @@ class GatewayConfig(_Strict):
                 raise ValueError(f"tool {name!r}: unknown upstream {r.upstream!r}")
             if r.approval and r.approval.tool not in self.tools:
                 raise ValueError(f"tool {name!r}: approval lookup {r.approval.tool!r} is not a route")
-            if r.reconcile:
-                if r.reconcile.tool not in self.tools:
-                    raise ValueError(f"tool {name!r}: reconcile lookup {r.reconcile.tool!r} is not a route")
-                if secret := set(r.reconcile.args.values()) & set(r.secret_args):
-                    # their values would be kept on disk until the call is reconciled
-                    raise ValueError(f"tool {name!r}: reconcile cannot use secret arguments {sorted(secret)}")
         if len({a.credential_id for a in self.agents}) != len(self.agents):
             raise ValueError("credential ids must be different")
         seen = set(self.tools)
@@ -327,6 +351,19 @@ class GatewayConfig(_Strict):
                 seen.add(name)
                 if t.approval and t.approval.tool not in self.tools:
                     raise ValueError(f"tool {name!r}: approval lookup {t.approval.tool!r} is not a route")
+        every: dict[str, Route | McpTool] = {**self.tools}
+        for server in self.mcp_servers.values():
+            every |= server.tools
+        for name, spec in every.items():
+            if spec.reconcile is None:
+                continue
+            if spec.reconcile.tool not in every or spec.reconcile.tool == name:
+                raise ValueError(
+                    f"tool {name!r}: reconcile lookup {spec.reconcile.tool!r} is not another tool"
+                )
+            if secret := set(spec.reconcile.args.values()) & set(spec.secret_args):
+                # their values would be kept on disk until the call is reconciled
+                raise ValueError(f"tool {name!r}: reconcile cannot use secret arguments {sorted(secret)}")
         if self.subject is not None and (no := [a.credential_id for a in self.agents if not a.actor]):
             # a token issued to one agent must not be taken from another
             raise ValueError(f"with `subject`, every agent needs its `actor`: {', '.join(no)}")
@@ -334,20 +371,36 @@ class GatewayConfig(_Strict):
             route = self.tools.get(source.tool)
             if source.tool not in seen or (route is not None and route.method != "GET"):
                 raise ValueError(f"fact {path!r}: {source.tool!r} is not a GET route or an MCP tool")
-        if self.shared_dir is not None:
-            if self.path(self.shared_dir).resolve() == self.path(self.spool_dir).resolve():
-                raise ValueError("shared_dir is for every gateway, spool_dir for this one: give two folders")
-            if self.user_key is None:
-                raise ValueError("gateways that share sessions need the same `user_key` to know a user again")
+        if self.token_key is not None and self.token_key_file is not None:
+            raise ValueError("give token_key or token_key_file, not both")
+        if self.shared_dir and self.path(self.shared_dir).resolve() == self.path(self.spool_dir).resolve():
+            raise ValueError("shared_dir is for every gateway, spool_dir for this one: give two folders")
+        if self.shared_db is not None and self.shared_dir is not None:
+            raise ValueError("sessions are shared in one place: give shared_dir or shared_db, not both")
+        if self.shares and self.user_key is None:
+            raise ValueError("gateways that share sessions need the same `user_key` to know a user again")
         if self.signing.vault is not None and self.user_key is None:
             raise ValueError("a key in a vault cannot hash end users too: give `user_key`")
         if self.facts and self.observer is None:
             raise ValueError("facts are read from answers by the `observer`, and there is none")
         if self.tool_definitions is not None and not self.mcp_servers:
             raise ValueError("tool_definitions is for the tools of mcp_servers, and there are none")
+        for name in self.boundary.refusals if self.boundary else ():
+            tool = self.tools.get(name) or next(
+                (s.tools[name] for s in self.mcp_servers.values() if name in s.tools), None
+            )
+            if tool is None or not tool.enforced:
+                raise ValueError(f"boundary.refusals: {name!r} is not a tool with `enforced: true`")
+            if self.token_key is None and self.token_key_file is None:
+                raise ValueError("boundary.refusals needs the key tokens are made with")
         if not seen:
             raise ValueError("configure at least one tool (tools or mcp_servers)")
         return self
+
+    @property
+    def shares(self) -> bool:
+        """Whether other gateways use the same sessions."""
+        return self.shared_dir is not None or self.shared_db is not None
 
     def path(self, value: str) -> Path:
         p = Path(value)

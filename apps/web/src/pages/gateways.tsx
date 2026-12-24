@@ -37,6 +37,25 @@ function Health({ h }: { h: any }) {
   return <span title={s.help}><Badge tone={s.tone}>{s.label}</Badge></span>;
 }
 
+/** Whether the agent can go around the gateway, by the last try from the agent's own place (ADR-0045). */
+function Boundary({ b }: { b: any }) {
+  if (!b) return <span className="text-muted">not tried: run <span className="mono">agentrel-gateway probe</span> where the agent runs</span>;
+  const tools = Object.entries(b.tools) as [string, any][];
+  const closed = tools.filter(([, w]) => w.network === "closed" || w.token === "refused").map(([t]) => t);
+  const open = tools.filter(([t, w]) => !closed.includes(t) && (w.network === "open" || w.token === "not_refused")).map(([t]) => t);
+  const unknown = tools.filter(([t]) => !closed.includes(t) && !open.includes(t)).map(([t]) => t);
+  const reached = Object.entries(b.addresses ?? {}).filter(([, v]) => v === "open").map(([a]) => a);
+  const names = (list: string[]) => <span className="mono [overflow-wrap:anywhere]">{list.join(", ")}</span>;
+  return (
+    <div className="space-y-0.5">
+      {open.length + reached.length > 0 && <div className="text-fail">open: {names([...open, ...reached])}</div>}
+      {closed.length > 0 && <div className="text-pass" title={closed.join(", ")}>{closed.length === tools.length ? `closed for all ${tools.length} tools` : `closed for ${closed.length} of ${tools.length} tools`}</div>}
+      {unknown.length > 0 && <div className="text-warn">not known: {names(unknown)}</div>}
+      <div className="text-faint">tried {ago(b.at)}</div>
+    </div>
+  );
+}
+
 export function GatewaysPage() {
   const q = useQuery({ queryKey: ["gateways"], queryFn: () => api("/gateways") });
   const isAdmin = useIsAdmin();
@@ -139,7 +158,7 @@ function RegisterDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-const KIND_LABEL: Record<string, string> = { chain_event: "Receipt chain broken", receipt_gap: "Receipts missing", checkpoint_missing: "Gateway is silent", outcome_unknown: "Calls of unknown outcome", tool_changed: "Tool not as pinned", sessions_not_shared: "Sessions not shared" };
+const KIND_LABEL: Record<string, string> = { chain_event: "Receipt chain broken", receipt_gap: "Receipts missing", checkpoint_missing: "Gateway is silent", outcome_unknown: "Calls of unknown outcome", tool_changed: "Tool not as pinned", sessions_not_shared: "Sessions not shared", bypass_possible: "Way around the gateway" };
 
 export function GatewayDetail() {
   const { id = "" } = useParams();
@@ -174,6 +193,7 @@ export function GatewayDetail() {
                     ["Last batch", c.last_received_at ? ago(c.last_received_at) : "never"],
                     ...(Object.keys(c.tools_changed ?? {}).length ? [["Refused, not as pinned", <span className="mono text-fail">{Object.entries(c.tools_changed).map(([t, parts]: any) => `${t} (${parts.join(", ")})`).join(", ")}</span>] as [string, ReactNode]] : []),
                     ...(g.copy_of || c.sessions_in ? [["Shares sessions", c.sessions_in ? <span>yes, folder <span className="mono" title={c.sessions_in}>{c.sessions_in.slice(0, 8)}</span></span> : <span className="text-warn">it does not say so: set <span className="mono">shared_dir</span></span>] as [string, ReactNode]] : []),
+                    ["Way around it", <Boundary b={c.boundary} />],
                     ...(c.gaps.length ? [["Missing", <span className="tabular-nums">{c.gaps.map((x: any) => x.from_seq === x.to_seq ? `${x.from_seq}` : `${x.from_seq}–${x.to_seq}`).join(", ")}</span>] as [string, ReactNode]] : []),
                   ]} />
                   {c.events.length > 0 && (

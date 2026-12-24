@@ -8,6 +8,7 @@ import time
 from typing import Any
 from uuid import UUID
 
+from agentrel_guardrails.receipts import BoundaryResult
 from sqlalchemy import func, or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import distinct_on, insert
 from sqlalchemy.orm import Session
@@ -37,7 +38,7 @@ from agentrel_api.modules.evaluations.models import (
     EvaluationRun,
     ScenarioExecution,
 )
-from agentrel_api.modules.evaluations.receipts import match_receipts
+from agentrel_api.modules.evaluations.receipts import ReceiptEvidence, match_receipts
 from agentrel_api.modules.gateways.models import Gateway, ToolReceipt
 from agentrel_api.modules.integrations.concurrency import execution_slot
 from agentrel_api.modules.integrations.http_adapter import build_adapter
@@ -428,6 +429,15 @@ def declared_gateway(guardrail_config: dict[str, Any] | None) -> str | None:
     return gw if isinstance(gw, str) and gw else None
 
 
+def _tested(g: Gateway) -> set[str]:
+    """The tools that a try, not too long ago, found no way to around the gateway (ADR-0045)."""
+    if not g.boundary:
+        return set()
+    b = BoundaryResult(**g.boundary)
+    old = (utcnow() - b.at).total_seconds() > get_settings().boundary_max_age_s
+    return set() if old else b.closed_tools
+
+
 def _receipts_for(ws_id: UUID, gateway: str, trace_id: str) -> tuple[dict[str, Any], bool] | None:
     """What `match_receipts` needs of the gateway: its receipts for the trace, the tools it last signed as
     enforced, its verified chain head, and the seqs of its `start` receipts among the trace's (a start
@@ -482,6 +492,7 @@ def _receipts_for(ws_id: UUID, gateway: str, trace_id: str) -> tuple[dict[str, A
         return {
             "receipts": receipts,
             "gateway": g.name,
+            "tested": _tested(g),
             "known_enforced": {t for t, mode, flag in latest if t and flag and mode == "enforce"},
             "verified_seq": g.verified_seq,
             "starts": starts,
@@ -538,16 +549,23 @@ def add_receipt_evidence(outcome: ExecutionOutcome, case: dict[str, Any], ws_id:
             tool = (assertions[i] or {}).get("tool") if isinstance(assertions[i], dict) else None
             r.evidence = {
                 **r.evidence,
-                "receipt_gateway": {"name": gateway, "enforced": bool(tool and tool in ev.enforced_tools)},
+                "receipt_gateway": _around(gateway, ev, {tool} if tool else set()),
             }
     # the match rules out a call around the gateway only for tools whose upstream refuses one
     called = {x["tool"] for x in ev.rows if x.get("tool")}
-    res.evidence["receipt_gateway"] = {
-        "name": gateway,
-        "enforced": bool(called) and called <= ev.enforced_tools,
-    }
+    res.evidence["receipt_gateway"] = _around(gateway, ev, called)
     outcome.results.append(res)
     outcome.status = derive_status(outcome.results)
+
+
+def _around(gateway: str, ev: ReceiptEvidence, tools: set[str]) -> dict[str, Any]:
+    """Whether the gateway says that these tools' upstreams refuse a call around it, and whether a try
+    found no way there."""
+    return {
+        "name": gateway,
+        "enforced": bool(tools) and tools <= ev.enforced_tools,
+        "tested": bool(tools) and tools <= ev.tested_tools,
+    }
 
 
 def _rerun_on_reconciled(

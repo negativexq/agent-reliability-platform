@@ -95,7 +95,8 @@ policy and signs a receipt for it.
 2. `agentrel-gateway keygen --out gateway.key` prints the public key. An admin registers it: **Gateways → Register gateway**.
 3. `agentrel-gateway serve --config gateway.yaml --port 8300 --platform <api>`, with the gateway key in `AGENTREL_GATEWAY_KEY`.
 4. Point the agent's tools at `POST /tools/{tool}` of the gateway, and take the tools' own credentials away from the agent.
-   While it still has them, it can go around the gateway.
+   While it still has them, it can go around the gateway. Whether it can is tried with `agentrel-gateway probe`, run in the
+   agent's own network; `get_gateway` shows the result as `boundary`.
 5. `get_gateway` should say `ok`. `list_receipts` with `decision: BLOCK` shows what would be refused. When only what
    should be refused is there, change to `mode: enforce`.
 

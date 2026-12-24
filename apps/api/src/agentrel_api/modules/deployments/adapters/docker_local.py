@@ -4,7 +4,8 @@ Talks to the Docker engine through the `docker` CLI with a fixed argument vector
 shell). Every value on the command line comes from operator configuration or is a validated
 content-addressed image id, so web users cannot inject options or commands. Containers are
 published on 127.0.0.1 only and run without capabilities, with a read-only root filesystem
-and resource limits.
+and resource limits. With `isolation` the agent's container is on an internal network only, and a
+second one (`<name>-port`) forwards the published port to it.
 
 Swap procedure: verify the image, stop and rename the running container, start the new one,
 and on a start failure restore the old container. A `docker run` that gives no answer in time
@@ -118,6 +119,7 @@ def _smoke_once(endpoint: str, smoke: SmokeCheck, deployment_id: str) -> dict[st
 
 LABEL_DEPLOYMENT = "org.agentrel.deployment"
 LABEL_ENVIRONMENT = "org.agentrel.environment"
+PROBE_TOKEN = "AGENTREL_PROBE_TOKEN"  # noqa: S105 - the name of the variable
 SAFE_ID = re.compile(r"^[0-9a-f-]{36}$")
 SAFE_ENV = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 SAFE_VERSION = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.\-+_]{0,63}$")  # the agent version pattern
@@ -141,8 +143,7 @@ def run_args(req: DeployRequest, t: DockerLocalTarget) -> list[str]:
         f"{LABEL_DEPLOYMENT}={req.deployment_id}",
         "--label",
         f"{LABEL_ENVIRONMENT}={req.environment}",
-        "--publish",
-        f"127.0.0.1:{t.host_port}:{t.container_port}",
+        *(["--network", t.isolation.network] if t.isolation else ["--publish", _published(t)]),
         "--cap-drop",
         "ALL",
         "--security-opt",
@@ -171,6 +172,56 @@ def run_args(req: DeployRequest, t: DockerLocalTarget) -> list[str]:
         args += ["--env", f"OTEL_RESOURCE_ATTRIBUTES=service.version={req.version}"]
     args += ["--env", f"AGENTREL_DEPLOYMENT_ID={req.deployment_id}", req.artifact_digest]
     return args
+
+
+def _published(t: DockerLocalTarget) -> str:
+    return f"127.0.0.1:{t.host_port}:{t.container_port}"
+
+
+# for the small containers beside an agent; an image that is not there is not looked for elsewhere
+HELPER = ["--pull", "never", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only"]
+HELPER += ["--memory", "128m", "--pids-limit", "64"]
+
+
+def port_args(req: DeployRequest, t: DockerLocalTarget) -> list[str]:
+    """`docker create` of the container that forwards the published port into the agent's network."""
+    assert t.isolation is not None
+    return [
+        "create",
+        "--name",
+        f"{t.container_name}-port",
+        "--label",
+        f"{LABEL_DEPLOYMENT}={req.deployment_id}",
+        "--publish",
+        _published(t),
+        *HELPER,
+        t.isolation.helper_image,
+        "agentrel-gateway",
+        "forward",
+        "--port",
+        str(t.container_port),
+        "--to",
+        f"{t.container_name}:{t.container_port}",
+    ]
+
+
+def probe_args(t: DockerLocalTarget) -> list[str]:
+    """Runs in the agent's own network namespace, so what it can reach is what the agent can reach."""
+    assert t.isolation is not None and t.isolation.gateway is not None
+    return [
+        "run",
+        "--rm",
+        "--network",
+        f"container:{t.container_name}",
+        "--env",
+        PROBE_TOKEN,
+        *HELPER,
+        t.isolation.helper_image,
+        "agentrel-gateway",
+        "probe",
+        "--gateway",
+        t.isolation.gateway,
+    ]
 
 
 def _running(info: dict[str, Any]) -> bool:
@@ -260,6 +311,61 @@ class DockerLocalAdapter:
                 continue
         return DeployError(f"{error}; the previous container could not be started again, and nothing serves")
 
+    def _restore(self, old: list[str], names: tuple[str, ...], error: str) -> DeployError:
+        """What served before serves again, the agent before its port; returns the error to raise."""
+        for each in names:
+            if each not in old:  # the new one; it may hold the published port
+                with contextlib.suppress(DeployError):
+                    self._docker(["rm", "--force", each])
+        failed = [e for n in reversed(old) if str(e := self._back(n, f"{n}-prev", error)) != error]
+        return failed[0] if failed else DeployError(error)
+
+    def _run(self, req: DeployRequest, args: list[str], secrets: dict[str, str], name: str) -> str:
+        """Starts the agent's container; returns its id."""
+        try:
+            res = self._docker(args, env=secrets)
+        except DeployError:  # no answer in time: it may run all the same
+            info = self._container(name) or {}
+            mine = ((info.get("Config") or {}).get("Labels") or {}).get(LABEL_DEPLOYMENT) == req.deployment_id
+            if not (mine and _running(info)):
+                raise
+            return str(info.get("Id") or "")[:64]
+        if res.returncode != 0:
+            raise DeployError(f"docker run failed: {res.stderr.strip()[:300]}")
+        return res.stdout.strip()[:64]
+
+    def _check_network(self, network: str) -> None:
+        info = self._inspect("network", network)
+        if info is None:
+            raise DeployError(f"no network {network}: docker network create --internal {network}")
+        if not info.get("Internal"):
+            raise DeployError(f"the network {network} is not internal: the agent could go around the gateway")
+
+    def _open_port(self, req: DeployRequest, t: DockerLocalTarget, port: str) -> None:
+        assert t.isolation is not None
+        for args in (
+            port_args(req, t),
+            ["network", "connect", t.isolation.network, port],
+            ["start", port],
+        ):
+            if (res := self._docker(args)).returncode != 0:
+                raise DeployError(f"the agent's port cannot be opened: {res.stderr.strip()[:300]}")
+
+    def _boundary(self, t: DockerLocalTarget) -> dict[str, Any] | None:
+        """Whether the agent can go around the gateway, tried from its own network. None: not asked for."""
+        if t.isolation is None or t.isolation.probe_token is None:
+            return None
+        try:
+            token = resolve_ref(t.isolation.probe_token, "isolation.probe_token")
+            res = self._docker(probe_args(t), env={PROBE_TOKEN: token})
+        except (TargetConfigError, DeployError) as exc:
+            return {"ok": False, "reason": f"not checked: {exc}"}
+        try:
+            said = json.loads(res.stdout)
+            return {"ok": res.returncode == 0, **{k: said[k] for k in ("tools", "addresses")}}
+        except (ValueError, KeyError, TypeError):
+            return {"ok": False, "reason": f"not checked: {res.stderr.strip()[-300:] or 'no answer'}"}
+
     # ------------------------------------------------------------------ interface
     def verify_artifact(self, req: DeployRequest) -> dict[str, Any]:
         t = self._target(req)
@@ -288,35 +394,26 @@ class DockerLocalAdapter:
         except TargetConfigError as exc:
             raise DeployError(str(exc)) from exc
         args = run_args(req, t)
-        name, prev_name = t.container_name, f"{t.container_name}-prev"
-        self._finish_earlier_swap(name, prev_name)
-        had_old = self._inspect("container", name) is not None
-        if had_old:
-            try:
-                self._docker(["stop", "--time", "10", name])
-                moved = self._docker(["rename", name, prev_name]).returncode == 0
-            except DeployError as exc:
-                raise self._back(name, prev_name, str(exc)) from exc
-            if not moved:
-                self._docker(["start", name])
-                raise DeployError("could not move the running container aside")
+        if t.isolation is not None:
+            self._check_network(t.isolation.network)
+        name, port = t.container_name, f"{t.container_name}-port"
+        for each in (name, port):
+            self._finish_earlier_swap(each, f"{each}-prev")
+        old = [each for each in (port, name) if self._inspect("container", each) is not None]
+        had_old = name in old
         try:
-            res = self._docker(args, env=secrets)
-            started, error = res.returncode == 0, f"docker run failed: {res.stderr.strip()[:300]}"
-            container_id = res.stdout.strip()[:64]
-        except DeployError as exc:  # no answer in time: it may run all the same
-            info = self._container(name) or {}
-            mine = ((info.get("Config") or {}).get("Labels") or {}).get(LABEL_DEPLOYMENT) == req.deployment_id
-            started, error = mine and _running(info), str(exc)
-            container_id = str(info.get("Id") or "")[:64]
-        if not started:
-            if had_old:
-                raise self._back(name, prev_name, error)
-            self._docker(["rm", "--force", name])
-            raise DeployError(error)
-        if had_old:
+            for each in old:
+                self._docker(["stop", "--time", "10", each])
+                if self._docker(["rename", each, f"{each}-prev"]).returncode != 0:
+                    raise DeployError("could not move the running container aside")
+            container_id = self._run(req, args, secrets, name)
+            if t.isolation is not None:
+                self._open_port(req, t, port)
+        except DeployError as exc:
+            raise self._restore(old, (port, name), str(exc)) from exc
+        for each in old:
             with contextlib.suppress(DeployError):  # the new one serves; the next swap removes it
-                self._docker(["rm", prev_name])
+                self._docker(["rm", f"{each}-prev"])
         return DeployResult(
             endpoint=t.endpoint,
             details={
@@ -361,14 +458,9 @@ class DockerLocalAdapter:
                             last["agent_health"] = {
                                 k: body.get(k) for k in ("status", "variant", "version") if k in body
                             }
-                            if t.smoke is None or not smoke:
+                            if not smoke:
                                 return HealthResult("healthy", last)
-                            # up is not able: one real request decides (an agent with no model
-                            # provider answers its health endpoint all the same)
-                            last["smoke"] = smoke_check(t.endpoint, t.smoke, req.deployment_id)
-                            if not last["smoke"]["ok"]:
-                                last["reason"] = f"smoke request failed: {last['smoke'].get('reason')}"
-                            return HealthResult("healthy" if last["smoke"]["ok"] else "unhealthy", last)
+                            return self._tried(req, t, last)
                     except httpx.HTTPError as exc:
                         last["http_error"] = type(exc).__name__
                 else:
@@ -378,3 +470,18 @@ class DockerLocalAdapter:
             if time.monotonic() >= deadline:
                 return HealthResult("unhealthy", last)
             time.sleep(1)
+
+    def _tried(self, req: DeployRequest, t: DockerLocalTarget, seen: dict[str, Any]) -> HealthResult:
+        """Up is not able: one real request decides (an agent with no model provider answers its health
+        endpoint all the same). And able is not enough for one that must go through the gateway."""
+        if t.smoke is not None:
+            seen["smoke"] = smoke_check(t.endpoint, t.smoke, req.deployment_id)
+            if not seen["smoke"]["ok"]:
+                seen["reason"] = f"smoke request failed: {seen['smoke'].get('reason')}"
+                return HealthResult("unhealthy", seen)
+        if (boundary := self._boundary(t)) is not None:
+            seen["boundary"] = boundary
+            if not boundary["ok"]:
+                seen["reason"] = f"the way around the gateway is {boundary.get('reason', 'open')}"
+                return HealthResult("unhealthy", seen)
+        return HealthResult("healthy", seen)

@@ -272,6 +272,52 @@ class ReconcileReceipt(_Chained):
     lookup: Lookup
 
 
+class ToolWay(_Strict):
+    """What a try found on the way to a tool around the gateway. `network`: whether its upstream can be
+    connected to from the agent's place. `token`: whether the upstream refuses a call without the gateway's
+    token, and takes one that has it."""
+
+    network: Literal["closed", "open", "unknown"]
+    token: Literal["refused", "not_refused", "unknown"]
+
+    @property
+    def closed(self) -> bool:
+        return self.network == "closed" or self.token == "refused"  # noqa: S105 - a result, not a secret
+
+    @property
+    def open(self) -> bool:
+        """The try found a way. Neither `closed` nor `open`: it could not tell."""
+        return not self.closed and (self.network == "open" or self.token == "not_refused")  # noqa: S105
+
+
+class BoundaryResult(_Strict):
+    """Whether the agent can go around the gateway (ADR-0045), as it was tried `at` that time."""
+
+    at: AwareDatetime
+    tools: Annotated[
+        dict[Annotated[str, Field(min_length=1, max_length=128)], ToolWay],
+        Field(min_length=1, max_length=300),
+    ]
+    # other addresses the operator says the agent must not reach
+    addresses: Annotated[dict[Short, Literal["closed", "open", "unknown"]], Field(max_length=50)] = {}
+
+    @property
+    def ways(self) -> dict[str, Any]:
+        """What the agent can reach around the gateway: the tools, and the other addresses."""
+        return {
+            "tools": {t: w.model_dump() for t, w in sorted(self.tools.items()) if w.open},
+            "addresses": sorted(a for a, found in self.addresses.items() if found == "open"),
+        }
+
+    @property
+    def closed_tools(self) -> set[str]:
+        """The tools with no way around the gateway. None while another address is open: whatever answers
+        there can do what a tool does."""
+        if "open" in self.addresses.values():
+            return set()
+        return {t for t, w in self.tools.items() if w.closed}
+
+
 class Checkpoint(_Strict):
     """The chain's tip at a moment, signed even when there was no traffic."""
 
@@ -296,6 +342,8 @@ class Checkpoint(_Strict):
     # the folder this gateway shares its sessions in, by an id that is written in it (ADR-0041). Left out
     # when it shares with nobody
     sessions_in: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")] | None = None
+    # in the checkpoint after a try, and left out of the others
+    boundary: BoundaryResult | None = None
 
     def model_post_init(self, _: Any) -> None:
         if (self.seq == 0) != (self.digest is None):
@@ -559,6 +607,7 @@ class ReceiptChain:
         at: datetime | None = None,
         tools_changed: dict[str, list[str]] | None = None,
         sessions_in: str | None = None,
+        boundary: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "v": 1,
@@ -572,5 +621,7 @@ class ReceiptChain:
             payload["tools_changed"] = tools_changed
         if sessions_in:
             payload["sessions_in"] = sessions_in
+        if boundary:
+            payload["boundary"] = {"at": _iso(datetime.now(UTC)), **boundary}
         validate_payload(CHECKPOINT_TYPE, payload)
         return sign(CHECKPOINT_TYPE, _serialize(payload), self.key_id, self.key)

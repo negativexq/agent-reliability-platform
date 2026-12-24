@@ -33,7 +33,7 @@ from mcp.client.client import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from mcp.shared.exceptions import MCPError
-from mcp_types import HEADER_MISMATCH, RequestParamsMeta
+from mcp_types import CONNECTION_CLOSED, HEADER_MISMATCH, PARSE_ERROR, REQUEST_TIMEOUT, RequestParamsMeta
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import ValidationError
 
@@ -46,11 +46,51 @@ TOOLS_TTL_S = 60
 
 
 class UpstreamError(Exception):
-    """A call that got no result: `kind` is timeout, unreachable, auth or protocol."""
+    """A call that got no result: `kind` is timeout, unreachable, auth, protocol or too_large. `unknown`: it
+    was sent, and nothing the server said tells what became of it."""
 
-    def __init__(self, kind: str, message: str) -> None:
+    def __init__(self, kind: str, message: str, unknown: bool = False) -> None:
         super().__init__(message)
-        self.kind, self.message = kind, message
+        self.kind, self.message, self.unknown = kind, message, unknown
+
+
+class _Counted(httpx2.AsyncByteStream):
+    def __init__(self, inner: Any, http: "_Http") -> None:
+        self.inner, self.http, self.read = inner, http, 0
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        async for chunk in self.inner:
+            self.read += len(chunk)
+            if self.read > self.http.limit:
+                self.http.too_large = True
+                self.http.scope.cancel()  # the MCP client would log a read error and go on waiting
+                raise httpx2.ReadError("the answer is too large")
+            yield chunk
+
+    async def aclose(self) -> None:
+        await self.inner.aclose()
+
+
+class _Http(httpx2.AsyncClient):
+    """The connection of one job. It knows whether a tool call was sent, which the MCP client's errors do not
+    say, and reads no answer to the end that is larger than `limit`."""
+
+    def __init__(self, limit: int, scope: anyio.CancelScope, **kw: Any) -> None:
+        super().__init__(event_hooks={"response": [self._count]}, **kw)
+        self.limit, self.scope = limit, scope
+        self.called = self.too_large = False
+
+    async def _count(self, response: httpx2.Response) -> None:
+        response.stream = _Counted(response.stream, self)
+
+    async def send(self, request: httpx2.Request, **kw: Any) -> httpx2.Response:
+        call = b'"tools/call"' in request.content if request.method == "POST" else False
+        self.called = self.called or call
+        try:
+            return await super().send(request, **kw)
+        except (httpx2.ConnectError, httpx2.ConnectTimeout, httpx2.PoolTimeout):
+            self.called = self.called and not call  # no connection, so nothing was sent
+            raise
 
 
 class MemoryTokens(TokenStorage):
@@ -84,6 +124,11 @@ def _classify(exc: BaseException) -> UpstreamError:
     exc = _leaf(exc)
     if isinstance(exc, UpstreamError):
         return exc
+    if isinstance(exc, MCPError) and exc.code in (CONNECTION_CLOSED, REQUEST_TIMEOUT):
+        # the client's own, and not the server's word
+        if exc.code == REQUEST_TIMEOUT:
+            return UpstreamError("timeout", "the MCP server did not answer in time")
+        return UpstreamError("unreachable", "the connection to the MCP server was lost")
     if isinstance(exc, MCPError):
         return UpstreamError("protocol", f"MCP error {exc.code}: {exc}"[:300])
     if isinstance(exc, OAuthFlowError):
@@ -104,6 +149,14 @@ def _classify(exc: BaseException) -> UpstreamError:
     return UpstreamError("protocol", f"the MCP call failed: {type(exc).__name__}")
 
 
+def _answered(exc: BaseException) -> bool:
+    """The server said that the call failed, so what became of it is known."""
+    exc = _leaf(exc)
+    if isinstance(exc, MCPError):  # the client says PARSE_ERROR of an answer it cannot read
+        return exc.code not in (CONNECTION_CLOSED, REQUEST_TIMEOUT, PARSE_ERROR)
+    return isinstance(exc, OAuthFlowError | httpx2.HTTPStatusError)
+
+
 class McpUpstream:
     def __init__(
         self,
@@ -112,8 +165,9 @@ class McpUpstream:
         path: Callable[[str], Path],
         transport: httpx2.AsyncBaseTransport | None = None,
         pins: dict[str, Definition] | None = None,
+        max_response_bytes: int = 5 * 1024 * 1024,
     ) -> None:
-        self.pins = pins
+        self.pins, self.limit = pins, max_response_bytes
         self.changed: dict[str, list[str]] = {}  # tool -> the parts that are not as pinned
         self.name, self.server, self.transport = name, server, transport
         self.headers = {h: resolve(v) for h, v in server.headers.items()}
@@ -158,13 +212,7 @@ class McpUpstream:
         return {h: v for h in self.server.forward_headers if (v := headers.get(h.lower())) is not None}
 
     @contextlib.asynccontextmanager
-    async def _connect(self, headers: Mapping[str, str]) -> AsyncIterator[Client]:
-        http = httpx2.AsyncClient(
-            auth=self.auth,
-            headers={**self.headers, **self.forwarded(headers)},
-            timeout=httpx2.Timeout(self.server.timeout_s),
-            transport=self.transport,
-        )
+    async def _connect(self, http: _Http) -> AsyncIterator[Client]:
         pinned = self.mode not in ("auto", "legacy")
         async with (
             http,
@@ -186,17 +234,35 @@ class McpUpstream:
             yield client
 
     async def _run(self, headers: Mapping[str, str], job: Callable[[Client], Any]) -> Any:
+        http: _Http | None = None
         try:
-            with anyio.fail_after(self.server.timeout_s):
-                async with self._connect(headers) as client:
+            with anyio.fail_after(self.server.timeout_s) as scope:
+                http = _Http(
+                    self.limit,
+                    scope,
+                    auth=self.auth,
+                    # not compressed: a small answer could become a very large one while it is read
+                    headers={"Accept-Encoding": "identity", **self.headers, **self.forwarded(headers)},
+                    timeout=httpx2.Timeout(self.server.timeout_s),
+                    transport=self.transport,
+                )
+                async with self._connect(http) as client:
                     return await job(client)
+            raise self._too_large(http)  # the only one that cancels the scope
         except BaseException as exc:  # noqa: BLE001 - every failure becomes a classified error
             if isinstance(exc, anyio.get_cancelled_exc_class()):
                 raise
+            if http is not None and http.too_large:
+                raise self._too_large(http) from None
             err = _classify(exc)
+            err.unknown = http is not None and http.called and not _answered(exc)
             if err.kind == "protocol":  # the server may have changed: find out again next time
                 self.mode, self.discovered = "auto", None
             raise err from None
+
+    def _too_large(self, http: _Http) -> UpstreamError:
+        why = f"the MCP server's answer is larger than {self.limit} bytes"
+        return UpstreamError("too_large", why, unknown=http.called)
 
     def offered(self, listed: list[types.Tool]) -> list[types.Tool]:
         """What the agent gets to see: with pins, their text, of the tools that are still as pinned."""
