@@ -82,12 +82,15 @@ def test_a_menu_stays_with_its_button_when_the_page_moves_by_itself(
     button.click()
     menu = page.get_by_role("listbox")
     expect(menu).to_be_visible()
-    was = button.bounding_box()["y"]
+    # its place in what the dialog holds: on the screen it can end where it began, when the dialog scrolls as
+    # far as it grew
+    place = "([el, box]) => el.getBoundingClientRect().y + box.scrollTop"
+    parts = [button.element_handle(), dialog.element_handle()]
+    was = page.evaluate(place, parts)
     for route in held:
         route.continue_()
     expect(dialog.locator(".cm-content")).to_be_visible()
-    moved = "([el, y]) => el.getBoundingClientRect().y !== y"
-    page.wait_for_function(moved, arg=[button.element_handle(), was])
+    page.wait_for_function(f"([el, box, was]) => ({place})([el, box]) !== was", arg=[*parts, was])
     page.wait_for_timeout(300)  # the menu's own opening animation
     expect(menu).to_be_visible()
     b, m = button.bounding_box(), menu.bounding_box()
@@ -100,7 +103,8 @@ def test_a_menu_stays_with_its_button_when_the_page_moves_by_itself(
     expect(menu).to_have_count(0)
     button.click()
     expect(menu).to_be_visible()
-    dialog.get_by_text("What failed").hover(force=True)
+    box = dialog.bounding_box()  # its edge and not something in it, which could scroll out of view meanwhile
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + 10)
     page.mouse.wheel(0, -400)
     expect(menu).to_have_count(0)
 
