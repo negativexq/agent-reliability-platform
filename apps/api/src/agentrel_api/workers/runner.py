@@ -72,6 +72,7 @@ HANDLERS: dict[str, Handler] = {
     "deployment.execute": Handler(deployments.handle_execute, deployments.on_execute_exhausted),
     "deployment.health": Handler(deployments.handle_health, deployments.on_health_exhausted),
     "online_evaluation.trace": Handler(monitoring.handle_trace, monitoring.on_trace_exhausted),
+    monitoring.COMPARE_KIND: Handler(monitoring.handle_compare),
     honey.JOB_KIND: Handler(honey.handle),
     "alert.deliver": Handler(alerts.handle_deliver, alerts.on_deliver_exhausted),
     "retention.sweep": Handler(retention.handle_sweep),

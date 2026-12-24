@@ -1638,6 +1638,18 @@ Checks: full pytest and 14 browser tests pass; CI green through 7b4b09f.
 - **Review fixes.** Chunked request bodies count against the size limit, finished jobs are deleted
   after 30 days, the failed sign-in counter is bounded, and the container setup serves the console.
 
+## Findings of an audit (2026-12-24)
+
+- **Monitor.** With 200,000 stored results it checked 14 traces/s and lost 592 of 1,600 checks. The
+  comparison of failure rates is now a job of its own with an index in its order (migration 0051):
+  180 traces/s, none lost ([measured](docs/guides/performance.md#the-monitor-with-many-stored-results)).
+- **Console.** With a million traces a monitor's pages took up to 1.3 s; lists now read their page through an
+  index in its order, 5 to 60 ms, and the 30-day trend 0.3 s (migration 0052).
+- **Local deployment.** A `docker run` that timed out left the old container stopped, and the next
+  deployment removed it. Now the old one serves again (ADR-0016).
+- **Tool gateway.** The credential is checked before a request's body is read, and a body over
+  `max_request_bytes` is refused.
+
 ## Next recommended step
 
 Phase 6 is done. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Tool gateway (ADR-0021) stages 1 to 5 are done, with invariant tests over the receipt rules; its freeze ended on 2026-12-22. Identity (ADR-0034): stage 1, the verified user, stage 2, the chain of delegation, stage 3, the policy as Cedar, and stage 4, risk across a session, are done. A Presidio adapter (names, addresses) stays in the backlog. Agent contract v0 (ADR-0022) covers two tools of the demo agent (`execute_refund`, `cancel_order`), with policy and contract-aware trace mutation. Next for it: an agent whose planner is an LLM (trip desk), where the phrases must be understood rather than parsed.

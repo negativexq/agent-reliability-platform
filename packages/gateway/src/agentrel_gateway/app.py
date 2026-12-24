@@ -14,11 +14,12 @@ of an MCP tool is its MCP result (`X-Agentrel-Protocol: mcp`).
 import asyncio
 import contextlib
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable, Coroutine
 from typing import Any
 
-from fastapi import FastAPI, Request
+from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import JSONResponse, Response
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 from starlette.routing import Route
 
@@ -69,18 +70,37 @@ def create_app(gw: ToolGateway, *, background: bool = True) -> FastAPI:
             with contextlib.suppress(Exception):
                 await gw.ship()
 
-    app = FastAPI(title=f"agentrel-gateway {gw.config.gateway_id}", lifespan=lifespan)
+    class ForAgents(APIRoute):
+        """The credential is checked before the body is read: who has none makes the gateway read nothing."""
 
-    @app.post("/tools/{tool}")
+        def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+            handle = super().get_route_handler()
+
+            async def checked(request: Request) -> Response:
+                if (refused := gw.unknown_agent(request.headers)) is not None:
+                    return Response(refused.body, status_code=refused.status, headers=refused.headers)
+                return await handle(request)
+
+            return checked
+
+    app = FastAPI(
+        title=f"agentrel-gateway {gw.config.gateway_id}",
+        lifespan=lifespan,
+        max_body_size=gw.config.max_request_bytes,
+    )
+    agents = APIRouter(route_class=ForAgents)
+
+    @agents.post("/tools/{tool}")
     async def call(tool: str, body: CallBody, request: Request) -> Response:
         a = await gw.call(tool, body.arguments, request.headers)
         return Response(a.body, status_code=a.status, headers=a.headers)
 
-    @app.post("/sessions/{session_id}/close")
+    @agents.post("/sessions/{session_id}/close")
     async def close(session_id: str, request: Request) -> Response:
         a = await gw.close(session_id, request.headers)
         return Response(a.body, status_code=a.status, headers=a.headers)
 
+    app.include_router(agents)
     app.router.routes.append(Route("/mcp", Endpoint(gw), methods=["GET", "POST", "DELETE"]))
 
     @app.get("/health")

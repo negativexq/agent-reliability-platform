@@ -189,10 +189,12 @@ class Bench:
         with self.engine.connect() as c:
             return list(c.execute(text(q), params))
 
-    def idle_queue(self, timeout: float = 600) -> float:
+    def idle_queue(self, timeout: float = 600, kind: str = "%") -> float:
         start = time.monotonic()
         while time.monotonic() - start < timeout:
-            (n,) = self.sql("SELECT count(*) FROM jobs WHERE status IN ('queued', 'running')")[0]
+            (n,) = self.sql(
+                "SELECT count(*) FROM jobs WHERE status IN ('queued', 'running') AND kind LIKE :k", k=kind
+            )[0]
             if n == 0:
                 return time.monotonic() - start
             time.sleep(0.2)
@@ -298,7 +300,7 @@ class Bench:
         before = datetime.now(UTC)
         print(f"ingest: again, with the monitor checking every trace ({self.args.monitor_workers} workers)")
         monitored = self.ingest(self.traces(v1, n, spans))
-        drain = self.idle_queue()
+        drain = self.idle_queue(kind="online_evaluation.trace")  # the comparison comes at its own time
         rows = self.sql(
             """SELECT extract(epoch FROM (o.created_at - t.created_at)) * 1000
                FROM online_evaluations o JOIN traces t

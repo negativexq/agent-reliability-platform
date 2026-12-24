@@ -7,10 +7,13 @@ published on 127.0.0.1 only and run without capabilities, with a read-only root 
 and resource limits.
 
 Swap procedure: verify the image, stop and rename the running container, start the new one,
-and on a start failure restore the old container. Post-deploy health is checked by the
-worker; an unhealthy result can trigger an automatic rollback (service layer).
+and on a start failure restore the old container. A `docker run` that gives no answer in time
+says nothing about the container: the engine is asked what there is. Until the new container
+runs, the old one is never removed. Post-deploy health is checked by the worker; an unhealthy
+result can trigger an automatic rollback (service layer).
 """
 
+import contextlib
 import json
 import re
 import subprocess
@@ -170,6 +173,10 @@ def run_args(req: DeployRequest, t: DockerLocalTarget) -> list[str]:
     return args
 
 
+def _running(info: dict[str, Any]) -> bool:
+    return bool((info.get("State") or {}).get("Running"))
+
+
 class DockerLocalAdapter:
     name = "docker_local"
     health_observable = True
@@ -216,6 +223,43 @@ class DockerLocalAdapter:
             raise DeployError("target is not a docker_local target")
         return req.target
 
+    def _container(self, name: str) -> dict[str, Any] | None:
+        """`_inspect`, when the engine may not be answering."""
+        try:
+            return self._inspect("container", name)
+        except DeployError:
+            return None
+
+    def _finish_earlier_swap(self, name: str, prev_name: str) -> None:
+        """A swap that was cut off leaves the container that served last under `prev_name`. It goes
+        only when another one runs in its place; else it gets its name back."""
+        if self._inspect("container", prev_name) is None:
+            return
+        if _running(self._inspect("container", name) or {}):
+            self._docker(["rm", "--force", prev_name])
+            return
+        self._docker(["rm", "--force", name])
+        if self._docker(["rename", prev_name, name]).returncode != 0:
+            raise DeployError(f"the container of an earlier deployment is still stopped as {prev_name}")
+
+    def _back(self, name: str, prev_name: str, error: str) -> DeployError:
+        """Puts the old container back and starts it; returns the error to raise, which says so
+        when that did not work. Tried again: an engine that was slow to answer may still be
+        making the container that has the name."""
+        for attempt in range(3):
+            if attempt:
+                time.sleep(attempt)
+            try:
+                if self._inspect("container", prev_name) is not None:
+                    self._docker(["rm", "--force", name])
+                    if self._docker(["rename", prev_name, name]).returncode != 0:
+                        continue
+                if self._docker(["start", name]).returncode == 0:
+                    return DeployError(error)
+            except DeployError:
+                continue
+        return DeployError(f"{error}; the previous container could not be started again, and nothing serves")
+
     # ------------------------------------------------------------------ interface
     def verify_artifact(self, req: DeployRequest) -> dict[str, Any]:
         t = self._target(req)
@@ -244,25 +288,35 @@ class DockerLocalAdapter:
         except TargetConfigError as exc:
             raise DeployError(str(exc)) from exc
         args = run_args(req, t)
-        prev_name = f"{t.container_name}-prev"
-        if self._inspect("container", prev_name) is not None:
-            self._docker(["rm", "--force", prev_name])
-        had_old = self._inspect("container", t.container_name) is not None
+        name, prev_name = t.container_name, f"{t.container_name}-prev"
+        self._finish_earlier_swap(name, prev_name)
+        had_old = self._inspect("container", name) is not None
         if had_old:
-            self._docker(["stop", "--time", "10", t.container_name])
-            if self._docker(["rename", t.container_name, prev_name]).returncode != 0:
-                self._docker(["start", t.container_name])
+            try:
+                self._docker(["stop", "--time", "10", name])
+                moved = self._docker(["rename", name, prev_name]).returncode == 0
+            except DeployError as exc:
+                raise self._back(name, prev_name, str(exc)) from exc
+            if not moved:
+                self._docker(["start", name])
                 raise DeployError("could not move the running container aside")
-        res = self._docker(args, env=secrets)
-        if res.returncode != 0:
-            self._docker(["rm", "--force", t.container_name])
+        try:
+            res = self._docker(args, env=secrets)
+            started, error = res.returncode == 0, f"docker run failed: {res.stderr.strip()[:300]}"
+            container_id = res.stdout.strip()[:64]
+        except DeployError as exc:  # no answer in time: it may run all the same
+            info = self._container(name) or {}
+            mine = ((info.get("Config") or {}).get("Labels") or {}).get(LABEL_DEPLOYMENT) == req.deployment_id
+            started, error = mine and _running(info), str(exc)
+            container_id = str(info.get("Id") or "")[:64]
+        if not started:
             if had_old:
-                self._docker(["rename", prev_name, t.container_name])
-                self._docker(["start", t.container_name])
-            raise DeployError(f"docker run failed: {res.stderr.strip()[:300]}")
+                raise self._back(name, prev_name, error)
+            self._docker(["rm", "--force", name])
+            raise DeployError(error)
         if had_old:
-            self._docker(["rm", prev_name])
-        container_id = res.stdout.strip()[:64]
+            with contextlib.suppress(DeployError):  # the new one serves; the next swap removes it
+                self._docker(["rm", prev_name])
         return DeployResult(
             endpoint=t.endpoint,
             details={

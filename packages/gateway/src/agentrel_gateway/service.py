@@ -406,6 +406,12 @@ class ToolGateway:
                 return cred
         return None
 
+    def unknown_agent(self, headers: Mapping[str, str]) -> Answer | None:
+        """The refusal of a request without a known credential, which needs nothing of its body."""
+        if self._credential(headers) is not None:
+            return None
+        return _error(401, "unauthenticated", "unknown agent credential")
+
     def _session(self, cred: Any, sid: str) -> Session:
         now = self.clock()
         idle = self.config.session_idle_s

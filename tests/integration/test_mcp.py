@@ -108,6 +108,7 @@ def production(api, worker, monkeypatch):
     from agentrel_api.core.config import get_settings
 
     monkeypatch.setattr(get_settings(), "online_eval_settle_s", 0)
+    monkeypatch.setattr(get_settings(), "online_eval_compare_s", 0)
     demo.setup(api, ROOT, AGENT_URL, BACKEND_URL, log=lambda *_: None)
     v1, v2 = (api.agent_version("customer-service", v)["id"] for v in ("1.0.0", "2.0.0"))
     api.post(

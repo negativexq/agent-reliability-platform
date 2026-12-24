@@ -113,7 +113,10 @@ records which configuration was used.
   - Secrets (`secret:NAME` → `AGENTREL_SECRET_NAME`) are passed as `--env NAME`, with the
     value in the subprocess environment, never on the command line or in the database.
   - Swap: rename the serving container to `-prev`, start the new one, and restore the old one
-    if the start fails.
+    if the start fails. *Amended 2026-12-24:* a `docker run` without an answer in time says
+    nothing about the container, so the engine is asked: the new one counts if it runs, else
+    the old one is restored. `-prev` is removed only when another container runs in its place;
+    before, a run that timed out left the old one stopped and the next deployment removed it.
   - Health is `healthy` only if the engine reports the expected image id and deployment label
     **and** `/health` returns 200.
 - **`manifest`** (on-premise) writes a digest-pinned manifest for the customer to apply. The

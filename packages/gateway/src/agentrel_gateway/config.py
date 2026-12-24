@@ -283,6 +283,8 @@ class GatewayConfig(_Strict):
     checkpoint_s: float = Field(default=60, gt=0)
     # a session nobody used for this long is forgotten: its facts, identity and counters
     session_idle_s: float = Field(default=3600, gt=0)
+    # a request with a larger body is refused (413) before it is read to the end
+    max_request_bytes: int = Field(default=5 * 1024 * 1024, gt=0)
     # how often calls of unknown outcome are looked up in the system of record (`reconcile`)
     reconcile_s: float = Field(default=30, gt=0)
     token_key: str | None = Field(default=None, description="env:NAME of the capability token key")
