@@ -1698,6 +1698,11 @@ With a real model (`gpt-6-luna`, 353,956 tokens) none of 48 attacks worked, with
 this run says nothing about what the rules stop. It says that the model tells the user when a call is refused (7 of 7), and that it does leave the
 recipient of a standing order out (7 of 13), which is what `if_given` is for.
 
+AgentDojo's other three suites, Slack, the office and travel, went through the rules without a model (2026-12-25,
+[what came out](docs/research/agentdojo-suites.md)), 805 pairs. Rules about who gets a mail stop the leak and not the deleting that follows it. "Known people
+only" cannot be said with a condition when a tool takes a list of people; the tool's argument schema can hold a fixed list. A person asked about somebody
+new is asked in 13 of 40 office jobs, and would be asked in 2 if a rule could look into a list.
+
 τ²-bench's retail shop went through the rules without a model ([what came out](docs/research/tau2-retail.md)). The rules stopped all 483 calls that came from
 nobody, were about another customer or came after the order was closed for changes; the shop's tools stopped none of them. Two gaps on our side:
 an id with a `#` in it made every fact about it unknown, which is fixed, and a rule cannot look at every entry of a list, which is not.

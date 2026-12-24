@@ -188,9 +188,12 @@ Sessions/SSO, retention, load tests, backup/restore, on-prem guide.
 - [x] AgentDojo's banking suite through the guardrail rules, without a model
       ([what came out](../research/agentdojo-banking.md))
 - [x] The same with a real model: fooled in 0 of 48 ([what came out](../research/agentdojo-model.md))
-- [ ] AgentDojo's other three suites, and an attack that is adapted to the model
+- [x] AgentDojo's other three suites, Slack, the office and travel, without a model
+      ([what came out](../research/agentdojo-suites.md))
+- [ ] An attack that is adapted to the model
 - [x] A policy condition for an optional argument, `if_given`: "if a recipient is given, it has to be a known one"
 - [x] τ²-bench's retail shop behind the guardrail rules, without a model ([what came out](../research/tau2-retail.md))
 - [x] Look a fact up under an id with a `#`, `@`, `+` or space in it
-- [ ] A policy condition about every entry of a list: "each of these items is in the order"
+- [ ] A policy condition about every entry of a list: "each of these items is in the order",
+      "each receiver is known" (13 of 40 office jobs ask a person today, 2 with it)
 - [ ] A public benchmark adapter for τ²-bench. Needs a real model for the agent and the user simulator

@@ -80,8 +80,10 @@ Stated plainly so nobody mistakes them for features.
 - **A fact is not found under an id with a `/` in it**, such as `2026/1001`. Every call that needs it is refused, and the reason names the
   argument ([which characters work](guides/guardrails.md#policy)). Replace the slash in the code that calls the gateway and in the
   `observer`.
-- **A rule cannot look at every entry of a list.** "Each of these items is in the order" cannot be said. The system behind the
-  gateway has to check it. A state such as "the order is pending" can be said only with a fact made for it by the `observer`
+- **A condition cannot look at every entry of a list.** "Each of these items is in the order" cannot be said, nor "each receiver
+  of this mail is known": `in` with a list of receivers always refuses, and `not_in` in an approval always asks
+  ([measured](research/agentdojo-suites.md#the-office)). A list that seldom changes can stand in the tool's `arguments` schema
+  ([how](guides/guardrails.md#policy)). Otherwise the system behind the gateway has to check it. A state such as "the order is pending" can be said only with a fact made for it by the `observer`
   ([how](research/tau2-retail.md#broken-calls)).
 - **The MCP server's skills need a client that knows them** ([ADR-0044](adr/0044-an-mcp-server-that-explains-itself.md)):
   Claude Code from 2.1.331, and not in `claude -p`, the Agent SDK or GitHub Actions. Others use the tool `guide`. A model

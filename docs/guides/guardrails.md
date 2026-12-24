@@ -91,6 +91,19 @@ It works in `constraints`, `escalate_when` and `approval.when`; in the last two 
 hold. An argument that is null or empty is given, and is checked. Use it only where leaving the argument out changes nothing. If
 the tool then picks a recipient by itself, the rule would not see that.
 
+**A list of people.** A condition compares an argument as a whole, so a list of receivers is never `in` a list of known
+people. The schema does look at each entry. For receivers that seldom change, put them there:
+
+```yaml
+  send_email:
+    arguments:
+      additionalProperties: false                # cc and bcc are not listed, so a call with them is refused
+      properties:
+        recipients: {type: array, items: {enum: [ann@example.com, bob@example.com]}}
+        subject: {}
+        body: {}
+```
+
 **Equal** means the same value, however it is written: `5`, `5.0` and `"5"` are one number, for `eq` as for
 `in`. A text counts as a number only when it is written like a plain one. `"007"`, `"+90555"` and `"1e5"` are
 texts, `true` is not 1, and long numbers are compared digit by digit.
