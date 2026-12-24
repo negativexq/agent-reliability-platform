@@ -96,7 +96,8 @@ the config ref and the authorizing decision.
 | `release_matches_version` | the release is for another version or digest |
 | `decision_artifact` | the decision's evidence names another digest |
 | `policy_approved` | the environment takes only an approved policy, and nobody has approved the version this release was decided under (WARN for a rollback) |
-| `tests_approved` | the environment takes only approved tests, and nobody has approved the scenarios or the dataset version exactly as the release's runs ran them, or a run added faults of its own (WARN for a rollback) |
+| `tests_approved` | the environment takes only approved tests, and nobody has approved the scenarios or the dataset version exactly as the release's runs ran them, or a run added faults of its own or repeated a scenario less often than it says, or an LLM judge graded with a version nobody has approved (WARN for a rollback) |
+| `baseline_served` | the environment takes only approved tests, the policy limits the drop in task success, and the release was compared with a version that did not serve in a gated environment when it was decided (WARN for a rollback; passes before the first version has served) |
 | `promotion` | the digest has not been healthy in `promote_from` (with the same behavioral settings, when the target declares them) |
 | `behavior_tested` | the target declares behavior and the release was evaluated with other settings, or its evidence cannot show which for every run (WARN for a rollback) |
 
@@ -129,6 +130,9 @@ The tests are the other half: a check taken out of a scenario lets the same rele
   out and changed since somebody last read it. `agentrel test approve <suite> --show` prints the same,
   `--dataset` is for datasets, and `--withdraw` takes an approval back.
 - Editing, adding or removing a scenario asks again. Nobody who wrote or chose something new can approve it.
+- **LLM judges** that graded the release need it too, each version on its own: the judge's page, or
+  `agentrel test approve <judge> --judge`. Nobody who wrote what is new in it can approve it.
+- A run started with `--repeat 1` for a scenario that says 3 does not count as approved.
 - The approval is for a content, so it also counts for runs made before it. If the suite changed after the
   run, run it again.
 - Many small edits a day? Keep the suite that decides a release apart from the one you work with.
@@ -154,6 +158,9 @@ replaced deployment ends as `ROLLED_BACK`. If an environment has `auto_rollback:
 nobody could see whether the version works: the check failed, or the worker died before it.
 
 ## Health after the deploy
+
+A container that ends is started again by the Docker engine, also after the machine restarted; one that somebody stopped stays
+stopped. Each time is an event on the deployment, so a version that dies every hour does not look healthy.
 
 Every five minutes the worker looks at each serving deployment again (`AGENTREL_DEPLOYMENT_HEALTH_MINUTES`,
 0 turns it off). One that stops answering becomes `UNHEALTHY`, and the event `deployment.unhealthy` goes to

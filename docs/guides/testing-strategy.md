@@ -22,7 +22,8 @@ What keeps a run short, and what to keep to in a new test:
 - **A timeout fault is waited for in real time.** Lower the demo agent's 10 s in the test
   (`BACKEND_TIMEOUT_S`, `FAULT_TIMEOUT_DELAY_S`).
 - **The demo agent answers a case the same way every time.** Repeats of one case ended alike in all of about
-  1,750 executions, so a test that is not about repeats asks for `"repeat": 1`.
+  1,750 executions, so a test that is not about repeats asks for `"repeat": 1`. Production refuses a run
+  with fewer repeats than its scenarios say, so tests that deploy there set the demo up with `Once` (`tests/support/demo.py`).
 
 Browser tests build the console once per session (or use `E2E_WEB_DIST`) and serve it from
 the same origin as an in-process API server on a free port. Data is arranged through the API

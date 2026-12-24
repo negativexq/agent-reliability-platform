@@ -116,6 +116,7 @@ lists its limits, and the scripts are in [`scripts/perf`](scripts/perf).
 | Can somebody take the signing key along? | Not if it stays in Vault or OpenBao | [ADR-0042](docs/adr/0042-signing-keys-that-stay-in-a-vault.md) |
 | Can an agent approve its own release with an API key? | Not with a new key. Only one its member made for signing can, and the list shows which | [ADR-0043](docs/adr/0043-a-key-does-not-sign.md) |
 | What if a version breaks after it has served well? | It is reported. An environment can also have it rolled back by itself after a time you choose, once per outage | [ADR-0047](docs/adr/0047-going-back-by-itself-later.md) |
+| Can one person make the tests milder on their own? | Not for production: a second person approves the scenarios, the dataset and the LLM judge, and fewer repeats or a baseline that never served do not count | [ADR-0036](docs/adr/0036-tests-a-reviewer-has-read.md) |
 | Who changed what on the platform? | Hash-chained audit log, signed once you set a key, that can be verified offline | [Audit log](docs/guides/audit-log.md) |
 
 With a real model, a note in an order got the customer's record e-mailed to a stranger in **30 of 30** tries, and in

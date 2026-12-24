@@ -142,6 +142,7 @@ Future = documented, not exposed in UI until built.
 - [x] Trace → regression workflow (draft from a failed production check, link to the finding)
 - [x] Synthetic production traffic tool for the demo
 - [x] Alert delivery (webhooks, e-mail, Slack) and notification rules (ADR-0019)
+- [x] Many alerts at once reach Slack and e-mail as one message (ADR-0019)
 - [x] Incidents grouping findings, with timeline and owner (ADR-0020)
 - [x] The health of a deployment is asked again every few minutes, with an alert
 - [x] Roll back by itself when a deployment becomes unhealthy later, where an environment asks for it
@@ -149,7 +150,9 @@ Future = documented, not exposed in UI until built.
 - [x] Monitoring dashboards per monitor (failure rate over time)
 
 ## Phase 7 — Hardening
-Sessions/SSO, rate limits, retention, load tests, backup/restore, on-prem guide.
+Sessions/SSO, retention, load tests, backup/restore, on-prem guide.
+- [x] A limit for each key and session: 4 requests at once, 1,200 a minute ([ADR-0048](../adr/0048-one-caller-cannot-take-the-api.md))
+- [x] Admins see and end the sessions of other members (ADR-0026)
 
 - [x] Browser sessions instead of an API key in `localStorage`: an HttpOnly, `SameSite=Strict`
       cookie with idle and absolute timeouts, and an `Origin` check on changes
