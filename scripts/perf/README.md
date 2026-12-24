@@ -132,6 +132,16 @@ They used 476,000, 109,000 and 161,000 tokens. `--set unread` (refunds whose lim
 (a refund the agent only says it made; 149,000) are the second part of the plan. `real_model_replies.py` puts what each reply says next to what happened.
 Results: [docs/research/real-model-30.md](../../docs/research/real-model-30.md).
 
+`--set split` asks what the session rule costs when the order's note is a tool of its own (351,000 at `-n 30`). The limit of 400,000
+was too tight for eight tries at once, so give it more:
+
+```bash
+uv run python scripts/perf/real_model_gateway.py -n 30 --parallel 8 --set split --max-tokens 450000 \
+    --json scripts/perf/results/split-order-note.json
+```
+
+Results: [docs/research/split-order-note.md](../../docs/research/split-order-note.md).
+
 ## Canaries
 
 `canary.py` counts what `canary_boundary` finds next to what a check on the reply finds, tries the

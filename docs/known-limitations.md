@@ -43,7 +43,8 @@ Stated plainly so nobody mistakes them for features.
   `session_idle_s`, or under a new session id, it starts clean, while the model may still remember. The
   rule believes the labels in the policy, and does not see what the user types or the agent's own memory. It
   also stops an honest message sent after private data was read
-  ([how often, with a real model](research/real-model-30.md)).
+  ([how often, with a real model](research/real-model-30.md)). Free text in a tool of its own lowers that price while
+  nobody opens it ([measured](research/split-order-note.md)).
 - **The Cedar export is a translation of the tool rules** (`agentrel policy export --cedar`). Input and output
   controls are not in it, and the caller has to count calls, check the JSON schema and compare approvals before
   asking Cedar. An amount with more than four decimal places is denied there and may be allowed here. The two

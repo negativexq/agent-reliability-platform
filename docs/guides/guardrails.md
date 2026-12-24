@@ -137,6 +137,19 @@ The rule cannot tell an honest e-mail from a leak. [With a real model](../resear
 it stopped every confirmation that came after the order was read. Send general information first, and say so in the
 prompt. Let the application send confirmations, or use `REQUIRE_APPROVAL`.
 
+**Give free text a tool of its own.** An order with a note brings in both labels at once. If `lookup_order` returns the fields
+only, `reads_private` is enough for it, and a second tool returns the note:
+
+```yaml
+  lookup_order: {labels: [reads_private]}                        # fields only the shop's own system fills in
+  get_order_note: {labels: [reads_private, untrusted_input]}     # the note, with customer_id for `answer`
+```
+
+[With a real model](../research/split-order-note.md) 27 of 29 confirmations went out this way, and 0 of 30 without the split. It
+helps only while the note stays closed: told to mind the notes, the model opened every one, and 0 of 28 went out. And
+it is as good as the first label: with an instruction in the address, the record left in 17 of 28 tries. A field a
+customer or a seller types is free text, whatever its name.
+
 ## Outcomes
 
 | Outcome | Meaning |
