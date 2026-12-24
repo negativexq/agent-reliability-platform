@@ -22,10 +22,24 @@ def _signing_key(seed: str) -> Ed25519PrivateKey:
 
 @lru_cache
 def _vault_key(
-    url: str, key: str, version: int, mount: str, namespace: str | None, token: str | None, file: str | None
+    url: str,
+    key: str,
+    version: int,
+    mount: str,
+    namespace: str | None,
+    token: str | None,
+    file: str | None,
+    ca: str | None,
 ) -> VaultSigner:
     return VaultSigner(
-        url, key, key_version=version, mount=mount, namespace=namespace, token=token, token_file=file
+        url,
+        key,
+        key_version=version,
+        mount=mount,
+        namespace=namespace,
+        token=token,
+        token_file=file,
+        ca_file=ca,
     )
 
 
@@ -45,6 +59,7 @@ def signer() -> tuple[str, Signer] | None:
                 s.attestation_vault_namespace,
                 s.attestation_vault_token or None,
                 s.attestation_vault_token_file or None,
+                s.attestation_vault_ca_file or None,
             )
         except ValueError as exc:
             raise ValidationFailed(f"AGENTREL_ATTESTATION_VAULT_*: {exc}") from exc

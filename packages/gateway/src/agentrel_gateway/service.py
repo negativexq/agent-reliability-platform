@@ -144,6 +144,7 @@ def signing_key(config: GatewayConfig) -> Signer:
             mount=v.mount,
             namespace=v.namespace,
             allow_http=v.allow_http,
+            ca_file=config.path(v.ca_file) if v.ca_file else None,
         )
     except ValueError as exc:
         raise ConfigError(f"signing: {exc}") from exc

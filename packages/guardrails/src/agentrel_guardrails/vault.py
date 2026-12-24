@@ -7,6 +7,7 @@ another key, is an error here and not a receipt that fails later at the platform
 
 import base64
 import json
+import ssl
 import time
 import urllib.error
 import urllib.request
@@ -59,6 +60,7 @@ class VaultSigner:
         mount: str = "transit",
         namespace: str | None = None,
         allow_http: bool = False,
+        ca_file: str | Path | None = None,
     ):
         """Reads the public key and has one signature made, so a wrong setup shows at the start. Raises
         SignerUnavailable, and ValueError for what cannot be right."""
@@ -69,7 +71,11 @@ class VaultSigner:
         self.base = f"{url.rstrip('/')}/v1/{quote(mount.strip('/'))}"
         self.name, self.version, self.namespace = quote(key, safe=""), key_version, namespace
         self.token = _token(token, token_file)
-        self.http = urllib.request.build_opener(_NoRedirect)
+        try:  # a vault inside a company mostly has a certificate of the company's own CA
+            trust = ssl.create_default_context(cafile=str(ca_file) if ca_file else None)
+        except OSError as exc:
+            raise ValueError(f"the CA file {ca_file} cannot be read: {type(exc).__name__}") from exc
+        self.http = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=trust))
         self._public = self._read_public_key()
         self.sign(b"agentrel: is this the key")
 
@@ -95,6 +101,11 @@ class VaultSigner:
             raise ValueError(f"the vault's key is of type {d.get('type')!r}, and receipts need ed25519")
         if d.get("exportable") or d.get("allow_plaintext_backup"):
             raise ValueError("the vault can give this key out (exportable, allow_plaintext_backup)")
+        if d.get("derived"):
+            raise ValueError("the vault's key is derived: it has no single public key to register")
+        for limit in ("min_encryption_version", "min_decryption_version"):  # signing with an older one: a 500
+            if self.version < (d.get(limit) or 0):
+                raise ValueError(f"version {self.version} of the vault's key is retired ({limit} {d[limit]})")
         versions = d.get("keys")
         entry = versions.get(str(self.version)) if isinstance(versions, dict) else None
         if not isinstance(entry, dict) or not isinstance(entry.get("public_key"), str):
@@ -141,5 +152,9 @@ class VaultSigner:
             except (KeyError, TypeError, ValueError):
                 raise SignerUnavailable("the vault answered with something else") from None
             except OSError as exc:
+                bad = getattr(exc, "reason", None)
+                if isinstance(bad, ssl.SSLCertVerificationError):  # asking again does not change it
+                    said = f"the vault's certificate is not trusted ({bad.verify_message})"
+                    raise SignerUnavailable(f"{said}: name its CA (ca_file)") from None
                 why = f"the vault cannot be reached: {type(exc).__name__}"
         raise SignerUnavailable(why)

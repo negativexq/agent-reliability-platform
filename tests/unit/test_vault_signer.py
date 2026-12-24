@@ -1,9 +1,12 @@
 """ADR-0042: a signing key that stays in a vault, and a gateway that signs with it."""
 
 import asyncio
+import ipaddress
 import json
+import ssl
 import threading
 import time
+from datetime import UTC, datetime, timedelta
 
 import pytest
 import yaml
@@ -12,8 +15,12 @@ from agentrel_gateway.config import ConfigError
 from agentrel_guardrails import receipts as rc
 from agentrel_guardrails import vault as v
 from agentrel_guardrails.vault import SignerUnavailable, VaultSigner
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat, PublicFormat
+from cryptography.x509.oid import NameOID
 
 from tests.support.vault import FakeVault
 from tests.unit.test_gateway import CONFIG, call, reset, run
@@ -26,6 +33,34 @@ def vault(monkeypatch):
     fake = FakeVault()
     yield fake
     fake.stop()
+
+
+def own_ca(folder):
+    """A CA file, and what a server at 127.0.0.1 needs for a certificate of that CA."""
+    now = datetime.now(UTC)
+    ca_key, key = (ec.generate_private_key(ec.SECP256R1()) for _ in range(2))
+    issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "own CA")])
+
+    def cert(name, public, *extensions):
+        b = x509.CertificateBuilder().issuer_name(issuer).public_key(public)
+        b = b.subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)]))
+        b = b.serial_number(x509.random_serial_number())
+        b = b.not_valid_before(now - timedelta(hours=1)).not_valid_after(now + timedelta(hours=1))
+        for e in extensions:
+            b = b.add_extension(e, critical=isinstance(e, x509.BasicConstraints))
+        return b.sign(ca_key, hashes.SHA256()).public_bytes(Encoding.PEM)
+
+    here = x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))])
+    subject = x509.SubjectKeyIdentifier.from_public_key(ca_key.public_key())
+    authority = x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key())
+    may_sign = x509.KeyUsage(False, False, False, False, False, True, True, False, False)
+    basic = x509.BasicConstraints(ca=True, path_length=None)
+    (folder / "ca.pem").write_bytes(cert("own CA", ca_key.public_key(), basic, subject, may_sign))
+    private = key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption())
+    (folder / "server.pem").write_bytes(private + cert("vault", key.public_key(), here, authority))
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(folder / "server.pem")
+    return folder / "ca.pem", context
 
 
 def signer(vault, **kw) -> VaultSigner:
@@ -46,8 +81,6 @@ def test_it_signs_what_the_public_key_verifies(vault):
 def test_an_envelope_signed_there_is_the_one_a_key_here_makes(vault):
     """Ed25519 signatures are the same each time, so the platform cannot tell where the key is."""
     chain = [rc.ReceiptChain("g", "g/1", k) for k in (signer(vault), vault.keys[1])]
-    from datetime import UTC, datetime
-
     at = datetime(2026, 12, 23, tzinfo=UTC)
     assert chain[0].checkpoint(at=at) == chain[1].checkpoint(at=at)
 
@@ -70,6 +103,9 @@ def test_a_rotated_key_is_used_only_once_it_is_named(vault):
         ({"type": "aes256-gcm96"}, "need ed25519"),
         ({"exportable": True}, "can give this key out"),
         ({"allow_plaintext_backup": True}, "can give this key out"),
+        ({"derived": True, "keys": {"1": {"public_key": ""}}}, "no single public key"),
+        ({"min_encryption_version": 2}, "version 1 of the vault's key is retired .min_encryption_version 2"),
+        ({"min_decryption_version": 2, "keys": {"2": {"public_key": "x"}}}, "version 1 .* is retired"),
         ({"keys": {"2": {"public_key": "x"}}}, "no version 1"),
         ({"keys": {"1": 1766448000}}, "no version 1"),  # as symmetric keys are listed
     ],
@@ -136,6 +172,28 @@ def test_the_token_goes_to_the_vault_and_nowhere_else(vault):
             VaultSigner(url, "gw", token="x")
     with pytest.raises(ValueError, match="not both"):
         VaultSigner(vault.url, "gw")
+
+
+def test_a_vault_with_a_certificate_of_ones_own_ca(monkeypatch, tmp_path):
+    asked = []
+    monkeypatch.setattr(v.time, "sleep", asked.append)
+    ca, server = own_ca(tmp_path)
+    fake = FakeVault(tls=server)
+    try:
+        s = signer(fake, ca_file=ca)
+        s.public_key().verify(s.sign(b"receipt"), b"receipt")
+        fake.seen.clear()
+        with pytest.raises(SignerUnavailable, match="certificate is not trusted .*ca_file"):
+            signer(fake)
+        assert fake.seen == [] and asked == []  # the token was not sent, and it was not asked again
+        with pytest.raises(SignerUnavailable, match="not trusted"):  # the right CA, another host
+            VaultSigner(fake.url.replace("127.0.0.1", "localhost"), "gw", token="x", ca_file=ca)
+        for bad in (tmp_path / "none.pem", tmp_path / "empty.pem"):
+            (tmp_path / "empty.pem").write_text("")
+            with pytest.raises(ValueError, match="CA file .* cannot be read"):
+                signer(fake, ca_file=bad)
+    finally:
+        fake.stop()
 
 
 def test_a_renewed_token_file_is_read_again(vault, tmp_path):
@@ -255,6 +313,24 @@ async def test_a_vault_known_to_be_away_costs_no_call(with_vault, vault):
     assert a.status == 503 and json.loads(a.body)["error"]["code"] == "signer_unavailable"
     await gw.ask_signer_again()
     assert gw.health()["status"] == "ok" and (await call(gw, "v-5", "get_session")).status == 200
+
+
+def test_a_gateway_trusts_the_ca_its_configuration_names(env, monkeypatch, tmp_path):  # noqa: F811
+    ca, server = own_ca(tmp_path)
+    fake = FakeVault(tls=server)
+    monkeypatch.setenv("VAULT_TOKEN", fake.token)
+    monkeypatch.setenv("CS_USER_KEY", "a-key-for-end-users")
+    at = {"url": fake.url, "key": "gw", "token": "env:VAULT_TOKEN"}
+    try:
+        for named in ({"ca_file": str(ca)}, {}):
+            signing = {"key_id": "cs-gateway/1", "vault": {**at, **named}}
+            if named:
+                assert make(env, signing=signing, user_key="env:CS_USER_KEY")[0].health()["status"] == "ok"
+            else:
+                with pytest.raises(SignerUnavailable, match="not trusted"):
+                    make(env, signing=signing, user_key="env:CS_USER_KEY")
+    finally:
+        fake.stop()
 
 
 def test_what_the_configuration_asks_for(env, with_vault, vault):  # noqa: F811

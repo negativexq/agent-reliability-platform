@@ -1,9 +1,9 @@
 """A stand-in for the transit engine of Vault and OpenBao, over a real socket: the two calls the signer
-makes, as the API documentation describes them. It is not Vault; what the real one does otherwise shows only
-there."""
+makes, with the answers OpenBao 2.7.4 gave (tests/integration/test_real_vault.py asks a real one)."""
 
 import base64
 import json
+import ssl
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -11,7 +11,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 
 class FakeVault:
-    def __init__(self) -> None:
+    def __init__(self, tls: ssl.SSLContext | None = None) -> None:
         self.token = "s.vault-token"
         self.keys = {1: Ed25519PrivateKey.generate()}
         self.meta: dict = {}
@@ -51,6 +51,8 @@ class FakeVault:
                 elif self.command == "POST" and self.path == "/v1/transit/sign/gw":
                     body = json.loads(raw)
                     v = body["key_version"]
+                    if v < vault.meta.get("min_encryption_version", 0):
+                        return self._say(500, {"errors": ["1 error occurred: cannot sign with this version"]})
                     sig = vault.keys[v].sign(base64.b64decode(body["input"]))
                     self._say(200, {"data": {"signature": f"vault:v{v}:{base64.b64encode(sig).decode()}"}})
                 else:
@@ -59,7 +61,9 @@ class FakeVault:
             do_GET = do_POST = _do
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        if tls:
+            self.server.socket = tls.wrap_socket(self.server.socket, server_side=True)
+        self.url = f"{'https' if tls else 'http'}://127.0.0.1:{self.server.server_port}"
         self.thread = threading.Thread(target=self.server.serve_forever, args=(0.01,), daemon=True)
         self.thread.start()
 
@@ -68,7 +72,8 @@ class FakeVault:
             str(v): {"public_key": base64.b64encode(k.public_key().public_bytes_raw()).decode()}
             for v, k in self.keys.items()
         }
-        flags = {"exportable": False, "allow_plaintext_backup": False}
+        flags = {"exportable": False, "allow_plaintext_backup": False, "derived": False}
+        flags |= {"min_encryption_version": 0, "min_decryption_version": 1}
         return {"type": "ed25519", "keys": public, **flags, **self.meta}
 
     def stop(self) -> None:

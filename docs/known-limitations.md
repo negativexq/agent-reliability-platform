@@ -97,8 +97,9 @@ Stated plainly so nobody mistakes them for features.
   there is unknown at the others, and a trace in two chains cannot be decided. A session is forgotten after
   `session_idle_s` without a call. A restart keeps the counters, the idempotency keys, what the session has
   seen and its user, and forgets the facts: the gateway or the agent reads them again.
-- **A gateway key in a vault is tried against a stand-in only** ([ADR-0042](adr/0042-signing-keys-that-stay-in-a-vault.md)).
-  Vault and OpenBao are supported, a cloud KMS and PKCS#11 are not. The vault's answer time limits how many calls one
+- **A gateway key in a vault is tried with OpenBao only** ([ADR-0042](adr/0042-signing-keys-that-stay-in-a-vault.md)), one node
+  of it. HashiCorp Vault has the same two calls and was not tried. Whether the key can be given out is checked at the start
+  only. A vault that goes away while a call is under way stops the gateway until it is started again. Vault and OpenBao are supported, a cloud KMS and PKCS#11 are not. The vault's answer time limits how many calls one
   gateway can take, and when it is away no calls are made.
 - **A call of unknown outcome is reconciled only if its route says how.** A timeout or dropped
   connection after the call was sent signs it so at once; the intent journal makes a

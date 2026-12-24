@@ -8,6 +8,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from tests.integration.test_release_withdrawal import _verify, _withdraw, go_live
 from tests.integration.test_test_approval import _refused, deploy_env, shop  # noqa: F401 - fixtures
 from tests.support.vault import FakeVault
+from tests.unit.test_vault_signer import own_ca
 
 pytestmark = pytest.mark.integration
 
@@ -66,6 +67,19 @@ def test_the_audit_log_is_readable_without_the_vault_and_signed_with_it(api, vau
     signed = api.post("/audit-chain/checkpoints")
     assert signed["signatures"][0]["keyid"] == "vault-key"
     assert api.get("/audit-chain/verify")["status"] == "intact"
+
+
+def test_a_vault_with_a_certificate_of_ones_own_ca(api, monkeypatch, tmp_path):
+    ca, server = own_ca(tmp_path)
+    fake = FakeVault(tls=server)
+    monkeypatch.setattr(get_settings(), "attestation_vault_url", fake.url)
+    monkeypatch.setattr(get_settings(), "attestation_vault_token", fake.token)
+    try:
+        _refused(503, api.get, "/attestation-keys")
+        monkeypatch.setattr(get_settings(), "attestation_vault_ca_file", str(ca))
+        assert "vault-key" in str(api.get("/attestation-keys"))
+    finally:
+        fake.stop()
 
 
 def test_a_setup_that_cannot_be_right_says_so(api, monkeypatch, vault):
