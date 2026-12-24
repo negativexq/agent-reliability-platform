@@ -126,10 +126,11 @@ class ApprovalLookup(_Strict):
 
 class Reconcile(_Strict):
     """How the gateway asks the system of record what became of a call whose answer it never
-    saw (it stopped after sending it). Looked up with another route, by values of the call's
-    own arguments, typically its idempotency key."""
+    saw (it stopped after sending it, or the connection was lost). Looked up with another tool, by
+    values of the call's own arguments, typically its idempotency key."""
 
-    tool: str  # a configured route that finds the call's effect
+    # a route, or a tool of an MCP server that the policy's `labels` say only reads
+    tool: str
     args: dict[str, str] = Field(min_length=1)  # the lookup's argument -> the call's argument
     # the field of the lookup's answer that is non-empty exactly when the call took effect; a
     # 404 answer counts as empty, an answer without the field decides nothing
@@ -202,6 +203,7 @@ class McpTool(_Strict):
     secret_args: list[str] = []
     enforced: bool = False  # the server refuses calls without this gateway's capability token
     approval: ApprovalLookup | None = None
+    reconcile: Reconcile | None = None
 
 
 class McpServer(_Strict):
@@ -339,12 +341,6 @@ class GatewayConfig(_Strict):
                 raise ValueError(f"tool {name!r}: unknown upstream {r.upstream!r}")
             if r.approval and r.approval.tool not in self.tools:
                 raise ValueError(f"tool {name!r}: approval lookup {r.approval.tool!r} is not a route")
-            if r.reconcile:
-                if r.reconcile.tool not in self.tools:
-                    raise ValueError(f"tool {name!r}: reconcile lookup {r.reconcile.tool!r} is not a route")
-                if secret := set(r.reconcile.args.values()) & set(r.secret_args):
-                    # their values would be kept on disk until the call is reconciled
-                    raise ValueError(f"tool {name!r}: reconcile cannot use secret arguments {sorted(secret)}")
         if len({a.credential_id for a in self.agents}) != len(self.agents):
             raise ValueError("credential ids must be different")
         seen = set(self.tools)
@@ -355,6 +351,19 @@ class GatewayConfig(_Strict):
                 seen.add(name)
                 if t.approval and t.approval.tool not in self.tools:
                     raise ValueError(f"tool {name!r}: approval lookup {t.approval.tool!r} is not a route")
+        every: dict[str, Route | McpTool] = {**self.tools}
+        for server in self.mcp_servers.values():
+            every |= server.tools
+        for name, spec in every.items():
+            if spec.reconcile is None:
+                continue
+            if spec.reconcile.tool not in every or spec.reconcile.tool == name:
+                raise ValueError(
+                    f"tool {name!r}: reconcile lookup {spec.reconcile.tool!r} is not another tool"
+                )
+            if secret := set(spec.reconcile.args.values()) & set(spec.secret_args):
+                # their values would be kept on disk until the call is reconciled
+                raise ValueError(f"tool {name!r}: reconcile cannot use secret arguments {sorted(secret)}")
         if self.subject is not None and (no := [a.credential_id for a in self.agents if not a.actor]):
             # a token issued to one agent must not be taken from another
             raise ValueError(f"with `subject`, every agent needs its `actor`: {', '.join(no)}")

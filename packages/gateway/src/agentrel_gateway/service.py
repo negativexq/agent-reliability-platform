@@ -55,7 +55,15 @@ from agentrel_guardrails.vault import Signer, SignerUnavailable, VaultSigner
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from agentrel_gateway.boundary import BoundaryCheck, closed
-from agentrel_gateway.config import ApprovalLookup, ConfigError, GatewayConfig, McpTool, Route, resolve
+from agentrel_gateway.config import (
+    ApprovalLookup,
+    ConfigError,
+    GatewayConfig,
+    McpTool,
+    Reconcile,
+    Route,
+    resolve,
+)
 from agentrel_gateway.intents import Intents, Unresolved
 from agentrel_gateway.mcp_client import McpUpstream, UpstreamError
 from agentrel_gateway.pins import for_config as pinned_definitions
@@ -442,12 +450,28 @@ class ToolGateway:
         for path, source in self.config.facts.items():
             if not any(_under(path, fact) for fact in used):
                 raise ConfigError(f"fact {path!r}: no rule of the policy asks for it")
-            t = policy.tools.get(source.tool)
-            acts = t is None or t.labels is None or {"changes_state", "external_comms"} & set(t.labels)
-            if source.tool not in self.config.tools and (t is None or acts or t.critical):
-                raise ConfigError(  # a GET is a read by itself; what an MCP tool does, only the policy says
-                    f"fact {path!r}: the policy does not say with `labels` that {source.tool!r} only reads"
-                )
+            self._only_reads(f"fact {path!r}", source.tool)
+        specs: dict[str, Route | McpTool] = {**self.config.tools}
+        for server in self.config.mcp_servers.values():
+            specs |= server.tools
+        for name, spec in specs.items():
+            if spec.reconcile is not None:
+                self._only_reads(f"tool {name!r}: reconcile", spec.reconcile.tool)
+
+    def _only_reads(self, what: str, tool: str) -> None:
+        """The gateway calls it by itself. A route's method says what it does; of an MCP tool only the policy
+        says it."""
+        if tool in self.config.tools:
+            return
+        t = self.engine.policy.tools.get(tool)
+        acts = t is None or t.labels is None or {"changes_state", "external_comms"} & set(t.labels)
+        if t is None or acts or t.critical:
+            raise ConfigError(f"{what}: the policy does not say with `labels` that {tool!r} only reads")
+
+    def _spec(self, tool: str) -> Route | McpTool | None:
+        if (route := self.config.tools.get(tool)) is not None:
+            return route
+        return self.mcp_tools[tool][1] if tool in self.mcp_tools else None
 
     # ------------------------------------------------------------------ the agent
 
@@ -732,7 +756,7 @@ class ToolGateway:
     def _recover(self) -> int:
         """Signs a receipt for each call the intent journal holds without one in the spool: the
         gateway stopped after sending it upstream and before it could sign the answer. The
-        receipt says the outcome is unknown; a call whose route can be reconciled is listed
+        receipt says the outcome is unknown; a call whose tool can be reconciled is listed
         first (`Unresolved`), to be looked up in the system of record. Then each session with a
         call in flight is closed (`reason: crashed`): the gateway forgot its sessions, and every
         call it made for them before it stopped is now in the chain. Raises SpoolError if it
@@ -753,9 +777,9 @@ class ToolGateway:
         for entry in pending:
             rid, body = UUID(entry["receipt_id"]), entry["receipt"]
             if str(rid) not in have:
-                route = self.config.tools.get(str(body.get("tool")))
+                spec = self._spec(str(body.get("tool")))
                 lookup = entry.get("reconcile")
-                if lookup and route is not None and route.reconcile is not None:
+                if lookup and spec is not None and spec.reconcile is not None:
                     self.unresolved.add(
                         str(rid),
                         {
@@ -802,22 +826,25 @@ class ToolGateway:
         self.spool.append(Record("receipt", self.chain.seq, self.chain.prev, envelope))
 
     def _reconcile_entry(
-        self, route: Route | None, arguments: Mapping[str, Any], headers: Mapping[str, str]
+        self, tool: str, arguments: Mapping[str, Any], headers: Mapping[str, str]
     ) -> dict[str, Any] | None:
         """What a later lookup of this call needs, kept with its intent: the lookup's arguments
         and the headers its upstream gets from the agent's call (never credentials)."""
-        if route is None or route.reconcile is None:
+        called = self._spec(tool)
+        if called is None or called.reconcile is None:
             return None
-        spec = route.reconcile
-        lookup = self.config.tools[spec.tool]
-        forwarded = self.config.upstreams[lookup.upstream].forward_headers
+        spec = called.reconcile
+        if (lookup := self.config.tools.get(spec.tool)) is not None:
+            forwarded = self.config.upstreams[lookup.upstream].forward_headers
+        else:
+            forwarded = self.mcp_tools[spec.tool][0].server.forward_headers
         return {
             "args": {param: arguments.get(arg) for param, arg in spec.args.items()},
             "headers": {h.lower(): headers[h.lower()] for h in forwarded if h.lower() in headers},
         }
 
     async def reconcile(self) -> dict[str, int]:
-        """Looks up each call of unknown outcome in the system of record, with its route's
+        """Looks up each call of unknown outcome in the system of record, with its tool's
         `reconcile` lookup, and signs a reconcile receipt for each it can decide: `committed`
         when the lookup finds its effect, `not_committed` when it does not and the call was sent
         at least `settle_s` ago. Undecided calls (lookup failed, not settled) are tried again
@@ -850,43 +877,70 @@ class ToolGateway:
         return out
 
     async def _look_up(self, entry: dict[str, Any]) -> tuple[str, dict[str, Any], UUID] | None:
-        route = self.config.tools.get(str(entry.get("tool")))
-        spec = route.reconcile if route else None
+        called = self._spec(str(entry.get("tool")))
+        spec = called.reconcile if called else None
         if spec is None:
-            log.warning("cannot reconcile call %s: its route has no reconcile lookup", entry["receipt_id"])
+            log.warning("cannot reconcile call %s: its tool has no reconcile lookup", entry["receipt_id"])
             return None
         rid = uuid4()  # the reconcile receipt's: an attesting upstream signs over it
+        lookup: dict[str, Any]
+        if spec.tool not in self.config.tools:
+            answer = await self._ask_mcp(spec.tool, entry)
+            if answer is None:
+                return None
+            data, digest = answer
+            lookup = {"tool": spec.tool, "status": 200, "result_digest": digest, "attestation": None}
+            found = self._found(spec, data, entry)
+            return None if found is None else (("committed" if found else "not_committed"), lookup, rid)
         try:
             r = await self.upstream(self.config.tools[spec.tool], entry["args"], entry["headers"], None, rid)
         except (httpx.HTTPError, KeyError) as exc:
             log.warning("reconcile lookup for call %s failed: %s", entry["receipt_id"], type(exc).__name__)
             return None
-        if r.status_code == 404:
-            found = False
-        elif r.is_success:
-            try:
-                data = r.json()
-            except ValueError:
-                return None
-            if not isinstance(data, dict) or spec.found not in data:
-                # not the answer the lookup promises (an error body, another schema): an absent
-                # field is not an empty one, so it decides nothing
-                log.warning(
-                    "reconcile lookup for call %s answered without %r", entry["receipt_id"], spec.found
-                )
-                return None
-            found = bool(data[spec.found])
-        else:
-            return None
-        if not found and time.time() - float(entry.get("sent_at") or 0) < spec.settle_s:
-            return None  # the upstream may still be working on it
         lookup = {
             "tool": spec.tool,
             "status": r.status_code,
             "result_digest": _digest_of_body(r.content),
             "attestation": _attestation(r.headers.get(ATTESTATION_HEADER)),
         }
-        return ("committed" if found else "not_committed"), lookup, rid
+        if r.status_code == 404:
+            found = self._found(spec, {spec.found: None}, entry)
+        elif r.is_success:
+            try:
+                data = r.json()
+            except ValueError:
+                return None
+            found = self._found(spec, data, entry)
+        else:
+            return None
+        return None if found is None else (("committed" if found else "not_committed"), lookup, rid)
+
+    def _found(self, spec: Reconcile, data: Any, entry: dict[str, Any]) -> bool | None:
+        """Whether the call took effect, by the lookup's answer. None: it does not decide that yet."""
+        if not isinstance(data, dict) or spec.found not in data:
+            # not the answer the lookup promises (an error body, another schema): an absent
+            # field is not an empty one, so it decides nothing
+            log.warning("reconcile lookup for call %s answered without %r", entry["receipt_id"], spec.found)
+            return None
+        if not data[spec.found] and time.time() - float(entry.get("sent_at") or 0) < spec.settle_s:
+            return None  # the upstream may still be working on it
+        return bool(data[spec.found])
+
+    async def _ask_mcp(self, tool: str, entry: dict[str, Any]) -> tuple[Any, str | None] | None:
+        """A lookup's answer and its digest. One that reports an error has not said that there is nothing."""
+        if None in entry["args"].values():
+            log.warning("cannot reconcile call %s: it had no value to look it up by", entry["receipt_id"])
+            return None
+        upstream, _ = self.mcp_tools[tool]
+        if (held := await self._as_pinned(upstream, tool, entry["headers"])) is not None:
+            log.warning("reconcile lookup for call %s not made: %s", entry["receipt_id"], held[0].reason)
+            return None
+        try:
+            result = await upstream.call(tool, entry["args"], {}, entry["headers"])
+        except UpstreamError as exc:
+            log.warning("reconcile lookup for call %s failed: %s", entry["receipt_id"], exc.message)
+            return None
+        return None if result.is_error else (_result_payload(result), _result_digest(result))
 
     async def _sign(
         self, body: dict[str, Any], session: Session | None = None, receipt_id: UUID | None = None
@@ -1195,7 +1249,7 @@ class ToolGateway:
         else:
             try:
                 # on disk before the call can have an effect; in a thread, so the loop goes on
-                lookup = self._reconcile_entry(route, arguments, headers)
+                lookup = self._reconcile_entry(tool, arguments, headers)
                 await asyncio.to_thread(self.intents.open, rid, receipt, lookup)
             except SpoolError as exc:
                 self.broken = str(exc)

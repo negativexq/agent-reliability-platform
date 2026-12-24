@@ -159,7 +159,7 @@ async def test_a_route_without_a_reconcile_lookup_stays_unknown(env):
     assert gw2.recovered == 1 and gw2.health()["unresolved"] == 0  # the platform's finding covers it
 
 
-def test_a_reconcile_lookup_must_be_a_route_and_never_use_secret_arguments(env):
+def test_a_reconcile_lookup_must_be_another_tool_and_never_use_secret_arguments(env):
     tools = load_config(CONFIG, {"spool_dir": "x"}).model_dump()["tools"]
     bad = {
         **tools,
@@ -168,7 +168,7 @@ def test_a_reconcile_lookup_must_be_a_route_and_never_use_secret_arguments(env):
             "reconcile": {**tools["execute_refund"]["reconcile"], "tool": "nope"},
         },
     }
-    with pytest.raises(ConfigError, match="not a route"):
+    with pytest.raises(ConfigError, match="not another tool"):
         load_config(CONFIG, {"tools": bad})
     secret = {
         **tools,
