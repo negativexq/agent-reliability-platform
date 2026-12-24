@@ -91,6 +91,7 @@ def handle_sweep(_: ClaimedJob) -> None:
         ).all()
     deleted: dict[tuple[UUID, int], int] = {}
     for ws_id, days, monitor_id in due:
+        assert days is not None  # the query leaves those out
         deleted[ws_id, days] = deleted.get((ws_id, days), 0) + expire(monitor_id, days)
     for (ws_id, days), n in deleted.items():
         if n:
