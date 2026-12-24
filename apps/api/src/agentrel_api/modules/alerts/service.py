@@ -34,6 +34,7 @@ EVENTS = {
     "incident.opened": "An incident opened: findings of an agent grouped for follow-up",
     "incident.resolved": "An incident was resolved",
     "deployment.unhealthy": "A serving deployment failed its health check",
+    "deployment.rolled_back": "The platform rolled a deployment back by itself",
     "key.ending": "An API key or a gateway's signing key ends within two weeks, and again on its last day",
 }
 SEVERITIES = ("low", "medium", "high", "critical")
@@ -462,8 +463,9 @@ def emit_finding(db: Session, f: Any, event_type: str) -> int:
     )
 
 
-def emit_deployment(db: Session, dep: Any, reason: str | None) -> int:
-    """A deployment that serves and stopped answering its health check; again each time it does."""
+def emit_deployment(db: Session, dep: Any, event: str, reason: str | None) -> int:
+    """A deployment that serves and stopped answering its health check, or is rolled back for it; again
+    each time."""
     from agentrel_api.modules.agents.models import Agent, AgentVersion
     from agentrel_api.modules.deployments.models import Environment
 
@@ -473,7 +475,7 @@ def emit_deployment(db: Session, dep: Any, reason: str | None) -> int:
     return emit(
         db,
         dep.workspace_id,
-        "deployment.unhealthy",
+        event,
         resource_type="deployment",
         resource_id=dep.id,
         severity="high",

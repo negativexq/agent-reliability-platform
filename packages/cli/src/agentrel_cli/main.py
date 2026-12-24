@@ -513,6 +513,8 @@ def env_list() -> None:
             gate += ", approved policy"
         if e.get("require_approved_tests"):
             gate += ", approved tests"
+        if e.get("rollback_after_minutes"):
+            gate += f", rolls back after {e['rollback_after_minutes']} min"
         frm = f", from {e['promote_from']}" if e["promote_from"] else ""
         lines.append(
             f"{e['slug']:14} {e['kind']:12} {gate}{frm:18} target {e['target']['name']:18} {serving}"

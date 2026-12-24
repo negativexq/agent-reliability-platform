@@ -132,7 +132,7 @@ rollback is a new deployment of kind `rollback` and goes through the same checks
 adapter. On success, the replaced deployment becomes `ROLLED_BACK`.
 
 With `auto_rollback`, an `UNHEALTHY` result after deploy starts the same rollback as the
-system actor.
+system actor. For a version that breaks later see [ADR-0047](0047-going-back-by-itself-later.md).
 
 ### 6. CLI and CI
 

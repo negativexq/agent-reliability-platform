@@ -159,9 +159,19 @@ Every five minutes the worker looks at each serving deployment again (`AGENTREL_
 0 turns it off). One that stops answering becomes `UNHEALTHY`, and the event `deployment.unhealthy` goes to
 the channels whose [alert rules](production-monitoring.md) ask for it, once each time it happens.
 
-A version that has worked is not rolled back by itself. What broke is often something it needs, a
-database or a model provider, and an older version would need it too. **Roll back** on the deployment's
+A version that has worked is not rolled back by itself unless the environment says so. What broke is often something it
+needs, a database or a model provider, and an older version would need it too. **Roll back** on the deployment's
 page is one click. A version that was never healthy is rolled back as after the deploy.
+
+If your versions rather break by their own fault, let the platform go back
+([ADR-0047](../adr/0047-going-back-by-itself-later.md)): on the environment's page, *When a version stops working later*, or
+
+```http
+PATCH /api/v1/environments/production   {"rollback_after_minutes": 30}    (0 to 1440; 0: never)
+```
+
+It needs three failed looks in a row and that much time, tries once, and does not go back a second time from there. The event
+`deployment.rolled_back` tells the channels that ask for it.
 
 These checks leave out the smoke request (below) while the deployment is healthy, since it can cost a
 model call. An unhealthy one has to pass it to be healthy again.

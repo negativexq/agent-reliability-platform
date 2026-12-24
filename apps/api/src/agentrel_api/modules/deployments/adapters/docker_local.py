@@ -448,6 +448,7 @@ class DockerLocalAdapter:
                 }
                 if last["image"] != req.artifact_digest or last["deployment_label"] != req.deployment_id:
                     last["reason"] = "the container runs a different image or deployment"
+                    last["replaced"] = True  # by somebody at the machine: not a failure of the version
                     return HealthResult("unhealthy", last)
                 if last["running"]:
                     try:

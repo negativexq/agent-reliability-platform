@@ -2,7 +2,7 @@
 
 from email.message import EmailMessage
 
-from agentrel_api.modules.alerts.senders import slack_message, subject
+from agentrel_api.modules.alerts.senders import lines, slack_message, subject
 from agentrel_api.modules.alerts.service import subject_title
 
 
@@ -28,3 +28,16 @@ def test_a_deployment_alert_has_a_title():
     d = {"agent": {"slug": "cs"}, "version": "1.2.0", "environment": "production", "reason": "no answer"}
     title = subject_title({"event": "deployment.unhealthy", "deployment": d})
     assert title == "cs 1.2.0 in production: no answer"
+
+
+def test_a_rollback_by_itself_does_not_read_like_an_outage():
+    d = {
+        "agent": {"slug": "cs"},
+        "version": "1.2.0",
+        "environment": "production",
+        "reason": "going back to 1.1",
+    }
+    back = {"event": "deployment.rolled_back", "deployment": d}
+    assert "deployment rolled back: cs 1.2.0" in subject(back)
+    assert lines(back)[0] == "cs 1.2.0 is being rolled back in production, by the platform itself"
+    assert "unhealthy" in subject({**back, "event": "deployment.unhealthy"})

@@ -307,7 +307,9 @@ Stated plainly so nobody mistakes them for features.
 - **Local images only:** no registry push/pull, no signature or SBOM verification. The image
   id proves identity on this engine, not where the image came from.
 - **A deployment is looked at every five minutes**, so one that dies is noticed within that time. A
-  version that has worked is reported, not rolled back by itself.
+  version that has worked is rolled back by itself only where the environment says so
+  ([ADR-0047](adr/0047-going-back-by-itself-later.md)), and the platform cannot tell whether the version or something it needs is
+  at fault. It never starts a stopped container of the same version again.
 - **Human review cannot be automated in CI.** A REVIEW release cannot reach staging until a
   reviewer approves it in the UI or CLI.
 - **On-premise (manifest) deployments are not observable:** they stay `DEPLOYED` with health

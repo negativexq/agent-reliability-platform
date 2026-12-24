@@ -78,7 +78,9 @@ class FakeDockerAdapter:
         self.smokes.append(smoke)
         t = req.target
         if self.serving.get(t.container_name) != req.artifact_digest:
-            return HealthResult("unhealthy", {"reason": "the container runs a different image"})
+            return HealthResult(
+                "unhealthy", {"reason": "the container runs a different image", "replaced": True}
+            )
         if req.artifact_digest in self.unhealthy:
             return HealthResult("unhealthy", {"reason": "health endpoint returned 503"})
         return HealthResult("healthy", {"http_status": 200})

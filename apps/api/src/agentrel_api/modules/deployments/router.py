@@ -27,6 +27,8 @@ class EnvironmentCreate(BaseModel):
     promote_from: str | None = None
     required_role: Literal["engineer", "reviewer", "admin"] = "engineer"
     auto_rollback: bool = True
+    # when a version that has worked is rolled back by itself (0: never, ADR-0047)
+    rollback_after_minutes: int = Field(default=0, ge=0, le=1440)
     # left out: on for a new production or on-premise environment (ADR-0035, ADR-0036)
     require_approved_policy: bool | None = None
     require_approved_tests: bool | None = None
@@ -37,6 +39,7 @@ class EnvironmentUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     require_approved_policy: bool | None = None
     require_approved_tests: bool | None = None
+    rollback_after_minutes: int | None = Field(default=None, ge=0, le=1440)
 
 
 class DeploymentCreate(BaseModel):
@@ -81,7 +84,7 @@ def create_environment(body: EnvironmentCreate, db: Session = Depends(get_db), p
 def update_environment(
     ref: str, body: EnvironmentUpdate, db: Session = Depends(get_db), p: Principal = Depends(admin)
 ):
-    env = service.update_requirements(db, p, ref, body.model_dump(exclude_none=True))
+    env = service.update_environment(db, p, ref, body.model_dump(exclude_none=True))
     return service.environment_out(db, env)
 
 

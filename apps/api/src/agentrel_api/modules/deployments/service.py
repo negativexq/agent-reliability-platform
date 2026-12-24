@@ -7,7 +7,7 @@ recorded in deployment_events and the audit log.
 """
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID
@@ -166,6 +166,7 @@ def create_environment(db: Session, p: Principal, body: dict[str, Any]) -> Envir
         promote_from_id=promote_from.id if promote_from else None,
         required_role=body.get("required_role", "engineer"),
         auto_rollback=body.get("auto_rollback", True),
+        rollback_after_minutes=body.get("rollback_after_minutes", 0),
         position=body.get("position", 0),
         created_by=p.email,
     )
@@ -197,8 +198,8 @@ def _approval_needs_a_gate(env: Environment) -> None:
         raise ValidationFailed("an environment without a release gate has no policy or tests to approve")
 
 
-def update_requirements(db: Session, p: Principal, ref: str, wanted: dict[str, bool]) -> Environment:
-    """What a reviewer must have read before a release may go to the environment."""
+def update_environment(db: Session, p: Principal, ref: str, wanted: dict[str, Any]) -> Environment:
+    """What a reviewer must have read before a release may go there, and when it rolls back by itself."""
     env = get_environment(db, p, ref)
     db.refresh(env, with_for_update=True)
     before = {name: getattr(env, name) for name in wanted if getattr(env, name) != wanted[name]}
@@ -860,12 +861,28 @@ def _activate(db: Session, dep: Deployment, result_endpoint: str | None, details
     _audit(db, None, "deployed", dep, endpoint=result_endpoint)
 
 
+LOOKS = 3  # in a row, before a version that has worked is rolled back by itself
+
+
 def _apply_health(
-    db: Session, dep: Deployment, status: str, details: dict[str, Any], *, post_deploy: bool
+    db: Session,
+    dep: Deployment,
+    status: str,
+    details: dict[str, Any],
+    *,
+    post_deploy: bool,
+    seen: bool = True,
 ) -> None:
+    """`seen=False`: nobody could look, which counts as unhealthy but says nothing about the version."""
     now = utcnow()
     dep.health_checked_at = now
-    dep.details = {**(dep.details or {}), "last_health": {**details, "status": status, "at": now.isoformat()}}
+    kept = {**(dep.details or {}), "last_health": {**details, "status": status, "at": now.isoformat()}}
+    if status == "unhealthy":
+        sick = kept.get("unhealthy") or {"since": now.isoformat(), "looks": 0}
+        kept["unhealthy"] = {**sick, "looks": sick["looks"] + seen}
+    else:
+        kept.pop("unhealthy", None)
+    dep.details = kept
     if status == "not_observable":
         dep.health_status = "not_observable"
         return
@@ -880,41 +897,68 @@ def _apply_health(
     if new == "HEALTHY" and dep.healthy_at is None:
         dep.healthy_at = now
     if new == "UNHEALTHY" and before != "UNHEALTHY":
-        alerts.emit_deployment(db, dep, details.get("reason"))
-    tried = (dep.details or {}).get("auto_rollback_tried")  # once: a rollback that failed would repeat
-    if new == "UNHEALTHY" and post_deploy and dep.kind == "deploy" and not tried:
-        dep.details = {**(dep.details or {}), "auto_rollback_tried": True}
-        env = db.get(Environment, dep.environment_id)
-        if env is not None and env.auto_rollback:
-            cand = rollback_candidate(db, dep)
-            if cand is None:
-                db.add(
-                    DeploymentEvent(
-                        deployment_id=dep.id,
-                        workspace_id=dep.workspace_id,
-                        from_status=dep.status,
-                        to_status=dep.status,
-                        actor=SYSTEM,
-                        reason="automatic rollback skipped: no earlier healthy deployment",
-                    )
-                )
-                return
-            try:
-                db.flush()
-                _start_rollback(
-                    db, None, dep, cand, "automatic rollback: post-deployment health check failed"
-                )
-            except Conflict as exc:
-                db.add(
-                    DeploymentEvent(
-                        deployment_id=dep.id,
-                        workspace_id=dep.workspace_id,
-                        from_status=dep.status,
-                        to_status=dep.status,
-                        actor=SYSTEM,
-                        reason=str(exc)[:2000],
-                    )
-                )
+        alerts.emit_deployment(db, dep, "deployment.unhealthy", details.get("reason"))
+    if new != "UNHEALTHY" or dep.status != "UNHEALTHY":
+        return
+    env = db.get(Environment, dep.environment_id)
+    assert env is not None
+    if post_deploy:
+        tried = dep.details.get("auto_rollback_tried")  # once: a rollback that failed would repeat
+        if dep.kind == "deploy" and not tried:
+            dep.details = {**dep.details, "auto_rollback_tried": True}
+            if env.auto_rollback:
+                _roll_back_by_itself(db, dep, "post-deployment health check failed")
+    elif seen and not details.get("replaced"):
+        _roll_back_later(db, env, dep, now)
+
+
+def _roll_back_later(db: Session, env: Environment, dep: Deployment, now: datetime) -> None:
+    """A version that worked and has not for `rollback_after_minutes` (ADR-0047). Once per outage."""
+    sick = dep.details["unhealthy"]
+    waited = now - datetime.fromisoformat(sick["since"])
+    minutes = env.rollback_after_minutes
+    if not minutes or sick.get("tried") or sick["looks"] < LOOKS or waited < timedelta(minutes=minutes):
+        return
+    busy = select(Deployment.id).where(
+        Deployment.environment_id == env.id, Deployment.status.in_(IN_PROGRESS)
+    )
+    if db.scalar(busy.limit(1)) is not None:
+        return  # somebody is already putting another version there
+    dep.details = {**dep.details, "unhealthy": {**sick, "tried": True}}
+    if dep.kind == "rollback" and dep.requested_by == SYSTEM:
+        # an outage of something every version needs would walk back through all of them
+        _event(db, dep, "automatic rollback skipped: an automatic rollback brought this version back")
+        return
+    _roll_back_by_itself(db, dep, f"unhealthy for {int(waited.total_seconds() // 60)} minutes")
+
+
+def _event(db: Session, dep: Deployment, reason: str) -> None:
+    db.add(
+        DeploymentEvent(
+            deployment_id=dep.id,
+            workspace_id=dep.workspace_id,
+            from_status=dep.status,
+            to_status=dep.status,
+            actor=SYSTEM,
+            reason=reason[:2000],
+        )
+    )
+
+
+def _roll_back_by_itself(db: Session, dep: Deployment, why: str) -> None:
+    cand = rollback_candidate(db, dep)
+    if cand is None:
+        _event(db, dep, "automatic rollback skipped: no earlier healthy deployment")
+        return
+    try:
+        db.flush()
+        _start_rollback(db, None, dep, cand, f"automatic rollback: {why}")
+    except Conflict as exc:
+        _event(db, dep, str(exc))
+        return
+    av = db.get(AgentVersion, cand.agent_version_id)
+    to = av.version if av else str(cand.id)
+    alerts.emit_deployment(db, dep, "deployment.rolled_back", f"{why}; going back to {to}")
 
 
 def handle_execute(job: ClaimedJob) -> None:
@@ -993,7 +1037,7 @@ def _not_checked(db: Session, dep: Deployment, error: str) -> None:
     """Nobody could see whether what serves works, and that is not the same as working."""
     if dep.active and dep.status in ("DEPLOYED", "HEALTHY", "UNHEALTHY"):
         why = {"reason": f"the health check could not be done: {error[:500]}"}
-        _apply_health(db, dep, "unhealthy", why, post_deploy=dep.healthy_at is None)
+        _apply_health(db, dep, "unhealthy", why, post_deploy=dep.healthy_at is None, seen=False)
 
 
 def on_health_exhausted(job: ClaimedJob, error: str) -> None:
@@ -1042,6 +1086,9 @@ def handle_health(job: ClaimedJob) -> None:
         adapter_name = dep.adapter
     health = get_adapter(adapter_name).health(req, timeout_s=5, smoke=smoke)
     with session_scope() as db:
+        # the environment before the deployment, as a request to deploy or roll back locks them
+        of = select(Deployment.environment_id).where(Deployment.id == dep_id).scalar_subquery()
+        db.execute(select(Environment.id).where(Environment.id == of).with_for_update())
         dep = db.get(Deployment, dep_id, with_for_update=True)
         if dep is not None and dep.active:
             _apply_health(db, dep, health.status, health.details, post_deploy=dep.healthy_at is None)
@@ -1291,6 +1338,7 @@ def environments_out(db: Session, envs: list[Environment]) -> list[dict[str, Any
                 "promote_from": src.slug if src else None,
                 "required_role": env.required_role,
                 "auto_rollback": env.auto_rollback,
+                "rollback_after_minutes": env.rollback_after_minutes,
                 **{name: getattr(env, name) for name in REQUIREMENTS},
                 "position": env.position,
                 "target": describe(env.target, t) if t else {"name": env.target, "missing": True},
