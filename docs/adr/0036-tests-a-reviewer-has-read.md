@@ -53,11 +53,26 @@ edited one the checks that were removed and those that were put in.
 - Tests change more often than policies, so this asks for more reading. It asks before a deployment to
   production, not before a run or a decision. A team can also keep a small suite for the gate and a large one
   for daily work.
-- **It does not cover the judges.** A judge's prompt and model are versions of their own, and a changed judge
-  can be milder. The evidence names the version that was used; no environment asks for it to be approved.
-- The baseline run is not covered either. It decides only what counts as a regression.
-- Nor is the number of repeats, which whoever starts a run can lower. `minimum_repeats` in the policy is the
-  answer to that.
+- At first it did not cover the judges, the number of repeats and the baseline. It does since 2026-12-24, see below.
 - Decisions made before this do not say which scenarios ran. They have to be evaluated again.
 - A team of one cannot approve its own tests. It turns the setting off, and the environment's page says so.
 - Two people who work together can still pass anything. This is about one person, or one key, alone.
+
+## Added 2026-12-24: the judges, the repeats and the baseline
+
+Three ways past a release gate were left to one person who touches neither a test nor the policy. `require_approved_tests`
+now asks about them too.
+
+- **The LLM judges.** A pass mark of 2 instead of 4 lets a poor answer through. A version of a judge is approved like a
+  version of a dataset: by a reviewer who wrote none of what is new since the last approved one. `tests_approved` asks for
+  every version whose verdicts are in the results.
+- **The repeats.** A run that repeats a scenario less often than the scenario says is not what was read, so it has no
+  approval. More often is fine.
+- **The baseline.** Whoever makes the release picks what it is compared with, and against a bad version nobody shipped no
+  version is a step back. Where the policy limits the drop (`regression.max_task_success_drop`), the check `baseline_served`
+  asks that the baseline ran a version that served in an environment with a release gate when the decision was made. Before the first
+  version has served there is nothing to compare with, and it passes.
+
+What stays open: a judge without a model of its own uses the provider's default, which an admin can change without a new version of
+the judge. Calibration notices that (ADR-0018), an approval does not. An environment that already asks for approved tests asks
+for approved judges from the update on: its next deployment waits until somebody has read them.

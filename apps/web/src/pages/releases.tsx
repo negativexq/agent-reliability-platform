@@ -9,6 +9,7 @@ import {
 import { ApiError, api, post } from "../lib/api";
 import { metricLabel } from "../lib/evaluators";
 import { ApprovalBadge } from "../components/PolicyApproval";
+import { testHref } from "../components/TestApproval";
 import { ReleaseDeployments } from "./deployments";
 import { EvidenceGaps } from "../components/EvidenceGaps";
 import { ToolDrift } from "../components/ToolDrift";
@@ -490,7 +491,7 @@ export function ReleaseDetail() {
                     ["Artifact digest", <Mono copy={r.artifact_digest}>{short(r.artifact_digest, 16)}</Mono>],
                     ["Version digest", <span className={cx("mono", r.artifact_digest === r.agent_version?.artifact_digest ? "text-pass" : "text-fail")}>{short(r.agent_version?.artifact_digest, 16)}</span>],
                     ["Policy", <span className="flex flex-wrap items-center gap-x-2 gap-y-1"><Link className="mono hover:text-fg" to={`/policies/${r.policy?.id}?version=${r.policy?.version}`}>{r.policy?.slug} v{r.policy?.version}</Link><ApprovalBadge approval={r.policy?.approval} /></span>],
-                    ...(r.tests?.length ? [["Tests", <span className="flex min-w-0 flex-col gap-1">{r.tests.map((t: any) => <span key={`${t.run_id}-${t.kind}`} className="flex flex-wrap items-center gap-x-2 gap-y-1"><Link className="mono hover:text-fg [overflow-wrap:anywhere]" to={t.kind === "suite" ? `/suites?review=${t.id}` : `/datasets/${t.id}`}>{t.name}</Link><ApprovalBadge approval={t.problem ? null : t.approval} /></span>)}</span>] as [string, React.ReactNode]] : []),
+                    ...(r.tests?.length ? [["Tests", <span className="flex min-w-0 flex-col gap-1">{r.tests.map((t: any) => <span key={`${t.run_id}-${t.kind}-${t.version_id ?? ""}`} className="flex flex-wrap items-center gap-x-2 gap-y-1"><Link className="mono hover:text-fg [overflow-wrap:anywhere]" to={testHref(t)}>{t.name}</Link><ApprovalBadge approval={t.problem ? null : t.approval} /></span>)}</span>] as [string, React.ReactNode]] : []),
                     ["Evaluation runs", <span className="flex min-w-0 flex-col gap-0.5">{r.evaluation_run_ids.map((x: string) => <RunLink key={x} id={x} name={r.run_names?.[x]} />)}</span>],
                     ["Baseline run", r.baseline_run_id ? <RunLink id={r.baseline_run_id} name={r.run_names?.[r.baseline_run_id]} /> : "—"],
                   ]} />

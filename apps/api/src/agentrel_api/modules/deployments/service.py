@@ -12,7 +12,7 @@ from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
@@ -38,6 +38,7 @@ from agentrel_api.modules.deployments.targets import (
     snapshot,
     target_from_snapshot,
 )
+from agentrel_api.modules.evaluations.models import EvaluationRun
 from agentrel_api.modules.policies.models import Policy, PolicyVersion
 from agentrel_api.modules.policies.service import approvals_of
 from agentrel_api.modules.releases.attestation import behavior_evaluated
@@ -356,26 +357,68 @@ def _policy_check(
 
 def _tests_check(db: Session, decision: ReleaseDecision, *, rollback: bool) -> dict[str, Any]:
     """Whether a reviewer read the tests the release was decided on, asked now (ADR-0036)."""
-    tests = release_tests(db, (decision.evidence or {}).get("evaluation_runs") or [])
+    tests = release_tests(db, decision.evidence or {})
     open_ = [t for t in tests if t["problem"] or t["approval"] is None]
-    data = {"tests": [{"kind": t["kind"], "id": t["id"], "name": t["name"]} for t in open_]}
-    if tests and not open_:
+    data = {"tests": [{k: t[k] for k in ("kind", "id", "version_id", "name") if k in t} for t in open_]}
+    if any(t["kind"] != "judge" for t in tests) and not open_:
         read = ", ".join(sorted({f"{t['name']} by {t['approval']['reviewer']}" for t in tests}))
         return _check("tests_approved", True, f"the tests were approved: {read}")
     problem = next((t for t in open_ if t["problem"]), None)
     names = ", ".join(sorted({t["name"] for t in open_}))
-    if not tests:
+    if not open_:
         detail = "the decision's evidence does not say which tests ran: evaluate the release again"
     elif problem:
         detail = f"{problem['name']}: {problem['problem']}"
     else:
         detail = (
-            f"no reviewer has approved {names} as this release ran it. Someone with the reviewer role who "
+            f"no reviewer has approved {names} as this release used it. Someone with the reviewer role who "
             "did not write what is new in it approves it on its page; if it changed since, run it again"
         )
     if rollback:
         return _check("tests_approved", "WARN", detail + " (not enforced for a rollback)", **data)
     return _check("tests_approved", False, detail, **data)
+
+
+def _baseline_check(
+    db: Session, release: Release, decision: ReleaseDecision, rollback: bool
+) -> dict[str, Any] | None:
+    """Whether a policy that limits how much worse a version may be compared it with one that served. Who
+    makes the release picks the baseline: against a bad version nobody shipped, nothing is a step back."""
+    pv = db.get(PolicyVersion, release.policy_version_id)
+    limits = ((pv.definition or {}).get("regression") or {}) if pv else {}
+    if release.baseline_run_id is None or limits.get("max_task_success_drop") is None:
+        return None
+    run = db.get(EvaluationRun, release.baseline_run_id)
+    base = db.get(AgentVersion, run.agent_version_id) if run else None
+    if base is None:
+        return None
+    # what served when this was decided, in each environment that takes only released versions
+    since = func.coalesce(Deployment.healthy_at, Deployment.deployed_at)
+    serving = db.execute(
+        select(AgentVersion.id, AgentVersion.version)
+        .join(Deployment, Deployment.agent_version_id == AgentVersion.id)
+        .join(Environment, Environment.id == Deployment.environment_id)
+        .where(
+            Deployment.workspace_id == release.workspace_id,
+            Deployment.agent_id == base.agent_id,
+            Environment.gate == "release",
+            since <= decision.created_at,
+        )
+        .ext(distinct_on(Deployment.environment_id))
+        .order_by(Deployment.environment_id, since.desc())
+    ).all()
+    if not serving:
+        return _check("baseline_served", True, "no released version was serving yet to compare with")
+    if base.id in {i for i, _ in serving}:
+        return _check("baseline_served", True, f"compared with {base.version}, which was serving")
+    names = " or ".join(sorted({v for _, v in serving}))
+    detail = (
+        f"the release was compared with {base.version}, which was not serving when this was decided. Run the "
+        f"tests on {names} and decide a release that has that run as its baseline"
+    )
+    if rollback:
+        return _check("baseline_served", "WARN", detail + " (not enforced for a rollback)")
+    return _check("baseline_served", False, detail)
 
 
 def gate_checks(
@@ -455,6 +498,8 @@ def gate_checks(
                     checks.append(_policy_check(db, release, decision, rollback=rollback_of is not None))
                 if env.require_approved_tests:
                     checks.append(_tests_check(db, decision, rollback=rollback_of is not None))
+                    if (c := _baseline_check(db, release, decision, rollback_of is not None)) is not None:
+                        checks.append(c)
                 if behavior is not None:
                     checks.append(_behavior_check(decision, *behavior, rollback=rollback_of is not None))
     elif release is not None:

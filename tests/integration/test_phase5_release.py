@@ -18,7 +18,7 @@ from agentrel_cli.client import ApiError
 from sqlalchemy import text
 
 from tests.conftest import REVIEWER, api_for
-from tests.support.demo import AGENT_URL, BACKEND_URL
+from tests.support.demo import AGENT_URL, BACKEND_URL, Once
 from tests.support.deploy import TARGETS_YAML, FakeDockerAdapter
 
 pytestmark = pytest.mark.integration
@@ -108,7 +108,7 @@ def _fake_inspect(image, docker="docker"):
 
 
 def _setup(api, monkeypatch):
-    demo.setup(api, ROOT, AGENT_URL, BACKEND_URL, log=lambda *_: None)
+    demo.setup(Once(api), ROOT, AGENT_URL, BACKEND_URL, log=lambda *_: None)
     monkeypatch.setattr(demo, "inspect_image", _fake_inspect)
     monkeypatch.setattr(demo, "DEMO_ENVIRONMENTS", ENVS)
     res = demo.setup_release(api, ROOT, AGENT_URL, BACKEND_URL, log=lambda *_: None)

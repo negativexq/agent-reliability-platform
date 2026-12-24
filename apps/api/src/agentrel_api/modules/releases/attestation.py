@@ -124,8 +124,18 @@ def tests_read(evidence: dict[str, Any]) -> dict[str, int]:
             for k, asked in (("suite", "suite_id"), ("dataset_version", "dataset_version"))
             if r.get(asked)
         ]
-        read += bool(parts) and not r.get("faults") and all((p or {}).get("approval") for p in parts)
-    return {"runs": len(runs), "approved": read}
+        as_written = not r.get("faults") and not (r.get("suite") or {}).get("repeated_less")
+        read += bool(parts) and as_written and all((p or {}).get("approval") for p in parts)
+    judges = evidence.get("judges") or []
+    return {
+        "runs": len(runs),
+        "approved": read,
+        **(
+            {"judges": len(judges), "judgesApproved": sum(1 for j in judges if j.get("approval"))}
+            if judges
+            else {}
+        ),
+    }
 
 
 def sign_decision(

@@ -62,22 +62,26 @@ class SuiteScenario(Base):
 
 
 class TestApproval(IdMixin, CreatedMixin, Base):
-    """What happened to a suite's content or to a dataset version: someone chose other scenarios
-    (`change`), a reviewer read it (`approve`) or took that back (`withdraw`). Append-only, one order for
-    all three: the last verdict on a digest counts (ADR-0036)."""
+    """What happened to a suite's content, a dataset version or a version of an LLM judge: someone chose
+    other scenarios (`change`), a reviewer read it (`approve`) or took that back (`withdraw`). Append-only,
+    one order for all three: the last verdict on a digest counts (ADR-0036)."""
 
     __tablename__ = "test_approvals"
     __test__ = False  # not a pytest class
     __table_args__ = (
         CheckConstraint("verdict IN ('change', 'approve', 'withdraw')", name="verdict_valid"),
-        CheckConstraint("num_nonnulls(suite_id, dataset_version_id) = 1", name="one_subject"),
+        CheckConstraint(
+            "num_nonnulls(suite_id, dataset_version_id, judge_version_id) = 1", name="one_subject"
+        ),
         Index("ix_test_approvals_suite", "suite_id", "digest", "seq"),
         Index("ix_test_approvals_dataset", "dataset_version_id", "seq"),
+        Index("ix_test_approvals_judge", "judge_version_id", "seq"),
     )
     suite_id: Mapped[UUID | None] = mapped_column(ForeignKey("test_suites.id", ondelete="CASCADE"))
     dataset_version_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("dataset_versions.id", ondelete="CASCADE")
     )
+    judge_version_id: Mapped[UUID | None] = mapped_column(ForeignKey("judge_versions.id", ondelete="CASCADE"))
     workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
     seq: Mapped[int] = mapped_column(BigInteger, Identity(always=True))
     verdict: Mapped[str] = mapped_column(String(16))

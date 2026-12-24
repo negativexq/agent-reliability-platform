@@ -130,7 +130,7 @@ def release_out(
             }
         if latest:
             out["decision"]["completeness"] = completeness(latest)
-            out["tests"] = release_tests(db, (latest.evidence or {}).get("evaluation_runs") or [])
+            out["tests"] = release_tests(db, latest.evidence or {})
         from agentrel_api.modules.evaluations.models import EvaluationRun
 
         ids = [UUID(str(r)) for r in rel.evaluation_run_ids] + (

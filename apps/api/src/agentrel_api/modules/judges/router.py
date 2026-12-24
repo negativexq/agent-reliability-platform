@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from agentrel_api.core.auth import Principal, reader, writer
+from agentrel_api.core.auth import Principal, reader, require, writer
 from agentrel_api.core.db import get_db
 from agentrel_api.core.errors import NotFound, ValidationFailed
 from agentrel_api.modules.evaluations.models import ScenarioExecution
@@ -23,11 +23,12 @@ from agentrel_api.modules.judges.models import (
 )
 from agentrel_api.modules.judges.runner import JudgeTask, run_judge
 from agentrel_api.modules.judges.schema import JudgeDefinition
+from agentrel_api.modules.scenarios import approvals
 
 router = APIRouter(tags=["judges"])
 
 
-def version_out(jv: JudgeVersion) -> dict[str, Any]:
+def version_out(jv: JudgeVersion, approval: Any = None) -> dict[str, Any]:
     return {
         "id": jv.id,
         "version": jv.version,
@@ -35,6 +36,7 @@ def version_out(jv: JudgeVersion) -> dict[str, Any]:
         "digest": jv.digest,
         "created_by": jv.created_by,
         "created_at": jv.created_at,
+        "approval": approvals.approval_out(approval),
     }
 
 
@@ -95,7 +97,7 @@ def list_judges(p: Principal = Depends(reader), db: Session = Depends(get_db)) -
                 "name": j.name,
                 "is_default": j.is_default,
                 "latest_version": j.latest_version,
-                "latest": version_out(jv) if jv else None,
+                "latest": version_out(jv, approvals.judges_approved(db, [jv.id]).get(jv.id)) if jv else None,
                 "latest_calibration": run_out(db, last_cal) if last_cal else None,
             }
         )
@@ -118,6 +120,7 @@ def get_judge(
     versions = db.scalars(
         select(JudgeVersion).where(JudgeVersion.judge_id == j.id).order_by(JudgeVersion.version.desc())
     ).all()
+    approved = approvals.judges_approved(db, [v.id for v in versions])
     runs = (
         db.scalars(
             select(CalibrationRun)
@@ -133,9 +136,35 @@ def get_judge(
         "name": j.name,
         "is_default": j.is_default,
         "latest_version": j.latest_version,
-        "versions": [version_out(v) for v in versions],
+        "versions": [version_out(v, approved.get(v.id)) for v in versions],
         "calibration_runs": [run_out(db, r) for r in runs],
     }
+
+
+class ApprovalBody(BaseModel):
+    verdict: Literal["approve", "withdraw"]
+    comment: str = Field(default="", max_length=2000)
+
+
+@router.get("/judge-versions/{version_id}/approval")
+def judge_approval(
+    version_id: UUID, p: Principal = Depends(reader), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    """Whether somebody read this version of the judge, and what is new since it was last read."""
+    return approvals.judge_state(db, service.get_judge_version(db, p, version_id))
+
+
+@router.post("/judge-versions/{version_id}/approval")
+def decide_judge_approval(
+    version_id: UUID,
+    body: ApprovalBody,
+    p: Principal = Depends(require("reviewer", person=True)),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Says that a reviewer read this version, or takes that back (ADR-0036). Whoever wrote it or a version
+    since the last approved one cannot approve it, and no key for one use can."""
+    jv = service.get_judge_version(db, p, version_id)
+    return approvals.decide_judge(db, p, jv, body.verdict, body.comment)
 
 
 @router.post("/judges/{judge_id}/default")

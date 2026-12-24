@@ -5,7 +5,7 @@ import { PencilSimpleIcon, TrashIcon } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import { Check, Field, FormSection, IconButton, NumberInput } from "../components/forms";
 import { Prose, slugify } from "../components/ScenarioForm";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   FileInput,
   Badge, Button, cx, DataTable, Dialog, Empty, ErrorState, FilterChips, Input, Json, KV, Label, Mono, PageHeader, Panel, Query, Select,
@@ -13,6 +13,8 @@ import {
 } from "../components/ui";
 import { api, post, put } from "../lib/api";
 import { ago, dt, pct, short } from "../lib/format";
+import { ApprovalBadge } from "../components/PolicyApproval";
+import { TestApproval } from "../components/TestApproval";
 import { CodeEditor } from "../components/CodeEditor";
 import { useTab } from "../lib/useTab";
 
@@ -382,13 +384,14 @@ export function JudgeDetail() {
   const q = useQuery({ queryKey: ["judge", id], queryFn: () => api(`/judges/${id}`) });
   const qc = useQueryClient();
   const [ver, setVer] = useState<number | null>(null);
+  const linked = useSearchParams()[0].get("version"); // a release links to the version that graded it
   const [edit, setEdit] = useState(false);
   const [dry, setDry] = useState(false);
   const def = useMutation({ meta: { success: "Default judge updated", errorToast: true },  mutationFn: () => post(`/judges/${id}/default`), onSuccess: () => { qc.invalidateQueries({ queryKey: ["judge", id] }); qc.invalidateQueries({ queryKey: ["judges"] }); } });
   return (
     <Query q={q} skeleton="page">
       {(j: any) => {
-        const v = j.versions.find((x: any) => x.version === (ver ?? j.latest_version)) ?? j.versions[0];
+        const v = j.versions.find((x: any) => (ver === null && linked ? x.id === linked : x.version === (ver ?? j.latest_version))) ?? j.versions[0];
         return (
           <>
             <PageHeader
@@ -404,6 +407,7 @@ export function JudgeDetail() {
             <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
               <Panel title="Versions" actions={<Select value={v.version} onChange={(e) => setVer(Number(e.target.value))} className="w-24">{j.versions.map((x: any) => <option key={x.id} value={x.version}>v{x.version}</option>)}</Select>}>
                 <KV items={[
+                  ["Approval", <ApprovalBadge approval={v.approval} />],
                   ["Digest", <Mono copy={v.digest}>{short(v.digest, 16)}</Mono>],
                   ["Created", `${dt(v.created_at)} · ${v.created_by}`],
                   ["Provider / model", <span><span className="mono">{v.definition.provider}</span>{v.definition.model ? <span className="mono"> · {v.definition.model}</span> : <span className="text-muted"> · the provider's default model</span>}</span>],
@@ -416,6 +420,7 @@ export function JudgeDetail() {
                 ]} />
                 <div className="mt-3"><Json value={v.definition} maxHeight={300} /></div>
               </Panel>
+              <div className="space-y-4">
               <Panel title="Calibration runs" pad={false}>
                 <DataTable<any> data={j.calibration_runs} dense empty="Not calibrated. Import human labels in Calibration and run this judge against them." columns={[
                   { header: "Run", accessorKey: "id", meta: { width: "7rem" }, cell: ({ row }) => (
@@ -430,6 +435,8 @@ export function JudgeDetail() {
                   { header: "κ", id: "k", meta: { width: "3.5rem" }, cell: ({ row }) => <span className="block text-right tabular-nums">{row.original.metrics?.kappa?.toFixed?.(2) ?? "—"}</span> },
                 ]} />
               </Panel>
+              <Panel title={`Approval of version ${v.version}`} description="An environment that takes only approved tests also asks that a second person read the judge."><TestApproval path={`/judge-versions/${v.id}`} /></Panel>
+              </div>
             </div>
             {edit && <JudgeDialog initial={v.definition} locked onClose={() => setEdit(false)} />}
             {dry && <DryRunDialog judgeId={j.id} versionId={v.id} onClose={() => setDry(false)} />}

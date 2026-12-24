@@ -284,8 +284,9 @@ def junit_xml(run: dict[str, Any], executions: list[dict[str, Any]]) -> str:
 
 @test_app.command("approve")
 def test_approve(
-    suite: Annotated[str, typer.Argument(help="test suite slug, or a dataset's with --dataset")],
+    suite: Annotated[str, typer.Argument(help="test suite slug, or that of a --dataset or --judge")],
     dataset: Annotated[bool, typer.Option("--dataset", help="the latest version of a dataset")] = False,
+    judge: Annotated[bool, typer.Option("--judge", help="the latest version of an LLM judge")] = False,
     show: Annotated[bool, typer.Option("--show", help="only show what is new since it was read")] = False,
     withdraw: Annotated[bool, typer.Option("--withdraw", help="take the approval back")] = False,
     comment: str = "",
@@ -299,6 +300,8 @@ def test_approve(
             if latest is None:
                 raise ApiError(404, f"dataset {suite} has no version")
             path = f"/dataset-versions/{latest['id']}/approval"
+        elif judge:
+            path = f"/judge-versions/{api.by_slug('/judges', suite, 'judge')['latest']['id']}/approval"
         else:
             path = f"/test-suites/{api.by_slug('/test-suites', suite, 'suite')['id']}/approval"
         now = api.get(path)
@@ -309,10 +312,11 @@ def test_approve(
         ]
         read = f"approved by {now['approval']['reviewer']}" if now["approval"] else "not approved"
         if show:
-            out(now, "\n".join([f"{suite}: {now['count']} tests, {read}", *lines]))
+            what = f"v{now['version']}" if judge else f"{now['count']} tests"
+            out(now, "\n".join([f"{suite}: {what}, {read}", *lines]))
             return
         body = {"verdict": "withdraw" if withdraw else "approve", "comment": comment}
-        res = api.post(path, body if dataset else {**body, "digest": now["digest"]})
+        res = api.post(path, body if dataset or judge else {**body, "digest": now["digest"]})
     except ApiError as exc:
         fail(str(exc))
         return

@@ -26,7 +26,7 @@ from tests.integration.test_phase5_release import (  # noqa: F401 - deploy_env i
     _run_on,
     deploy_env,
 )
-from tests.support.demo import AGENT_URL, BACKEND_URL
+from tests.support.demo import AGENT_URL, BACKEND_URL, Once
 
 pytestmark = pytest.mark.integration
 
@@ -58,7 +58,7 @@ def shop(api, worker, deploy_env, monkeypatch):  # noqa: F811
     production = {k: v for k, v in ENVS[3].items() if k != "promote_from"}
     monkeypatch.setattr(demo, "inspect_image", _fake_inspect)
     monkeypatch.setattr(demo, "DEMO_ENVIRONMENTS", [ENVS[1], production])
-    demo.setup(api, Path(__file__).resolve().parents[2], AGENT_URL, BACKEND_URL, log=lambda *_: None)
+    demo.setup(Once(api), Path(__file__).resolve().parents[2], AGENT_URL, BACKEND_URL, log=lambda *_: None)
     demo.setup_release(api, Path("."), AGENT_URL, BACKEND_URL, log=lambda *_: None)
     api.request("PATCH", "/environments/production", json={"require_approved_policy": False})
     return api.by_slug("/test-suites", "cs-regression", "suite")
@@ -338,12 +338,12 @@ def test_a_dataset_version_is_approved_with_what_it_builds_on(client, api, revie
     _refused(409, decide, reviewer_api, v3, "withdraw")
 
     # an approval is for the content that ran: another digest under the same id is not it
-    from agentrel_api.modules.scenarios.approvals import release_tests
+    from agentrel_api.modules.scenarios.approvals import run_tests
 
     with session_scope() as db:
         for digest, approved in ((v1["content_digest"], True), ("sha256:" + "0" * 64, False)):
             ran = {"id": v1["id"], "digest": digest}
-            found = release_tests(db, [{"id": "r", "suite_id": None, "suite": None, "dataset_version": ran}])
+            found = run_tests(db, [{"id": "r", "suite_id": None, "suite": None, "dataset_version": ran}])
             assert [bool(t["approval"]) for t in found] == [approved]
 
 

@@ -9,6 +9,7 @@ import {
 } from "../components/ui";
 import { api, post } from "../lib/api";
 import { ago, dt, short, versionLabel } from "../lib/format";
+import { testHref } from "../components/TestApproval";
 
 const IN_FLIGHT = new Set(["CREATED", "EVALUATING", "APPROVED", "DEPLOYING", "DEPLOYED", "ROLLING_BACK"]);
 const ROLE_RANK: Record<string, number> = { viewer: 0, engineer: 1, reviewer: 2, admin: 3 };
@@ -288,7 +289,7 @@ const REQUIREMENTS = {
   },
   tests: {
     field: "require_approved_tests", title: "Release tests", any: "any tests", accept: "Accept any tests", require: "Require approved tests",
-    on: "A release ships here only when a reviewer read the scenarios and datasets it was decided on, exactly as they ran. A rollback is not held up.",
+    on: "A release ships here only when a reviewer read the scenarios, the datasets and the LLM judges it was decided on, exactly as they ran, and when it was compared with a version that was serving. A rollback is not held up.",
     off: "Any tests are accepted: a release that passes a test nobody else has read ships here.",
     warning: "Whoever may write a scenario, a pipeline's key included, can then take a check out of it and ship a release that passes. No second person takes part.",
     done: ["Only approved tests are accepted now", "Any tests are accepted now"],
@@ -438,7 +439,7 @@ export function DeployDialog({ env, release, onClose }: { env?: string; release?
           <p className="text-xs text-warn">{target.name} takes only an approved policy, and nobody has approved <PolicyLink policy={release.policy} />. The request will be recorded and blocked by the <span className="mono">policy_approved</span> check.</p>
         )}
         {target?.require_approved_tests && unread.length > 0 && (
-          <p className="text-xs text-warn">{target.name} takes only approved tests, and nobody has approved {unread.map((t, i) => <span key={`${t.kind}-${t.id}`}>{i > 0 && ", "}<TestLink test={t} /></span>)} as this release ran {unread.length === 1 ? "it" : "them"}. The request will be recorded and blocked by the <span className="mono">tests_approved</span> check.</p>
+          <p className="text-xs text-warn">{target.name} takes only approved tests, and nobody has approved {unread.map((t, i) => <span key={t.name}>{i > 0 && ", "}<TestLink test={t} /></span>)} as this release ran {unread.length === 1 ? "it" : "them"}. The request will be recorded and blocked by the <span className="mono">tests_approved</span> check.</p>
         )}
         {lowRole && <p className="text-xs text-warn">Deploying to {target.slug} requires the {target.required_role} role; your key is {me.data.role}.</p>}
         {submit.error && <ErrorState error={submit.error} />}
@@ -456,11 +457,11 @@ export function DeployDialog({ env, release, onClose }: { env?: string; release?
 /** The release's tests that nobody has approved, each once. */
 function unreadTests(release: any): any[] {
   const open = (release?.tests ?? []).filter((t: any) => t.problem || !t.approval);
-  return open.filter((t: any, i: number) => open.findIndex((x: any) => x.kind === t.kind && x.id === t.id) === i);
+  return open.filter((t: any, i: number) => open.findIndex((x: any) => x.name === t.name) === i);
 }
 
 function TestLink({ test }: { test: any }) {
-  return <Link className="mono underline" to={test.kind === "suite" ? `/suites?review=${test.id}` : `/datasets/${test.id}`}>{test.name}</Link>;
+  return <Link className="mono underline" to={testHref(test)}>{test.name}</Link>;
 }
 
 function PolicyLink({ policy }: { policy: { id: string; slug: string; version: number } }) {
@@ -470,7 +471,7 @@ function PolicyLink({ policy }: { policy: { id: string; slug: string; version: n
 /** What a check found; one about an approval leads to what somebody has to read. */
 function CheckDetail({ check }: { check: any }) {
   const p = check.data?.policy;
-  return <>{check.detail}{p && check.status !== "PASS" && <>. <Link className="text-info underline" to={`/policies/${p.id}?version=${p.version}`}>Open {p.slug} v{p.version}</Link></>}{check.status !== "PASS" && (check.data?.tests ?? []).filter((t: any) => t.id).map((t: any) => <span key={`${t.kind}-${t.id}`}>. <span className="text-info">Open <TestLink test={t} /></span></span>)}</>;
+  return <>{check.detail}{p && check.status !== "PASS" && <>. <Link className="text-info underline" to={`/policies/${p.id}?version=${p.version}`}>Open {p.slug} v{p.version}</Link></>}{check.status !== "PASS" && (check.data?.tests ?? []).filter((t: any) => t.id).map((t: any) => <span key={t.name}>. <span className="text-info">Open <TestLink test={t} /></span></span>)}</>;
 }
 
 const CHECK_TONE: Record<string, string> = { PASS: "text-pass", FAIL: "text-fail", REVIEW: "text-warn", WARN: "text-warn" };

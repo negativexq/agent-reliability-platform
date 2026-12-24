@@ -368,8 +368,8 @@ Stated plainly so nobody mistakes them for features.
 - **Whoever may write a test can weaken it**, in the same way. New production and on-premise environments
   accept only tests that a second person has read, exactly as they ran
   ([ADR-0036](adr/0036-tests-a-reviewer-has-read.md)); environments from before migration 0045 accept any.
-  The prompt and model of an LLM judge, the baseline run and the number of repeats are not part of that
-  approval. Two people who agree can pass anything.
+  LLM judges, the number of repeats and the baseline are part of it since 2026-12-24. The default model of a provider is
+  not: a judge that names no model of its own follows it. Two people who agree can pass anything.
 - **Members join through links, not email** (ADR-0027): the admin passes on the invite or
   password link themselves. A person belongs to one workspace. Removing a member revokes every
   API key they own in it, including telemetry and gateway keys: issue those under a service

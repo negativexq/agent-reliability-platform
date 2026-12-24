@@ -1,8 +1,8 @@
 """Whether a reviewer has read the tests a release was decided on (ADR-0036).
 
 A policy version is approved as a text. Tests are approved as a content: of a suite, which scenarios it
-runs and the exact version of each; of a dataset, one version. The digest of that content is what a run
-is compared with, so a scenario that is edited, added or taken out needs a new approval by itself.
+runs and the exact version of each; of a dataset or an LLM judge, one version. The digest of that content is
+what a run is compared with, so a scenario that is edited, added or taken out needs a new approval by itself.
 """
 
 from collections.abc import Iterable, Sequence
@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select, tuple_
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
@@ -20,6 +20,7 @@ from agentrel_api.core.errors import Conflict, Forbidden, NotFound
 from agentrel_api.modules.audit.service import record
 from agentrel_api.modules.datasets.models import Dataset, DatasetItem, DatasetVersion
 from agentrel_api.modules.datasets.schemas import DatasetItemIn
+from agentrel_api.modules.judges.models import Judge, JudgeVersion
 from agentrel_api.modules.scenarios.models import (
     Scenario,
     ScenarioVersion,
@@ -92,6 +93,18 @@ def datasets_approved(db: Session, version_ids: Sequence[UUID]) -> dict[UUID, Te
         .order_by(TestApproval.dataset_version_id, TestApproval.seq.desc())
     )
     return {a.dataset_version_id: a for a in last if a.dataset_version_id and a.verdict == "approve"}
+
+
+def judges_approved(db: Session, version_ids: Sequence[UUID]) -> dict[UUID, TestApproval]:
+    if not version_ids:
+        return {}
+    last = db.scalars(
+        select(TestApproval)
+        .where(TestApproval.judge_version_id.in_(version_ids))
+        .ext(distinct_on(TestApproval.judge_version_id))
+        .order_by(TestApproval.judge_version_id, TestApproval.seq.desc())
+    )
+    return {a.judge_version_id: a for a in last if a.judge_version_id and a.verdict == "approve"}
 
 
 def approval_out(a: TestApproval | None) -> dict[str, Any] | None:
@@ -358,10 +371,147 @@ def decide_dataset(
     return dataset_state(db, dv)
 
 
+# ------------------------------------------------------------------------------ one judge version
+
+
+def _judge(db: Session, jv: JudgeVersion) -> Judge:
+    judge = db.get(Judge, jv.judge_id)
+    if judge is None:
+        raise NotFound("judge not found")
+    return judge
+
+
+def _judge_before(db: Session, jv: JudgeVersion) -> tuple[JudgeVersion | None, list[str]]:
+    """As `_dataset_before`: the newest approved version before this one, and who wrote what came since."""
+    older = db.scalars(
+        select(JudgeVersion)
+        .where(JudgeVersion.judge_id == jv.judge_id, JudgeVersion.version <= jv.version)
+        .order_by(JudgeVersion.version.desc())
+    ).all()
+    approved = judges_approved(db, [v.id for v in older if v.id != jv.id])
+    authors: set[str] = set()
+    for v in older:
+        if v.id in approved:
+            return v, sorted(authors)
+        authors.add(v.created_by)
+    return None, sorted(authors)
+
+
+def judge_state(db: Session, jv: JudgeVersion) -> dict[str, Any]:
+    base, authors = _judge_before(db, jv)
+    slug = _judge(db, jv).slug
+    base_approval = judges_approved(db, [base.id]).get(base.id) if base else None
+    changed = base is not None and base.digest != jv.digest
+    return {
+        "kind": "judge",
+        "id": jv.id,
+        "slug": slug,
+        "version": jv.version,
+        "digest": jv.digest,
+        "count": 1,
+        "approval": approval_out(judges_approved(db, [jv.id]).get(jv.id)),
+        "authors": authors,
+        "base": {**(approval_out(base_approval) or {}), "version": base.version} if base else None,
+        "changes": {
+            "added": [],
+            "removed": [],
+            "changed": [{"key": slug, "before": base.definition, "after": jv.definition}]
+            if base is not None and changed
+            else [],
+        },
+    }
+
+
+def decide_judge(db: Session, p: Principal, jv: JudgeVersion, verdict: str, comment: str) -> dict[str, Any]:
+    db.execute(select(JudgeVersion.id).where(JudgeVersion.id == jv.id).with_for_update())
+    judge = _judge(db, jv)
+    _decide(
+        db,
+        p,
+        verdict,
+        approved=judges_approved(db, [jv.id]).get(jv.id),
+        authors=_judge_before(db, jv)[1],
+        what=f"judge {judge.slug} v{jv.version}",
+    )
+    db.add(
+        TestApproval(
+            judge_version_id=jv.id,
+            workspace_id=p.workspace_id,
+            verdict=verdict,
+            digest=jv.digest,
+            content=[],
+            actor=p.email,
+            comment=comment,
+        )
+    )
+    record(
+        db,
+        p,
+        f"judge_version.{verdict}",
+        "judge_version",
+        jv.id,
+        resource_version=str(jv.version),
+        data={"judge": judge.slug, "digest": jv.digest, "comment": comment},
+    )
+    db.commit()
+    return judge_state(db, jv)
+
+
 # ------------------------------------------------------------------------------ a release's tests
 
 
-def release_tests(db: Session, runs: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+def release_tests(db: Session, evidence: dict[str, Any]) -> list[dict[str, Any]]:
+    """What a decision was made on, from its evidence: the tests of each run and the judges that graded
+    them, each with the approval it has now."""
+    runs = evidence.get("evaluation_runs") or []
+    return [*run_tests(db, runs), *judge_tests(db, evidence.get("metrics") or {})]
+
+
+def judge_tests(db: Session, metrics: dict[str, Any]) -> list[dict[str, Any]]:
+    """The judge versions whose verdicts are in the results."""
+    used = metrics.get("judges_used") or {}
+    if not used:
+        if any((r or {}).get("n") for r in (metrics.get("semantic") or {}).values()):
+            problem = "the results do not say which judge gave their verdicts: run the tests again"
+            return [_judge_entry(None, "an LLM judge", None, problem)]
+        return []
+    ids = [UUID(v) for v in used]
+    found = {
+        v.id: (v, slug)
+        for v, slug in db.execute(
+            select(JudgeVersion, Judge.slug)
+            .join(Judge, Judge.id == JudgeVersion.judge_id)
+            .where(JudgeVersion.id.in_(ids))
+        )
+    }
+    approved = judges_approved(db, ids)
+    out = []
+    for vid in ids:
+        jv, slug = found.get(vid, (None, "a judge"))
+        name = f"judge {slug} v{jv.version}" if jv else slug
+        out.append(_judge_entry(str(jv.judge_id) if jv else None, name, approved.get(vid), None, str(vid)))
+    return out
+
+
+def _judge_entry(
+    judge_id: str | None,
+    name: str,
+    a: TestApproval | None,
+    problem: str | None,
+    version_id: str | None = None,
+) -> dict[str, Any]:
+    return {
+        "run_id": None,
+        "kind": "judge",
+        "id": judge_id,
+        "version_id": version_id,
+        "name": name,
+        "approval": approval_out(a),
+        "problem": problem,
+    }
+
+
+def run_tests(db: Session, runs: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     """What the runs of a decision tested, from its evidence, each with the approval it has now.
     `problem` says why something cannot count as approved whoever read it."""
     # two runs of one suite may have run two contents of it: each is asked for by itself
@@ -388,6 +538,8 @@ def release_tests(db: Session, runs: Sequence[dict[str, Any]]) -> list[dict[str,
             problem = "the decision was made before tests could be approved: evaluate the release again"
         elif r.get("faults"):
             problem = "the run added faults of its own, which are in no scenario anybody read"
+        elif n := (r.get("suite") or {}).get("repeated_less"):
+            problem = f"the run repeated {n} of its scenarios fewer times than they say"
         if r.get("suite_id"):
             sid, digest = UUID(r["suite_id"]), (r.get("suite") or {}).get("digest")
             a = approved.get((sid, digest)) if digest else None
@@ -435,4 +587,15 @@ def run_suite(db: Session, run_id: UUID) -> dict[str, Any] | None:
             )
         )
     ).all()
-    return {"digest": content_digest(rows), "scenarios": len(rows)} if rows else None  # type: ignore[arg-type]
+    if not rows:
+        return None
+    asked = ScenarioExecution.case_snapshot["execution"]["repeat"].as_integer()
+    ran = (
+        select(ScenarioExecution.case_key)
+        .where(ScenarioExecution.run_id == run_id, ScenarioExecution.scenario_version_id.is_not(None))
+        .group_by(ScenarioExecution.case_key)
+        .having(func.count() < func.coalesce(func.max(asked), 1))
+    )
+    less = db.scalar(select(func.count()).select_from(ran.subquery())) or 0
+    out: dict[str, Any] = {"digest": content_digest(rows), "scenarios": len(rows)}  # type: ignore[arg-type]
+    return {**out, "repeated_less": less} if less else out
