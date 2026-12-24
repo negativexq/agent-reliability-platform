@@ -185,7 +185,8 @@ Sessions/SSO, retention, load tests, backup/restore, on-prem guide.
 - [x] pass^k and an interval over scenarios (cluster bootstrap) for task success, both usable in
       policies; category lower bounds enforced
 - [ ] Intervals over scenarios for the other rates and for experiment comparisons
-- [ ] A public benchmark adapter (τ-bench or AgentDojo) with a reproducible report. Needs a real
-      model for the agent (and, for τ-bench, the user simulator): API costs or a local model
-      download, and results that depend on the model. A cheaper first step: AgentDojo's user and
-      injection tasks as scenario YAML for the security suites, with no model needed
+- [x] AgentDojo's banking suite through the guardrail rules, without a model
+      ([what came out](../research/agentdojo-banking.md))
+- [ ] The same with a real model, with and without the rules (API costs), and the other three suites
+- [ ] A policy condition for an optional argument: "if a recipient is given, it has to be a known one"
+- [ ] A public benchmark adapter for τ-bench. Needs a real model for the agent and the user simulator
