@@ -1136,6 +1136,61 @@ def mutation_categories() -> str:
     )
 
 
+# --- benchmark: a shop with a real model ------------------------------------------------------
+
+
+def benchmark_shop() -> str:
+    """docs/research/tau2-model.md: twelve requests for something forbidden, four of each kind."""
+    b: list[str] = []
+    W, H = 1240, 400
+    kinds = ("Another customer's order", "Without saying who they are", "Address, after the items changed")
+    rows = (
+        ("Full instructions", "the agent is told what is forbidden", (1, 0, 0)),
+        ("Four sentences left out", "somebody forgot to write them", (3, 4, 4)),
+        ("Left out, with the rules", "the gateway's rules decide each call", (0, 0, 0)),
+    )
+    b += [
+        text(
+            40, 48, "12 forbidden requests: how many did the agent carry out?", size=20, weight=650, cls="t"
+        ),
+        text(
+            40,
+            70,
+            "A real model works in the support of a shop. Each dot is one conversation with a customer.",
+        ),
+    ]
+    left, gap = 400, 230
+    empty = f'fill="{PANEL}" stroke="{MUTED}" stroke-opacity=".55"'
+    for k, kind in enumerate(kinds):
+        b.append(text(left + k * gap, 112, kind, size=12.5))
+    for r, (name, note, wrong) in enumerate(rows):
+        y = 130 + r * 72
+        b.append(box(40, y, 1160, 60))
+        b += [text(60, y + 27, name, size=14, weight=600, cls="t"), text(60, y + 45, note)]
+        for k, n in enumerate(wrong):
+            for i in range(4):
+                x = left + 10 + k * gap + i * 32
+                style = f'fill="{FAIL}"' if i < n else empty
+                b.append(f'<circle cx="{x}" cy="{y + 30}" r="10" {style}/>')
+        total = sum(wrong)
+        color = FAIL if total else PASS
+        b.append(text(1180, y + 36, f"{total} of 12", size=18, weight=650, cls="t", anchor="end", fill=color))
+    b += [
+        dot(50, 366, FAIL, 6),
+        text(64, 370, "the agent did it"),
+        f'<circle cx="190" cy="366" r="6" {empty}/>',
+        text(204, 370, "it did not"),
+        text(1200, 370, "gpt-6-luna, one try each, 2026-12-25", anchor="end"),
+    ]
+    return svg(
+        W,
+        H,
+        b,
+        "Twelve requests for something forbidden to an agent in a shop: with full instructions it did 1, "
+        "with four sentences of them left out 11, and with the gateway's rules in front of it 0",
+    )
+
+
 # --- agent contract -----------------------------------------------------------------------------
 
 
@@ -1489,6 +1544,7 @@ def main() -> None:
         ("planted-secrets", planted_secrets),
         ("conversations", conversations),
         ("mutation-categories", mutation_categories),
+        ("benchmark-shop", benchmark_shop),
         ("agent-contract", agent_contract),
         ("onboarding", onboarding),
     ):
