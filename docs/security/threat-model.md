@@ -26,7 +26,7 @@ the ability to promote a release.
 | T6 | Approving a different artifact (TOCTOU) | Release binds `artifact_digest`; decision fails if digest ≠ agent version digest or runs target another version; reviews bind to decision + digest | implemented |
 | T7 | Evidence tampering via API | No update endpoints; DB triggers block UPDATE/DELETE on versions, decisions, reviews, audit | implemented; a superuser can go around it, which the audit log's chain shows for the log itself (T38) |
 | T8 | Incomplete evaluation approves release | Gate requires completed runs with all executions terminal and no infra errors | implemented + tested |
-| T9 | Unbounded execution / cost | Per-scenario timeout, max repeats, request size limit, max dataset import size | partial (token/cost budgets: Phase 2) |
+| T9 | Unbounded execution / cost | Per-scenario timeout, max repeats, max dataset import size; the API, the model proxy and the tool gateway limit the size of a request, and the gateway checks the credential before it reads one | partial (token/cost budgets: Phase 2) |
 | T10 | Unsafe YAML deserialization | `yaml.safe_load` only | implemented |
 | T11 | Trace ingest spoofing | Ingest requires a workspace API key; traces are labelled `source=ingest` and never treated as state evidence, and their checks' evidence is `self_reported`; the agent version must belong to the workspace and a trace keeps the first version it names (409 on a change); a telemetry key (scope `telemetry:<agent>`) sends traces of one agent only and can call nothing else | implemented |
 | T12 | Brute-force API keys | 256-bit random keys, constant-time hash lookup | implemented (rate limiting: Phase 7) |

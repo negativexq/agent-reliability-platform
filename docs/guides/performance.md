@@ -11,18 +11,18 @@ own cost, not a model's. The load generator runs on the same machine, so it comp
 servers for CPU.
 
 **Machine:** Apple M2 (8 cores), 16 GB, macOS (Darwin 25.5), PostgreSQL 17.12 in Docker,
-Python 3.12. Measured on 2026-12-04. Each number comes from a single run, so treat it as an order of magnitude, not a
+Python 3.12. Measured on 2026-12-04, trace ingestion and the monitor again on 2026-12-24. Each number comes from a single run, so treat it as an order of magnitude, not a
 benchmark.
 
 ## Results
 
 | What | Result |
 |---|---|
-| Trace ingestion, no monitor | 2,000 spans/s (335 traces/s); 16 clients, 10 traces of 6 spans per request; request p50 507 ms, p95 709 ms; no errors |
-| Trace ingestion, monitor checking 100% of traces | 720 spans/s (120 traces/s); request p95 2.0 s. The 2 workers checking traces compete with the API for the same CPU and database |
-| Monitor throughput | 70 checks/s with 2 workers (8 slots) |
-| Monitor lag (trace stored → check stored) | p50 34 s, p95 37 s, max 38 s. It took 30 s after the last trace to finish the backlog |
-| Storage per ingested trace (6 spans) | traces 0.8 kB, spans 3.8 kB, online evaluations 0.5 kB. About 5 kB in total, so a million traces take about 5 GB with indexes |
+| Trace ingestion, no monitor | 1,700 spans/s (283 traces/s); 16 clients, 10 traces of 6 spans per request; request p50 663 ms, p95 799 ms; no errors |
+| Trace ingestion, monitor checking 100% of traces | 1,500 spans/s (251 traces/s); request p95 1.0 s. The 2 workers checking traces compete with the API for the same CPU and database |
+| Monitor throughput | 181 checks/s with 2 workers (8 slots), while traces arrive as fast as the API takes them. 74–77 in three runs before [the change below](#the-monitor-with-many-stored-results) |
+| Monitor lag (trace stored → check stored) | p50 8.3 s, p95 9.9 s, max 11.8 s in that burst (p50 28–32 s before); under a second while the workers keep up. It took 8 s after the last trace to finish the backlog |
+| Storage per ingested trace (6 spans) | traces 0.9 kB, spans 4.0 kB, online evaluations 0.6 kB. About 5 kB in total, so a million traces take about 5 GB with indexes |
 | Evaluation run, 150 executions (15 scenarios × 10 repeats) | 1 worker: 6.3 s (24/s) · 2 workers: 5.3 s (29/s) · 4 workers: 4.5 s (33/s) |
 | Queue wait per execution (created → started) | p95 5.4 s with 1 worker, 3.8 s with 4 |
 | Release gate (`POST /releases/{id}/evaluate`) | p50 21 ms, p95 33 ms over 50 calls (one run of 15 executions) |
@@ -31,10 +31,11 @@ benchmark.
 
 ## What the numbers say
 
-- **The monitor falls behind at full sampling.** With 2 workers it checks 70 traces/s, while the
-  API takes in 120 traces/s. The backlog, and so the lag, grows for as long as traffic stays
-  above the check rate. Lower `sample_rate`, or add workers. Monitor jobs run behind evaluation
-  runs (priority 150), so a busy evaluation queue delays them further.
+- **The monitor keeps up with 180 traces/s at full sampling** on this machine, with 2 workers. Above
+  its check rate the backlog, and so the lag, grows for as long as the traffic lasts; then lower
+  `sample_rate`. More workers help only while the database has room: 4 of them kept up with 240
+  traces/s and not with 300. Monitor jobs run behind evaluation runs (priority 150), so a busy
+  evaluation queue delays them further.
 - **More workers did not help much here.** Going from 4 to 16 slots made runs only 1.4× faster,
   while each execution got slower (p50 107 ms → 277 ms). That points to a shared bottleneck
   downstream of the queue. The demo agent and its backend each run as one process, and the
@@ -49,6 +50,58 @@ benchmark.
 - **Crash recovery is bounded by the lease.** A killed worker's jobs wait out
   `job_lease_seconds` (60 s) and then run again. A shorter lease recovers sooner but needs
   heartbeats more often ([ADR-0002](../adr/0002-postgres-jobs.md)).
+
+## The monitor with many stored results
+
+**Why.** The first version of this page said the monitor falls behind at 70 checks/s and advised more
+workers. Measured again at a constant rate, that advice was wrong: 2 and 4 workers both stopped at
+80–90 checks/s, with the database busy. After every check the monitor compared failure rates, and
+for that it read and sorted every result it had ever stored. Results are evidence and are never
+deleted, so each check made the next one slower.
+
+**How it was measured.** Traces of 6 spans arrive at a constant rate for 20 s whatever the platform
+does (an open loop: a load generator that waits for answers slows down with the server and hides the
+backlog), the monitor checks all of them, 2 workers with 4 slots, and it starts with 200,000 stored
+results. Same machine as above, everything on it.
+
+| Traces/s | Before: checks/s | Before: backlog after 20 s | After: checks/s | After: backlog |
+|---|---|---|---|---|
+| 20 | 16 | 71, growing | 20 | at most 10 |
+| 60 | 14 | 903, growing | 60 | at most 30 |
+| 120 | – | – | 117–119 | at most 73 |
+| 180 | – | – | 173–176 | at most 120 |
+| 240 | – | – | 222 | 316, growing |
+
+Before, 592 of the 1,600 checks were also lost: PostgreSQL sorts such a table in parallel, parallel
+workers share `/dev/shm`, Docker gives it 64 MB, and the query failed with `could not resize shared
+memory segment` on all three attempts of the job. After, none of 18,400 failed, and at 60 traces/s the
+database used 0.3 cores instead of 5.4.
+
+**What changed.**
+
+- The comparison is a job of its own, once per 10 s and agent version (`AGENTREL_ONLINE_EVAL_COMPARE_S`),
+  not part of every check. Prometheus does the same: rules are evaluated
+  [at a regular interval](https://prometheus.io/docs/prometheus/3.5/configuration/recording_rules/), not per
+  sample. A comparison that fails is tried again and takes no check with it.
+- It reads the newest 250 results through an index in exactly the order it asks for. PostgreSQL can then
+  [fetch the first rows directly](https://www.postgresql.org/docs/current/indexes-ordering.html); otherwise it
+  has to sort all of them to know which are first. The index takes 34 MB for 260,000 results.
+- Compose gives PostgreSQL 1 GB of shared memory, as the
+  [image's own documentation](https://github.com/docker-library/docs/blob/master/postgres/content.md) advises.
+  This is a ceiling and not memory set aside. It keeps a parallel query from failing and makes none faster.
+
+**An order that fits is not enough.** The first fix tried only changed the query so that an existing index
+had its order. With current statistics it took 0.6 ms instead of 180. But a version that has just been
+deployed is newer than the statistics, and for it the same query took 152 ms, as before: PostgreSQL
+expected no rows and sorted what it found. With the index that names the version it takes 0.5 ms either way.
+`tests/integration/test_failure_rate_comparison.py` therefore checks the plan and not the time: with statistics
+that know a version and with statistics that have never seen it, no plan may sort or read many more
+results than it returns.
+
+**Left.** In the first minute of a new, empty database under heavy load, PostgreSQL keeps the plans it made
+for empty tables until it has analyzed them for the first time, and looks a trace up among all of the
+workspace. 4 workers then checked 188 traces/s of 240 and the database used twice the CPU. It passes by
+itself.
 
 ## Claiming from a long backlog
 

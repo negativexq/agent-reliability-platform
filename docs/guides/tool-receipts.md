@@ -76,7 +76,9 @@ that runs next to the agent, in the operator's network. The agent calls
 gateway:
 
 1. checks the agent's credential (`Authorization: Bearer …`, compared in constant time) and
-   refuses unknown callers with 401, without a receipt: there is nobody to attribute it to;
+   refuses unknown callers with 401, without a receipt: there is nobody to attribute it to.
+   It does so before it reads the request's body, and refuses a body over `max_request_bytes`
+   (5 MB) with 413 without reading it to the end;
 2. reads the approval the agent names from the system of record itself (the agent only names
    it, so it cannot claim one it does not have);
 3. decides with the guardrail policy (ADR-0015), using facts it recorded from earlier upstream

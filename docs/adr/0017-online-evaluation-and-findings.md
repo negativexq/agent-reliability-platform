@@ -59,6 +59,10 @@ A naive "fail rate went up" alarm fires on noise.
 
    Only one monitor version is compared at a time: editing checks resets the comparison.
    Inconclusive and errored results count on neither side.
+   *Amended 2026-12-24 (migration 0051):* the comparison is a job of its own, once per
+   `online_eval_compare_s` and agent version. It ran inside every check and sorted all results
+   the monitor ever had. Prometheus evaluates its rules on an interval for the same reason:
+   whether a rate rose does not need an answer per event.
 7. **Findings are mutable status, results are immutable evidence.** A finding moves:
    - from open to acknowledged to resolved;
    - with a reviewer role;

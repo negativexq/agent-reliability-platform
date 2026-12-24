@@ -379,9 +379,14 @@ Stated plainly so nobody mistakes them for features.
   one workspace can still use every worker while no other workspace has work queued, and a
   workspace's high-priority jobs come before everyone's lower-priority ones. Calibration runs and
   judge calls share the same worker pool as agent executions.
-- **The monitor can fall behind**: at 100% sampling, 2 workers checked 70 traces/s while the API
-  took in 120. The lag grows while traffic stays above the check rate. Lower `sample_rate` or
-  add workers.
+- **The monitor can fall behind**: at 100% sampling, 2 workers kept up with 180 traces/s on one laptop
+  and not with 240. The lag grows while traffic stays above the check rate. Lower `sample_rate`; more
+  workers help only while the database has room (4 kept up with 240 and not with 300,
+  [measured](guides/performance.md#the-monitor-with-many-stored-results)). Stored results no longer slow it
+  down, but they are never deleted.
+- **A PostgreSQL of your own in a container needs more shared memory than Docker's 64 MB** (`shm_size`, or
+  `--shm-size`): a parallel query fails without it. The Compose file sets 1 GB; a container made before
+  that keeps the old size until it is created again (`docker compose up -d postgres`; the data stays).
 - **UI**: the editors mark validation problems only for definitions checked by the server
   (scenarios, policies); other JSON fields mark parse errors only. Trends compare runs of one suite
   (and agent): a pass rate from another suite is not on the same line. Chaos and security trends

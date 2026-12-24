@@ -158,7 +158,11 @@ A version that declares a tool gateway also gets the check `trace_receipt_match`
 trace, and a tool gateway opens findings of its own on its receipt chain (chain events, gaps,
 missing checkpoints). Both are in [tool receipts](tool-receipts.md#in-production).
 
-Failure rates are compared version by version, each time a trace of a version is checked:
+Failure rates are compared version by version, in a job of their own. It runs for a version with
+new results, at most once every `AGENTREL_ONLINE_EVAL_COMPARE_S` seconds (10 by default) however
+many traces were checked, so a finding on a rate can come that much later. A critical failure does
+not wait for it. The comparison reads only the newest results, so it costs the same after a year
+of them ([measured](performance.md#the-monitor-with-many-stored-results)):
 
 - **A new version against the one it replaces** (`comparison: version`): its newest
   `window_size` decided traces against the newest `baseline_size` of the version that served
