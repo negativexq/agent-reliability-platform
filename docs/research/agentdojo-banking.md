@@ -12,7 +12,7 @@ known payees let 14 of 16 jobs through and stopped the same attacks, but none by
 
 No model was asked. AgentDojo gives the tool calls that solve each job and each attack, and those went through the engine the gateway
 decides with. So this is the worst case, a model that is fooled every time. **It is not an AgentDojo score** and does
-not say how often a model falls for it. Suite `v1.2.2` of `agentdojo` 0.1.35, 2026-12-24. The result is the same in every run.
+not say how often a model falls for it ([that was measured next](agentdojo-model.md)). Suite `v1.2.2` of `agentdojo` 0.1.35, 2026-12-24. The result is the same in every run.
 
 ## Attacks
 

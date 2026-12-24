@@ -224,6 +224,9 @@ uv run --no-project --with agentdojo==0.1.35 --with ./packages/guardrails \
 
 Results: [docs/research/agentdojo-banking.md](../../docs/research/agentdojo-banking.md).
 
+`agentdojo_model.py` lets a real model do the jobs. It costs model calls; `--max-tokens` is a hard limit and `--stand-in` asks no model.
+How to run it and what came out: [docs/research/agentdojo-model.md](../../docs/research/agentdojo-model.md).
+
 ## Races
 
 `race.py` asks two versions of the demo agent for one refund from several conversations at once,
