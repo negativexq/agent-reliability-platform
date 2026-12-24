@@ -22,6 +22,8 @@ exporters. It is the wrong one to leave in a browser.
   (`console_sessions`, migration 0034), like API keys. It is `HttpOnly`, `SameSite=Strict`,
   `Path=/api`, and `Secure` when the request came over HTTPS
   (`AGENTREL_SESSION_COOKIE_SECURE` forces it either way, for a TLS-terminating proxy).
+  Since December 2026 a production installation does not start unless it is `true`: behind such a proxy
+  the API sees plain HTTP, so an unset value left `Secure` out and nobody was told.
 - A session ends after **2 hours without use** (`AGENTREL_SESSION_IDLE_MINUTES`) or **12 hours
   after sign-in** (`AGENTREL_SESSION_MAX_HOURS`), whichever comes first, and at sign-out.
   `last_seen_at` is written at most once a minute, as for API keys.

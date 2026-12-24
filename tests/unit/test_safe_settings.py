@@ -15,6 +15,7 @@ SAFE = {
     "bootstrap_reviewer_key": None,
     "bootstrap_admin_password": None,
     "cors_origins": "https://console.example",
+    "session_cookie_secure": True,
 }
 
 
@@ -25,6 +26,7 @@ SAFE = {
         ({"bootstrap_admin_key": "ar_x"}, "BOOTSTRAP_ADMIN_KEY"),
         ({"bootstrap_admin_password": "x"}, "BOOTSTRAP_ADMIN_PASSWORD"),
         ({"session_cookie_secure": False}, "COOKIE_SECURE"),
+        ({"session_cookie_secure": None}, "COOKIE_SECURE"),
         ({"cors_origins": "*"}, "CORS_ORIGINS"),
     ],
 )
