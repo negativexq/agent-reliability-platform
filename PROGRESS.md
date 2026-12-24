@@ -1710,6 +1710,10 @@ an id with a `#` in it made every fact about it unknown, which is fixed, and a r
 The tests of that fix met a fault in the job queue: pruning could delete more jobs in one batch than its limit, with one of PostgreSQL's plans. Only jobs
 that were due to go were deleted. The limit now holds with every plan.
 
+The same shop with a real model as the agent (`gpt-6-luna`, 1,810,958 tokens, [what came out](docs/research/tau2-model.md)): the rules refused nothing in 23 conversations
+with τ²-bench's requests. In 12 forbidden requests of ours the model did what was asked once with the whole policy, 11 times without four of its
+sentences, and never with the rules in force.
+
 ## Next recommended step
 
 Phase 6 is done. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Tool gateway (ADR-0021) stages 1 to 5 are done, with invariant tests over the receipt rules; its freeze ended on 2026-12-22. Identity (ADR-0034): stage 1, the verified user, stage 2, the chain of delegation, stage 3, the policy as Cedar, and stage 4, risk across a session, are done. A Presidio adapter (names, addresses) stays in the backlog. Agent contract v0 (ADR-0022) covers two tools of the demo agent (`execute_refund`, `cancel_order`), with policy and contract-aware trace mutation. Next for it: an agent whose planner is an LLM (trip desk), where the phrases must be understood rather than parsed.

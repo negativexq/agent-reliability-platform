@@ -193,6 +193,7 @@ Sessions/SSO, retention, load tests, backup/restore, on-prem guide.
 - [ ] An attack that is adapted to the model
 - [x] A policy condition for an optional argument, `if_given`: "if a recipient is given, it has to be a known one"
 - [x] τ²-bench's retail shop behind the guardrail rules, without a model ([what came out](../research/tau2-retail.md))
+- [x] The same shop with a real model: with the whole policy 1 of 12 forbidden requests got through, without four sentences of it 11, with the rules 0 ([what came out](../research/tau2-model.md))
 - [x] Look a fact up under an id with a `#`, `@`, `+` or space in it
 - [x] Policy conditions about the entries of a list, `all_in` and `not_all_in`: "each receiver is known"
 - [ ] "Somebody new in `recipients` or in `cc`": conditions of `approval.when` that are joined with or

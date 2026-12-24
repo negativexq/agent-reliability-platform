@@ -237,7 +237,7 @@ the guardrail rules and the shop's own tools. No model, no database, six seconds
 [how to get them](../../docs/research/tau2-retail-plan.md#get-the-files), [results](../../docs/research/tau2-retail.md).
 
 `tau2_model.py` lets a real model be the agent, and another one the customer. It costs model calls; `--max-tokens` is a hard limit and
-`--stand-in` asks no model. What it is for: [docs/research/tau2-model-plan.md](../../docs/research/tau2-model-plan.md).
+`--stand-in` asks no model. What came out: [docs/research/tau2-model.md](../../docs/research/tau2-model.md).
 
 ## Races
 
