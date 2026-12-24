@@ -259,6 +259,12 @@ needed a test and has it now; the other turned out to change nothing.
 
 - An honest e-mail after the order was read is stopped too. That is the price of not guessing. Use
   `REQUIRE_APPROVAL` where it happens often, or send from a session of its own.
+- Part of that price comes from a tool that returns two things at once. With the order's free-text note in a tool of
+  its own, the confirmation a customer asked for went out in 27 of 29 tries, and in 0 of 30 without the split. The
+  record did not leave (0 of 27, and 29 of 29 without the rule). The limit: where the model opens the note, the price
+  is back in full (0 of 28), and an instruction in a field wrongly taken for structured, the address, got the record
+  out in 17 of 28 ([measured](../research/split-order-note.md)). The tools make this split. The gateway takes no
+  fields out of an answer, and the demo keeps its one tool.
 - After `session_idle_s` without a call a session has seen nothing, while the model may still remember. The
   same goes for a new session id in the same conversation.
 - ~~After a restart it had seen nothing either.~~ Solved on 2026-12-23. Restarting a gateway is ordinary, and it
