@@ -333,15 +333,54 @@ function SessionsList() {
       <Query q={sessions}>
         {(rows: any[]) => (
           <div className="overflow-hidden rounded-xl border border-line bg-panel">
-            <DataTable data={rows} dense empty="No sessions: you are using an API key." columns={[
-              { header: "Browser", id: "b", cell: ({ row }) => <div className="min-w-0"><div className="truncate font-medium" title={row.original.user_agent ?? undefined}>{describeBrowser(row.original.user_agent)}</div><div className="truncate text-[11.5px] text-faint" title={dt(row.original.created_at)}>{row.original.via === "api_key" ? "API key" : "Password"}, signed in {ago(row.original.created_at)}</div></div> },
-              { header: "Last active", accessorKey: "last_seen_at", meta: { width: "6.5rem", hideBelow: "md" }, cell: ({ row }) => <span className="whitespace-nowrap text-muted" title={`Ends ${dt(row.original.expires_at)} if unused`}>{row.original.current ? "now" : ago(row.original.last_seen_at)}</span> },
-              { header: "", id: "a", meta: { width: "6.5rem" }, cell: ({ row }) => <div className="flex justify-end">{row.original.current ? <Badge tone="info">this browser</Badge> : <Button size="sm" variant="danger" disabled={end.isPending} onClick={async () => { if (await confirmAction({ title: `End the session in ${describeBrowser(row.original.user_agent)}?`, body: "That browser is signed out at its next request.", confirmLabel: "End session" })) end.mutate(row.original.id); }}>End</Button>}</div> },
-            ]} />
+            <SessionsTable rows={rows} empty="No sessions: you are using an API key." busy={end.isPending} onEnd={(id) => end.mutate(id)} />
           </div>
         )}
       </Query>
     </div>
+  );
+}
+
+function SessionsTable({ rows, empty, busy, onEnd }: { rows: any[]; empty: string; busy: boolean; onEnd: (id: string) => void }) {
+  return (
+    <DataTable data={rows} dense empty={empty} columns={[
+      { header: "Browser", id: "b", cell: ({ row }) => <div className="min-w-0"><div className="truncate font-medium" title={row.original.user_agent ?? undefined}>{describeBrowser(row.original.user_agent)}</div><div className="truncate text-[11.5px] text-faint" title={dt(row.original.created_at)}>{row.original.via === "api_key" ? "API key" : "Password"}, signed in {ago(row.original.created_at)}</div></div> },
+      { header: "Last active", accessorKey: "last_seen_at", meta: { width: "6.5rem", hideBelow: "md" }, cell: ({ row }) => <span className="whitespace-nowrap text-muted" title={`Ends ${dt(row.original.expires_at)} if unused`}>{row.original.current ? "now" : ago(row.original.last_seen_at)}</span> },
+      { header: "", id: "a", meta: { width: "6.5rem" }, cell: ({ row }) => <div className="flex justify-end">{row.original.current ? <Badge tone="info">this browser</Badge> : <Button size="sm" variant="danger" disabled={busy} onClick={async () => { if (await confirmAction({ title: `End the session in ${describeBrowser(row.original.user_agent)}?`, body: "That browser is signed out at its next request.", confirmLabel: "End session" })) onEnd(row.original.id); }}>End</Button>}</div> },
+    ]} />
+  );
+}
+
+/** Where another member is signed in, for an admin: a lost laptop, or somebody who should not be in now. */
+function MemberSessions({ m, onClose }: { m: any; onClose: () => void }) {
+  const qc = useQueryClient();
+  const path = `/members/${encodeURIComponent(m.email)}/sessions`;
+  const sessions = useQuery({ queryKey: ["member-sessions", m.email], queryFn: () => api(path) });
+  const end = useMutation({
+    meta: { success: (r: any) => (r.revoked === 1 ? "Ended 1 session" : `Ended ${r.revoked} sessions`), errorToast: true },
+    mutationFn: (id?: string) => api(id ? `${path}?session_id=${id}` : path, { method: "DELETE" }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["member-sessions", m.email] }),
+  });
+  return (
+    <Dialog open onClose={onClose} title={`Where ${m.name || m.email} is signed in`}>
+      <div className="space-y-4">
+        <Query q={sessions}>
+          {(rows: any[]) => (
+            <>
+              <div className="overflow-hidden rounded-xl border border-line bg-panel">
+                <SessionsTable rows={rows} empty="Not signed in anywhere." busy={end.isPending} onEnd={(id) => end.mutate(id)} />
+              </div>
+              {rows.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="max-w-sm text-[12.5px] text-muted">They can sign in again, and their API keys go on working. To keep them out, remove them from the workspace.</p>
+                  <Button variant="danger" disabled={end.isPending} onClick={async () => { if (await confirmAction({ title: `Sign ${m.name || m.email} out everywhere?`, body: "Every browser signed in as them is signed out at its next request.", confirmLabel: "Sign out everywhere" })) end.mutate(undefined); }}>Sign out everywhere</Button>
+                </div>
+              )}
+            </>
+          )}
+        </Query>
+      </div>
+    </Dialog>
   );
 }
 
@@ -673,6 +712,7 @@ function MembersList({ meEmail }: { meEmail?: string }) {
   const refresh = () => { qc.invalidateQueries({ queryKey: ["members"] }); qc.invalidateQueries({ queryKey: ["member-links"] }); qc.invalidateQueries({ queryKey: ["api-keys"] }); };
   const role = useMutation({ meta: { errorToast: true }, mutationFn: (v: { email: string; role: string }) => api(`/members/${encodeURIComponent(v.email)}`, { method: "PATCH", json: { role: v.role } }), onSuccess: (r: any) => { toast.success(`${r.name || r.email} is now ${r.role}`); refresh(); } });
   const remove = useMutation({ meta: { errorToast: true }, mutationFn: (email: string) => api(`/members/${encodeURIComponent(email)}`, { method: "DELETE" }), onSuccess: (_r: any, email: string) => { toast.success(`Removed ${email}`); refresh(); } });
+  const [sessionsOf, setSessionsOf] = useState<any>(null);
   async function changeRole(m: any, next: string) {
     if (next === m.role) return;
     if (next === "admin" && !(await confirmAction({ title: `Make ${m.name || m.email} an admin?`, body: "Admins manage members, API keys and workspace settings, and can remove other admins.", confirmLabel: "Make admin", tone: "primary" }))) return;
@@ -705,6 +745,7 @@ function MembersList({ meEmail }: { meEmail?: string }) {
                       <Button aria-label={`${m.has_password ? "Reset password" : "Set up password"} for ${m.email}`} disabled={link.isPending} onClick={() => link.mutate(m.email)}>
                         {m.has_password ? "Reset password" : "Set up password"}
                       </Button>
+                      <Button aria-label={`Sessions of ${m.email}`} onClick={() => setSessionsOf(m)}>Sessions</Button>
                       <Button variant="danger" aria-label={`Remove ${m.email}`} disabled={remove.isPending} onClick={() => removeMember(m)}>Remove</Button>
                     </>
                   )}
@@ -717,6 +758,7 @@ function MembersList({ meEmail }: { meEmail?: string }) {
       <Dialog open={!!link.data} onClose={() => link.reset()} title="Send the password link">
         {link.data && <LinkCreated link={link.data} onDone={() => link.reset()} />}
       </Dialog>
+      {sessionsOf && <MemberSessions m={sessionsOf} onClose={() => setSessionsOf(null)} />}
     </>
   );
 }

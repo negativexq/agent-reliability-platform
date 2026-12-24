@@ -220,12 +220,12 @@ def sign_out(
     return {"ok": True, "revoked": revoked}
 
 
-def _active_sessions(p: Principal) -> Any:
+def active_sessions(workspace_id: UUID, user_id: UUID) -> Any:
     now = utcnow()
     idle = timedelta(minutes=get_settings().session_idle_minutes)
     return select(ConsoleSession).where(
-        ConsoleSession.user_id == p.user_id,
-        ConsoleSession.workspace_id == p.workspace_id,
+        ConsoleSession.user_id == user_id,
+        ConsoleSession.workspace_id == workspace_id,
         ConsoleSession.revoked_at.is_(None),
         ConsoleSession.expires_at > now,
         ConsoleSession.last_seen_at > now - idle,
@@ -234,10 +234,15 @@ def _active_sessions(p: Principal) -> Any:
 
 @router.get("/auth/sessions")
 def list_sessions(p: Principal = Depends(reader), db: Session = Depends(get_db)) -> list[dict[str, Any]]:
-    """The caller's own sessions that can still be used, newest first. Each person sees only
-    theirs: an admin who needs to cut someone off revokes their keys or membership."""
+    """The caller's own sessions that can still be used, newest first. An admin sees those of the other
+    members at `/members/{email}/sessions`."""
+    return sessions_out(db, p, p.user_id)
+
+
+def sessions_out(db: Session, p: Principal, user_id: UUID) -> list[dict[str, Any]]:
     idle = timedelta(minutes=get_settings().session_idle_minutes)
-    rows = db.scalars(_active_sessions(p).order_by(ConsoleSession.created_at.desc())).all()
+    of = active_sessions(p.workspace_id, user_id)
+    rows = db.scalars(of.order_by(ConsoleSession.created_at.desc())).all()
     return [
         {
             "id": r.id,
@@ -273,7 +278,7 @@ def revoke_session(
 def revoke_other_sessions(p: Principal = Depends(person), db: Session = Depends(get_db)) -> dict[str, Any]:
     """Signs the caller out everywhere else: every session but the one this request came with
     (with an API key, every session)."""
-    query = _active_sessions(p)
+    query = active_sessions(p.workspace_id, p.user_id)
     if p.session_id:
         query = query.where(ConsoleSession.id != p.session_id)
     others = db.scalars(query).all()
