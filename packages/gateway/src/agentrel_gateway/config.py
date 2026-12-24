@@ -298,6 +298,8 @@ class GatewayConfig(_Strict):
     spool_dir: str  # this gateway's own: its chain is in it
     # a folder that the gateways of one agent share, so that what a session did counts at each (ADR-0041)
     shared_dir: str | None = None
+    # the same in PostgreSQL, for gateways on different machines (ADR-0046): env:NAME of its URL
+    shared_db: str | None = None
     # what end users are hashed with in receipts; by default made from the signing key
     user_key: str | None = Field(default=None, description="env:NAME")
     checkpoint_s: float = Field(default=60, gt=0)
@@ -360,11 +362,12 @@ class GatewayConfig(_Strict):
                 raise ValueError(f"fact {path!r}: {source.tool!r} is not a GET route or an MCP tool")
         if self.token_key is not None and self.token_key_file is not None:
             raise ValueError("give token_key or token_key_file, not both")
-        if self.shared_dir is not None:
-            if self.path(self.shared_dir).resolve() == self.path(self.spool_dir).resolve():
-                raise ValueError("shared_dir is for every gateway, spool_dir for this one: give two folders")
-            if self.user_key is None:
-                raise ValueError("gateways that share sessions need the same `user_key` to know a user again")
+        if self.shared_dir and self.path(self.shared_dir).resolve() == self.path(self.spool_dir).resolve():
+            raise ValueError("shared_dir is for every gateway, spool_dir for this one: give two folders")
+        if self.shared_db is not None and self.shared_dir is not None:
+            raise ValueError("sessions are shared in one place: give shared_dir or shared_db, not both")
+        if self.shares and self.user_key is None:
+            raise ValueError("gateways that share sessions need the same `user_key` to know a user again")
         if self.signing.vault is not None and self.user_key is None:
             raise ValueError("a key in a vault cannot hash end users too: give `user_key`")
         if self.facts and self.observer is None:
@@ -382,6 +385,11 @@ class GatewayConfig(_Strict):
         if not seen:
             raise ValueError("configure at least one tool (tools or mcp_servers)")
         return self
+
+    @property
+    def shares(self) -> bool:
+        """Whether other gateways use the same sessions."""
+        return self.shared_dir is not None or self.shared_db is not None
 
     def path(self, value: str) -> Path:
         p = Path(value)

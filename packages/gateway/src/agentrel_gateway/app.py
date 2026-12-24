@@ -62,6 +62,8 @@ def create_app(gw: ToolGateway, *, background: bool = True) -> FastAPI:
             if gw.unresolved.count():
                 tasks.append(asyncio.create_task(gw.reconcile()))
             tasks.append(asyncio.create_task(_every(gw.config.reconcile_s, gw.reconcile)))
+            if gw.shared_db is not None:
+                tasks.append(asyncio.create_task(_every(gw.config.checkpoint_s, gw.shared_db.sweep)))
             if gw.config.signing.vault is not None:
                 tasks.append(asyncio.create_task(_every(SIGNER_RETRY_S, gw.ask_signer_again)))
             if gw.config.tool_definitions is not None:
@@ -75,6 +77,8 @@ def create_app(gw: ToolGateway, *, background: bool = True) -> FastAPI:
         if background and gw.config.platform is not None:
             with contextlib.suppress(Exception):
                 await gw.ship()
+        if gw.shared_db is not None:
+            await gw.shared_db.close()
 
     class ForAgents(APIRoute):
         """The credential is checked before the body is read: who has none makes the gateway read nothing."""

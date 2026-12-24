@@ -178,7 +178,7 @@ class Verifier:
         if actor not in actors:
             raise SubjectRefused("subject_actor_mismatch", "the token was issued to another agent")
         # last: a proof counts once, and a token that is refused anyway should not use it up
-        key_id = self._holder(token, claims.get("cnf"), proof, path)
+        key_id = await self._holder(token, claims.get("cnf"), proof, path)
         return Subject(
             iss=self.config.issuer,
             sub=sub,
@@ -191,7 +191,7 @@ class Verifier:
             key=key_id,
         )
 
-    def _holder(self, token: str, cnf: Any, proof: Any, path: str) -> str | None:
+    async def _holder(self, token: str, cnf: Any, proof: Any, path: str) -> str | None:
         """The key the caller proved to hold. A token that says it is bound is never taken without."""
 
         def bad(why: str) -> SubjectRefused:
@@ -211,7 +211,7 @@ class Verifier:
         if not isinstance(proof, str):
             raise bad("the proof is no text")
         try:
-            self.proofs.check(proof, token, bound_to, path)
+            await self.proofs.check(proof, token, bound_to, path)
         except BadProof as exc:
             raise bad(str(exc)) from exc
         return bound_to

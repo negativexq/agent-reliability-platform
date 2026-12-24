@@ -9,13 +9,14 @@ read it from the system of record and decide again → call upstream (unless ref
 mode) → record facts from the answer → sign the receipt and write it to the spool → answer the
 agent. If the spool cannot be written the gateway stops taking calls: no call may happen without a receipt.
 
-State per session (facts, identity, counters) is kept in memory: run one gateway process per
-agent deployment, or the counters split between processes.
+State per session (facts, identity, counters) is kept in memory. What a restart or a second gateway must not
+forget is kept in files (remembered.py) or in PostgreSQL (shared_db.py).
 """
 
 import asyncio
 import base64
 import contextlib
+import copy
 import hashlib
 import hmac
 import importlib
@@ -25,10 +26,10 @@ import os
 import re
 import stat
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
 from functools import partial
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 from uuid import UUID, uuid4
 
@@ -39,6 +40,7 @@ from agentrel_guardrails import (
     Decision,
     ExecutionContext,
     GuardrailEngine,
+    GuardrailPolicy,
     SessionState,
     load_policy,
     pii,
@@ -58,9 +60,19 @@ from agentrel_gateway.intents import Intents, Unresolved
 from agentrel_gateway.mcp_client import McpUpstream, UpstreamError
 from agentrel_gateway.pins import for_config as pinned_definitions
 from agentrel_gateway.proof import ProofChecker
-from agentrel_gateway.remembered import Past, Remembered, SessionBusy
+from agentrel_gateway.remembered import (
+    Past,
+    Remembered,
+    SessionBusy,
+    StateUnavailable,
+    Store,
+    Turn,
+)
 from agentrel_gateway.spool import Record, Spool, SpoolError
 from agentrel_gateway.subject import Subject, SubjectRefused, Verifier
+
+if TYPE_CHECKING:
+    from agentrel_gateway.shared_db import SharedDb
 
 log = logging.getLogger("agentrel_gateway")
 _TRACEPARENT = re.compile(r"^[0-9a-f]{2}-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$")
@@ -150,6 +162,16 @@ def signing_key(config: GatewayConfig) -> Signer:
         )
     except ValueError as exc:
         raise ConfigError(f"signing: {exc}") from exc
+
+
+def _shared_db(config: GatewayConfig, policy: GuardrailPolicy) -> "SharedDb | None":
+    if config.shared_db is None:
+        return None
+    try:
+        from agentrel_gateway.shared_db import SharedDb
+    except ImportError as exc:
+        raise ConfigError("shared_db needs psycopg: install agentrel-gateway[postgres]") from exc
+    return SharedDb(resolve(config.shared_db), config.agent, policy, config.session_idle_s)
 
 
 def _token_key(config: GatewayConfig) -> IssuerKey | None:
@@ -311,10 +333,15 @@ class ToolGateway:
         self.policy_digest = policy_digest(self.engine.policy)
         self._facts_make_sense()
         self.credentials = {resolve(a.token): a for a in config.agents}
+        self.shared_db = _shared_db(config, self.engine.policy)
         self.subjects = None
         if (users := config.subject) is not None:
             folder = config.path(config.shared_dir or config.spool_dir) / "proofs"
-            proofs = ProofChecker(users.proof, [*users.algorithms], folder) if users.proof else None
+            proofs = (
+                ProofChecker(users.proof, [*users.algorithms], folder, self.shared_db)
+                if users.proof
+                else None
+            )
             self.subjects = Verifier(users, config.path, subject_transport, proofs)
         if self.subjects is None and (
             never := [n for n, t in self.engine.policy.tools.items() if t.subject == "verified" or t.scopes]
@@ -353,13 +380,13 @@ class ToolGateway:
             # the keys a session used are kept on disk
             if tool.idempotency is not None and tool.idempotency.key_arg in self._secret_args(name):
                 raise ConfigError(f"tool {name!r}: its idempotency key cannot be a secret argument")
-        self.shared = config.shared_dir is not None
         self.remembered = Remembered(
             config.path(config.shared_dir or config.spool_dir),
             self.engine.policy,
             config.session_idle_s,
-            shared=self.shared,
+            shared=config.shared_dir is not None,
         )
+        self.store: Store = self.shared_db or self.remembered
         # end users in receipts: hashed with a key, so an e-mail address or number cannot be guessed
         if config.user_key:
             secret = resolve(config.user_key).encode()
@@ -429,37 +456,45 @@ class ToolGateway:
         idle = self.config.session_idle_s
         for key in [k for k, s in self.sessions.items() if now - s.used > idle]:
             del self.sessions[key]
-            self.remembered.forget(*key)
+            if self.shared_db is None:  # it forgets by its own clock (`sweep`)
+                self.remembered.forget(*key)
         key = (cred.credential_id, sid)
         session = self.sessions.get(key)
         if session is None:
             # shared, it is read each time a call is decided (`_turn`)
-            past = Past() if self.shared else self.remembered.load(*key)
+            past = Past() if self.config.shares else self.remembered.load(*key)
             session = Session(sid, guard=past.guard, user=past.user, known=past.known)
             self.sessions[key] = session
-        else:
+        elif self.shared_db is None:
             self.remembered.used(*key)
         session.used = now
         return session
 
-    @contextlib.contextmanager
-    def _turn(self, cred: Any, session: Session) -> Iterator[None]:
+    @contextlib.asynccontextmanager
+    async def _turn(self, cred: Any, session: Session) -> AsyncIterator[Turn]:
         """The session as every gateway knows it, for as long as it takes to decide and `_keep` it. Nothing
-        is awaited inside. Raises SessionBusy."""
-        with self.remembered.turn(cred.credential_id, session.id):
-            if self.shared:
-                past = self.remembered.load(cred.credential_id, session.id)
-                g, now = session.guard, past.guard
-                # what this gateway knows is in the file too, unless another one found the file idle
-                g.calls, g.idempotency = {**g.calls, **now.calls}, {**g.idempotency, **now.idempotency}
-                g.taint = {**g.taint, **now.taint}
-                session.user, session.known = past.user or session.user, session.known and past.known
-            yield
+        else is awaited inside. Raises SessionBusy or StateUnavailable, and then no call may go out and the
+        session did nothing."""
+        before = None
+        try:
+            async with self.store.turn(cred.credential_id, session.id) as turn:
+                if (past := turn.past) is not None:
+                    g, now = session.guard, past.guard
+                    # what this gateway knows is there too, unless another one found the session idle
+                    calls, keys = {**g.calls, **now.calls}, {**g.idempotency, **now.idempotency}
+                    session.guard = SessionState(calls, keys, {**g.taint, **now.taint})
+                    session.user, session.known = past.user or session.user, session.known and past.known
+                before = copy.deepcopy((session.guard, session.user))
+                yield turn
+        except StateUnavailable:
+            if before is not None:
+                session.guard, session.user = before
+            raise
 
-    def _keep(self, cred: Any, session: Session, tool: str) -> None:
+    async def _keep(self, turn: Turn, session: Session, tool: str) -> None:
         """What the session did, before the call goes out. Raises SpoolError."""
         self.engine.saw(tool, session.guard)
-        self.remembered.save(cred.credential_id, session.id, session.past())
+        await turn.save(session.past())
 
     def _context(
         self, headers: Mapping[str, str], session: Session, meta: Mapping[str, Any] | None = None
@@ -898,6 +933,7 @@ class ToolGateway:
 
     async def checkpoint(self, boundary: dict[str, Any] | None = None) -> bool:
         """Whether one was signed and is on disk."""
+        place = await self.store.place()  # before the lock: a database can take a while to say nothing
         async with self.lock:
             if self.broken:
                 return False
@@ -907,7 +943,7 @@ class ToolGateway:
                     partial(
                         self.chain.checkpoint,
                         tools_changed=changed,
-                        sessions_in=self.remembered.folder(),
+                        sessions_in=place,
                         boundary=boundary,
                     )
                 )
@@ -1020,12 +1056,12 @@ class ToolGateway:
             refusal = exc
         repinned = await self._as_pinned(mcp[0], tool, headers) if mcp else None
 
-        def decide() -> Decision:
-            with self._turn(cred, session):
+        async def decide() -> Decision:
+            async with self._turn(cred, session) as turn:
                 d = judge()
                 if d.outcome == "ALLOW" and spec is not None:
-                    self._keep(cred, session, tool)
-                return d
+                    await self._keep(turn, session, tool)
+            return d
 
         def judge() -> Decision:
             nonlocal asked, seen
@@ -1056,24 +1092,26 @@ class ToolGateway:
         enforce = self.config.mode == "enforce"
         read: dict[str, dict[str, Any]] = {}  # by the fact's path, each asked for once
         try:
-            decision = decide()
+            decision = await decide()
             while spec and decision.missing:
                 path_of = next((p for p in self.config.facts if _under(p, decision.missing)), None)
                 if path_of is None or path_of in read:
                     break
                 read[path_of] = await self._read_fact(path_of, arguments, headers, session)
-                decision = decide()
+                decision = await decide()
             if spec and decision.outcome == "REQUIRE_APPROVAL":
                 # looked up only for a call that is allowed but for its approval
                 approval = await self._approval(spec.approval, arguments, headers)
                 if approval is not None:
-                    decision = decide()
+                    decision = await decide()
             if not enforce and spec is not None and decision.outcome != "ALLOW":  # log_only lets it out
-                with self._turn(cred, session):
-                    self._keep(cred, session, tool)
+                async with self._turn(cred, session) as turn:
+                    await self._keep(turn, session, tool)
         except SessionBusy as exc:
             log.error("a call was not made: %s", exc)
             return Outcome(error=(503, "session_busy", str(exc)))
+        except StateUnavailable as exc:
+            return Outcome(error=(503, "sessions_unavailable", str(exc)))
         except SpoolError as exc:
             self._stop(exc)
             return Outcome(error=(503, "gateway_stopped", STOPPED))

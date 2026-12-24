@@ -14,6 +14,7 @@ engine refuses what the policy limits.
 
 Several gateways of one agent can keep them in one folder (ADR-0041). Each then reads the file, decides and
 writes it while it holds the session's lock, so two calls at two gateways do not both count as the first.
+Gateways on different machines can keep them in PostgreSQL instead (`shared_db`, ADR-0046).
 """
 
 import contextlib
@@ -25,9 +26,10 @@ import os
 import re
 import secrets
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, Protocol
 
 from agentrel_guardrails import GuardrailPolicy, SessionState
 from agentrel_guardrails.policy import TAINTS
@@ -42,11 +44,66 @@ class SessionBusy(Exception):
     """Another gateway holds the session and does not let go of it."""
 
 
+class StateUnavailable(Exception):
+    """What the session did cannot be read or written now. The next call may find it again."""
+
+
 @dataclass
 class Past:
     guard: SessionState = field(default_factory=SessionState)
     user: str | None = None  # keyed hash of the first user a token named
     known: bool = True  # False: there is a file, and it cannot be read
+
+
+class Turn(Protocol):
+    """A session while one gateway holds it. Nothing but `save` may be awaited meanwhile."""
+
+    past: Past | None  # what every gateway knows of it; None: only this one has it, and knows it
+
+    async def save(self, p: Past) -> None: ...
+
+
+class Store(Protocol):
+    """Where the sessions are kept: `Remembered` or `SharedDb`."""
+
+    def turn(self, credential: str, sid: str) -> contextlib.AbstractAsyncContextManager[Turn]: ...
+
+    async def place(self) -> str | None: ...
+
+
+def limits(policy: GuardrailPolicy) -> dict[str, str]:
+    return {n: t.rate_limit.per for n, t in policy.tools.items() if t.rate_limit is not None}
+
+
+def past(text: str) -> Past:
+    """What `body` made. One that cannot be read is a past that is not known."""
+    try:
+        d = json.loads(text)
+        guard = SessionState(
+            calls={str(k): [float(x) for x in v] for k, v in d["calls"].items()},
+            idempotency={str(k): str(v) for k, v in d["idempotency"].items()},
+            taint={str(k): str(v) for k, v in d["taint"].items()},
+        )
+        return Past(guard, None if d["user"] is None else str(d["user"]))
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        return _unknown(exc)
+
+
+def _unknown(exc: Exception) -> Past:
+    log.error("a session's past cannot be read, what the policy limits is refused: %s", exc)
+    return Past(SessionState(taint=dict.fromkeys(TAINTS, "unknown")), known=False)
+
+
+def body(p: Past, limited: dict[str, str], now: float) -> dict[str, Any] | None:
+    """None: there is nothing that a gateway would have to remember."""
+    calls = {
+        tool: [t for t in p.guard.calls[tool] if per == "session" or now - t < 60]
+        for tool, per in limited.items()
+        if tool in p.guard.calls
+    }
+    if not (any(calls.values()) or p.guard.idempotency or p.guard.taint or p.user):
+        return None
+    return {"calls": calls, "idempotency": p.guard.idempotency, "taint": p.guard.taint, "user": p.user}
 
 
 class Remembered:
@@ -66,7 +123,7 @@ class Remembered:
             self.locks.mkdir(exist_ok=True, mode=0o700)
             self._name_folder()
         self.idle_s, self.clock = idle_s, clock
-        self.limited = {n: t.rate_limit.per for n, t in policy.tools.items() if t.rate_limit is not None}
+        self.limited = limits(policy)
         for p in self.dir.iterdir():
             with self._lock(p.name), contextlib.suppress(FileNotFoundError):
                 if (p.suffix == ".tmp" and not shared) or self._idle(p):
@@ -94,10 +151,17 @@ class Remembered:
             return None
         return found if re.fullmatch(r"[0-9a-f]{32}", found) else None
 
-    def turn(self, credential: str, sid: str) -> contextlib.AbstractContextManager[None]:
-        """Held while the session is read, decided about and written. Nothing may be awaited in it.
-        Raises SessionBusy."""
+    async def place(self) -> str | None:
+        return self.folder()
+
+    def held(self, credential: str, sid: str) -> contextlib.AbstractContextManager[None]:
         return self._lock(self._path(credential, sid).name)
+
+    @contextlib.asynccontextmanager
+    async def turn(self, credential: str, sid: str) -> AsyncIterator[Turn]:
+        """Held while the session is read, decided about and written. Raises SessionBusy."""
+        with self.held(credential, sid):
+            yield _FileTurn(self, credential, sid, None if self.locks is None else self.load(credential, sid))
 
     @contextlib.contextmanager
     def _lock(self, name: str) -> Iterator[None]:
@@ -130,38 +194,25 @@ class Remembered:
             if self._idle(p):
                 p.unlink()
                 return Past()
-            d = json.loads(p.read_text(encoding="utf-8"))
-            guard = SessionState(
-                calls={str(k): [float(x) for x in v] for k, v in d["calls"].items()},
-                idempotency={str(k): str(v) for k, v in d["idempotency"].items()},
-                taint={str(k): str(v) for k, v in d["taint"].items()},
-            )
-            return Past(guard, None if d["user"] is None else str(d["user"]))
+            return past(p.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return Past()
-        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-            log.error("a session's past cannot be read, what the policy limits is refused: %s", exc)
-            return Past(SessionState(taint=dict.fromkeys(TAINTS, "unknown")), known=False)
+        except (OSError, ValueError) as exc:
+            return _unknown(exc)
 
-    def save(self, credential: str, sid: str, past: Past) -> None:
+    def save(self, credential: str, sid: str, p: Past) -> None:
         """Raises SpoolError: a call that nobody would remember must not go out."""
-        if not past.known:
+        if not p.known:
             return  # what cannot be read stays as it is, or the next start would trust half of it
         now = self.clock()
-        calls = {
-            tool: [t for t in past.guard.calls[tool] if per == "session" or now - t < 60]
-            for tool, per in self.limited.items()
-            if tool in past.guard.calls
-        }
-        body = {"calls": calls, "idempotency": past.guard.idempotency, "taint": past.guard.taint}
-        if not (any(calls.values()) or past.guard.idempotency or past.guard.taint or past.user):
+        if (doc := body(p, self.limited, now)) is None:
             return
         path = self._path(credential, sid)
         tmp = path.with_suffix(f".{os.getpid()}.tmp")
         try:
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump({**body, "user": past.user}, f)
+                json.dump(doc, f)
             os.replace(tmp, path)
             os.utime(path, (now, now))
         except OSError as exc:
@@ -175,6 +226,14 @@ class Remembered:
 
     def forget(self, credential: str, sid: str) -> None:
         p = self._path(credential, sid)
-        with contextlib.suppress(OSError, SessionBusy), self.turn(credential, sid):
+        with contextlib.suppress(OSError, SessionBusy), self.held(credential, sid):
             if self.locks is None or self._idle(p):  # idle here, and maybe not at another gateway
                 p.unlink()
+
+
+class _FileTurn:
+    def __init__(self, files: Remembered, credential: str, sid: str, found: Past | None):
+        self.files, self.of, self.past = files, (credential, sid), found
+
+    async def save(self, p: Past) -> None:
+        self.files.save(*self.of, p)
