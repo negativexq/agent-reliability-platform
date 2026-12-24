@@ -193,6 +193,13 @@ Results: [docs/research/audit-chain.md](../../docs/research/audit-chain.md).
 
 Results and what they mean: [docs/guides/performance.md](../../docs/guides/performance.md).
 
+## Gateways that share sessions
+
+`shared_sessions.py` lets three gateway processes race for the one refund of each session, times what sharing costs, and kills the
+database during the race. It needs a PostgreSQL of its own; the commands are at the top of the file. About a minute.
+
+Results: [ADR-0046](../../docs/adr/0046-sessions-in-postgresql.md#measured).
+
 ## Races
 
 `race.py` asks two versions of the demo agent for one refund from several conversations at once,

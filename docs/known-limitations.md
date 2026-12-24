@@ -21,8 +21,7 @@ Stated plainly so nobody mistakes them for features.
   parses. Adversarial, fault and LLM cases stay hand-written. The policy cannot put a
   condition on a fact alone, such as "only an order that has not shipped". The policy
   mutants and contract trace mutation on the demo leave no survivor.
-- **The tool gateway** (ADR-0021; frozen from 2026-12-09 to 2026-12-22). Not done: reconciliation and attestation
-  over MCP, a lookup contract with a *pending* state. The receipt rules have invariant tests over
+- **The tool gateway** (ADR-0021; frozen from 2026-12-09 to 2026-12-22). Not done: attestation over MCP, a lookup contract with a *pending* state. The receipt rules have invariant tests over
   generated executions (`test_receipt_invariants.py`), from a seeded generator rather than a
   property-testing library, so they do not shrink a failure to its smallest case.
 - **A user is only verified with a token** ([ADR-0034](adr/0034-who-a-tool-call-is-for.md)). Without one a
@@ -90,24 +89,29 @@ Stated plainly so nobody mistakes them for features.
   (counts, order) count both. The gateway keeps its tokens in memory, so a restart takes new ones.
 - **Key custody and `enforced` are declarations.** The platform shows where a gateway's key is
   kept and whether a route's upstream refuses calls without the gateway's token as the operator
-  states them; it cannot check either.
-- **Several gateways of one agent need a shared disk** ([ADR-0041](adr/0041-several-gateways-one-session.md)).
-  Without `shared_dir` each process counts a session for itself: two gave 60 of 60 sessions a second refund. A finding
+  states them. The second can be [tried](adr/0045-no-way-around-the-gateway.md); the first cannot be checked.
+- **The try for a way around the gateway knows only what it is told**
+  ([ADR-0045](adr/0045-no-way-around-the-gateway.md)): the gateway's upstreams and the addresses in `boundary.also`. It opens TCP
+  connections. A way out through DNS, or through a service nobody named, is not found. The isolated Docker network was tried
+  on a Mac with stand-in images and not with the platform's own image or on Linux, and the Kubernetes policy in the guide was not tried at all.
+- **Several gateways of one agent need a shared disk or a PostgreSQL** ([ADR-0041](adr/0041-several-gateways-one-session.md),
+  [ADR-0046](adr/0046-sessions-in-postgresql.md)). Without `shared_dir` or `shared_db` each process counts a session for itself: two gave 60 of 60 sessions a second refund. A finding
   says so, for gateways registered as copies of each other. Two registered apart are compared only once a session went
   through both, so after it happened. With it the limits hold. A session should still stay at one gateway: the customer it identified
   there is unknown at the others, and a trace in two chains cannot be decided. A session is forgotten after
   `session_idle_s` without a call. A restart keeps the counters, the idempotency keys, what the session has
-  seen and its user, and forgets the facts: the gateway or the agent reads them again.
+  seen and its user, and forgets the facts: the gateway or the agent reads them again. With the database every tool call depends
+  on it: while it is away, none is made. It was killed and restarted under load; a failover to a replica was not tried, and with
+  an asynchronous one the last commits can be missing.
 - **A gateway key in a vault is tried with OpenBao only** ([ADR-0042](adr/0042-signing-keys-that-stay-in-a-vault.md)), one node
   of it. HashiCorp Vault has the same two calls and was not tried. Whether the key can be given out is checked at the start
   only. A vault that goes away while a call is under way stops the gateway until it is started again. Vault and OpenBao are supported, a cloud KMS and PKCS#11 are not. The vault's answer time limits how many calls one
   gateway can take, and when it is away no calls are made.
-- **A call of unknown outcome is reconciled only if its route says how.** A timeout or dropped
+- **A call of unknown outcome is reconciled only if its tool says how.** A timeout or dropped
   connection after the call was sent signs it so at once; the intent journal makes a
-  restarted gateway do the same for a call a crash cut short (`upstream.unknown: true`). A route with a
+  restarted gateway do the same for a call a crash cut short (`upstream.unknown: true`). A tool with a
   `reconcile` lookup then has the gateway ask the system of record and sign the answer, but a
-  route without one stays unknown (an `outcome_unknown` finding asks a person to check), MCP
-  tools have no lookup yet, and the answer is attested only where the upstream signs it. The
+  tool without one stays unknown (an `outcome_unknown` finding asks a person to check), and the answer is attested only where the upstream signs it. The
   restarted gateway closes a session that had a call in flight and signs a `start` receipt,
   so a session's later close is counted from there and its trace is decided. A
   reconciliation that arrives after an evaluation run checked the execution does not change

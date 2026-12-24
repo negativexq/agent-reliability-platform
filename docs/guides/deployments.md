@@ -312,5 +312,50 @@ A `docker_local` deployment also sets `OTEL_RESOURCE_ATTRIBUTES=service.version=
 unless the target sets it, so an agent whose SDK reads it names the version that runs: an
 evaluation keeps only the spans of the version it tests.
 
+### An agent that reaches only its gateway
+
+A container with a published port can connect to everything the machine can. With `isolation` it reaches the
+[tool gateway](tool-receipts.md#no-way-around-it) and nothing else ([ADR-0045](../adr/0045-no-way-around-the-gateway.md)):
+
+```yaml
+    isolation:
+      network: agents-only             # an internal Docker network, made by you
+      gateway: http://gateway:8300     # the gateway as the agent sees it
+      probe_token: secret:PROBE_TOKEN  # the gateway's boundary.token
+      # helper_image: agentrel-py:dev  # has agentrel-gateway; must be on the engine already
+```
+
+```bash
+docker network create --internal agents-only
+docker network connect --alias gateway agents-only my-gateway
+```
+
+On Linux add `-o com.docker.network.bridge.gateway_mode_ipv4=isolated` to the first command (Docker 28 or later). Without it the agent
+can still reach the host itself.
+
+Put the gateway on that network, the model proxy if the agent uses a model, and nothing else. A second container, `<name>-port`,
+forwards the published port, because Docker publishes none from an internal network. With `gateway` and `probe_token` each deployment and each health check
+also tries from the agent's place what can be reached. If there is a way around the gateway, the deployment is `UNHEALTHY`.
+
+**On Kubernetes** the platform does not deploy. The same rule is a [NetworkPolicy](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
+This one was written from the documentation and **not tried on a cluster**:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: agent-only-to-gateway, namespace: agents}
+spec:
+  podSelector: {matchLabels: {app: my-agent}}
+  policyTypes: [Egress]
+  egress:
+    - to: [{podSelector: {matchLabels: {app: agentrel-gateway}}}]
+      ports: [{protocol: TCP, port: 8300}]
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}},
+            podSelector: {matchLabels: {k8s-app: kube-dns}}}]
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+```
+
+Some network plugins accept a policy and do not apply it. So run `agentrel-gateway probe` as a job with the agent's labels.
+
 The `docker_local` adapter needs the worker to have Docker access. Docker access is
 root-equivalent on that host, so run such a worker only where that is acceptable.

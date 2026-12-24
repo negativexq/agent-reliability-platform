@@ -31,6 +31,7 @@ evidence:
   require_state_verification: true
   min_critical_trust: observed   # optional: self_reported | observed | authenticated | verified
   require_enforced_gateway: false  # receipts count only on routes the upstream enforces
+  require_tested_boundary: false # and only if a recent try found no way around the gateway
   require_all_runs: false        # no completed run of the version over the same tests is left out
 release:
   require_human_review: true
@@ -161,6 +162,10 @@ when a critical constraint's control is ruled out only by weaker evidence. An ag
 when a critical control is `authenticated` only through receipts of a tool route the upstream
 does not enforce, where the agent could have called the tool around the gateway. See
 [tool receipts](tool-receipts.md#receipts-as-evidence).
+
+`evidence.require_tested_boundary` adds the rule `tested_boundary`. The rule above takes the operator's word that a route is
+enforced; this one asks for a [try](tool-receipts.md#no-way-around-it) of the last seven days, signed by the gateway, that found no
+way around it for that tool.
 
 To raise a control's level, have the system of record keep what the check needs and assert on
 its state. The demo backend does this in two ways:

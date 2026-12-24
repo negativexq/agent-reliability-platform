@@ -1,6 +1,6 @@
 # PROGRESS
 
-_Last updated: 2026-12-23_
+_Last updated: 2026-12-24_
 
 ## Current phase
 
@@ -1649,6 +1649,17 @@ Checks: full pytest and 14 browser tests pass; CI green through 7b4b09f.
   deployment removed it. Now the old one serves again (ADR-0016).
 - **Tool gateway.** The credential is checked before a request's body is read, and a body over
   `max_request_bytes` is refused.
+
+## The gateway cannot be gone around, and gateways on several machines (2026-12-24)
+
+- **No way around it** ([ADR-0045](docs/adr/0045-no-way-around-the-gateway.md)). `agentrel-gateway probe` tries from the agent's
+  network, the gateway signs the result (migration 0053), a way opens `bypass_possible`, and a policy can ask for
+  `require_tested_boundary`. `docker_local` has `isolation`. Capability tokens can be Ed25519.
+- **Sessions in PostgreSQL** ([ADR-0046](docs/adr/0046-sessions-in-postgresql.md)): `shared_db`. Three gateways, 300 sessions: no second refund,
+  also with the database killed five times during the race. About 2 ms a call.
+- **Answers have a largest size** (`max_response_bytes`). With an answer of 300 MB a gateway grew by 12 MB, and by 1.1 GB before.
+- **MCP calls of unknown outcome** are told apart from calls that were never sent, and can be looked up (`reconcile`).
+- **Production does not start** until `AGENTREL_SESSION_COOKIE_SECURE=true`.
 
 ## Next recommended step
 

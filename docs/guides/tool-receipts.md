@@ -78,7 +78,8 @@ gateway:
 1. checks the agent's credential (`Authorization: Bearer …`, compared in constant time) and
    refuses unknown callers with 401, without a receipt: there is nobody to attribute it to.
    It does so before it reads the request's body, and refuses a body over `max_request_bytes`
-   (5 MB) with 413 without reading it to the end;
+   (5 MB) with 413 without reading it to the end. An answer of a tool over `max_response_bytes` (5 MB) is cut
+   off too: the agent gets a 502 `upstream_too_large` that says the call was made;
 2. reads the approval the agent names from the system of record itself (the agent only names
    it, so it cannot claim one it does not have);
 3. decides with the guardrail policy (ADR-0015), using facts it recorded from earlier upstream
@@ -188,6 +189,35 @@ declaring the first one's name. Balance on `X-Session-Id`, so that a session sta
 anyway, but a trace whose calls are in two chains cannot be decided
 ([ADR-0041](../adr/0041-several-gateways-one-session.md)).
 
+### Sessions in PostgreSQL
+
+On several machines a folder needs a network disk with working locks. A database does without
+([ADR-0046](../adr/0046-sessions-in-postgresql.md)). Install `agentrel-gateway[postgres]` and give each gateway, instead of `shared_dir`:
+
+```yaml
+shared_db: env:CS_SESSIONS_DB    # postgresql://gateway:…@db/sessions?sslmode=verify-full
+user_key: env:CS_USER_KEY
+```
+
+The gateway makes its tables on the first start. If its account may not create tables, make them yourself:
+
+```sql
+CREATE TABLE agentrel_gateway_sessions (
+    agent text NOT NULL, key text NOT NULL, body text NOT NULL,
+    at timestamptz NOT NULL DEFAULT clock_timestamp(), PRIMARY KEY (agent, key)
+) WITH (fillfactor = 70);
+CREATE TABLE agentrel_gateway_proofs (
+    agent text NOT NULL, id text NOT NULL, ends timestamptz NOT NULL, PRIMARY KEY (agent, id)
+);
+CREATE TABLE agentrel_gateway_stores (agent text PRIMARY KEY, id text NOT NULL);
+GRANT SELECT, INSERT, UPDATE, DELETE ON agentrel_gateway_sessions, agentrel_gateway_proofs,
+    agentrel_gateway_stores TO gateway;
+```
+
+The tables hold counters and hashes, no arguments and no answers. While the database is away calls are refused with 503
+`sessions_unavailable`, and the gateway goes on by itself when it is back. Connect directly or through a pooler in session mode, not in
+transaction mode.
+
 **A fact the agent did not look up.** The policy decides with facts, and refuses when nobody has read them.
 Say where they come from, and the gateway reads a missing one itself before it decides:
 
@@ -229,14 +259,14 @@ unlike a stop, can lose the last call. Keep `spool_dir` on a volume.
 
 A call signed as of unknown outcome happened, but nobody knows whether it took effect: the
 upstream's answer never reached the gateway (it timed out, the connection dropped, or the
-gateway stopped). For a route with `reconcile`, the
+gateway stopped). For a tool with `reconcile`, the
 gateway asks the system of record:
 
 ```yaml
 execute_refund:
   ...
   reconcile:
-    tool: find_refund                       # another route, the lookup
+    tool: find_refund                       # another tool, the lookup
     args: {idempotency_key: idempotency_key}  # the lookup's argument: the call's argument
     found: refunds                          # non-empty in the lookup's answer = it took effect
     settle_s: 60                            # default
@@ -259,6 +289,9 @@ execute_refund:
   if the upstream signs its answers, attestation over the reconcile receipt's id). It is not a
   call: closing receipts do not count it.
 - `/health` reports how many calls are `unresolved`.
+- **MCP tools can have a `reconcile` too**, and the lookup can be a route or an MCP tool, also of another server. An MCP lookup must
+  only read, and the policy has to say so with its `labels`; otherwise the gateway does not start. `found` is a field of the
+  tool's structured content, or of its text if that is JSON. A tool that reports an error decides nothing.
 
 The platform shows the outcome beside the call: *took effect (reconciled)* or *no effect
 (reconciled)* on the gateway's receipts (the API adds `reconciled` to the call) and in an
@@ -294,7 +327,11 @@ whose calls straddle a restart still matches. Older gateways sign no start recei
 session that had no call in flight when the gateway stopped stays undecided.
 
 The lookup's answer is the system of record's word as the gateway signed it; it is attested
-only where that upstream signs its answers. MCP tools cannot be reconciled yet.
+only where that upstream signs its answers.
+
+An MCP call counts as of unknown outcome when it was sent and no answer came that says how it went: the connection was
+lost, the time was up, the answer was cut off or was not a result. A call that was never sent is not unknown, nor is one that the
+server answered with an error.
 
 ## Who the call is for
 
@@ -400,6 +437,46 @@ returned somebody else's record, and the gateway kept it. The receipt says `BLOC
 
 Update the platform before the gateway: an older platform refuses receipts with the new fields. In
 `log_only` mode these refusals are recorded and not applied, like every other.
+
+## No way around it
+
+The gateway decides about the calls that come to it. Whether others are possible is a question of the network and of the
+upstreams, and it can be tried ([ADR-0045](../adr/0045-no-way-around-the-gateway.md)). A tool is behind the gateway if the agent
+**cannot connect** to its upstream, or if the upstream **refuses** a call without the gateway's token.
+
+```yaml
+token_key_file: token.key          # agentrel-gateway keygen --out token.key prints the backend's public key
+boundary:
+  token: env:CS_PROBE_TOKEN        # for the probe; never give it to the agent
+  also: ["db.internal:5432", "1.1.1.1:443"]   # what the agent must not reach besides the upstreams
+  refusals:                        # for tools with `enforced: true`
+    execute_refund:                # a call without effect even if it is taken
+      arguments: {order_id: ORD-000, amount: 0, currency: TRY, idempotency_key: boundary-test}
+```
+
+Run the probe **in the agent's own network**, not on your machine. With Docker:
+
+```bash
+docker run --rm --network container:my-agent -e AGENTREL_PROBE_TOKEN agentrel-py:dev \
+  agentrel-gateway probe --gateway http://gateway:8300
+```
+
+It exits with 0 if there is no way around, 1 if there is one or it cannot be told, 2 if there is no result. The gateway signs what
+was found, and its page in the console shows it. A way around opens a `bypass_possible` finding. Run it after each change of the network, and once a
+week: a policy with `require_tested_boundary` takes a try for seven days (`AGENTREL_BOUNDARY_MAX_AGE_S`).
+A [`docker_local` target with `isolation`](deployments.md#an-agent-that-reaches-only-its-gateway) does all of this with each deployment.
+
+**In the backend**, refuse critical calls without a token. The public key cannot make one:
+
+```python
+from agentrel_guardrails.tokens import GatewayTokens, TokenError
+
+tokens = GatewayTokens(["<public key>"])  # two keys while one replaces the other
+tokens.check(request.headers.get("X-Gateway-Token"), tool="execute_refund", args=body, session=session_id)
+```
+
+It raises `TokenError` for a token that is missing, expired, used, or for other arguments. A backend with several processes also gives
+`first_use`, so that a token used at one is known at all.
 
 ## Over MCP
 
@@ -625,10 +702,12 @@ A policy can ask for both:
 evidence:
   min_critical_trust: authenticated   # receipts or the system of record
   require_enforced_gateway: true      # receipts count only on enforced routes
+  require_tested_boundary: true       # and only if a recent try found no way around the gateway
 ```
 
 `require_enforced_gateway` adds the rule `enforced_gateway`: `MISSING_EVIDENCE` when a critical
-control is `authenticated` only through a gateway the agent could have gone around.
+control is `authenticated` only through a gateway the agent could have gone around. That goes by what the operator says of
+the route. `require_tested_boundary` adds `tested_boundary`, which goes by [what was tried](#no-way-around-it).
 
 ### Upstream attestations
 
@@ -679,6 +758,7 @@ like a monitor's:
 | `checkpoint_missing` | high | no checkpoint for `AGENTREL_CHECKPOINT_MAX_AGE_S` (default 300) from a gateway that has sent them before, or none ever, `AGENTREL_GATEWAY_START_GRACE_S` (default 86400, a day) after it was registered: the agent may be calling its tools without it. One that is not meant to run: revoke its keys |
 | `outcome_unknown` | high | calls of unknown outcome that no reconcile receipt decides `AGENTREL_UNKNOWN_OUTCOME_GRACE_S` (default 900) after they arrived: their route has no `reconcile` lookup, the lookup keeps failing, or the gateway lost its disk. Check them in the system of record |
 | `tool_changed` | high | an MCP server describes a tool otherwise than it was [pinned](#over-mcp). The gateway refuses the tool; the finding clears when it is as pinned again |
+| `bypass_possible` | high | the last [try](#no-way-around-it) found a way around the gateway: a tool whose upstream the agent can connect to and which takes calls without the token, or an address it must not reach. It clears when a later try finds none |
 | `sessions_not_shared` | high | two running copies of a gateway do not name the same shared folder in their checkpoints, so a limit per session holds once per copy ([why](../adr/0041-several-gateways-one-session.md)). Also two gateways of one agent that were registered apart, once a session's calls went through both in the last day. It clears when they name the same folder, or when only one is left running |
 
 The job `gateway.sweep` checks every gateway every five minutes, at once when a chain event is

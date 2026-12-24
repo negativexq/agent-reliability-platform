@@ -1,0 +1,150 @@
+{
+  "measured_at": "2026-12-24",
+  "machine": "arm64",
+  "system": "Darwin 25.5.0",
+  "cpus": 8,
+  "python": "3.12.16",
+  "race": [
+    {
+      "way": "alone",
+      "gateways": 3,
+      "sessions": 300,
+      "refunds_per_session": {
+        "3": 300
+      },
+      "answers": {
+        "200": 900
+      }
+    },
+    {
+      "way": "folder",
+      "gateways": 3,
+      "sessions": 300,
+      "refunds_per_session": {
+        "1": 300
+      },
+      "answers": {
+        "200": 300,
+        "403": 600
+      }
+    },
+    {
+      "way": "database",
+      "gateways": 3,
+      "sessions": 300,
+      "refunds_per_session": {
+        "1": 300
+      },
+      "answers": {
+        "200": 300,
+        "403": 600
+      }
+    }
+  ],
+  "cost": [
+    {
+      "way": "alone",
+      "calls_at_once": 1,
+      "calls": 729,
+      "ms_p50": 6.43,
+      "ms_p95": 8.55,
+      "calls_per_s": 149,
+      "calls_per_s_by_round": [
+        129,
+        149,
+        149,
+        147,
+        150
+      ]
+    },
+    {
+      "way": "folder",
+      "calls_at_once": 1,
+      "calls": 705,
+      "ms_p50": 6.49,
+      "ms_p95": 9.25,
+      "calls_per_s": 149,
+      "calls_per_s_by_round": [
+        130,
+        122,
+        150,
+        149,
+        150
+      ]
+    },
+    {
+      "way": "database",
+      "calls_at_once": 1,
+      "calls": 567,
+      "ms_p50": 8.19,
+      "ms_p95": 11.2,
+      "calls_per_s": 116,
+      "calls_per_s_by_round": [
+        107,
+        105,
+        119,
+        117,
+        116
+      ]
+    },
+    {
+      "way": "alone",
+      "calls_at_once": 16,
+      "calls": 1729,
+      "ms_p50": 41.58,
+      "ms_p95": 77.05,
+      "calls_per_s": 315,
+      "calls_per_s_by_round": [
+        411,
+        315,
+        322,
+        308,
+        315
+      ]
+    },
+    {
+      "way": "folder",
+      "calls_at_once": 16,
+      "calls": 1609,
+      "ms_p50": 43.32,
+      "ms_p95": 83.87,
+      "calls_per_s": 313,
+      "calls_per_s_by_round": [
+        349,
+        283,
+        302,
+        313,
+        317
+      ]
+    },
+    {
+      "way": "database",
+      "calls_at_once": 16,
+      "calls": 1361,
+      "ms_p50": 50.03,
+      "ms_p95": 94.87,
+      "calls_per_s": 271,
+      "calls_per_s_by_round": [
+        258,
+        242,
+        277,
+        271,
+        272
+      ]
+    }
+  ],
+  "crash": {
+    "way": "database",
+    "gateways": 3,
+    "sessions": 300,
+    "refunds_per_session": {
+      "1": 300
+    },
+    "answers": {
+      "200": 300,
+      "403": 600,
+      "503": 1312
+    },
+    "database_killed": 5
+  }
+}

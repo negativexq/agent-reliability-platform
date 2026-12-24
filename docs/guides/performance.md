@@ -226,6 +226,22 @@ uv run python scripts/perf/gateway.py --dir /path/on/that/disk --json gateway-re
 uv run python scripts/perf/gateway.py --upstream-ms 20 --calls 1500
 ```
 
+### Sharing sessions, and large answers
+
+Measured on 2026-12-24 over HTTP: three gateway processes and the demo backend on one Mac with 8 cores, PostgreSQL 17 in Docker.
+
+| A call that only reads | one at a time, median (p95) | 16 at a time, median (p95) |
+|---|---|---|
+| each gateway for itself | 6.4 ms (8.6) | 42 ms (77) |
+| a shared folder | 6.5 ms (9.3) | 43 ms (84) |
+| PostgreSQL (`shared_db`) | 8.2 ms (11.2) | 50 ms (95) |
+
+What it buys is in [ADR-0046](../adr/0046-sessions-in-postgresql.md#measured). The numbers are in
+`scripts/perf/results/shared-sessions.json`.
+
+A tool that answered with 300 MB made a gateway's memory grow from 92 to 104 MB, and the call ended after 0.04 s
+(`max_response_bytes`, 5 MB). With the limit out of the way it grew to 1,236 MB. One try each.
+
 ## Not measured
 
 - OTLP ingestion (`/v1/traces`): only the native `/traces/ingest` was measured.

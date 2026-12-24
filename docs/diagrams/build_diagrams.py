@@ -516,6 +516,9 @@ def tool_gateway() -> str:
     b.append(label(545, 465, "receipts, checkpoints", VIOLET, anchor="start"))
     b += beam("M155,240 C155,470 220,610 340,610", CYAN, 2.5, speed="slow", arrow="cyan")
     b.append(label(196, 430, "trace spans", CYAN, anchor="start"))
+    b += beam("M155,110 C155,40 190,24 260,24 L372,24", FAIL, 2, dashed=True)
+    b += beam("M698,24 L920,24 C970,24 1000,32 1000,50", FAIL, 2, dashed=True)
+    b.append(label(535, 28, "no way around it: closed or refused, and tried", FAIL))
 
     return svg(
         W,
@@ -526,7 +529,7 @@ def tool_gateway() -> str:
         "the HTTP tool with a capability token or the MCP server with its own OAuth token, "
         "and signs a hash-chained receipt for every call, refusals included; the platform verifies the "
         "chain and checkpoints, matches each receipt to the agent's tool span, and counts matched calls as "
-        "authenticated",
+        "authenticated. A direct way from the agent to the tool is closed or refused, and that is tried",
     )
 
 
