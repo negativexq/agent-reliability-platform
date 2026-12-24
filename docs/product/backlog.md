@@ -116,6 +116,7 @@ Future = documented, not exposed in UI until built.
 - [x] Masking in the agent: SDK `mask=`, OpenTelemetry `MaskingSpanExporter`
 - [x] Workspace personal-data policy: email, phone, custom RE2 rules
 - [x] Retention period for production traces, deletion per trace, end user or conversation
+- [x] Retention period for the results of online checks
 - [x] Business approvals API (four-eyes, expiry, single-use, audited) + UI
 - [x] Policy `security:` rules, risk-based templates; Security / Guardrails / Approvals UI
 - [ ] Promptfoo adapter (optional), Presidio PII adapter

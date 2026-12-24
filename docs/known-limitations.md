@@ -260,8 +260,8 @@ Stated plainly so nobody mistakes them for features.
   SDK agent reports for its reply do carry the turn.
 - An LLM persona (multi-turn simulation) sees the agent's replies unmasked: it runs in the
   sandbox on the scenario's synthetic data and may need the values to stay in its role.
-- Retention and deletion cover production traces only (with their spans and conversation
-  summaries). Test runs, online check results, findings and the audit log are immutable
+- Retention covers production traces (with their spans and conversation summaries) and, with a period of their own, online
+  check results. Nothing expires until an admin sets a period. Test runs, findings and the audit log are immutable
   evidence and are kept until the workspace is deleted. They hold synthetic data or masked
   previews, and a finding can point at a trace that was deleted since.
 - Retention counts from when the platform received a trace, not from its start time, and runs
@@ -388,8 +388,9 @@ Stated plainly so nobody mistakes them for features.
   and not with 240. The lag grows while traffic stays above the check rate. Lower `sample_rate`; more
   workers help only while the database has room (4 kept up with 240 and not with 300,
   [measured](guides/performance.md#the-monitor-with-many-stored-results)). Stored results no longer slow it
-  down (measured up to 1,000,000), but they are never deleted, and a monitor's trend over 30 days still reads every
-  result in it (0.3 s for 330,000).
+  down (measured up to 1,000,000). A monitor's trend over 30 days still reads every result in it (0.3 s for 330,000).
+- **Deleting old check results makes room for new ones and does not give the disk space back**: PostgreSQL keeps the file and
+  fills it again. `VACUUM FULL online_evaluations` shrinks it and locks the table meanwhile.
 - **A PostgreSQL of your own in a container needs more shared memory than Docker's 64 MB** (`shm_size`, or
   `--shm-size`): a parallel query fails without it. The Compose file sets 1 GB; a container made before
   that keeps the old size until it is created again (`docker compose up -d postgres`; the data stays).

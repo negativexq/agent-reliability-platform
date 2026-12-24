@@ -18,6 +18,8 @@ class Workspace(IdMixin, CreatedMixin, Base):
     pii_policy: Mapped[dict] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
     # days production traces are kept (tracing/retention.py); NULL: until deleted
     trace_retention_days: Mapped[int | None] = mapped_column(Integer)
+    # days results of online checks are kept (monitoring/retention.py); NULL: for good
+    check_retention_days: Mapped[int | None] = mapped_column(Integer)
 
 
 class User(IdMixin, CreatedMixin, Base):

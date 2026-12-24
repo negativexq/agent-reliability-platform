@@ -144,6 +144,19 @@ AGENTREL_API_KEY=... uv run python -m agentrel_api.traffic --environment staging
   counted in the new version.
 - **Pause** stops checking new traces. Results that are already stored stay.
 
+### How long results are kept
+
+For good, unless an admin sets a period under Settings → Retention (`check_retention_days`, 30 days or more). A million results take
+about 1 GB. Once an hour the worker deletes older ones, and leaves two kinds:
+
+- **The newest results of every agent version**, as many as the monitor compares (window and baseline, 250 by default). A
+  version that is seldom called, or was replaced months ago, can still be compared with.
+- **Results of traces an open finding points at**, until somebody resolves it.
+
+A result still cannot be changed, and not deleted in its first 30 days, by anyone: PostgreSQL triggers refuse it. Deleting
+752,000 of a million takes 6 seconds, and a new result stored meanwhile takes 6 ms instead of 3
+([measured](performance.md#deleting-old-results)). Each sweep that deletes something is in the audit log (`checks.expire`).
+
 ## 3. Findings
 
 A monitor opens a finding in the first two cases, the platform itself in the third:

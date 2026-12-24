@@ -637,28 +637,39 @@ def preview_pii_policy(body: PolicyPreview, p: Principal = Depends(reader)) -> d
 
 class RetentionIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    trace_retention_days: int | None = Field(ge=7, le=3650)
+    trace_retention_days: int | None = Field(default=None, ge=7, le=3650)
+    check_retention_days: int | None = Field(default=None, ge=30, le=3650)
+
+
+def _retention_out(ws: Workspace) -> dict[str, Any]:
+    return {name: getattr(ws, name) for name in RetentionIn.model_fields}
 
 
 @router.get("/workspace/retention")
 def get_retention(p: Principal = Depends(reader), db: Session = Depends(get_db)) -> dict[str, Any]:
-    """How many days production traces are kept (null: until they are deleted)."""
+    """How many days production traces and the results of online checks are kept (null: until they
+    are deleted, and for good)."""
     ws = db.get(Workspace, p.workspace_id)
     if ws is None:
         raise NotFound("workspace not found")
-    return {"trace_retention_days": ws.trace_retention_days}
+    return _retention_out(ws)
 
 
 @router.put("/workspace/retention")
 def put_retention(
     body: RetentionIn, p: Principal = Depends(require("admin")), db: Session = Depends(get_db)
 ) -> dict[str, Any]:
-    """Sets the retention period. Production traces stored longer ago than this are deleted by
-    the hourly sweep; test runs, check results and findings are kept."""
+    """Sets how long each is kept; what is left out stays as it is. The hourly sweep deletes what was
+    stored longer ago. Test runs and findings are kept, and so are the check results that a comparison of
+    failure rates or an unresolved finding still needs."""
     ws = db.get(Workspace, p.workspace_id)
     if ws is None:
         raise NotFound("workspace not found")
-    ws.trace_retention_days = body.trace_retention_days
-    record(db, p, "workspace.retention", "workspace", ws.id, data=body.model_dump())
+    given = body.model_dump(exclude_unset=True)
+    if not given:
+        raise ValidationFailed("say what to keep and for how long")
+    for name, days in given.items():
+        setattr(ws, name, days)
+    record(db, p, "workspace.retention", "workspace", ws.id, data=given)
     db.commit()
-    return {"trace_retention_days": ws.trace_retention_days}
+    return _retention_out(ws)

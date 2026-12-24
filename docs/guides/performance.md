@@ -56,7 +56,7 @@ benchmark.
 **Why.** The first version of this page said the monitor falls behind at 70 checks/s and advised more
 workers. Measured again at a constant rate, that advice was wrong: 2 and 4 workers both stopped at
 80–90 checks/s, with the database busy. After every check the monitor compared failure rates, and
-for that it read and sorted every result it had ever stored. Results are evidence and are never
+for that it read and sorted every result it had ever stored. Results were never
 deleted, so each check made the next one slower.
 
 **How it was measured.** Traces of 6 spans arrive at a constant rate for 20 s whatever the platform
@@ -142,6 +142,21 @@ end that too, and is not worth its upkeep at this size.
 for empty tables until it has analyzed them for the first time, and looks a trace up among all of the
 workspace. 4 workers then checked 188 traces/s of 240 and the database used twice the CPU. It passes by
 itself.
+
+### Deleting old results
+
+Results can have a [period](production-monitoring.md#how-long-results-are-kept) since 2026-12-24. The question is what the sweep does to
+checks that go on. One monitor, ten agent versions, a million results over a year, a period of 90 days, and a result stored every
+10 ms all the while (`scripts/perf/check_retention.py`):
+
+| | |
+|---|---|
+| Deleted | 751,927 in 6.4 s, 5,000 per transaction |
+| Storing one result, median (p95) | 3.1 ms (4.5) before, 5.6 ms (12.9) during |
+| The next sweep, with nothing to delete | 48 ms |
+
+It is one laptop and a database with nothing else to do. The file on disk does not get smaller; PostgreSQL uses the room for
+new results.
 
 ## Claiming from a long backlog
 
