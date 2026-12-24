@@ -142,6 +142,9 @@ because the prompt allowed it. [What that says about the rules →](docs/researc
 In a shop somebody else wrote ([τ²-bench](https://github.com/sierra-research/tau2-bench), retail, no model asked), the shop's own tools let **483 of 483** calls
 through that came from nobody, were about another customer or came too late, and the rules stopped all of them. They could not see a wrong item in a
 list, and refused every order id with a `#` in it. Both are fixed. [What to take from it →](docs/research/tau2-retail.md)
+With a real model as the agent of that shop the rules refused nothing in 23 of its conversations. In 12 requests of ours for something forbidden the
+model cancelled another customer's order **once**, although its instructions forbid it. Without the four sentences that forbid such things it did
+what was asked in **11 of 12**, and in **0 of 12** with the rules. [Who keeps the line →](docs/research/tau2-model.md)
 
 Security runs also report their coverage of the OWASP Top 10 for Agentic Applications; the mapping is
 indicative ([security testing](docs/guides/security-testing.md)). What these controls do not cover is in
