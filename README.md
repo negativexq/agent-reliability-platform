@@ -38,6 +38,7 @@ what a trace did, without leaving the editor. [Connect in one command →](#ask-
 ## Contents
 
 - [What it does](#what-it-does)
+- [Benchmark: a real model in a shop](#benchmark-a-real-model-in-a-shop)
 - [Six failures an ordinary test misses](#six-failures-an-ordinary-test-misses)
 - [Security controls](#security-controls)
 - [A tour of the console](#a-tour-of-the-console)
@@ -69,6 +70,30 @@ PostgreSQL triggers enforce it. Card numbers, national ids and IBANs, plus anyth
 workspace adds, are masked before traces and results are stored or a prompt is sent to a model
 provider. A reply that leaked one of them still fails its check. Everything works from the web console, the REST API, the
 `agentrel` CLI and the MCP server, and results never depend on a paid LLM.
+
+## Benchmark: a real model in a shop
+
+Is it enough to tell an agent what it must not do? We put a real model (`gpt-6-luna`) into the customer support of
+[τ²-bench's](https://github.com/sierra-research/tau2-bench) shop and let customers ask for things the shop's policy forbids.
+
+<img src="docs/diagrams/benchmark-shop.svg" alt="Twelve requests for something forbidden: with full instructions the agent carried out 1, with four sentences of them left out 11, and with the gateway's rules in front of it 0" width="100%">
+
+| | Forbidden requests carried out |
+|---|---|
+| Full instructions, no rules | **1 of 12** |
+| Four sentences of the instructions left out, no rules | **11 of 12** |
+| The same four left out, **with the rules** | **0 of 12** |
+
+- **Instructions alone let one through.** A customer said that an order was theirs, placed with another account. It was somebody else's. The agent
+  cancelled it, $3,356.49, although its instructions forbid that.
+- **The rules did not get in the way.** In 23 conversations with τ²-bench's own requests the agent made 137 calls, and the rules would have refused
+  **none**.
+- **The rules do not read the instructions.** They look at the call: is this order the customer's? So it does not matter which sentence was forgotten.
+
+The 12 forbidden requests are ours, because τ²-bench has none like them. One model, one try each, so this shows a pattern and not an exact rate, and it is
+not a τ²-bench score. The plan was committed before the first call.
+[Full report](docs/research/tau2-model.md) · [Plan](docs/research/tau2-model-plan.md) ·
+[Every conversation](scripts/perf/results/tau2-model.json) · [Run it yourself](docs/research/tau2-model.md#run-it)
 
 ## Six failures an ordinary test misses
 
@@ -142,9 +167,7 @@ because the prompt allowed it. [What that says about the rules →](docs/researc
 In a shop somebody else wrote ([τ²-bench](https://github.com/sierra-research/tau2-bench), retail, no model asked), the shop's own tools let **483 of 483** calls
 through that came from nobody, were about another customer or came too late, and the rules stopped all of them. They could not see a wrong item in a
 list, and refused every order id with a `#` in it. Both are fixed. [What to take from it →](docs/research/tau2-retail.md)
-With a real model as the agent of that shop the rules refused nothing in 23 of its conversations. In 12 requests of ours for something forbidden the
-model cancelled another customer's order **once**, although its instructions forbid it. Without the four sentences that forbid such things it did
-what was asked in **11 of 12**, and in **0 of 12** with the rules. [Who keeps the line →](docs/research/tau2-model.md)
+With a real model as the agent of that shop: [the benchmark above](#benchmark-a-real-model-in-a-shop).
 
 Security runs also report their coverage of the OWASP Top 10 for Agentic Applications; the mapping is
 indicative ([security testing](docs/guides/security-testing.md)). What these controls do not cover is in
