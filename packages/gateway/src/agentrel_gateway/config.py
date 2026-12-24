@@ -269,6 +269,26 @@ class Signing(_Strict):
         return self
 
 
+class RefusalTest(_Strict):
+    """A call to an `enforced` tool that has no effect even where it is taken: an order that does not exist,
+    an amount of zero. It is sent once without the gateway's token and once with one."""
+
+    arguments: dict[str, Any]
+    headers: dict[str, str] = {}  # as from the agent; those of `forward_headers` go to the upstream
+    session: str = Field(default="boundary-test", min_length=1, max_length=256)
+
+
+class Boundary(_Strict):
+    """Trying whether the agent can go around the gateway (ADR-0045): `agentrel-gateway probe`."""
+
+    token: str = Field(description="env:NAME holding the probe's bearer token, which the agent must not have")
+    # what the agent must not reach besides the upstreams: a database, the internet ("1.1.1.1:443")
+    also: list[Annotated[str, Field(pattern=r"^(\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]+):[0-9]{1,5}$")]] = Field(
+        default=[], max_length=50
+    )
+    refusals: dict[Name, RefusalTest] = {}
+
+
 class GatewayConfig(_Strict):
     gateway_id: Name
     agent: str = Field(description="agent slug or id in the platform: the receipt's act.agent_id")
@@ -305,6 +325,7 @@ class GatewayConfig(_Strict):
     # Python hook `module:function(tool, args, result, session)` that records facts and the
     # caller's identity from upstream answers (ADR-0015: facts come from the system of record)
     observer: str | None = None
+    boundary: Boundary | None = None
     base_dir: Path = Field(default=Path("."), exclude=True)
 
     @model_validator(mode="after")
@@ -350,6 +371,14 @@ class GatewayConfig(_Strict):
             raise ValueError("facts are read from answers by the `observer`, and there is none")
         if self.tool_definitions is not None and not self.mcp_servers:
             raise ValueError("tool_definitions is for the tools of mcp_servers, and there are none")
+        for name in self.boundary.refusals if self.boundary else ():
+            tool = self.tools.get(name) or next(
+                (s.tools[name] for s in self.mcp_servers.values() if name in s.tools), None
+            )
+            if tool is None or not tool.enforced:
+                raise ValueError(f"boundary.refusals: {name!r} is not a tool with `enforced: true`")
+            if self.token_key is None and self.token_key_file is None:
+                raise ValueError("boundary.refusals needs the key tokens are made with")
         if not seen:
             raise ValueError("configure at least one tool (tools or mcp_servers)")
         return self

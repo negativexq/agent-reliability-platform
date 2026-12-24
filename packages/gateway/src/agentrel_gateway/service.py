@@ -52,6 +52,7 @@ from agentrel_guardrails.tokens import issue as issue_token
 from agentrel_guardrails.vault import Signer, SignerUnavailable, VaultSigner
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from agentrel_gateway.boundary import BoundaryCheck, closed
 from agentrel_gateway.config import ApprovalLookup, ConfigError, GatewayConfig, McpTool, Route, resolve
 from agentrel_gateway.intents import Intents, Unresolved
 from agentrel_gateway.mcp_client import McpUpstream, UpstreamError
@@ -337,6 +338,10 @@ class ToolGateway:
             for tool, opts in server.tools.items()
         }
         self.observer = _load_observer(config.observer)
+        self.boundary = BoundaryCheck(self, config.boundary) if config.boundary else None
+        self.probe_token = resolve(config.boundary.token) if config.boundary else None
+        if self.probe_token is not None and self.probe_token in self.credentials:
+            raise ConfigError("boundary.token is an agent's credential: the agent could say what it likes")
         self.intents = Intents(config.path(config.spool_dir))
         self.unresolved = Unresolved(config.path(config.spool_dir))
         self._reconciling = asyncio.Lock()
@@ -579,7 +584,7 @@ class ToolGateway:
         body = dict(args) if route.body == "arguments" else None
         return up.url.rstrip("/") + path, route.method, params, out, body
 
-    async def _upstream(
+    async def upstream(
         self,
         route: Route,
         args: Mapping[str, Any],
@@ -603,7 +608,7 @@ class ToolGateway:
             return None
         lookup = self.config.tools[spec.tool]
         try:
-            r = await self._upstream(lookup, {spec.id_arg: args[spec.id_arg]}, headers, None)
+            r = await self.upstream(lookup, {spec.id_arg: args[spec.id_arg]}, headers, None)
             if r.status_code != 200:
                 return None
             a = r.json()
@@ -640,7 +645,7 @@ class ToolGateway:
         }
         try:
             if (route := self.config.tools.get(source.tool)) is not None:
-                r = await self._upstream(route, given, headers, None)
+                r = await self.upstream(route, given, headers, None)
                 out |= {"status": r.status_code, "result_digest": _digest_of_body(r.content)}
                 payload = r.json() if r.is_success else None
             else:
@@ -790,7 +795,7 @@ class ToolGateway:
             return None
         rid = uuid4()  # the reconcile receipt's: an attesting upstream signs over it
         try:
-            r = await self._upstream(self.config.tools[spec.tool], entry["args"], entry["headers"], None, rid)
+            r = await self.upstream(self.config.tools[spec.tool], entry["args"], entry["headers"], None, rid)
         except (httpx.HTTPError, KeyError) as exc:
             log.warning("reconcile lookup for call %s failed: %s", entry["receipt_id"], type(exc).__name__)
             return None
@@ -891,33 +896,39 @@ class ToolGateway:
             self.broken = str(exc)
             log.error("a receipt cannot be signed or written, refusing all calls: %s", exc)
 
-    async def checkpoint(self) -> None:
+    async def checkpoint(self, boundary: dict[str, Any] | None = None) -> bool:
+        """Whether one was signed and is on disk."""
         async with self.lock:
             if self.broken:
-                return
+                return False
             changed = self.changed_tools()
             try:
                 envelope = await self._signature(
                     partial(
-                        self.chain.checkpoint, tools_changed=changed, sessions_in=self.remembered.folder()
+                        self.chain.checkpoint,
+                        tools_changed=changed,
+                        sessions_in=self.remembered.folder(),
+                        boundary=boundary,
                     )
                 )
             except SignerUnavailable as exc:
                 # nothing is lost yet: calls wait for a checkpoint that can be signed (app.py asks again soon)
                 self.no_signer = str(exc)
                 log.error("no signature, refusing calls until there is one: %s", exc)
-                return
+                return False
             self.no_signer = None
             try:
                 offset = self.spool.write(Record("checkpoint", self.chain.seq, self.chain.prev, envelope))
             except SpoolError as exc:
                 self._stop(exc)
-                return
+                return False
             self.told = changed
         try:
             await self.spool.flushed(offset)
         except SpoolError as exc:
             self._stop(exc)
+            return False
+        return True
 
     async def ask_signer_again(self) -> None:
         if self.no_signer:
@@ -1186,7 +1197,7 @@ class ToolGateway:
     ) -> Outcome:
         started = time.monotonic()
         try:
-            r = await self._upstream(route, arguments, headers, token, receipt_id)
+            r = await self.upstream(route, arguments, headers, token, receipt_id)
         except _BadPath as exc:
             receipt["decision"], receipt["reason"] = "BLOCK", f"argument_invalid: {exc.args[0]}"
             return Outcome(error=(400, "argument_invalid", str(exc.args[0])))
@@ -1341,6 +1352,32 @@ class ToolGateway:
         except SpoolError:
             return _error(503, "gateway_stopped", STOPPED)
         return _json_body(200, {"receipt_id": rid, "calls": session.calls})
+
+    # ------------------------------------------------------------------ the way around it (ADR-0045)
+
+    def unknown_probe(self, headers: Mapping[str, str]) -> Answer | None:
+        if self.probe_token is None:
+            return _error(404, "not_found", "this gateway has no `boundary`")
+        scheme, _, given = headers.get("authorization", "").partition(" ")
+        if scheme.lower() != "bearer" or not hmac.compare_digest(
+            given.strip().encode(), self.probe_token.encode()
+        ):
+            return _error(401, "unauthenticated", "unknown probe token")
+        return None
+
+    async def begin_probe(self) -> Answer:
+        assert self.boundary is not None
+        return _json_body(200, await self.boundary.targets())
+
+    async def end_probe(self, check: str, reached: Mapping[str, bool]) -> Answer:
+        assert self.boundary is not None
+        if (result := await self.boundary.conclude(check, reached)) is None:
+            return _error(409, "no_such_check", "the check is not open: begin again")
+        if not await self.checkpoint(result):
+            return _error(503, "gateway_stopped", "the result cannot be signed")
+        if not closed(result):
+            log.error("the agent can go around this gateway: %s", json.dumps(result))
+        return _json_body(200, result)
 
     # ------------------------------------------------------------------ to the platform
 

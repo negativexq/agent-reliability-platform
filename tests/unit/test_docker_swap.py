@@ -1,15 +1,18 @@
 """What is left on the engine when a local Docker deployment goes wrong: the container that served
 before serves again, and is never removed before another one runs in its place."""
 
+import dataclasses
 import subprocess
 
 import pytest
 from agentrel_api.modules.deployments.adapters import docker_local
 from agentrel_api.modules.deployments.adapters.base import DeployError
+from agentrel_api.modules.deployments.targets import Isolation, snapshot
 
 from tests.unit.test_phase5_units import _req
 
 NAME, PREV = "agentrel-cs-test", "agentrel-cs-test-prev"
+PORT = "agentrel-cs-test-port"
 
 
 class Engine:
@@ -17,7 +20,7 @@ class Engine:
 
     def __init__(self, **how):
         self.box = {NAME: {"Id": "old", "State": {"Running": True}}}
-        self.how, self.late = how, None
+        self.how, self.late, self.nets = how, None, []
 
     def __call__(self, args, env=None):
         verb, name = args[0], args[-1]
@@ -37,6 +40,13 @@ class Engine:
             self.box[now] = self.box.pop(was)
         elif verb == "rm":
             self.box.pop(name, None)
+        elif verb == "network":
+            self.nets.append((args[-2], name))
+        elif verb == "create":
+            name = args[args.index("--name") + 1]
+            if self.how.get("create") == "refused":
+                return ok(code=1)
+            self.box[name] = {"Id": "new port", "State": {"Running": False}}
         elif verb == "run":
             label = args[args.index("--label") + 1].partition("=")[2]
             new = {"Id": "new", "State": {"Running": True}}
@@ -126,3 +136,91 @@ def test_a_swap_cut_off_by_a_lost_worker_is_finished_by_the_next(swap):
 def test_an_old_container_that_does_not_come_back_is_said_so(swap):
     with pytest.raises(DeployError, match="timed out; the previous container could not be started again"):
         swap(Engine(run="slow", start="refused")).deploy(_req())
+
+
+# ------------------------------------------------------------------ an agent that reaches only the gateway
+
+
+def isolated(**more):
+    req = _req()
+    target = req.target.model_copy(update={"isolation": Isolation(network="cs-agents", **more)})
+    return dataclasses.replace(req, target=target)
+
+
+def with_ports(**how):
+    engine = Engine(**how)
+    engine.box["cs-agents"] = {"Id": "net", "Internal": True, "State": {"Running": False}}
+    return engine
+
+
+def test_an_isolated_agent_publishes_nothing_and_its_port_is_forwarded(swap):
+    engine = with_ports()
+    swap(engine).deploy(isolated())
+    assert engine.serves() == {NAME: "new", PORT: "new port"} and engine.nets == [("cs-agents", PORT)]
+    req = isolated()
+    agent, port = docker_local.run_args(req, req.target), docker_local.port_args(req, req.target)
+    assert "--publish" not in agent and agent[agent.index("--network") + 1] == "cs-agents"
+    assert port[port.index("--publish") + 1] == f"127.0.0.1:{req.target.host_port}:8100"
+    assert port[-1] == f"{NAME}:8100" and port[port.index("--pull") + 1] == "never"
+
+
+@pytest.mark.parametrize("before", ["isolated", "published"])
+def test_a_port_that_does_not_open_brings_back_what_served(swap, before):
+    engine = with_ports(create="refused")
+    if before == "isolated":
+        engine.box[PORT] = {"Id": "old port", "State": {"Running": True}}
+    served = engine.serves()
+    with pytest.raises(DeployError, match="port cannot be opened"):
+        swap(engine).deploy(isolated())
+    assert engine.serves() == served and set(engine.box) == {*served, "cs-agents"}
+
+
+def test_the_port_of_an_isolated_agent_goes_when_the_next_one_publishes_its_own(swap):
+    engine = with_ports()
+    swap(engine).deploy(isolated())
+    swap(engine).deploy(_req())
+    assert engine.serves() == {NAME: "new"} and PORT not in engine.box
+
+
+@pytest.mark.parametrize("network, why", [(None, "no network"), ({"Internal": False}, "not internal")])
+def test_a_network_with_a_way_out_is_refused_before_anything_is_touched(swap, network, why):
+    engine = Engine()
+    if network:
+        engine.box["cs-agents"] = {**network, "State": {"Running": False}}
+    with pytest.raises(DeployError, match=why):
+        swap(engine).deploy(isolated())
+    assert engine.serves() == {NAME: "old"}
+
+
+@pytest.mark.parametrize(
+    "code, out, err, ok, why",
+    [
+        (0, '{"tools": {}, "addresses": {}}', "", True, None),
+        (1, '{"tools": {"t": {"network": "open"}}, "addresses": {}}', "reached", False, "is open"),
+        (2, "", "cannot check with http://gw:8300: refused", False, "not checked: cannot check with"),
+        (125, "", "no such image", False, "not checked: no such image"),
+    ],
+)
+def test_a_deployment_that_can_go_around_the_gateway_is_unhealthy(monkeypatch, code, out, err, ok, why):
+    monkeypatch.setenv("AGENTREL_SECRET_CS_PROBE_TOKEN", "probe-s3cr3t")
+    a, sent = docker_local.DockerLocalAdapter(binary="none"), {}
+
+    def docker(args, env=None):
+        sent.update(args=args, env=env)
+        return subprocess.CompletedProcess(args, code, out, err)
+
+    monkeypatch.setattr(a, "_docker", docker)
+    req = isolated(gateway="http://gw:8300", probe_token="secret:CS_PROBE_TOKEN")
+    got = a._tried(req, req.target, {})
+    assert (got.status == "healthy") == ok and got.details["boundary"]["ok"] == ok
+    assert ok or why in got.details["reason"]
+    # in the agent's own network, and the token is not on the command line
+    assert sent["args"][sent["args"].index("--network") + 1] == f"container:{NAME}"
+    assert sent["env"] == {"AGENTREL_PROBE_TOKEN": "probe-s3cr3t"} and "probe-s3cr3t" not in sent["args"]
+
+
+def test_a_target_that_is_not_isolated_keeps_the_reference_it_had():
+    assert "isolation" not in snapshot(_req().target)
+    assert snapshot(isolated().target)["isolation"]["network"] == "cs-agents"
+    with pytest.raises(ValueError, match="go together"):
+        Isolation(network="cs-agents", gateway="http://gw:8300")

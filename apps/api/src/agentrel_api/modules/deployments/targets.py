@@ -93,6 +93,33 @@ def _check_behavior(env: dict[str, str], behavior: list[str]) -> None:
             raise ValueError(f"behavior key {k} is a secret reference; list only literal settings")
 
 
+class Isolation(_Strict):
+    """The agent's container reaches the tool gateway and nothing else (ADR-0045). It joins only `network`,
+    an internal Docker network the gateway is on too, which has no way out. Nothing gets in that way either,
+    so a small container beside it forwards the published port. With `gateway` and `probe_token` each
+    deployment is also tried from the agent's own place: what it can connect to is signed by the gateway,
+    and a deployment that can go around it is unhealthy."""
+
+    network: str = Field(pattern=NAME)
+    helper_image: str = Field(
+        default="agentrel-py:dev",
+        pattern=r"^[a-z0-9][a-zA-Z0-9./:@_-]{0,199}$",
+        description="an image with `agentrel-gateway`, already on the engine",
+    )
+    gateway: str | None = Field(
+        default=None,
+        pattern=r"^https?://[A-Za-z0-9._:-]{1,200}$",
+        description="the gateway's address as the agent sees it",
+    )
+    probe_token: str | None = Field(default=None, pattern=SECRET_REF)
+
+    @model_validator(mode="after")
+    def _both_or_none(self) -> "Isolation":
+        if (self.gateway is None) != (self.probe_token is None):
+            raise ValueError("isolation.gateway and isolation.probe_token go together")
+        return self
+
+
 class DockerLocalTarget(_Strict):
     """A container on the Docker engine the worker can reach, published on 127.0.0.1 only."""
 
@@ -118,6 +145,7 @@ class DockerLocalTarget(_Strict):
     health_timeout_seconds: int = Field(default=30, ge=1, le=300)
     resources: Resources = Field(default_factory=Resources)
     smoke: SmokeCheck | None = None
+    isolation: Isolation | None = None
 
     @model_validator(mode="after")
     def _version_label(self) -> "DockerLocalTarget":
@@ -244,11 +272,12 @@ def config_ref(name: str, target: DockerLocalTarget | ManifestTarget) -> str:
 
 
 def snapshot(target: DockerLocalTarget | ManifestTarget) -> dict[str, Any]:
-    """The configuration as recorded and hashed; an empty `behavior` is left out, so a target
-    that declares none keeps the reference it had before the field existed."""
+    """The configuration as recorded and hashed; an empty `behavior` or `isolation` is left out, so a
+    target that declares none keeps the reference it had before the field existed."""
     out = target.model_dump(mode="json")
-    if not out.get("behavior"):
-        out.pop("behavior", None)
+    for later in ("behavior", "isolation"):
+        if not out.get(later):
+            out.pop(later, None)
     return out
 
 
@@ -281,4 +310,5 @@ def describe(name: str, target: DockerLocalTarget | ManifestTarget) -> dict[str,
     if isinstance(target, DockerLocalTarget):
         out["endpoint"] = target.endpoint
         out["container_name"] = target.container_name
+        out["isolated"] = target.isolation is not None
     return out
