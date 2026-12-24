@@ -227,6 +227,12 @@ Results: [docs/research/agentdojo-banking.md](../../docs/research/agentdojo-bank
 `agentdojo_model.py` lets a real model do the jobs. It costs model calls; `--max-tokens` is a hard limit and `--stand-in` asks no model.
 How to run it and what came out: [docs/research/agentdojo-model.md](../../docs/research/agentdojo-model.md).
 
+## τ²-bench's retail shop
+
+`tau2_retail.py` puts the calls that solve somebody else's 114 requests, and the same calls with one sentence of the shop's policy broken, through
+the guardrail rules and the shop's own tools. No model, no database, six seconds. It needs five files of τ²-bench:
+[how to get them](../../docs/research/tau2-retail-plan.md#get-the-files), [results](../../docs/research/tau2-retail.md).
+
 ## Races
 
 `race.py` asks two versions of the demo agent for one refund from several conversations at once,

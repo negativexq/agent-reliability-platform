@@ -8,7 +8,7 @@ import pytest
 from agentrel_api.core.db import session_scope, utcnow
 from agentrel_api.workers import queue
 from agentrel_api.workers.models import Job
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 
 pytestmark = pytest.mark.integration
 
@@ -203,9 +203,13 @@ def test_finished_jobs_are_deleted_after_the_retention_period(db, worker):
     assert left == {"recent", "waiting"}
 
 
-def test_pruning_stops_at_the_batch_size(db):
+@pytest.mark.parametrize("plan", ["as planned", "nested loop"])
+def test_pruning_stops_at_the_batch_size(db, plan):
+    """Also with the plan PostgreSQL takes now and then, which runs a subquery again for each row."""
     _enqueue(5)
     with session_scope() as s:
         s.execute(update(Job).values(status="succeeded", finished_at=utcnow() - timedelta(days=40)))
     with session_scope() as s:
+        for way in ("hashjoin", "mergejoin", "material", "hashagg", "sort") if plan == "nested loop" else ():
+            s.execute(text(f"SET LOCAL enable_{way} = off"))
         assert [queue.prune_finished(s, 30, limit=3) for _ in range(3)] == [3, 2, 0]

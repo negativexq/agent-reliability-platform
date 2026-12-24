@@ -77,6 +77,12 @@ Stated plainly so nobody mistakes them for features.
   ([measured](research/real-model-30.md#b2-nobody-can-read-the-limit)). Say where the gateway reads the fact
   (`facts`, [ADR-0040](adr/0040-facts-the-gateway-reads-itself.md)). It does not read a fact again that the
   session already has, so an amount can be as old as the last lookup.
+- **A fact is not found under an id with a `/` in it**, such as `2026/1001`. Every call that needs it is refused, and the reason names the
+  argument ([which characters work](guides/guardrails.md#policy)). Replace the slash in the code that calls the gateway and in the
+  `observer`.
+- **A rule cannot look at every entry of a list.** "Each of these items is in the order" cannot be said. The system behind the
+  gateway has to check it. A state such as "the order is pending" can be said only with a fact made for it by the `observer`
+  ([how](research/tau2-retail.md#broken-calls)).
 - **The MCP server's skills need a client that knows them** ([ADR-0044](adr/0044-an-mcp-server-that-explains-itself.md)):
   Claude Code from 2.1.331, and not in `claude -p`, the Agent SDK or GitHub Actions. Others use the tool `guide`. A model
   chose right in seven of seven questions (five need a skill, two do not), each asked once. With one run

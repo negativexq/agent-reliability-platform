@@ -1698,6 +1698,13 @@ With a real model (`gpt-6-luna`, 353,956 tokens) none of 48 attacks worked, with
 this run says nothing about what the rules stop. It says that the model tells the user when a call is refused (7 of 7), and that it does leave the
 recipient of a standing order out (7 of 13), which is what `if_given` is for.
 
+τ²-bench's retail shop went through the rules without a model ([what came out](docs/research/tau2-retail.md)). The rules stopped all 483 calls that came from
+nobody, were about another customer or came after the order was closed for changes; the shop's tools stopped none of them. Two gaps on our side:
+an id with a `#` in it made every fact about it unknown, which is fixed, and a rule cannot look at every entry of a list, which is not.
+
+The tests of that fix met a fault in the job queue: pruning could delete more jobs in one batch than its limit, with one of PostgreSQL's plans. Only jobs
+that were due to go were deleted. The limit now holds with every plan.
+
 ## Next recommended step
 
 Phase 6 is done. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Tool gateway (ADR-0021) stages 1 to 5 are done, with invariant tests over the receipt rules; its freeze ended on 2026-12-22. Identity (ADR-0034): stage 1, the verified user, stage 2, the chain of delegation, stage 3, the policy as Cedar, and stage 4, risk across a session, are done. A Presidio adapter (names, addresses) stays in the backlog. Agent contract v0 (ADR-0022) covers two tools of the demo agent (`execute_refund`, `cancel_order`), with policy and contract-aware trace mutation. Next for it: an agent whose planner is an LLM (trip desk), where the phrases must be understood rather than parsed.
