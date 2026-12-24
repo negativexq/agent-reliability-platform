@@ -112,10 +112,31 @@ None of the 12,000 checks failed. The code from before the change, on the same d
 memory, checked 16 of 400 traces in 80 s. It lost none, so the memory ended the failures and the index
 and the job of its own ended the slowness.
 
-The console's pages do slow down (p50 of 5 requests, nothing else running): a monitor's newest results
-1.3 s, the list of monitors and a monitor's page 0.6 s, its trend over 30 days 0.5 s, the list of traces
-0.2 s; one trace, findings and incidents stay under 10 ms. The newest results have no index in the order the
-page shows them, and the monitor's total counts every result.
+**The console's pages with a million.** The checks kept their speed, the pages did not. Migration 0052 and
+three queries changed that (p50 of 5 requests, nothing else running; the data after has 10,000 traces
+checked twice as well):
+
+| Page | Before | After |
+|---|---|---|
+| A monitor's newest results | 1,332 ms | 9 ms |
+| The same, only failed ones | 124 ms | 9 ms |
+| List of monitors | 625 ms | 52 ms |
+| A monitor | 592 ms | 54 ms |
+| Its trend, 24 hours | 116 ms | 19 ms |
+| Its trend, 30 days (330,000 results) | 535 ms | 284 ms |
+| List of traces | 172 ms | 56 ms |
+
+- **A list needs an index in its own order**, with the id that breaks ties. Without one PostgreSQL reads the
+  table to find the newest 50. Results that did not pass are few, so they get a small index of their own
+  (3 MB): else a filter that matches almost nothing walks through everything that passed.
+- **Only a recheck can replace a result.** Each query asked, for every result, whether a newer revision
+  exists, and looked for it among all results. `revision > 1` says the same and leaves the few rechecks.
+- **The trend counts first and joins after**, so it sorts 60 rows and not 340,000.
+
+The same requests to the code before and after, on one database, gave the same answers. The indexes take 116 MB
+per million traces, and 180 traces/s were still checked as they came. What is left grows with what a page
+shows: the trend reads the results in its window, and the totals count an index. A table of daily sums would
+end that too, and is not worth its upkeep at this size.
 
 **Left.** In the first minute of a new, empty database under heavy load, PostgreSQL keeps the plans it made
 for empty tables until it has analyzed them for the first time, and looks a trace up among all of the

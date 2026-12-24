@@ -383,8 +383,8 @@ Stated plainly so nobody mistakes them for features.
   and not with 240. The lag grows while traffic stays above the check rate. Lower `sample_rate`; more
   workers help only while the database has room (4 kept up with 240 and not with 300,
   [measured](guides/performance.md#the-monitor-with-many-stored-results)). Stored results no longer slow it
-  down (measured up to 1,000,000), but they are never deleted, and the console's monitor pages take 0.5–1.3 s
-  with that many.
+  down (measured up to 1,000,000), but they are never deleted, and a monitor's trend over 30 days still reads every
+  result in it (0.3 s for 330,000).
 - **A PostgreSQL of your own in a container needs more shared memory than Docker's 64 MB** (`shm_size`, or
   `--shm-size`): a parallel query fails without it. The Compose file sets 1 GB; a container made before
   that keeps the old size until it is created again (`docker compose up -d postgres`; the data stays).

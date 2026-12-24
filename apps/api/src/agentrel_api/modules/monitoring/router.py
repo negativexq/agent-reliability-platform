@@ -3,7 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import bindparam, select
 from sqlalchemy.orm import Session
 
 from agentrel_api.core.auth import Principal, mcp_reviewer, reader, reviewer, writer
@@ -131,7 +131,8 @@ def list_evaluations(
     m = service.get_monitor(db, p, ref)
     q = select(OnlineEvaluation).where(OnlineEvaluation.monitor_id == m.id, service.current_only())
     if status:
-        q = q.where(OnlineEvaluation.status == status)
+        # written into the SQL: with a parameter, a prepared plan could not use the partial index
+        q = q.where(OnlineEvaluation.status == bindparam("status", status, literal_execute=True))
     rows, nxt = page(db, q, OnlineEvaluation.created_at, OnlineEvaluation.id, cursor, limit)
     versions = _versions(db, {r.agent_version_id for r in rows if r.agent_version_id})
     return {"items": [_evaluation_out(r, versions) for r in rows], "next_cursor": nxt}

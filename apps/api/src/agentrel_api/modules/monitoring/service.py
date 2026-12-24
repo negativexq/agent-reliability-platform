@@ -375,9 +375,11 @@ def _receipts_changed(latest: OnlineEvaluation, receipts: ReceiptEvidence | None
 
 
 def current_only() -> ColumnElement[bool]:
-    """Filter: only the newest revision of each monitor's check of a trace."""
+    """Filter: only the newest revision of each monitor's check of a trace. What replaces a row is
+    never a first revision; said here, PostgreSQL looks through the few rechecks and not through all."""
     later = aliased(OnlineEvaluation)
     return ~exists().where(
+        later.revision > 1,
         later.monitor_id == OnlineEvaluation.monitor_id,
         later.trace_id == OnlineEvaluation.trace_id,
         later.revision > OnlineEvaluation.revision,
@@ -1128,19 +1130,19 @@ def monitor_stats(db: Session, ids: list[UUID]) -> dict[UUID, dict[str, Any]]:
     counts: dict[UUID, dict[str, Any]] = {
         i: {"total": 0, "last_24h": Counter(), "last_at": None} for i in ids
     }
-    for mid, _status, n, last in db.execute(
-        select(
-            OnlineEvaluation.monitor_id,
-            OnlineEvaluation.status,
-            func.count(),
-            func.max(OnlineEvaluation.created_at),
-        )
-        .where(OnlineEvaluation.monitor_id.in_(ids), current_only())
-        .group_by(OnlineEvaluation.monitor_id, OnlineEvaluation.status)
-    ):
-        c = counts[mid]
-        c["total"] += n
-        c["last_at"] = max(filter(None, [c["last_at"], last]), default=None)
+    # traces checked: every row, less the rechecks (a trace's first check is always kept)
+    rows = select(OnlineEvaluation.monitor_id, func.count()).where(OnlineEvaluation.monitor_id.in_(ids))
+    for mid, n in db.execute(rows.group_by(OnlineEvaluation.monitor_id)):
+        counts[mid]["total"] += n
+    for mid, n in db.execute(rows.where(OnlineEvaluation.revision > 1).group_by(OnlineEvaluation.monitor_id)):
+        counts[mid]["total"] -= n
+    newest = (
+        select(func.max(OnlineEvaluation.created_at))
+        .where(OnlineEvaluation.monitor_id == Monitor.id)
+        .scalar_subquery()
+    )
+    for mid, last in db.execute(select(Monitor.id, newest).where(Monitor.id.in_(ids))):
+        counts[mid]["last_at"] = last
     for mid, status, n in db.execute(
         select(OnlineEvaluation.monitor_id, OnlineEvaluation.status, func.count())
         .where(

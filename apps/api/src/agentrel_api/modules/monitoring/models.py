@@ -93,6 +93,24 @@ class OnlineEvaluation(IdMixin, CreatedMixin, Base):
             text("trace_started_at DESC NULLS LAST"),
             text("created_at DESC"),
         ),
+        # what the console lists, newest first: all of them, and those that did not pass, which are few
+        Index("ix_online_evaluations_monitor_created", "monitor_id", "created_at", "id"),
+        Index(
+            "ix_online_evaluations_not_passed",
+            "monitor_id",
+            "status",
+            "created_at",
+            "id",
+            postgresql_where=text("status <> 'passed'"),
+        ),
+        # traces checked again: the few rows that can replace another one
+        Index(
+            "ix_online_evaluations_rechecks",
+            "monitor_id",
+            "trace_id",
+            "revision",
+            postgresql_where=text("revision > 1"),
+        ),
     )
     workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
     monitor_id: Mapped[UUID] = mapped_column(ForeignKey("monitors.id", ondelete="CASCADE"))

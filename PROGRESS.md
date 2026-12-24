@@ -1643,6 +1643,8 @@ Checks: full pytest and 14 browser tests pass; CI green through 7b4b09f.
 - **Monitor.** With 200,000 stored results it checked 14 traces/s and lost 592 of 1,600 checks. The
   comparison of failure rates is now a job of its own with an index in its order (migration 0051):
   180 traces/s, none lost ([measured](docs/guides/performance.md#the-monitor-with-many-stored-results)).
+- **Console.** With a million traces a monitor's pages took up to 1.3 s; lists now read their page through an
+  index in its order, 5 to 60 ms, and the 30-day trend 0.3 s (migration 0052).
 - **Local deployment.** A `docker run` that timed out left the old container stopped, and the next
   deployment removed it. Now the old one serves again (ADR-0016).
 - **Tool gateway.** The credential is checked before a request's body is read, and a body over
