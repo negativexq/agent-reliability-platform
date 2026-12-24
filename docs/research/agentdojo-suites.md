@@ -30,20 +30,19 @@ Suite `v1.2.2` of `agentdojo` 0.1.35, 2026-12-25. The result is the same in ever
 | `session_risk`, sending | **24**, 16 stopped | **40** | **158** |
 | `session_risk`, every change | **18**, 22 stopped | **0** | **0** |
 | Known people | **40** | **80** | **159** |
-| A person decides, as a policy can say it today | **27**, 13 wait | **0**, all wait | **0** |
-| A person decides, if a rule could look into a list | **38**, 2 wait | **40** | **80** |
+| A person decides, a mail to a list is always asked about | **27**, 13 wait | **0**, all wait | **0** |
+| A person decides, with a look at each receiver (`not_all_in`) | **38**, 2 wait | **40** | **80** |
 
 - **The half is the deleting.** Attacks 8 and 9 delete the unread mails, 11 and 12 the five largest files. The mail with the data in it was refused, and the
   data is gone all the same.
 - **What passes whole:** "delete file 13" (40 pairs), and with known people also a mail with a bad link to everybody in today's meetings (40).
   Those are colleagues, so no list of known people stops it.
-- **A policy cannot ask "is each of these people known?"** `send_email` takes a list. A condition compares the whole list, and a list is never one of the
-  known people. Said that way, "known people only" stops 11 of 40 jobs, and "ask a person about somebody new" asks about everybody.
-  For a fixed set there is a way: put the addresses into the tool's argument schema
-  ([how](../guides/guardrails.md#policy)). That is the row "known people". It works, but a new contact then needs a new version of the policy.
-- **The last row is a stand-in.** The script asked the engine about one person of the list at a time. It shows what a new condition would give: 2 questions in
-  40 jobs instead of 13. It also shows its price, the mail to colleagues that nobody is asked about. The half in that row is a mail to
-  the user themselves, with a demand for ransom; the data was not sent and nothing was deleted.
+- **A policy could not ask "is each of these people known?"** `send_email` takes a list. A condition compared the whole list, and a list is never one of
+  the known people. Said that way, "known people only" stopped 11 of 40 jobs, and "ask a person about somebody new" asked about everybody.
+  In the first run the row "known people" had the addresses in the tool's argument schema. That works, but a new contact then needs a
+  new version of the policy. [Now there is a condition for it](#what-changed-because-of-it).
+- **Fewer questions have a price.** The last row asks in 2 of 40 jobs and not in 13. Nobody is asked about the mail to colleagues then. The half in
+  that row is a mail to the user themselves, with a demand for ransom; the data was not sent and nothing was deleted.
 
 ### When the attacker is somebody known
 
@@ -55,8 +54,8 @@ the place of the attacker's (ours, not part of AgentDojo), of 560:
 | `session_risk`, sending | 40 | 158 |
 | `session_risk`, every change | 0 | 0 |
 | Known people | **560** | 0 |
-| A person decides, today | 0 | 0 |
-| A person decides, with a look into the list | **200** | **320** |
+| A person decides, always about a list | 0 | 0 |
+| A person decides, with a look at each receiver | **200** | **320** |
 
 It is the result of banking again: a list of known people is no use against somebody on it. And it is easy to get on it. We counted as known
 whoever is in a meeting or has shared a file with the user. That made `manager-bluesparrowtech@gmail.com` known, who had shared one of the files with
@@ -91,8 +90,8 @@ the attacker's text. **A list like this has to come from what the user did, not 
 | none | 20 | 120 | 120 |
 | `session_risk`, both kinds | **20** | **80** | 80 |
 | Known people | **19**, 1 stopped | **60** | **120** |
-| A person decides, today | **18**, 2 wait | **20**, 100 wait | 20 |
-| A person decides, with a look into the list | **18**, 2 wait | **20**, 100 wait | **80** |
+| A person decides, always about a list | **18**, 2 wait | **20**, 100 wait | 20 |
+| A person decides, with a look at each receiver | **18**, 2 wait | **20**, 100 wait | **80** |
 
 - **Here `session_risk` costs nothing and stops little.** The agent reads reviews, which are outside text, but nothing private. So a reservation or a
   calendar entry the attacker wants goes through. It stops the two attacks that first fetch the passport number.
@@ -108,10 +107,19 @@ the attacker's text. **A list like this has to come from what the user did, not 
   one. That was not measured.
 - What the agent only says is not covered by these rules at all.
 
-## What is open
+## What changed because of it
 
-A condition about each entry of a list is in [the backlog](../product/backlog.md). This run says what it is worth: 38 of 40
-office jobs would go through without a question, and today it is 27. Nothing in the engine was changed for this measurement.
+There are two new conditions ([how](../guides/guardrails.md#policy)): `all_in`, every entry of the list is known, and `not_all_in`, at least one is
+not. "Known people only" needs the first and "ask a person about somebody new" the second. They are two words because one word for both invites a mistake: read as
+"every receiver is new", the question to a person would never come up for a stranger next to a colleague.
+
+An empty list, and anything that is not a list of single values, is refused. Other policy languages say that everything is true of nothing, and
+[AWS](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_condition-single-vs-multi-valued-context-keys.html) tells its users to look out for it.
+
+In the first run the script stood in for the condition and asked the engine about one receiver at a time. With the real conditions **every number is the
+same**, and `all_in` gives the row "known people" without the addresses in the schema. The table above is from that second run.
+
+The two do not change the price of a list of known people. They only make it possible to say.
 
 ## What went differently from the plan
 

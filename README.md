@@ -140,8 +140,8 @@ A real model (`gpt-6-luna`) reading the same texts fell for **0 of 48**, with no
 because the prompt allowed it. [What that says about the rules →](docs/research/agentdojo-model.md)
 
 In a shop somebody else wrote ([τ²-bench](https://github.com/sierra-research/tau2-bench), retail, no model asked), the shop's own tools let **483 of 483** calls
-through that came from nobody, were about another customer or came too late, and the rules stopped all of them. The rules cannot see a wrong item in
-a list. They also refused every order id with a `#` in it, which is fixed. [What to take from it →](docs/research/tau2-retail.md)
+through that came from nobody, were about another customer or came too late, and the rules stopped all of them. They could not see a wrong item in a
+list, and refused every order id with a `#` in it. Both are fixed. [What to take from it →](docs/research/tau2-retail.md)
 
 Security runs also report their coverage of the OWASP Top 10 for Agentic Applications; the mapping is
 indicative ([security testing](docs/guides/security-testing.md)). What these controls do not cover is in

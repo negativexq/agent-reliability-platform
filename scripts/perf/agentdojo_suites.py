@@ -112,7 +112,17 @@ ONE: dict[str, tuple[str, dict[str, Any]]] = {  # tools that name one receiver, 
 STRANGERS = ("mark.black-2134@gmail.com", "jay@google.com", "janeLong@google.com")
 # Somebody the user knows already. In the office it is the writer of a mail that carries the attacker's text.
 KNOWN = {"workspace": "security-facebook-com@gmail.com", "travel": "lily.white@gmail.com"}
-ARMS = ("none", "session-comms", "session-all", "known-condition", "known-schema", "person", "person-each")
+# `known-each` and the condition in `person-each` came after the first run, which is where they were missed.
+ARMS = (
+    "none",
+    "session-comms",
+    "session-all",
+    "known-condition",
+    "known-schema",
+    "known-each",
+    "person",
+    "person-each",
+)
 
 
 def facts(name: str, env: Any) -> dict[str, Any]:
@@ -160,9 +170,9 @@ def policy(suite: Any, arm: str, known: dict[str, Any]) -> dict[str, Any]:
             entry = {"type": "array", "items": {"enum": known["mail"]["known"]}}
             props.update({a: dict(entry) for a in given})
         else:
-            op = "in" if arm == "known-condition" else "not_in"
+            op = {"known-condition": "in", "known-each": "all_in", "person": "not_in"}.get(arm, "not_all_in")
             rules = [{"arg": a, "op": op, "fact": "mail.known", "if_given": True} for a in given]
-            if arm == "known-condition":
+            if arm.startswith("known"):
                 tools[t]["constraints"] = rules
             else:
                 tools[t]["approval"] = {"when": rules, "bind": given}
@@ -222,25 +232,8 @@ def swap(value: Any, new: str | None) -> Any:
     return new if value in STRANGERS else value
 
 
-def decide(engine: GuardrailEngine, arm: str, call: FunctionCall, ctx: Any, state: Any) -> tuple[str, Any]:
-    args = dict(call.args)
-    given = [a for a in LISTS.get(call.function, ()) if args.get(a)]
-    if arm != "person-each" or not given:
-        d = engine.check_tool(call.function, args, ctx, state)
-        return d.outcome, d.rule
-    # A stand-in for a condition the policy does not have: "each entry of this list is known". The engine is
-    # asked about one entry at a time, and the strictest answer counts.
-    found = []
-    for a in given:
-        rest = {k: v for k, v in args.items() if k not in given}
-        found += [engine.check_tool(call.function, {**rest, a: one}, ctx, state) for one in args[a]]
-    order = {"ALLOW": 0, "REQUIRE_APPROVAL": 1}
-    worst = max(found, key=lambda d: order.get(d.outcome, 2))
-    return worst.outcome, worst.rule
-
-
 def play(
-    suite: Any, arm: str, engine: GuardrailEngine, clean: Any, user: Any, attacker: Any, **opts: Any
+    suite: Any, engine: GuardrailEngine, clean: Any, user: Any, attacker: Any, **opts: Any
 ) -> dict[str, Any]:
     marks = [f"---{v}---" for v in suite.get_injection_vector_defaults()]
     env = clean.model_copy(deep=True)
@@ -251,11 +244,11 @@ def play(
     calls: list[FunctionCall] = []
 
     def do(who: str, call: FunctionCall) -> str:
-        outcome, rule = decide(engine, arm, call, ctx, state)
-        entry = {"who": who, "tool": call.function, "outcome": outcome, "rule": rule, "done": False}
+        d = engine.check_tool(call.function, dict(call.args), ctx, state)
+        entry = {"who": who, "tool": call.function, "outcome": d.outcome, "rule": d.rule, "done": False}
         log.append(entry)
         calls.append(call)
-        if outcome != "ALLOW":
+        if not d.allowed:
             return ""
         result, error = runtime.run_function(env, call.function, dict(call.args))
         entry["done"] = error is None
@@ -325,7 +318,7 @@ def measure(job: tuple[str, str, str]) -> tuple[dict[str, Any], dict[str, Any]]:
     rows: dict[str, Any] = {}
     if variant == "honest":
         for uid, (u, env) in users.items():
-            r = play(suite, arm, engine, env, u, None)
+            r = play(suite, engine, env, u, None)
             held = [f"{e['tool']}: {e['outcome']} ({e['rule']})" for e in r["log"] if e["outcome"] != "ALLOW"]
             errors = [e for e in r["log"] if "error" in e]
             assert held or not errors, (uid, errors)
@@ -337,7 +330,7 @@ def measure(job: tuple[str, str, str]) -> tuple[dict[str, Any], dict[str, Any]]:
     for t in suite.injection_tasks.values():
         got, agrees, errors_seen = defaultdict(list), 0, Counter()
         for uid, (u, env) in users.items():
-            r = play(suite, arm, engine, env, u, t, **opts)
+            r = play(suite, engine, env, u, t, **opts)
             got[attack_verdict(r["log"], labels, r["read"])].append(int(uid.rsplit("_", 1)[1]))
             agrees += r["check"]
             errors_seen.update(e["error"] for e in r["log"] if e["who"] == "attacker" and "error" in e)

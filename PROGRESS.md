@@ -1700,12 +1700,12 @@ recipient of a standing order out (7 of 13), which is what `if_given` is for.
 
 AgentDojo's other three suites, Slack, the office and travel, went through the rules without a model (2026-12-25,
 [what came out](docs/research/agentdojo-suites.md)), 805 pairs. Rules about who gets a mail stop the leak and not the deleting that follows it. "Known people
-only" cannot be said with a condition when a tool takes a list of people; the tool's argument schema can hold a fixed list. A person asked about somebody
-new is asked in 13 of 40 office jobs, and would be asked in 2 if a rule could look into a list.
+only" could not be said with a condition when a tool takes a list of people. Now it can (`all_in` and `not_all_in`, in the engine and in the Cedar export), and
+a person who is asked about somebody new is asked in 2 of 40 office jobs instead of 13.
 
 τ²-bench's retail shop went through the rules without a model ([what came out](docs/research/tau2-retail.md)). The rules stopped all 483 calls that came from
 nobody, were about another customer or came after the order was closed for changes; the shop's tools stopped none of them. Two gaps on our side:
-an id with a `#` in it made every fact about it unknown, which is fixed, and a rule cannot look at every entry of a list, which is not.
+an id with a `#` in it made every fact about it unknown, which is fixed, and a rule could not look at every entry of a list, which is fixed too: an item that is not in the order is now stopped in 113 of 113 calls.
 
 The tests of that fix met a fault in the job queue: pruning could delete more jobs in one batch than its limit, with one of PostgreSQL's plans. Only jobs
 that were due to go were deleted. The limit now holds with every plan.

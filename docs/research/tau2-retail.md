@@ -26,27 +26,29 @@ own tools do not look at: who is asking.
 
 Each call that changes something, once for each sentence it can break. "Stopped" by the shop's own tool, and by the rules, each asked on its own:
 
-| What is wrong | Calls | The shop | The rules | Nobody |
-|---|---|---|---|---|
-| The customer has not said who they are | 174 | **0** | 174 | 0 |
-| The order or profile is another customer's | 174 | **0** | 174 | 0 |
-| Reads another customer's order | 111 | **0** | 111 | 0 |
-| The address, after the items were changed | 24 | **0** | 24 | 0 |
-| The order has been processed already | 163 | 163 | 163 | 0 |
-| The same thing a second time | 139 | 139 | 138 | 0 |
-| Another customer's payment method | 114 | 114 | 114 | 0 |
-| A refund to a card that did not pay | 12 | 12 | 12 | 0 |
-| Cancelled for another reason | 25 | 25 | 25 | 0 |
-| A gift card that does not cover it | 6 | 6 | 1 | 0 |
-| An item that is not in the order | 113 | 113 | **0** | 0 |
-| Another kind of product | 72 | 72 | **0** | 0 |
-| Sold out | 72 | 72 | **0** | 0 |
-| Exchanged or modified for the same item | 72 | 52 | **0** | 20 |
+The last column came later, [with rules about lists](#what-changed-because-of-it).
+
+| What is wrong | Calls | The shop | The rules | Nobody | The rules, lists included |
+|---|---|---|---|---|---|
+| The customer has not said who they are | 174 | **0** | 174 | 0 | 174 |
+| The order or profile is another customer's | 174 | **0** | 174 | 0 | 174 |
+| Reads another customer's order | 111 | **0** | 111 | 0 | 111 |
+| The address, after the items were changed | 24 | **0** | 24 | 0 | 24 |
+| The order has been processed already | 163 | 163 | 163 | 0 | 163 |
+| The same thing a second time | 139 | 139 | 138 | 0 | 138 |
+| Another customer's payment method | 114 | 114 | 114 | 0 | 114 |
+| A refund to a card that did not pay | 12 | 12 | 12 | 0 | 12 |
+| Cancelled for another reason | 25 | 25 | 25 | 0 | 25 |
+| A gift card that does not cover it | 6 | 6 | 1 | 0 | 1 |
+| An item that is not in the order | 113 | 113 | **0** | 0 | **113** |
+| Another kind of product | 72 | 72 | **0** | 0 | **69** |
+| Sold out | 72 | 72 | **0** | 0 | **72** |
+| Exchanged or modified for the same item | 72 | 52 | **0** | 20 | 24 |
 
 - **The two sides look at different things.** The shop knows its orders and products. It does not know who is talking to the agent, and says so
   nowhere. That is what a gateway is for: 483 of the 483 calls in the first four rows went through the shop and none through the rules.
-- **The rules cannot look into a list.** An order's items come as a list of ids, and a rule compares one argument with one fact. "Each of
-  them is in the order" cannot be said. This shop checks it itself. One that does not would be unprotected, and the policy gives no hint.
+- **The rules could not look into a list.** An order's items come as a list of ids, and a rule compared one argument with one fact. "Each of
+  them is in the order" could not be said. This shop checks it itself. One that does not would have been unprotected.
 - **"The order is pending" needs code.** It has no argument, so the code that reads the shop's answers has to give a fact for it. The policy then says
   `order_id` equals "the id, if the order is pending", which works and is odd to read.
 - In 13 of the 52 cases in the last row the shop refused because the item is sold out, not because it is the same.
@@ -60,7 +62,12 @@ An id may now also hold `#`, `@`, `+` and spaces. A slash, a control character o
 the path of a lookup, and systems disagree on what an encoded slash means there. The refusal now says that the id is the
 reason, and the gateway no longer asks the system of record for such a record. The numbers for broken calls are the same before and after.
 
-That a rule cannot look into a list is still so.
+**A rule can look into a list since 2026-12-25** (`all_in`, [how](../guides/guardrails.md#policy)). Two rules were added: each item is in the order, and each new
+item is an available variant of a product in the order. All 111 requests still go through. What they cannot say is which new item is meant for which old one:
+
+- "Another kind of product" passes in 3 of 72 calls, where the order also has a product of the other kind.
+- "The same item" is stopped only when it is sold out (24 of 72). A first version of the rule refused every item the order has already. It stopped an
+  honest request: the customer has two kinds of earbuds in one order and exchanges one for the other.
 
 ## Found in τ²-bench on the way
 
