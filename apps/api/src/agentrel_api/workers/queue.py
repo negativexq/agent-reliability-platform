@@ -314,13 +314,17 @@ def prune_finished(db: Session, days: int, limit: int = 5000) -> int:
     """Deletes one batch of jobs that ended more than `days` ago. Their dedupe keys go with them,
     which is safe because delivery is at-least-once anyway: a handler that gets the same work
     again finds it done."""
+    # in a WITH, so it runs once: PostgreSQL may run a subquery again for each row, and as the rows deleted
+    # so far are skipped, each time finds others, past the limit
     old = (
         select(Job.id)
         .where(Job.status.in_(FINISHED), Job.finished_at < utcnow() - timedelta(days=days))
         .limit(limit)
         .with_for_update(skip_locked=True)
+        .cte("old")
     )
-    res = db.execute(delete(Job).where(Job.id.in_(old)).execution_options(synchronize_session=False))
+    ended = delete(Job).where(Job.id.in_(select(old.c.id)))
+    res = db.execute(ended.execution_options(synchronize_session=False))
     return res.rowcount or 0  # type: ignore[attr-defined]
 
 
