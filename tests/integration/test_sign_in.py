@@ -1,12 +1,14 @@
 """Console sign-in (ADR-0026): a session in an HttpOnly cookie, never a credential the console
 could read. Password or API key in, cookie out; sign-out, timeouts and revoked keys end it."""
 
+import time
 from datetime import timedelta
 
 import pytest
 from agentrel_api.core.db import utcnow
-from agentrel_api.models import ApiKey, ConsoleSession
+from agentrel_api.models import ApiKey, ConsoleSession, SignInFailures
 from agentrel_api.modules.identity import router as identity
+from agentrel_api.modules.identity import throttle
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
@@ -184,30 +186,118 @@ def test_wrong_password_and_unknown_user_get_the_same_answer(client):
         assert "set-cookie" not in r.headers
 
 
-def test_repeated_failures_are_throttled(client):
-    identity._failures.clear()
-    try:
-        for _ in range(identity.MAX_FAILURES):
-            assert sign_in(client, password="nope").status_code == 401
-        assert sign_in(client).status_code == 429
-    finally:
-        identity._failures.clear()
+# ------------------------------------------------------------------ guessing (identity/throttle.py)
+
+
+def browser(address, trusted=()):
+    """A client at an address, through uvicorn's own handling of proxies as the server runs it."""
+    from agentrel_api.main import app
+    from fastapi.testclient import TestClient
+    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+    return TestClient(ProxyHeadersMiddleware(app, trusted_hosts=list(trusted)), client=(address, 5000))
+
+
+def test_repeated_failures_are_throttled(client, sql):
+    for _ in range(throttle.PER_EMAIL):
+        assert sign_in(client, password="nope").status_code == 401
+    r = sign_in(client)  # also with the right password: whoever guesses must not learn that it was right
+    assert r.status_code == 429
+    assert "this email. Try again in 10 minutes." in r.json()["error"]["message"]
+    assert 590 <= r.json()["error"]["details"]["retry_after_s"] <= 600
+    assert sign_in(client, email="someone@example.test").status_code == 401  # others are not held up
+
+    # trying meanwhile does not make it longer, and it is over when the window is
+    sql.execute(update(SignInFailures).values(started_at=utcnow() - throttle.WINDOW))
+    sql.commit()
     assert sign_in(client).status_code == 200
+    assert sign_in(client, password="nope").status_code == 401  # and starts at one
 
 
-def test_failures_of_made_up_emails_do_not_pile_up(monkeypatch):
-    monkeypatch.setattr(identity, "MAX_TRACKED", 3)
-    identity._failures.clear()
-    try:
-        for i in range(50):
-            identity._note_failure(f"nobody-{i}@example.test", now=float(i))
-        assert list(identity._failures) == [f"nobody-{i}@example.test" for i in (47, 48, 49)]
-        # what is past the window goes too, and no longer counts
-        assert identity._recent_failures("nobody-49@example.test", 49.0 + identity.WINDOW + 1) == 0
-        identity._note_failure("late@example.test", now=49.0 + identity.WINDOW + 1)
-        assert list(identity._failures) == ["late@example.test"]
-    finally:
-        identity._failures.clear()
+def test_a_right_password_starts_over(client):
+    for _ in range(3):
+        for _ in range(throttle.PER_EMAIL - 1):
+            assert sign_in(client, password="nope").status_code == 401
+        assert sign_in(client).status_code == 200
+
+
+def test_the_count_is_every_replicas_and_survives_a_restart(client, sql):
+    """The count is in the database and not in the process."""
+    for i in range(throttle.PER_EMAIL):
+        with browser(f"203.0.113.{i}") as replica:
+            assert sign_in(replica, password="nope").status_code == 401
+    assert sign_in(client).status_code == 429
+    kept = sql.scalars(select(SignInFailures.key)).all()
+    assert all(len(k) == 64 for k in kept)  # hashes, no email and no address
+
+
+def test_guesses_sent_at_once_are_all_counted(client, monkeypatch):
+    """Counted when it was wrong, all of them would have been let in before the first one was."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    looked = []
+    monkeypatch.setattr(identity, "verify_password", lambda *a: looked.append(time.sleep(0.2)))
+    with ThreadPoolExecutor(30) as pool:
+        codes = list(pool.map(lambda _: sign_in(client, password="nope").status_code, range(30)))
+    assert len(looked) == throttle.PER_EMAIL
+    assert sorted(codes) == [401] * throttle.PER_EMAIL + [429] * (30 - throttle.PER_EMAIL)
+
+
+def test_one_address_cannot_guess_at_many_accounts(client, monkeypatch, sql):
+    monkeypatch.setattr(throttle, "PER_ADDRESS", 5)
+    with browser("203.0.113.7") as c, browser("203.0.113.8") as other:
+        for i in range(5):
+            assert sign_in(c, email=f"nobody-{i}@example.test").status_code == 401
+            assert sign_in(other).status_code == 200  # a right password is not counted
+        r = sign_in(c)
+        assert r.status_code == 429 and "your network address" in r.json()["error"]["message"]
+        n = len(sql.scalars(select(SignInFailures.key)).all())
+        assert sign_in(c, email="one-more@example.test").status_code == 429
+        sql.rollback()
+        assert len(sql.scalars(select(SignInFailures.key)).all()) == n  # a refused address adds no rows
+        assert sign_in(other).status_code == 200
+
+
+def test_ipv6_counts_by_network(client, monkeypatch):
+    monkeypatch.setattr(throttle, "PER_ADDRESS", 2)
+    for host in ("2001:db8:1:2::1", "2001:db8:1:2:ffff::9"):
+        with browser(host) as c:
+            assert sign_in(c, email=f"{host[-1]}@example.test").status_code == 401
+    with browser("2001:db8:1:2::3") as c:
+        assert sign_in(c).status_code == 429
+    with browser("2001:db8:1:3::3") as c:
+        assert sign_in(c).status_code == 200
+
+
+def test_behind_a_proxy_the_clients_own_address_counts(client, monkeypatch, caplog):
+    monkeypatch.setattr(throttle, "PER_ADDRESS", 2)
+    proxy = "10.0.0.2"
+    with browser(proxy, trusted=[proxy]) as c:
+        for i in range(2):  # what a client puts in the header itself is not believed
+            via = {"X-Forwarded-For": f"198.51.100.{i}, 203.0.113.7"}
+            assert sign_in(c, email=f"n{i}@example.test", **via).status_code == 401
+        assert sign_in(c, **{"X-Forwarded-For": "198.51.100.9, 203.0.113.7"}).status_code == 429
+        assert sign_in(c, **{"X-Forwarded-For": "203.0.113.8"}).status_code == 200
+    # a proxy nobody named: its address is everybody's, so it does not count, and that is logged
+    with browser(proxy) as c:
+        for i in range(4):
+            via = {"X-Forwarded-For": "203.0.113.7"}
+            assert sign_in(c, email=f"m{i}@example.test", **via).status_code == 401
+        assert sign_in(c, **{"X-Forwarded-For": "203.0.113.7"}).status_code == 200
+    assert "FORWARDED_ALLOW_IPS" in caplog.text
+
+
+def test_counts_whose_window_is_over_are_deleted(client, sql):
+    from agentrel_api.workers.runner import handle_job_sweep
+
+    for i in range(3):
+        sign_in(client, email=f"nobody-{i}@example.test")
+    old = sql.scalars(select(SignInFailures.key).limit(2)).all()
+    ended = utcnow() - throttle.WINDOW
+    sql.execute(update(SignInFailures).where(SignInFailures.key.in_(old)).values(started_at=ended))
+    sql.commit()
+    handle_job_sweep(None)
+    assert len(sql.scalars(select(SignInFailures.key)).all()) == 1
 
 
 def test_sign_in_and_out_are_audited(client, api):

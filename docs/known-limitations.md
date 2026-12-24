@@ -92,8 +92,8 @@ Stated plainly so nobody mistakes them for features.
   states them. The second can be [tried](adr/0045-no-way-around-the-gateway.md); the first cannot be checked.
 - **The try for a way around the gateway knows only what it is told**
   ([ADR-0045](adr/0045-no-way-around-the-gateway.md)): the gateway's upstreams and the addresses in `boundary.also`. It opens TCP
-  connections. A way out through DNS, or through a service nobody named, is not found. The isolated Docker network was tried
-  on a Mac with stand-in images and not with the platform's own image or on Linux, and the Kubernetes policy in the guide was not tried at all.
+  connections. A way out through DNS, or through a service nobody named, is not found. The isolated Docker network is
+  tried with the platform's own image at each push, on Linux. The Kubernetes policy in the guide was not tried at all.
 - **Several gateways of one agent need a shared disk or a PostgreSQL** ([ADR-0041](adr/0041-several-gateways-one-session.md),
   [ADR-0046](adr/0046-sessions-in-postgresql.md)). Without `shared_dir` or `shared_db` each process counts a session for itself: two gave 60 of 60 sessions a second refund. A finding
   says so, for gateways registered as copies of each other. Two registered apart are compared only once a session went
@@ -260,8 +260,8 @@ Stated plainly so nobody mistakes them for features.
   SDK agent reports for its reply do carry the turn.
 - An LLM persona (multi-turn simulation) sees the agent's replies unmasked: it runs in the
   sandbox on the scenario's synthetic data and may need the values to stay in its role.
-- Retention and deletion cover production traces only (with their spans and conversation
-  summaries). Test runs, online check results, findings and the audit log are immutable
+- Retention covers production traces (with their spans and conversation summaries) and, with a period of their own, online
+  check results. Nothing expires until an admin sets a period. Test runs, findings and the audit log are immutable
   evidence and are kept until the workspace is deleted. They hold synthetic data or masked
   previews, and a finding can point at a trace that was deleted since.
 - Retention counts from when the platform received a trace, not from its start time, and runs
@@ -307,7 +307,9 @@ Stated plainly so nobody mistakes them for features.
 - **Local images only:** no registry push/pull, no signature or SBOM verification. The image
   id proves identity on this engine, not where the image came from.
 - **A deployment is looked at every five minutes**, so one that dies is noticed within that time. A
-  version that has worked is reported, not rolled back by itself.
+  version that has worked is rolled back by itself only where the environment says so
+  ([ADR-0047](adr/0047-going-back-by-itself-later.md)), and the platform cannot tell whether the version or something it needs is
+  at fault. It never starts a stopped container of the same version again.
 - **Human review cannot be automated in CI.** A REVIEW release cannot reach staging until a
   reviewer approves it in the UI or CLI.
 - **On-premise (manifest) deployments are not observable:** they stay `DEPLOYED` with health
@@ -352,8 +354,9 @@ Stated plainly so nobody mistakes them for features.
 - No production guardrail service, red-team generation, SSO or multi-region.
 - **API keys and console sessions only** (both stored as SHA-256; keys shown once,
   workspace-scoped). No OIDC/SAML. A key may end and may be for one use (MCP, CI, traces,
-  a model proxy; ADR-0032). A new key cannot sign for its member unless that was chosen
-  ([ADR-0043](adr/0043-a-key-does-not-sign.md)), but there is no finer choice of permissions, and keys made
+  a model proxy, only reading; ADR-0032). A new key cannot sign for its member unless that was chosen
+  ([ADR-0043](adr/0043-a-key-does-not-sign.md)), but these uses are the choice there is: a key cannot be held to one agent (except
+  for traces and the model proxy) or to single actions, and keys made
   before keep full access until someone replaces them. A full key in an agent's
   hands can do what its member can, approving a release included; the list of keys shows which are full. The console's session
   cookie needs the console and the API on the same site (ADR-0026). Admins cannot list or end
@@ -375,9 +378,10 @@ Stated plainly so nobody mistakes them for features.
   `AGENTREL_ATTESTATION_KEY` it is chained but not signed. The last hour is never signed yet, entries
   from before migration 0041 were chained as they were, and other tables are not in the chain. A
   complete rewrite shows only against a checkpoint kept outside the platform.
-- **Sign-in throttling is per email and per API process.** Ten failures in ten minutes lock an email
-  for the rest of that window. The count is kept in memory, for the 10,000 emails that failed last:
-  a restart forgets it, and two replicas count separately. There is no limit per address.
+- **Somebody who wants to can keep an account from signing in with its password**: ten wrong passwords in ten minutes lock the email
+  for the rest of that window, whoever sent them. Sessions that are open stay open, and an API key still signs in. Guesses from
+  one address are limited too (100 in ten minutes), but behind a proxy only if `FORWARDED_ALLOW_IPS` names it ([how](../SECURITY.md)). Many
+  addresses together are not seen as one. There is no general rate limit on the API.
 - **Single-node worker scheduling**: no autoscaling and no per-workspace quotas. Claims are
   fair between workspaces at the same priority (the one with fewest running jobs goes next), but
   one workspace can still use every worker while no other workspace has work queued, and a
@@ -387,8 +391,9 @@ Stated plainly so nobody mistakes them for features.
   and not with 240. The lag grows while traffic stays above the check rate. Lower `sample_rate`; more
   workers help only while the database has room (4 kept up with 240 and not with 300,
   [measured](guides/performance.md#the-monitor-with-many-stored-results)). Stored results no longer slow it
-  down (measured up to 1,000,000), but they are never deleted, and a monitor's trend over 30 days still reads every
-  result in it (0.3 s for 330,000).
+  down (measured up to 1,000,000). A monitor's trend over 30 days still reads every result in it (0.3 s for 330,000).
+- **Deleting old check results makes room for new ones and does not give the disk space back**: PostgreSQL keeps the file and
+  fills it again. `VACUUM FULL online_evaluations` shrinks it and locks the table meanwhile.
 - **A PostgreSQL of your own in a container needs more shared memory than Docker's 64 MB** (`shm_size`, or
   `--shm-size`): a parallel query fails without it. The Compose file sets 1 GB; a container made before
   that keeps the old size until it is created again (`docker compose up -d postgres`; the data stays).

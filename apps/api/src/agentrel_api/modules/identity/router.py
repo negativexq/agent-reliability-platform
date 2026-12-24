@@ -7,9 +7,6 @@ People sign in with an email and password, or with an API key they already have.
 
 import contextlib
 import secrets
-import threading
-import time
-from collections import deque
 from datetime import timedelta
 from typing import Any, Literal
 from uuid import UUID
@@ -41,11 +38,12 @@ from agentrel_api.core.auth import (
 )
 from agentrel_api.core.config import get_settings
 from agentrel_api.core.db import get_db, utcnow
-from agentrel_api.core.errors import AppError, Conflict, Forbidden, NotFound, Unauthorized, ValidationFailed
+from agentrel_api.core.errors import Conflict, Forbidden, NotFound, Unauthorized, ValidationFailed
 from agentrel_api.core.passwords import verify_password
 from agentrel_api.modules.agents.models import Agent
 from agentrel_api.modules.audit.service import record
 from agentrel_api.modules.gateways.models import Gateway
+from agentrel_api.modules.identity import throttle
 from agentrel_api.modules.identity.models import ApiKey, ConsoleSession, Membership, User, Workspace
 from agentrel_api.modules.tracing import pii_policy
 
@@ -76,40 +74,9 @@ def key_out(
     }
 
 
-# Failed sign-ins per email in this process: after MAX_FAILURES within WINDOW seconds, wait.
-# Ordered by the latest failure and bounded: anyone can send any number of made-up emails.
-MAX_FAILURES, WINDOW, MAX_TRACKED = 10, 600, 10_000
-_failures: dict[str, deque[float]] = {}
-_failures_lock = threading.Lock()
-
-
-def _recent_failures(email: str, now: float) -> int:
-    with _failures_lock:
-        return sum(now - t <= WINDOW for t in _failures.get(email, ()))
-
-
-def _note_failure(email: str, now: float) -> None:
-    with _failures_lock:
-        times = _failures.pop(email, None) or deque(maxlen=MAX_FAILURES)
-        times.append(now)
-        _failures[email] = times
-        while len(_failures) > MAX_TRACKED or now - next(iter(_failures.values()))[-1] > WINDOW:
-            del _failures[next(iter(_failures))]
-
-
-def _forget_failures(email: str) -> None:
-    with _failures_lock:
-        _failures.pop(email, None)
-
-
 # Expired or revoked sessions are kept this long (for `/me` and the audit trail), then deleted
 # when their user next signs in.
 SESSION_RETENTION = timedelta(days=1)
-
-
-class TooManyAttempts(AppError):
-    status_code = 429
-    code = "too_many_attempts"
 
 
 class SignIn(BaseModel):
@@ -192,9 +159,8 @@ def sign_in(
 ) -> dict[str, Any]:
     _refuse_foreign_origin(request)
     email = body.email.strip().lower()
-    now = time.monotonic()
-    if _recent_failures(email, now) >= MAX_FAILURES:
-        raise TooManyAttempts("Too many failed sign-ins for this email. Try again in a few minutes.")
+    address = throttle.address_of(request)
+    throttle.attempt(db, email, address)
     user = db.scalar(select(User).where(func.lower(User.email) == email))
     membership = (
         db.scalar(select(Membership).where(Membership.user_id == user.id).order_by(Membership.created_at))
@@ -202,9 +168,8 @@ def sign_in(
         else None
     )
     if not verify_password(body.password, user.password_hash if user else None) or membership is None:
-        _note_failure(email, now)
         raise Unauthorized("Wrong email or password.")
-    _forget_failures(email)
+    throttle.succeeded(db, email, address)
     assert user is not None  # verify_password fails without a stored hash
     session = _open_session(db, request, response, membership.workspace_id, user.id)
     p = Principal(membership.workspace_id, user.id, user.email, membership.role, None, session_id=session.id)
@@ -507,12 +472,12 @@ class KeyIn(BaseModel):
         description="agent slug or id: a key for the proxy in front of this agent's model provider, which "
         "can only send what the proxy saw (engineer or higher)",
     )
-    use: Literal["mcp:read", "mcp:write", "ci", "api", "full"] | None = Field(
+    use: Literal["read", "mcp:read", "mcp:write", "ci", "api", "full"] | None = Field(
         default=None,
-        description="what the key may do: the MCP endpoints (to read, or with the write tools), a CI "
-        "pipeline, or the whole API by its member's role (`api`, when nothing is chosen). None of these can "
-        "approve a release, decide an approval, sign in, or change members, keys and gateways. `full` can "
-        "do all of that in its member's name; only the member can make it",
+        description="what the key may do: only read (`read`), the MCP endpoints (to read, or with the write "
+        "tools), a CI pipeline, or the whole API by its member's role (`api`, when nothing is chosen). None "
+        "of these can approve a release, decide an approval, sign in, or change members, keys and gateways. "
+        "`full` can do all of that in its member's name; only the member can make it",
     )
     expires_in_days: int | None = Field(default=None, ge=1, le=3650, description="omitted: until revoked")
 
@@ -672,28 +637,39 @@ def preview_pii_policy(body: PolicyPreview, p: Principal = Depends(reader)) -> d
 
 class RetentionIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    trace_retention_days: int | None = Field(ge=7, le=3650)
+    trace_retention_days: int | None = Field(default=None, ge=7, le=3650)
+    check_retention_days: int | None = Field(default=None, ge=30, le=3650)
+
+
+def _retention_out(ws: Workspace) -> dict[str, Any]:
+    return {name: getattr(ws, name) for name in RetentionIn.model_fields}
 
 
 @router.get("/workspace/retention")
 def get_retention(p: Principal = Depends(reader), db: Session = Depends(get_db)) -> dict[str, Any]:
-    """How many days production traces are kept (null: until they are deleted)."""
+    """How many days production traces and the results of online checks are kept (null: until they
+    are deleted, and for good)."""
     ws = db.get(Workspace, p.workspace_id)
     if ws is None:
         raise NotFound("workspace not found")
-    return {"trace_retention_days": ws.trace_retention_days}
+    return _retention_out(ws)
 
 
 @router.put("/workspace/retention")
 def put_retention(
     body: RetentionIn, p: Principal = Depends(require("admin")), db: Session = Depends(get_db)
 ) -> dict[str, Any]:
-    """Sets the retention period. Production traces stored longer ago than this are deleted by
-    the hourly sweep; test runs, check results and findings are kept."""
+    """Sets how long each is kept; what is left out stays as it is. The hourly sweep deletes what was
+    stored longer ago. Test runs and findings are kept, and so are the check results that a comparison of
+    failure rates or an unresolved finding still needs."""
     ws = db.get(Workspace, p.workspace_id)
     if ws is None:
         raise NotFound("workspace not found")
-    ws.trace_retention_days = body.trace_retention_days
-    record(db, p, "workspace.retention", "workspace", ws.id, data=body.model_dump())
+    given = body.model_dump(exclude_unset=True)
+    if not given:
+        raise ValidationFailed("say what to keep and for how long")
+    for name, days in given.items():
+        setattr(ws, name, days)
+    record(db, p, "workspace.retention", "workspace", ws.id, data=given)
     db.commit()
-    return {"trace_retention_days": ws.trace_retention_days}
+    return _retention_out(ws)

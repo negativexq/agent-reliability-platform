@@ -156,6 +156,12 @@ jobs:
         run: |
           docker build -f infra/python.Dockerfile -t agentrel-py:dev .
           SOURCE_COMMIT="$GITHUB_SHA" ./scripts/build_demo_images.sh | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Deploy real containers, and an agent that reaches only its gateway
+        run: |
+          set -o pipefail
+          uv run pytest -q -rs -p no:cacheprovider tests/e2e/test_docker_deploy.py | tee docker-e2e.log
+          # without an image they skip, which must not look like a pass here
+          ! grep -q skipped docker-e2e.log
       - name: Migrate and seed
         run: |
           uv run alembic upgrade head

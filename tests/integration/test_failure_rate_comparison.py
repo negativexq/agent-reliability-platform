@@ -98,7 +98,7 @@ def test_the_newest_results_are_read_without_the_older_ones(api, online, version
             c.execute(text("ANALYZE online_evaluations"))
     with session_scope() as db:
         m = db.query(Monitor).one()
-        q = service._decided_query(m, uuid.UUID(online[version]), 250)
+        q = service.decided_query(m, uuid.UUID(online[version]), 250)
         sql = str(q.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
         ((plan,),) = db.execute(text("EXPLAIN (ANALYZE, FORMAT JSON) " + sql.replace(":", r"\:"))).all()
     nodes = list(_nodes((json.loads(plan) if isinstance(plan, str) else plan)[0]["Plan"]))

@@ -8,6 +8,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     String,
     Text,
     UniqueConstraint,
@@ -47,7 +48,9 @@ class Environment(IdMixin, CreatedMixin, Base):
     gate: Mapped[str] = mapped_column(String(16), default="release")
     promote_from_id: Mapped[UUID | None] = mapped_column(ForeignKey("environments.id", ondelete="SET NULL"))
     required_role: Mapped[str] = mapped_column(String(16), default="engineer")
+    # right after a deploy that does not work, and after this long without working later (0: never)
     auto_rollback: Mapped[bool] = mapped_column(Boolean, default=True)
+    rollback_after_minutes: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     # only a release decided under a policy version a reviewer approved (ADR-0035)
     require_approved_policy: Mapped[bool] = mapped_column(Boolean, default=False)
     require_approved_tests: Mapped[bool] = mapped_column(Boolean, default=False)

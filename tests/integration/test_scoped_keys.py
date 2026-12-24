@@ -199,6 +199,42 @@ def test_every_change_a_reviewer_or_admin_makes_says_whether_a_key_may(client):
     }
 
 
+def test_a_read_only_key_reads_and_changes_nothing(client, api):
+    """Every route of the API is tried, so one that is added later is too."""
+    import re
+
+    from agentrel_api.main import app
+
+    key = _key(api, use="read", expires_in_days=90)
+    me = _http(client, key, "GET", "/me").json()
+    assert me["role"] == "viewer" and me["use"] == "read"  # the member is an admin
+    for path in ("/agents", "/traces", "/monitors", "/findings", "/releases", "/environments", "/overview"):
+        assert _http(client, key, "GET", path).status_code == 200, path
+
+    tried, open_ = 0, []
+    before = api.get("/audit-events?limit=1")["items"][0]["id"]
+    for path, ops in app.openapi()["paths"].items():
+        url = re.sub(r"\{[^}]+\}", "00000000-0000-0000-0000-000000000000", path).removeprefix("/api/v1")
+        for method in {m.upper() for m in ops} - {"GET", "HEAD", "OPTIONS"}:
+            r = _http(client, key, method, url, json={})
+            tried += 1
+            if r.status_code != 403:
+                open_.append((method, url, r.status_code))
+    assert tried > 80
+    # these take no key: they ask for a password, or for a link an admin sent
+    links = {"/auth/access-links/inspect", "/auth/access-links/accept"}
+    assert {u for _, u, _ in open_} == {"/auth/sign-in", *links}, open_
+    assert api.get("/audit-events?limit=1")["items"][0]["id"] == before
+
+
+def test_a_read_only_key_over_mcp_has_the_read_tools(client, api):
+    key = _key(api, use="read")
+    assert not tool(client, "whoami", key=key)[0]
+    assert not tool(client, "validate_scenario", key=key, yaml=SCENARIO.format(slug="x"))[0]
+    r = call(client, "tools/list", key=key, path=WRITE)
+    assert r.status_code == 403 and "reads only" in r.text
+
+
 def test_a_key_is_never_more_than_its_member(client, api, capsys):
     from agentrel_api.seed import create_key
 
@@ -208,6 +244,8 @@ def test_a_key_is_never_more_than_its_member(client, api, capsys):
         assert _http(client, viewer, "POST", "/api-keys", json={"name": "k", "use": use}).status_code == 403
     r = _http(client, viewer, "POST", "/api-keys", json={"name": "k", "use": "mcp:read"})
     assert r.status_code == 201 and r.json()["use"] == "mcp:read"
+    r = _http(client, viewer, "POST", "/api-keys", json={"name": "k", "use": "read"})
+    assert r.status_code == 201 and r.json()["use"] == "read"
     r = client.post(
         "/api/v1/api-keys",
         headers={"Authorization": f"Bearer {ADMIN}"},

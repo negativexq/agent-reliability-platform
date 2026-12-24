@@ -24,8 +24,10 @@ from agentrel_api.modules.deployments import service as deployments
 from agentrel_api.modules.evaluations import service as evaluations
 from agentrel_api.modules.gateways import health as gateway_health
 from agentrel_api.modules.identity import ending as key_ending
+from agentrel_api.modules.identity import throttle
 from agentrel_api.modules.judges import service as judges
 from agentrel_api.modules.monitoring import honey
+from agentrel_api.modules.monitoring import retention as check_retention
 from agentrel_api.modules.monitoring import service as monitoring
 from agentrel_api.modules.mutations import service as mutations
 from agentrel_api.modules.tracing import retention
@@ -42,7 +44,8 @@ class Handler:
 
 
 def handle_job_sweep(_: ClaimedJob) -> None:
-    """Deletes finished jobs past `job_retention_days`, one transaction per batch."""
+    """Deletes finished jobs past `job_retention_days`, one transaction per batch, and the counts of failed
+    sign-ins whose window is over."""
     days, total = get_settings().job_retention_days, 0
     while True:
         with session_scope() as db:
@@ -52,6 +55,8 @@ def handle_job_sweep(_: ClaimedJob) -> None:
             break
     if total:
         log.info("deleted %d finished jobs older than %d days", total, days)
+    with session_scope() as db:
+        throttle.prune(db)
 
 
 def handle_resume(_: ClaimedJob) -> None:
@@ -76,6 +81,7 @@ HANDLERS: dict[str, Handler] = {
     honey.JOB_KIND: Handler(honey.handle),
     "alert.deliver": Handler(alerts.handle_deliver, alerts.on_deliver_exhausted),
     "retention.sweep": Handler(retention.handle_sweep),
+    check_retention.JOB_KIND: Handler(check_retention.handle_sweep),
     "gateway.sweep": Handler(gateway_health.handle_sweep),
     key_ending.JOB_KIND: Handler(key_ending.handle_sweep),
     "jobs.sweep": Handler(handle_job_sweep),
@@ -93,6 +99,9 @@ def schedule_periodic(now: datetime | None = None) -> None:
     at = now or utcnow()
     with session_scope() as db:
         queue.enqueue(db, "retention.sweep", {}, dedupe_key=f"retention.sweep:{at:%Y-%m-%dT%H}")
+        queue.enqueue(
+            db, check_retention.JOB_KIND, {}, dedupe_key=f"{check_retention.JOB_KIND}:{at:%Y-%m-%dT%H}"
+        )
         queue.enqueue(db, key_ending.JOB_KIND, {}, dedupe_key=f"{key_ending.JOB_KIND}:{at:%Y-%m-%dT%H}")
         queue.enqueue(db, "jobs.sweep", {}, dedupe_key=f"jobs.sweep:{at:%Y-%m-%dT%H}")
         queue.enqueue(db, "audit.checkpoint", {}, dedupe_key=f"audit.checkpoint:{at:%Y-%m-%dT%H}")

@@ -193,6 +193,15 @@ Results: [docs/research/audit-chain.md](../../docs/research/audit-chain.md).
 
 Results and what they mean: [docs/guides/performance.md](../../docs/guides/performance.md).
 
+## Deleting old check results
+
+`check_retention.py` stores a million results of online checks and times the sweep that deletes the old ones, and what storing a
+new one takes meanwhile. It needs a database of its own whose name ends in `_perf` (its docstring says how to make one):
+
+```bash
+uv run python scripts/perf/check_retention.py --json scripts/perf/results/check-retention.json
+```
+
 ## Gateways that share sessions
 
 `shared_sessions.py` lets three gateway processes race for the one refund of each session, times what sharing costs, and kills the

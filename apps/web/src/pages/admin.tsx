@@ -215,7 +215,7 @@ const SETTINGS_NAV: { id: SettingsTab; label: string; icon: Icon; title: string;
   { id: "appearance", label: "Appearance", icon: PaintBrush, title: "Appearance", description: "How the console looks in this browser. Other browsers and other members keep their own choice." },
   { id: "workspace", label: "Workspace", icon: Buildings, title: "Workspace", description: "What this workspace holds and the limits the server enforces. Limits are set by the operator in the API's environment, not here." },
   { id: "personal-data", label: "Personal data", icon: IdentificationCard, title: "Personal data", description: "What the platform masks before it stores a trace or test result, or sends a prompt to a model provider. A matched value is replaced before it reaches either." },
-  { id: "retention", label: "Retention", icon: ClockCounterClockwise, title: "Retention and deletion", description: "How long production traces are kept, and deleting an end user's traces on request. Every change and deletion is recorded in the audit log." },
+  { id: "retention", label: "Retention", icon: ClockCounterClockwise, title: "Retention and deletion", description: "How long production traces and check results are kept, and deleting an end user's traces on request. Every change and deletion is recorded in the audit log." },
   { id: "connection", label: "API connection", icon: PlugsConnected, title: "API connection", description: "The server this console talks to. Stored in this browser only; other browsers keep their own." },
   { id: "keys", label: "API keys", icon: Key, title: "API keys", description: "Keys for CI pipelines, SDKs and agents. A key is shown once and never has more access than its member's role." },
   { id: "members", label: "Members", icon: UsersThree, title: "Members", description: "People with access to this workspace and their roles. Invite someone, change a role, send a password link or remove a member. You cannot change yourself: another admin does.", adminOnly: true },
@@ -397,6 +397,7 @@ function ConnectionForm() {
 /** What a key may do. None but the last can do what a person signs for (core/auth.py). */
 const KEY_USES = [
   { value: "api", option: "The API, by the member's role", short: "API, cannot sign", hint: "For scripts and services. It does what its member's role allows, except what a person signs for: it cannot approve a release, decide an approval, open the console, or change members, keys and gateways." },
+  { value: "read", option: "The API, read only", short: "API, read only", hint: "For a dashboard, a report or a script that only looks. It reads what a viewer can see, for every agent of the workspace, and changes nothing." },
   { value: "mcp:read", option: "MCP: read only", short: "MCP, read only", hint: "For a coding agent. It works on the MCP endpoint and opens nothing in the REST API." },
   { value: "mcp:write", option: "MCP: read, and the write tools", short: "MCP, write tools", hint: "For a coding agent you let save scenarios, start runs and handle findings. It works on the MCP endpoints only and can never approve a release." },
   { value: "ci", option: "CI: run evaluations and ask the gate", short: "CI", hint: "For a pipeline. It works as an engineer at most, and can never approve a release, sign in or make keys." },

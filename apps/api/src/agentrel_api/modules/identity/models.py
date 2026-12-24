@@ -18,6 +18,8 @@ class Workspace(IdMixin, CreatedMixin, Base):
     pii_policy: Mapped[dict] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
     # days production traces are kept (tracing/retention.py); NULL: until deleted
     trace_retention_days: Mapped[int | None] = mapped_column(Integer)
+    # days results of online checks are kept (monitoring/retention.py); NULL: for good
+    check_retention_days: Mapped[int | None] = mapped_column(Integer)
 
 
 class User(IdMixin, CreatedMixin, Base):
@@ -67,6 +69,15 @@ class ConsoleSession(IdMixin, CreatedMixin, Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # the browser's User-Agent at sign-in, so a person can tell their sessions apart; no IP address
     user_agent: Mapped[str | None] = mapped_column(String(300))
+
+
+class SignInFailures(Base):
+    """Failed sign-ins of one email or one address in the current window (identity/throttle.py)."""
+
+    __tablename__ = "sign_in_failures"
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)  # a hash: neither is kept in clear
+    failures: Mapped[int] = mapped_column(Integer)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class AccessLink(IdMixin, CreatedMixin, Base):

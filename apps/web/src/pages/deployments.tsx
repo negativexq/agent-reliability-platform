@@ -238,7 +238,7 @@ export function EnvironmentDetail() {
       {(e: any) => (
         <>
           <PageHeader crumbs={<Link to="/environments" className="hover:text-fg">Environments</Link>} title={e.name}
-            subtitle={<span className="flex flex-wrap items-center gap-2"><span>{e.kind}</span><Badge tone={e.gate === "release" ? "info" : "neutral"}>{e.gate === "release" ? "release gate" : "no gate"}</Badge>{e.promote_from && <span>promoted from {e.promote_from}</span>}<span>deploy role: {e.required_role}+</span><span>auto-rollback {e.auto_rollback ? "on" : "off"}</span></span>}
+            subtitle={<span className="flex flex-wrap items-center gap-2"><span>{e.kind}</span><Badge tone={e.gate === "release" ? "info" : "neutral"}>{e.gate === "release" ? "release gate" : "no gate"}</Badge>{e.promote_from && <span>promoted from {e.promote_from}</span>}<span>deploy role: {e.required_role}+</span><span>auto-rollback {e.auto_rollback ? "on" : "off"} after a deploy</span></span>}
             actions={<Button variant="primary" onClick={() => setOpen(true)}><Rocket size={13} /> Deploy</Button>} />
           <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
             <Panel title="Deployment history" pad={false}>
@@ -253,6 +253,7 @@ export function EnvironmentDetail() {
             <div className="space-y-4">
               <Panel title="Serving"><Serving d={e.active} />{e.active && <div className="mt-2"><Link className="text-info hover:underline" to={`/deployments/${e.active.id}`}>Open deployment →</Link></div>}</Panel>
               {e.gate === "release" && <><Requirement env={e} kind="policy" /><Requirement env={e} kind="tests" /></>}
+              <LaterRollback env={e} />
               <Panel title="Target (operator configuration)">
                 {e.target.missing ? <ErrorState error={new Error(`target ${e.target.name} is not configured on the server`)} /> : (
                   <KV items={[
@@ -314,6 +315,43 @@ function Requirement({ env, kind }: { env: any; kind: keyof typeof REQUIREMENTS 
       {me.data?.role === "admin"
         ? <div className="mt-3"><Button size="sm" onClick={change} disabled={save.isPending}>{on ? t.accept : t.require}</Button></div>
         : <p className="mt-2 text-xs text-faint">An admin can change this.</p>}
+      {save.error && <div className="mt-3"><ErrorState error={save.error} /></div>}
+    </Panel>
+  );
+}
+
+const WAITS = [15, 30, 60, 240];
+
+/** What happens to a version that has worked and stops working (ADR-0047). */
+function LaterRollback({ env }: { env: any }) {
+  const me = useMe();
+  const qc = useQueryClient();
+  const stored: number = env.rollback_after_minutes;
+  const save = useMutation({
+    meta: { success: "Saved when it rolls back" },
+    mutationFn: (minutes: number) => api(`/environments/${env.slug}`, { method: "PATCH", json: { rollback_after_minutes: minutes } }),
+    onSuccess: (data) => { qc.setQueryData(["environment", env.slug], (old: any) => ({ ...old, ...data })); qc.invalidateQueries({ queryKey: ["environments"] }); },
+  });
+  const value = save.isPending ? save.variables : stored;
+  const choices = WAITS.includes(value) || value === 0 ? WAITS : [...WAITS, value].sort((a, b) => a - b);
+  if (env.target.missing || !env.target.health_observable) return null;
+  return (
+    <Panel title="If it breaks later" actions={<Badge tone="neutral">{value ? "rolls back" : "reports"}</Badge>}>
+      <p className="text-muted">
+        {value
+          ? `A version that worked and then fails its health check for ${value} minutes is rolled back to the last healthy one, once.`
+          : "It is marked unhealthy and reported. Somebody decides whether to roll back."}
+      </p>
+      {me.data?.role === "admin" ? (
+        <div className="mt-3">
+          <Label>Roll back by itself</Label>
+          <Select value={String(value)} disabled={save.isPending} onChange={(ev) => save.mutate(Number(ev.target.value))} aria-label="Roll back by itself">
+            <option value="0">Never</option>
+            {choices.map((m) => <option key={m} value={String(m)}>After {m} minutes</option>)}
+          </Select>
+          <p className="mt-2 text-xs text-faint">If what broke is a database or a model provider, the older version needs it too.</p>
+        </div>
+      ) : <p className="mt-2 text-xs text-faint">An admin can change this.</p>}
       {save.error && <div className="mt-3"><ErrorState error={save.error} /></div>}
     </Panel>
   );

@@ -116,6 +116,7 @@ Future = documented, not exposed in UI until built.
 - [x] Masking in the agent: SDK `mask=`, OpenTelemetry `MaskingSpanExporter`
 - [x] Workspace personal-data policy: email, phone, custom RE2 rules
 - [x] Retention period for production traces, deletion per trace, end user or conversation
+- [x] Retention period for the results of online checks
 - [x] Business approvals API (four-eyes, expiry, single-use, audited) + UI
 - [x] Policy `security:` rules, risk-based templates; Security / Guardrails / Approvals UI
 - [ ] Promptfoo adapter (optional), Presidio PII adapter
@@ -143,7 +144,8 @@ Future = documented, not exposed in UI until built.
 - [x] Alert delivery (webhooks, e-mail, Slack) and notification rules (ADR-0019)
 - [x] Incidents grouping findings, with timeline and owner (ADR-0020)
 - [x] The health of a deployment is asked again every few minutes, with an alert
-- [ ] Roll back by itself when a deployment becomes unhealthy later (deferred)
+- [x] Roll back by itself when a deployment becomes unhealthy later, where an environment asks for it
+      ([ADR-0047](../adr/0047-going-back-by-itself-later.md))
 - [x] Monitoring dashboards per monitor (failure rate over time)
 
 ## Phase 7 — Hardening

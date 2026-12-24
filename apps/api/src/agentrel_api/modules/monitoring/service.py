@@ -839,8 +839,8 @@ def _decided_filter(m: Monitor) -> ColumnElement[bool]:
     )
 
 
-def _decided_query(m: Monitor, version_id: UUID, limit: int) -> Select[Any]:
-    """The newest decided results of one agent version, newest first. Results are never deleted,
+def decided_query(m: Monitor, version_id: UUID, limit: int) -> Select[Any]:
+    """The newest decided results of one agent version, newest first. There can be a million,
     so this must not read them all: `ix_online_evaluations_decided` has exactly this order."""
     return (
         select(
@@ -857,7 +857,7 @@ def _decided_query(m: Monitor, version_id: UUID, limit: int) -> Select[Any]:
 
 
 def _decided(db: Session, m: Monitor, version_id: UUID, limit: int) -> Sequence[Any]:
-    return db.execute(_decided_query(m, version_id, limit)).all()
+    return db.execute(decided_query(m, version_id, limit)).all()
 
 
 def _reference_version(db: Session, m: Monitor, version_id: UUID) -> UUID | None:

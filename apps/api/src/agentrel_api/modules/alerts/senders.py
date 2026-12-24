@@ -76,7 +76,8 @@ def _subject(payload: dict[str, Any]) -> str:
         return f"[AgentReliability] {sev} {i.get('ref', '')} {state}: {i.get('title', '')}"[:250]
     if d := payload.get("deployment"):
         where = f"{d.get('agent', {}).get('slug')} {d.get('version')} in {d.get('environment')}"
-        return f"[AgentReliability] HIGH deployment unhealthy: {where}"[:250]
+        what = "rolled back" if payload.get("event") == "deployment.rolled_back" else "unhealthy"
+        return f"[AgentReliability] HIGH deployment {what}: {where}"[:250]
     if k := payload.get("key"):
         return f"[AgentReliability] HIGH {key_title(k)}"[:250]
     f = payload.get("finding") or {}
@@ -92,8 +93,11 @@ def lines(payload: dict[str, Any]) -> list[str]:
         return _incident_lines(payload)
     if d := payload.get("deployment"):
         what = f"{d.get('agent', {}).get('slug')} {d.get('version')}"
+        back = payload.get("event") == "deployment.rolled_back"
         out = [
-            f"{what} serves {d.get('environment')} and is unhealthy",
+            f"{what} is being rolled back in {d.get('environment')}, by the platform itself"
+            if back
+            else f"{what} serves {d.get('environment')} and is unhealthy",
             f"Reason: {d.get('reason')}",
             f"Deployed: {d.get('deployed_at')}",
         ]

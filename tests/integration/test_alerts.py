@@ -118,6 +118,7 @@ def test_channels_and_rules_are_admin_only_and_validated(api, reviewer_api, rece
         "incident.opened",
         "incident.resolved",
         "deployment.unhealthy",
+        "deployment.rolled_back",
         "key.ending",
     }
 

@@ -74,17 +74,20 @@ def _audit(api, action):
 
 
 def test_only_an_admin_sets_how_long_traces_are_kept(api, reviewer_api):
-    assert api.get("/workspace/retention") == {"trace_retention_days": None}
+    kept = {"trace_retention_days": None, "check_retention_days": None}
+    assert api.get("/workspace/retention") == kept
     with pytest.raises(ApiError, match="403"):
         reviewer_api.put("/workspace/retention", {"trace_retention_days": 30})
     for bad in (0, 6, 3651):
         with pytest.raises(ApiError, match="422"):
             api.put("/workspace/retention", {"trace_retention_days": bad})
-    assert api.put("/workspace/retention", {"trace_retention_days": 30}) == {"trace_retention_days": 30}
-    assert reviewer_api.get("/workspace/retention") == {"trace_retention_days": 30}
+    assert api.put("/workspace/retention", {"trace_retention_days": 30}) == kept | {
+        "trace_retention_days": 30
+    }
+    assert reviewer_api.get("/workspace/retention") == kept | {"trace_retention_days": 30}
     (ev,) = _audit(api, "workspace.retention")
     assert ev["data"].items() >= {"trace_retention_days": 30}.items()
-    assert api.put("/workspace/retention", {"trace_retention_days": None}) == {"trace_retention_days": None}
+    assert api.put("/workspace/retention", {"trace_retention_days": None}) == kept
 
 
 def test_expired_production_traces_are_deleted_and_evidence_stays(api, worker, online):
