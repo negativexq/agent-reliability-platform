@@ -10,6 +10,10 @@ a member of another workspace cannot be invited. Someone removed from their work
 invited again. Setting a password through a link ends that person's other console sessions,
 since a reset usually means the old password is not safe.
 
+An admin also sees where a member is signed in and ends one of those sessions or all of them, for a laptop
+that was lost. That does not keep the person out: their password still works. A password link does it
+too, once it is used; removing the member does it for good.
+
 Admins also change a member's role and remove members. The workspace always keeps an admin, and
 nobody changes or removes themselves: another admin does it, so nobody locks the workspace out
 by a slip. Removing a member revokes their API keys, sessions and open links and clears their
@@ -40,7 +44,13 @@ from agentrel_api.modules.identity.models import (
     User,
     Workspace,
 )
-from agentrel_api.modules.identity.router import _open_session, _refuse_foreign_origin, _session_out
+from agentrel_api.modules.identity.router import (
+    _open_session,
+    _refuse_foreign_origin,
+    _session_out,
+    active_sessions,
+    sessions_out,
+)
 
 router = APIRouter(tags=["identity"])
 admin = require("admin", person=True)  # who is a member decides who can sign
@@ -199,6 +209,49 @@ def _member(db: Session, p: Principal, email: str) -> tuple[User, Membership]:
     if row is None:
         raise NotFound("no member with this email")
     return row[0], row[1]
+
+
+def _member_seen(db: Session, p: Principal, email: str) -> User:
+    user = db.scalar(
+        select(User)
+        .join(Membership, Membership.user_id == User.id)
+        .where(func.lower(User.email) == email.strip().lower(), Membership.workspace_id == p.workspace_id)
+    )
+    if user is None:
+        raise NotFound("no member with this email")
+    return user
+
+
+@router.get("/members/{email}/sessions")
+def member_sessions(
+    email: str, p: Principal = Depends(admin), db: Session = Depends(get_db)
+) -> list[dict[str, Any]]:
+    """Where a member is signed in: sessions that can still be used, newest first."""
+    return sessions_out(db, p, _member_seen(db, p, email).id)
+
+
+@router.delete("/members/{email}/sessions")
+def end_member_sessions(
+    email: str, session_id: UUID | None = None, p: Principal = Depends(admin), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    """Signs a member out everywhere, or out of one session. The caller's own are at `/auth/sessions`."""
+    user = _member_seen(db, p, email)
+    if user.id == p.user_id:
+        raise ValidationFailed("End your own sessions under Settings, Account.")
+    query = active_sessions(p.workspace_id, user.id)
+    if session_id is not None:
+        query = query.where(ConsoleSession.id == session_id)
+    rows = db.scalars(query.with_for_update()).all()
+    if session_id is not None and not rows:
+        raise NotFound("session not found, or it has ended")
+    now = utcnow()
+    for r in rows:
+        r.revoked_at = now
+    if rows:
+        ids = [str(r.id) for r in rows]
+        record(db, p, "member.sessions_end", "user", user.id, data={"email": user.email, "sessions": ids})
+    db.commit()
+    return {"ok": True, "revoked": len(rows)}
 
 
 def _keep_an_admin(db: Session, p: Principal, leaving: Membership) -> None:

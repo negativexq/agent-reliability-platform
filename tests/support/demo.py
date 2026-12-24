@@ -1,6 +1,7 @@
 """Routes httpx requests to the in-process demo apps by port (no sockets needed)."""
 
 import asyncio
+import re
 import tempfile
 from pathlib import Path
 
@@ -156,3 +157,19 @@ def chaos_adapter_config(variant: str = "v4-resilient") -> dict:
         "targets": CHAOS_TARGETS,
     }
     return cfg
+
+
+class Once:
+    """The API for `demo.setup`, with scenarios that say to run once. A run that repeats a test less often
+    than it says is not what a reviewer read, and three times each is slow where repeats are not the point."""
+
+    def __init__(self, api):
+        self._api = api
+
+    def __getattr__(self, name):
+        return getattr(self._api, name)
+
+    def put(self, path, body=None, **kw):
+        if path == "/scenarios" and body:
+            body = {**body, "yaml": re.sub(r"\brepeat: *\d+", "repeat: 1", body["yaml"])}
+        return self._api.put(path, body, **kw)

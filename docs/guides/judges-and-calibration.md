@@ -160,3 +160,7 @@ judges:
 ```
 
 See [policy-spec.md](policy-spec.md#judges) for the rule outcomes.
+
+Calibration says that a judge agrees with people. It does not say that a second person has read it: a lower pass mark
+can agree well enough. Environments that take only approved tests therefore ask that a reviewer approves the version that graded, on the judge's
+page ([how](deployments.md#a-policy-and-tests-a-second-person-has-read)).

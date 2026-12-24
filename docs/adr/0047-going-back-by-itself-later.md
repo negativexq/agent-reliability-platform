@@ -22,7 +22,8 @@ A version is then rolled back when all of these hold:
   the time over.
 - **Somebody looked.** An engine that does not answer or a targets file that changed says nothing about the version, so it does
   not count.
-- **It is still the platform's container.** If somebody at the machine put another one in its place, it is left alone.
+- **It is still the platform's container, and nobody stopped it.** If somebody at the machine put another one in its place or stopped
+  it, it is left alone.
 - **No other deployment is on its way** to the environment. The platform waits and looks again.
 
 It is tried **once per outage**, and a version that an automatic rollback brought back is **never rolled back by itself again**. If
@@ -36,16 +37,27 @@ goes to the channels whose rules ask for it, also for the rollback right after a
 
 - After an outage of something else, the older version serves until somebody deploys the newer one again. That is the price, and why it
   is off unless asked for.
-- A machine that restarts leaves its containers stopped (`--restart no`). With a period set, the platform then starts the older
-  version, not the one that ran.
+- A machine that restarted left its containers stopped, and the platform would then have started the older version. Fixed the same
+  day, see "Starting again" below.
 - With a look every five minutes, fewer than ten minutes makes no difference: three looks take that long.
 
 ## Alternatives
 
 - **On for everybody.** It would change what serves in production on an update nobody read about.
-- **Start the same version again first.** It would help with a leak and a restarted machine. It also hides a version that dies every
-  hour. Worth its own setting if somebody needs it.
+- **Let the platform start the same version again first.** The engine does that itself, sooner and also while the platform is down.
 - **Ask whether other environments are down too**, as a sign of a shared cause. Test and production rarely share a database, so
   it would be wrong exactly when it matters.
 - **Go by the failure rate of the monitor.** It says more about the agent than a health check. It also needs hours of traffic, and a
   finding already tells a person. Not done here.
+
+## Starting again (added 2026-12-24)
+
+A container now runs with `--restart unless-stopped`: the Docker engine starts it again when it ends or when the machine comes back.
+One that somebody stopped stays stopped.
+
+The danger was a version that dies every hour and looks healthy at every look. So the platform reads the engine's restart
+count at each look and writes an event on the deployment whenever it grew. A new container that ended three times before it answered once is `UNHEALTHY`
+at once, and the rollback right after a deploy works as before.
+
+Containers from before this change keep the old setting until the next deployment. For one of them:
+`docker update --restart unless-stopped <container>`.

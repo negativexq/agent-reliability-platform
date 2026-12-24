@@ -1673,6 +1673,18 @@ Checks: full pytest and 14 browser tests pass; CI green through 7b4b09f.
   default, after a time and three failed looks in a row, once per outage.
 - **A read-only API key** (`read`, ADR-0032): it reads what a viewer can. A test tries every route that changes something with it.
 
+## Five more gaps closed (2026-12-24)
+
+- **Approved tests include the LLM judges, the repeats and the baseline** (migration 0057, [ADR-0036](docs/adr/0036-tests-a-reviewer-has-read.md)).
+  Production environments that ask for approved tests ask for approved judges from the update on.
+- **The Docker engine starts an agent's container again** when it ended or the machine restarted, and each time is an event on the deployment
+  ([ADR-0047](docs/adr/0047-going-back-by-itself-later.md)). Tried with a real container. An engine that does not answer is no longer taken for one without a container.
+- **Many alerts at once are one message** in Slack and e-mail, after 10 in 10 minutes (migration 0058, [ADR-0019](docs/adr/0019-alert-delivery.md)).
+  Small ones never hold back a critical one, and a webhook still gets every event.
+- **One key or session cannot take the API from the others** ([ADR-0048](docs/adr/0048-one-caller-cannot-take-the-api.md)). Beside a key with 40 clients
+  a page took 510 ms (p50), and 41 ms with four requests at once per caller; the busy key was as fast as before.
+- **An admin sees and ends a member's sessions** ([ADR-0026](docs/adr/0026-console-sessions.md)).
+
 ## Next recommended step
 
 Phase 6 is done. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Tool gateway (ADR-0021) stages 1 to 5 are done, with invariant tests over the receipt rules; its freeze ended on 2026-12-22. Identity (ADR-0034): stage 1, the verified user, stage 2, the chain of delegation, stage 3, the policy as Cedar, and stage 4, risk across a session, are done. A Presidio adapter (names, addresses) stays in the backlog. Agent contract v0 (ADR-0022) covers two tools of the demo agent (`execute_refund`, `cancel_order`), with policy and contract-aware trace mutation. Next for it: an agent whose planner is an LLM (trip desk), where the phrases must be understood rather than parsed.

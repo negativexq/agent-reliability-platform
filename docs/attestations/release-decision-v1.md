@@ -28,7 +28,7 @@ platform deploys by (`{"sha256": "…"}`), not a registry manifest digest.
 | `release` | `id`, `name`, and `decisionId`: the decision this statement signs. |
 | `agent` | `slug` and `version`. |
 | `policy` | `slug`, `version` and `digest` of the policy version applied, and `approvedAt`: when a reviewer had approved that version, or null when nobody had at the time of the decision. Decisions from before 2026-12-23 do not have the field. |
-| `tests` | `runs`: how many evaluation runs the decision rests on; `approved`: how many of them ran only tests that a reviewer had approved at the time of the decision. Decisions from before 2026-12-23 do not have the field. |
+| `tests` | `runs`: how many evaluation runs the decision rests on; `approved`: how many of them ran only tests that a reviewer had approved at the time of the decision, as often as the tests say. With LLM judges also `judges`, how many versions graded, and `judgesApproved`, how many of those a reviewer had approved. Decisions from before 2026-12-23 do not have the field. |
 | `withdrawal` | `id` and `at` of the last withdrawal of the artifact when this was decided, or null. A withdrawal with another id takes this decision back (below). |
 | `evidence` | `digest` of the evidence document (`GET /releases/{id}/evidence`) and the gate's `fingerprint`, which reviews are bound to. |
 | `rules` | Every rule with its `status` (`PASS`, `FAIL`, `MISSING_EVIDENCE`, `INCONCLUSIVE`, `NOT_APPLICABLE`). |

@@ -7,9 +7,13 @@ import { testChanges } from "../lib/policyDiff";
 import { ApprovalBadge } from "./PolicyApproval";
 import { Button, confirmAction, ErrorState, Query, Textarea } from "./ui";
 
+/** The page where a release's tests, or a judge that graded them, are read. */
+export const testHref = (t: any) =>
+  t.kind === "suite" ? `/suites?review=${t.id}` : t.kind === "judge" ? (t.id ? `/judges/${t.id}?version=${t.version_id}` : "/judges") : `/datasets/${t.id}`;
+
 /** Whether a reviewer read what a suite runs or what a dataset version holds, what is new since then, and
  *  the buttons to approve it or take an approval back (ADR-0036). `path` is `/test-suites/{id}` or
- *  `/dataset-versions/{id}`. */
+ *  `/dataset-versions/{id}`, or `/judge-versions/{id}` for an LLM judge. */
 export function TestApproval({ path }: { path: string }) {
   const q = useQuery({ queryKey: ["test-approval", path], queryFn: () => api(`${path}/approval`) });
   return <Query q={q}>{(s: any) => <State key={s.digest} path={path} state={s} />}</Query>;
@@ -19,19 +23,19 @@ function State({ path, state: s }: { path: string; state: any }) {
   const me = useQuery({ queryKey: ["me"], queryFn: () => api("/me"), staleTime: 60_000 });
   const qc = useQueryClient();
   const [comment, setComment] = useState("");
-  const suite = s.kind === "suite";
+  const suite = s.kind === "suite", judge = s.kind === "judge";
   const what = suite ? "this suite" : `version ${s.version}`;
   const decide = useMutation({
-    meta: { success: (d: any) => (d.approval ? "Tests approved" : "Approval withdrawn") },
+    meta: { success: (d: any) => (!d.approval ? "Approval withdrawn" : d.kind === "judge" ? "Judge version approved" : "Tests approved") },
     mutationFn: ({ verdict, digest }: { verdict: "approve" | "withdraw"; digest: string }) =>
       post(`${path}/approval`, { verdict, comment, ...(suite ? { digest } : {}) }),
     onSuccess: () => {
       setComment("");
-      for (const key of ["test-approval", "suites", "dataset", "release"]) qc.invalidateQueries({ queryKey: [key] });
+      for (const key of ["test-approval", "suites", "dataset", "judge", "judges", "release"]) qc.invalidateQueries({ queryKey: [key] });
     },
   });
   const withdraw = async (digest: string) => {
-    if (await confirmAction({ title: "Withdraw the approval?", body: "Environments that ask for approved tests refuse the next deployment of a release decided on these tests. What runs now keeps running.", confirmLabel: "Withdraw" })) decide.mutate({ verdict: "withdraw", digest });
+    if (await confirmAction({ title: "Withdraw the approval?", body: `Environments that ask for approved tests refuse the next deployment of a release decided on ${judge ? "its verdicts" : "these tests"}. What runs now keeps running.`, confirmLabel: "Withdraw" })) decide.mutate({ verdict: "withdraw", digest });
   };
   const reviewer = !!me.data && ["reviewer", "admin"].includes(me.data.role);
   const author = !!me.data && s.authors.includes(me.data.email);
@@ -39,7 +43,7 @@ function State({ path, state: s }: { path: string; state: any }) {
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-3">
-        <span className="font-medium">{s.count} {suite ? (s.count === 1 ? "scenario" : "scenarios") : s.count === 1 ? "item" : "items"}</span>
+        <span className="font-medium">{judge ? `Version ${s.version}` : <>{s.count} {suite ? (s.count === 1 ? "scenario" : "scenarios") : s.count === 1 ? "item" : "items"}</>}</span>
         <ApprovalBadge approval={s.approval} />
       </div>
       {s.approval ? (
@@ -52,7 +56,7 @@ function State({ path, state: s }: { path: string; state: any }) {
         </>
       ) : (
         <>
-          <p className="text-muted">No reviewer has approved {suite ? "what this suite runs now" : what}. An environment that asks for approved tests refuses releases decided on it.</p>
+          <p className="text-muted">No reviewer has approved {suite ? "what this suite runs now" : what}. An environment that asks for approved tests refuses releases {judge ? "that it graded" : "decided on it"}.</p>
           {s.base ? (
             <div className="space-y-2">
               <div className="text-[12.5px] font-medium">New since {s.base.reviewer} read {suite ? "it" : `version ${s.base.version}`} <span className="font-normal whitespace-nowrap text-faint">· {ago(s.base.at)}</span></div>

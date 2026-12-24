@@ -8,6 +8,7 @@ import pytest
 from agentrel_api.core.db import session_scope, utcnow
 from agentrel_api.models import Deployment
 from agentrel_api.modules.deployments import service
+from agentrel_api.modules.deployments.adapters.base import DeployError
 from agentrel_api.workers.queue import ClaimedJob
 from agentrel_cli.client import ApiError
 from sqlalchemy import select
@@ -181,3 +182,38 @@ def test_a_deployment_on_its_way_is_not_crossed(api, worker, serving, look):
         assert datetime.fromisoformat(dep.details["unhealthy"]["since"]) < utcnow() - timedelta(minutes=59)
     worker.drain()
     assert _version(api.get(ENV)["active"]) == "5.0.0"
+
+
+def test_a_container_somebody_stopped_is_left_alone(api, serving, look):
+    _after(api, 30)
+    FakeDockerAdapter.unhealthy = {DIGESTS["5.1.1"]}
+    FakeDockerAdapter.seen = {"stopped": True}
+    dep = look(5, minutes=60)
+    assert _version(dep) == "5.1.1" and dep["status"] == "UNHEALTHY"
+
+
+def test_an_engine_that_does_not_answer_says_nothing_about_the_version(api, serving, worker):
+    _after(api, 30)
+    active = api.get(ENV)["active"]["id"]
+    FakeDockerAdapter.silent = True
+    what = {"deployment_id": active, "periodic": True}
+    job = ClaimedJob(active, "deployment.health", what, 3, 3, "w")
+    with pytest.raises(DeployError) as e:
+        service.handle_health(job)
+    service.on_health_exhausted(job, str(e.value))
+    dep = api.get(f"/deployments/{active}")
+    assert dep["status"] == "UNHEALTHY" and "did not answer" in dep["events"][-1]["reason"]
+    assert "unhealthy" not in dep["details"]  # no time runs against the version
+    FakeDockerAdapter.silent = False
+    service.handle_health(job)
+    assert api.get(f"/deployments/{active}")["status"] == "HEALTHY"
+
+
+def test_a_container_that_keeps_ending_is_said_although_it_answers(api, serving, look):
+    def said(dep):
+        return [e["reason"] for e in api.get(f"/deployments/{dep['id']}")["events"] if "ended" in e["reason"]]
+
+    for restarts, events in ((0, 0), (1, 1), (1, 1), (3, 2), (0, 2), (1, 3)):  # 0 again: started by hand
+        FakeDockerAdapter.seen = {"restarts": restarts}
+        assert len(said(look())) == events, restarts
+    assert said(look())[0].endswith("again once since the last look")

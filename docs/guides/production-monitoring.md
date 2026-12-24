@@ -266,6 +266,10 @@ signing key ends (in the last quarter of a life shorter than eight weeks) and ag
 finding do not alert again; a recurrence after resolution is a new finding and alerts. One
 event reaches a channel once, even when several rules match it.
 
+When many come at once, Slack and e-mail get the first 10 in 10 minutes, and the rest as one message with the count
+and the 20 most severe. Only alerts at least as severe count toward the 10, so small ones do not hold back a critical one. The history
+shows each of them as `grouped`. A webhook gets every event.
+
 Credentials never go into the database. They are secret references resolved from the server
 environment (`secret:NAME` reads `AGENTREL_SECRET_NAME`):
 
@@ -276,6 +280,7 @@ environment (`secret:NAME` reads `AGENTREL_SECRET_NAME`):
 |---|---|---|
 | `AGENTREL_ALLOWED_ALERT_HOSTS` | `localhost,127.0.0.1,hooks.slack.com` | hosts alerts may reach; `*.example.com` allowed |
 | `AGENTREL_ALERT_MAX_ATTEMPTS` | `6` | tries per delivery (3–10) before it is marked failed |
+| `AGENTREL_ALERT_BURST`, `AGENTREL_ALERT_BURST_MINUTES` | `10`, `10` | alerts a Slack or e-mail channel gets within that many minutes before the rest becomes one message; `0` alerts: never |
 | `AGENTREL_ALERT_TIMEOUT_S` | `10` | per request or SMTP session |
 | `AGENTREL_CONSOLE_URL` | `http://localhost:5173` | base of the finding link in messages and of the links in MCP replies |
 | `AGENTREL_SMTP_HOST`, `_PORT`, `_USERNAME`, `_PASSWORD`, `_STARTTLS`, `_FROM` | port 587, STARTTLS on | SMTP relay for e-mail channels |

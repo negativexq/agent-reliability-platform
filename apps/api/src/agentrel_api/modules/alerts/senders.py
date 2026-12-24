@@ -61,6 +61,12 @@ def key_title(k: dict[str, Any]) -> str:
     return f"{k.get('what')} {k.get('name')} ends on {str(k.get('ends_at'))[:10]}"
 
 
+def digest_title(d: dict[str, Any]) -> str:
+    by = d["severities"]  # the database keeps no order
+    many = ", ".join(f"{by[s]} {s}" for s in ("critical", "high", "medium", "low") if s in by)
+    return f"{d['count']} more alert{'s'[: d['count'] != 1]}" + (f": {many}" if many else "")
+
+
 def subject(payload: dict[str, Any]) -> str:
     """One line: a name with a line break in it would end an e-mail's header."""
     return " ".join(_subject(payload).split())
@@ -69,6 +75,8 @@ def subject(payload: dict[str, Any]) -> str:
 def _subject(payload: dict[str, Any]) -> str:
     if payload.get("event") == "alert.test":
         return "[AgentReliability] Test alert"
+    if payload.get("digest"):
+        return f"[AgentReliability] {digest_title(payload['digest'])}"
     if payload.get("incident"):
         i = payload["incident"]
         state = "resolved" if payload.get("event") == "incident.resolved" else "opened"
@@ -89,6 +97,8 @@ def _subject(payload: dict[str, Any]) -> str:
 def lines(payload: dict[str, Any]) -> list[str]:
     if payload.get("event") == "alert.test":
         return ["This is a test alert from AgentReliability. The channel works."]
+    if g := payload.get("digest"):
+        return _digest_lines(g, payload.get("url"))
     if payload.get("incident"):
         return _incident_lines(payload)
     if d := payload.get("deployment"):
@@ -129,6 +139,17 @@ def lines(payload: dict[str, Any]) -> list[str]:
     if payload.get("url"):
         out.append(payload["url"])
     return out
+
+
+def _digest_lines(g: dict[str, Any], url: str | None) -> list[str]:
+    out = [f"Many alerts came at once, so these are in one message. The first was at {g['since']}."]
+    for a in g["alerts"]:
+        verb = str(a["event"]).partition(".")[2].replace("_", " ")
+        # one line each: a long title must not push the others out of the message
+        out.append(f"{str(a['severity']).upper()} {verb}: {' '.join(str(a['title']).split())[:100]}")
+    if (rest := g["count"] - len(g["alerts"])) > 0:
+        out.append(f"and {rest} more")
+    return [*out, url] if url else out
 
 
 def _incident_lines(payload: dict[str, Any]) -> list[str]:

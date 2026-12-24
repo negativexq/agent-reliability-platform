@@ -1,16 +1,18 @@
 """Alert channels, rules and delivery (ADR-0019).
 
 `emit()` runs inside the transaction that changes the resource (outbox): it writes one
-delivery per matching channel and enqueues the job that sends it.
+delivery per matching channel and enqueues the job that sends it. What people read (Slack, e-mail)
+is kept readable: after `alert_burst` messages in a window the rest of it becomes one, the digest.
 """
 
 import logging
 import re
+from datetime import timedelta
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -20,7 +22,14 @@ from agentrel_api.core.config import get_settings
 from agentrel_api.core.db import session_scope, utcnow
 from agentrel_api.core.errors import Conflict, NotFound, ValidationFailed
 from agentrel_api.modules.alerts.models import AlertChannel, AlertDelivery, AlertRule
-from agentrel_api.modules.alerts.senders import SECRET_REF, DeliveryError, check_alert_url, key_title, send
+from agentrel_api.modules.alerts.senders import (
+    SECRET_REF,
+    DeliveryError,
+    check_alert_url,
+    digest_title,
+    key_title,
+    send,
+)
 from agentrel_api.modules.audit.service import record
 from agentrel_api.workers import queue
 from agentrel_api.workers.queue import ClaimedJob
@@ -37,6 +46,8 @@ EVENTS = {
     "deployment.rolled_back": "The platform rolled a deployment back by itself",
     "key.ending": "An API key or a gateway's signing key ends within two weeks, and again on its last day",
 }
+DIGEST = "alert.digest"
+DIGEST_LINES = 20  # the most severe; the rest is a number and a link
 SEVERITIES = ("low", "medium", "high", "critical")
 SLUG = r"^[a-z0-9][a-z0-9\-]{1,63}$"
 EMAIL = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$")
@@ -199,6 +210,7 @@ def delivery_out(d: AlertDelivery, channels: dict[UUID, AlertChannel]) -> dict[s
         "severity": d.severity,
         "title": subject_title(d.payload),
         "status": d.status,
+        "digest_id": d.digest_id,
         "attempts": d.attempts,
         "last_error": d.last_error,
         "response_status": d.response_status,
@@ -211,6 +223,8 @@ def delivery_out(d: AlertDelivery, channels: dict[UUID, AlertChannel]) -> dict[s
 def subject_title(payload: dict[str, Any]) -> str:
     if payload.get("event") == "alert.test":
         return "Test alert"
+    if payload.get("event") == DIGEST:
+        return digest_title(payload["digest"]) if payload.get("digest") else "More alerts, being collected"
     if payload.get("incident"):
         i = payload["incident"]
         return f"{i.get('ref', '')} {i.get('title', '')}".strip()
@@ -338,7 +352,9 @@ def _rank(sev: str | None) -> int:
     return SEVERITIES.index(sev) if sev in SEVERITIES else -1
 
 
-def _enqueue(db: Session, delivery_id: UUID, workspace_id: UUID, suffix: str = "") -> None:
+def _enqueue(
+    db: Session, delivery_id: UUID, workspace_id: UUID, suffix: str = "", delay_s: float = 0
+) -> None:
     queue.enqueue(
         db,
         "alert.deliver",
@@ -347,7 +363,90 @@ def _enqueue(db: Session, delivery_id: UUID, workspace_id: UUID, suffix: str = "
         dedupe_key=f"alert:{delivery_id}{suffix}",
         max_attempts=get_settings().alert_max_attempts,
         priority=50,  # ahead of evaluation work: alerts are time-sensitive
+        delay_s=delay_s,
     )
+
+
+def _digest_for(db: Session, channel_id: UUID, workspace_id: UUID, severity: str | None) -> UUID | None:
+    """The message this alert goes out with, when the channel had its share of them; else None. Counted
+    are those at least as severe, so many small ones never hold back a critical one."""
+    s = get_settings()
+    if not s.alert_burst:
+        return None
+    now, window = utcnow(), timedelta(minutes=s.alert_burst_minutes)
+    sent = select(func.count()).where(
+        AlertDelivery.channel_id == channel_id,
+        AlertDelivery.created_at > now - window,
+        AlertDelivery.status != "grouped",
+        AlertDelivery.event_type.not_in((DIGEST, "alert.test")),
+    )
+    if severity:
+        sent = sent.where(AlertDelivery.severity.in_(SEVERITIES[_rank(severity) :]))
+    if (db.scalar(sent) or 0) < s.alert_burst:
+        return None
+    # The lock is shared among those who add to it and keeps `_collect` out until they commit
+    waiting = (
+        select(AlertDelivery.id)
+        .where(
+            AlertDelivery.channel_id == channel_id,
+            AlertDelivery.event_type == DIGEST,
+            AlertDelivery.created_at > now - 2 * window,  # one whose job is lost must not take them all
+            AlertDelivery.attempts == 0,
+        )
+        .order_by(AlertDelivery.created_at)
+        .limit(1)
+        .with_for_update(read=True, key_share=True)
+    )
+    if (found := db.scalar(waiting)) is not None:
+        return found
+    digest = AlertDelivery(
+        id=uuid4(),
+        workspace_id=workspace_id,
+        channel_id=channel_id,
+        event_type=DIGEST,
+        resource_type="alert_channel",
+        resource_id=str(channel_id),
+        payload={"schema": "agentrel.alert.v1", "event": DIGEST, "occurred_at": now.isoformat()},
+        status="queued",
+        attempts=0,
+        created_at=now,
+        updated_at=now,
+    )
+    digest.event_id = f"{DIGEST}:{digest.id}"
+    db.add(digest)
+    db.flush()
+    _enqueue(db, digest.id, workspace_id, delay_s=window.total_seconds())
+    return digest.id
+
+
+def _collect(db: Session, d: AlertDelivery) -> None:
+    """What the digest says, once: a retry sends the same."""
+    if d.event_type != DIGEST or d.payload.get("digest"):
+        return
+    rows = db.scalars(
+        select(AlertDelivery).where(AlertDelivery.digest_id == d.id).order_by(AlertDelivery.created_at)
+    ).all()
+    worst = sorted(rows, key=lambda r: -_rank(r.severity))  # stable: the oldest first among equals
+    d.severity = worst[0].severity if worst else None
+    d.payload = {
+        **d.payload,
+        "event_id": d.event_id,
+        "digest": {
+            "count": len(rows),
+            "severities": {s: n for s in SEVERITIES if (n := sum(r.severity == s for r in rows))},
+            "since": rows[0].created_at.isoformat() if rows else None,
+            "alerts": [
+                {
+                    "event": r.event_type,
+                    "severity": r.severity,
+                    "title": subject_title(r.payload),
+                    "url": r.payload.get("url"),
+                }
+                for r in worst[:DIGEST_LINES]
+            ],
+        },
+        "url": f"{get_settings().console_url.rstrip('/')}/alerts",
+    }
 
 
 def emit(
@@ -364,8 +463,8 @@ def emit(
 ) -> int:
     """Writes one delivery per channel that a rule routes this event to; returns how many.
     Runs in the caller's transaction: the alert exists only if the change commits."""
-    rules = db.scalars(
-        select(AlertRule)
+    found = db.execute(
+        select(AlertRule, AlertChannel.kind)
         .join(AlertChannel, AlertChannel.id == AlertRule.channel_id)
         .where(
             AlertRule.workspace_id == workspace_id,
@@ -374,6 +473,7 @@ def emit(
         )
         .order_by(AlertRule.created_at)
     ).all()
+    rules, kinds = [r for r, _ in found], {r.channel_id: kind for r, kind in found}
     event_id = f"{event_type}:{resource_id}" + (f":{occurrence}" if occurrence else "")
     body = {
         "schema": "agentrel.alert.v1",
@@ -392,6 +492,9 @@ def emit(
             continue
         seen.add(r.channel_id)
         now = utcnow()
+        # a program that reads a webhook wants every event, one by one
+        people = kinds[r.channel_id] != "webhook"
+        digest = _digest_for(db, r.channel_id, workspace_id, severity) if people else None
         delivery_id = db.execute(
             insert(AlertDelivery)
             .values(
@@ -405,7 +508,8 @@ def emit(
                 resource_id=str(resource_id),
                 severity=severity,
                 payload=body,
-                status="queued",
+                status="grouped" if digest else "queued",
+                digest_id=digest,
                 attempts=0,
                 created_at=now,
                 updated_at=now,
@@ -413,7 +517,7 @@ def emit(
             .on_conflict_do_nothing(index_elements=["channel_id", "event_id"])
             .returning(AlertDelivery.id)
         ).scalar()
-        if delivery_id is not None:
+        if delivery_id is not None and digest is None:
             _enqueue(db, delivery_id, workspace_id)
     return len(seen)
 
@@ -517,8 +621,12 @@ def handle_deliver(job: ClaimedJob) -> None:
     the attempt after it sent, nor stop that attempt's retries."""
     delivery_id = UUID(job.payload["delivery_id"])
     with session_scope() as db:
-        d = db.get(AlertDelivery, delivery_id)
+        d = db.get(AlertDelivery, delivery_id, with_for_update=True)
         if d is None or d.status == "sent":
+            return
+        _collect(db, d)
+        if d.payload.get("digest", {}).get("count") == 0:
+            db.delete(d)  # made for an event that had been written before
             return
         c = db.get(AlertChannel, d.channel_id)
         d.attempts, d.updated_at = d.attempts + 1, utcnow()

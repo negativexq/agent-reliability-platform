@@ -9,6 +9,7 @@ from agentrel_api.core.db import utcnow
 from agentrel_api.models import ApiKey, ConsoleSession, SignInFailures
 from agentrel_api.modules.identity import router as identity
 from agentrel_api.modules.identity import throttle
+from agentrel_cli.client import ApiError
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
@@ -417,3 +418,61 @@ def test_ending_sessions_is_audited(new_client, api):
     got = {e["action"]: e.get("data") for e in events}
     assert got["auth.session_revoke"] == {"session": phone_id}
     assert got["auth.sign_out_everywhere"] == {"sessions": 1}
+
+
+# ------------------------------------------------------------------ an admin, and somebody else's sessions
+
+
+def _reviewer_browser(new_client, api, ua):
+    token = api.post("/members/reviewer@agentrel.local/password-link")["token"]
+    c = new_client()
+    c.headers["User-Agent"] = ua
+    body = {"token": token, "password": "a long enough passphrase"}
+    r = c.post("/api/v1/auth/access-links/accept", json=body, headers={"Origin": CONSOLE})
+    assert r.status_code == 200, r.text
+    return c
+
+
+def test_an_admin_ends_a_members_sessions(new_client, api, reviewer_api):
+    path = "/members/Reviewer@agentrel.local/sessions"
+    lost = _reviewer_browser(new_client, api, "lost laptop")
+    desk = new_client()
+    desk.headers["User-Agent"] = "desk"
+    body = {"email": "reviewer@agentrel.local", "password": "a long enough passphrase"}
+    assert desk.post("/api/v1/auth/sign-in", json=body, headers={"Origin": CONSOLE}).status_code == 200
+
+    seen = api.get(path)
+    assert [s["user_agent"] for s in seen] == ["desk", "lost laptop"] and not any(s["current"] for s in seen)
+    assert all("token" not in k for s in seen for k in s)
+    gone = seen[1]["id"]
+    assert api.request("DELETE", f"{path}?session_id={gone}") == {"ok": True, "revoked": 1}
+    assert lost.get("/api/v1/me").status_code == 401 and desk.get("/api/v1/me").status_code == 200
+    with pytest.raises(ApiError, match="404"):  # it has ended already
+        api.request("DELETE", f"{path}?session_id={gone}")
+    assert api.request("DELETE", path)["revoked"] == 1 and api.request("DELETE", path)["revoked"] == 0
+    assert desk.get("/api/v1/me").status_code == 401 and api.get(path) == []
+    assert reviewer_api.get("/me")["email"]  # keys are another matter
+
+    events = api.get("/audit-events?action=member.sessions_end")["items"]
+    assert [e["data"]["sessions"] for e in events] == [[seen[0]["id"]], [gone]]
+
+
+def test_who_may_see_and_end_a_members_sessions(new_client, api, reviewer_api, sql):
+    laptop = _browser(new_client, "laptop")
+    mine, admins = (
+        laptop.get("/api/v1/auth/sessions").json()[0]["id"],
+        "/members/admin@agentrel.local/sessions",
+    )
+    for method in ("GET", "DELETE"):
+        with pytest.raises(ApiError, match="403"):
+            reviewer_api.request(method, admins)
+        with pytest.raises(ApiError, match="404"):
+            api.request(method, "/members/nobody@agentrel.local/sessions")
+    with pytest.raises(ApiError, match="Settings, Account"):
+        api.request("DELETE", admins)
+    with pytest.raises(ApiError, match="404"):  # a session of somebody else than the path says
+        api.request("DELETE", f"/members/reviewer@agentrel.local/sessions?session_id={mine}")
+    key = api.post("/api-keys", {"name": "tools", "use": "api"})["key"]
+    r = laptop.get(f"/api/v1{admins}", headers={"Authorization": f"Bearer {key}"})
+    assert r.status_code == 403  # a key for tools does not decide who is in
+    assert laptop.get("/api/v1/me").status_code == 200

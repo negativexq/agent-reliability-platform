@@ -16,6 +16,7 @@ from agentrel_api.core.body_text import storable_request
 from agentrel_api.core.config import check_production, get_settings
 from agentrel_api.core.db import get_engine
 from agentrel_api.core.errors import AppError, error_response
+from agentrel_api.core.fair_use import FairUse
 from agentrel_api.core.logging import configure_logging, correlation_id
 from agentrel_api.core.text import quoted
 from agentrel_api.modules import overview
@@ -79,6 +80,7 @@ def create_app() -> FastAPI:
     )
     # added before CORS, so inside it: the console can read the refusal
     app.add_middleware(BodyLimit)
+    app.add_middleware(FairUse)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
@@ -86,7 +88,7 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
-        expose_headers=["X-Correlation-Id"],
+        expose_headers=["X-Correlation-Id", "Retry-After"],
     )
 
     @app.middleware("http")

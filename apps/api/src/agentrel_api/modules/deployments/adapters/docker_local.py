@@ -10,8 +10,9 @@ second one (`<name>-port`) forwards the published port to it.
 Swap procedure: verify the image, stop and rename the running container, start the new one,
 and on a start failure restore the old container. A `docker run` that gives no answer in time
 says nothing about the container: the engine is asked what there is. Until the new container
-runs, the old one is never removed. Post-deploy health is checked by the worker; an unhealthy
-result can trigger an automatic rollback (service layer).
+runs, the old one is never removed. The engine starts a container that ends again, also after the
+machine restarted, but not one that somebody stopped (`unless-stopped`). Post-deploy health is
+checked by the worker; an unhealthy result can trigger an automatic rollback (service layer).
 """
 
 import contextlib
@@ -119,6 +120,8 @@ def _smoke_once(endpoint: str, smoke: SmokeCheck, deployment_id: str) -> dict[st
 
 LABEL_DEPLOYMENT = "org.agentrel.deployment"
 LABEL_ENVIRONMENT = "org.agentrel.environment"
+RESTART = ["--restart", "unless-stopped"]
+KEEPS_ENDING = 3  # a new container that was started this often again does not work
 PROBE_TOKEN = "AGENTREL_PROBE_TOKEN"  # noqa: S105 - the name of the variable
 SAFE_ID = re.compile(r"^[0-9a-f-]{36}$")
 SAFE_ENV = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
@@ -157,8 +160,7 @@ def run_args(req: DeployRequest, t: DockerLocalTarget) -> list[str]:
         t.resources.cpus,
         "--pids-limit",
         str(t.resources.pids),
-        "--restart",
-        "no",
+        *RESTART,
     ]
     for h in t.extra_hosts:
         args += ["--add-host", h]
@@ -192,6 +194,7 @@ def port_args(req: DeployRequest, t: DockerLocalTarget) -> list[str]:
         f"{t.container_name}-port",
         "--label",
         f"{LABEL_DEPLOYMENT}={req.deployment_id}",
+        *RESTART,
         "--publish",
         _published(t),
         *HELPER,
@@ -262,7 +265,10 @@ class DockerLocalAdapter:
     def _inspect(self, kind: str, ref: str) -> dict[str, Any] | None:
         res = self._docker([kind, "inspect", "--format", "{{json .}}", ref])
         if res.returncode != 0:
-            return None
+            if re.search(r"no such|not found", res.stderr, re.IGNORECASE):
+                return None
+            # it did not say that there is none: whoever asks must not take it for that
+            raise DeployError(f"the Docker engine did not answer: {res.stderr.strip()[:300]}")
         try:
             return json.loads(res.stdout)
         except json.JSONDecodeError:
@@ -445,12 +451,17 @@ class DockerLocalAdapter:
                     "running": bool(state.get("Running")),
                     "image": info.get("Image"),
                     "deployment_label": labels.get(LABEL_DEPLOYMENT),
+                    "restarts": int(info.get("RestartCount") or 0),
                 }
                 if last["image"] != req.artifact_digest or last["deployment_label"] != req.deployment_id:
                     last["reason"] = "the container runs a different image or deployment"
                     last["replaced"] = True  # by somebody at the machine: not a failure of the version
                     return HealthResult("unhealthy", last)
-                if last["running"]:
+                if state.get("Restarting"):  # the engine counts it as running
+                    last["reason"] = f"the container ended and was started again {last['restarts']} times"
+                    if last["restarts"] >= KEEPS_ENDING:
+                        return HealthResult("unhealthy", last)
+                elif last["running"]:
                     try:
                         r = httpx.get(t.endpoint + t.health_path, timeout=3)
                         last["http_status"] = r.status_code
@@ -466,6 +477,10 @@ class DockerLocalAdapter:
                         last["http_error"] = type(exc).__name__
                 else:
                     last["reason"] = f"container is {state.get('Status', 'not running')}"
+                    policy = ((info.get("HostConfig") or {}).get("RestartPolicy") or {}).get("Name")
+                    if state.get("Status") == "exited" and policy == RESTART[1] and not state.get("Error"):
+                        last["reason"] = "somebody stopped the container"  # else the engine had started it
+                        last["stopped"] = True
                     if state.get("Status") in ("exited", "dead"):
                         return HealthResult("unhealthy", last)
             if time.monotonic() >= deadline:

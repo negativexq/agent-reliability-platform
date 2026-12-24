@@ -49,6 +49,8 @@ class FakeDockerAdapter:
     images: set[str] = set()  # digests "present on the engine"
     unhealthy: set[str] = set()  # digests whose containers fail their health check
     serving: dict[str, str] = {}  # container name -> digest
+    seen: dict = {}  # what the next looks report beside the status
+    silent = False  # the engine does not answer
     deploys: list[str] = []
     smokes: list[bool] = []  # whether each health check asked for the real request too
     envs: list[dict[str, str]] = []  # the target env each deploy ran with
@@ -56,7 +58,7 @@ class FakeDockerAdapter:
     @classmethod
     def reset(cls) -> None:
         cls.images, cls.unhealthy, cls.serving, cls.deploys, cls.envs = set(), set(), {}, [], []
-        cls.smokes = []
+        cls.smokes, cls.seen, cls.silent = [], {}, False
 
     def verify_artifact(self, req: DeployRequest) -> dict:
         if req.artifact_digest not in self.images:
@@ -76,11 +78,13 @@ class FakeDockerAdapter:
         self, req: DeployRequest, timeout_s: float | None = None, *, smoke: bool = True
     ) -> HealthResult:
         self.smokes.append(smoke)
+        if self.silent:
+            raise DeployError("the Docker engine did not answer: no route")
         t = req.target
         if self.serving.get(t.container_name) != req.artifact_digest:
             return HealthResult(
                 "unhealthy", {"reason": "the container runs a different image", "replaced": True}
             )
         if req.artifact_digest in self.unhealthy:
-            return HealthResult("unhealthy", {"reason": "health endpoint returned 503"})
-        return HealthResult("healthy", {"http_status": 200})
+            return HealthResult("unhealthy", {"reason": "health endpoint returned 503", **self.seen})
+        return HealthResult("healthy", {"http_status": 200, **self.seen})

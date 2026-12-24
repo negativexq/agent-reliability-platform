@@ -123,8 +123,16 @@ class Settings(BaseSettings):
     allowed_alert_hosts: str = "localhost,127.0.0.1,hooks.slack.com"
     alert_max_attempts: int = Field(default=6, ge=3, le=10)
     alert_timeout_s: float = 10
+    # Messages for people (Slack, e-mail): after this many in a window, the rest of it is one message.
+    # 0: never.
+    alert_burst: int = Field(default=10, ge=0, le=1000)
+    alert_burst_minutes: int = Field(default=10, ge=1, le=1440)
     # Base address of the console, for links in alerts and in MCP replies.
     console_url: str = "http://localhost:5173"
+    # What one API key or console session may ask of the API, on each replica (0: no limit): so many a
+    # minute (traces and receipts are not counted), and so many at once; the next ones wait their turn.
+    api_requests_per_minute: int = Field(default=1200, ge=0)
+    api_concurrent_requests: int = Field(default=4, ge=0)
     # MCP requests one API key may send per minute, on each API replica (0: no limit).
     mcp_requests_per_minute: int = Field(default=120, ge=0)
     # SMTP relay for e-mail channels: operator configuration, never API input.

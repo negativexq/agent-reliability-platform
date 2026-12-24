@@ -41,7 +41,7 @@ STEPS: list[tuple[str, str]] = [
                                     model_parameters, tool_schemas, contract, guardrail_config, capabilities,
                                     artifact_digest, notes, created_by, created_at)
         SELECT gen_random_uuid(), a.id, a.workspace_id, v || '.0.0',
-               '{"type":"http","endpoint":"http://localhost:8100/invoke"}', '{}', '{}', '[]', '{}', '{}', '{}',
+               '{"type":"http","endpoint":"http://localhost:8100/invoke"}', '{}', '{}', '{}', '{}', '{}', '{}',
                'sha256:' || md5(a.id::text || v), '', 'perf@test', now() - (interval '1 day' * (30 - v))
         FROM agents a CROSS JOIN generate_series(1, :versions) v
         WHERE a.workspace_id = :ws AND a.slug LIKE 'perf-agent-%'

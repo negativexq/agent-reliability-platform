@@ -32,7 +32,7 @@ from agentrel_api.modules.releases.attestation import sign_decision
 from agentrel_api.modules.releases.gate import GateDecision, Review, decide, evidence_document
 from agentrel_api.modules.releases.models import Release, ReleaseDecision, ReleaseReview
 from agentrel_api.modules.releases.withdrawals import last_withdrawals, lock_artifact, reference
-from agentrel_api.modules.scenarios.approvals import release_tests, run_suite
+from agentrel_api.modules.scenarios.approvals import judge_tests, run_suite, run_tests
 from agentrel_api.modules.security.service import policy_security_context
 
 
@@ -379,13 +379,22 @@ def evaluate_release(db: Session, p: Principal, rel: Release) -> ReleaseDecision
             }
         )
     # as it was when this was decided; an environment asks again (ADR-0036)
-    for tested in release_tests(db, run_evidence):
+    for tested in run_tests(db, run_evidence):
         if (a := tested["approval"]) is not None:
             a = {"reviewer": a["reviewer"], "at": a["at"].isoformat()}
         r_ev = next(r for r in run_evidence if r["id"] == tested["run_id"])
         part = r_ev["suite" if tested["kind"] == "suite" else "dataset_version"]
         if part is not None:  # a run that ended before it ran anything has no content to approve
             part["approval"] = a
+    judges = [
+        {
+            "version_id": j["version_id"],
+            "name": j["name"],
+            "approval": {"reviewer": a["reviewer"], "at": a["at"].isoformat()} if a else None,
+        }
+        for j in judge_tests(db, metrics)
+        for a in [j["approval"]]
+    ]
     approval = approvals_of(db, [pv.id]).get(pv.id)
     evidence, digest = evidence_document(
         release={"id": str(rel.id), "name": rel.name, "artifact_digest": rel.artifact_digest},
@@ -412,6 +421,7 @@ def evaluate_release(db: Session, p: Principal, rel: Release) -> ReleaseDecision
             else None,
         },
         evaluation_runs=run_evidence,
+        judges=judges,
         baseline_run_id=str(rel.baseline_run_id) if rel.baseline_run_id else None,
         other_runs=others,
         metrics={k: v for k, v in metrics.items() if k != "per_case"},
