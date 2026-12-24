@@ -17,10 +17,10 @@ import { usePaged } from "../lib/paging";
 
 const KINDS = { webhook: "Webhook", slack: "Slack", email: "E-mail" } as const;
 type Kind = keyof typeof KINDS;
-const EVENT_LABEL: Record<string, string> = { "finding.opened": "Finding opened", "finding.acknowledged": "Finding acknowledged", "finding.resolved": "Finding resolved", "incident.opened": "Incident opened", "incident.resolved": "Incident resolved", "deployment.unhealthy": "Deployment unhealthy", "deployment.rolled_back": "Rolled back by itself", "key.ending": "Key ends soon", "alert.test": "Test" };
+const EVENT_LABEL: Record<string, string> = { "finding.opened": "Finding opened", "finding.acknowledged": "Finding acknowledged", "finding.resolved": "Finding resolved", "incident.opened": "Incident opened", "incident.resolved": "Incident resolved", "deployment.unhealthy": "Deployment unhealthy", "deployment.rolled_back": "Rolled back by itself", "key.ending": "Key ends soon", "alert.digest": "Many at once", "alert.test": "Test" };
 const EVENT_ORDER = Object.keys(EVENT_LABEL);
 const byLifecycle = (events: string[]) => [...events].sort((a, b) => EVENT_ORDER.indexOf(a) - EVENT_ORDER.indexOf(b));
-const STATUS_FILTERS = ["all", "failed", "queued", "sent"] as const;
+const STATUS_FILTERS = ["all", "failed", "queued", "sent", "grouped"] as const;
 const SLUG_OK = /^[a-z0-9][a-z0-9-]{1,63}$/;
 const REF_OK = /^secret:[A-Z0-9_]{1,64}$/;
 
@@ -365,7 +365,7 @@ function DeliverySheet({ d, isAdmin, onClose }: { d: any; isAdmin: boolean; onCl
           ["Attempts", d.attempts],
           ["Receiver answer", d.response_status ?? "—"],
           ["Created", dt(d.created_at)],
-          ["Sent", d.sent_at ? dt(d.sent_at) : "—"],
+          ["Sent", d.sent_at ? dt(d.sent_at) : d.digest_id ? "together with others, in one message" : "—"],
           ...(d.resource_type === "finding" ? [["Finding", <Link to={`/findings/${d.resource_id}`} className="text-info hover:underline">Open the finding</Link>] as [string, any]] : []),
           ...(d.resource_type === "deployment" ? [["Deployment", <Link to={`/deployments/${d.resource_id}`} className="text-info hover:underline">Open the deployment</Link>] as [string, any]] : []),
         ]} />

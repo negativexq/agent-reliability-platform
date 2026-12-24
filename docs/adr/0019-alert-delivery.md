@@ -62,8 +62,24 @@ Delivery talks to systems outside the platform, so it has to:
 
 - An alert can arrive twice: a worker can die after sending but before recording it.
   Receivers should deduplicate on the delivery id.
-- There is no batching or digest: each finding event is one message per channel. This
-  stays manageable because a live finding does not alert again as it grows.
+- Each event is one message per channel, up to a limit (see "Many at once" below). A live
+  finding does not alert again as it grows.
 - E-mail needs an SMTP relay configured by the operator. Without one, e-mail deliveries
   fail with a clear reason instead of queueing forever.
 - Incidents (grouping findings), on-call routing and escalation are not part of this ADR.
+
+## Many at once (added 2026-12-24)
+
+One bad release can open forty findings in a minute. Forty messages in a Slack channel are read by nobody, and the one that
+matters is among them.
+
+- A Slack or e-mail channel gets at most 10 alerts in 10 minutes (`AGENTREL_ALERT_BURST`, `AGENTREL_ALERT_BURST_MINUTES`; 0 turns it off).
+  What comes after that is `grouped`: it goes out as one message, 10 minutes after the first of them. The message has the count per severity
+  and the 20 most severe with their titles.
+- **Only alerts at least as severe count.** Ten small ones do not hold back a critical one. The eleventh critical one within
+  10 minutes waits, and by then somebody has been told ten times.
+- **A webhook gets every event, one by one.** A program reads it and does its own grouping.
+- Nothing is dropped. Every event keeps its own row in the history, with the message it went out in (`digest_id`).
+
+The limit belongs to the whole installation, not to each channel. That is one setting less to get wrong. Different limits for each
+channel can come when somebody needs them.
