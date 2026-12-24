@@ -77,9 +77,9 @@ Stated plainly so nobody mistakes them for features.
   ([measured](research/real-model-30.md#b2-nobody-can-read-the-limit)). Say where the gateway reads the fact
   (`facts`, [ADR-0040](adr/0040-facts-the-gateway-reads-itself.md)). It does not read a fact again that the
   session already has, so an amount can be as old as the last lookup.
-- **A fact is not found under an id with a `#`, `/`, `@` or space in it.** Every call that needs it is refused, with the reason "not
-  established" or "not observed". τ²-bench's orders are called `#W2378156`, and no order could be changed until the `#` was
-  taken off ([measured](research/tau2-retail.md)). Take such characters off in the code that calls the gateway and in the `observer`.
+- **A fact is not found under an id with a `/` in it**, such as `2026/1001`. Every call that needs it is refused, and the reason names the
+  argument ([which characters work](guides/guardrails.md#policy)). Replace the slash in the code that calls the gateway and in the
+  `observer`.
 - **A rule cannot look at every entry of a list.** "Each of these items is in the order" cannot be said. The system behind the
   gateway has to check it. A state such as "the order is pending" can be said only with a fact made for it by the `observer`
   ([how](research/tau2-retail.md#broken-calls)).

@@ -191,6 +191,6 @@ Sessions/SSO, retention, load tests, backup/restore, on-prem guide.
 - [ ] AgentDojo's other three suites, and an attack that is adapted to the model
 - [x] A policy condition for an optional argument, `if_given`: "if a recipient is given, it has to be a known one"
 - [x] τ²-bench's retail shop behind the guardrail rules, without a model ([what came out](../research/tau2-retail.md))
-- [ ] Look a fact up under an id with a `#`, `/`, `@` or space in it
+- [x] Look a fact up under an id with a `#`, `@`, `+` or space in it
 - [ ] A policy condition about every entry of a list: "each of these items is in the order"
 - [ ] A public benchmark adapter for τ²-bench. Needs a real model for the agent and the user simulator

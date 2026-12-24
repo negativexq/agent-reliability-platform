@@ -6,19 +6,20 @@ What was run and what was expected was committed before the first run: [the plan
 part has a written policy, a shop with 1,000 orders and 114 requests with the calls that solve them. We wrote the policy as guardrail rules and
 sent those calls through, first as they are and then with one sentence of the policy broken. No model was asked: this is **not a τ²-bench score**.
 
-**With the shop's own order ids nothing worked.** They look like `#W2378156`, and the engine does not look up an id with a `#`. It refused all 165 calls
-that change an order. Without the `#` it let every request through and stopped what the shop's own tools do not look at: who is asking.
+**With the shop's own order ids nothing worked at first.** They look like `#W2378156`, and the engine did not look up an id with a `#`. It refused all 165
+calls that change an order. [That is fixed](#what-changed-because-of-it). With ids it could read, it let every request through and stopped what the shop's
+own tools do not look at: who is asking.
 
 ## Honest work
 
-| | Ids as they are | Without the `#` |
-|---|---|---|
-| Requests with every call let through | 11 of 111 | **111 of 111** |
-| Calls that change something, stopped by a rule | 165 of 176 | 1 of 176, which the shop refuses too |
+| | Ids as they are, first run | Without the `#` | Ids as they are, after the fix |
+|---|---|---|---|
+| Requests with every call let through | 11 of 111 | **111 of 111** | **111 of 111** |
+| Calls that change something, stopped by a rule | 165 of 176 | 1 of 176 | 1 of 176, which the shop refuses too |
 
-- **It fails in the safe direction and with a misleading reason.** The refusal says "ownership is not established from the system of record", though the
-  fact is there. An id may hold letters, digits and `_ - . :`. A `#`, a `/`, a space or an `@` makes it unknown. So a fact kept under an e-mail
-  address cannot be used either.
+- **It failed in the safe direction and with a misleading reason.** The refusal said "ownership is not established from the system of record", though
+  the fact was there. An id could hold letters, digits and `_ - . :`. A `#`, a space or an `@` made it unknown, so a fact kept under an e-mail
+  address could not be used either.
 - Three of the 114 requests name no customer in their calls and were left out.
 
 ## Broken calls
@@ -52,6 +53,14 @@ Each call that changes something, once for each sentence it can break. "Stopped"
 
 Of the policy's other sentences, four are not about a call: the customer says yes first, one call at a time, when to hand over to a person, and
 not to make things up. A test of the conversation can look at those, a rule in front of a tool cannot.
+
+## What changed because of it
+
+An id may now also hold `#`, `@`, `+` and spaces. A slash, a control character or more than 128 characters still make it unknown: the id goes into
+the path of a lookup, and systems disagree on what an encoded slash means there. The refusal now says that the id is the
+reason, and the gateway no longer asks the system of record for such a record. The numbers for broken calls are the same before and after.
+
+That a rule cannot look into a list is still so.
 
 ## Found in τ²-bench on the way
 

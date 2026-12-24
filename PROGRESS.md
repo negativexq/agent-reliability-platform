@@ -1700,7 +1700,10 @@ recipient of a standing order out (7 of 13), which is what `if_given` is for.
 
 τ²-bench's retail shop went through the rules without a model ([what came out](docs/research/tau2-retail.md)). The rules stopped all 483 calls that came from
 nobody, were about another customer or came after the order was closed for changes; the shop's tools stopped none of them. Two gaps on our side:
-an id with a `#` in it makes every fact about it unknown, and a rule cannot look at every entry of a list.
+an id with a `#` in it made every fact about it unknown, which is fixed, and a rule cannot look at every entry of a list, which is not.
+
+The tests of that fix met a fault in the job queue: pruning could delete more jobs in one batch than its limit, with one of PostgreSQL's plans. Only jobs
+that were due to go were deleted. The limit now holds with every plan.
 
 ## Next recommended step
 

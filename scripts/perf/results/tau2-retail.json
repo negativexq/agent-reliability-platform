@@ -12,9 +12,9 @@
    "reads and the rest": 373,
    "reads and the rest, stopped by a rule": 0,
    "changes": 176,
-   "changes, stopped by a rule": 165,
+   "changes, stopped by a rule": 1,
    "jobs": 111,
-   "jobs with every call let through": 11,
+   "jobs with every call let through": 111,
    "reads and the rest, refused by the shop": 16,
    "jobs without a customer's data": 3,
    "changes, refused by the shop": 2
