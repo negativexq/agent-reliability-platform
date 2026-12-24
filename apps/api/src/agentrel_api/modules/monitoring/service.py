@@ -15,7 +15,8 @@ of it; the older revision stays as evidence and only the newest counts (`current
 
 - a required check with severity `critical` that fails opens (or updates) a critical finding:
   one occurrence is enough (§4.3);
-- failure rates are compared per agent version (`detect_regression`): the newest
+- failure rates are compared per agent version (`detect_regression`), in a job of its own at most
+  once per `online_eval_compare_s`: the newest
   `window_size` decided results of a version against the version it replaces (`version`) and
   against its own `baseline_size` before them (`drift`). A rate at least `min_increase`
   higher, with non-overlapping 95% Wilson intervals, opens a regression finding.
@@ -38,7 +39,7 @@ from uuid import UUID
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
-from sqlalchemy import ColumnElement, and_, exists, func, select
+from sqlalchemy import ColumnElement, Select, and_, exists, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
@@ -74,6 +75,7 @@ from agentrel_api.workers.queue import ClaimedJob
 log = logging.getLogger("agentrel.monitoring")
 
 JOB_KIND = "online_evaluation.trace"
+COMPARE_KIND = "online_evaluation.compare"
 # Checks on the agent's reply: without a reported reply they cannot say anything.
 _OUTPUT_CHECKS = {"output_contains", "output_not_contains", "output_regex", "exact_match", "json_schema"}
 _SEVERITY_RANK = {"low": 0, "medium": 1, "high": 2, "critical": 3}
@@ -630,9 +632,40 @@ def _check_once(db: Session, m: Monitor, trace: Trace, trace_id: str) -> bool:
     for r, c in zip(results, checks, strict=True):
         if r.required and r.status == "FAIL" and r.severity == "critical" and _check_key(c) not in already:
             _critical(db, m, trace, r, (c.get("assertion") or {}).get("description"))
-    if status in ("passed", "failed"):
-        detect_regression(db, m, trace.agent_version_id)
+    if status in ("passed", "failed") and trace.agent_version_id:
+        _queue_comparison(db, m, trace.agent_version_id)
     return True
+
+
+def _queue_comparison(db: Session, m: Monitor, version_id: UUID) -> None:
+    """One comparison of the version's failure rates per `online_eval_compare_s`, at the end of the
+    period the check falls in, however many checks there are. A job of its own, so a comparison
+    that fails takes no check with it. Last in the check's transaction: another check of the same
+    period waits for this row, and must not wait for long."""
+    every = get_settings().online_eval_compare_s
+    key, delay = None, 0.0
+    if every:
+        now = utcnow().timestamp()
+        period = int(now // every)
+        key = f"compare:{m.id}:{version_id}:{every:g}:{period}"
+        # a second later than the period: a check that began in it has been committed by then
+        delay = (period + 1) * every - now + 1
+    queue.enqueue(
+        db,
+        COMPARE_KIND,
+        {"monitor_id": str(m.id), "agent_version_id": str(version_id)},
+        workspace_id=m.workspace_id,
+        dedupe_key=key,
+        delay_s=delay,
+        priority=150,
+    )
+
+
+def handle_compare(job: ClaimedJob) -> None:
+    with session_scope() as db:
+        m = db.get(Monitor, UUID(job.payload["monitor_id"]))
+        if m is not None:
+            detect_regression(db, m, UUID(job.payload["agent_version_id"]))
 
 
 # ----------------------------------------------------------------------------- findings
@@ -804,9 +837,10 @@ def _decided_filter(m: Monitor) -> ColumnElement[bool]:
     )
 
 
-def _decided(db: Session, m: Monitor, version_id: UUID, limit: int) -> Sequence[Any]:
-    """The newest decided results of one agent version, newest first."""
-    return db.execute(
+def _decided_query(m: Monitor, version_id: UUID, limit: int) -> Select[Any]:
+    """The newest decided results of one agent version, newest first. Results are never deleted,
+    so this must not read them all: `ix_online_evaluations_decided` has exactly this order."""
+    return (
         select(
             OnlineEvaluation.trace_id,
             OnlineEvaluation.status,
@@ -817,7 +851,11 @@ def _decided(db: Session, m: Monitor, version_id: UUID, limit: int) -> Sequence[
         .where(_decided_filter(m), OnlineEvaluation.agent_version_id == version_id)
         .order_by(OnlineEvaluation.trace_started_at.desc().nulls_last(), OnlineEvaluation.created_at.desc())
         .limit(limit)
-    ).all()
+    )
+
+
+def _decided(db: Session, m: Monitor, version_id: UUID, limit: int) -> Sequence[Any]:
+    return db.execute(_decided_query(m, version_id, limit)).all()
 
 
 def _reference_version(db: Session, m: Monitor, version_id: UUID) -> UUID | None:
@@ -857,7 +895,7 @@ def _worse(cur: dict[str, Any], base: dict[str, Any], min_increase: float) -> bo
 
 def detect_regression(db: Session, m: Monitor, version_id: UUID | None) -> list[dict[str, Any]]:
     """Compares failure rates version by version, so a rollout that mixes two versions in
-    every window cannot hide a worse one. For the agent version of the trace just checked:
+    every window cannot hide a worse one. For an agent version with new results:
 
     - `version`: its newest `window_size` decided results against the newest `baseline_size`
       of the version it replaces (`_reference_version`), while both still serve;

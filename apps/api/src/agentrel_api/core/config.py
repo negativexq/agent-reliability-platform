@@ -46,6 +46,9 @@ class Settings(BaseSettings):
     # how long an incomplete production trace (missing parent or unended root) is waited for
     # before it is checked anyway, with absence checks INCONCLUSIVE
     online_eval_max_wait_s: float = 120
+    # the failure rates of an agent version are compared at most once per this many seconds,
+    # however many of its traces are checked; 0 compares after every check
+    online_eval_compare_s: float = Field(default=10, ge=0)
     # how long an execution of a version with a declared tool gateway waits for the gateway's
     # closing receipt (ADR-0021); without it the tool checks stay `self_reported`
     receipt_wait_s: float = Field(default=10, ge=0, le=120)

@@ -21,6 +21,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -83,6 +84,15 @@ class OnlineEvaluation(IdMixin, CreatedMixin, Base):
         UniqueConstraint("monitor_id", "trace_id", "revision", name="uq_online_evaluations_revision"),
         Index("ix_online_evaluations_monitor_started", "monitor_id", "trace_started_at"),
         Index("ix_online_evaluations_ws_trace", "workspace_id", "trace_id"),
+        # the newest results of an agent version, in the order the regression check reads them
+        Index(
+            "ix_online_evaluations_decided",
+            "monitor_id",
+            "monitor_version",
+            "agent_version_id",
+            text("trace_started_at DESC NULLS LAST"),
+            text("created_at DESC"),
+        ),
     )
     workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
     monitor_id: Mapped[UUID] = mapped_column(ForeignKey("monitors.id", ondelete="CASCADE"))

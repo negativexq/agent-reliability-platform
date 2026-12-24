@@ -38,6 +38,7 @@ def prod(client, api, monkeypatch):
     from agentrel_api.core.config import get_settings
 
     monkeypatch.setattr(get_settings(), "online_eval_settle_s", 0)
+    monkeypatch.setattr(get_settings(), "online_eval_compare_s", 0)
     demo.setup(api, ROOT, AGENT_URL, BACKEND_URL, log=lambda *_: None)
     demo.setup_governance(api, ROOT, AGENT_URL, BACKEND_URL, log=lambda *_: None)
     key = Ed25519PrivateKey.generate()
