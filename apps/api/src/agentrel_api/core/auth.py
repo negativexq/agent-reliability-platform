@@ -20,6 +20,8 @@ Keys for one use by a person's tools hold less than the person's role:
   in a coding agent's configuration opens nothing when the agent calls the REST API itself. With
   `mcp:write` it reaches the routes marked `mcp=True` (those of the write tools).
 - A **CI key** (`ci`) has at most the engineer role: it runs evaluations and asks the gate.
+- A **read-only key** (`read`) reads what a viewer can, on the REST API and the read MCP endpoint. It is
+  held to GET itself and not only to the viewer's role: a new route that changes something is closed to it.
 - An **API key** (`api`) has its member's role. A key is this one unless it was made otherwise.
 
 None of them can do what a person signs for, whoever they belong to: approve a release, a policy or
@@ -65,7 +67,13 @@ TELEMETRY_SCOPE = "telemetry:"
 GATEWAY_SCOPE = "gateway:"
 MODEL_PROXY_SCOPE = "model_proxy:"
 # scope -> the highest role the key can use, whatever its member's
-USE_SCOPES = {"mcp:read": "viewer", "mcp:write": "reviewer", "ci": "engineer", "api": "admin"}
+USE_SCOPES = {
+    "read": "viewer",
+    "mcp:read": "viewer",
+    "mcp:write": "reviewer",
+    "ci": "engineer",
+    "api": "admin",
+}
 # In the ASGI scope of a request the MCP endpoints make in process (`mcp.platform`). A client
 # cannot set it: only headers, path and body come from the network.
 VIA_MCP = "agentrel.via_mcp"
@@ -275,11 +283,13 @@ def require(
             raise Forbidden(
                 f"this key ({principal.use}) cannot do what a person signs for: do it in the console"
             )
-        if principal.use and principal.use.startswith("mcp:"):
-            if not principal.via_mcp:
-                raise Forbidden("this is an MCP key: it works on the MCP endpoints only")
-            if request.method not in SAFE_METHODS and not mcp:
-                raise Forbidden("an MCP key cannot do this")
+        if principal.use and principal.use.startswith("mcp:") and not principal.via_mcp:
+            raise Forbidden("this is an MCP key: it works on the MCP endpoints only")
+        changes = request.method not in SAFE_METHODS
+        if principal.use == "read" and changes and not (principal.via_mcp and mcp and minimum == "viewer"):
+            raise Forbidden("this is a read-only key: it changes nothing")
+        if principal.use and principal.use.startswith("mcp:") and changes and not mcp:
+            raise Forbidden("an MCP key cannot do this")
         if not principal.has_role(minimum):
             raise Forbidden(f"requires role '{minimum}' or higher")
         return principal

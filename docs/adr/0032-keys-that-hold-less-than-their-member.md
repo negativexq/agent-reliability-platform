@@ -29,8 +29,10 @@ call another route, with the caller's key.
   | `mcp:read` | the MCP endpoint, read tools | viewer |
   | `mcp:write` | both MCP endpoints | reviewer, and only the changes the write tools make |
   | `ci` | the REST API | engineer |
+  | `read` (since 2026-12-24) | the REST API and the read MCP endpoint, and changes nothing | viewer |
 
-  The member's role still counts: the key has the lower of the two.
+  The member's role still counts: the key has the lower of the two. `read` is held to GET as well as to the role, so a
+  route that is added later is closed to it.
 - **None of them can sign for a person.** They cannot approve a release, decide an approval, give a human
   verdict in the review queue, open a console session, end sessions, or create and revoke keys. This does
   not depend on whose key it is.

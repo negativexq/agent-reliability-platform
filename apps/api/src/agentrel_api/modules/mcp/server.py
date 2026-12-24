@@ -138,7 +138,7 @@ class Endpoint:
             code = "unauthenticated" if me.status_code == 401 else "forbidden"
             await _refuse(me.status_code, code, message)(scope, receive, send)
             return
-        if self.write and me.json().get("use") == "mcp:read":
+        if self.write and me.json().get("use") in ("mcp:read", "read"):
             message = f"this key reads only: use {READ_PATH}, or a key for the write tools"
             await _refuse(403, "forbidden", message)(scope, receive, send)
             return

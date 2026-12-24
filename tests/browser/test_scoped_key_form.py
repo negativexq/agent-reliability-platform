@@ -69,6 +69,21 @@ def test_a_key_for_the_write_tools_names_their_endpoint_and_another_key_names_no
     expect(form.get_by_text("claude mcp add")).to_have_count(0)
 
 
+def test_a_read_only_key(admin_page, api):
+    page = admin_page
+    form = _form(page)
+    form.get_by_placeholder("ci-pipeline").fill("dashboard")
+    _choose(page, "Access", "The API, read only")
+    expect(form.get_by_text("changes nothing")).to_be_visible()
+    form.get_by_role("button", name="Create key").click()
+    expect(form.get_by_text("claude mcp add")).to_have_count(0)
+    form.get_by_role("button", name="I've copied it").click()
+    row = page.get_by_role("row").filter(has_text="dashboard")
+    expect(row.get_by_text("API, read only")).to_be_visible()
+    shot(page, "key-read-only")
+    assert next(k for k in api.get("/api-keys") if k["name"] == "dashboard")["use"] == "read"
+
+
 def test_a_key_that_can_sign_is_a_choice_and_says_what_it_means(admin_page, api):
     page = admin_page
     form = _form(page)

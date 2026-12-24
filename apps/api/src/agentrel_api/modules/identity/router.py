@@ -472,12 +472,12 @@ class KeyIn(BaseModel):
         description="agent slug or id: a key for the proxy in front of this agent's model provider, which "
         "can only send what the proxy saw (engineer or higher)",
     )
-    use: Literal["mcp:read", "mcp:write", "ci", "api", "full"] | None = Field(
+    use: Literal["read", "mcp:read", "mcp:write", "ci", "api", "full"] | None = Field(
         default=None,
-        description="what the key may do: the MCP endpoints (to read, or with the write tools), a CI "
-        "pipeline, or the whole API by its member's role (`api`, when nothing is chosen). None of these can "
-        "approve a release, decide an approval, sign in, or change members, keys and gateways. `full` can "
-        "do all of that in its member's name; only the member can make it",
+        description="what the key may do: only read (`read`), the MCP endpoints (to read, or with the write "
+        "tools), a CI pipeline, or the whole API by its member's role (`api`, when nothing is chosen). None "
+        "of these can approve a release, decide an approval, sign in, or change members, keys and gateways. "
+        "`full` can do all of that in its member's name; only the member can make it",
     )
     expires_in_days: int | None = Field(default=None, ge=1, le=3650, description="omitted: until revoked")
 

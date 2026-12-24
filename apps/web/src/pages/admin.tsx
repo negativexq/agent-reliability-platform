@@ -397,6 +397,7 @@ function ConnectionForm() {
 /** What a key may do. None but the last can do what a person signs for (core/auth.py). */
 const KEY_USES = [
   { value: "api", option: "The API, by the member's role", short: "API, cannot sign", hint: "For scripts and services. It does what its member's role allows, except what a person signs for: it cannot approve a release, decide an approval, open the console, or change members, keys and gateways." },
+  { value: "read", option: "The API, read only", short: "API, read only", hint: "For a dashboard, a report or a script that only looks. It reads what a viewer can see, for every agent of the workspace, and changes nothing." },
   { value: "mcp:read", option: "MCP: read only", short: "MCP, read only", hint: "For a coding agent. It works on the MCP endpoint and opens nothing in the REST API." },
   { value: "mcp:write", option: "MCP: read, and the write tools", short: "MCP, write tools", hint: "For a coding agent you let save scenarios, start runs and handle findings. It works on the MCP endpoints only and can never approve a release." },
   { value: "ci", option: "CI: run evaluations and ask the gate", short: "CI", hint: "For a pipeline. It works as an engineer at most, and can never approve a release, sign in or make keys." },

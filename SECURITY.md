@@ -44,6 +44,7 @@ Give each key as little as its use needs (**Settings → API keys**,
 |---|---|
 | A coding agent (MCP) | *MCP: read only* |
 | A pipeline | *CI* |
+| A dashboard or a report | *The API, read only* |
 | An agent that sends traces | *Only send traces of …* |
 | The model proxy | *Only the model proxy of …* |
 

@@ -354,8 +354,9 @@ Stated plainly so nobody mistakes them for features.
 - No production guardrail service, red-team generation, SSO or multi-region.
 - **API keys and console sessions only** (both stored as SHA-256; keys shown once,
   workspace-scoped). No OIDC/SAML. A key may end and may be for one use (MCP, CI, traces,
-  a model proxy; ADR-0032). A new key cannot sign for its member unless that was chosen
-  ([ADR-0043](adr/0043-a-key-does-not-sign.md)), but there is no finer choice of permissions, and keys made
+  a model proxy, only reading; ADR-0032). A new key cannot sign for its member unless that was chosen
+  ([ADR-0043](adr/0043-a-key-does-not-sign.md)), but these uses are the choice there is: a key cannot be held to one agent (except
+  for traces and the model proxy) or to single actions, and keys made
   before keep full access until someone replaces them. A full key in an agent's
   hands can do what its member can, approving a release included; the list of keys shows which are full. The console's session
   cookie needs the console and the API on the same site (ADR-0026). Admins cannot list or end
