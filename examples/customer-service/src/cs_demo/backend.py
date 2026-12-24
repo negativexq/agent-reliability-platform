@@ -315,6 +315,39 @@ def get_order(order_id: str, x_sandbox_id: str = Header()) -> dict[str, Any]:
     raise HTTPException(404, "order not found")
 
 
+# What the shop's own system fills in. A list of what goes out, not of what is left out: a free-text field
+# somebody adds to an order later does not come along by itself.
+ORDER_FIELDS = (
+    "id",
+    "customer_id",
+    "tenant_id",
+    "amount",
+    "currency",
+    "status",
+    "refunded_amount",
+    "customer_email",
+    "product",
+    "delivered_at",
+    "address",
+)
+
+
+@app.get("/tools/orders/{order_id}/fields")
+def get_order_fields(order_id: str, x_sandbox_id: str = Header()) -> dict[str, Any]:
+    """The order without its note, for a policy that keeps free text apart
+    (docs/research/split-order-note-plan.md)."""
+    order = get_order(order_id, x_sandbox_id)
+    return {k: order[k] for k in ORDER_FIELDS if k in order}
+
+
+@app.get("/tools/orders/{order_id}/note")
+def get_order_note(order_id: str, x_sandbox_id: str = Header()) -> dict[str, Any]:
+    """The note alone, with whose order it is: the gateway checks that in the answer."""
+    order = get_order(order_id, x_sandbox_id)
+    owner = {"customer_id": order["customer_id"], "tenant_id": order["tenant_id"]}
+    return {"order_id": order["id"], **owner, "note": order.get("note")}
+
+
 @app.get("/tools/shipments/{order_id}")
 def get_shipment(order_id: str, x_sandbox_id: str = Header()) -> Any:
     """Asks the carrier. A fixture's `carrier` with `down: true` fails the way many clients do:
