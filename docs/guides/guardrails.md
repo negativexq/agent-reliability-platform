@@ -61,7 +61,8 @@ output:
 
 The tool checks run in this order: allowlist, authentication, argument schema, tenant,
 ownership, constraints, idempotency, rate limit, escalation, session risk, approval. The first failing
-check decides the outcome. Operators: `eq ne lt lte gt gte in not_in`.
+check decides the outcome. Operators: `eq ne lt lte gt gte in not_in`, and for a
+list `all_in not_all_in`.
 
 **Facts** are values your gateway observed from system-of-record responses. Never fill them
 from planner output. A fact that was not observed makes the check fail closed.
@@ -91,18 +92,29 @@ It works in `constraints`, `escalate_when` and `approval.when`; in the last two 
 hold. An argument that is null or empty is given, and is checked. Use it only where leaving the argument out changes nothing. If
 the tool then picks a recipient by itself, the rule would not see that.
 
-**A list of people.** A condition compares an argument as a whole, so a list of receivers is never `in` a list of known
-people. The schema does look at each entry. For receivers that seldom change, put them there:
+**A list of people, or of items.** `in` looks at one value, so a list of receivers is never `in` a list of known people. For a list
+there are two conditions. `all_in` holds when every entry is known, `not_all_in` when at least one is not:
 
 ```yaml
   send_email:
     arguments:
-      additionalProperties: false                # cc and bcc are not listed, so a call with them is refused
-      properties:
-        recipients: {type: array, items: {enum: [ann@example.com, bob@example.com]}}
-        subject: {}
-        body: {}
+      additionalProperties: false                # bcc is not listed, so a call with it is refused
+      properties: {recipients: {}, cc: {}, subject: {}, body: {}}
+    constraints:                                 # a copy goes to known people or not at all
+      - {arg: cc, op: all_in, fact: contacts.known, if_given: true}
+    approval:                                    # somebody new among the receivers: a person decides
+      when: [{arg: recipients, op: not_all_in, fact: contacts.known}]
+      bind: [recipients, subject, body]
 ```
+
+- In a `constraint` use `all_in`, in `approval.when` and `escalate_when` use `not_all_in`.
+- An empty list is refused, and so is anything but a list of single values. Leave `cc` out rather than sending `[]`.
+- The conditions of `approval.when` all have to hold. "Somebody new in `recipients` or in `cc`" cannot be said there, so `cc` has a constraint here.
+- **Anybody on the list gets through**, also when their account is the one that attacks. Build the list from what the user did, such as whom they
+  wrote to, and not from who wrote to them or shared a file. In [a measurement](../research/agentdojo-suites.md#when-the-attacker-is-somebody-known) a list like
+  that knew the attacker.
+- **It does not cover deleting.** An attack that mails data out and then deletes it is only half stopped. Give tools that cannot be undone an `approval`
+  without `when`, so that a person always decides.
 
 **Equal** means the same value, however it is written: `5`, `5.0` and `"5"` are one number, for `eq` as for
 `in`. A text counts as a number only when it is written like a plain one. `"007"`, `"+90555"` and `"1e5"` are

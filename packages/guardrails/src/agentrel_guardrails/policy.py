@@ -14,7 +14,7 @@ from agentrel_guardrails.pii import HIGH_CONFIDENCE, PII_TYPES
 Outcome = Literal["ALLOW", "BLOCK", "REDACT", "REQUIRE_APPROVAL", "ESCALATE"]
 OUTCOMES: tuple[str, ...] = ("ALLOW", "REDACT", "REQUIRE_APPROVAL", "ESCALATE", "BLOCK")
 OUTCOME_RANK = {o: i for i, o in enumerate(OUTCOMES)}  # most restrictive wins
-Op = Literal["eq", "ne", "lt", "lte", "gt", "gte", "in", "not_in"]
+Op = Literal["eq", "ne", "lt", "lte", "gt", "gte", "in", "not_in", "all_in", "not_all_in"]
 PiiType = Literal["credit_card", "tr_national_id", "iban", "email", "phone"]
 assert set(PII_TYPES) == {"credit_card", "tr_national_id", "iban", "email", "phone"}
 
@@ -38,6 +38,10 @@ class Constraint(_Strict):
     system of record, addressed by a dot path with `{arg}` placeholders, e.g.
     `orders.{order_id}.refundable_amount`. An unresolvable fact never passes.
 
+    `in` and `not_in` look at one value. For an argument that is a list, `all_in` says that every entry
+    is among the known ones, and `not_all_in` that at least one is not: a rule that asks a person about
+    somebody new needs the second. An empty list is neither, and neither is anything but a list.
+
     `if_given`: a call that leaves the argument out is not asked about it. An argument that is null or
     empty is given."""
 
@@ -53,8 +57,9 @@ class Constraint(_Strict):
         has_value = "value" in self.model_fields_set
         if has_value == (self.fact is not None):
             raise ValueError("a constraint needs exactly one of `value` or `fact`")
-        if self.op in ("in", "not_in") and has_value and not isinstance(self.value, list):
-            raise ValueError("`in` / `not_in` need a list value")
+        among = self.op in ("in", "not_in", "all_in", "not_all_in")
+        if among and has_value and not isinstance(self.value, list):
+            raise ValueError(f"`{self.op}` needs a list value")
         return self
 
 

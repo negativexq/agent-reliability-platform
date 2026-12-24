@@ -652,6 +652,16 @@ GUARDS = {
         {"currency": "USD"},
         {},
     ),
+    "constraints all_in": (
+        "constraints: [{arg: to, op: all_in, value: [ann]}]",
+        {"to": ["ann", "eve"]},
+        {},
+    ),
+    "approval not_all_in": (
+        "approval: {when: [{arg: to, op: not_all_in, value: [ann]}], bind: [order, to]}",
+        {"to": ["ann", "eve"]},
+        {},
+    ),
     "escalate_when": (
         "escalate_when: [{arg: amount, op: gt, fact: 'orders.{order}.limit'}]",
         {"amount": 90},

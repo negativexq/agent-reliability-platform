@@ -136,6 +136,19 @@ def _in_answer(value: Any, path: list[str]) -> list[Any]:
     return _in_answer(value[path[0]], path[1:]) if isinstance(value, dict) and path[0] in value else [None]
 
 
+def _single(v: Any) -> bool:
+    """One value that can be known: not null, not a list or an object, not NaN or infinite."""
+    if isinstance(v, float):
+        return math.isfinite(v)
+    return v is not None and not isinstance(v, list | tuple | dict)
+
+
+def _others(left: list[Any], right: list[Any]) -> list[Any]:
+    """The entries of `left` that `right` does not have."""
+    known = {same_as(v) for v in right if _single(v)}
+    return [v for v in left if same_as(v) not in known]
+
+
 def _comparable(left: Any, op: str, right: Any) -> bool:
     """Whether the comparison has an answer at all: a text is neither above nor below a number, and
     a value that is null or not a number is not known to differ from anything."""
@@ -145,6 +158,8 @@ def _comparable(left: Any, op: str, right: Any) -> bool:
         return False
     if op in ("in", "not_in"):
         return isinstance(right, list)
+    if op in ("all_in", "not_all_in"):  # of no entries everything is true, and nothing is known
+        return isinstance(right, list) and isinstance(left, list) and bool(left) and all(map(_single, left))
     if op in ("lt", "lte", "gt", "gte"):
         return number(left) is not None and number(right) is not None
     return True
@@ -154,6 +169,8 @@ def _compare(left: Any, op: str, right: Any) -> bool:
     if op in ("in", "not_in"):
         inside = isinstance(right, list) and same_as(left) in [same_as(v) for v in right]
         return inside if op == "in" else not inside
+    if op in ("all_in", "not_all_in"):
+        return bool(_others(left, right)) is (op == "not_all_in")
     if op in ("eq", "ne"):
         return (same_as(left) == same_as(right)) is (op == "eq")
     ln, rn = number(left), number(right)
@@ -268,10 +285,19 @@ class GuardrailEngine:
                 return None, why, None if ok else cons.fact
         else:
             right = cons.value
+        each = cons.op in ("all_in", "not_all_in")
         if not _comparable(args[cons.arg], cons.op, right):
-            return None, f"cannot verify {cons.arg} {cons.op} {cons.fact or right!r}: not comparable", None
+            why = "not comparable"
+            if each and isinstance(right, list):
+                why = f"{cons.arg} has to be a list of values with at least one in it"
+            return None, f"cannot verify {cons.arg} {cons.op} {cons.fact or right!r}: {why}", None
         if not _compare(args[cons.arg], cons.op, right):
-            why = cons.message or f"{cons.arg}={args[cons.arg]!r} violates {cons.op} {right!r}"
+            why = f"{cons.arg}={args[cons.arg]!r} violates {cons.op} {right!r}"
+            if each:  # says which ones, and not who else is known
+                new = ", ".join(repr(v) for v in _others(args[cons.arg], right)[:5])
+                found = f"{new} not" if new else "every entry"
+                why = f"{cons.arg}: {found} in {cons.fact or 'the list of the policy'}"
+            why = cons.message or why
             return False, why, None
         return True, "", None
 
