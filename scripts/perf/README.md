@@ -22,6 +22,9 @@ uv run uvicorn agentrel_api.main:app --port 8099 --workers 1 --log-level warning
 uv run python scripts/perf/load.py --url http://localhost:8099 --users 1,10,50,100,200 --seconds 15
 ```
 
+All of it comes with one key, so start that API with `AGENTREL_API_REQUESTS_PER_MINUTE=0 AGENTREL_API_CONCURRENT_REQUESTS=0`.
+What those limits do is measured by `fair_use.py`.
+
 It prints requests per second, p50/p95/p99, errors and the slowest endpoints. A run that ends in
 `ReadTimeout`s with `QueuePool limit ... reached` in the server log means a request held a
 database connection while waiting for a thread: see `get_db` and `authenticate` for the rule.

@@ -43,6 +43,13 @@ class Api:
 
     def request(self, method: str, path: str, **kw: Any) -> Any:
         r = self.http.request(method, self.prefix + path, headers=self.headers, **kw)
+        for _ in range(
+            3
+        ):  # over the API's limit per key: nothing was done yet, and it says when to come back
+            if r.status_code != 429 or not (after := r.headers.get("Retry-After", "")).isdigit():
+                break
+            time.sleep(min(int(after), 60))
+            r = self.http.request(method, self.prefix + path, headers=self.headers, **kw)
         self._note_key_end(r)
         try:
             body = r.json()

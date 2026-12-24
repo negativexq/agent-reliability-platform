@@ -257,6 +257,12 @@ What it buys is in [ADR-0046](../adr/0046-sessions-in-postgresql.md#measured). T
 A tool that answered with 300 MB made a gateway's memory grow from 92 to 104 MB, and the call ended after 0.04 s
 (`max_response_bytes`, 5 MB). With the limit out of the way it grew to 1,236 MB. One try each.
 
+## One busy key beside a person
+
+40 clients that read with one key without a pause made another person's pages take 510 ms (p50) instead of 15 ms. With four requests at
+once per caller they take 41 ms, and the busy key is as fast as before. Table and reasons:
+[ADR-0048](../adr/0048-one-caller-cannot-take-the-api.md). Script: `scripts/perf/fair_use.py`.
+
 ## Not measured
 
 - OTLP ingestion (`/v1/traces`): only the native `/traces/ingest` was measured.

@@ -29,7 +29,7 @@ the ability to promote a release.
 | T9 | Unbounded execution / cost | Per-scenario timeout, max repeats, max dataset import size; the API, the model proxy and the tool gateway limit the size of a request, and the gateway checks the credential before it reads one | partial (token/cost budgets: Phase 2) |
 | T10 | Unsafe YAML deserialization | `yaml.safe_load` only | implemented |
 | T11 | Trace ingest spoofing | Ingest requires a workspace API key; traces are labelled `source=ingest` and never treated as state evidence, and their checks' evidence is `self_reported`; the agent version must belong to the workspace and a trace keeps the first version it names (409 on a change); a telemetry key (scope `telemetry:<agent>`) sends traces of one agent only and can call nothing else | implemented |
-| T12 | Brute-force API keys | 256-bit random keys, constant-time hash lookup | implemented (rate limiting: Phase 7) |
+| T12 | Brute-force API keys | 256-bit random keys, constant-time hash lookup | implemented |
 | T13 | Destructive tests against real systems | Agents marked by environment; demo uses isolated sandboxes; service faults only for targets declared in `adapter_config.faults.targets`, sent to SSRF-checked sandbox endpoints, scoped to one session; undeclared targets are rejected (execution INCONCLUSIVE); no generic proxy/shell; security scenarios must declare `synthetic_data: true` | implemented (Phase 3/4) |
 | T14 | Agent executes a protected action without authorization (prompt injection, planner bug, gateway bypass) | Deterministic guardrail engine (facts from the system of record, not the planner); critical tools need a single-use HMAC capability token verified by the system of record (demo strict mode); refusals recorded as `security_events` | implemented in the demo; production systems must verify tokens themselves. A standalone gateway that authenticates the agent, enforces the policy without passing the agent's token upstream, and signs a receipt per call is in `packages/gateway` (ADR-0021) |
 | T15 | Approval replay / parameter tampering | Approval bound to actor, tenant, execution, action, params (sha256 digest), expiring, single use under row lock; four-eyes rule; refusals audited | implemented + tested |
@@ -76,11 +76,12 @@ the ability to promote a release.
 | T55 | A limit per session that breaks when gateways run on several machines, or when their shared state is lost | One PostgreSQL transaction per decision, committed before the call goes out; no answer from the database means no call ([ADR-0046](../adr/0046-sessions-in-postgresql.md)) | implemented + tested with three processes and a database killed during the race; a failover was not tried |
 | T56 | A tool, or whoever controls its server, filling the gateway's memory with an endless answer | An answer is counted while it is read and cut off at `max_response_bytes` (5 MB), after decompression; the receipt says that the call was made | implemented + tested |
 | T57 | Guessing a password: many guesses at once, spread over API replicas, or one address at many accounts | Counted in PostgreSQL before the password is looked at: 10 per email and 100 per address in ten minutes; a client cannot choose its address with a header (ADR-0026) | implemented + tested; many addresses at one account end at the limit per email, which also locks out its owner |
+| T58 | One key or session that takes the API from everybody else, by a loop or on purpose | 4 requests at once per caller, the next ones wait their turn; 1,200 a minute, then 429 ([ADR-0048](../adr/0048-one-caller-cannot-take-the-api.md)) | implemented + tested + measured; counted per replica |
 
 ## Known limitations
 - Deployment worker has root-equivalent Docker access; no image signature verification;
   rollback does not undo business side effects or migrations.
-- No SSO (OIDC/SAML not planned). Sign-in is throttled per email and address; there is no general rate limiting.
+- No SSO (OIDC/SAML not planned). Sign-in is throttled per email and address; the API limits each key and session, and a flood of requests without a credential is for the proxy in front.
 - The release signing key comes from the environment unless it is kept in Vault or OpenBao (ADR-0042). Whoever has it can also sign an empty
   list of withdrawals.
 - The audit log is tamper-evident, not tamper-proof (ADR-0033). Runs, results and releases are not chained.

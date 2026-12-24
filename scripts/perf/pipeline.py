@@ -138,6 +138,9 @@ class Bench:
             "AGENTREL_BOOTSTRAP_ADMIN_KEY": self.admin_key,
             "AGENTREL_BOOTSTRAP_REVIEWER_KEY": "ar_" + secrets.token_hex(24),
             "AGENTREL_ONLINE_EVAL_SETTLE_S": "0",
+            # one key sends everything here; what the limits per key do is in fair_use.py
+            "AGENTREL_API_REQUESTS_PER_MINUTE": "0",
+            "AGENTREL_API_CONCURRENT_REQUESTS": "0",
             "AGENTREL_ALLOWED_AGENT_HOSTS": "localhost,127.0.0.1",
             "AGENTREL_SECRET_CS_GATEWAY_TOKEN_KEY": token_key,
             "CS_GATEWAY_TOKEN_KEY": token_key,

@@ -339,8 +339,8 @@ Stated plainly so nobody mistakes them for features.
   intervals, which is conservative: a small rise that matters (a few points on a large
   volume) can go unreported. There are no SLOs, error budgets or burn-rate alerts.
 - Alerts are at-least-once: a worker that dies after sending but before recording sends the
-  same delivery again (receivers deduplicate on `X-AgentRel-Delivery`). There is no digest or
-  rate limit per channel, and e-mail needs an SMTP relay set by the operator.
+  same delivery again (receivers deduplicate on `X-AgentRel-Delivery`). E-mail needs an SMTP relay set by the operator.
+  Slack and e-mail get many at once as one message; the limit is the same for all channels ([ADR-0019](adr/0019-alert-delivery.md)).
 - Incidents group findings of one agent only; a problem spanning agents is several incidents.
   There is no on-call routing, paging or escalation: the owner is set by hand or by the first
   person to acknowledge.
@@ -360,8 +360,7 @@ Stated plainly so nobody mistakes them for features.
   for traces and the model proxy) or to single actions, and keys made
   before keep full access until someone replaces them. A full key in an agent's
   hands can do what its member can, approving a release included; the list of keys shows which are full. The console's session
-  cookie needs the console and the API on the same site (ADR-0026). Admins cannot list or end
-  other members' sessions; revoking the member's keys or membership cuts them off.
+  cookie needs the console and the API on the same site (ADR-0026).
 - **Whoever may write a policy can loosen it**, a `ci` key included, and a release under the looser version
   can pass and be signed. New production and on-premise environments refuse it until a second person has
   approved that version ([ADR-0035](adr/0035-a-policy-a-reviewer-has-read.md)). Environments made before
@@ -382,7 +381,9 @@ Stated plainly so nobody mistakes them for features.
 - **Somebody who wants to can keep an account from signing in with its password**: ten wrong passwords in ten minutes lock the email
   for the rest of that window, whoever sent them. Sessions that are open stay open, and an API key still signs in. Guesses from
   one address are limited too (100 in ten minutes), but behind a proxy only if `FORWARDED_ALLOW_IPS` names it ([how](../SECURITY.md)). Many
-  addresses together are not seen as one. There is no general rate limit on the API.
+  addresses together are not seen as one. The API limits what one key or
+  session may ask of it, and each replica counts on its own ([ADR-0048](adr/0048-one-caller-cannot-take-the-api.md)). Requests without a credential
+  are for the proxy in front.
 - **Single-node worker scheduling**: no autoscaling and no per-workspace quotas. Claims are
   fair between workspaces at the same priority (the one with fewest running jobs goes next), but
   one workspace can still use every worker while no other workspace has work queued, and a

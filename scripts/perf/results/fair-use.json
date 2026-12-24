@@ -1,0 +1,110 @@
+{
+  "clients": 40,
+  "seconds": 6.0,
+  "milliseconds_by_requests_at_once": {
+    "0": {
+      "alone": {
+        "person": {
+          "requests_per_s": 55.5,
+          "p50": 15,
+          "p95": 33
+        }
+      },
+      "beside_a_busy_key": {
+        "person": {
+          "requests_per_s": 2.2,
+          "p50": 510,
+          "p95": 752
+        },
+        "busy": {
+          "requests_per_s": 84.3,
+          "p50": 501,
+          "p95": 728
+        }
+      },
+      "traces_alone": {
+        "requests_per_s": 145.5,
+        "p50": 254,
+        "p95": 588
+      }
+    },
+    "4": {
+      "alone": {
+        "person": {
+          "requests_per_s": 58.2,
+          "p50": 15,
+          "p95": 32
+        }
+      },
+      "beside_a_busy_key": {
+        "person": {
+          "requests_per_s": 20.5,
+          "p50": 41,
+          "p95": 111
+        },
+        "busy": {
+          "requests_per_s": 81.2,
+          "p50": 551,
+          "p95": 696
+        }
+      },
+      "traces_alone": {
+        "requests_per_s": 152.0,
+        "p50": 227,
+        "p95": 791
+      }
+    },
+    "8": {
+      "alone": {
+        "person": {
+          "requests_per_s": 58.8,
+          "p50": 15,
+          "p95": 31
+        }
+      },
+      "beside_a_busy_key": {
+        "person": {
+          "requests_per_s": 11.2,
+          "p50": 86,
+          "p95": 151
+        },
+        "busy": {
+          "requests_per_s": 84.3,
+          "p50": 534,
+          "p95": 687
+        }
+      },
+      "traces_alone": {
+        "requests_per_s": 156.2,
+        "p50": 247,
+        "p95": 447
+      }
+    },
+    "16": {
+      "alone": {
+        "person": {
+          "requests_per_s": 59.5,
+          "p50": 14,
+          "p95": 31
+        }
+      },
+      "beside_a_busy_key": {
+        "person": {
+          "requests_per_s": 5.3,
+          "p50": 190,
+          "p95": 286
+        },
+        "busy": {
+          "requests_per_s": 82.7,
+          "p50": 530,
+          "p95": 714
+        }
+      },
+      "traces_alone": {
+        "requests_per_s": 148.2,
+        "p50": 271,
+        "p95": 359
+      }
+    }
+  }
+}

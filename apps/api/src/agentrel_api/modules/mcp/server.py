@@ -13,10 +13,6 @@ The transport is stateless with JSON responses: every request stands alone, so t
 scale with the API's replicas and need no session store.
 """
 
-import hashlib
-import math
-import time
-from collections import deque
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 
@@ -30,6 +26,7 @@ from starlette.routing import Route
 from starlette.types import Receive, Scope, Send
 
 from agentrel_api.core.config import get_settings
+from agentrel_api.core.fair_use import RateLimit
 from agentrel_api.modules.mcp import platform, tools
 
 READ_PATH = "/api/v1/mcp"
@@ -48,39 +45,8 @@ def _refuse(status: int, code: str, message: str, headers: dict[str, str] | None
     return JSONResponse({"error": {"code": code, "message": message}}, status_code=status, headers=headers)
 
 
-class RateLimit:
-    """Requests per API key in a sliding minute, kept in this process. A coding agent can
-    loop on tool calls; this keeps one key from flooding the API. With several replicas each
-    keeps its own count, so the effective limit is per replica."""
-
-    def __init__(self) -> None:
-        self.hits: dict[str, deque[float]] = {}
-
-    @staticmethod
-    def _id(key: str) -> str:
-        return hashlib.sha256(key.encode()).hexdigest()
-
-    def forget(self, key: str) -> None:
-        """A key that turned out not to exist: made-up keys must not fill the memory."""
-        self.hits.pop(self._id(key), None)
-
-    def wait(self, key: str, per_minute: int) -> int:
-        """0 when the request may go ahead (and counts it), else seconds until it may."""
-        if per_minute <= 0:
-            return 0
-        now = time.monotonic()
-        q = self.hits.setdefault(self._id(key), deque())
-        while q and q[0] <= now - 60:
-            q.popleft()
-        if len(q) >= per_minute:
-            return max(1, math.ceil(q[0] + 60 - now))
-        q.append(now)
-        if len(self.hits) > 10_000:  # drop keys that went quiet
-            for k in [k for k, v in self.hits.items() if not v or v[-1] <= now - 60]:
-                del self.hits[k]
-        return 0
-
-
+# A coding agent can loop on tool calls: this keeps one key from flooding the API. With several replicas
+# each keeps its own count, so the effective limit is per replica.
 limits = RateLimit()
 
 
