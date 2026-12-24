@@ -307,6 +307,8 @@ class GatewayConfig(_Strict):
     session_idle_s: float = Field(default=3600, gt=0)
     # a request with a larger body is refused (413) before it is read to the end
     max_request_bytes: int = Field(default=5 * 1024 * 1024, gt=0)
+    # an answer of a tool with more is not read to the end, and the agent gets a 502 for it
+    max_response_bytes: int = Field(default=5 * 1024 * 1024, gt=0)
     # how often calls of unknown outcome are looked up in the system of record (`reconcile`)
     reconcile_s: float = Field(default=30, gt=0)
     # what the capability tokens of critical calls are made with: a file with an Ed25519 seed, of which the

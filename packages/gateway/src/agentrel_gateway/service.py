@@ -113,12 +113,21 @@ _UPSTREAM_ERRORS = {
     "unreachable": (502, "upstream_unreachable", "upstream unreachable"),
     "auth": (502, "upstream_auth", "upstream authorization failed"),
     "protocol": (502, "upstream_protocol", "upstream protocol error"),
+    "too_large": (502, "upstream_too_large", "upstream answer too large"),
 }
 
 
 # the errors above whose message can hold what the MCP server said
 _WITH_ITS_TEXT = {code: said for _, code, said in (_UPSTREAM_ERRORS["auth"], _UPSTREAM_ERRORS["protocol"])}
 TEXT_HELD = "its own text is not passed on, it is not established whose record it is about"
+
+
+class TooLarge(httpx.HTTPError):
+    """The upstream answered with more than `max_response_bytes`: only its status is known."""
+
+    def __init__(self, response: httpx.Response, limit: int) -> None:
+        super().__init__(f"the tool's answer is larger than {limit} bytes")
+        self.response = response
 
 
 class _BadPath(KeyError):
@@ -355,7 +364,14 @@ class ToolGateway:
         self.platform_key = resolve(config.platform.api_key) if config.platform else None
         pins = pinned_definitions(config)
         self.mcp = {
-            name: McpUpstream(name, server, config.path, mcp_transport, pins[name] if pins else None)
+            name: McpUpstream(
+                name,
+                server,
+                config.path,
+                mcp_transport,
+                pins[name] if pins else None,
+                config.max_response_bytes,
+            )
             for name, server in config.mcp_servers.items()
         }
         # each MCP tool the agent may call: its server and options
@@ -633,7 +649,18 @@ class ToolGateway:
             out[RECEIPT_ID_HEADER] = str(receipt_id)
         up = self.config.upstreams[route.upstream]
         async with httpx.AsyncClient(timeout=up.timeout_s, transport=self.upstream_transport) as c:
-            return await c.request(method, url, params=params, headers=out, json=body)
+            # not compressed: a small answer could become a very large one while it is read
+            out = {"Accept-Encoding": "identity", **out}
+            limit, read = self.config.max_response_bytes, bytearray()
+            async with c.stream(method, url, params=params, headers=out, json=body) as r:
+                async for chunk in r.aiter_bytes():
+                    read += chunk
+                    if len(read) > limit:
+                        raise TooLarge(r, limit)
+            kept = [
+                (k, v) for k, v in r.headers.multi_items() if k not in ("content-encoding", "content-length")
+            ]
+            return httpx.Response(r.status_code, headers=kept, content=bytes(read), request=r.request)
 
     async def _approval(
         self, spec: ApprovalLookup | None, args: Mapping[str, Any], headers: Mapping[str, str]
@@ -1249,6 +1276,15 @@ class ToolGateway:
         except httpx.TimeoutException:
             _unknown(receipt, "upstream timeout", started)
             return Outcome(error=(504, "upstream_timeout", "the tool did not answer"))
+        except TooLarge as exc:
+            receipt["reason"] = f"{exc}: not read"
+            receipt["upstream"] = {
+                "status": exc.response.status_code,
+                "latency_ms": int((time.monotonic() - started) * 1000),
+                "result_digest": None,
+                "attestation": _attestation(exc.response.headers.get(ATTESTATION_HEADER)),
+            }
+            return Outcome(error=(502, "upstream_too_large", f"the call was made, but {exc}"))
         except httpx.HTTPError as exc:
             _unknown(receipt, f"upstream connection lost: {type(exc).__name__}", started)
             return Outcome(error=(502, "upstream_unreachable", "the tool is unreachable"))
@@ -1289,7 +1325,7 @@ class ToolGateway:
             result = await upstream.call(tool, arguments, meta, headers)
         except UpstreamError as exc:
             status, code, why = _UPSTREAM_ERRORS[exc.kind]
-            if exc.kind == "timeout":  # connected, then no answer: the call may have run
+            if exc.unknown:  # sent, and no answer that says what became of it: the call may have run
                 _unknown(receipt, f"{why}: {exc.message}", started)
             else:
                 receipt["reason"] = f"{why}: {exc.message}"[:1000]

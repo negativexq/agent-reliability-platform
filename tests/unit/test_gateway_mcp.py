@@ -532,10 +532,21 @@ async def test_a_server_from_before_2026_gets_the_initialize_handshake(env):
 async def test_a_slow_server_is_a_timeout_and_is_signed(env):
     servers = yaml.safe_load(CONFIG.read_text())["mcp_servers"]
     servers["helpdesk"]["timeout_s"] = 0.3
-    gw, _ = make(env, mcp_servers=servers, wire=Wire(delay_s=1), tool_definitions=None)
-    a = await gw.call("search_knowledge_base", {"query": "iade"}, headers("mcp-t1"))
-    assert a.status == 504 and json.loads(a.body)["error"]["code"] == "upstream_timeout"
-    [r] = receipts(gw)
+    gw, wire = make(env, mcp_servers=servers, wire=Wire(delay_s=1), tool_definitions=None)
+
+    async def late():
+        a = await gw.call("search_knowledge_base", {"query": "iade"}, headers("mcp-t1"))
+        assert a.status == 504 and json.loads(a.body)["error"]["code"] == "upstream_timeout"
+        return receipts(gw)[-1]
+
+    # it did not even say which version it speaks, so the call was not sent
+    r = await late()
+    assert r.reason.startswith("upstream timeout") and r.upstream.unknown is False
+    wire.delay_s = 0
+    await reset("mcp-t1")
+    assert (await gw.call("search_knowledge_base", {"query": "iade"}, headers("mcp-t1"))).status == 200
+    wire.delay_s = 1
+    r = await late()
     assert r.reason.startswith("upstream timeout") and r.upstream.status is None
     # connected, then no answer: the call may have run, so its outcome is unknown (an MCP route
     # has no lookup, so the platform's finding asks a person)
