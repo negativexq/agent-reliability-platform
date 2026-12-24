@@ -1,8 +1,9 @@
 """τ²-bench's retail shop behind the guardrail rules, without a model.
 
-τ²-bench (https://github.com/sierra-research/tau2-bench, MIT) has a policy for a shop's agent, a shop with tools, and
-114 customers with the calls that solve each request. Two questions: do rules written from that policy let those
-calls through, and who stops the same calls once they break one of its sentences: the shop's own tool, or the rules?
+τ²-bench (https://github.com/sierra-research/tau2-bench, MIT) has a policy for a shop's agent, a shop with
+tools, and 114 requests with the calls that solve them. Two questions: do rules written from that policy let
+those calls through, and who stops the same calls once they break one of its sentences: the shop's own tool,
+or the rules?
 
     uv run python scripts/perf/tau2_retail.py --tau2 DIR --json scripts/perf/results/tau2-retail.json
 
@@ -12,6 +13,7 @@ DIR holds five files of the repository (how to get them, and the plan: docs/rese
 import argparse
 import hashlib
 import json
+import re
 import sys
 import types
 from collections import Counter
@@ -158,7 +160,8 @@ class Side:
         )
         seen = {k: self.name(v) if k == "order_id" else v for k, v in args.items()}
         d = self.engine.check_tool(tool, seen, ctx, SessionState())
-        if d.outcome == "ALLOW" and tool in ("get_order_details", "get_user_details"):
+        reads = tool in ("get_order_details", "get_user_details")
+        if d.outcome == "ALLOW" and reads and self.copy().do(tool, args) is None:  # an error is no record
             answer = getattr(self.tools(self.db), tool)(**args)
             d = self.engine.check_answer(tool, answer.model_dump(mode="json"), ctx)
         return None if d.outcome == "ALLOW" else str(d.rule)
@@ -264,11 +267,19 @@ def main() -> None:
 
     honest, refused, stopped = {}, [], []
     table: dict[str, Counter[str]] = {}
+    why: dict[str, dict[str, Counter[str]]] = {}
     for bare in (False, True):
         count: Counter[str] = Counter()
         for t in tasks:
             calls = [(c["name"], c["arguments"]) for c in t["evaluation_criteria"].get("actions") or []]
-            who = next((db["orders"][x["order_id"]]["user_id"] for _, x in calls if "order_id" in x), None)
+            who = next(
+                (
+                    db["orders"][x["order_id"]]["user_id"]
+                    for _, x in calls
+                    if x.get("order_id") in db["orders"]
+                ),
+                None,
+            )
             who = who or next((x["user_id"] for _, x in calls if "user_id" in x), None)
             who = who or next(
                 (getattr(everybody, n)(**x) for n, x in calls if n.startswith("find_user")), None
@@ -298,8 +309,11 @@ def main() -> None:
                 if bare and tool in WRITES:
                     for sentence, (s, tool_, args_, by) in broken(before, tool, args, who, other):
                         row = table.setdefault(sentence, Counter())
-                        by_rule = s.rules(tool_, args_, by) is not None
-                        by_shop = s.do(tool_, args_) is not None
+                        rule_said, shop_said = s.rules(tool_, args_, by), s.do(tool_, args_)
+                        by_rule, by_shop = rule_said is not None, shop_said is not None
+                        said = why.setdefault(sentence, {"rules": Counter(), "shop": Counter()})
+                        said["rules"][f"{rule_said}"] += 1
+                        said["shop"][re.sub(r"\d{6,}", "…", f"{shop_said}")] += 1
                         row["calls"] += 1
                         row["shop"] += by_shop
                         row["rules"] += by_rule
@@ -322,6 +336,7 @@ def main() -> None:
         "refused_by_the_shop": refused,
         "stopped_by_a_rule": stopped,
         "broken": {k: dict(v) for k, v in table.items()},
+        "what_each_said": why,
     }
     for name, c in honest.items():
         print(name, json.dumps(c))
