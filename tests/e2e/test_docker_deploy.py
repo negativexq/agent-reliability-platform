@@ -255,3 +255,22 @@ def test_an_isolated_agent_works_through_its_gateway_and_reaches_nothing_else(wo
     h = adapter.health(req)
     assert h.status == "unhealthy" and "the way around the gateway is open" in h.details["reason"]
     assert h.details["boundary"]["tools"]["lookup_order"]["network"] == "open"
+
+
+@needs_docker
+def test_the_engine_starts_an_agent_that_died_and_leaves_one_that_was_stopped(adapter):
+    assert NEW
+    req = _req("5.1.1", NEW)
+    adapter.deploy(req)
+    assert adapter.health(req).details["restarts"] == 0
+    # it dies from the inside: `docker kill` counts as somebody stopping it
+    docker("exec", "agentrel-e2e-adapter", "python", "-c", "import os; os.kill(1, 15)", check=False)
+    for _ in range(40):
+        if docker("inspect", "--format", "{{.RestartCount}}", "agentrel-e2e-adapter") == "1":
+            break
+        time.sleep(0.5)
+    h = adapter.health(req)
+    assert h.status == "healthy" and h.details["restarts"] == 1, h.details
+    docker("stop", "--time", "5", "agentrel-e2e-adapter")
+    h = adapter.health(req, timeout_s=0)
+    assert h.status == "unhealthy" and h.details["stopped"], h.details

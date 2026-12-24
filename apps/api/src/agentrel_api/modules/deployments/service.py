@@ -922,9 +922,16 @@ def _apply_health(
     now = utcnow()
     dep.health_checked_at = now
     kept = {**(dep.details or {}), "last_health": {**details, "status": status, "at": now.isoformat()}}
+    if "restarts" in details:  # it may answer again by now, and still end every hour
+        more = details["restarts"] - (kept.get("restarts") or 0)
+        if more > 0:
+            times = "once" if more == 1 else f"{more} times"
+            _event(db, dep, f"the container ended and was started again {times} since the last look")
+        kept["restarts"] = details["restarts"]  # fewer than before: somebody started it, and it counts anew
     if status == "unhealthy":
-        sick = kept.get("unhealthy") or {"since": now.isoformat(), "looks": 0}
-        kept["unhealthy"] = {**sick, "looks": sick["looks"] + seen}
+        if seen:
+            sick = kept.get("unhealthy") or {"since": now.isoformat(), "looks": 0}
+            kept["unhealthy"] = {**sick, "looks": sick["looks"] + 1}
     else:
         kept.pop("unhealthy", None)
     dep.details = kept
@@ -953,7 +960,7 @@ def _apply_health(
             dep.details = {**dep.details, "auto_rollback_tried": True}
             if env.auto_rollback:
                 _roll_back_by_itself(db, dep, "post-deployment health check failed")
-    elif seen and not details.get("replaced"):
+    elif seen and not (details.get("replaced") or details.get("stopped")):
         _roll_back_later(db, env, dep, now)
 
 

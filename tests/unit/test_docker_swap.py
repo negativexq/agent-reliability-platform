@@ -224,3 +224,64 @@ def test_a_target_that_is_not_isolated_keeps_the_reference_it_had():
     assert snapshot(isolated().target)["isolation"]["network"] == "cs-agents"
     with pytest.raises(ValueError, match="go together"):
         Isolation(network="cs-agents", gateway="http://gw:8300")
+
+
+# ------------------------------------------------------------------ what the engine says about a container
+
+
+def _seen(monkeypatch, info, answers=503):
+    """The health of a container the engine describes as `info`, whose health endpoint says `answers`."""
+    req = _req()
+    labels = {docker_local.LABEL_DEPLOYMENT: req.deployment_id}
+    policy = {"RestartPolicy": {"Name": info.pop("policy", "unless-stopped")}}
+    whole = {"Image": req.artifact_digest, "Config": {"Labels": labels}, "HostConfig": policy, **info}
+    a = docker_local.DockerLocalAdapter(binary="none")
+    monkeypatch.setattr(a, "_inspect", lambda kind, ref: whole)
+    reply = docker_local.httpx.Response(answers, json={})
+    monkeypatch.setattr(docker_local.httpx, "get", lambda *_, **__: reply)
+    return a.health(req, timeout_s=0, smoke=False)
+
+
+def test_the_engine_starts_an_agent_and_its_port_again():
+    req = isolated()
+    for args in (docker_local.run_args(req, req.target), docker_local.port_args(req, req.target)):
+        assert args[args.index("--restart") + 1] == "unless-stopped"
+
+
+@pytest.mark.parametrize(
+    "info, stopped, why",
+    [
+        ({"State": {"Status": "exited"}}, True, "somebody stopped"),
+        ({"State": {"Status": "exited", "Error": "port is taken"}}, None, "container is exited"),
+        ({"State": {"Status": "exited"}, "policy": "no"}, None, "container is exited"),  # from before
+        ({"State": {"Status": "dead"}}, None, "container is dead"),
+        (
+            {"State": {"Status": "restarting", "Restarting": True, "Running": True}, "RestartCount": 3},
+            None,
+            "started again 3 times",
+        ),
+    ],
+)
+def test_why_a_container_does_not_run(monkeypatch, info, stopped, why):
+    got = _seen(monkeypatch, info)
+    assert got.status == "unhealthy" and why in got.details["reason"]
+    assert got.details.get("stopped") is stopped
+
+
+def test_a_container_that_was_started_again_and_answers_is_healthy(monkeypatch):
+    got = _seen(monkeypatch, {"State": {"Status": "running", "Running": True}, "RestartCount": 2}, 200)
+    assert got.status == "healthy" and got.details["restarts"] == 2
+
+
+@pytest.mark.parametrize(
+    "says", ["No such container: x", "No such image: x:latest", "network x not found", "cannot connect", ""]
+)
+def test_an_engine_that_does_not_answer_is_not_taken_for_one_that_has_nothing(monkeypatch, says):
+    a = docker_local.DockerLocalAdapter(binary="none")
+    failed = subprocess.CompletedProcess([], 1, "", says)
+    monkeypatch.setattr(a, "_docker", lambda args, env=None: failed)
+    if "o such" in says or "not found" in says:
+        assert a._inspect("container", "x") is None
+        return
+    with pytest.raises(DeployError, match="did not answer"):
+        a._inspect("container", "x")
