@@ -44,6 +44,10 @@ their tool gateway, and the platform uses the same engine for policy validation 
   "each" in front of the other operators, because `each` with `not_in` would mean "all are new" to some and "one is new" to others, and in an
   approval the first lets a stranger through next to a colleague. An empty list is unknown and blocks. Found with
   [AgentDojo's office suite](../research/agentdojo-suites.md).
+- **An approval can be asked for one of several reasons** (`approval.when_any`, 2026-12-25). "Somebody new in the receivers or in the copy" could not be
+  said while all conditions had to hold, so a new person in the copy was refused where a person should have decided. `bind` must name every
+  argument `when_any` looks at. An argument the call may leave out is then left out of the approval too, and the same approval does not
+  count for a call that has it.
 - **Injection detection is a heuristic signal** (Turkish and English patterns). It is
   recorded and can escalate, but it never authorizes anything. Authorization does not depend
   on detecting the attack.

@@ -213,10 +213,15 @@ def _tool(name: str, t: ToolPolicy, policy: GuardrailPolicy) -> list[str]:
     needs, done = risky, f"!{risky} || {approved}"  # as it is when only the session asks
     if t.approval is not None:
         when = [_condition(c, f"{where}.approval.when[{i}]") for i, c in enumerate(t.approval.when)]
-        needs = _all([yes for yes, _ in when] + [_has("context.args", b) for b in t.approval.bind])
+        some = [_condition(c, f"{where}.approval.when_any[{i}]") for i, c in enumerate(t.approval.when_any)]
+        either = ["(" + " || ".join(f"({yes})" for yes, _ in some) + ")"] if some else []
+        bound = [_has("context.args", b) for b in t.approval.missing({})]
+        needs = _all([yes for yes, _ in when] + either + bound)
         done = f"({needs} && {approved})"
-        if when:  # one condition that is known not to hold, and the rule does not ask
-            free = " || ".join(f"({no})" for _, no in when)
+        # one condition of `when` that is known not to hold, or all of `when_any`, and the rule does not ask
+        calls_off = [f"({no})" for _, no in when] + ([f"({_all([no for _, no in some])})"] if some else [])
+        if calls_off:
+            free = " || ".join(calls_off)
             if stops and approvable:
                 needs = f"(({free}) && {risky}) || ({needs})"
                 free = f"(({free}) && (!{risky} || {approved}))"
@@ -344,7 +349,7 @@ def request(
     """The Cedar request for a tool call, before the call is made. It names only what the tool's rules
     look at, and does not change `state`."""
     t = engine.policy.tools.get(tool, ToolPolicy())
-    rules = [*t.constraints, *t.escalate_when, *(t.approval.when if t.approval else [])]
+    rules = t.conditions()
     names = {c.arg for c in rules} | set(t.approval.bind if t.approval else [])
     paths = {c.fact for c in rules if c.fact is not None}
     paths |= {r.fact for r in (t.tenant, t.ownership) if r is not None}
@@ -378,7 +383,7 @@ def request(
             calls = [c for c in calls if now - c < 60]
         context["session"] = {"saw": sorted(state.taint), "calls": len(calls), "key": key}
         risky = tool in engine.policy.tools and engine.risky(tool, state)
-    bound = t.approval is not None and all(b in args for b in t.approval.bind)
+    bound = t.approval is not None and not t.approval.missing(args)
     if ctx.approval is not None and (risky or bound):
         asked = engine.approval_request(tool, args, ctx, risky=risky)
         context["approval"] = approval_status(ctx.approval, asked["binding_digest"])[0]

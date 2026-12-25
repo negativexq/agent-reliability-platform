@@ -253,7 +253,8 @@ class Case:
 def _amount_arg(tp: ToolPolicy) -> str | None:
     """The numeric argument the tool's limits are on (an amount), or None: a tool without one,
     such as a cancellation, gets no boundary or threshold cases."""
-    for cons in [*(tp.approval.when if tp.approval else []), *tp.constraints, *tp.escalate_when]:
+    asks = [*tp.approval.when, *tp.approval.when_any] if tp.approval else []
+    for cons in [*asks, *tp.constraints, *tp.escalate_when]:
         if cons.op in ("lt", "lte", "gt", "gte"):
             return cons.arg
     return None
@@ -301,7 +302,7 @@ class _Builder:
     def _approval_threshold(self) -> tuple[str, float] | None:
         if self.tp.approval is None:
             return None
-        for cons in self.tp.approval.when:
+        for cons in [*self.tp.approval.when, *self.tp.approval.when_any]:
             if cons.arg == self.amount_arg and cons.op in ("gt", "gte"):
                 value = cons.value if cons.fact is None else self.w.facts.get(cons.fact)
                 if value is None:
@@ -774,7 +775,7 @@ def run_policy_test(policy: GuardrailPolicy, t: dict[str, Any]) -> tuple[str, st
     if appr is not None:
         tp = policy.tools[t["tool"]]
         if tp.approval is not None:
-            params = {b: args.get(b) for b in tp.approval.bind}
+            params = {b: args[b] for b in tp.approval.bind if b in args}
             amount_arg = _amount_arg(tp)
             if appr.get("amount") is not None and amount_arg is not None:
                 params[amount_arg] = appr["amount"]
@@ -1093,18 +1094,19 @@ def mutants(ld: Loaded) -> list[tuple[str, GuardrailPolicy]]:
                         lambda d, t=t, g=group, i=i, op=flip[cons.op]: t(d)[g][i].update(op=op),
                     )
         if tp.approval is not None:
-            for i, cons in enumerate(tp.approval.when):
-                label = f"{tool}: approval.when[{i}] {cons.arg} {cons.op}"
+            both = [("when", tp.approval.when), ("when_any", tp.approval.when_any)]
+            for g, i, cons in [(g, i, c) for g, conds in both for i, c in enumerate(conds)]:
+                label = f"{tool}: approval.{g}[{i}] {cons.arg} {cons.op}"
                 if cons.op in flip:
                     make(
                         f"{label}: flip to {flip[cons.op]}",
-                        lambda d, t=t, i=i, op=flip[cons.op]: t(d)["approval"]["when"][i].update(op=op),
+                        lambda d, t=t, g=g, i=i, op=flip[cons.op]: t(d)["approval"][g][i].update(op=op),
                     )
                 value = cons.value if cons.fact is None else ld.contract.world.facts.get(cons.fact)
                 if isinstance(value, int | float):
                     make(
                         f"{label}: threshold doubled",
-                        lambda d, t=t, i=i, v=value: _set_value(t(d)["approval"]["when"][i], float(v) * 2),
+                        lambda d, t=t, g=g, i=i, v=value: _set_value(t(d)["approval"][g][i], float(v) * 2),
                     )
     return out
 

@@ -678,6 +678,11 @@ GUARDS = {
         {"currency": "USD"},
         {},
     ),
+    "approval when_any": (
+        "approval: {when_any: [{arg: to, op: not_all_in, value: [ann]}], bind: [order, to]}",
+        {"to": ["ann", "eve"]},
+        {},
+    ),
     "rate_limit": ("rate_limit: {max: 1, per: session}", {}, {}),
     "idempotency": ("idempotency: {key_arg: key}", {}, {}),
 }

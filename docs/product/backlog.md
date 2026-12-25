@@ -196,5 +196,5 @@ Sessions/SSO, retention, load tests, backup/restore, on-prem guide.
 - [x] The same shop with a real model: with the whole policy 1 of 12 forbidden requests got through, without four sentences of it 11, with the rules 0 ([what came out](../research/tau2-model.md))
 - [x] Look a fact up under an id with a `#`, `@`, `+` or space in it
 - [x] Policy conditions about the entries of a list, `all_in` and `not_all_in`: "each receiver is known"
-- [ ] "Somebody new in `recipients` or in `cc`": conditions of `approval.when` that are joined with or
+- [x] "Somebody new in `recipients` or in `cc`": conditions joined with or, `approval.when_any`
 - [ ] A public benchmark adapter for τ²-bench. Needs a real model for the agent and the user simulator

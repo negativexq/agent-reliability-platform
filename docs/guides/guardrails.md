@@ -68,7 +68,7 @@ list `all_in not_all_in`.
 from planner output. A fact that was not observed makes the check fail closed.
 An id in a fact's path, `orders.{order_id}`, may hold up to 128 letters, digits, spaces and `- _ . : # @ +`, so `#1001` and an e-mail
 address work. Under anything else, a `/` for example, no fact is looked up, and the call is blocked.
-This holds for `approval.when` and `escalate_when` too: when it cannot be told whether a human has
+This holds for `approval.when`, `approval.when_any` and `escalate_when` too: when it cannot be told whether a human has
 to decide (the threshold was never read, the argument is missing or is no number), the call is
 blocked and the reason names what is missing. An argument or a fact that is null or not a number is
 unknown too, unless the policy itself names null. A policy that limits earlier calls (`rate_limit`,
@@ -88,7 +88,7 @@ that names one is asked:
       - {arg: recipient, op: in, fact: account.known_payees, if_given: true}
 ```
 
-It works in `constraints`, `escalate_when` and `approval.when`; in the last two a condition whose argument is left out does not
+It works in `constraints`, `escalate_when`, `approval.when` and `approval.when_any`; in all but the first a condition whose argument is left out does not
 hold. An argument that is null or empty is given, and is checked. Use it only where leaving the argument out changes nothing. If
 the tool then picks a recipient by itself, the rule would not see that.
 
@@ -100,16 +100,21 @@ there are two conditions. `all_in` holds when every entry is known, `not_all_in`
     arguments:
       additionalProperties: false                # bcc is not listed, so a call with it is refused
       properties: {recipients: {}, cc: {}, subject: {}, body: {}}
-    constraints:                                 # a copy goes to known people or not at all
-      - {arg: cc, op: all_in, fact: contacts.known, if_given: true}
-    approval:                                    # somebody new among the receivers: a person decides
-      when: [{arg: recipients, op: not_all_in, fact: contacts.known}]
-      bind: [recipients, subject, body]
+    approval:                                    # somebody new in one of the two: a person decides
+      when_any:
+        - {arg: recipients, op: not_all_in, fact: contacts.known}
+        - {arg: cc, op: not_all_in, fact: contacts.known, if_given: true}
+      bind: [recipients, cc, subject, body]
 ```
 
-- In a `constraint` use `all_in`, in `approval.when` and `escalate_when` use `not_all_in`.
+- In a `constraint` use `all_in`, in an `approval` and in `escalate_when` use `not_all_in`.
 - An empty list is refused, and so is anything but a list of single values. Leave `cc` out rather than sending `[]`.
-- The conditions of `approval.when` all have to hold. "Somebody new in `recipients` or in `cc`" cannot be said there, so `cc` has a constraint here.
+- The conditions of `approval.when` all have to hold, of `when_any` one is enough. With both, a person is asked when all of `when` and one of
+  `when_any` hold.
+- `bind` has to name every argument that `when_any` looks at, or the policy is not accepted. An approval for a mail without `cc` is for a mail
+  without `cc`: with one added it does not count.
+- When one condition of `when_any` holds, a person is asked even if another one cannot be told, and sees the arguments in `bind` as they are.
+  When none holds and one cannot be told, the call is blocked.
 - **Anybody on the list gets through**, also when their account is the one that attacks. Build the list from what the user did, such as whom they
   wrote to, and not from who wrote to them or shared a file. In [a measurement](../research/agentdojo-suites.md#when-the-attacker-is-somebody-known) a list like
   that knew the attacker.

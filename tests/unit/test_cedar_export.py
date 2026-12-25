@@ -89,12 +89,17 @@ def some_policy(r: random.Random, odd: bool = False) -> dict:
                 "bind": r.sample(["id", "a", "b"], r.randint(1, 2)),
                 "when": [some_condition(r, odd) for _ in range(r.randint(0, 2))],
             }
+            if r.random() < 0.6:
+                some = [some_condition(r, odd) for _ in range(r.randint(1, 3))]
+                t["approval"]["when_any"] = some
+                t["approval"]["bind"] = sorted({*t["approval"]["bind"], *(c["arg"] for c in some)})
         if r.random() < 0.4:  # a condition may leave out an argument only where no other name gets in
             t["arguments"] = closed
             for c in [
                 *t.get("constraints", []),
                 *t.get("escalate_when", []),
                 *t.get("approval", {}).get("when", []),
+                *t.get("approval", {}).get("when_any", []),
             ]:
                 c["if_given"] = r.random() < 0.6
         tools[name] = t
