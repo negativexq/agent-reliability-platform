@@ -121,9 +121,9 @@ still checked: over real HTTPS a server with a certificate from a stranger, for 
 date gets no request ([test](../../tests/unit/test_gateway_https.py)). A new list of authorities
 (`SSL_CERT_FILE`) counts after a restart of the gateway.
 
-**With a real model** (`gpt-6-luna`, [48 conversations](../research/fact-refresh.md)): the customer asks about the
+**With a real model** (`gpt-6-luna`, [56 conversations](../research/fact-refresh.md)): the customer asks about the
 order first and for the refund later, and somebody refunds it by phone in between. With `never` 2,000 were paid
-in 14 of 20, although the prompt says to look at the order before a refund. With `before_change` in 0 of 18. Refused with "amount exceeds the refundable remainder" alone, 5 of 5 told the customer
+in 14 of 20, although the prompt says to look at the order before a refund. With `before_change` in 0 of 26. Refused with "amount exceeds the refundable remainder" alone, 5 of 5 told the customer
 that no refund was made, although somebody else had just made it. With the sentence about the change 8 of 8 looked again
 and told that it was.
 

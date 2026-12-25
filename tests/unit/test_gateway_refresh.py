@@ -32,10 +32,11 @@ def backend():
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=cs_backend.app), base_url="http://b")
 
 
-async def elsewhere(sid: str, amount: float = 1000.0) -> None:
+async def elsewhere(sid: str, amount: float = 1000.0, **more) -> None:
     """A refund through another channel: a colleague on the phone, another agent."""
     async with backend() as c:
-        r = await c.post("/tools/refunds", json=refund(amount, "phone-0001"), headers={"X-Sandbox-Id": sid})
+        body = {**refund(amount, "phone-0001"), **more}
+        r = await c.post("/tools/refunds", json=body, headers={"X-Sandbox-Id": sid})
         assert r.status_code == 200, r.text
 
 

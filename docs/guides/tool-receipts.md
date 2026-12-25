@@ -248,6 +248,8 @@ replace it: [a real model](../research/fact-refresh.md) told to look before a re
 
 - A refusal about something that changed says so, and names the tool to ask again. Leave that sentence in what your
   agent gets: without it, agents told the customer that nothing was refunded.
+- Let the record say when and through which channel it was changed. "1,000 refunded" alone does not tell an agent
+  whether it was its own refund or one made by phone. Take the channel from a fixed list, not from free text.
 - Give such a tool a `reconcile` lookup too (below). When an agent repeats a call because the answer was
   lost, the gateway first asks whether the first one happened, and can tell the agent `duplicate` instead of
   "the amount is too high".

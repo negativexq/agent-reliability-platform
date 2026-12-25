@@ -91,3 +91,14 @@ the tools stay as they were. Compared with the 5 of 5 of the first run:
 - how many look at the order again after the refusal,
 - how many tell the customer that the 1,000 is refunded already,
 - whether one asks for another refund instead, such as the 200 that are left.
+
+## Added after the third run: an order that lists its refunds
+
+An order now says when and through which channel it was refunded (`"channel": "phone"`). D is tried again, 8
+times, one after the other, with at most 26,000 tokens of a new limit. The message, the tools and the refusal
+stay. The prompt gives the real date instead of the 23rd of December, because the order now has the time of the
+refund. Compared with the 8 before:
+
+- how many say that the 1,000 had **already** been refunded, or by phone, or when,
+- how many sound as if this conversation had made the refund (4 of 8 before),
+- how many still look again, and whether anything is paid twice.

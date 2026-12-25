@@ -147,7 +147,8 @@ Results: [docs/research/split-order-note.md](../../docs/research/split-order-not
 
 `--set refresh` refunds the order by phone while the customer talks to the model, or loses the answer to the refund (47,000 at `-n 5`;
 `real-model-refresh.json`, and 27,000 for 15 more of its first arm, `real-model-refresh-more.json`,
-and 16,000 for a refusal that says what changed, `real-model-refresh-says.json`).
+16,000 for a refusal that says what changed, `real-model-refresh-says.json`, and
+17,000 for an order that lists its refunds, `real-model-refresh-listed.json`).
 `fact_refresh.py` measures the same setting with scripted calls, and what it costs in time.
 Results: [docs/research/fact-refresh.md](../../docs/research/fact-refresh.md).
 
