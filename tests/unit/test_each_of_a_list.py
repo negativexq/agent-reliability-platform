@@ -98,9 +98,9 @@ def test_a_copy_can_be_left_out_and_is_looked_at_when_it_is_given(place):
     """The rule for `cc` next to the one for `to`, as a policy for a mail needs it."""
     rule, stopped = PLACES[place]
     closed = {"properties": {"to": {}, "cc": {}}, "additionalProperties": False}
-    if place == "approval":  # every condition of `when` has to hold, so one rule cannot say "to or cc"
-        cc = {"constraints": [{**ALL, "arg": "cc", "if_given": True}]}
-        stopped = "BLOCK"
+    if place == "approval":  # every condition of `when` has to hold, one of `when_any` is enough
+        both = [NEW, {**NEW, "arg": "cc", "if_given": True}]
+        cc = {"approval": {"when_any": both, "bind": ["to", "cc"]}}
     else:
         ((where, (cond,)),) = rule.items()
         cc = {where: [cond, {**cond, "arg": "cc", "if_given": True}]}

@@ -94,6 +94,19 @@ def test_policy_tests_pass_and_kill_every_mutant(tmp_path):
     assert flip["by"] == ["approval-at-threshold"]  # only the boundary case kills it
 
 
+def test_a_threshold_under_when_any_gets_the_same_cases(tmp_path):
+    policy = yaml.safe_load((ROOT / "examples/customer-service/src/cs_demo/guardrails.yaml").read_text())
+    approval = policy["tools"]["execute_refund"]["approval"]
+    approval["when_any"] = approval.pop("when")
+    (tmp_path / "policy.yaml").write_text(yaml.safe_dump(policy, allow_unicode=True))
+    ld = contract.load(_copy(tmp_path, lambda d: d.update(policy=str(tmp_path / "policy.yaml"))))
+    results = contract.run_policy_tests(ld)
+    assert len(results) == 26 and all(r["ok"] for r in results)
+    mutants = {m["mutant"]: m["killed"] for m in contract.run_mutants(ld)}
+    assert all(mutants.values())
+    assert sum("approval.when_any[0] amount gt" in m for m in mutants) == 2  # flipped, and doubled
+
+
 def test_a_rule_left_out_of_the_contract_has_no_case(tmp_path):
     def drop(d):
         del d["tools"]["execute_refund"]["controls"]["rate_limit"]

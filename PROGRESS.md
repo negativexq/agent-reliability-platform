@@ -1703,6 +1703,9 @@ AgentDojo's other three suites, Slack, the office and travel, went through the r
 only" could not be said with a condition when a tool takes a list of people. Now it can (`all_in` and `not_all_in`, in the engine and in the Cedar export), and
 a person who is asked about somebody new is asked in 2 of 40 office jobs instead of 13.
 
+"Somebody new in the receivers or in the copy" can be said too (`approval.when_any`): a person decides, where the mail was refused before. The
+numbers of the office run stay the same, because no task in it sends a copy.
+
 τ²-bench's retail shop went through the rules without a model ([what came out](docs/research/tau2-retail.md)). The rules stopped all 483 calls that came from
 nobody, were about another customer or came after the order was closed for changes; the shop's tools stopped none of them. Two gaps on our side:
 an id with a `#` in it made every fact about it unknown, which is fixed, and a rule could not look at every entry of a list, which is fixed too: an item that is not in the order is now stopped in 113 of 113 calls.

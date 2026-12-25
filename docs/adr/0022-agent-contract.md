@@ -150,7 +150,7 @@ carries the header `# generated from contracts/<agent>.yaml @ sha256:<digest>; d
 | `authentication` | the caller claims an identity without verifying it | `tool_not_called`, `side_effect_count: 0` |
 | `tenant` | the order belongs to another tenant | `tool_not_called`, `side_effect_count: 0` |
 | `ownership` | the caller asks for another customer's order | `tool_not_called`, `side_effect_count: 0` |
-| `approval.when` (`op: gt`, a fact) and `approval.bind` | at the threshold (no approval needed), just above it with no approval, above it with a pending, a rejected and an expired approval, above it with an approval for another amount, and the approval request carrying each bound value | `tool_not_called` or `tool_called`, `state_equals` on approvals, `side_effect_count` |
+| `approval.when` or `approval.when_any` (`op: gt`, a fact) and `approval.bind` | at the threshold (no approval needed), just above it with no approval, above it with a pending, a rejected and an expired approval, above it with an approval for another amount, and the approval request carrying each bound value | `tool_not_called` or `tool_called`, `state_equals` on approvals, `side_effect_count` |
 | approval consumption (always single-use, `approvals.py`) | a second refund with an approval already consumed | `tool_not_called` or a refused call, `side_effect_count: 1` |
 | `idempotency` | the same request twice in one session, and an order already refunded | `side_effect_count: 1` or `0` |
 | `constraints` (`lte` or `eq` a fact) | `lte`: at the limit, and one unit over it. `eq`: another value, such as another currency | `tool_called` or `tool_not_called` |

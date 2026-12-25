@@ -18,7 +18,9 @@ from agentrel_gateway import ToolGateway, load_config
 from agentrel_gateway.app import create_app
 from agentrel_gateway.config import ConfigError
 from agentrel_gateway.service import load_signing_key, write_signing_key
+from agentrel_guardrails import ExecutionContext, GuardrailEngine
 from agentrel_guardrails import receipts as rc
+from agentrel_guardrails.policy import ApprovalRule
 from cs_demo import backend as cs_backend
 
 CONFIG = Path(__file__).parents[2] / "examples/customer-service/gateway/gateway.yaml"
@@ -209,6 +211,33 @@ async def test_the_gateway_reads_the_approval_from_the_backend(env):
     granted, apr = await _big_refund(gw, "gw-s5b", "approve")
     assert granted.status == 200, granted.body
     assert receipts(gw)[-1].payload["approval_id"] == apr["id"]
+
+
+@run
+async def test_an_approval_for_one_of_two_reasons_goes_the_whole_way(env):
+    """`when_any`: asked because of the amount, approved in the backend, and sent without the memo that the
+    call may leave out. With a memo the approval is for something else."""
+    gw, _ = make(env)
+    bind = ["order_id", "amount", "currency"]
+    gw.engine.policy.tools["execute_refund"].approval = ApprovalRule(
+        action="refund",
+        when_any=[
+            {"arg": "amount", "op": "gt", "fact": "refund_policy.approval_threshold"},
+            {"arg": "memo", "op": "ne", "value": "none", "if_given": True},
+        ],
+        bind=[*bind, "memo"],
+    )
+    pending, _ = await _big_refund(gw, "gw-any-a", "pending")
+    assert pending.status == 403
+    granted, apr = await _big_refund(gw, "gw-any-b", "approve")
+    assert granted.status == 200, granted.body
+    assert receipts(gw)[-1].payload["approval_id"] == apr["id"]
+    engine = GuardrailEngine(gw.engine.policy.model_copy(deep=True))
+    args = {"order_id": "ORD-200", "amount": 6000.0, "currency": "TRY"}
+    ctx = ExecutionContext(session="gw-any-b", tenant="acme", principal={"customer_id": "C-1001"})
+    plain = engine.approval_request("execute_refund", args, ctx, risky=False)
+    noted = engine.approval_request("execute_refund", {**args, "memo": "x"}, ctx, risky=False)
+    assert plain["params"] == args and plain["binding_digest"] != noted["binding_digest"]
 
 
 @run

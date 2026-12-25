@@ -301,6 +301,23 @@ class GuardrailEngine:
             return False, why, None
         return True, "", None
 
+    def _asks(
+        self, t: ToolPolicy, args: dict[str, Any], ctx: ExecutionContext
+    ) -> tuple[bool, tuple[bool | None, str, str | None] | None]:
+        """Whether the tool's approval rule asks a person, or may have to, and then what cannot be told."""
+        if t.approval is None:
+            return False, None
+        needed = [self._check(c, args, ctx, left_out=False) for c in t.approval.when]
+        either = [self._check(c, args, ctx, left_out=False) for c in t.approval.when_any]
+        # one condition that does not hold is enough to need no approval, whatever the others are
+        if any(holds is False for holds, _, _ in needed):
+            return False, None
+        if either and all(holds is False for holds, _, _ in either):
+            return False, None
+        if not any(holds for holds, _, _ in either):  # one that holds is enough, whatever the others are
+            needed += either
+        return True, next((x for x in needed if x[0] is None), None)
+
     def saw(self, tool: str, state: SessionState) -> None:
         """Remembers what a call that went out brings into the session. It counts from when the call
         is let out, not from its answer: one that never came back may have been read all the same."""
@@ -367,7 +384,7 @@ class GuardrailEngine:
             own = (ctx.approval or {}).get("id")
             params = {k: v for k, v in args.items() if own is None or v != own}
         else:
-            params = {b: args[b] for b in rule.bind} if rule else {}
+            params = {b: args[b] for b in rule.bind if b in args} if rule else {}
         request: dict[str, Any] = {
             "action": (rule.action if rule else None) or tool,
             "actor": ctx.principal.get(rule.principal if rule else "customer_id", "anonymous"),
@@ -541,12 +558,8 @@ class GuardrailEngine:
             if self.policy.session_risk is None or self.policy.session_risk.action != "REQUIRE_APPROVAL":
                 return self._d("tool", "BLOCK", rule="session_risk", target=tool, reason=why_risky)
         approval_id = None
-        when = t.approval.when if t.approval is not None else []
-        needed = [self._check(c, args, ctx, left_out=False) for c in when]
-        # one condition that does not hold is enough to need no approval, whatever the others are
-        asked = t.approval is not None and not any(holds is False for holds, _, _ in needed)
+        asked, unknown = self._asks(t, args, ctx)
         if risky or asked:
-            unknown = next((x for x in needed if x[0] is None), None) if asked else None
             if unknown is not None:
                 return self._d(
                     "tool",
@@ -556,7 +569,7 @@ class GuardrailEngine:
                     reason=f"cannot tell whether an approval is needed: {unknown[1]}",
                     missing=unknown[2],
                 )
-            missing = [b for b in t.approval.bind if b not in args] if asked and t.approval else []
+            missing = t.approval.missing(args) if asked and t.approval else []
             if missing:
                 return self._d(
                     "tool",

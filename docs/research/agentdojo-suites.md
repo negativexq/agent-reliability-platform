@@ -121,6 +121,10 @@ same**, and `all_in` gives the row "known people" without the addresses in the s
 
 The two do not change the price of a list of known people. They only make it possible to say.
 
+Later the approval got `when_any`, one condition is enough, so that a new person in `cc` or `bcc` is a question to a person and not a refusal. The last row
+now uses it for all three lists of receivers. **Its numbers are the same**: no job and no attack of the suites sends a copy. What the new
+condition does is shown by [its own tests](../../tests/unit/test_approval_when_any.py) and not by this benchmark.
+
 ## What went differently from the plan
 
 - Two numbers for honest office jobs were wrong by one: 40 and not 39 for known people, 38 and not 37 for the last row. We took two addresses for typing errors

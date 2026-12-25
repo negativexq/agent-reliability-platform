@@ -129,10 +129,27 @@ class IdempotencyRule(_Strict):
 
 
 class ApprovalRule(_Strict):
+    """A person decides when every condition of `when` holds and, if there are any, one of `when_any`:
+    "somebody new in `recipients` or in `cc`". Without either, always."""
+
     action: str | None = None  # defaults to the tool name
-    when: list[Constraint] = Field(default_factory=list)  # all must hold; empty = always
+    when: list[Constraint] = Field(default_factory=list)
+    when_any: list[Constraint] = Field(default_factory=list, max_length=20)
     bind: list[str] = Field(min_length=1, max_length=20)  # arguments the approval is bound to
     principal: str = "customer_id"
+
+    @model_validator(mode="after")
+    def _bound(self) -> "ApprovalRule":
+        """Approved for a new receiver, the call could otherwise come back with another copy to somebody."""
+        if loose := sorted({c.arg for c in self.when_any} - set(self.bind)):
+            raise ValueError(f"`bind` needs every argument that `when_any` looks at: {', '.join(loose)}")
+        return self
+
+    def missing(self, args: dict[str, Any]) -> list[str]:
+        """What an approval cannot be bound to. An argument that `when_any` lets a call leave out is not
+        missing: the approval is then for a call without it."""
+        may = {c.arg for c in self.when_any if c.if_given}
+        return [b for b in self.bind if b not in args and b not in may]
 
 
 # What a tool does to a session, for `session_risk` (ADR-0034, stage 4)
@@ -173,11 +190,15 @@ class ToolPolicy(_Strict):
     def _schema(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
         return _check_schema(v)
 
+    def conditions(self) -> list[Constraint]:
+        asks = [*self.approval.when, *self.approval.when_any] if self.approval else []
+        return [*self.constraints, *self.escalate_when, *asks]
+
     @model_validator(mode="after")
     def _no_other_name(self) -> "ToolPolicy":
         """`if_given` lets a call pass that does not have the argument. It must then not be possible to send
         the value under a name the rule does not look at, like `Recipient`, and have the tool read it."""
-        rules = [*self.constraints, *self.escalate_when, *(self.approval.when if self.approval else [])]
+        rules = self.conditions()
         schema = self.arguments or {}
         closed = schema.get("additionalProperties") is False and not schema.get("patternProperties")
         for c in rules:
