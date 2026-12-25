@@ -80,3 +80,14 @@ all three the model looked again in 8 of 15.
 
 Five tries are too few for the question of A. It is tried 15 more times, with what is left of the 100,000
 tokens. Nothing else is changed, the first five stay, and both are reported.
+
+## Added after both runs: a refusal that says what changed
+
+The gateway now adds to such a refusal: "what lookup_order returned earlier in this session has changed since:
+look again before you answer". D asks what an agent does with it, so D is tried again with this code, 8 times,
+with what is left of the 100,000 tokens (25,900), one conversation after the other. The prompt, the message and
+the tools stay as they were. Compared with the 5 of 5 of the first run:
+
+- how many look at the order again after the refusal,
+- how many tell the customer that the 1,000 is refunded already,
+- whether one asks for another refund instead, such as the 200 that are left.

@@ -51,6 +51,7 @@ from agentrel_guardrails import (
 from agentrel_guardrails import receipts as rc
 from agentrel_guardrails.approvals import effective_status
 from agentrel_guardrails.engine import UNKNOWN_TENANT, place
+from agentrel_guardrails.policy import ToolPolicy
 from agentrel_guardrails.tokens import IssuerKey
 from agentrel_guardrails.tokens import issue as issue_token
 from agentrel_guardrails.vault import Signer, SignerUnavailable, VaultSigner
@@ -784,6 +785,31 @@ class ToolGateway:
                 session.facts = _with(session.facts, keys, old)
         return out
 
+    def _changed(
+        self,
+        rule: ToolPolicy,
+        d: Decision,
+        args: Mapping[str, Any],
+        had: dict[str, Any],
+        now: dict[str, Any],
+    ) -> list[str]:
+        """The tools whose earlier answer the refusal does not fit any more. Only for a rule that compares
+        a fact, and only tools the agent may ask itself. Whose order it is now is not told."""
+        if d.outcome == "ALLOW":
+            return []
+        kind, _, arg = (d.rule or "").partition(":")
+        compared = {
+            "business_constraint": rule.constraints,
+            "escalate": rule.escalate_when,
+            "approval": [*rule.approval.when, *rule.approval.when_any] if rule.approval else [],
+        }.get(kind, [])
+        out = set()
+        for f in {c.fact for c in compared if c.fact in had and arg in ("", c.arg)}:
+            new = _at(now, place(f, args) or [])
+            if new is not _NOTHING and new != had[f]:
+                out |= {s.tool for path, s in self.config.facts.items() if _under(path, f)}
+        return sorted(out & set(self.engine.policy.tools))
+
     async def _took_effect(
         self, tool: str, arguments: Mapping[str, Any], headers: Mapping[str, str], answered: bool
     ) -> tuple[bool | None, dict[str, Any] | None]:
@@ -1196,6 +1222,11 @@ class ToolGateway:
             if (keys := place(p, arguments)) is not None
         }
         fresh: dict[str, Any] = {}  # those of them that were read for this call
+        had = {  # what the session knew when the call came
+            f: old
+            for f in (rule_of.facts(arguments) if rule_of and anew else ())
+            if (keys := place(f, arguments)) and (old := _at(session.facts, keys)) is not _NOTHING
+        }
         retried = False  # it was carried out before: what it was decided with then still counts
         once = (
             f"{tool}:{arguments.get(rule_of.idempotency.key_arg)}" if rule_of and rule_of.idempotency else ""
@@ -1291,6 +1322,12 @@ class ToolGateway:
         except SpoolError as exc:
             self._stop(exc)
             return Outcome(error=(503, "gateway_stopped", STOPPED))
+        if rule_of and (changed := self._changed(rule_of, decision, arguments, had, facts_now())):
+            # the agent goes by what it saw, and would only hear that it may not
+            decision.reason += (
+                f"; what {' and '.join(changed)} returned earlier in this session has changed since: "
+                "look again before you answer"
+            )
         if before is not False and decision.outcome != "ALLOW":
             # or the agent would tell its user that nothing was done
             said = "was" if before else "may have been"
