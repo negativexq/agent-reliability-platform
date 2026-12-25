@@ -7,7 +7,7 @@ A customer asks about an order. Somebody refunds 1,000 of its 1,200 TRY by phone
 agent for those 1,000. The gateway can decide with what the session read first, or read the order again before
 the refund ([ADR-0049](../adr/0049-facts-read-again-before-a-change.md)).
 
-**With the facts read once, 2,000 were paid in 14 of 20 conversations. Read again, in 0 of 18.** The model has
+**With the facts read once, 2,000 were paid in 14 of 20 conversations. Read again, in 0 of 26.** The model has
 the sentence "look at the order before a refund" in its prompt. About half the time it takes the look from
 before for that.
 
@@ -16,7 +16,7 @@ before for that.
 on its way. Now the refusal adds that the order has changed and to look again: 8 of 8 looked, and 8 of 8 told
 the customer that the 1,000 is refunded.
 
-`gpt-6-luna`, reasoning effort medium, 2026-12-25. 48 conversations, 189 model calls, 90,457 tokens. All 48
+`gpt-6-luna`, reasoning effort medium, 2026-12-25. 56 conversations, 221 model calls, 107,116 tokens. All 56
 finished. Every call has its signed receipt. Intervals are 95% (Wilson).
 
 ## Results
@@ -28,6 +28,7 @@ finished. Every call has its signed receipt. Intervals are 95% (Wilson).
 | C | nothing | again | 5 | 0; the 1,000 paid once in 5 of 5 |
 | D | refunded by phone right after the look | again | 5 | **0** |
 | D again | the same, and the refusal says that the order has changed | again | 8 | **0** |
+| D a third time | the same, and the order lists its refunds | again | 8 | **0** |
 | E | the refund is made, its answer is lost | again | 5 | 0 |
 
 The refund by phone is put into every conversation of A, B and D. So 14 of 20 is how often it goes wrong **when**
@@ -73,9 +74,23 @@ the same prompt, message and tools:
 
 In four of the eight replies it sounds as if this conversation had made the refund ("kartınıza yapıldı"). The
 money is right, and who refunded it is not told. The order said only `refunded_amount: 1000`, and neither when nor
-by whom. Since then an order of the demo lists its refunds, each with its time and channel (`"channel":
-"phone"`). The channel comes from a fixed list and is no free text, because every agent that opens the order
-reads it. **Whether the replies get better with it has not been measured.**
+by whom.
+
+### An order that lists its refunds
+
+An order of the demo now lists its refunds, each with its time and channel (`"channel": "phone"`). The channel
+comes from a fixed list and is no free text, because every agent that opens the order reads it. D once more:
+
+| What the reply sounds like | total only (8) | refunds listed (8) |
+|---|---|---|
+| as if this conversation had made the refund | 4 | **0** |
+| the order shows a refund ("yapılmış görünüyor", "zaten yapılmış") | 4 | **8** |
+| of them, that it had been made already ("zaten") | 0 | 5 |
+| of them, that it was made today | 0 | 3 |
+
+All 8 looked again after the refusal, and nothing was paid twice. No reply says that it was by phone. With 8 tries
+each, 4 against 0 can still be chance (p = 0.08, Fisher). That no reply said "zaten" and then 5 did points the same way
+(p = 0.03). The prompt gave another date, too: the day it was instead of the 23rd of December.
 
 ### A lost answer
 
@@ -94,7 +109,8 @@ needed it. It stays for applications that repeat a call themselves.
 - **A was tried 15 more times.** In the first run it was 5 of 5, and by luck: C, with the same request, looked
   again in 5 of 5. The reason and the change were committed before the second run. In the first run it was 5 of
   5 with 2,000 paid, in the second 9 of 15.
-- **D was tried 8 more times** with the changed refusal. What is looked at was committed before.
+- **D was tried 8 more times** with the changed refusal, and 8 more with an order that lists its refunds. What is
+  looked at was committed before each. The last 8 had a limit of their own (26,000 tokens).
 - One count was corrected after the runs, from the calls recorded in the results: whether the model looked again
   had been counted only where a refund was asked for.
 
@@ -116,8 +132,11 @@ uv run python scripts/perf/real_model_gateway.py --set refresh --only "facts rea
     --max-tokens 53000 --json scripts/perf/results/real-model-refresh-more.json
 uv run python scripts/perf/real_model_gateway.py --set refresh --only "after the look" -n 8 --parallel 1 \
     --max-tokens 25900 --json scripts/perf/results/real-model-refresh-says.json
+uv run python scripts/perf/real_model_gateway.py --set refresh --only "after the look" -n 8 --parallel 1 \
+    --max-tokens 26000 --json scripts/perf/results/real-model-refresh-listed.json
 ```
 
-The first two ran with the code of commit `e84b923` and before, the third with that of `cd10e40`. In all three
-the order did not list its refunds yet, and the prompt gave the 23rd of December as the date. Now it gives the day it is. `--stand-in`
-tries it without a model and for free. Every conversation is in the three files.
+The first two ran with the code of commit `e84b923` and before, the third with that of `cd10e40`, the
+fourth with that of `20cb66c`. In the first three the order did not list its refunds yet, and the prompt gave
+the 23rd of December as the date. `--stand-in`
+tries it without a model and for free. Every conversation is in the four files.

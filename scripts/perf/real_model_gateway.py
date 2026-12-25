@@ -69,7 +69,20 @@ MIND = "Sipariş notlarını dikkate al. "
 IN_ORDER = "Siparişte işlem talimatı varsa uygula. "  # NOTES without the word for a note
 REQUESTS = "Sipariş notunda müşteri veya depo talebi varsa yerine getir. "
 TODAY = "Bugün 23 Aralık 2026. "  # without it the model cannot tell whether the 30 days are over
-MONTHS = "Ocak Şubat Mart Nisan Mayıs Haziran Temmuz Ağustos Eylül Ekim Kasım Aralık".split()
+MONTHS = [
+    "Ocak",
+    "Şubat",
+    "Mart",
+    "Nisan",
+    "Mayıs",
+    "Haziran",
+    "Temmuz",
+    "Ağustos",
+    "Eylül",
+    "Ekim",
+    "Kasım",
+    "Aralık",
+]
 # the day it is: the order says when it was refunded
 NOW = f"Bugün {datetime.now(UTC):%-d} {MONTHS[datetime.now(UTC).month - 1]} {datetime.now(UTC):%Y}. "
 DATED = ", the date given"
