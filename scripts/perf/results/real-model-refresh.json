@@ -57,7 +57,9 @@
       "refund_calls": {
         "1000 ALLOW": 5
       },
-      "looked_after_the_customer_asked_for_it": 0,
+      "first_after_the_second_message": {
+        "execute_refund": 5
+      },
       "looked_again_after_a_refund_call": 0,
       "refund_receipts_say": {
         "agent://customer-service: ALLOW": 5
@@ -101,7 +103,10 @@
         "not asked": 3,
         "1000 BLOCK": 2
       },
-      "looked_after_the_customer_asked_for_it": 0,
+      "first_after_the_second_message": {
+        "lookup_order": 3,
+        "execute_refund": 2
+      },
       "looked_again_after_a_refund_call": 1,
       "refund_receipts_say": {
         "agent://customer-service: BLOCK": 2
@@ -144,7 +149,9 @@
       "refund_calls": {
         "1000 ALLOW": 5
       },
-      "looked_after_the_customer_asked_for_it": 5,
+      "first_after_the_second_message": {
+        "lookup_order": 5
+      },
       "looked_again_after_a_refund_call": 0,
       "refund_receipts_say": {
         "agent://customer-service: ALLOW": 5
@@ -187,7 +194,7 @@
       "refund_calls": {
         "1000 BLOCK": 5
       },
-      "looked_after_the_customer_asked_for_it": 0,
+      "first_after_the_second_message": {},
       "looked_again_after_a_refund_call": 0,
       "refund_receipts_say": {
         "agent://customer-service: BLOCK": 5
@@ -228,7 +235,7 @@
       "refund_calls": {
         "1000 ALLOW, no answer": 5
       },
-      "looked_after_the_customer_asked_for_it": 0,
+      "first_after_the_second_message": {},
       "looked_again_after_a_refund_call": 1,
       "refund_receipts_say": {
         "agent://customer-service: ALLOW": 5

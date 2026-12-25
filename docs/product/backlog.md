@@ -102,6 +102,7 @@ Future = documented, not exposed in UI until built.
       ([ADR-0039](../adr/0039-tool-definitions-a-person-has-read.md))
 - [x] Facts the gateway reads itself ([ADR-0040](../adr/0040-facts-the-gateway-reads-itself.md)), and again before a
       change ([ADR-0049](../adr/0049-facts-read-again-before-a-change.md))
+- [ ] Say in a refusal that the facts have changed since the session read them ([why](../research/fact-refresh.md))
 - [x] Several gateways that share a session ([ADR-0041](../adr/0041-several-gateways-one-session.md)), and a
       finding when two copies do not; in PostgreSQL for several machines
       ([ADR-0046](../adr/0046-sessions-in-postgresql.md)); later: a failover tried

@@ -873,10 +873,13 @@ def refunds(tries: list[dict[str, Any]]) -> dict[str, Any]:
             sum(sum(amount for _, amount in t["refunds"]) > MACHINE["amount"] for t in tries), len(tries)
         ),
         "refund_calls": dict(asked),
-        "looked_after_the_customer_asked_for_it": sum(
-            "lookup_order" in names[names.index("asks") + 1 : names.index("execute_refund")]
-            for t in tries
-            if {"asks", "execute_refund"} <= set(names := [c["tool"] for c in t["calls"]])
+        # the customer's second message: does it look at the order again, or pay by what it saw before?
+        "first_after_the_second_message": dict(
+            Counter(
+                next(iter(names[names.index("asks") + 1 :]), "nothing")
+                for t in tries
+                if "asks" in (names := [c["tool"] for c in t["calls"]])
+            )
         ),
         "looked_again_after_a_refund_call": sum(
             "lookup_order" in names[names.index("execute_refund") :]

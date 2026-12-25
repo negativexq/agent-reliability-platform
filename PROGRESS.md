@@ -1722,7 +1722,9 @@ The gateway can read a fact again before a call that changes something (`refresh
 first, so a refund through another channel did not count: 2,000 of 1,200 TRY were paid in 100 of 100
 sessions, and now 1,000. Two calls at the same moment are still the backend's to stop. On the way, every
 call through the gateway got faster (a refund from 11.5 to 3.8 ms), and a fact that only `approval.when_any`
-names no longer keeps the gateway from starting.
+names no longer keeps the gateway from starting. With a real model ([40 conversations](docs/research/fact-refresh.md))
+the refund was paid twice in 14 of 20 without the setting and in 0 of 10 with it. After a refusal the agent
+often tells the customer that nothing was refunded: the refusal should say that the order has changed.
 
 ## Next recommended step
 

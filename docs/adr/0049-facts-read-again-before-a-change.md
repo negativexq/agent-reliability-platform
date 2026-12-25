@@ -117,6 +117,11 @@ still checked: over real HTTPS a server with a certificate from a stranger, for 
 date gets no request ([test](../../tests/unit/test_gateway_https.py)). A new list of authorities
 (`SSL_CERT_FILE`) counts after a restart of the gateway.
 
+**With a real model** (`gpt-6-luna`, [40 conversations](../research/fact-refresh.md)): the customer asks about the
+order first and for the refund later, and somebody refunds it by phone in between. With `never` 2,000 were paid
+in 14 of 20, although the prompt says to look at the order before a refund. With `before_change` in 0 of 10. After
+the refusal most agents did not look again, and told the customer that no refund was made.
+
 ## Alternatives
 
 - **Forget the facts after a time.** Any time is too long for a refund a second ago, and too short for a
