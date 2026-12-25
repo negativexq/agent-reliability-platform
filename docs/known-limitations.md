@@ -21,7 +21,7 @@ Stated plainly so nobody mistakes them for features.
   parses. Adversarial, fault and LLM cases stay hand-written. The policy cannot put a
   condition on a fact alone, such as "only an order that has not shipped". The policy
   mutants and contract trace mutation on the demo leave no survivor.
-- **The tool gateway** (ADR-0021; frozen from 2026-12-09 to 2026-12-22). Not done: attestation over MCP, a lookup contract with a *pending* state. The receipt rules have invariant tests over
+- **The tool gateway** (ADR-0021; frozen from 2026-12-09 to 2026-12-22). Not done: attestation over MCP. The receipt rules have invariant tests over
   generated executions (`test_receipt_invariants.py`), from a seeded generator rather than a
   property-testing library, so they do not shrink a failure to its smallest case.
 - **A user is only verified with a token** ([ADR-0034](adr/0034-who-a-tool-call-is-for.md)). Without one a
@@ -80,10 +80,11 @@ Stated plainly so nobody mistakes them for features.
   ([ADR-0049](adr/0049-facts-read-again-before-a-change.md)). With it, a call that changes something is
   decided with what the source says now. A moment between reading and writing stays: two refunds at the same
   time are both allowed. Only the backend can close it, by checking in the step in which it writes.
-- **A retry with the same key can be refused although the first try was paid**: after a restart of the
-  gateway, which forgets the facts, at another gateway that never read them, and when the first try used an
-  approval. With `refresh` the reason says that an earlier call was, or may have been, carried out. Without
-  a `reconcile` lookup the gateway knows that only from the first answer.
+- **Without a `reconcile` lookup a retry can be refused as if nothing had been done**, when the answer to the first try was lost. The
+  gateway then knows of the first try only from its answer, and says at most that it may have been carried out. With a lookup the
+  agent hears `already_done`.
+- **An answer like 202 "accepted" counts as an answer.** Only a call without one is looked up later, so what
+  becomes of work that was accepted and goes on is not signed.
 - **The authorities an upstream's certificate is checked against are read once**, at the first call. A
   changed `SSL_CERT_FILE` counts after a restart of the gateway.
 - **A fact is not found under an id with a `/` in it**, such as `2026/1001`. Every call that needs it is refused, and the reason names the
@@ -125,8 +126,8 @@ Stated plainly so nobody mistakes them for features.
   an asynchronous one the last commits can be missing.
 - **A gateway key in a vault is tried with OpenBao only** ([ADR-0042](adr/0042-signing-keys-that-stay-in-a-vault.md)), one node
   of it. HashiCorp Vault has the same two calls and was not tried. Whether the key can be given out is checked at the start
-  only. A vault that goes away while a call is under way stops the gateway until it is started again. Vault and OpenBao are supported, a cloud KMS and PKCS#11 are not. The vault's answer time limits how many calls one
-  gateway can take, and when it is away no calls are made.
+  only. While the vault is away no calls are made, and a stop in that time leaves the calls that were under way as of unknown outcome. Vault and OpenBao are supported, a cloud KMS and PKCS#11 are not. The vault's answer time limits how many calls one
+  gateway can take.
 - **A call of unknown outcome is reconciled only if its tool says how.** A timeout or dropped
   connection after the call was sent signs it so at once; the intent journal makes a
   restarted gateway do the same for a call a crash cut short (`upstream.unknown: true`). A tool with a
@@ -136,9 +137,9 @@ Stated plainly so nobody mistakes them for features.
   so a session's later close is counted from there and its trace is decided. A
   reconciliation that arrives after an evaluation run checked the execution does not change
   the stored results: the execution page lists the late receipts and says to run the case
-  again. A lookup that cannot see an effect yet (asynchronous work, replica lag) is decided
-  `not_committed` once `settle_s` has passed: the lookup has no way to say *pending*, so
-  `settle_s` must cover it. The journal
+  again. A lookup that cannot see an effect yet (replica lag) is decided
+  `not_committed` once `settle_s` has passed, so `settle_s` must cover it. Work that goes on needs
+  [`status`](guides/tool-receipts.md#reconciliation), or a record that is only there counts as done. The journal
   sits on the gateway's disk, beside the spool: a lost disk loses both.
 - **Each allowed gateway call flushes its own intent.** The spool's flushes are shared between
   concurrent calls, but an intent is written and flushed per call (in a thread) before the
@@ -341,7 +342,8 @@ Stated plainly so nobody mistakes them for features.
 
 ## Integration
 
-- **Adapters:** HTTP and Python SDK. LangGraph/OpenAI Agents SDK/MCP adapters are later phases.
+- **The platform calls an agent over HTTP or through the Python SDK.** Agents built on LangGraph, the OpenAI Agents SDK, CrewAI, PydanticAI or
+  the Vercel AI SDK are connected with [OpenTelemetry instrumentation](guides/framework-integration.md) and an HTTP endpoint, not with an adapter each.
 - **Agent-reported trajectories.** Tool spans come from the agent itself (also through the
   SDK). State verification through the sandbox is the independent check.
 - **Sandbox semantics are the agent owner's responsibility.**

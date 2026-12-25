@@ -169,8 +169,11 @@ user_key: env:CS_USER_KEY        # end users are hashed with this, at least 16 c
 If its certificate is of a CA of your own, add `ca_file: company-ca.pem`. Make the key with
 `vault write -f transit/keys/cs-gateway type=ed25519` (or `bao write …`); the token needs `read` on
 `transit/keys/cs-gateway` and `update` on `transit/sign/cs-gateway`. `agentrel-gateway pubkey --config gateway.yaml` prints
-the public key to register. When the vault is away, `/health` answers 503 and calls are refused. `no_signer` goes away by itself.
-`stopped` means that a call was under way: the gateway has to be started again, so let whatever runs it do that on a 503. More:
+the public key to register. When the vault is away, `/health` answers 503 with `no_signer` and calls are refused. That goes away by
+itself within seconds of the vault being back. A call that was under way is answered with 503
+`signer_unavailable`, and signed later with what really came of it (`unsigned` in `/health` counts those that wait).
+So **do not restart the gateway on `no_signer`**: it would lose no call, but sign those as of unknown outcome.
+`stopped` means that its disk cannot be written, and does need a restart. More:
 [ADR-0042](../adr/0042-signing-keys-that-stay-in-a-vault.md).
 
 **More than one gateway process.** Without this, each counts a session's calls for itself and a limit of one
@@ -246,13 +249,17 @@ what the source says now. If it cannot be read, the call is refused. Tools that 
 the session has. It costs about one more answer of the backend per call. A sentence in the prompt does not
 replace it: [a real model](../research/fact-refresh.md) told to look before a refund did not look again in 16 of 30.
 
+- `never` is the default. At its start the gateway warns about each tool that changes something and compares
+  a fact that is not read again. Write `refresh: never` to say that it is meant.
+- A repeated call that was carried out before, and would be refused now, is answered with the rule
+  `already_done`. It is a refusal, since nothing is done again, and no approval is asked for.
 - A refusal about something that changed says so, and names the tool to ask again. Leave that sentence in what your
   agent gets: without it, agents told the customer that nothing was refunded.
 - Let the record say when and through which channel it was changed. "1,000 refunded" alone does not tell an agent
   whether it was its own refund or one made by phone. Take the channel from a fixed list, not from free text.
 - Give such a tool a `reconcile` lookup too (below). When an agent repeats a call because the answer was
-  lost, the gateway first asks whether the first one happened, and can tell the agent `duplicate` instead of
-  "the amount is too high".
+  lost, the gateway first asks whether the first one happened, and the agent hears `duplicate` or
+  `already_done` instead of "the amount is too high".
 - **The backend still needs the last word.** Between the gateway's reading and the backend's writing
   somebody else can be faster. Check the amount in the same transaction, or accept a write only if nothing
   changed (in the demo: `expected_refunded_amount`, or a 409).
@@ -311,8 +318,20 @@ execute_refund:
   `outcome: committed`. If it does not (empty, or a 404), it signs `not_committed`, but only
   once `settle_s` has passed since the call was sent, so an upstream still working on it is
   not caught half way: set it past the longest the upstream may take to make an effect
-  visible to the lookup (asynchronous work, replica lag). An answer without the `found` field
+  visible to the lookup (replica lag; for work that goes on, see `status` below). An answer without the `found` field
   decides nothing, nor does a lookup that fails or answers otherwise: tried again next round.
+- **Work that goes on after the call**, such as a refund that a bank completes tomorrow, has a record before
+  it is done. Say where its status is and which ones are final:
+
+  ```yaml
+  found: refunds
+  status: {field: refunds.status, done: [completed], failed: [failed, canceled]}
+  ```
+
+  `field` goes through a list to each entry. A status in `done` is `committed`, one in `failed` (every entry, if
+  there are several) is `not_committed` at once. **Any other status decides nothing**, also a missing one or one nobody
+  thought of, however long ago the call was. The gateway asks again each round, and after 15 minutes the
+  platform asks a person (`outcome_unknown`). Without `status`, a record that is there means done.
 - The reconcile receipt is a receipt in the chain: `reconciles` (the call's receipt id), the
   call's `tool` and `context`, `outcome`, and `lookup` (its tool, status, result digest and,
   if the upstream signs its answers, attestation over the reconcile receipt's id). It is not a

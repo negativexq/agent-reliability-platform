@@ -124,6 +124,21 @@ class ApprovalLookup(_Strict):
     id_arg: str = "approval_id"
 
 
+class LookupStatus(_Strict):
+    """Where a lookup's answer says how far the call has come. What is in neither list is not decided yet, so
+    a state the operator forgot does not become a yes or a no."""
+
+    field: str = Field(min_length=1)  # `refund.status`; through a list, `refunds.status`, of each entry
+    done: list[str] = Field(min_length=1)
+    failed: list[str] = []
+
+    @model_validator(mode="after")
+    def _one_meaning(self) -> "LookupStatus":
+        if both := set(self.done) & set(self.failed):
+            raise ValueError(f"status: {sorted(both)} cannot be done and failed")
+        return self
+
+
 class Reconcile(_Strict):
     """How the gateway asks the system of record what became of a call whose answer it never
     saw (it stopped after sending it, or the connection was lost). Looked up with another tool, by
@@ -138,6 +153,8 @@ class Reconcile(_Strict):
     # a call is decided not to have taken effect only this long after it was sent, so an
     # upstream still working on it is not caught half way
     settle_s: float = Field(default=60, ge=0)
+    # for work that goes on after the call: the record is there, and only its status says what became of it
+    status: LookupStatus | None = None
 
 
 class FactSource(_Strict):

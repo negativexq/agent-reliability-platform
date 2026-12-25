@@ -25,7 +25,8 @@ facts:
   "orders.{order_id}": {tool: lookup_order, refresh: before_change}
 ```
 
-- **`never` is the default** and changes nothing.
+- **`never` is the default** and changes nothing. The gateway says at its start which tools change something and
+  compare a fact that is not read again, unless `refresh: never` is written there (2026-12-25).
 - **Which calls.** Those of a tool that the policy calls `critical` or labels `changes_state` or
   `external_comms`. A tool that only reads is decided with what the session has. When such a fact is asked
   for by a tool of which the policy does not say what it does (no `labels`, not `critical`, not a `GET`
@@ -90,11 +91,13 @@ wrong yes rare, and its receipt true about what was known.
 
 **A source that answers from a cache or a replica** is as old as that. Read the facts where they are written.
 
-A retry after a restart of the gateway is refused, with or without this: the facts of the first try are
-gone, and are read again. So is a retry of a refund that needed an approval, because the approval was used
-by the first try. With `refresh` the reason says that the earlier call was carried out. And so is a retry at
-another gateway of the same agent, if that one never saw the order: gateways share what a session did
-(ADR-0046), and not its facts.
+A retry after a restart of the gateway does not go out again, with or without this: the facts of the first try
+are gone, and are read again. Neither does a retry of a refund that needed an approval, because the approval was
+used by the first try, nor one at another gateway of the same agent that never saw the order: gateways share
+what a session did (ADR-0046), and not its facts. If the first try is known to have been carried out, the answer
+is `already_done` since 2026-12-25: "already done, and not again now". Before, it was the refusal of a new call
+("amount exceeds the refundable remainder"), and with an approval it even asked for another one. It stays a
+refusal, and a BLOCK in the receipt, because the tool was not called, and what the agent reports has to match that.
 
 ## Measured
 

@@ -28,7 +28,7 @@ When the vault does not answer, it is asked three times. Then:
 | | |
 |---|---|
 | Gateway, seen at a checkpoint | Calls are refused before they go out (`503 signer_unavailable`), and go on by themselves when it answers |
-| Gateway, seen after a call was made | It stops. The call's intent is on disk, and the next start signs it as of unknown outcome, as after a crash |
+| Gateway, seen after a call was made | The same, since 2026-12-25. The call's receipt waits, and is signed first when the vault answers ([below](#a-vault-that-goes-away-during-a-call)) |
 | Release decision | Not recorded (`503`): try again |
 | Withdrawal of a release | Recorded **without** a signature. Taking back must not wait; the signed list of withdrawals names it later |
 | Audit log | Readable; signed in the next hour |
@@ -65,13 +65,32 @@ A gateway process was then run with it, and the vault was taken away in four way
 |---|---|
 | Sealed, or the token taken back | Calls refused. They went on by themselves about 4 s after it was put right |
 | The token in the file replaced | Not noticed by the calls |
-| Restarted while calls came in | The gateway stopped, as decided above. Started again, it signed the one open call as of unknown outcome |
+| Restarted while calls came in | The gateway stopped, as decided then. Started again, it signed the one open call as of unknown outcome. Now it goes on by itself (below) |
 | The version retired | Calls refused |
 
 All 508 receipts verified with the vault's public key, without a gap in the numbers. A call took 9.2 ms instead of 6.2 with a
 key file (median, on one laptop), and 16 callers at once got 157 calls a second instead of 200.
 
 `tests/integration/test_real_vault.py` asks a real OpenBao in CI at each push.
+
+### A vault that goes away during a call
+
+At first the gateway stopped when this happened, and refused every call until somebody started it again, also
+when the vault was back after a second. The reason was that a call without a receipt must not be forgotten.
+It is not: its intent is on disk. So stopping protected nothing, and one short outage at the wrong moment took all tools away.
+
+Now such a receipt waits in memory, and no new call is taken. Every five seconds the gateway asks for a signature. When there is one, the
+waiting receipts are signed first, in their order, with what really came of the calls. Their reason says how many seconds late. If the
+process ends before that, the next start finds the intents and signs them as of unknown outcome, as before.
+
+- **The agent does not get the tool's answer**, because there is no receipt for it. It gets 503 `signer_unavailable`, and is told
+  that the call was sent and can be tried again with the same key.
+- **A session cannot be closed while one of its calls waits.** Its close would count too few.
+- **No more can wait than were under way**, since no call goes out meanwhile.
+- A disk that cannot be written still stops the gateway: then there is no intent either.
+
+Tried with real processes and the stand-in for the vault, which hung up for 3 seconds while 60 conversations each made a
+refund, 12 at once: 12 receipts waited and were signed late, none as of unknown outcome, and the chain of 255 has no gap. Each refund was paid once.
 
 ### Why OpenBao
 

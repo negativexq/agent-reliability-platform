@@ -28,6 +28,7 @@ import re
 import ssl
 import stat
 import time
+from collections import deque
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
 from functools import cache, partial
@@ -307,6 +308,26 @@ def _result_payload(result: types.CallToolResult) -> Any:
 
 
 STOPPED = "receipts cannot be written"
+ALREADY_DONE = "already done, and not again now: an earlier call with this idempotency key was carried out"
+NO_SIGNER = "receipts cannot be signed right now"
+SENT_UNSIGNED = (
+    "the call was sent, and its receipt cannot be signed right now: look up what became of it, "
+    "or try again later with the same idempotency key"
+)
+
+
+class NoSignature(SpoolError):
+    """There is no receipt yet: the key's service is away. The gateway goes on once it is back."""
+
+
+@dataclass
+class Unsigned:
+    """A call that was decided, and mostly made, while its receipt could not be signed."""
+
+    body: dict[str, Any]
+    session: Session
+    receipt_id: UUID
+    since: float
 
 
 def _digest_of_body(content: bytes) -> str:
@@ -431,7 +452,10 @@ class ToolGateway:
         self._start()
         self.lock = asyncio.Lock()
         self.broken: str | None = None
-        self.no_signer: str | None = None  # why the last checkpoint could not be signed
+        self.no_signer: str | None = None  # why the last receipt or checkpoint could not be signed
+        # signed before anything else when there is a signature again. Their intents are on disk meanwhile.
+        # Bounded: no new call is taken, so only those under way when it began can come in
+        self.unsigned: deque[Unsigned] = deque()
         # one session per agent credential and session id: an id the agent picks is not a
         # boundary, so another credential sending it starts its own session
         self.sessions: dict[tuple[str, str], Session] = {}
@@ -472,9 +496,32 @@ class ToolGateway:
         specs: dict[str, Route | McpTool] = {**self.config.tools}
         for server in self.config.mcp_servers.values():
             specs |= server.tools
+        self._say_what_stays_old(specs)
         for name, spec in specs.items():
             if spec.reconcile is not None:
                 self._only_reads(f"tool {name!r}: reconcile", spec.reconcile.tool)
+
+    def _say_what_stays_old(self, specs: Mapping[str, Route | McpTool]) -> None:
+        """`refresh` is off unless somebody turns it on. Until then an order that was refunded elsewhere is
+        still worth its old amount here. Who has written `refresh: never` knows that. Only what a condition
+        compares is named: whose an order is seldom changes, and nobody reads a warning for every tool."""
+        settled = [
+            p
+            for p, s in self.config.facts.items()
+            if s.refresh == "before_change" or "refresh" in s.model_fields_set
+        ]
+        for name, t in self.engine.policy.tools.items():
+            spec = specs.get(name)
+            changes = t.acts() or (t.labels is None and isinstance(spec, Route) and spec.method != "GET")
+            compared = {c.fact for c in t.conditions() if c.fact}
+            old = sorted(f for f in compared if not any(_under(p, f) for p in settled))
+            if spec is not None and changes and old:
+                log.warning(
+                    "%s changes something and is decided with %s as the session read it first, however long "
+                    "ago: give `facts` a source with `refresh: before_change` (or `never`, if that is meant)",
+                    name,
+                    ", ".join(old),
+                )
 
     def _only_reads(self, what: str, tool: str) -> None:
         """The gateway calls it by itself. A route's method says what it does; of an MCP tool only the policy
@@ -926,7 +973,7 @@ class ToolGateway:
         at least `settle_s` ago. Undecided calls (lookup failed, not settled) are tried again
         next round."""
         out = {"committed": 0, "not_committed": 0, "undecided": 0}
-        if self.broken or self._reconciling.locked():
+        if self.broken or self.no_signer or self._reconciling.locked():
             return out
         async with self._reconciling:
             for entry in await asyncio.to_thread(self.unresolved.all):
@@ -998,9 +1045,19 @@ class ToolGateway:
             # field is not an empty one, so it decides nothing
             log.warning("reconcile lookup for call %s answered without %r", entry["receipt_id"], spec.found)
             return None
-        if not data[spec.found] and time.time() - float(entry.get("sent_at") or 0) < spec.settle_s:
-            return None  # the upstream may still be working on it
-        return bool(data[spec.found])
+        if not data[spec.found]:
+            # not there yet, perhaps: the upstream may still be working on it
+            settled = time.time() - float(entry.get("sent_at") or 0) >= spec.settle_s
+            return False if settled else None
+        if spec.status is None:
+            return True
+        said = _values(data, spec.status.field.split("."))
+        if any(s in spec.status.done for s in said):
+            return True
+        if said and all(s in spec.status.failed for s in said):
+            return False
+        log.info("call %s is not decided yet: %s is %s", entry["receipt_id"], spec.status.field, said)
+        return None
 
     async def _ask_mcp(self, tool: str, entry: dict[str, Any]) -> tuple[Any, str | None] | None:
         """A lookup's answer and its digest. One that reports an error has not said that there is nothing."""
@@ -1022,11 +1079,15 @@ class ToolGateway:
         self, body: dict[str, Any], session: Session | None = None, receipt_id: UUID | None = None
     ) -> str:
         """Signs and spools one receipt, flushed to disk before it returns. Raises SpoolError
-        (and stops the gateway) if it cannot. The flush is shared with the calls signed
-        around it and runs off the event loop."""
+        (and stops the gateway) if it cannot, and NoSignature if only the key's service is away: a call
+        then waits in `unsigned`. The flush is shared with the calls signed around it and runs off the
+        event loop."""
         async with self.lock:
             if self.broken:
                 raise SpoolError(self.broken)
+            if self.unsigned:  # those come first, or a close would not count them
+                self._wait(body, session, receipt_id)
+                raise NoSignature(str(self.no_signer))
             saved = (self.chain.seq, self.chain.prev)
             rid = receipt_id or uuid4()
             sign: Callable[[], dict[str, Any]]
@@ -1047,10 +1108,11 @@ class ToolGateway:
             try:
                 envelope = await self._signature(sign)
             except SignerUnavailable as exc:
-                # the call may have been made: its intent is on disk, and the next start signs it
-                stopped = SpoolError(str(exc))
-                self._stop(stopped)
-                raise stopped from exc
+                # the call may have been made: its intent is on disk, so a stop now loses nothing either
+                self.no_signer = str(exc)
+                log.error("no signature, refusing calls until there is one: %s", exc)
+                self._wait(body, session, rid)
+                raise NoSignature(str(exc)) from exc
             try:
                 offset = self.spool.write(Record("receipt", self.chain.seq, self.chain.prev, envelope))
             except SpoolError as exc:
@@ -1066,6 +1128,43 @@ class ToolGateway:
             self._stop(exc)
             raise
         return str(rid)
+
+    def _wait(self, body: dict[str, Any], session: Session | None, receipt_id: UUID | None) -> None:
+        """Only a call: a close is asked for again, and a reconciliation is looked up again."""
+        if session is not None and receipt_id is not None:
+            self.unsigned.append(Unsigned(body, session, receipt_id, time.time()))
+
+    async def _sign_waiting(self) -> bool:
+        """Signs the calls that had to wait, in their order; under the lock. False: not all of them."""
+        while self.unsigned:
+            w = self.unsigned[0]
+            late = f"signed {time.time() - w.since:.0f} s after the call: there was no signature before"
+            reason = f"{w.body['reason'][: 999 - len(late) - 2]}; {late}" if w.body["reason"] else late
+            head = (self.chain.seq, self.chain.prev)
+            try:
+                envelope = await self._signature(
+                    partial(self.chain.call, {**w.body, "reason": reason}, receipt_id=w.receipt_id)
+                )
+            except SignerUnavailable as exc:
+                self.no_signer = str(exc)
+                return False
+            try:
+                offset = self.spool.write(Record("receipt", self.chain.seq, self.chain.prev, envelope))
+            except SpoolError as exc:
+                self.chain.seq, self.chain.prev = head
+                self._stop(exc)
+                return False
+            self.unsigned.popleft()
+            w.session.calls += 1
+            w.session.last_seq = self.chain.seq
+            try:
+                await self.spool.flushed(offset)
+            except SpoolError as exc:
+                self._stop(exc)
+                return False
+            self.intents.done(w.receipt_id)
+            log.warning("signed receipt %s late", w.receipt_id)
+        return True
 
     async def _signature(self, sign: Callable[[], dict[str, Any]]) -> dict[str, Any]:
         """Adds one envelope to the chain; under the lock. A key that is elsewhere is asked in a thread, so
@@ -1092,7 +1191,7 @@ class ToolGateway:
         """Whether one was signed and is on disk."""
         place = await self.store.place()  # before the lock: a database can take a while to say nothing
         async with self.lock:
-            if self.broken:
+            if self.broken or not await self._sign_waiting():
                 return False
             changed = self.changed_tools()
             try:
@@ -1189,7 +1288,7 @@ class ToolGateway:
         if self.broken:
             return Outcome(error=(503, "gateway_stopped", STOPPED))
         if self.no_signer:
-            return Outcome(error=(503, "signer_unavailable", "receipts cannot be signed right now"))
+            return Outcome(error=(503, "signer_unavailable", NO_SIGNER))
         sid = _text(meta.get(META_SESSION)) or headers.get("x-session-id")
         if not sid:
             return Outcome(error=(400, "session_required", "send X-Session-Id"))
@@ -1322,17 +1421,29 @@ class ToolGateway:
         except SpoolError as exc:
             self._stop(exc)
             return Outcome(error=(503, "gateway_stopped", STOPPED))
-        if rule_of and (changed := self._changed(rule_of, decision, arguments, had, facts_now())):
+        compares = (decision.rule or "").partition(":")[0] in ("business_constraint", "escalate", "approval")
+        refused_now = decision.outcome != "ALLOW"
+        again = spec and compares and refused_now and not checked
+        if again and self.engine.is_retry(tool, arguments, session.guard):
+            # facts of now do not fit a call that has changed them itself
+            before, looked = await self._took_effect(tool, arguments, headers, once in session.carried_out)
+            if looked is not None:
+                read[""] = looked
+        done_before = bool(before) and refused_now
+        changed = self._changed(rule_of, decision, arguments, had, facts_now()) if rule_of else []
+        if changed and not done_before:
             # the agent goes by what it saw, and would only hear that it may not
             decision.reason += (
                 f"; what {' and '.join(changed)} returned earlier in this session has changed since: "
                 "look again before you answer"
             )
-        if before is not False and decision.outcome != "ALLOW":
+        if before is None and decision.outcome != "ALLOW":
             # or the agent would tell its user that nothing was done
-            said = "was" if before else "may have been"
-            decision.reason += f"; an earlier call with this idempotency key {said} carried out"
+            decision.reason += "; an earlier call with this idempotency key may have been carried out"
         outcome, rule, reason = decision.outcome, decision.rule, decision.reason
+        if done_before:  # no approval is asked for: there is nothing left to approve
+            outcome, rule, reason = "BLOCK", "already_done", ALREADY_DONE
+            decision.approval_request = None
         if spec is None and outcome == "ALLOW":
             outcome, rule, reason = "BLOCK", "no_route", f"no upstream route for {tool!r}"
         context = self._context(headers, session, meta)
@@ -1394,6 +1505,9 @@ class ToolGateway:
             if self.broken:  # stopped while the intent was written: the call does not go out
                 self.intents.done(rid)
                 return Outcome(error=(503, "gateway_stopped", STOPPED))
+            if self.no_signer:
+                self.intents.done(rid)
+                return Outcome(error=(503, "signer_unavailable", NO_SIGNER))
             sent_at = time.time()
             began = time.monotonic()
             try:
@@ -1436,6 +1550,8 @@ class ToolGateway:
                     return Outcome(error=(503, "gateway_stopped", STOPPED))
         try:
             done.receipt_id = await self._sign(receipt, session, rid)
+        except NoSignature:
+            return Outcome(error=(503, "signer_unavailable", NO_SIGNER if refused else SENT_UNSIGNED))
         except SpoolError:
             return Outcome(error=(503, "gateway_stopped", STOPPED))
         self.intents.done(rid)
@@ -1616,6 +1732,8 @@ class ToolGateway:
             rid = await self._sign(
                 {"kind": "close", "context": context, "calls": session.calls, "last_seq": session.last_seq}
             )
+        except NoSignature:
+            return _error(503, "signer_unavailable", NO_SIGNER)
         except SpoolError:
             return _error(503, "gateway_stopped", STOPPED)
         return _json_body(200, {"receipt_id": rid, "calls": session.calls})
@@ -1689,6 +1807,7 @@ class ToolGateway:
             "seq": self.chain.seq,
             "backlog_bytes": self.spool.backlog(),
             "unresolved": self.unresolved.count(),
+            "unsigned": len(self.unsigned),
             "rejected": self.rejected,
             "tools_changed": self.changed_tools(),
         }
@@ -1701,6 +1820,16 @@ def _trusted() -> ssl.SSLContext:
 
 
 _NOTHING: Any = object()
+
+
+def _values(data: Any, keys: list[str]) -> list[Any]:
+    """What an answer has at `a.b`, of each entry where there is a list on the way. An entry without it
+    counts as None, so that it does not get lost beside the others."""
+    if isinstance(data, list):
+        return [v for x in data for v in _values(x, keys)]
+    if not keys:
+        return [data]
+    return _values(data.get(keys[0]), keys[1:]) if isinstance(data, dict) else [None]
 
 
 def _at(facts: dict[str, Any], keys: list[str]) -> Any:

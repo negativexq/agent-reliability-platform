@@ -286,7 +286,7 @@ once per caller they take 41 ms, and the busy key is as fast as before. Table an
 - The gateway over HTTP or MCP, with the platform receiving its spool, on a production disk.
 - A real model behind the agent. Model latency would dominate execution time.
 - Several machines, a managed database, or network latency between them.
-- Retention sweeps over large tables. `scripts/perf/seed.py` can produce the data for that.
+- Retention sweeps over many traces ([check results](#deleting-old-results) were measured). `scripts/perf/seed.py` can produce the data for that.
 
 ## Reproduce
 
