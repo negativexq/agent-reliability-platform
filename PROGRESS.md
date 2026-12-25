@@ -1188,8 +1188,7 @@ See [docs/known-limitations.md](docs/known-limitations.md).
 - Registry push/pull, image signatures (cosign) and SBOM; Kubernetes/Compose adapters; canary;
   migration compatibility metadata
 - Sending invite links by email
-- Attestation revocation and a KMS/HSM for the signing key; a `pending` reconcile outcome for
-  long-running upstream work
+- A cloud KMS or PKCS#11 for the signing key (Vault and OpenBao work, ADR-0042)
 
 ### MCP through the gateway, stage 5 (2026-12-05)
 
@@ -1727,6 +1726,15 @@ the refund was paid twice in 14 of 20 without the setting and in 0 of 26 with it
 refused told the customer that nothing was refunded (5 of 5). The refusal now says that the order has changed, and 8 of
 8 looked again and told the truth. Half of them sounded as if they had made the refund themselves, so an order of the
 demo now lists its refunds with time and channel: 0 of 8 did after that.
+
+## Four gaps of the gateway closed (2026-12-25)
+
+- **A vault that goes away during a call no longer stops the gateway** ([ADR-0042](docs/adr/0042-signing-keys-that-stay-in-a-vault.md#a-vault-that-goes-away-during-a-call)).
+  The receipt waits and is signed with the real outcome when the vault is back. Tried with real processes: 60 refunds during an
+  outage, each paid once, no receipt lost and none of unknown outcome.
+- **The start names what is decided with old facts**: a tool that changes something and compares a fact without `refresh`.
+- **A repeated call that was carried out is answered `already_done`**, also after a restart and when it had needed an approval.
+- **A lookup can say that work still goes on** (`reconcile.status`). Only the states named as final decide.
 
 ## Next recommended step
 

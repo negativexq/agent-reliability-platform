@@ -460,8 +460,8 @@ An outside review of be39875 named five gaps; each was reproduced with a failing
   platform's `outcome_unknown` finding asks a person, MCP having no lookup).
 - **A reconcile lookup whose answer lacks the `found` field decides nothing**: an absent field
   is not an empty one (an error body, a changed schema). An empty field or a 404 still decides
-  `not_committed` after `settle_s`; the lookup contract has no *pending* state, which
-  `settle_s` stands in for.
+  `not_committed` after `settle_s`. For work that goes on, `status` names the final states (2026-12-25), and
+  every other one decides nothing. A record with an unknown status is not taken for a yes.
 - **A reconciled outcome counts only over a verified chain.** A gap before the newest
   reconcile receipt of a call could hold one that disagrees, so the checks wait (the call is
   awaiting reconciliation) until the chain is verified through it; a disagreement that is

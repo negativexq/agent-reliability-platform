@@ -23,8 +23,9 @@ from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption,
 from cryptography.x509.oid import NameOID
 
 from tests.support.vault import FakeVault
-from tests.unit.test_gateway import CONFIG, call, reset, run
+from tests.unit.test_gateway import AUTH, CONFIG, call, reset, run
 from tests.unit.test_gateway_mcp import env, helpdesk, make  # noqa: F401 - fixtures
+from tests.unit.test_gateway_refresh import refund, refunded, start
 
 
 @pytest.fixture
@@ -285,21 +286,157 @@ async def test_a_call_given_up_while_it_is_signed_leaves_the_chain_whole(with_va
     assert linked(opened(gw, vault)) and len(opened(gw, vault)) == 1
 
 
+VERIFY = {"customer_id": "C-1001", "code": "4321"}
+
+
+def code(a) -> str:
+    return json.loads(a.body)["error"]["code"]
+
+
 @run
-async def test_a_call_whose_receipt_cannot_be_signed_stops_the_gateway_and_is_signed_later(with_vault, vault):
+async def test_a_call_made_while_the_vault_goes_away_is_signed_when_it_is_back(with_vault, vault):
     gw = with_vault()
     await reset("v-4")
     assert (await call(gw, "v-4", "get_session")).status == 200
-    vault.fail = [503] * 3
-    a = await call(gw, "v-4", "verify_customer", {"customer_id": "C-1001", "code": "4321"})
-    assert a.status == 503 and json.loads(a.body)["error"]["code"] == "gateway_stopped"
-    assert gw.health()["status"] == "stopped" and gw.chain.seq == 1
-    assert (await call(gw, "v-4", "get_session")).status == 503
+    vault.fail = [503] * 6
+    a = await call(gw, "v-4", "verify_customer", VERIFY)
+    assert (a.status, code(a)) == (503, "signer_unavailable") and "the call was sent" in a.body.decode()
+    assert gw.health()["status"] == "no_signer" and gw.health()["unsigned"] == 1 and gw.chain.seq == 1
+    sent = len(gw.upstream_transport.requests)
+    assert (await call(gw, "v-4", "get_session")).status == 503  # and nothing else goes out meanwhile
+    await gw.ask_signer_again()  # still away
+    assert gw.health()["unsigned"] == 1 and len(gw.upstream_transport.requests) == sent
+    assert len(gw.intents.pending()) == 1  # a stop now would not lose it either
 
-    again = with_vault()  # the vault is back
+    await gw.ask_signer_again()
+    assert (gw.health()["status"], gw.health()["unsigned"]) == ("ok", 0) and not gw.intents.pending()
+    late = opened(gw, vault)[1].payload
+    # with what really came of it, and not "outcome unknown"
+    assert late["tool"] == "verify_customer" and late["upstream"]["status"] == 200
+    assert "unknown" not in late["upstream"] and "after the call: there was no signature" in late["reason"]
+    assert (await call(gw, "v-4", "get_session")).status == 200
+    closed = json.loads((await gw.close("v-4", AUTH)).body)
+    assert closed["calls"] == 3  # the late one counts
+
+
+@run
+async def test_a_stop_while_receipts_wait_loses_none(with_vault, vault):
+    gw = with_vault()
+    await reset("v-6")
+    assert (await call(gw, "v-6", "get_session")).status == 200
+    vault.fail = [503] * 3
+    assert (await call(gw, "v-6", "verify_customer", VERIFY)).status == 503
+    again = with_vault()  # the vault is back, and the first process is gone
     got = [o.payload for o in opened(again, vault)]
     (lost,) = [p for p in got if p.get("tool") == "verify_customer"]
     assert lost["upstream"]["unknown"] is True and again.health()["status"] == "ok"
+
+
+@run
+async def test_every_call_under_way_when_the_vault_goes_away_is_signed(with_vault, vault, monkeypatch):
+    gw = with_vault()
+    await reset("v-7")
+    away = threading.Event()
+    away.set()
+    real = gw.chain.key.sign
+
+    def sign(data):
+        if away.is_set():
+            raise SignerUnavailable("away")
+        return real(data)
+
+    monkeypatch.setattr(gw.chain.key, "sign", sign)
+    got = await asyncio.gather(*(call(gw, "v-7", "get_session") for _ in range(12)))
+    assert {code(a) for a in got} == {"signer_unavailable"}
+    made = len([r for r in gw.upstream_transport.requests if r.url.path == "/tools/session"])
+    assert 1 <= gw.health()["unsigned"] == made == len(gw.intents.pending())
+    # a close would not count them yet
+    assert code(await gw.close("v-7", AUTH)) == "signer_unavailable"
+    away.clear()
+    await gw.ask_signer_again()
+    receipts = opened(gw, vault)
+    calls = [o.payload for o in receipts if "tool" in o.payload]
+    assert len(calls) == made and len({p["receipt_id"] for p in calls}) == made and linked(receipts)
+    assert json.loads((await gw.close("v-7", AUTH)).body)["calls"] == made
+
+
+@run
+async def test_a_vault_that_goes_away_again_in_between_signs_the_rest_later(with_vault, vault, monkeypatch):
+    gw = with_vault()
+    await reset("v-8")
+    real, left = gw.chain.key.sign, [0]
+
+    def sign(data):
+        if not left[0]:
+            raise SignerUnavailable("away")
+        left[0] -= 1
+        return real(data)
+
+    monkeypatch.setattr(gw.chain.key, "sign", sign)
+    await asyncio.gather(*(call(gw, "v-8", "get_session") for _ in range(6)))
+    waiting = gw.health()["unsigned"]
+    assert waiting >= 2, "nothing was under way together"
+    left[0] = 1
+    await gw.ask_signer_again()
+    assert gw.health()["unsigned"] == waiting - 1 and gw.health()["status"] == "no_signer"
+    left[0] = 100
+    await gw.ask_signer_again()
+    assert gw.health()["status"] == "ok" and gw.chain.seq == waiting
+    assert linked(opened(gw, vault)) and not gw.intents.pending()
+
+
+@run
+async def test_a_refund_is_paid_once_although_the_vault_went_away(with_vault, vault):
+    gw = with_vault()
+    await start(gw, "v-9")
+    vault.fail = [503] * 3
+    a = await call(gw, "v-9", "execute_refund", refund())
+    assert a.status == 503 and "same idempotency key" in a.body.decode()
+    await gw.ask_signer_again()
+    again = await call(gw, "v-9", "execute_refund", refund())  # as the answer says
+    assert again.status == 200 and json.loads(again.body)["duplicate"] is True
+    assert await refunded("v-9") == 1000.0
+
+
+@run
+async def test_a_session_is_not_closed_before_its_late_call_is_signed(with_vault, vault):
+    """The vault is back already, and the gateway has not asked it again yet."""
+    gw = with_vault()
+    await reset("v-11")
+    vault.fail = [503] * 3
+    assert (await call(gw, "v-11", "get_session")).status == 503
+    assert not vault.fail and code(await gw.close("v-11", AUTH)) == "signer_unavailable"
+    await gw.ask_signer_again()
+    assert json.loads((await gw.close("v-11", AUTH)).body)["calls"] == 1
+
+
+@run
+async def test_a_call_that_is_about_to_go_out_when_the_vault_goes_away_does_not(
+    with_vault, vault, monkeypatch
+):
+    gw = with_vault()
+    await reset("v-12")
+    real = gw.intents.open
+
+    def meanwhile(*args):
+        real(*args)
+        gw.no_signer = "away"
+
+    monkeypatch.setattr(gw.intents, "open", meanwhile)
+    a = await call(gw, "v-12", "get_session")
+    assert code(a) == "signer_unavailable" and "was sent" not in a.body.decode()
+    assert not gw.upstream_transport.requests and not gw.intents.pending()
+
+
+@run
+async def test_a_refused_call_is_not_said_to_have_been_sent(with_vault, vault):
+    gw = with_vault()
+    await reset("v-10")
+    vault.fail = [503] * 3
+    a = await call(gw, "v-10", "execute_refund", refund())
+    assert code(a) == "signer_unavailable" and "was sent" not in a.body.decode()
+    await gw.ask_signer_again()
+    assert opened(gw, vault)[0].payload["decision"] == "BLOCK"
 
 
 @run
