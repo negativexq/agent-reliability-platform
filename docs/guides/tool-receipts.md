@@ -246,6 +246,8 @@ what the source says now. If it cannot be read, the call is refused. Tools that 
 the session has. It costs about one more answer of the backend per call. A sentence in the prompt does not
 replace it: [a real model](../research/fact-refresh.md) told to look before a refund did not look again in 16 of 30.
 
+- A refusal about something that changed says so, and names the tool to ask again. Leave that sentence in what your
+  agent gets: without it, agents told the customer that nothing was refunded.
 - Give such a tool a `reconcile` lookup too (below). When an agent repeats a call because the answer was
   lost, the gateway first asks whether the first one happened, and can tell the agent `duplicate` instead of
   "the amount is too high".

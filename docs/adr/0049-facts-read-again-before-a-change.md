@@ -46,6 +46,10 @@ facts:
 - **The source has to give everything the rules ask for under its path.** What another tool's answer added
   there is not used, and two sources, one inside the other, are refused at the start.
 - **The receipt lists the lookups** in `facts_read`, as before.
+- **A refusal says when it is about a change.** "Amount exceeds the refundable remainder; what lookup_order
+  returned earlier in this session has changed since: look again before you answer." Only for a rule that
+  compares a fact, when that fact is not what the session had, and only if the agent may ask that tool. It names
+  no order and no value, because the reason is in the receipt. That an order is somebody else's now is not told.
 
 ### The same call again
 
@@ -117,10 +121,11 @@ still checked: over real HTTPS a server with a certificate from a stranger, for 
 date gets no request ([test](../../tests/unit/test_gateway_https.py)). A new list of authorities
 (`SSL_CERT_FILE`) counts after a restart of the gateway.
 
-**With a real model** (`gpt-6-luna`, [40 conversations](../research/fact-refresh.md)): the customer asks about the
+**With a real model** (`gpt-6-luna`, [48 conversations](../research/fact-refresh.md)): the customer asks about the
 order first and for the refund later, and somebody refunds it by phone in between. With `never` 2,000 were paid
-in 14 of 20, although the prompt says to look at the order before a refund. With `before_change` in 0 of 10. After
-the refusal most agents did not look again, and told the customer that no refund was made.
+in 14 of 20, although the prompt says to look at the order before a refund. With `before_change` in 0 of 18. Refused with "amount exceeds the refundable remainder" alone, 5 of 5 told the customer
+that no refund was made, although somebody else had just made it. With the sentence about the change 8 of 8 looked again
+and told that it was.
 
 ## Alternatives
 

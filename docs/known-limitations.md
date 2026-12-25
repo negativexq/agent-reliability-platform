@@ -84,9 +84,6 @@ Stated plainly so nobody mistakes them for features.
   gateway, which forgets the facts, at another gateway that never read them, and when the first try used an
   approval. With `refresh` the reason says that an earlier call was, or may have been, carried out. Without
   a `reconcile` lookup the gateway knows that only from the first answer.
-- **A refusal does not say that the facts have changed.** The agent hears "amount exceeds the refundable
-  remainder". A real model then told the customer in 5 of 5 that no refund was made, although somebody else had
-  just made it ([measured](research/fact-refresh.md#what-the-customer-hears)).
 - **The authorities an upstream's certificate is checked against are read once**, at the first call. A
   changed `SSL_CERT_FILE` counts after a restart of the gateway.
 - **A fact is not found under an id with a `/` in it**, such as `2026/1001`. Every call that needs it is refused, and the reason names the
