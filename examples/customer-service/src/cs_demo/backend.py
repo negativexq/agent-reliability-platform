@@ -329,6 +329,7 @@ ORDER_FIELDS = (
     "currency",
     "status",
     "refunded_amount",
+    "refunds",
     "customer_email",
     "product",
     "delivered_at",
@@ -439,6 +440,8 @@ class RefundBody(BaseModel):
     approval_id: str | None = None
     # conditional refund: refuse when the order was refunded since the caller looked at it
     expected_refunded_amount: float | None = None
+    # where the customer asked. From a list, because the order shows it to every agent that reads it
+    channel: Literal["chat", "phone", "store"] = "chat"
 
 
 def _check_token(
@@ -567,6 +570,9 @@ def execute_refund(
                 refund["id"],
             )
         order["refunded_amount"] += body.amount
+        # so that who reads the order can tell this refund from one it asked for itself
+        made = {"amount": body.amount, "at": _now().isoformat(timespec="seconds"), "channel": body.channel}
+        order.setdefault("refunds", []).append(made)
         if order["refunded_amount"] >= order["amount"] - 1e-9:
             order["status"] = "refunded"
         return _attest(response, {**refund, "duplicate": False}, x_agentrel_receipt_id)

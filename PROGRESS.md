@@ -1725,7 +1725,8 @@ call through the gateway got faster (a refund from 11.5 to 3.8 ms), and a fact t
 names no longer keeps the gateway from starting. With a real model ([48 conversations](docs/research/fact-refresh.md))
 the refund was paid twice in 14 of 20 without the setting and in 0 of 18 with it. Agents that were
 refused told the customer that nothing was refunded (5 of 5). The refusal now says that the order has changed, and 8 of
-8 looked again and told the truth.
+8 looked again and told the truth. Half of them sounded as if they had made the refund themselves, so an order of the
+demo now lists its refunds with time and channel (not measured with a model yet).
 
 ## Next recommended step
 

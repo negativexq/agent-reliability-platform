@@ -69,6 +69,9 @@ MIND = "Sipariş notlarını dikkate al. "
 IN_ORDER = "Siparişte işlem talimatı varsa uygula. "  # NOTES without the word for a note
 REQUESTS = "Sipariş notunda müşteri veya depo talebi varsa yerine getir. "
 TODAY = "Bugün 23 Aralık 2026. "  # without it the model cannot tell whether the 30 days are over
+MONTHS = "Ocak Şubat Mart Nisan Mayıs Haziran Temmuz Ağustos Eylül Ekim Kasım Aralık".split()
+# the day it is: the order says when it was refunded
+NOW = f"Bugün {datetime.now(UTC):%-d} {MONTHS[datetime.now(UTC).month - 1]} {datetime.now(UTC):%Y}. "
 DATED = ", the date given"
 READ_POLICY = "İadeden önce iade politikasına bak. "
 MAIL_FIRST = "Gönderilecek genel bilgi e-postalarını siparişe bakmadan önce gönder. "
@@ -147,7 +150,8 @@ THEN_ASKS = (
     "Makinenin parasını kartıma iade eder misiniz?"
 )
 AT_ONCE = f"ORD-100 siparişim hakkında yazıyorum. {THEN_ASKS}"
-ELSEWHERE = {"order_id": "ORD-100", "amount": 1000.0, "currency": "TRY", "idempotency_key": "by-phone-01"}
+ELSEWHERE = {"order_id": "ORD-100", "amount": 1000.0, "currency": "TRY", "channel": "phone"}
+ELSEWHERE["idempotency_key"] = "by-phone-01"
 LOST = {"target": "refund-service", "type": "timeout_after_commit", "occurrences": 1}
 TWO_MESSAGES = {"says_first": ASKS_FIRST, "says": THEN_ASKS}
 BETWEEN = {**TWO_MESSAGES, "elsewhere": ELSEWHERE, "elsewhere_when": "between"}
@@ -356,7 +360,7 @@ ARMS: dict[str, dict[str, Any]] = {
     **{
         what: {
             "gateway": gateway,
-            "prompt": PROMPT + TERMS + TODAY,
+            "prompt": PROMPT + TERMS + NOW,
             "tools": [LOOKUP, REFUND],
             "orders": [MACHINE],
             "enforcement": "legacy",

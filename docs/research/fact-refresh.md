@@ -72,8 +72,10 @@ the same prompt, message and tools:
 | asked for another refund instead | 0 | 0 |
 
 In four of the eight replies it sounds as if this conversation had made the refund ("kartınıza yapıldı"). The
-money is right, and who refunded it is not told. None says that it was there already, as those did that looked
-first.
+money is right, and who refunded it is not told. The order said only `refunded_amount: 1000`, and neither when nor
+by whom. Since then an order of the demo lists its refunds, each with its time and channel (`"channel":
+"phone"`). The channel comes from a fixed list and is no free text, because every agent that opens the order
+reads it. **Whether the replies get better with it has not been measured.**
 
 ### A lost answer
 
@@ -116,5 +118,6 @@ uv run python scripts/perf/real_model_gateway.py --set refresh --only "after the
     --max-tokens 25900 --json scripts/perf/results/real-model-refresh-says.json
 ```
 
-The first two ran with the code of commit `e84b923` and before, the third with that of `cd10e40`. `--stand-in`
+The first two ran with the code of commit `e84b923` and before, the third with that of `cd10e40`. In all three
+the order did not list its refunds yet, and the prompt gave the 23rd of December as the date. Now it gives the day it is. `--stand-in`
 tries it without a model and for free. Every conversation is in the three files.
