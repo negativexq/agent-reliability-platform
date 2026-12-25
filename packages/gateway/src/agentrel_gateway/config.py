@@ -146,6 +146,9 @@ class FactSource(_Strict):
     tool: Name  # a GET route or an MCP tool, whose answer the observer turns into the fact
     # the lookup's argument -> the call's argument; by default the placeholders of the fact's own path
     args: dict[str, str] | None = None
+    # `before_change`: a call that changes or sends something is decided with what the source says now, not
+    # with what the session read before. The answer has to give everything the rules ask for under the path
+    refresh: Literal["never", "before_change"] = "never"
 
 
 class Route(_Strict):
@@ -371,6 +374,11 @@ class GatewayConfig(_Strict):
             route = self.tools.get(source.tool)
             if source.tool not in seen or (route is not None and route.method != "GET"):
                 raise ValueError(f"fact {path!r}: {source.tool!r} is not a GET route or an MCP tool")
+            within = [p for p in self.facts if p.startswith(path + ".")]
+            if within and "before_change" in {self.facts[p].refresh for p in (path, *within)}:
+                raise ValueError(
+                    f"facts {path!r} and {within[0]!r}: with `refresh`, one source for each fact"
+                )
         if self.token_key is not None and self.token_key_file is not None:
             raise ValueError("give token_key or token_key_file, not both")
         if self.shared_dir and self.path(self.shared_dir).resolve() == self.path(self.spool_dir).resolve():

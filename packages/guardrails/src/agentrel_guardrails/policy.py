@@ -1,6 +1,7 @@
 """Guardrail policy (YAML → Pydantic). Declarative only: no expressions, no code."""
 
 import hashlib
+from collections.abc import Mapping
 from typing import Any, Literal
 
 import yaml
@@ -193,6 +194,15 @@ class ToolPolicy(_Strict):
     def conditions(self) -> list[Constraint]:
         asks = [*self.approval.when, *self.approval.when_any] if self.approval else []
         return [*self.constraints, *self.escalate_when, *asks]
+
+    def facts(self, args: Mapping[str, Any] | None = None) -> set[str]:
+        """The facts the rules ask for; with `args`, those that a call with these arguments may need."""
+        rules = [r.fact for r in (self.tenant, self.ownership) if r is not None]
+        return {*rules, *(c.fact for c in self.conditions() if c.fact and (args is None or c.arg in args))}
+
+    def acts(self) -> bool:
+        """Whether the tool changes something or sends something out, as far as the policy says."""
+        return self.critical or bool({"changes_state", "external_comms"} & set(self.labels or []))
 
     @model_validator(mode="after")
     def _no_other_name(self) -> "ToolPolicy":

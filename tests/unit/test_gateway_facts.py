@@ -119,7 +119,7 @@ async def test_an_order_that_is_not_there_or_a_backend_that_fails_is_asked_once(
     before = len(backend.requests)
     a = await call(gw, "fact-6", "execute_refund", refund(100.0, "ORD-999"))
     assert a.status == 403 and len(backend.requests) == before + 1
-    (looked,) = receipts(gw)[-1].payload["facts_read"]
+    looked, _ = receipts(gw)[-1].payload["facts_read"]  # and the policy, read at the same time
     assert looked["tool"] == "lookup_order" and looked["status"] == 404
 
 

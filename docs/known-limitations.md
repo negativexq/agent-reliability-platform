@@ -75,8 +75,17 @@ Stated plainly so nobody mistakes them for features.
 - **A limit nobody has read stops honest calls too.** The policy refuses what it cannot decide: with a real model
   that had no tool for the refund policy, all 30 refunds below the limit
   ([measured](research/real-model-30.md#b2-nobody-can-read-the-limit)). Say where the gateway reads the fact
-  (`facts`, [ADR-0040](adr/0040-facts-the-gateway-reads-itself.md)). It does not read a fact again that the
-  session already has, so an amount can be as old as the last lookup.
+  (`facts`, [ADR-0040](adr/0040-facts-the-gateway-reads-itself.md)).
+- **A fact is as old as the session's last lookup, unless its source has `refresh: before_change`**
+  ([ADR-0049](adr/0049-facts-read-again-before-a-change.md)). With it, a call that changes something is
+  decided with what the source says now. A moment between reading and writing stays: two refunds at the same
+  time are both allowed. Only the backend can close it, by checking in the step in which it writes.
+- **A retry with the same key can be refused although the first try was paid**: after a restart of the
+  gateway, which forgets the facts, at another gateway that never read them, and when the first try used an
+  approval. With `refresh` the reason says that an earlier call was, or may have been, carried out. Without
+  a `reconcile` lookup the gateway knows that only from the first answer.
+- **The authorities an upstream's certificate is checked against are read once**, at the first call. A
+  changed `SSL_CERT_FILE` counts after a restart of the gateway.
 - **A fact is not found under an id with a `/` in it**, such as `2026/1001`. Every call that needs it is refused, and the reason names the
   argument ([which characters work](guides/guardrails.md#policy)). Replace the slash in the code that calls the gateway and in the
   `observer`.

@@ -20,10 +20,11 @@ token_key: env:CS_GATEWAY_TOKEN_KEY
 observer: cs_demo.gateway_hooks:observe
 
 # What the policy decides with, if the agent has not looked it up: the gateway reads it itself. Without
-# this it refuses, because it cannot tell.
+# this it refuses, because it cannot tell. `before_change`: a refund is decided with what the backend says
+# now, not with what the session read before somebody else refunded the order.
 facts:
-  refund_policy: {tool: get_refund_policy}
-  "orders.{order_id}": {tool: lookup_order}
+  refund_policy: {tool: get_refund_policy, refresh: before_change}
+  "orders.{order_id}": {tool: lookup_order, refresh: before_change}
 
 agents:
   - credential_id: cs-agent
