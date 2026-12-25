@@ -70,3 +70,13 @@ does, which is not left to chance. For what the model does it shows what happens
 
 Tried with a stand-in for the model, 3 tries per arm. It looks once and asks once, and repeats a call whose
 answer was lost: 2,000 paid in A, and 1,000 in B to E. No paid call was made with these arms.
+
+## Added after the first run, before the second
+
+The 25 tries used 46,937 tokens. In A the model did not look again in 5 of 5 and 2,000 were paid each time. In
+C it looked again in 5 of 5, and in B in 3 of 5. Up to that decision the three arms send the model the same
+request, word for word (checked with the stand-in). So the arms do not differ there, and 5 of 5 is luck: over
+all three the model looked again in 8 of 15.
+
+Five tries are too few for the question of A. It is tried 15 more times, with what is left of the 100,000
+tokens. Nothing else is changed, the first five stay, and both are reported.
