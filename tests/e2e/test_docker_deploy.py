@@ -206,7 +206,9 @@ def world(tmp_path, monkeypatch):
                     pass
                 time.sleep(0.5)
             else:
-                raise AssertionError(docker("logs", "agentrel-e2e-gateway", stderr=subprocess.STDOUT))
+                # what a server says goes to stderr
+                r = subprocess.run(["docker", "logs", "agentrel-e2e-gateway"], capture_output=True, text=True)
+                raise AssertionError(f"{url} does not answer: {r.stdout}{r.stderr}")
         yield
     finally:
         _gone()

@@ -43,7 +43,8 @@ It is off without `facts`.
 - A decision takes longer by one lookup per fact, the first time in a session.
 - The customer still has to be known. Who is asking is not a fact to look up for an agent.
 - A fact that was read earlier in the session is not read again. An amount that changed since is as old as
-  the last lookup, as before.
+  the last lookup, as before. Since 2026-12-25 a source can be read again before every change
+  ([ADR-0049](0049-facts-read-again-before-a-change.md)).
 - An agent can make the gateway read a record by naming it. It learns from the reason whether that exists and
   is somebody else's, which the `answer` rule already let it see.
 - A platform from before this ADR refuses a receipt with `facts_read`. Update the platform first.

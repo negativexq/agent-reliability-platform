@@ -241,6 +241,23 @@ uv run python scripts/perf/gateway.py --dir /path/on/that/disk --json gateway-re
 uv run python scripts/perf/gateway.py --upstream-ms 20 --calls 1500
 ```
 
+### Reading the facts again before a change
+
+`scripts/perf/fact_refresh.py`, about a minute, 2026-12-25: gateway and demo backend as processes on one
+Mac, a refund over HTTP.
+
+| Median (p95) of a refund | with what the session has | order and policy read again |
+|---|---|---|
+| the backend answers at once | 3.8 ms (4.1) | 7.5 ms (8.2) |
+| the backend needs 20 ms | 29.2 ms (30.1) | 58.1 ms (60.2) |
+
+Both are read at the same time. What it buys is in
+[ADR-0049](../adr/0049-facts-read-again-before-a-change.md#measured).
+
+The measurement also found lost time in every call to an upstream: the gateway read the list of trusted
+certificates from disk each time. Read once, the refund in the first row went from 11.5 to 3.8 ms. The next
+table is from before that.
+
 ### Sharing sessions, and large answers
 
 Measured on 2026-12-24 over HTTP: three gateway processes and the demo backend on one Mac with 8 cores, PostgreSQL 17 in Docker.

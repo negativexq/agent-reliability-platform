@@ -11,6 +11,7 @@ Outcomes: ALLOW, BLOCK, REDACT, REQUIRE_APPROVAL, ESCALATE.
 import math
 import re
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -112,14 +113,25 @@ def _no_id(path: str, args: dict[str, Any]) -> str | None:
     return None
 
 
-def resolve(facts: dict[str, Any], path: str, args: dict[str, Any]) -> tuple[bool, Any]:
-    cur: Any = facts
+def place(path: str, args: Mapping[str, Any]) -> list[str] | None:
+    """The keys that lead to a fact of this call. None: the call names nothing it could be under."""
+    keys = []
     for seg in path.split("."):
         if seg.startswith("{") and seg.endswith("}"):
             val = args.get(seg[1:-1])
             if val is None or not _ID.fullmatch(str(val)):
-                return False, None
+                return None
             seg = str(val)
+        keys.append(seg)
+    return keys
+
+
+def resolve(facts: dict[str, Any], path: str, args: dict[str, Any]) -> tuple[bool, Any]:
+    keys = place(path, args)
+    if keys is None:
+        return False, None
+    cur: Any = facts
+    for seg in keys:
         if not isinstance(cur, dict) or seg not in cur:
             return False, None
         cur = cur[seg]
@@ -365,6 +377,14 @@ class GuardrailEngine:
         """Whether the tool does what a session with private data and outside content may not."""
         risk = self.policy.session_risk
         return risk is not None and bool(set(risk.stops) & set(t.labels or []))
+
+    def is_retry(self, tool: str, args: Mapping[str, Any], state: SessionState) -> bool:
+        """Whether the session was allowed this very call before, under the same idempotency key."""
+        t = self.policy.tools.get(tool)
+        if t is None or t.idempotency is None:
+            return False
+        seen = state.idempotency.get(f"{tool}:{args.get(t.idempotency.key_arg)}")
+        return seen is not None and seen == args_digest(dict(args))
 
     def arguments_valid(self, tool: str, args: dict[str, Any]) -> bool:
         validator = self._validators.get(tool)

@@ -232,6 +232,30 @@ The key is the beginning of the fact's path in the policy. The tool is a `GET` r
 the answer. The receipt lists the lookup in `facts_read`. If it fails, the call is refused as before
 ([ADR-0040](../adr/0040-facts-the-gateway-reads-itself.md)).
 
+**A fact that changed since.** The session keeps what it read. If somebody else refunds the order in
+between, the gateway would still decide with the old amount. For what money or records depend on, let it be
+read again:
+
+```yaml
+facts:
+  "orders.{order_id}": {tool: lookup_order, refresh: before_change}   # the default is `never`
+```
+
+Every call of a tool that is `critical` or labelled `changes_state` or `external_comms` is then decided with
+what the source says now. If it cannot be read, the call is refused. Tools that only read go on with what
+the session has. It costs about one more answer of the backend per call.
+
+- Give such a tool a `reconcile` lookup too (below). When an agent repeats a call because the answer was
+  lost, the gateway first asks whether the first one happened, and can tell the agent `duplicate` instead of
+  "the amount is too high".
+- **The backend still needs the last word.** Between the gateway's reading and the backend's writing
+  somebody else can be faster. Check the amount in the same transaction, or accept a write only if nothing
+  changed (in the demo: `expected_refunded_amount`, or a 409).
+- Read from where the data is written. A cache or a replica that lags brings the old amount back.
+- Update the gateway before its configuration: an older one does not know `refresh`, and does not start.
+- The source's answer has to give every fact the rules ask for under its path
+  ([ADR-0049](../adr/0049-facts-read-again-before-a-change.md)).
+
 A tool with no route is refused (`no_route`). Secrets are `env:NAME` references; the signing key
 file must be readable by its owner only.
 
