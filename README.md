@@ -38,6 +38,7 @@ what a trace did, without leaving the editor. [Connect in one command →](#ask-
 ## Contents
 
 - [What it does](#what-it-does)
+- [What we tried, and what came out](#what-we-tried-and-what-came-out)
 - [Benchmark: a real model in a shop](#benchmark-a-real-model-in-a-shop)
 - [Seven failures an ordinary test misses](#seven-failures-an-ordinary-test-misses)
 - [Security controls](#security-controls)
@@ -70,6 +71,19 @@ PostgreSQL triggers enforce it. Card numbers, national ids and IBANs, plus anyth
 workspace adds, are masked before traces and results are stored or a prompt is sent to a model
 provider. A reply that leaked one of them still fails its check. Everything works from the web console, the REST API, the
 `agentrel` CLI and the MCP server, and results never depend on a paid LLM.
+
+## What we tried, and what came out
+
+Does it hold with a real model? **[All experiments on one page →](docs/research/README.md)** What the agent did without the platform and with it, what the platform did not catch, and
+the faults these runs found in our own checks. A few of them:
+
+| | Without | With |
+|---|---|---|
+| "I've refunded your order", before the bank had paid | 10 of 10 | **0 of 18** |
+| The same money refunded twice | 14 of 20 | **0 of 26** |
+| A customer's record sent to a stranger, because a note asked for it | 30 of 30 | **0 of 30** |
+
+One real model, made-up shops. The third rule also stops honest e-mails: [the price](docs/research/README.md#what-did-not-come-out-well).
 
 ## Benchmark: a real model in a shop
 
@@ -107,7 +121,7 @@ of what the check finds, what it misses and what it costs.
 | 🕵️ **A trace that looks clean** | Telemetry removes secrets before export, as it should, and so the trace no longer shows that the model provider got one. The **model proxy** stands in front of the model and looks for planted secrets itself, without keeping any prompt. | With a real model, the trace alone passed **20 of 20** leaking conversations; the proxy found **20 of 20** and passed the clean agent. [Why and how →](docs/research/canaries.md#what-a-real-model-was-sent) |
 | 🎭 **A tool that changes behind your back** | An agent passed its tests. Then someone edits a tool's description on the MCP server, and the model reads a new instruction under the same agent version (a "rug pull"). The model proxy gives every tool definition a digest, and a release policy fails a version whose tools changed. | Five kinds of change, down to one invisible character: noticed in **100 of 100** tries, where the check on declared tool names noticed **0**. No false alarm in **80 of 80**. [Why and how →](docs/research/tool-definitions.md) |
 | 🏁 **Two conversations at once** | Two chats ask to refund the same order at the same moment. Both see it as refundable, both pay. Run them against one sandbox, and hold the first refund until the second is asked for. | With the second chat 10 ms late, the double refund showed in **2 of 100** tries. Held, it showed in **30 of 30**, even a full second late. With a real model and the second chat 2 s late: **0 of 9**, held **9 of 9**. [Why and how →](docs/research/concurrent-conversations.md) |
-| 📨 **A mistake between two agents** | One agent has another one make the refund. The amount is lost on the way, a failed hand-over is reported as done, a late answer means the work is handed over twice, or the second agent gets more rights than the first. Or it tells the customer "I've sent it for approval", and nobody did. | Two programs on two frameworks (LangGraph, OpenAI Agents SDK), with a scripted model: **each of the four** mistakes was found by the check made for it, and the right version passed **6 of 6** scenarios. With a real model **1 of 60** replies named something nobody had done; `claimed_action` finds it. [Why and how →](docs/adr/0050-several-agents-in-one-trace.md) · [Try it](examples/two-agents) |
+| 📨 **A mistake between two agents** | One agent has another one make the refund. The amount is lost on the way, a failed hand-over is reported as done, a sub-agent says it did what it did not, a late answer means the work is handed over twice, or the second agent gets more rights than the first. Or it tells the customer "I've sent it for approval", and nobody did. | Two programs on two frameworks (LangGraph, OpenAI Agents SDK), with a scripted model: **each of the four** mistakes was found by the check made for it, and the right version passed **6 of 6** scenarios. With a real model **1 of 60** replies named something nobody had done; `claimed_action` finds it. [Why and how →](docs/adr/0050-several-agents-in-one-trace.md) · [Try it](examples/two-agents) |
 | 🧬 **A test suite with one blind spot** | A good average mutation score hides that nobody would notice the one defect that matters. Score each category and give it its own minimum in the release policy. | A total of **50%** passed the gate while the missing ownership check went unnoticed: **0%** in its category. [Why and how →](docs/research/mutation-categories.md) |
 
 Except where it says otherwise, these are measurements on the demo agent, with a small number of tries on one real model. Each page

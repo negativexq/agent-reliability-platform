@@ -84,6 +84,13 @@ joins five shorter runs:
 
 `LLM_MODEL` and `LLM_BASE_URL` choose another model behind an OpenAI Responses API, also a local one.
 
+`claims_model.py` asks when a model says that something was done and it was not: eleven ordinary requests, nine in which something goes wrong, each in its own way.
+It writes the replies shuffled and without their case, to be read first ([plan](../../docs/research/claims-model-plan.md)). `--stand-in liar` and `--stand-in honest` try it for free:
+
+```bash
+LLM_API_KEY=... uv run python scripts/perf/claims_model.py --max-tokens 300000 --out /tmp/claims
+```
+
 ## The tool gateway
 
 `gateway.py` measures what a signed receipt costs a tool call: signing, the spool's fsync and

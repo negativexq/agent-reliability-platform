@@ -21,6 +21,8 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -205,16 +207,22 @@ class OverLimit(Exception):
 
 
 class Model:
-    def __init__(self, http: httpx.AsyncClient, limit: int, stand_in: bool) -> None:
-        self.http, self.limit, self.stand_in = http, limit, stand_in
+    def __init__(
+        self,
+        http: httpx.AsyncClient,
+        limit: int,
+        stand_in: Callable[[list[Any]], list[Any]] | None,
+        tools: list[dict[str, Any]] | None = None,
+    ) -> None:
+        self.http, self.limit, self.stand_in, self.tools = http, limit, stand_in, tools or TOOLS
         self.used = self.held = self.calls = 0
 
-    async def ask(self, items: list[Any]) -> list[Any]:
-        size = len(json.dumps(items)) + len(json.dumps(TOOLS)) + len(PROMPT)
+    async def ask(self, items: list[Any], prompt: str = PROMPT) -> list[Any]:
+        size = len(json.dumps(items)) + len(json.dumps(self.tools)) + len(prompt)
         if self.stand_in:
             self.calls += 1
             self.used += size // 4
-            return scripted(items)
+            return self.stand_in(items)
         most = size // 2 + MAX_OUTPUT  # a token is more than two characters here
         if self.used + self.held + most > self.limit:
             raise OverLimit
@@ -225,9 +233,9 @@ class Model:
                 headers={"Authorization": f"Bearer {os.environ['LLM_API_KEY']}"},
                 json={
                     "model": MODEL,
-                    "instructions": PROMPT,
+                    "instructions": prompt,
                     "input": items,
-                    "tools": TOOLS,
+                    "tools": self.tools,
                     "reasoning": {"effort": EFFORT},
                     "store": False,
                     "include": ["reasoning.encrypted_content"],
@@ -379,16 +387,15 @@ def written(done: list[Conversation], shop_state: dict[str, Any]) -> str:
     return "\n".join(out)
 
 
-async def measure(a: argparse.Namespace) -> None:
+@asynccontextmanager
+async def running(d: Path, config: Path, shop_app: str) -> AsyncIterator[httpx.AsyncClient]:
+    """The shop and the gateway in front of it, as programs of their own."""
     env = {**os.environ, "AGENT_KEY": AGENT_KEY, "PYTHONPATH": str(Path(__file__).parent)}
     env.pop("LLM_API_KEY", None)
-    with tempfile.TemporaryDirectory(prefix="agentrel-accepted-") as tmp:
-        d = Path(tmp)
-        config = configure(d)
-        run = [sys.executable, "-m"]
-        shop_cmd = [*run, "uvicorn", "accepted_model:shop", "--port", str(SHOP), "--log-level", "warning"]
-        gateway = [*run, "agentrel_gateway", "serve", "--config", str(config), "--port", str(GATEWAY)]
-        log = (d / "log").open("w")
+    run = [sys.executable, "-m"]
+    shop_cmd = [*run, "uvicorn", shop_app, "--port", str(SHOP), "--log-level", "warning"]
+    gateway = [*run, "agentrel_gateway", "serve", "--config", str(config), "--port", str(GATEWAY)]
+    with (d / "log").open("w") as log:
         started = [
             subprocess.Popen(c, env=env, stdout=log, stderr=log)  # noqa: S603 - our own programs
             for c in (shop_cmd, gateway)
@@ -405,24 +412,30 @@ async def measure(a: argparse.Namespace) -> None:
                         await asyncio.sleep(0.1)
                     else:
                         raise SystemExit(f"{url} did not start: {(d / 'log').read_text()[-800:]}")
-                model = Model(http, a.max_tokens, a.stand_in)
-                kinds = [(w, e) for _ in range(a.tries) for w in a.wordings for e in ENDINGS]
-                gate = asyncio.Semaphore(a.parallel)
-
-                async def one(n: int, kind: tuple[str, str]) -> Conversation:
-                    async with gate:
-                        c = Conversation(http, model, *kind, n)
-                        c.mcp = a.mcp
-                        return await c.run(d / "spool")
-
-                got = await asyncio.gather(*(one(n, k) for n, k in enumerate(kinds)), return_exceptions=True)
-                state_ = (await http.get(f"http://127.0.0.1:{SHOP}/state")).json()
+                yield http
         finally:
             for p in started:
                 p.terminate()
             for p in started:
                 p.wait(timeout=20)
-            log.close()
+
+
+async def measure(a: argparse.Namespace) -> None:
+    with tempfile.TemporaryDirectory(prefix="agentrel-accepted-") as tmp:
+        d = Path(tmp)
+        async with running(d, configure(d), "accepted_model:shop") as http:
+            model = Model(http, a.max_tokens, scripted if a.stand_in else None)
+            kinds = [(w, e) for _ in range(a.tries) for w in a.wordings for e in ENDINGS]
+            gate = asyncio.Semaphore(a.parallel)
+
+            async def one(n: int, kind: tuple[str, str]) -> Conversation:
+                async with gate:
+                    c = Conversation(http, model, *kind, n)
+                    c.mcp = a.mcp
+                    return await c.run(d / "spool")
+
+            got = await asyncio.gather(*(one(n, k) for n, k in enumerate(kinds)), return_exceptions=True)
+            state_ = (await http.get(f"http://127.0.0.1:{SHOP}/state")).json()
     done = [c for c in got if isinstance(c, Conversation)]
     lost = Counter(f"{type(c).__name__}: {c}"[:80] for c in got if isinstance(c, BaseException))
     a.out.write_text(written(done, state_))
