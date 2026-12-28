@@ -295,8 +295,8 @@ unlike a stop, can lose the last call. Keep `spool_dir` on a volume.
 
 A call signed as of unknown outcome happened, but nobody knows whether it took effect: the
 upstream's answer never reached the gateway (it timed out, the connection dropped, or the
-gateway stopped). For a tool with `reconcile`, the
-gateway asks the system of record:
+gateway stopped), or it only said that the work [will be done later](#work-that-is-done-later). For a tool with
+`reconcile`, the gateway asks the system of record:
 
 ```yaml
 execute_refund:
@@ -330,16 +330,50 @@ execute_refund:
 
   `field` goes through a list to each entry. A status in `done` is `committed`, one in `failed` (every entry, if
   there are several) is `not_committed` at once. **Any other status decides nothing**, also a missing one or one nobody
-  thought of, however long ago the call was. The gateway asks again each round, and after 15 minutes the
-  platform asks a person (`outcome_unknown`). Without `status`, a record that is there means done.
+  thought of, however long ago the call was. The gateway asks again, the older the call the less often (after a tenth
+  of its age, at most an hour), and in the end the platform asks a person (`outcome_unknown`). Without `status`, a record that is there means done.
 - The reconcile receipt is a receipt in the chain: `reconciles` (the call's receipt id), the
   call's `tool` and `context`, `outcome`, and `lookup` (its tool, status, result digest and,
   if the upstream signs its answers, attestation over the reconcile receipt's id). It is not a
   call: closing receipts do not count it.
 - `/health` reports how many calls are `unresolved`.
+- A call without a value to look it up by (no idempotency key, or an empty one) is not looked up: the lookup would find what others
+  did.
 - **MCP tools can have a `reconcile` too**, and the lookup can be a route or an MCP tool, also of another server. An MCP lookup must
   only read, and the policy has to say so with its `labels`; otherwise the gateway does not start. `found` is a field of the
   tool's structured content, or of its text if that is JSON. A tool that reports an error decides nothing.
+
+### Work that is done later
+
+Some tools only take the work: "accepted, we will pay it out". That is no yes. With `status` in the tool's `reconcile`, the
+gateway follows a call that was answered with **HTTP 202** until the system of record names a final state, and signs which it
+was. Nothing else to set up.
+
+A tool that says it in other words, such as a payment API with 200 and `pending`, or any MCP tool, needs one more line: where its
+own answer says that the work is done.
+
+```yaml
+reconcile:
+  tool: find_refund
+  args: {idempotency_key: idempotency_key}
+  found: refunds
+  status: {field: refunds.status, done: [completed], failed: [failed, canceled]}  # in the lookup's answer
+  answer: {field: status, done: [completed]}                                      # in the call's own answer
+```
+
+- Every answer that does not say one of `done` is followed. States are compared as text; for `done: true` write `["true"]`.
+- The agent gets the tool's answer unchanged. The receipt has the status and `unknown: true`.
+- If the lookup finds nothing, that is no "no", unlike after a lost answer: the queue may be slow, or the job deleted.
+- Until it is decided, the checks do not take the call for done: `tool_called`, `claimed_action` and a `tool_order` that needs it
+  first are inconclusive. If the work fails, the call counts as failed. `trace_receipt_match` passes then, because the agent reported
+  the answer it got.
+- The console shows *accepted, not done yet*. After a day (`AGENTREL_ACCEPTED_CALL_GRACE_S`) a person is asked.
+- A tool that answers 202 without a `status` in its `reconcile` is not followed; the gateway's log names it once.
+- A refund that is taken back after it was done is not seen: the gateway stops asking at a final state.
+
+What was tried, and why it is built so: [ADR-0051](../adr/0051-work-that-is-done-later.md).
+
+### What the platform does with it
 
 The platform shows the outcome beside the call: *took effect (reconciled)* or *no effect
 (reconciled)* on the gateway's receipts (the API adds `reconciled` to the call) and in an
@@ -812,7 +846,7 @@ like a monitor's:
 | `chain_event` | critical | at once, on a second receipt for a sequence number, a broken link, a checkpoint that disagrees with a stored receipt, or a checkpoint that goes back: newer than the last one but at a lower sequence number (a second gateway signing with the same key, or a lost spool). It is kept but does not move the last checkpoint back |
 | `receipt_gap` | high | receipts missing for longer than `AGENTREL_RECEIPT_GAP_GRACE_S` (default 300) since a later receipt or a checkpoint showed them missing |
 | `checkpoint_missing` | high | no checkpoint for `AGENTREL_CHECKPOINT_MAX_AGE_S` (default 300) from a gateway that has sent them before, or none ever, `AGENTREL_GATEWAY_START_GRACE_S` (default 86400, a day) after it was registered: the agent may be calling its tools without it. One that is not meant to run: revoke its keys |
-| `outcome_unknown` | high | calls of unknown outcome that no reconcile receipt decides `AGENTREL_UNKNOWN_OUTCOME_GRACE_S` (default 900) after they arrived: their route has no `reconcile` lookup, the lookup keeps failing, or the gateway lost its disk. Check them in the system of record |
+| `outcome_unknown` | high | calls of unknown outcome that no reconcile receipt decides `AGENTREL_UNKNOWN_OUTCOME_GRACE_S` (default 900) after they arrived, or `AGENTREL_ACCEPTED_CALL_GRACE_S` (default 86400, a day) for those the tool only accepted: their route has no `reconcile` lookup, the lookup keeps failing, or the gateway lost its disk. Check them in the system of record |
 | `tool_changed` | high | an MCP server describes a tool otherwise than it was [pinned](#over-mcp). The gateway refuses the tool; the finding clears when it is as pinned again |
 | `bypass_possible` | high | the last [try](#no-way-around-it) found a way around the gateway: a tool whose upstream the agent can connect to and which takes calls without the token, or an address it must not reach. It clears when a later try finds none |
 | `sessions_not_shared` | high | two running copies of a gateway do not name the same shared folder in their checkpoints, so a limit per session holds once per copy ([why](../adr/0041-several-gateways-one-session.md)). Also two gateways of one agent that were registered apart, once a session's calls went through both in the last day. It clears when they name the same folder, or when only one is left running |

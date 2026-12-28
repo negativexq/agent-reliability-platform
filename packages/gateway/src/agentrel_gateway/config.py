@@ -139,10 +139,20 @@ class LookupStatus(_Strict):
         return self
 
 
+class AnswerStatus(_Strict):
+    """Where the call's own answer says that the work is done, for a tool that says "accepted" in other words
+    than HTTP 202: a payment API with 200 and `pending`, or an MCP tool, which has no status codes. Every
+    other answer is looked up, so a state the operator forgot is not taken for a yes."""
+
+    field: str = Field(min_length=1)  # `refund.status`; through a list, of every entry
+    done: list[str] = Field(min_length=1)
+
+
 class Reconcile(_Strict):
     """How the gateway asks the system of record what became of a call whose answer it never
-    saw (it stopped after sending it, or the connection was lost). Looked up with another tool, by
-    values of the call's own arguments, typically its idempotency key."""
+    saw (it stopped after sending it, or the connection was lost), or whose answer only said that the work
+    was accepted. Looked up with another tool, by values of the call's own arguments, typically its
+    idempotency key."""
 
     # a route, or a tool of an MCP server that the policy's `labels` say only reads
     tool: str
@@ -153,8 +163,16 @@ class Reconcile(_Strict):
     # a call is decided not to have taken effect only this long after it was sent, so an
     # upstream still working on it is not caught half way
     settle_s: float = Field(default=60, ge=0)
-    # for work that goes on after the call: the record is there, and only its status says what became of it
+    # for work that goes on after the call: the record is there, and only its status says what became of it.
+    # With it, a call answered with 202 is looked up until the status is a final one
     status: LookupStatus | None = None
+    answer: AnswerStatus | None = None
+
+    @model_validator(mode="after")
+    def _final_states(self) -> "Reconcile":
+        if self.answer is not None and self.status is None:
+            raise ValueError("reconcile: `answer` needs `status`, or a record that is there would mean done")
+        return self
 
 
 class FactSource(_Strict):

@@ -362,8 +362,9 @@ def _receipts_changed(latest: OnlineEvaluation, receipts: ReceiptEvidence | None
     if before is None:
         return False
     now = _receipt_result(receipts)
-    if (before.get("evidence") or {}).get("reconciled") != (now.evidence or {}).get("reconciled"):
-        return True  # a call of unknown outcome was decided: the tool checks read it now
+    for part in ("reconciled", "accepted"):
+        if (before.get("evidence") or {}).get(part) != (now.evidence or {}).get(part):
+            return True  # a call was decided, or turned out to be only accepted: the tool checks read it
     decided = ("PASS", "FAIL")
     if before.get("status") not in decided:
         return now.status in decided
@@ -464,7 +465,7 @@ def check_trace(
     are `authenticated` when it holds."""
     ctx = evidence.context(trace, spans)
     if receipts is not None:  # calls of unknown outcome, as the system of record decided them
-        ctx.reconciled = receipts.reconciled
+        ctx.reconciled, ctx.accepted = receipts.reconciled, receipts.accepted
         ctx.tool_receipts = receipts.calls_seen() if receipts.registered else None
     results: list[EvaluationResult] = []
     checks: list[dict[str, Any]] = []

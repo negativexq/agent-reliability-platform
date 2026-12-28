@@ -233,7 +233,8 @@ class Session:
     # by tool and idempotency key: the facts read anew for a call that was let out. Its retry is about the
     # same thing, and by then they may show what the first try did
     decided_with: dict[str, dict[str, Any]] = field(default_factory=dict)
-    carried_out: set[str] = field(default_factory=set)  # by the same: the tool answered that it did it
+    # by the same: True if the tool answered that it did it, False if only that it accepted it
+    carried_out: dict[str, bool] = field(default_factory=dict)
 
     def past(self) -> Past:
         return Past(self.guard, self.user, self.known)
@@ -309,7 +310,10 @@ def _result_payload(result: types.CallToolResult) -> Any:
 
 STOPPED = "receipts cannot be written"
 ALREADY_DONE = "already done, and not again now: an earlier call with this idempotency key was carried out"
+ACCEPTED = "the tool accepted the call and has not said that it is done: the system of record is asked"
 NO_SIGNER = "receipts cannot be signed right now"
+# calls looked up at the same time: with 8 they were done no sooner, and other calls waited longer
+LOOKUPS = 4
 SENT_UNSIGNED = (
     "the call was sent, and its receipt cannot be signed right now: look up what became of it, "
     "or try again later with the same idempotency key"
@@ -424,6 +428,8 @@ class ToolGateway:
         self.intents = Intents(config.path(config.spool_dir))
         self.unresolved = Unresolved(config.path(config.spool_dir))
         self._reconciling = asyncio.Lock()
+        self._looked: dict[str, float] = {}  # call receipt id: when it was looked up last
+        self._not_followed: set[str] = set()  # tools that were named in the log for it
         self.spool = Spool(config.path(config.spool_dir), before_compact=self.intents.forget)
         seq, prev = self.spool.head()
         key = signing_key(config)
@@ -885,17 +891,19 @@ class ToolGateway:
         return sorted(out & set(self.engine.policy.tools))
 
     async def _took_effect(
-        self, tool: str, arguments: Mapping[str, Any], headers: Mapping[str, str], answered: bool
+        self, tool: str, arguments: Mapping[str, Any], headers: Mapping[str, str], answered: bool | None
     ) -> tuple[bool | None, dict[str, Any] | None]:
         """Whether an earlier call with this idempotency key was carried out, and the lookup that says so.
-        `answered`: the tool told this gateway that it was. None: nobody can tell, which is not a yes."""
+        `answered`: the tool told this gateway that it was, or (False) that it accepted it. None: nobody can
+        tell, which is not a yes."""
         otherwise = answered or None
         entry = self._reconcile_entry(tool, arguments, headers)
         spec = self._spec(tool)
         if entry is None or spec is None or spec.reconcile is None:
             return otherwise, None
         # `sent_at` 0: "nothing there" is an answer at once, since the call is then only decided anew
-        found = await self._look_up({**entry, "tool": tool, "receipt_id": "(a retry)", "sent_at": 0})
+        earlier = {"receipt_id": "(a retry)", "sent_at": 0, "accepted": answered is False}
+        found = await self._look_up({**entry, "tool": tool, **earlier})
         if found is None:
             nothing = {"status": None, "result_digest": None, "attestation": None}
             return otherwise, {"tool": spec.reconcile.tool, **nothing}
@@ -929,7 +937,9 @@ class ToolGateway:
             if str(rid) not in have:
                 spec = self._spec(str(body.get("tool")))
                 lookup = entry.get("reconcile")
-                if lookup and spec is not None and spec.reconcile is not None:
+                if self.unresolved.has(str(rid)):
+                    pass  # stopped between listing and signing it: what it says there is more than we know
+                elif lookup and spec is not None and spec.reconcile is not None:
                     self.unresolved.add(
                         str(rid),
                         {
@@ -997,40 +1007,64 @@ class ToolGateway:
         """Looks up each call of unknown outcome in the system of record, with its tool's
         `reconcile` lookup, and signs a reconcile receipt for each it can decide: `committed`
         when the lookup finds its effect, `not_committed` when it does not and the call was sent
-        at least `settle_s` ago. Undecided calls (lookup failed, not settled) are tried again
-        next round."""
+        at least `settle_s` ago. Undecided calls (lookup failed, not settled, not finished) are tried
+        again, the older the call the less often: work that takes hours is not asked for every round."""
         out = {"committed": 0, "not_committed": 0, "undecided": 0}
         if self.broken or self.no_signer or self._reconciling.locked():
             return out
         async with self._reconciling:
-            for entry in await asyncio.to_thread(self.unresolved.all):
-                decided = await self._look_up(entry)
-                if decided is None:
-                    out["undecided"] += 1
-                    continue
-                outcome, lookup, rid = decided
-                body = {
-                    "kind": "reconcile",
-                    "context": entry["context"],
-                    "tool": entry["tool"],
-                    "reconciles": entry["receipt_id"],
-                    "outcome": outcome,
-                    "lookup": lookup,
-                }
-                try:
-                    await self._sign(body, None, rid)
-                except SpoolError:
-                    return out
-                await asyncio.to_thread(self.unresolved.remove, entry["receipt_id"])
-                out[outcome] += 1
-                log.warning("call %s reconciled: %s", entry["receipt_id"], outcome)
+            entries = await asyncio.to_thread(self.unresolved.all)
+            self._looked = {e["receipt_id"]: self._looked.get(e["receipt_id"], 0.0) for e in entries}
+            left = iter(entries)
+
+            async def work() -> None:
+                for entry in left:  # shared: each of the workers takes the next one
+                    outcome = await self._reconcile_one(entry) if self._due(entry) else None
+                    out[outcome or "undecided"] += 1
+
+            done = await asyncio.gather(*(work() for _ in range(LOOKUPS)), return_exceptions=True)
+        for failed in done:
+            if isinstance(failed, BaseException) and not isinstance(failed, SpoolError):
+                raise failed
         return out
+
+    def _due(self, entry: dict[str, Any]) -> bool:
+        """A call is looked up again once a tenth of its age has passed since the last time, at the latest
+        after an hour."""
+        now = time.time()
+        wait = min(max(now - float(entry.get("sent_at") or 0), 0) / 10, 3600)
+        # a clock that was set back is no reason to wait
+        return not 0 <= now - self._looked[entry["receipt_id"]] < wait
+
+    async def _reconcile_one(self, entry: dict[str, Any]) -> str | None:
+        call = entry["receipt_id"]
+        self._looked[call] = time.time()
+        decided = await self._look_up(entry)
+        if decided is None:
+            return None
+        outcome, lookup, rid = decided
+        body = {
+            "kind": "reconcile",
+            "context": entry["context"],
+            "tool": entry["tool"],
+            "reconciles": call,
+            "outcome": outcome,
+            "lookup": lookup,
+        }
+        await self._sign(body, None, rid)
+        await asyncio.to_thread(self.unresolved.remove, call)
+        log.warning("call %s reconciled: %s", call, outcome)
+        return outcome
 
     async def _look_up(self, entry: dict[str, Any]) -> tuple[str, dict[str, Any], UUID] | None:
         called = self._spec(str(entry.get("tool")))
         spec = called.reconcile if called else None
         if spec is None:
             log.warning("cannot reconcile call %s: its tool has no reconcile lookup", entry["receipt_id"])
+            return None
+        if not all(_names_one(v) for v in entry["args"].values()):
+            # a route leaves such a query out, and would then find what others did
+            log.warning("cannot reconcile call %s: it had no value to look it up by", entry["receipt_id"])
             return None
         rid = uuid4()  # the reconcile receipt's: an attesting upstream signs over it
         lookup: dict[str, Any]
@@ -1073,11 +1107,14 @@ class ToolGateway:
             log.warning("reconcile lookup for call %s answered without %r", entry["receipt_id"], spec.found)
             return None
         if not data[spec.found]:
+            if entry.get("accepted"):  # the tool took it: that there is no trace of it is for a person
+                return None
             # not there yet, perhaps: the upstream may still be working on it
             settled = time.time() - float(entry.get("sent_at") or 0) >= spec.settle_s
             return False if settled else None
         if spec.status is None:
-            return True
+            # an accepted call is there from the start. The configuration had a `status` when it was made
+            return None if entry.get("accepted") else True
         said = _values(data, spec.status.field.split("."))
         if any(s in spec.status.done for s in said):
             return True
@@ -1088,9 +1125,6 @@ class ToolGateway:
 
     async def _ask_mcp(self, tool: str, entry: dict[str, Any]) -> tuple[Any, str | None] | None:
         """A lookup's answer and its digest. One that reports an error has not said that there is nothing."""
-        if None in entry["args"].values():
-            log.warning("cannot reconcile call %s: it had no value to look it up by", entry["receipt_id"])
-            return None
         upstream, _ = self.mcp_tools[tool]
         if (held := await self._as_pinned(upstream, tool, entry["headers"])) is not None:
             log.warning("reconcile lookup for call %s not made: %s", entry["receipt_id"], held[0].reason)
@@ -1414,7 +1448,7 @@ class ToolGateway:
                     break
                 if path_of in anew and not checked and self.engine.is_retry(tool, arguments, session.guard):
                     checked = True
-                    answered = once in session.carried_out
+                    answered = session.carried_out.get(once)
                     before, looked = await self._took_effect(tool, arguments, headers, answered)
                     if looked is not None:
                         read[""] = looked  # not a fact's path, and listed like one
@@ -1454,7 +1488,7 @@ class ToolGateway:
         again = spec and compares and refused_now and not checked
         if again and self.engine.is_retry(tool, arguments, session.guard):
             # facts of now do not fit a call that has changed them itself
-            before, looked = await self._took_effect(tool, arguments, headers, once in session.carried_out)
+            before, looked = await self._took_effect(tool, arguments, headers, session.carried_out.get(once))
             if looked is not None:
                 read[""] = looked
         done_before = bool(before) and refused_now
@@ -1549,17 +1583,23 @@ class ToolGateway:
                         mcp[0], tool, arguments, headers, token, context, receipt, session
                     )
                 up = receipt["upstream"]
-                if once and 200 <= (up["status"] or 0) < 300 and not up.get("tool_error"):
-                    session.carried_out.add(once)
+                went_well = 200 <= (up["status"] or 0) < 300 and not up.get("tool_error")
+                accepted = went_well and self._only_accepted(tool, spec, done, up["status"])
+                if accepted and spec is not None and spec.reconcile and spec.reconcile.status:
+                    up["unknown"] = True  # with a status beside it: answered, and what became of it is open
+                    receipt["reason"] = "; ".join(filter(None, [receipt["reason"], ACCEPTED]))[:1000]
+                if once and went_well:
+                    session.carried_out[once] = session.carried_out.get(once, False) or not accepted
                 if outcome == "ALLOW" and asked is not None:
                     done = self._held_back(tool, asked, done, receipt)
             except Exception as exc:  # noqa: BLE001 - whatever it was, the call may have gone out
+                accepted = False
                 log.exception("call to %s failed inside the gateway", tool)
                 _unknown(receipt, f"gateway error: {type(exc).__name__}", began)
                 done = Outcome(error=(502, "gateway_error", "the call failed inside the gateway"))
             if lookup is not None and receipt["upstream"].get("unknown"):
-                # sent, and no answer: looked up in the system of record like a call a crash
-                # cut short; listed before its receipt is signed, as on restart
+                # sent, and no answer or none that says it is done: looked up in the system of record like
+                # a call a crash cut short; listed before its receipt is signed, as on restart
                 try:
                     await asyncio.to_thread(
                         self.unresolved.add,
@@ -1570,6 +1610,7 @@ class ToolGateway:
                             "sent_at": sent_at,
                             "args": lookup["args"],
                             "headers": lookup.get("headers") or {},
+                            **({"accepted": True} if accepted else {}),
                         },
                     )
                 except SpoolError as exc:
@@ -1681,6 +1722,29 @@ class ToolGateway:
         elif self.observer is not None and (payload := _result_payload(result)) is not None:
             self._observe(tool, arguments, payload, session)
         return Outcome(result=result)
+
+    def _only_accepted(self, tool: str, spec: Route | McpTool | None, done: Outcome, status: int) -> bool:
+        """Whether a good answer says no more than that the work will be done: HTTP 202, or what the tool's
+        `reconcile.answer` does not name as done."""
+        reconcile = spec.reconcile if spec else None
+        accepted = status == 202
+        if not accepted and reconcile is not None and (says := reconcile.answer) is not None:
+            payload: Any = None  # also for an answer too large to read
+            if done.answer is not None:
+                with contextlib.suppress(ValueError):  # not JSON: it does not say it
+                    payload = json.loads(done.answer.body)
+            elif done.result is not None:
+                payload = _result_payload(done.result)
+            said = _values(payload, says.field.split("."))
+            accepted = not said or any(s not in says.done for s in said)
+        if accepted and (reconcile is None or reconcile.status is None) and tool not in self._not_followed:
+            self._not_followed.add(tool)
+            log.warning(
+                "%s answers that it accepted a call (202). What becomes of it is not looked up: give it a "
+                "`reconcile` with a `status`",
+                tool,
+            )
+        return accepted
 
     def _held_back(
         self, tool: str, asked: ExecutionContext, done: Outcome, receipt: dict[str, Any]
@@ -1850,13 +1914,19 @@ def _trusted() -> ssl.SSLContext:
 _NOTHING: Any = object()
 
 
+def _names_one(value: Any) -> bool:
+    """Whether a lookup by this value asks for one thing. The agent chose it."""
+    return isinstance(value, str | int | float) and not isinstance(value, bool) and str(value).strip() != ""
+
+
 def _values(data: Any, keys: list[str]) -> list[Any]:
     """What an answer has at `a.b`, of each entry where there is a list on the way. An entry without it
     counts as None, so that it does not get lost beside the others."""
     if isinstance(data, list):
         return [v for x in data for v in _values(x, keys)]
     if not keys:
-        return [data]
+        # a configuration names states as text; some APIs answer with `done: true` or a number
+        return [json.dumps(data) if isinstance(data, bool | int) else data]
     return _values(data.get(keys[0]), keys[1:]) if isinstance(data, dict) else [None]
 
 

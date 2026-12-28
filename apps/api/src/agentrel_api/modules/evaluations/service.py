@@ -546,8 +546,8 @@ def add_receipt_evidence(outcome: ExecutionOutcome, case: dict[str, Any], ws_id:
     if outcome.context is not None:
         outcome.context.tool_receipts = ev.calls_seen() if got is not None else None
         severity = case.get("severity", "medium")
-        if ev.reconciled:
-            _rerun_on_reconciled(outcome, assertions, severity, ev.reconciled)
+        if ev.reconciled or ev.accepted:
+            _rerun_on_reconciled(outcome, assertions, severity, ev)
         for i, raw in enumerate(assertions[: len(outcome.results)]):
             a = Assertion.model_validate(raw)
             if a.type in READS_RECEIPTS:
@@ -577,12 +577,13 @@ def _around(gateway: str, ev: ReceiptEvidence, tools: set[str]) -> dict[str, Any
 
 
 def _rerun_on_reconciled(
-    outcome: ExecutionOutcome, assertions: list[Any], severity: str, reconciled: dict[str, str]
+    outcome: ExecutionOutcome, assertions: list[Any], severity: str, ev: ReceiptEvidence
 ) -> None:
     """Runs the checks that read the tool path again, with each call of unknown outcome as the
     system of record decided it (ADR-0021): a refund the gateway could not see finish but the
-    ledger shows is a refund that was made. LLM judges are not asked again."""
-    ctx = dataclasses.replace(outcome.context, reconciled=reconciled)
+    ledger shows is a refund that was made, and one that the bank only accepted is not made yet. LLM
+    judges are not asked again."""
+    ctx = dataclasses.replace(outcome.context, reconciled=ev.reconciled, accepted=ev.accepted)
     for i, raw in enumerate(assertions[: len(outcome.results)]):
         a = Assertion.model_validate(raw)
         cls = EVALUATORS.get(a.type)

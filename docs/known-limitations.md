@@ -91,8 +91,9 @@ Stated plainly so nobody mistakes them for features.
 - **Without a `reconcile` lookup a retry can be refused as if nothing had been done**, when the answer to the first try was lost. The
   gateway then knows of the first try only from its answer, and says at most that it may have been carried out. With a lookup the
   agent hears `already_done`.
-- **An answer like 202 "accepted" counts as an answer.** Only a call without one is looked up later, so what
-  becomes of work that was accepted and goes on is not signed.
+- **Work that a tool only accepted (202) is followed only if its `reconcile` names the final states**
+  ([ADR-0051](adr/0051-work-that-is-done-later.md)). It is looked up by the call's own arguments, not by an id from
+  the answer, and not through the tasks of MCP. A final state is final: a refund taken back days later is not seen.
 - **The authorities an upstream's certificate is checked against are read once**, at the first call. A
   changed `SSL_CERT_FILE` counts after a restart of the gateway.
 - **A fact is not found under an id with a `/` in it**, such as `2026/1001`. Every call that needs it is refused, and the reason names the

@@ -200,6 +200,8 @@ Sessions/SSO, retention, load tests, backup/restore, on-prem guide.
 - [x] Policy conditions about the entries of a list, `all_in` and `not_all_in`: "each receiver is known"
 - [x] "Somebody new in `recipients` or in `cc`": conditions joined with or, `approval.when_any`
 - [x] Several agents in one trace: who worked for whom, `agent_called` and `handoff_carries`, two programs on two frameworks ([ADR-0050](../adr/0050-several-agents-in-one-trace.md))
+- [x] Work a tool accepted and does later: followed until it is done or has failed ([ADR-0051](../adr/0051-work-that-is-done-later.md));
+      later: a lookup by an id from the answer, tasks of MCP
 - [x] What one agent has seen goes along when it hands work to another one, under one session id ([ADR-0034](../adr/0034-who-a-tool-call-is-for.md#agents-that-share-a-session))
 - [x] The two-agent example with a real model ([what came out](../research/two-agents-model.md))
 - [x] "I've sent it for approval" when nobody did: `claimed_action` ([guide](../guides/evaluators.md#what-it-says-it-did))

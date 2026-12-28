@@ -8,6 +8,9 @@ platform matches the gateway's signed receipts for the execution's trace to thos
 - per pair: the tool, the argument digest (RFC 8785 on both sides, from the arguments as the
   agent sent them, before masking) and the decision must agree, and a call the agent reports
   completed must have had a successful answer from the tool (allowed is not succeeded);
+- a call that the tool only accepted ("later", HTTP 202) waits for its `reconcile` receipt in the same
+  way. The agent saw that answer too, so work that failed afterwards is no contradiction: the checks of
+  the tool path read that the call did not complete;
 - a receipt without a span: the agent left a real call out of its trace;
 - a call of unknown outcome (sent upstream, no answer: a timeout, or the gateway stopped) shows
   the outcome its `reconcile` receipt names, once the system of record decided it and the
@@ -41,13 +44,14 @@ from agentrel_api.modules.evaluations.evaluators.base import EvaluationResult, S
 from agentrel_api.modules.tracing.agents import Agents
 
 EVALUATOR = "trace_receipt_match"
-VERSION = "1.9.0"  # 1.1: covered only over a verified chain; 1.2: reconcile receipts;
+VERSION = "1.10.0"  # 1.1: covered only over a verified chain; 1.2: reconcile receipts;
 # 1.3: a session the gateway closed after a crash; 1.4: closes count from the gateway's start;
 # 1.5: a call reported completed over a failed upstream; reconciled only over a verified chain,
 # 1.6: a completed call of unknown outcome waits for the system of record; an MCP tool error;
 # 1.7: a reconciliation counts only over a chain verified through the trace's last receipt;
 # 1.8: a lookup whose route says that 404 means "nothing found" is completed;
-# 1.9: a session for each credential; a call of another agent needs no receipt
+# 1.9: a session for each credential; a call of another agent needs no receipt;
+# 1.10: a call that the tool only accepted waits for the system of record too
 CONTROL = "tool_receipts"
 # problems that stand whether or not the execution is covered: a receipt is never made up
 DEFINITE = {
@@ -72,6 +76,12 @@ def span_digest(args: Any) -> str | None:
 def _outcome_unknown(payload: dict[str, Any]) -> bool:
     """The gateway sent the call upstream and saw no answer (a timeout, or it stopped mid-call)."""
     return bool((payload.get("upstream") or {}).get("unknown"))
+
+
+def only_accepted(payload: dict[str, Any]) -> bool:
+    """The tool answered that it accepted the call (202), so the agent saw an answer too; what became of the
+    work is as open as without one."""
+    return _outcome_unknown(payload) and payload["upstream"].get("status") is not None
 
 
 def _decision_problem(span_status: str, payload: dict[str, Any]) -> str | None:
@@ -122,6 +132,8 @@ class ReceiptEvidence:
     # read the tool path take it as the call's outcome (`EvaluationContext.reconciled`)
     reconciled: dict[str, str] = field(default_factory=dict)
     reconcile_attested: set[str] = field(default_factory=set)  # the upstream signed the lookup
+    # spans whose call the tool only accepted, decided since or not (`EvaluationContext.accepted`)
+    accepted: set[str] = field(default_factory=set)
     awaiting_reconcile: int = 0  # calls of unknown outcome not reconciled yet
     # of those, calls the agent reports completed: nothing decides them but the system of record
     unconfirmed: int = 0
@@ -178,6 +190,7 @@ class ReceiptEvidence:
             **({"copies": self.copies} if self.copies else {}),
             **({"reconciled": dict(sorted(self.reconciled.items()))} if self.reconciled else {}),
             **({"unconfirmed": self.unconfirmed} if self.unconfirmed else {}),
+            **({"accepted": sorted(self.accepted)} if self.accepted else {}),
         }
         status: Status
         if counted:
@@ -193,7 +206,8 @@ class ReceiptEvidence:
             status = "INCONCLUSIVE"
             reason = (
                 f"waiting for the system of record: {self.unconfirmed} call(s) the agent reports "
-                "completed reached the tool, and the gateway never saw their answer"
+                "completed reached the tool, and it has not said that they are done (it only accepted them, "
+                "or the gateway never saw its answer)"
             )
         elif not self.covered:
             status = "INCONCLUSIVE"
@@ -482,6 +496,7 @@ def match_receipts(
             "sub": p.get("sub"),
             "attestation": r.get("attestation"),
             "unknown": _outcome_unknown(p),
+            "accepted": only_accepted(p),
             "reconciled": outcome(p),
             "key_id": p.get("key_id"),
             "problem": None,
@@ -524,10 +539,14 @@ def match_receipts(
                 ev.reconciled[sid] = said[-1]
                 if lookup_attested.get(row["receipt_id"]):
                     ev.reconcile_attested.add(sid)
+            if row["accepted"] and not found:
+                ev.accepted.add(sid)
             if status == "completed" and not found:
-                # the agent reports a success the gateway never saw: only the system of record
-                # can bear it out
-                if ev.reconciled.get(sid) == "not_committed":
+                # the agent reports a success the gateway never saw, or that the tool has only
+                # promised: only the system of record can bear it out
+                if ev.reconciled.get(sid) == "not_committed" and row["accepted"]:
+                    pass  # both saw the same answer; the checks of the tool path read that it failed
+                elif ev.reconciled.get(sid) == "not_committed":
                     why = (
                         f"{tool}: the agent reports the call completed; the system of record "
                         "shows it did not take effect"
@@ -554,6 +573,7 @@ def match_receipts(
                     "sub": p.get("sub"),
                     "attestation": r.get("attestation"),
                     "unknown": _outcome_unknown(p),
+                    "accepted": only_accepted(p),
                     "reconciled": outcome(p),
                     "key_id": p.get("key_id"),
                     "problem": "no span",

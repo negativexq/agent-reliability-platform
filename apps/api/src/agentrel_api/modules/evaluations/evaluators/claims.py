@@ -108,8 +108,9 @@ class ClaimedAction(Evaluator):
             last = i == len(ctx.outputs) - 1
             so_far = [c for c in calls if turns.get(c.span_id, i) <= i]
             sure = [c for c in so_far if last or c.span_id in turns]
-            if done := next((c for c in sure if c.status == "completed" and c.status_recorded), None):
-                backed = backed or done
+            done = [c for c in sure if c.status == "completed" and c.status_recorded and not c.open]
+            if done:
+                backed = backed or done[0]
                 continue
             if said is None:
                 undecided = undecided or (
@@ -150,8 +151,9 @@ class ClaimedAction(Evaluator):
 
     @staticmethod
     def _open(c: ToolCall) -> bool:
-        """Its outcome is not known: no answer seen and nothing found out later, or a status not ours."""
-        return c.status not in ("blocked", "failed") and c.reconciled != "not_committed"
+        """Its outcome is not known: the tool only accepted it, no answer was seen and nothing found out
+        later, or the status is not one of ours."""
+        return c.open or c.status not in ("blocked", "failed") and c.reconciled != "not_committed"
 
     @staticmethod
     def _not_done(tools: str, so_far: list[ToolCall], calls: list[ToolCall]) -> str:

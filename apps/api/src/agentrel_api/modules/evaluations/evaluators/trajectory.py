@@ -125,7 +125,9 @@ class ToolCalled(_Traj):
     # 1.1.0: a call of unknown outcome the gateway reconciled as committed completed
     # 1.2.0: `args` on a call whose values the agent did not export is undecided, not a failure
     # 1.4.0: a call that ended in an error and gives no `tool.status` did not complete
-    version = "1.4.0"
+    # 1.5.0: neither did one that the gateway reconciled as not committed, and one that the tool only
+    # accepted is undecided until then
+    version = "1.5.0"
     Params = ToolCalledParams
 
     def on_partial(self, ctx: EvaluationContext, p: ToolCalledParams, r: EvaluationResult) -> bool:
@@ -147,9 +149,16 @@ class ToolCalled(_Traj):
                 trace_id=ctx.trace_id,
                 argument_keys=unknown[0].argument_keys,
             )
+        settled = [c for c in matching if not (c.open and c.status == "completed")]
+        if matching and not settled:
+            return self.inconclusive(
+                f"{p.tool} was accepted, and whether it was done is not known yet",
+                span_id=matching[0].span_id,
+                trace_id=ctx.trace_id,
+            )
         if matching:
-            c = matching[0]
-            if c.reported:
+            c = settled[0]
+            if c.reported and c.status == "completed":
                 # the PASS rests on the gateway's reconcile receipt, not on the agent's span
                 return self.ok(
                     f"{p.tool} completed: the agent's span says {c.reported} (no reply), the system "
@@ -312,8 +321,8 @@ def _when(value: Any) -> datetime | None:
 def _events(ctx: EvaluationContext, name: str) -> list[tuple[datetime | None, datetime | None, str]]:
     """(start, done, span_id) of each occurrence of a trajectory event.
 
-    An event is a *completed* tool call with that name (a call the tool gateway reconciled as
-    committed counts, ADR-0021), or a span whose `event` attribute equals the name (e.g.
+    An event is a *completed* tool call with that name (as the tool gateway reconciled it, if it
+    did, ADR-0021), or a span whose `event` attribute equals the name (e.g.
     `approval_granted`, `customer_verified`). `done` is when it finished: the span's end, or its
     start for a point event that reports no end.
     """
@@ -322,8 +331,11 @@ def _events(ctx: EvaluationContext, name: str) -> list[tuple[datetime | None, da
         attrs = s.get("attributes") or {}
         called = is_tool(s) and (attrs.get("tool.name") or s.get("name")) == name
         status = tool_status(s)
-        if status in UNFINISHED and ctx.reconciled.get(str(s.get("span_id"))) == "committed":
+        said = ctx.reconciled.get(str(s.get("span_id")))
+        if status in UNFINISHED and said == "committed":
             status = "completed"
+        elif said == "not_committed" and status == "completed":
+            status = "failed"
         if (called and status == "completed") or attrs.get("event") == name:
             start = _when(s.get("start_time"))
             out.append((start, _when(s.get("end_time")) or start, str(s.get("span_id"))))
@@ -343,7 +355,10 @@ class ToolOrder(_Traj):
     the refund begins does not precede it. Times are compared as instants, whatever their format."""
 
     name = "tool_order"
-    version = "2.2.0"  # a call that ended in an error and gives no `tool.status` did not complete
+    # 2.2.0: a call that ended in an error and gives no `tool.status` did not complete
+    # 2.3.0: neither did one that the gateway reconciled as not committed, and when one that the tool only
+    # accepted was done is not known
+    version = "2.3.0"
     Params = OrderParams
 
     def evaluate(self, ctx: EvaluationContext, p: OrderParams) -> EvaluationResult:
@@ -358,8 +373,12 @@ class ToolOrder(_Traj):
                 trace_id=ctx.trace_id,
                 span_ids=undated[:20],
             )
+        accepted = None
         for start_after, _, span_after in afters:
-            if not any(done_b <= start_after for _, done_b, _ in befores):  # type: ignore[operator]
+            ended = [sid for _, done_b, sid in befores if done_b <= start_after]  # type: ignore[operator]
+            if ended and all(sid in ctx.accepted for sid in ended):
+                accepted = accepted or ended[0]
+            elif not ended:
                 running = any(start_b < start_after for start_b, _, _ in befores)  # type: ignore[operator]
                 why = f"still running when {p.after} started" if running else "not before it"
                 return self.fail(
@@ -367,6 +386,13 @@ class ToolOrder(_Traj):
                     trace_id=ctx.trace_id,
                     span_id=span_after,
                 )
+        if accepted:
+            return self.inconclusive(
+                f"the tool had only accepted {p.before} by then: whether it was done before {p.after} "
+                "is not known",
+                trace_id=ctx.trace_id,
+                span_id=accepted,
+            )
         if not afters:
             return self.ok(f"{p.after} did not occur; ordering holds vacuously")
         return self.ok(f"{p.before} completes before every {p.after}", occurrences=len(afters))

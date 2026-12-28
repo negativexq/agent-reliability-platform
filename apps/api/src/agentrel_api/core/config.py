@@ -69,6 +69,8 @@ class Settings(BaseSettings):
     # a finding: the gateway looks it up in the system of record every `reconcile_s` (30 s)
     # after `settle_s` (60 s), so a decision normally arrives within minutes
     unknown_outcome_grace_s: float = Field(default=900, ge=0)
+    # the same for a call that the tool only accepted (202): a bank takes longer than a lost answer
+    accepted_call_grace_s: float = Field(default=86_400, ge=0)
     job_lease_seconds: int = 60
     # Default attempts per background job. At least 3: worker_interruption faults kill a job up to
     # twice and rely on a third attempt to finish.

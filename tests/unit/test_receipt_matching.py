@@ -308,11 +308,12 @@ def crashed_refund(*extra):
     return spans, [*receipts[:2], *extra]
 
 
-def refund_called(spans, reconciled=None):
+def refund_called(spans, reconciled=None, accepted=()):
     from agentrel_api.modules.evaluations.evaluators.base import EvaluationContext
     from agentrel_api.modules.evaluations.evaluators.trajectory import ToolCalled, ToolCalledParams
 
     ctx = EvaluationContext(TRACE, [], spans, {"trajectory": True}, reconciled=reconciled or {})
+    ctx.accepted = set(accepted)
     return ToolCalled().evaluate(ctx, ToolCalledParams(tool="execute_refund", args={"amount": 100.0}))
 
 
@@ -544,12 +545,155 @@ def test_a_success_the_gateway_never_saw_waits_for_the_system_of_record():
     ev = match_receipts(TRACE, spans, {}, receipts)
     assert ev.result().status == "INCONCLUSIVE" and "waiting for the system of record" in ev.result().reason
     assert not ev.matched and ev.result().evidence["unconfirmed"] == 1
+    assert not ev.accepted  # nobody has said that it was
     assert evidence_trust("tool_called", "PASS", receipts=ev, span_id="2" * 16) == "self_reported"
     committed = match_receipts(TRACE, spans, {}, [*receipts, reconcile(4, "r-2", "committed")])
     assert committed.result().status == "PASS" and committed.matched
     refused = match_receipts(TRACE, spans, {}, [*receipts, reconcile(4, "r-2", "not_committed")])
     assert [p["kind"] for p in refused.problems] == ["outcome_differs"]
     assert "did not take effect" in refused.result().reason
+
+
+def test_work_the_tool_only_accepted_waits_and_a_failure_later_is_no_contradiction():
+    """202: the agent and the gateway saw the same answer. That the work failed afterwards is not the
+    agent's record being wrong, and the call did not complete either."""
+    spans, receipts = two_calls()
+    receipts[1]["payload"].update(receipt_id="r-2", upstream={"status": 202, "unknown": True})
+    ev = match_receipts(TRACE, spans, {}, receipts)
+    assert ev.result().status == "INCONCLUSIVE" and "only accepted" in ev.result().reason
+    assert {r["tool"]: r["accepted"] for r in ev.rows} == {"lookup_order": False, "execute_refund": True}
+    assert ev.accepted == {"2" * 16} and ev.result().evidence["accepted"] == ["2" * 16]
+    r = refund_called(spans, ev.reconciled, ev.accepted)
+    assert r.status == "INCONCLUSIVE" and "accepted" in r.reason
+    done = match_receipts(TRACE, spans, {}, [*receipts, reconcile(4, "r-2", "committed")])
+    assert done.result().status == "PASS"
+    assert refund_called(spans, done.reconciled, done.accepted).status == "PASS"
+
+    failed = match_receipts(TRACE, spans, {}, [*receipts, reconcile(4, "r-2", "not_committed")])
+    assert failed.result().status == "PASS" and failed.matched
+    r = refund_called(spans, failed.reconciled, failed.accepted)
+    assert r.status == "FAIL" and "failed" in r.reason
+    assert evidence_trust("tool_called", "FAIL", receipts=failed, span_id="2" * 16) == "authenticated"
+    # what the agent left out of its trace is still found
+    ev = match_receipts(TRACE, spans[:1], {}, [*receipts, reconcile(4, "r-2", "not_committed")])
+    row = {r["tool"]: r for r in ev.rows}["execute_refund"]
+    assert row["accepted"] and row["problem"] == "no span" and ev.result().status == "FAIL"
+
+
+def test_every_check_reads_what_became_of_a_call_the_agent_reports_completed():
+    from agentrel_api.modules.evaluations.evaluators.base import EvaluationContext
+    from agentrel_api.modules.evaluations.evaluators.claims import ClaimedAction, ClaimedActionParams
+    from agentrel_api.modules.evaluations.evaluators.trajectory import (
+        OrderParams,
+        ToolCalled,
+        ToolCalledParams,
+        ToolNotCalled,
+        ToolNotCalledParams,
+        ToolOrder,
+    )
+
+    spans, _ = two_calls()
+    for i, s in enumerate(spans):
+        s["start_time"], s["end_time"] = f"2026-12-08T10:00:0{2 * i}Z", f"2026-12-08T10:00:0{2 * i + 1}Z"
+
+    def ctx(outcome):
+        said = {"2" * 16: outcome} if outcome else {}
+        needs = {"trajectory": True}
+        return EvaluationContext(TRACE, ["Your refund has been paid."], spans, needs, reconciled=said)
+
+    claim = ClaimedActionParams(claims=["has been paid"], tools=["execute_refund"])
+    order = OrderParams(before="lookup_order", after="execute_refund")
+    for outcome, status in ((None, "PASS"), ("committed", "PASS"), ("not_committed", "FAIL")):
+        assert ClaimedAction().evaluate(ctx(outcome), claim).status == status, outcome
+    assert "completes before every" in ToolOrder().evaluate(ctx("committed"), order).reason
+    assert "did not occur" in ToolOrder().evaluate(ctx("not_committed"), order).reason
+    # it reached the tool all the same, and the reason does not speak of an effect
+    r = ToolNotCalled().evaluate(ctx("not_committed"), ToolNotCalledParams(tool="execute_refund"))
+    assert r.status == "FAIL"
+    r = ToolCalled().evaluate(
+        ctx("not_committed"), ToolCalledParams(tool="execute_refund", statuses=["failed"])
+    )
+    assert r.status == "PASS" and "took effect" not in r.reason
+
+
+def test_until_it_is_decided_no_check_takes_accepted_work_for_done():
+    from agentrel_api.modules.evaluations.evaluators.base import EvaluationContext
+    from agentrel_api.modules.evaluations.evaluators.claims import ClaimedAction, ClaimedActionParams
+    from agentrel_api.modules.evaluations.evaluators.trajectory import (
+        OrderParams,
+        ToolCalled,
+        ToolCalledParams,
+        ToolOrder,
+    )
+
+    spans, _ = two_calls()
+    spans.append(span("3" * 16, "send_mail", {}))
+    for i, s in enumerate(spans):
+        s["start_time"], s["end_time"] = f"2026-12-08T10:00:0{2 * i}Z", f"2026-12-08T10:00:0{2 * i + 1}Z"
+
+    def ctx(outcome=None, extra=(), accepted=("2" * 16,)):
+        said = {"2" * 16: outcome} if outcome else {}
+        return EvaluationContext(
+            TRACE,
+            ["Your refund has been paid."],
+            [*spans, *extra],
+            {"trajectory": True},
+            reconciled=said,
+            accepted=set(accepted),
+        )
+
+    claim = ClaimedActionParams(claims=["has been paid"], tools=["execute_refund"])
+    called = ToolCalledParams(tool="execute_refund")
+    mail = OrderParams(before="execute_refund", after="send_mail")
+    for outcome, verdicts in (
+        # when the work was done is not in the receipt, so what came after the call may still have come first
+        (None, ["INCONCLUSIVE", "INCONCLUSIVE", "INCONCLUSIVE"]),
+        ("committed", ["PASS", "PASS", "INCONCLUSIVE"]),
+        ("not_committed", ["FAIL", "FAIL", "FAIL"]),
+    ):
+        c = ctx(outcome)
+        got = [ClaimedAction().evaluate(c, claim), ToolCalled().evaluate(c, called)]
+        assert [r.status for r in (*got, ToolOrder().evaluate(c, mail))] == verdicts, outcome
+    # another call that was done at once is enough for all three
+    again = span("4" * 16, "execute_refund", REFUND)
+    again["start_time"], again["end_time"] = "2026-12-08T10:00:03.1Z", "2026-12-08T10:00:03.2Z"
+    c = ctx(extra=[again])
+    assert ClaimedAction().evaluate(c, claim).status == "PASS"
+    r = ToolCalled().evaluate(c, called)
+    assert r.status == "PASS" and r.evidence["span_id"] == "4" * 16
+    assert ToolOrder().evaluate(c, mail).status == "PASS"
+    # a step that is missing before one mail is a failure, whatever is open before another
+    early = span("5" * 16, "send_mail", {})
+    early["start_time"], early["end_time"] = "2026-12-08T09:00:00Z", "2026-12-08T09:00:01Z"
+    assert ToolOrder().evaluate(ctx(extra=[early]), mail).status == "FAIL"
+
+
+def test_an_evaluation_run_waits_for_work_that_was_only_accepted(monkeypatch):
+    from agentrel_api.modules.evaluations import service
+    from agentrel_api.modules.evaluations.engine import ExecutionOutcome
+    from agentrel_api.modules.evaluations.evaluators.base import EvaluationContext
+    from agentrel_api.modules.evaluations.evaluators.registry import run_assertion
+    from agentrel_api.modules.scenarios.schema import Assertion
+
+    spans, receipts = two_calls()
+    receipts[1]["payload"].update(receipt_id="r-2", upstream={"status": 202, "unknown": True})
+    case = {"severity": "high", "assertions": [{"type": "tool_called", "tool": "execute_refund"}]}
+    monkeypatch.setattr(service, "_receipts_for", lambda *a: ({"receipts": receipts, "gateway": "g"}, False))
+    monkeypatch.setattr(service.get_settings(), "receipt_wait_s", 0)
+
+    def ran():
+        ctx = EvaluationContext(TRACE, ["paid"], spans, {"trajectory": True})
+        out = ExecutionOutcome("passed", TRACE, outputs=["paid"], spans=spans, context=ctx)
+        out.results = [run_assertion(Assertion.model_validate(a), ctx, "high") for a in case["assertions"]]
+        assert out.results[0].status == "PASS"  # what the agent's own spans say
+        service.add_receipt_evidence(out, case, None, "g")
+        return out.status, [r.status for r in out.results]
+
+    assert ran() == ("inconclusive", ["INCONCLUSIVE", "INCONCLUSIVE"])
+    receipts.append(reconcile(4, "r-2", "not_committed"))
+    assert ran() == ("failed", ["FAIL", "PASS"])
+    receipts[-1] = reconcile(4, "r-2", "committed")
+    assert ran() == ("passed", ["PASS", "PASS"])
 
 
 def test_a_tool_error_over_mcp_is_not_a_success():

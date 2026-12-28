@@ -1,10 +1,13 @@
-/** A call the gateway sent upstream without seeing an answer (it timed out, or stopped mid-call), and what the system of record
- * later said became of it, if it has said (ADR-0021: reconcile receipts). */
-export function UnknownOutcome({ reconciled, className = "" }: { reconciled?: string | null; className?: string }) {
+/** A call the gateway sent upstream without seeing an answer (it timed out, or stopped mid-call), or that the tool only
+ * accepted (202), and what the system of record later said became of it, if it has said (ADR-0021: reconcile receipts). */
+export function UnknownOutcome({ reconciled, accepted = false, className = "" }: { reconciled?: string | null; accepted?: boolean; className?: string }) {
+  const seen = accepted ? "The tool answered that it accepted this call and would do it later." : "The gateway never saw this call's answer (it timed out or stopped mid-call).";
   if (reconciled === "committed")
-    return <span className={`text-pass ${className}`} title="The gateway never saw this call's answer (it timed out or stopped mid-call). Afterwards the system of record showed the call took effect (signed reconcile receipt).">took effect (reconciled)</span>;
+    return <span className={`text-pass ${className}`} title={`${seen} Afterwards the system of record showed the call took effect (signed reconcile receipt).`}>took effect (reconciled)</span>;
   if (reconciled === "not_committed")
-    return <span className={`text-muted ${className}`} title="The gateway never saw this call's answer (it timed out or stopped mid-call). Afterwards the system of record showed the call did not take effect (signed reconcile receipt).">no effect (reconciled)</span>;
+    return <span className={`text-muted ${className}`} title={`${seen} Afterwards the system of record showed the call did not take effect (signed reconcile receipt).`}>no effect (reconciled)</span>;
+  if (accepted)
+    return <span className={`text-warn ${className}`} title={`${seen} The gateway asks the system of record until it says that the work is done or has failed.`}>accepted, not done yet</span>;
   return <span className={`text-warn ${className}`} title="The gateway sent this call upstream and never saw an answer (the tool timed out, or the gateway stopped and signed the receipt when it started again): whether the call took effect is not known yet. The gateway looks it up in the system of record when its route has a reconcile lookup; otherwise check by hand.">outcome unknown</span>;
 }
 

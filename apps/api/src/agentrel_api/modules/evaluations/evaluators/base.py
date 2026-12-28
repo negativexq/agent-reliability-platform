@@ -64,6 +64,7 @@ class ToolCall:
     arguments_recorded: bool = True
     argument_keys: list[str] | None = None
     result_fields: list[str] | None = None
+    open: bool = False  # the tool only accepted it: whether the work was done is not known yet
     status_recorded: bool = True  # False when `completed` is only assumed: the span does not say
 
 
@@ -85,6 +86,9 @@ class EvaluationContext:
     # span id -> outcome of the tool call, as the system of record decided it for a call the
     # tool gateway could not see finish (`receipts.ReceiptEvidence.reconciled`)
     reconciled: dict[str, str] = field(default_factory=dict)
+    # span ids of calls that the tool only accepted (202). Such a call is `completed` for the agent; whether
+    # the work was done says `reconciled`, and until then nobody knows
+    accepted: set[str] = field(default_factory=set)
     # conversations that ran at once (`conversations` in the scenario): {id, session_id, turns}.
     # `outputs`, `inputs` and the other per-turn lists hold their turns one conversation after
     # the other, in this order
@@ -169,6 +173,9 @@ class EvaluationContext:
             if outcome == "committed" and status in UNFINISHED:
                 # the agent saw no reply, the system of record shows the call took effect
                 status, reported = "completed", status
+            elif outcome == "not_committed" and status == "completed":
+                # the tool accepted the call, and the work was not done in the end
+                status, reported = "failed", status
             calls.append(
                 ToolCall(
                     name=str(attrs.get("tool.name") or s.get("name")),
@@ -180,6 +187,7 @@ class EvaluationContext:
                     reason=attrs.get("tool.reason"),
                     reconciled=outcome,
                     reported=reported,
+                    open=sid in self.accepted and outcome is None,
                     status_recorded=bool(attrs.get("tool.status"))
                     or status != "completed"
                     or reported is not None,

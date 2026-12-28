@@ -465,7 +465,7 @@ function GatewayEvidence({ f }: { f: any }) {
     f.kind === "chain_event"
       ? [["What", (ev.event ?? f.key).replace(/_/g, " ")], ["Events so far", <span className="tabular-nums">{ev.events_total}</span>], ...(ev.last ? ([["Last at receipt", <span className="tabular-nums">{ev.last.seq} ({dt(ev.last.at)})</span>], ["Detail", <Json value={ev.last.detail} maxHeight={160} />]] as [string, ReactNode][]) : [])]
       : f.kind === "outcome_unknown"
-        ? [["Calls", <span className="mono">{(ev.calls ?? []).map((c: any) => `${c.tool} (receipt ${c.seq})`).join(", ")}{(ev.unresolved ?? 0) > (ev.calls ?? []).length ? ` and ${ev.unresolved - ev.calls.length} more` : ""}</span>], ["Not reconciled after", `${Math.round((ev.grace_s ?? 0) / 60)} min`]]
+        ? [["Calls", <span className="mono">{(ev.calls ?? []).map((c: any) => `${c.tool} (receipt ${c.seq}${c.accepted ? ", accepted" : ""})`).join(", ")}{(ev.unresolved ?? 0) > (ev.calls ?? []).length ? ` and ${ev.unresolved - ev.calls.length} more` : ""}</span>], ["Not reconciled after", [(ev.calls ?? []).some((c: any) => !c.accepted) && `${Math.round((ev.grace_s ?? 0) / 60)} min`, (ev.calls ?? []).some((c: any) => c.accepted) && `${+((ev.accepted_grace_s ?? 0) / 3600).toFixed(1)} h for those the tool accepted`].filter(Boolean).join(", ")]]
       : f.kind === "tool_changed"
         ? [["Refused", <ul className="space-y-0.5">{Object.entries(ev.tools ?? {}).map(([t, parts]: any) => <li key={t}><span className="mono">{t}</span> <span className="text-muted">{parts.includes("gone") ? "no longer offered by its server" : `changed: ${parts.join(", ")}`}</span></li>)}</ul>]]
       : f.kind === "sessions_not_shared"
@@ -488,7 +488,7 @@ function GatewayEvidence({ f }: { f: any }) {
     checkpoint_missing: neverStarted
       ? "Somebody registered this gateway, and it has never said that it runs. The agent may be calling its tools without it: then no rule is applied and no receipt is signed."
       : "The gateway signs a checkpoint every minute. Without them, receipts it withholds cannot be told apart from calls that never happened.",
-    outcome_unknown: "The gateway sent these calls upstream and never saw an answer (the tool timed out, or the gateway stopped), so it does not know whether they took effect, and no reconcile receipt has said since. Give their routes a reconcile lookup, check that the gateway reaches the system of record, or check these calls there by hand.",
+    outcome_unknown: "The gateway sent these calls upstream and never saw an answer (the tool timed out, or the gateway stopped), or the tool only accepted them. Nobody has said since whether they took effect. Give their routes a reconcile lookup, check that the gateway reaches the system of record, or check these calls there by hand.",
     tool_changed: "A model follows what a tool's description says. An MCP server now says something else than the text somebody read, so the gateway keeps the tool from the agent.",
     sessions_not_shared: "Each of these gateways counts what a session did for itself. A limit of one refund per conversation then allows one at each of them, and what was read at one does not stop an e-mail at the other.",
     bypass_possible: "Somebody tried it from where the agent runs. A call that goes around the gateway meets no rule, and no receipt says that it was made.",

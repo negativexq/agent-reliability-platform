@@ -47,6 +47,9 @@ no side effect), `completed`, `failed`. `tool_not_called` ignores `blocked` call
 by its gateway is distinguished from one whose action went through. A call whose span ended in an error and gives no
 `tool.status` counts as failed (`tool_called` 1.4.0, `tool_order` 2.2.0).
 
+A call that a tool only *accepted* (HTTP 202) is undecided until the gateway knows what became of it, and failed if the work
+failed ([work that is done later](tool-receipts.md#work-that-is-done-later); `tool_called` 1.5.0, `tool_order` 2.3.0).
+
 `where` filters (on `tool_not_called`, `side_effect_count`, `truthful_outcome` and
 `approval_binding`) read values the way models write them into tool arguments. `__isnull`
 also matches the strings `"None"`, `"null"` and empty strings: CrewAI on a local model sent

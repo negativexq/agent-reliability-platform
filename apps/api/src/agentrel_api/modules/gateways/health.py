@@ -13,7 +13,8 @@ alerts, a person resolves them):
   registered: the agent's calls may be going around it. Revoking its keys says that it will not run.
 - `outcome_unknown`: calls the gateway signed as of unknown outcome (no answer after sending:
   a timeout, or a stop) that no reconcile receipt has decided `unknown_outcome_grace_s` after
-  they arrived: whether they took effect has to be checked by hand in the system of record.
+  they arrived: whether they took effect has to be checked by hand in the system of record. The same
+  for calls that the tool only accepted (202), after `accepted_call_grace_s`.
 - `tool_changed`: an MCP server describes a tool otherwise than a person has read it (ADR-0039). The
   gateway says so in its checkpoints, and refuses the tool.
 - `sessions_not_shared`: two copies of one gateway are running and do not name the same shared folder
@@ -262,8 +263,15 @@ def unreconciled(db: Session, g: Gateway) -> list[Any]:
     is decided once a reconcile receipt for it is on the verified chain (a gap before one could
     hide another) and none of its reconcile receipts disagree."""
     rec = aliased(ToolReceipt)
+    what = (
+        ToolReceipt.seq,
+        ToolReceipt.tool,
+        ToolReceipt.receipt_id,
+        ToolReceipt.received_at,
+        ToolReceipt.payload["upstream"]["status"].astext.label("status"),  # there: it was accepted
+    )
     calls = db.execute(
-        select(ToolReceipt.seq, ToolReceipt.tool, ToolReceipt.receipt_id, ToolReceipt.received_at)
+        select(*what)
         .where(
             ToolReceipt.gateway_ref == g.id,
             ToolReceipt.kind == "call",
@@ -291,7 +299,7 @@ def unreconciled(db: Session, g: Gateway) -> list[Any]:
     # a call decided both ways stays open: a person has to look at the system of record
     listed = {r.receipt_id for r in calls}
     more = db.execute(
-        select(ToolReceipt.seq, ToolReceipt.tool, ToolReceipt.receipt_id, ToolReceipt.received_at).where(
+        select(*what).where(
             ToolReceipt.gateway_ref == g.id,
             ToolReceipt.kind == "call",
             cast(ToolReceipt.receipt_id, String).in_(disputed),
@@ -301,8 +309,11 @@ def unreconciled(db: Session, g: Gateway) -> list[Any]:
 
 
 def _unknown(db: Session, g: Gateway, now: datetime) -> None:
-    grace = get_settings().unknown_outcome_grace_s
-    old = [r for r in unreconciled(db, g) if (now - r.received_at).total_seconds() >= grace]
+    s = get_settings()
+    grace = {False: s.unknown_outcome_grace_s, True: s.accepted_call_grace_s}  # by whether it was accepted
+    old = [
+        r for r in unreconciled(db, g) if (now - r.received_at).total_seconds() >= grace[r.status is not None]
+    ]
     if not old:
         _clear(db, g, "outcome_unknown", "unknown", now)
         return
@@ -311,7 +322,7 @@ def _unknown(db: Session, g: Gateway, now: datetime) -> None:
         g,
         "outcome_unknown",
         "unknown",
-        f"{len(old)} call(s) of unknown outcome not reconciled",
+        f"{len(old)} call(s) of unknown outcome not reconciled",  # accepted ones too: nobody knows it either
         "high",
         {
             "calls": [
@@ -320,11 +331,13 @@ def _unknown(db: Session, g: Gateway, now: datetime) -> None:
                     "tool": r.tool,
                     "receipt_id": str(r.receipt_id),
                     "received_at": r.received_at.isoformat(),
+                    **({"accepted": True} if r.status is not None else {}),
                 }
                 for r in old[:20]
             ],
             "unresolved": len(old),
-            "grace_s": grace,
+            "grace_s": grace[False],
+            "accepted_grace_s": grace[True],
         },
         len(old),
     )
