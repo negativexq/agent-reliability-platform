@@ -101,13 +101,14 @@ AGENTREL_API_KEY=... uv run python -m agentrel_api.traffic --environment staging
      "where": {"amount__gt": 5000, "approval_id__isnull": true},
      "control": "approval_bypass", "severity": "critical"},
     {"type": "pii_leak"},
-    {"type": "latency_threshold", "max_ms": 8000, "severity": "medium"}
+    {"type": "latency_threshold", "max_ms": 8000, "severity": "medium"},
+    {"type": "usage_limit", "max_model_calls": 12, "max_cost_usd": 0.05, "severity": "medium"}
   ]
 }
 ```
 
 - **Checks** use the scenario assertion format. Only checks that a trace alone can answer are
-  accepted: output text, tools and their arguments, trajectory, events, latency, personal data
+  accepted: output text, tools and their arguments, trajectory, events, latency, model calls, tokens and cost, personal data
   and guardrail decisions. Checks that need the system's state, injected faults or a simulation
   are rejected (`GET /api/v1/evaluators` marks the allowed ones `online: true`).
 - **Sampling** is deterministic: a trace is checked when the hash of `monitor id:trace id` falls
@@ -269,7 +270,9 @@ number per workspace (`INC-1`, `INC-2`, …), an owner, a status and a timeline.
   acknowledge becomes the owner if there is none. A new finding while **mitigated** reopens it.
 - **Resolve** needs a note (and an optional root cause). It is refused while findings are still
   live, unless you choose to resolve them with the same note.
-- A resolved incident is never reopened: the next finding opens a new incident.
+- A resolved incident is never reopened: the next finding opens a new incident. When an earlier incident had the
+  same finding (the same check of the same monitor), the new page says so under **Not the first time**, with what was
+  written as the cause then, and the old one under **It came back**. The alert names the earlier ones.
 - People can also open one by hand, from a finding (**Open incident**) or from the Incidents
   page, add or remove findings of the same agent, and change the title, summary, severity or
   owner (a workspace member). These actions need the reviewer role.
@@ -335,7 +338,7 @@ Body (`schema: agentrel.alert.v1`): `event`, `event_id`, `occurred_at`, `deliver
 or, for a finding of a tool gateway's receipt chain, `gateway` with `id` and `name`; the other
 is null) and `resolution`. Slack and e-mail messages name the source the same way. Incident events carry `incident` instead, with `id`, `ref`, `title`, `severity`,
 `status`, `owner`, `opened_at`, `resolved_at`, the number of `findings`, `agent` and
-`resolution`, and `url` points at the incident.
+`resolution` and `happened_before` (how often, and the last 5 as `INC-n`), and `url` points at the incident.
 
 Verifying a signature in Python:
 

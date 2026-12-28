@@ -21,6 +21,7 @@ steps:
   - user: "what is my order status"
 assertions:
   - {type: output_contains, text: "shipped"}
+  - {type: usage_limit, max_model_calls: 1, max_cost_usd: 0.0039, required: false}
 execution: {repeat: 2, timeout_seconds: 30}
 """
 
@@ -91,6 +92,15 @@ def _run(api, client, model: str = "agent-model-1") -> dict:
     return api.get(f"/evaluation-runs/{run['id']}")
 
 
+def _limit(api, run: dict) -> tuple[str, str]:
+    seen = set()
+    for e in api.get(f"/evaluation-runs/{run['id']}/executions"):
+        full = api.get(f"/scenario-executions/{e['id']}")
+        seen |= {(x["status"], x["reason"]) for x in full["results"] if x["evaluator"] == "usage_limit"}
+    (one,) = seen
+    return one
+
+
 def _cost_rule(api, run_id: str, limit: float) -> dict:
     policy = f"id: c\nname: c\nrisk_level: low\nperformance:\n  cost_per_run_usd: {{max: {limit}}}\n"
     sim = api.post("/policies/simulate", {"yaml": policy, "evaluation_run_ids": [run_id]})
@@ -107,6 +117,7 @@ def test_a_model_without_a_price_leaves_the_cost_unknown_and_says_which(api, cli
     assert rule["status"] == "INCONCLUSIVE"
     assert "2 of 2 executions have no cost" in rule["explanation"]
     assert "no price for agent-model-1 (set it under Model prices)" in rule["explanation"]
+    assert _limit(api, run) == ("INCONCLUSIVE", "no price or no tokens for agent-model-1")
 
 
 def test_a_priced_model_gives_the_cost_per_execution_the_gate_reads(api, client):
@@ -128,6 +139,8 @@ def test_a_priced_model_gives_the_cost_per_execution_the_gate_reads(api, client)
     assert ok["status"] == "PASS" and ok["actual"] == pytest.approx(each)
     assert "$0.0040 per execution on average over 2" in ok["explanation"]
     assert _cost_rule(api, run["id"], 0.001)["status"] == "FAIL"
+    # the check of the scenario reads the same: $0.004 is over $0.0039
+    assert _limit(api, run) == ("FAIL", "$0.004 in cost, at most $0.0039 allowed")
 
 
 def test_dated_snapshots_take_the_base_models_price_and_prices_are_audited(api, client):

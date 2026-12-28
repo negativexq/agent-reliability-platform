@@ -206,6 +206,8 @@ Sessions/SSO, retention, load tests, backup/restore, on-prem guide.
 - [x] What one agent has seen goes along when it hands work to another one, under one session id ([ADR-0034](../adr/0034-who-a-tool-call-is-for.md#agents-that-share-a-session))
 - [x] The two-agent example with a real model ([what came out](../research/two-agents-model.md))
 - [x] Names and postal addresses masked where the data says they are such, and wherever the request repeats them
+- [x] A limit on model calls, tokens and cost for one run or one production trace: `usage_limit` ([guide](../guides/evaluators.md#how-much-one-run-may-take))
+- [x] An incident shows the earlier ones with the same finding and how they were solved, and an old one that it came back (ADR-0020)
 - [x] Error budget per monitor: how many traces may fail, and a finding when they are used up too fast (ADR-0053)
 - [x] API keys held to one agent, for reading, CI and read-only MCP (ADR-0052)
 - [x] A status page that says "done" with its HTTP status alone (`status_code`, ADR-0051)

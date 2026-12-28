@@ -163,6 +163,15 @@ CASES = {
             }
         },
     ),
+    "usage_limit": (
+        {"max_model_calls": 5, "max_tokens": 100, "max_cost_usd": 1},
+        {
+            "spans": [
+                _agent("chat", 1, None, "llm")
+                | {"model": "m", "input_tokens": 90, "output_tokens": 20, "cost_usd": 0.1}
+            ]
+        },
+    ),
     "agent_called": (
         {"agent": "refunds", "max": 0},
         {"spans": [_agent("main", 1), _agent("refunds", 2, 1, **{"gen_ai.agent.name": "refunds"})]},

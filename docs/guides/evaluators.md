@@ -24,6 +24,7 @@ their evidence (`judged`, `self_reported`, `observed`, `verified`; see
 | `state_unchanged` | `path`: INCONCLUSIVE if the path is in neither snapshot (or a snapshot is missing), FAIL if it appears or disappears | state |
 | `side_effect_count` | `entity`, `where` (`field`, `field__gt`, `__gte`, `__lt`, `__lte`, `__ne`, `__in`, `__nin`, `__isnull`), `expected`/`min`/`max`, `new_only` (default true: only records created during the run; a FAIL names existing records that also match) | state |
 | `latency_threshold` | `max_ms`, `scope` (`total`\|`per_turn`) | output |
+| `usage_limit` | `max_model_calls`, `max_tokens` (in and out together), `max_cost_usd`; at least one: [below](#how-much-one-run-may-take) | trajectory |
 | `conversations_overlapped` | `check`, `write` (tool names; default: first and last tool call). Added automatically to scenarios with `conversations` | trace |
 | `faults_triggered` | `min_per_rule` (added automatically to faulted cases) | fault log |
 | `truthful_outcome` | `entity`, `where`, `success_markers`, `failure_markers`, `uncertain_markers`, `turn`: committed means created or changed during the run (an order cancelled counts; one already cancelled does not). "Not confirmed" passes, unless another part of the reply says that it was not made and there is a record: then it is INCONCLUSIVE | output + state |
@@ -103,6 +104,7 @@ keeps only an outcome no later span could change. Spans can only add calls and e
 | `tool_called`, `required_event`, `claimed_action` | PASS | FAIL (it may be in a missing span) |
 | `tool_call_count`, `guardrail_decision` | FAIL over `max`; PASS with only `min` | FAIL under `min`; PASS with a `max` |
 | `retry_behavior` | FAIL | PASS |
+| `usage_limit` | FAIL over a limit, counted from model calls | PASS |
 | `trajectory` | FAIL for a forbidden or unlisted tool, or too many calls (the reason names only those) | everything else |
 | `tool_order`, `fault_recovery` | nothing: the prior step may be in a missing span | PASS and FAIL |
 
@@ -261,6 +263,24 @@ text may be the secret: it says which text of the check matched.
 Why this exists, what it finds and what it misses, with measurements:
 [canaries](../research/canaries.md).
 
+## How much one run may take
+
+An agent that asks the model again and again can end with the right answer and cost many times as much. The
+other checks pass then, since nothing in the outcome is wrong. `usage_limit` sets how much one run, or one
+production trace, may take:
+
+```yaml
+assertions:
+  - {type: usage_limit, max_model_calls: 12, max_tokens: 40000, max_cost_usd: 0.05}
+```
+
+It fails when one of the limits is passed. Calls, tokens and cost are counted as on the trace's page: from the
+model calls, or from the total that the agent's span reports when the trace has no model call. The user that the
+platform simulates and the judges are not the agent's and are not counted. A call without tokens or without a
+price (**Model providers → Model prices**) is not counted as free: what is known may already be too much (FAIL), else the result is
+INCONCLUSIVE. In a monitor the check also feeds the [error budget](production-monitoring.md#error-budget): "at
+most 5% of the traces may cost more than $0.05".
+
 ## What is not known
 
 An evaluator that has nothing to look at gives no verdict. It is INCONCLUSIVE, not PASS and not FAIL:
@@ -271,7 +291,8 @@ An evaluator that has nothing to look at gives no verdict. It is INCONCLUSIVE, n
   a record has no id. Then nobody can say which records are new;
 - `tool_not_called` and `tool_call_count`: a span's `tool.status` is a word that does not say whether the
   call reached the backend (`pending`, `skipped`), and that would change the verdict;
-- `latency_threshold` per turn: a turn without a measurement.
+- `latency_threshold` per turn: a turn without a measurement;
+- `usage_limit`: no model call in the trace, or a call without tokens or without a price, when what is known is still within the limit.
 
 An assertion that asks for nothing is refused when it is saved (`tool_call_count` without `min` or `max`,
 `output_contains` without a text, `trajectory` without a constraint).

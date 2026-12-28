@@ -117,10 +117,12 @@ def test_monitor_takes_only_checks_a_trace_can_answer(api, online):
         ({"type": "state_equals", "path": "refunds", "expected": []}, "production trace"),
         ({"type": "no_such_check"}, "unknown check"),
         ({"type": "tool_called"}, "tool"),  # missing parameter
+        ({"type": "usage_limit"}, "(usage_limit): set max_model_calls"),
     ):
         with pytest.raises(ApiError) as e:
             _monitor(api, assertions=[bad])
         assert e.value.status in (400, 422) and why in str(e.value.body)
+        assert "Value error, " not in str(e.value)  # what a person reads
     with pytest.raises(ApiError):
         _monitor(api, window_size=50, baseline_size=20)
     m = _monitor(api)

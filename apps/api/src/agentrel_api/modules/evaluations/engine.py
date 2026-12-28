@@ -35,7 +35,7 @@ from agentrel_api.modules.integrations.base import (
 )
 from agentrel_api.modules.integrations.http_adapter import AgentFaultInjector, HttpAgentAdapter
 from agentrel_api.modules.scenarios.schema import Assertion
-from agentrel_api.modules.tracing import canaries
+from agentrel_api.modules.tracing import canaries, usage
 from agentrel_api.modules.tracing.normalize import SpanFormatError, normalize_span, to_eval_dict
 from agentrel_api.modules.tracing.pii_policy import DEFAULT_POLICY, PiiPolicy
 
@@ -212,13 +212,15 @@ async def execute_case(
     pii: PiiPolicy = DEFAULT_POLICY,
     ingested: IngestedSpans | None = None,
     proxied: ProxiedRequests | None = None,
+    prices: dict[str, tuple[float, float]] | None = None,
 ) -> ExecutionOutcome:
     """Runs one case. `pii` is the workspace's personal-data policy: spans are masked with it as
     they are recorded (the checks read the unmasked replies and snapshots in memory).
 
     `ingested` reads the spans the agent exported itself into this execution's trace; it is used
     when the adapter declares `trace.source: ingest`. `proxied` reads what the proxy in front of the
-    model provider saw of it (trace id, execution part of its canaries, seconds it took)."""
+    model provider saw of it (trace id, execution part of its canaries, seconds it took). `prices` are the
+    workspace's for the models, for what the agent's own spans cost."""
     began = time.monotonic()
 
     def platform_span(*args: Any) -> dict[str, Any]:
@@ -543,6 +545,7 @@ async def execute_case(
     if proxied is not None:
         out.model_proxy = await proxied(trace_id, origin, time.monotonic() - began)
 
+    usage.price_with(prices or {}, out.spans)
     ctx = EvaluationContext(
         trace_id=trace_id,
         outputs=out.outputs,

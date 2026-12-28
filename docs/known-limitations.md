@@ -373,14 +373,17 @@ Stated plainly so nobody mistakes them for features.
   volume) can go unreported.
 - The error budget of a monitor ([ADR-0053](adr/0053-an-error-budget-for-a-monitor.md)) counts sampled traces, over a rolling 30 days that cannot be
   changed. Fewer than 5 failures open nothing, so an agent with ten traces a day is told of a complete failure after about 10 hours. There is no
-  budget for latency or cost by themselves; a `latency_threshold` check makes a slow trace a failed one.
+  budget for latency or cost by themselves; a `latency_threshold` or `usage_limit` check makes a slow or expensive trace a failed one.
+- `usage_limit` reads what the agent's spans report. A model call without a span is not counted, and a cost needs a price for every
+  model used (**Model providers → Model prices**): without one the result is INCONCLUSIVE, unless what is known is too much already.
 - Alerts are at-least-once: a worker that dies after sending but before recording sends the
   same delivery again (receivers deduplicate on `X-AgentRel-Delivery`). E-mail needs an SMTP relay set by the operator.
   Slack and e-mail get many at once as one message; the limit is the same for all channels ([ADR-0019](adr/0019-alert-delivery.md)).
 - Incidents group findings of one agent only; a problem spanning agents is several incidents.
   There is no on-call routing, paging or escalation: the owner is set by hand or by the first
   person to acknowledge.
-- A resolved incident is never reopened; a recurrence opens a new one, and nothing links the two.
+- A resolved incident is never reopened; a recurrence opens a new one. The two are linked by the same check of the
+  same monitor: a cause that shows up in another check, or a rate that is worse in another version, is not recognised as the same.
 - A regression draft needs a fixture added by hand: production data is never copied.
 - A monitor's "in 24h" counts are by when the check ran; its failure-rate chart is by when the
   trace started. They differ only when traces arrive late (a backfill, a delayed exporter).

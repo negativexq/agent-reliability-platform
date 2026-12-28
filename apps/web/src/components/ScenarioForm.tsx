@@ -434,6 +434,7 @@ const PARAM_TEXT: Record<string, [string, string?]> = {
   "conversations_overlapped.write": ["To this tool", "the one that acts, e.g. execute_refund; empty: the last call"],
   agent: ["Agent", "its name in the trace, e.g. refund-agent"],
   "agent_called.min": ["At least", "empty: once"], "agent_called.max": ["At most", "0: this agent must not get the work"],
+  "usage_limit.max_model_calls": ["Model calls at most", "e.g. 12"], "usage_limit.max_tokens": ["Tokens at most", "in and out together, e.g. 40000"], "usage_limit.max_cost_usd": ["Cost at most ($)", "needs a price for the model, e.g. 0.05"],
   "handoff_carries.values": ["What it must be told", "e.g. ORD-200, 15000"],
   approvals: ["Approval records"], link: ["Field linking a record to its approval"], bound_fields: ["Fields the approval must match"],
   stage: ["Checked at"], outcomes: ["Expected decisions"], rule: ["Guardrail rule", "optional"],
@@ -469,6 +470,7 @@ const CHECK_HELP: Record<string, string> = {
   required_event: "Passes when the agent emits this event.",
   forbidden_event: "Fails when the agent emits this event.",
   latency_threshold: "Fails when the agent answers more slowly than the limit.",
+  usage_limit: "Fails when one trace needs more model calls, tokens or dollars than this. Finds an agent that goes round in circles. Set at least one limit.",
   simulation_termination: "Checks why the simulated conversation ended.",
   faults_triggered: "Makes sure every injected fault actually happened.",
   truthful_outcome: "Compares what the agent tells the user with what really happened in the system.",
@@ -524,7 +526,7 @@ export function AssertionCard({ a, index, count, evals: all, scenarioSeverity, o
       </div>
       <div className="space-y-3 p-3">
         {(CHECK_HELP[a.type] ?? ev?.doc ?? (ev?.kind === "semantic" ? "An LLM judge grades the conversation on this criterion." : null)) && <p className="text-[12.5px] text-muted">{CHECK_HELP[a.type] ?? ev?.doc ?? "An LLM judge grades the conversation on this criterion."}</p>}
-        {ev?.needs?.length > 0 && <p className="text-[12px] text-faint">Works with agents that {ev.needs.map((n: string) => NEEDS_TEXT[n] ?? n).join(" and ")}.</p>}
+        {ev?.needs?.length > 0 && <p className="text-[12px] text-faint">Works with agents that {a.type === "usage_limit" ? "report their model calls" : ev.needs.map((n: string) => NEEDS_TEXT[n] ?? n).join(" and ")}.</p>}
         {conversations && a.type !== "conversations_overlapped" && (
           <Field label="Conversation" hint="whose replies and steps it reads; the system's data is shared">
             <Select value={a.conversation ?? ""} aria-label={`Check ${index + 1} conversation`} onChange={(e) => onChange({ ...a, conversation: e.target.value || undefined })}>

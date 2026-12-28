@@ -39,30 +39,37 @@ def model_prices(db: Session, workspace_id: UUID) -> dict[str, tuple[float, floa
     return prices
 
 
-def price_spans(db: Session, workspace_id: UUID, spans: list[dict[str, Any]]) -> None:
-    """Fill `cost_usd` in place for spans that report a model and tokens but no cost."""
-    todo = [s for s in spans if s.get("cost_usd") is None and s.get("model")]
-    if not todo:
-        return
-    prices = model_prices(db, workspace_id)
-    for s in todo:
+def _unpriced(spans: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [s for s in spans if s.get("cost_usd") is None and s.get("model")]
+
+
+def price_with(prices: dict[str, tuple[float, float]], spans: list[dict[str, Any]]) -> None:
+    for s in _unpriced(spans):
         s["cost_usd"] = genai.cost_usd({**s, "reported_cost_usd": None}, prices)
 
 
-def summarize(spans: list[dict[str, Any]]) -> dict[str, Any]:
-    """Usage of a whole trace from its spans' kind, model, tokens and cost.
+def price_spans(db: Session, workspace_id: UUID, spans: list[dict[str, Any]]) -> None:
+    """Fill `cost_usd` in place for spans that report a model and tokens but no cost."""
+    if _unpriced(spans):
+        price_with(model_prices(db, workspace_id), spans)
 
-    The LLM spans are counted when there are any: an agent span that also reports a total
-    would otherwise be counted twice. Without LLM spans, whatever spans report usage count.
-    """
+
+def counted(spans: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The spans whose usage makes up the trace's. The LLM spans when there are any: an agent span that also
+    reports a total would otherwise be counted twice. Without them, whatever spans report usage."""
     llm = [s for s in spans if s.get("kind") == "llm"]
-    counted = llm or [s for s in spans if s.get("input_tokens") is not None or s.get("cost_usd") is not None]
+    return llm or [s for s in spans if s.get("input_tokens") is not None or s.get("cost_usd") is not None]
+
+
+def summarize(spans: list[dict[str, Any]]) -> dict[str, Any]:
+    """Usage of a whole trace from its spans' kind, model, tokens and cost."""
+    used = counted(spans)
 
     def total(key: str) -> int | None:
-        vals = [s[key] for s in counted if s.get(key) is not None]
+        vals = [s[key] for s in used if s.get(key) is not None]
         return sum(vals) if vals else None
 
-    costs = [s.get("cost_usd") for s in counted]
+    costs = [s.get("cost_usd") for s in used]
     return {
         "models": sorted({s["model"] for s in spans if s.get("model")}),
         "input_tokens": total("input_tokens"),

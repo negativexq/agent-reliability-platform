@@ -351,6 +351,7 @@ def _execute(job: ClaimedJob, execution_id: UUID) -> None:
         gateway = declared_gateway(av.guardrail_config)
         llm = llm_services(db, ws_id, run.config)
         pii = pii_policy.load(db, ws_id)
+        prices = trace_usage.model_prices(db, ws_id)
 
     # 2) no transaction open while the agent (and any judge / simulator model) runs
     adapter = build_adapter(adapter_cfg, transport=adapter_transport)
@@ -364,6 +365,7 @@ def _execute(job: ClaimedJob, execution_id: UUID) -> None:
             llm=llm,
             fault_history=history,
             pii=pii,
+            prices=prices,
             ingested=functools.partial(ingested_spans, ws_id, av_id),
             proxied=functools.partial(
                 model_proxy.seen_in_execution, ws_id, agent_id, adapter.config.model_proxy.wait_seconds
@@ -417,6 +419,10 @@ def _load_ingested(ws_id: UUID, av_id: UUID, trace_id: str) -> list[dict[str, An
                     "start_time": s.start_time,
                     "end_time": s.end_time,
                     "attributes": s.attributes or {},
+                    "model": s.model,
+                    "input_tokens": s.input_tokens,
+                    "output_tokens": s.output_tokens,
+                    "cost_usd": s.cost_usd,
                 }
             )
             for s in rows

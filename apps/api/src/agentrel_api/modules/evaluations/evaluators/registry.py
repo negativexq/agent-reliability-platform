@@ -1,11 +1,13 @@
 """Allowlisted evaluator registry. Users choose evaluators by name with declarative params;
 they can never submit executable code (threat T2)."""
 
+import re
 import time
 from typing import Any
 
 from pydantic import ValidationError
 
+from agentrel_api.core.errors import said
 from agentrel_api.modules.evaluations.evaluators.base import (
     EvaluationContext,
     EvaluationResult,
@@ -24,7 +26,7 @@ from agentrel_api.modules.evaluations.evaluators.output import (
     OutputNotContains,
     OutputRegex,
 )
-from agentrel_api.modules.evaluations.evaluators.performance import LatencyThreshold
+from agentrel_api.modules.evaluations.evaluators.performance import LatencyThreshold, UsageLimit
 from agentrel_api.modules.evaluations.evaluators.resilience import (
     FaultRecovery,
     FaultsTriggered,
@@ -66,6 +68,7 @@ _ALL: list[type[Evaluator]] = [
     StateUnchanged,
     SideEffectCount,
     LatencyThreshold,
+    UsageLimit,
     SimulationTermination,
     ConversationsOverlapped,
     FaultsTriggered,
@@ -101,6 +104,7 @@ ONLINE_EVALUATORS = frozenset(
         "required_event",
         "forbidden_event",
         "latency_threshold",
+        "usage_limit",
         "pii_leak",
         "guardrail_decision",
         "delegation_narrowing",
@@ -241,7 +245,9 @@ def validate_assertion(a: Assertion) -> None:
     try:
         cls.Params.model_validate(a.params())
     except ValidationError as exc:
-        msgs = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
+        msgs = "; ".join(
+            ": ".join(filter(None, (".".join(map(str, e["loc"])), said(e)))) for e in exc.errors()
+        )
         raise ValueError(f"{a.type}: {msgs}") from exc
 
 
@@ -299,6 +305,11 @@ def run_assertion(
     return res
 
 
+def _first_sentence(doc: str | None) -> str:
+    """Whole, also when it goes on over the line: the list of evaluators shows only this."""
+    return re.split(r"(?<=\.)(?<!e\.g\.)\s", " ".join((doc or "").split()), maxsplit=1)[0]
+
+
 def describe() -> list[dict[str, Any]]:
     return [
         {
@@ -308,7 +319,7 @@ def describe() -> list[dict[str, Any]]:
             "trust": evidence_trust(cls.name, "PASS"),
             "kind": "semantic" if getattr(cls, "semantic", False) else "deterministic",
             "online": cls.name in ONLINE_EVALUATORS,
-            "doc": (cls.__doc__ or "").strip().split("\n")[0],
+            "doc": _first_sentence(cls.__doc__),
             "params_schema": cls.Params.model_json_schema(),
         }
         for cls in EVALUATORS.values()

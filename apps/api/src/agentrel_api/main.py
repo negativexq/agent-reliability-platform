@@ -15,7 +15,7 @@ from agentrel_api.core.body_limit import BodyLimit
 from agentrel_api.core.body_text import storable_request
 from agentrel_api.core.config import check_production, get_settings
 from agentrel_api.core.db import get_engine
-from agentrel_api.core.errors import AppError, error_response
+from agentrel_api.core.errors import AppError, error_response, said
 from agentrel_api.core.fair_use import FairUse
 from agentrel_api.core.logging import configure_logging, correlation_id
 from agentrel_api.core.text import quoted
@@ -54,7 +54,7 @@ def _validation_message(errors: list[Any]) -> str:
         return "request validation failed"
     e = errors[0]
     where = ".".join(str(p) for p in e.get("loc", ())[1:])
-    msg = str(e.get("msg", "invalid value")).removeprefix("Value error, ")
+    msg = said(e)
     more = f" (and {len(errors) - 1} more)" if len(errors) > 1 else ""
     return f"{where}: {msg}{more}" if where else f"{msg}{more}"
 

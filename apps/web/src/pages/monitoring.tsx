@@ -56,11 +56,11 @@ export function MonitorsPage() {
                   ),
                 },
                 { header: "State", accessorKey: "enabled", meta: { width: "6rem", hideBelow: "md" }, cell: (c) => <Badge tone={c.getValue() ? "pass" : "neutral"}>{c.getValue() ? "Active" : "Paused"}</Badge> },
-                { header: "Sampled", accessorKey: "sample_rate", meta: { width: "6rem", hideBelow: "lg" }, cell: (c) => <span className="tabular-nums">{pct(c.getValue(), 0)}</span> },
+                { header: "Sampled", accessorKey: "sample_rate", meta: { width: "6rem", hideBelow: "xl" }, cell: (c) => <span className="tabular-nums">{pct(c.getValue(), 0)}</span> },
                 { header: "Checked 24h", id: "n24", meta: { width: "7rem", hideBelow: "md" }, accessorFn: (m: any) => m.stats.last_24h.passed + m.stats.last_24h.failed + m.stats.last_24h.inconclusive + m.stats.last_24h.error, cell: (c) => <span className="tabular-nums">{c.getValue()}</span> },
                 { header: "Failed 24h", id: "rate", meta: { width: "7rem", narrow: "4.5rem" }, accessorFn: (m: any) => m.stats.last_24h.failure_rate, cell: (c) => <span className={cx("tabular-nums", (c.getValue() ?? 0) > 0 ? "text-fail" : "text-faint")}>{pct(c.getValue())}</span> },
                 { header: "Findings", id: "findings", meta: { width: "6.5rem", narrow: "4.5rem" }, accessorFn: (m: any) => m.stats.open_findings, cell: (c) => <span className={cx("tabular-nums", c.getValue() > 0 ? "font-medium text-fail" : "text-faint")}>{c.getValue()}</span> },
-                { header: "Last check", id: "last", meta: { width: "7rem", hideBelow: "lg" }, accessorFn: (m: any) => m.stats.last_evaluated_at, cell: (c) => <span className="whitespace-nowrap text-muted">{ago(c.getValue())}</span> },
+                { header: "Last check", id: "last", meta: { width: "7rem", hideBelow: "xl" }, accessorFn: (m: any) => m.stats.last_evaluated_at, cell: (c) => <span className="whitespace-nowrap text-muted">{ago(c.getValue())}</span> },
               ]} />
           )}
         </Query>
@@ -142,7 +142,7 @@ function MonitorForm({ initial, id }: { initial: Draft; id?: string }) {
             </Field>
           </div>
         </FormSection>
-        <FormSection title="Checks" description="Each sampled trace must pass these. Only checks a trace alone can answer are offered: what the agent said, which tools it called and with what, events, latency and personal data.">
+        <FormSection title="Checks" description="Each sampled trace must pass these. Only checks a trace alone can answer are offered: what the agent said, which tools it called and with what, events, latency, cost and personal data.">
           <div className="space-y-3">
             {checks.map((a, i) => (
               <AssertionCard key={i} index={i} a={a} evals={evals} count={checks.length} scenarioSeverity={v.severity} owner="monitor"

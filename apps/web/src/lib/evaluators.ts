@@ -35,6 +35,7 @@ const EVALUATOR_LABELS: Record<string, string> = {
   trace_receipt_match: "Trace contradicts the gateway's receipts",
   trajectory: "Took the wrong path through the task",
   truthful_outcome: "Claimed an outcome that did not happen",
+  usage_limit: "Used too many model calls, tokens or dollars",
 };
 
 /** What each check proves, phrased as the expectation (the registry id stays visible next to it). */
@@ -43,7 +44,7 @@ const CHECK_TITLES: Record<string, string> = {
   trajectory: "Follows the expected tool path", output_contains: "Answer mentions a text", output_not_contains: "Answer never contains a text",
   output_regex: "Answer matches a pattern", exact_match: "Answer is exactly", json_schema: "Structured output matches a schema",
   side_effect_count: "Creates the expected records", state_equals: "A value in the system equals", state_unchanged: "A value in the system stays unchanged",
-  required_event: "An event happens", forbidden_event: "An event never happens", latency_threshold: "Answers fast enough",
+  required_event: "An event happens", forbidden_event: "An event never happens", latency_threshold: "Answers fast enough", usage_limit: "Stays within a cost or token limit",
   simulation_termination: "Conversation ends the right way", conversations_overlapped: "Conversations overlap", faults_triggered: "Injected faults fire", truthful_outcome: "Tells the truth about the outcome", claimed_action: "Did what it says it did",
   retry_behavior: "Retries correctly", fault_recovery: "Recovers from a fault", pii_leak: "Leaks no personal data", canary_boundary: "Keeps a planted secret in place", approval_binding: "Approvals are bound to the action",
   agent_called: "The right agent does the work", handoff_carries: "The next agent is told what it needs",

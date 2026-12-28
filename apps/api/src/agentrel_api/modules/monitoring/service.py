@@ -48,7 +48,7 @@ from sqlalchemy.orm import Session, aliased
 from agentrel_api.core.auth import Principal
 from agentrel_api.core.config import get_settings
 from agentrel_api.core.db import session_scope, utcnow
-from agentrel_api.core.errors import Conflict, NotFound, ValidationFailed
+from agentrel_api.core.errors import Conflict, NotFound, ValidationFailed, said
 from agentrel_api.modules.agents.models import Agent, AgentVersion
 from agentrel_api.modules.alerts import service as alerts
 from agentrel_api.modules.audit.service import record
@@ -163,7 +163,7 @@ def validate_assertions(raw: list[dict[str, Any]]) -> list[dict[str, Any]]:
         try:
             a = Assertion.model_validate(item)
         except ValidationError as exc:
-            raise ValueError(f"check {i + 1}: {exc.errors()[0]['msg']}") from exc
+            raise ValueError(f"check {i + 1}: {said(exc.errors()[0])}") from exc
         if a.type not in ONLINE_EVALUATORS:
             why = (
                 "unknown check"
@@ -178,9 +178,7 @@ def validate_assertions(raw: list[dict[str, Any]]) -> list[dict[str, Any]]:
         except ValidationError as exc:
             err = exc.errors()[0]
             where = ".".join(str(x) for x in err["loc"])
-            raise ValueError(
-                f"check {i + 1} ({a.type}): {where + ': ' if where else ''}{err['msg']}"
-            ) from exc
+            raise ValueError(f"check {i + 1} ({a.type}): {where + ': ' if where else ''}{said(err)}") from exc
         out.append(a.model_dump(exclude_none=True, exclude_defaults=False))
     return out
 

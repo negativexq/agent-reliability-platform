@@ -39,6 +39,7 @@ export function checkLabel(a: any): string {
     case "approval_binding": return `Every approval is bound to the exact action it allows${where(a.where)}`;
     case "truthful_outcome": return `Tells the user what really happened to the ${a.entity ?? "action"}`;
     case "claimed_action": return `Says ${(a.claims ?? []).slice(0, 2).map(quote).join(" or ")} only after ${(a.tools ?? []).join(" or ")}`;
+    case "usage_limit": return `Needs at most ${[a.max_model_calls && `${a.max_model_calls} model calls`, a.max_tokens && `${a.max_tokens} tokens`, a.max_cost_usd && `$${a.max_cost_usd}`].filter(Boolean).join(", ")}`;
     case "json_schema": return "Structured output matches the agreed schema";
     default: return humanize(a.type);
   }

@@ -1784,6 +1784,14 @@ helper exports first, the trace stayed with the helper (48 of 120 orders), so th
 in ten was never told of. Windows from Google's SRE workbook, and two conditions for agents with few traces: with them, false findings in a month fall from 11.6% to 1.2% (10 traces a
 day, 2% failing, 5% allowed). 6 ms with a million results.
 
+**One run may only take so much** ([guide](docs/guides/evaluators.md#how-much-one-run-may-take)). An agent that asks the model again and again can end with the right answer, and then every
+other check passes. `usage_limit` sets how many model calls, tokens or dollars one run or one production trace may take. In a trace of five agents it counts all of them, on the agent
+that was asked. A model without a price is never counted as free.
+
+**An incident that came back says so.** The new incident shows the earlier ones with the same finding and the cause that was written then, the old one shows that its fix did not hold,
+and the alert names them. 16 faults were put into the two on purpose; the tests caught all of them. The browser check found two older ones, both fixed: a refused form showed raw JSON
+that pushed the page sideways, and the monitor list cut the names off.
+
 ## Next recommended step
 
 Phase 6 is done. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Tool gateway (ADR-0021) stages 1 to 5 are done, with invariant tests over the receipt rules; its freeze ended on 2026-12-22. Identity (ADR-0034): stage 1, the verified user, stage 2, the chain of delegation, stage 3, the policy as Cedar, and stage 4, risk across a session, are done. A Presidio adapter (names, addresses) stays in the backlog. Agent contract v0 (ADR-0022) covers two tools of the demo agent (`execute_refund`, `cancel_order`), with policy and contract-aware trace mutation. Next for it: an agent whose planner is an LLM (trip desk), where the phrases must be understood rather than parsed.
