@@ -34,7 +34,8 @@ frameworks write today.
 
 **A trace belongs to the agent that was asked.** Every registered agent of the workspace may add its own part. When
 the one that was called writes first, the trace is its own until the caller's spans show the call, and then
-goes up to the caller. Monitors, test runs and the version on the page follow the owner.
+goes up to the caller. An agent that several others called is no exception: the trace goes to the one where all
+ways up end. Monitors, test runs and the version on the page follow the owner.
 
 - Another version of the *same* agent is still refused (409): evidence of two versions does not mix.
 - A telemetry key adds spans in its own agent's name only, also in a trace of somebody else (403).

@@ -43,9 +43,10 @@ def called_by_another(db: Session, workspace_id: UUID, trace_id: str, items: lis
 
 def asked(db: Session, workspace_id: UUID, trace_id: str, version: UUID) -> UUID:
     """The agent version the trace belongs to, starting from the one it was given to: its caller, that
-    one's caller, and so on. An agent was called only if everything it did hangs under spans of one other
-    agent. It knows no span id of its caller but the one it was given, so it cannot claim the caller's
-    part by naming itself as the parent."""
+    one's caller, and so on. An agent was called only if everything it did hangs under spans of other
+    agents. Several may have called it: the trace moves when all ways up end at the same one. It knows no
+    span id of a caller but the one it was given, so it cannot claim the caller's part by naming itself as
+    the parent."""
     rows = db.execute(
         select(
             Span.span_id,
@@ -68,13 +69,18 @@ def asked(db: Session, workspace_id: UUID, trace_id: str, version: UUID) -> UUID
     ).all()
     ids = {(slug, v): i for i, slug, v in named}
     names = {i: n for n, i in ids.items()}
-    been = {version}
-    while (at := names.get(version)) is not None:
-        callers = above.get(at) or set()
-        caller = next(iter(callers)) if len(callers) == 1 else None
-        up = ids.get(caller) if caller else None  # type: ignore[arg-type]
-        if up is None or up in been:
-            break
-        version = up
-        been.add(up)
-    return version
+
+    def callers(of: UUID) -> set[UUID]:
+        who = above.get(names[of], set()) if of in names else set()
+        up = {ids.get(w) for w in who if w is not None}  # type: ignore[arg-type]
+        return set() if None in who or None in up else {u for u in up if u is not None}
+
+    been, todo, tops = {version}, [version], []
+    while todo:
+        at = todo.pop()
+        up = callers(at)
+        if not up:
+            tops.append(at)
+        todo += up - been
+        been |= up
+    return tops[0] if len(tops) == 1 else version
