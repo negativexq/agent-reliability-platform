@@ -39,7 +39,8 @@ def elsewhere(monkeypatch):
         return real("127.0.0.1" if str(host).endswith(".test") else host, *a, **kw)
 
     monkeypatch.setattr(socket, "getaddrinfo", here)
-    monkeypatch.setattr(boundary, "_resolved", lambda host: [] if host == "gone.test" else ["192.0.2.7"])
+    known = {"gone.test": [], "localhost": ["127.0.0.1"]}  # whatever listens on this machine meanwhile
+    monkeypatch.setattr(boundary, "_resolved", lambda host: known.get(host, ["192.0.2.7"]))
 
 
 def with_boundary(env, port, monkeypatch, over=None, **more):  # noqa: F811

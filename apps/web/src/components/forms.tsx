@@ -70,10 +70,10 @@ export function NumberInput({ value, onChange, min, max, step, placeholder, clas
 }
 
 /** Percentage field over a 0–1 value: shows 95, stores 0.95. */
-export function PercentInput({ value, onChange, placeholder, "aria-label": ariaLabel }: { value: number | null | undefined; onChange: (v: number | null) => void; placeholder?: string; "aria-label"?: string }) {
+export function PercentInput({ value, onChange, placeholder, min = 0, max = 100, "aria-label": ariaLabel }: { value: number | null | undefined; onChange: (v: number | null) => void; placeholder?: string; min?: number; max?: number; "aria-label"?: string }) {
   return (
     <div className="relative">
-      <NumberInput value={value == null ? null : Math.round(value * 10000) / 100} onChange={(v) => onChange(v == null ? null : Math.round(v * 100) / 10000)} min={0} max={100} placeholder={placeholder} aria-label={ariaLabel} className="pr-7" />
+      <NumberInput value={value == null ? null : Math.round(value * 10000) / 100} onChange={(v) => onChange(v == null ? null : Math.round(v * 100) / 10000)} min={min} max={max} placeholder={placeholder} aria-label={ariaLabel} className="pr-7" />
       <span className="pointer-events-none absolute inset-y-0 right-2.5 grid place-items-center text-[12px] text-faint">%</span>
     </div>
   );

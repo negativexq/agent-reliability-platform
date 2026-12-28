@@ -2,7 +2,8 @@
 
 Release gates test an agent before it ships. Monitors keep checking it afterwards: they run
 checks on a sample of the agent's **production traces** as they arrive. When a critical check
-fails, or the failure rate rises by more than chance explains, they open a **finding**. A failed
+fails, the failure rate rises by more than chance explains, or more traces fail than you allow,
+they open a **finding**. A failed
 production trace becomes a regression test draft with one click; once its fixture is added and
 it is reviewed into a suite, the same failure is tested before every later release.
 
@@ -94,6 +95,7 @@ AGENTREL_API_KEY=... uv run python -m agentrel_api.traffic --environment staging
   "slug": "refund-safety", "name": "Refund safety", "agent": "customer-service",
   "sample_rate": 0.25, "severity": "high",
   "window_size": 50, "baseline_size": 200, "min_increase": 0.1,
+  "max_failure_rate": 0.05,
   "assertions": [
     {"type": "tool_not_called", "tool": "execute_refund",
      "where": {"amount__gt": 5000, "approval_id__isnull": true},
@@ -162,12 +164,13 @@ A result still cannot be changed, and not deleted in its first 30 days, by anyon
 
 ## 3. Findings
 
-A monitor opens a finding in the first two cases, the platform itself in the third:
+A monitor opens a finding in the first three cases, the platform itself in the last:
 
 | Kind | When |
 |---|---|
 | **Critical check failed** | a required check with severity `critical` fails on any trace (one finding per check) |
 | **Failure rate rose** | compared per agent version (below): the newest `window_size` decided traces (passed or failed) fail at least `min_increase` more often, **and** the 95% Wilson intervals do not overlap |
+| **Too many failures** | more traces fail than `max_failure_rate` allows, whatever it was before ([below](#error-budget)) |
 | **Honey record seen** | a value planted in production data is in any trace of the agent, or in a request at its model proxy; no monitor needed, no sampling ([below](#honey-records)) |
 
 A version that declares a tool gateway also gets the check `trace_receipt_match` on each
@@ -210,6 +213,29 @@ started, next to the checked traces by result. It shows one monitor version at a
 current one unless you pick another), the agent versions seen, and the findings opened in that
 time. `GET /api/v1/monitors/{ref}/trend?window=24h|7d|30d&version=` returns the same buckets,
 each with a 95% interval for its rate.
+
+### Error budget
+
+The comparisons above find what became worse. An agent that always failed one trace in ten was never
+worse, so they say nothing. Say how many may fail, and that is found too: **Failures allowed** in the
+monitor's form, or `max_failure_rate`. With 5% and 1,000 traces in 30 days, 50 may fail; that is the budget.
+
+| Finding | Opens when | At that speed the budget lasts |
+|---|---|---|
+| `fast`, high | over 14.4 times the allowed rate in the last hour, or 6 times in the last six hours | 2 or 5 days |
+| `slow`, medium | over the allowed rate in the last 3 or 30 days | less than the 30 days |
+
+- It must be going on: the rate is also too high in the last minutes (`fast`) or hours (`slow`). A bad hour
+  that is over opens nothing.
+- It must be more than chance: at least 5 failed traces, and the 95% interval above the limit. In simulated
+  months an agent within half its budget got a finding in at most 1.2% of them ([measured](../adr/0053-an-error-budget-for-a-monitor.md#decision)).
+- A small agent waits longer. With 10 traces a day and every one failing, it takes about 10 hours; with 100
+  a day about one. A failure that must not happen once belongs in a `critical` check, which tells at once.
+- What was resolved is not counted again; new failures open a new finding.
+- Changing the checks starts the count anew. Changing the allowed rate does not.
+
+The monitor's page shows how much is used and the four windows. `GET /api/v1/monitors/{ref}/budget` returns the same.
+Start from what the agent does today, not from a wish: a limit that is broken every day is soon ignored.
 
 ### Honey records
 

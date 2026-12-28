@@ -12,7 +12,7 @@ from agentrel_api.core.errors import NotFound
 from agentrel_api.core.pagination import page
 from agentrel_api.modules.agents.models import Agent, AgentVersion
 from agentrel_api.modules.gateways.models import Gateway
-from agentrel_api.modules.monitoring import incidents, service, trend
+from agentrel_api.modules.monitoring import budget, incidents, service, trend
 from agentrel_api.modules.monitoring.models import Finding, Incident, Monitor, OnlineEvaluation
 
 router = APIRouter(tags=["monitoring"])
@@ -33,6 +33,7 @@ def _monitor_out(m: Monitor, agent: Agent | None, stats: dict[str, Any] | None =
         "window_size": m.window_size,
         "baseline_size": m.baseline_size,
         "min_increase": m.min_increase,
+        "max_failure_rate": m.max_failure_rate,
         "version": m.version,
         "created_by": m.created_by,
         "created_at": m.created_at,
@@ -117,6 +118,13 @@ def monitor_trend(
     over `window` (24h, 7d or 30d), with 95% intervals, the agent versions seen and the
     findings opened in the window."""
     return trend.trend(db, service.get_monitor(db, p, ref), window, version)
+
+
+@router.get("/monitors/{ref}/budget")
+def monitor_budget(ref: str, db: Session = Depends(get_db), p: Principal = Depends(reader)):
+    """How much of the failures a monitor allows in 30 days are used (ADR-0053); null without a
+    `max_failure_rate`. Counted since the monitor's checks last changed."""
+    return budget.status(db, service.get_monitor(db, p, ref))
 
 
 @router.get("/monitors/{ref}/evaluations")

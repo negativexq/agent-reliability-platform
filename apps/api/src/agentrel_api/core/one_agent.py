@@ -67,6 +67,7 @@ ROUTES = frozenset(
             "/traces/{trace_id}",
             "/monitors",
             "/monitors/{ref}",
+            "/monitors/{ref}/budget",
             "/online-evaluations",
             "/online-evaluations/{evaluation_id}/regression-draft",
             "/findings",

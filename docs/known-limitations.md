@@ -370,7 +370,10 @@ Stated plainly so nobody mistakes them for features.
   version a new one is compared with is the one that served last before it appeared, which is
   not always the deployment it replaced. The test is the non-overlap of two 95% Wilson
   intervals, which is conservative: a small rise that matters (a few points on a large
-  volume) can go unreported. There are no SLOs, error budgets or burn-rate alerts.
+  volume) can go unreported.
+- The error budget of a monitor ([ADR-0053](adr/0053-an-error-budget-for-a-monitor.md)) counts sampled traces, over a rolling 30 days that cannot be
+  changed. Fewer than 5 failures open nothing, so an agent with ten traces a day is told of a complete failure after about 10 hours. There is no
+  budget for latency or cost by themselves; a `latency_threshold` check makes a slow trace a failed one.
 - Alerts are at-least-once: a worker that dies after sending but before recording sends the
   same delivery again (receivers deduplicate on `X-AgentRel-Delivery`). E-mail needs an SMTP relay set by the operator.
   Slack and e-mail get many at once as one message; the limit is the same for all channels ([ADR-0019](adr/0019-alert-delivery.md)).

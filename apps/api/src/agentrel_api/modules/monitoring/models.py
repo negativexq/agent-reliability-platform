@@ -39,6 +39,7 @@ FINDING_KINDS = (
     "tool_changed",
     "sessions_not_shared",
     "bypass_possible",
+    "error_budget",  # more traces fail than the monitor allows (ADR-0053)
     "honey_record",  # of the agent itself, with no monitor or gateway (ADR-0038)
 )
 FINDING_STATUSES = ("open", "acknowledged", "resolved")
@@ -69,6 +70,8 @@ class Monitor(IdMixin, CreatedMixin, Base):
     window_size: Mapped[int] = mapped_column(Integer, default=50)
     baseline_size: Mapped[int] = mapped_column(Integer, default=200)
     min_increase: Mapped[float] = mapped_column(Float, default=0.1)
+    # The share of checked traces that may fail (ADR-0053); null: no error budget.
+    max_failure_rate: Mapped[float | None] = mapped_column(Float)
     version: Mapped[int] = mapped_column(Integer, default=1)  # bumped whenever the checks change
     created_by: Mapped[str] = mapped_column(String(200), default="")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -167,7 +170,7 @@ class Finding(IdMixin, CreatedMixin, Base):
     kind: Mapped[str] = mapped_column(String(32))
     key: Mapped[str] = mapped_column(
         String(100)
-    )  # the failing control, or "version:<id>" / "drift:<id>" for a failure rate
+    )  # the failing control; "version:<id>" / "drift:<id>" for a rate; "fast" / "slow" for a budget
     title: Mapped[str] = mapped_column(String(300))
     severity: Mapped[str] = mapped_column(String(16))
     status: Mapped[str] = mapped_column(String(16), default="open")

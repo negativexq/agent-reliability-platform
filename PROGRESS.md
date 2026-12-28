@@ -1780,6 +1780,10 @@ stored.
 **Five agents in one trace** were tried in five shapes, each in all 120 orders of arrival. It found a fault that two agents cannot show: when two agents call the same helper and the
 helper exports first, the trace stayed with the helper (48 of 120 orders), so the monitors of the agent that was asked never checked it. Fixed; 600 of 600 are right.
 
+**A monitor can say how many traces may fail** ([ADR-0053](docs/adr/0053-an-error-budget-for-a-monitor.md)). Until now it found only what became worse; an agent that always failed one
+in ten was never told of. Windows from Google's SRE workbook, and two conditions for agents with few traces: with them, false findings in a month fall from 11.6% to 1.2% (10 traces a
+day, 2% failing, 5% allowed). 6 ms with a million results.
+
 ## Next recommended step
 
 Phase 6 is done. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Tool gateway (ADR-0021) stages 1 to 5 are done, with invariant tests over the receipt rules; its freeze ended on 2026-12-22. Identity (ADR-0034): stage 1, the verified user, stage 2, the chain of delegation, stage 3, the policy as Cedar, and stage 4, risk across a session, are done. A Presidio adapter (names, addresses) stays in the backlog. Agent contract v0 (ADR-0022) covers two tools of the demo agent (`execute_refund`, `cancel_order`), with policy and contract-aware trace mutation. Next for it: an agent whose planner is an LLM (trip desk), where the phrases must be understood rather than parsed.

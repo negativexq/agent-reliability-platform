@@ -71,8 +71,8 @@ export function MonitorsPage() {
 }
 
 type Draft = Record<string, any>;
-const BLANK: Draft = { name: "", slug: "", description: "", agent: "", enabled: true, sample_rate: 1, ignore_roots: ["* /health", "* /health/*", "* /healthz", "* /ready", "* /readyz", "* /livez", "* /ping", "* /metrics"], severity: "high", assertions: [{ type: "tool_not_called" }], window_size: 50, baseline_size: 200, min_increase: 0.1 };
-const EDITABLE = ["name", "description", "enabled", "sample_rate", "ignore_roots", "severity", "assertions", "window_size", "baseline_size", "min_increase"];
+const BLANK: Draft = { name: "", slug: "", description: "", agent: "", enabled: true, sample_rate: 1, ignore_roots: ["* /health", "* /health/*", "* /healthz", "* /ready", "* /readyz", "* /livez", "* /ping", "* /metrics"], severity: "high", assertions: [{ type: "tool_not_called" }], window_size: 50, baseline_size: 200, min_increase: 0.1, max_failure_rate: null };
+const EDITABLE = ["name", "description", "enabled", "sample_rate", "ignore_roots", "severity", "assertions", "window_size", "baseline_size", "min_increase", "max_failure_rate"];
 
 /** /monitors/new and /monitors/:id/edit */
 export function MonitorEditor() {
@@ -167,6 +167,9 @@ function MonitorForm({ initial, id }: { initial: Draft; id?: string }) {
             <Field label="Baseline traces" hint="the traces before the window (10–10000)">
               <NumberInput value={v.baseline_size} onChange={(x) => set({ baseline_size: x ?? 200 })} min={10} max={10000} aria-label="Baseline size" />
             </Field>
+            <Field label="Failures allowed" hint="optional, 0.1% to 50% of checked traces; a finding opens when more fail, also if it was always so" className="sm:col-span-2">
+              <PercentInput value={v.max_failure_rate} onChange={(x) => set({ max_failure_rate: x })} placeholder="No limit" min={0.1} max={50} aria-label="Failures allowed" />
+            </Field>
           </div>
         </FormSection>
         {save.error && <ErrorState error={save.error} />}
@@ -231,6 +234,7 @@ export function MonitorDetail() {
               <Stat label="Inconclusive in 24h" value={day.inconclusive} tone={day.inconclusive > 0 ? "warn" : undefined} hint="the trace could not answer a check" />
               <Stat label="Open findings" value={m.stats.open_findings} tone={m.stats.open_findings > 0 ? "fail" : undefined} hint={`last check ${ago(m.stats.last_evaluated_at)}`} />
             </div>
+            {m.max_failure_rate != null && <div className="mb-4"><BudgetPanel m={m} /></div>}
             <MonitorTrend m={m} />
             <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1.7fr)_minmax(300px,1fr)]">
               <Panel pad={false} title="Checked traces" description="Newest first">
@@ -285,6 +289,7 @@ export function MonitorDetail() {
                     <li>A required <span className="font-medium text-fg">critical</span> check fails on any trace.</li>
                     <li>A new agent version: its newest {m.window_size} decided traces fail at least {pct(m.min_increase, 0)} more often than the newest {m.baseline_size} of the version it replaces, and the 95% intervals do not overlap. During a rollout the two versions are compared side by side, not mixed.</li>
                     <li>Any version: its newest {m.window_size} decided traces fail at least {pct(m.min_increase, 0)} more often than its {m.baseline_size} before them, with the same interval test.</li>
+                    {m.max_failure_rate != null && <li>More than the allowed {pct(m.max_failure_rate)} of traces fail over 3 or 30 days, or many times that within 6 hours or one. The interval must be above the limit, and at least 5 traces must have failed.</li>}
                     <li>Only results of this monitor version ({m.version}) are compared.</li>
                   </ul>
                 </Panel>
@@ -294,6 +299,49 @@ export function MonitorDetail() {
         );
       }}
     </Query>
+  );
+}
+
+/** How much of the failures allowed in 30 days are used (ADR-0053). */
+function BudgetPanel({ m }: { m: any }) {
+  const q = useQuery({ queryKey: ["monitor-budget", m.id, m.version, m.max_failure_rate], queryFn: () => api(`/monitors/${m.id}/budget`), refetchInterval: 60_000 });
+  return (
+    <Panel title="Error budget" description={`${pct(m.max_failure_rate)} of checked traces may fail, over 30 days`}>
+      <Query q={q}>
+        {(b: any) => {
+          if (!b?.decided) return <p className="text-[12.5px] text-muted">No decided traces in the last 30 days.</p>;
+          const over = b.used > 1;
+          return (
+            <div className="grid gap-x-10 gap-y-4 md:grid-cols-2">
+              <div>
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className={cx("text-[20px] font-medium tabular-nums", over && "text-fail")}>{pct(b.used, 0)} used</span>
+                  <span className="text-right text-[12.5px] text-muted tabular-nums">{b.failed} failed, {b.may_fail} allowed</span>
+                </div>
+                <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-subtle" role="meter" aria-label="Error budget used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, Math.round(b.used * 100))} aria-valuetext={`${pct(b.used, 0)} used`}>
+                  <div className={cx("h-full rounded-full", over ? "bg-fail" : "bg-muted")} style={{ width: `${Math.min(100, b.used * 100)}%` }} />
+                </div>
+                <p className="mt-2 text-[12.5px] text-muted">Of the {b.decided} decided traces in {b.days} days. A finding opens when the failures come faster than the table allows.</p>
+              </div>
+              <table className="w-full self-start text-[12.5px]">
+                <thead>
+                  <tr className="text-left text-muted"><th className="pb-1 font-normal">Period</th><th className="pb-1 text-right font-normal">Failed</th><th className="pb-1 text-right font-normal">Finding above</th></tr>
+                </thead>
+                <tbody>
+                  {b.windows.map((w: any) => (
+                    <tr key={w.window} className="border-t border-line">
+                      <td className="py-1.5">{w.window[0].toUpperCase() + w.window.slice(1)}</td>
+                      <td className={cx("py-1.5 text-right tabular-nums", w.rate > w.opens_above ? "text-fail" : w.rate == null && "text-faint")} title={`${w.failed} of ${w.decided} decided traces`}>{w.rate == null ? "no traces" : pct(w.rate)}</td>
+                      <td className="py-1.5 text-right text-muted tabular-nums">{pct(w.opens_above)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          );
+        }}
+      </Query>
+    </Panel>
   );
 }
 
@@ -401,9 +449,23 @@ function FindingBanner({ f }: { f: any }) {
   );
 }
 
+function FailingChecks({ checks, title }: { checks?: Record<string, number>; title: string }) {
+  if (!Object.keys(checks ?? {}).length) return null;
+  return (
+    <>
+      <div className="mt-4 mb-1.5 text-[12px] text-muted">{title}</div>
+      <ul className="space-y-1 text-[13px]">
+        {Object.entries(checks!).map(([k, n]) => (
+          <li key={k} className="flex justify-between gap-2"><span>{controlLabel(k) || evaluatorLabel(k)}</span><span className="text-muted tabular-nums">{n} {n === 1 ? "trace" : "traces"}</span></li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
 const FINDING_FILTERS = ["live", "open", "acknowledged", "resolved", "all"] as const;
 const FINDING_LABEL: Record<string, string> = { live: "Needs action", open: "Open", acknowledged: "Acknowledged", resolved: "Resolved", all: "All" };
-const KIND_LABEL: Record<string, string> = { critical_violation: "Critical check failed", failure_rate_regression: "Failure rate rose", chain_event: "Receipt chain broken", receipt_gap: "Receipts missing", checkpoint_missing: "Gateway is silent", outcome_unknown: "Calls of unknown outcome", tool_changed: "Tool not as pinned", sessions_not_shared: "Sessions not shared", bypass_possible: "Way around the gateway", honey_record: "Honey record seen" };
+const KIND_LABEL: Record<string, string> = { critical_violation: "Critical check failed", failure_rate_regression: "Failure rate rose", error_budget: "Too many failures", chain_event: "Receipt chain broken", receipt_gap: "Receipts missing", checkpoint_missing: "Gateway is silent", outcome_unknown: "Calls of unknown outcome", tool_changed: "Tool not as pinned", sessions_not_shared: "Sessions not shared", bypass_possible: "Way around the gateway", honey_record: "Honey record seen" };
 
 export function FindingsPage() {
   const [params, setParams] = useSearchParams();
@@ -581,16 +643,16 @@ export function FindingDetail() {
                       <Window label={ev.comparison === "version" ? `${ev.reference_version} (version it replaces)` : ev.comparison === "drift" ? `${ev.agent_version}, before` : "Before (baseline)"} w={ev.baseline} />
                       <Window label={ev.comparison ? `${ev.agent_version}, newest traces` : "Now (recent window)"} w={ev.current} />
                     </div>
-                    {Object.keys(ev.failing_checks ?? {}).length > 0 && (
-                      <>
-                        <div className="mt-4 mb-1.5 text-[12px] text-muted">Checks that failed in the recent window</div>
-                        <ul className="space-y-1 text-[13px]">
-                          {(Object.entries(ev.failing_checks) as [string, number][]).map(([k, n]) => (
-                            <li key={k} className="flex justify-between gap-2"><span>{controlLabel(k) || evaluatorLabel(k)}</span><span className="text-muted tabular-nums">{n} {n === 1 ? "trace" : "traces"}</span></li>
-                          ))}
-                        </ul>
-                      </>
-                    )}
+                    <FailingChecks checks={ev.failing_checks} title="Checks that failed in the recent window" />
+                  </Panel>
+                )}
+                {f.kind === "error_budget" && ev.current && (
+                  <Panel title="More failures than allowed" description={`Monitor version ${ev.monitor_version}`}>
+                    <p className="mb-3 text-[12.5px] text-muted">
+                      {pct(ev.allowed)} of checked traces may fail. In {ev.window} it was {pct(ev.current.rate)}, {ev.burn} times as many: at that rate, the failures allowed for 30 days last {ev.days_a_budget_lasts} days.
+                    </p>
+                    <Window label={ev.window[0].toUpperCase() + ev.window.slice(1)} w={ev.current} />
+                    <FailingChecks checks={ev.failing_checks} title="Checks that failed" />
                   </Panel>
                 )}
                 {f.kind === "critical_violation" && ev.check && (

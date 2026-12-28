@@ -20,7 +20,8 @@ of it; the older revision stays as evidence and only the newest counts (`current
   `window_size` decided results of a version against the version it replaces (`version`) and
   against its own `baseline_size` before them (`drift`). A rate at least `min_increase`
   higher, with non-overlapping 95% Wilson intervals, opens a regression finding.
-  Inconclusive results are left out of both rates.
+  Inconclusive results are left out of both rates;
+- in the same job, a monitor that says how many traces may fail is held to it (`budget.check`).
 
 Findings stay until a person resolves them, typically by saving a regression test made from
 one of the failed traces (`regression_draft`), so the failure is checked before every release.
@@ -125,6 +126,9 @@ class MonitorIn(BaseModel):
     window_size: int = Field(default=50, ge=10, le=1000)
     baseline_size: int = Field(default=200, ge=10, le=10000)
     min_increase: float = Field(default=0.1, gt=0, le=1)
+    max_failure_rate: float | None = Field(
+        default=None, ge=0.001, le=0.5, description="the share of checked traces that may fail (error budget)"
+    )
 
     @field_validator("assertions")
     @classmethod
@@ -144,6 +148,7 @@ class MonitorPatch(BaseModel):
     window_size: int | None = Field(default=None, ge=10, le=1000)
     baseline_size: int | None = Field(default=None, ge=10, le=10000)
     min_increase: float | None = Field(default=None, gt=0, le=1)
+    max_failure_rate: float | None = Field(default=None, ge=0.001, le=0.5)  # null: no budget
 
     @field_validator("assertions")
     @classmethod
@@ -677,10 +682,13 @@ def _queue_comparison(db: Session, m: Monitor, version_id: UUID) -> None:
 
 
 def handle_compare(job: ClaimedJob) -> None:
+    from agentrel_api.modules.monitoring import budget  # it opens findings with this module
+
     with session_scope() as db:
         m = db.get(Monitor, UUID(job.payload["monitor_id"]))
         if m is not None:
             detect_regression(db, m, UUID(job.payload["agent_version_id"]))
+            budget.check(db, m)
 
 
 # ----------------------------------------------------------------------------- findings
