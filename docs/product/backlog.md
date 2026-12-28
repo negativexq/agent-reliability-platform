@@ -201,5 +201,5 @@ Sessions/SSO, retention, load tests, backup/restore, on-prem guide.
 - [x] "Somebody new in `recipients` or in `cc`": conditions joined with or, `approval.when_any`
 - [x] Several agents in one trace: who worked for whom, `agent_called` and `handoff_carries`, two programs on two frameworks ([ADR-0050](../adr/0050-several-agents-in-one-trace.md))
 - [ ] What one agent has seen goes along when it hands work to another one (`session_risk` across credentials)
-- [ ] The two-agent example with a real model
+- [x] The two-agent example with a real model ([what came out](../research/two-agents-model.md))
 - [ ] A public benchmark adapter for τ²-bench. Needs a real model for the agent and the user simulator

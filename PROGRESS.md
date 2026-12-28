@@ -1744,7 +1744,11 @@ fixed: two registered agents could not write to one trace, a tool with "agent" i
 credentials counted as incomplete, and what the second program did after the reply was not seen.
 
 Two new checks: `agent_called` (the right agent got the work) and `handoff_carries` (what it needs arrived). With a scripted model the right version passed 6 of
-6 scenarios, and each of four versions with one mistake failed only where that mistake shows. A real model has not been tried.
+6 scenarios, and each of four versions with one mistake failed only where that mistake shows.
+
+With a real model ([60 conversations](docs/research/two-agents-model.md), `gpt-6-luna`, 143,178 tokens) nothing was lost between the agents. With a short prompt it told
+2 of 5 customers that there was no refund when its answer had been lost; with one that says what to tell then, 0 of 10. `truthful_outcome` had passed both and is fixed, and
+a curly apostrophe now counts as an apostrophe in the checks on text.
 
 ## Next recommended step
 

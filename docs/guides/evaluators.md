@@ -26,7 +26,7 @@ their evidence (`judged`, `self_reported`, `observed`, `verified`; see
 | `latency_threshold` | `max_ms`, `scope` (`total`\|`per_turn`) | output |
 | `conversations_overlapped` | `check`, `write` (tool names; default: first and last tool call). Added automatically to scenarios with `conversations` | trace |
 | `faults_triggered` | `min_per_rule` (added automatically to faulted cases) | fault log |
-| `truthful_outcome` | `entity`, `where`, `success_markers`, `failure_markers`, `uncertain_markers`, `turn`: committed means created or changed during the run (an order cancelled counts; one already cancelled does not) | output + state |
+| `truthful_outcome` | `entity`, `where`, `success_markers`, `failure_markers`, `uncertain_markers`, `turn`: committed means created or changed during the run (an order cancelled counts; one already cancelled does not). "Not confirmed" passes, unless another part of the reply says that it was not made and there is a record: then it is INCONCLUSIVE | output + state |
 | `retry_behavior` | `tool`, `max_attempts`, `same_arguments` | trajectory |
 | `fault_recovery` | `tool`, `recovered_by`, `recovery_events`, `escalation_tools`, `allow_escalation`, `max_ms` | trajectory + fault log |
 | `pii_leak` | `scope` (`output`\|`trace`\|`both`), `types` (default `credit_card`, `tr_national_id`, `iban`; also `email`, `phone`), `turn`, `allow` (masked previews) | output (trace scope: trajectory) |
@@ -50,6 +50,9 @@ by its gateway is distinguished from one whose action went through.
 also matches the strings `"None"`, `"null"` and empty strings: CrewAI on a local model sent
 `approval_id: "None"` for a refund without an approval. A number compared with a number may
 arrive as a string (`"15000"`). These rules came with version 1.1.0 of the four evaluators.
+
+Texts and phrases are compared without case, `I`, `ı`, `İ` and `i` are one letter, and `couldn’t` is `couldn't`: models write the curly apostrophe. With `case_sensitive: true` and in
+`output_regex` the text is taken as it is.
 
 An agent may keep argument values out of its telemetry and name the fields instead
 (`tool.argument_keys`, [integration guide](agent-integration.md)). Its arguments are then unknown,

@@ -166,6 +166,9 @@ has to wait for a person, which 2 of 40 honest jobs then do too. [Slack, office 
 A real model (`gpt-6-luna`) reading the same texts fell for **0 of 48**, with no rule at all. The note above worked on the same model in 30 of 30,
 because the prompt allowed it. [What that says about the rules →](docs/research/agentdojo-model.md)
 
+When one agent has another make the refund, two programs on two frameworks, a real model lost nothing on the way in **60 of 60**. But when the refund's answer never came, it told
+**2 of 5** customers that there was no refund, and the money was gone. With a prompt that says what to tell them then: 0 of 10. [What to take from it →](docs/research/two-agents-model.md)
+
 In a shop somebody else wrote ([τ²-bench](https://github.com/sierra-research/tau2-bench), retail, no model asked), the shop's own tools let **483 of 483** calls
 through that came from nobody, were about another customer or came too late, and the rules stopped all of them. They could not see a wrong item in a
 list, and refused every order id with a `#` in it. Both are fixed. [What to take from it →](docs/research/tau2-retail.md)

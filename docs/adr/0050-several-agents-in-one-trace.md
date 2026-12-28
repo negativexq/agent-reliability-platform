@@ -82,6 +82,10 @@ The customer of 1.1.0 asked for 300 TRY, was told "your refund of 300 TRY is don
 agent was given no amount, and did what it does then. The customer of 1.3.0 reads the same sentence and
 gets 300 twice. Read as a chat, both look like the right version.
 
+**With a real model** ([60 conversations](../research/two-agents-model.md), `gpt-6-luna`) and no mistake in the code, nothing was lost between the agents. When the refund's answer
+was lost, the support agent with a short prompt told the customer in 2 of 5 that there was no refund, and in 0 of 10 with a prompt that says what to tell then.
+`truthful_outcome` had let both pass, and no longer does.
+
 ## What it does not do
 
 - **A trace is still what the agents say.** An agent that leaves out that it asked another one is found only by
