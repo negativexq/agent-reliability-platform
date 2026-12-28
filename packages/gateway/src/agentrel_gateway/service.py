@@ -33,7 +33,7 @@ from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
 from functools import cache, partial
 from typing import TYPE_CHECKING, Any
-from urllib.parse import quote
+from urllib.parse import quote, unquote, urlsplit
 from uuid import UUID, uuid4
 
 import httpx
@@ -60,6 +60,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from agentrel_gateway.boundary import BoundaryCheck, closed
 from agentrel_gateway.config import (
+    HEADER,
+    PLACEHOLDER,
     ApprovalLookup,
     ConfigError,
     GatewayConfig,
@@ -88,12 +90,12 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("agentrel_gateway")
 _TRACEPARENT = re.compile(r"^[0-9a-f]{2}-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$")
-_PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
 ATTESTATION_HEADER = "X-Agentrel-Attestation"
 # sent to the upstream with each call: the id of the receipt that will record it, for the
 # upstream to bind its attestation to (rc.attestation_message)
 RECEIPT_ID_HEADER = "X-Agentrel-Receipt-Id"
 PREVIEW_CHARS = 200
+MAX_ID = 512  # of an id taken from an answer; longer is no id
 PREVIEW_PII = ["credit_card", "tr_national_id", "iban", "email", "phone"]
 # `_meta` keys of an MCP call, beside `traceparent` (SEP-414); each has a header for HTTP calls
 META_SESSION = "agentrel/session_id"
@@ -267,6 +269,7 @@ class Outcome:
     refusal: dict[str, Any] | None = None
     answer: Answer | None = None
     result: types.CallToolResult | None = None
+    headers: Mapping[str, str] = field(default_factory=httpx.Headers)  # the upstream's; not passed on
 
     def http(self) -> Answer:
         if self.error is not None:
@@ -745,7 +748,7 @@ class ToolGateway:
                 raise KeyError(m.group(1))
             return quote(str(args[m.group(1)]), safe="")
 
-        path = _PLACEHOLDER.sub(fill, route.path)
+        path = PLACEHOLDER.sub(fill, route.path)
         if any(part in (".", "..") for part in path.split("/")):
             # the HTTP client would resolve it: a call to another address than the route's
             raise _BadPath("an argument makes the path leave its route")
@@ -826,7 +829,7 @@ class ToolGateway:
         and not to the agent. What cannot be read stays unknown, and the policy refuses as before.
         `fresh` gets the value itself, for the one decision it is read for."""
         source = self.config.facts[path]
-        wanted = source.args or {name: name for name in _PLACEHOLDER.findall(path)}
+        wanted = source.args or {name: name for name in PLACEHOLDER.findall(path)}
         given = {param: args.get(arg) for param, arg in wanted.items()}
         out: dict[str, Any] = {
             "tool": source.tool,
@@ -901,8 +904,8 @@ class ToolGateway:
         otherwise = answered or None
         entry = self._reconcile_entry(tool, arguments, headers)
         spec = self._spec(tool)
-        if entry is None or spec is None or spec.reconcile is None:
-            return otherwise, None
+        if entry is None or spec is None or spec.reconcile is None or spec.reconcile.args_from_answer:
+            return otherwise, None  # by the number of the work nobody can ask before there is an answer
         # `sent_at` 0: "nothing there" is an answer at once, since the call is then only decided anew
         earlier = {"receipt_id": "(a retry)", "sent_at": 0, "accepted": answered is False}
         found = await self._look_up({**entry, "tool": tool, **earlier})
@@ -941,7 +944,12 @@ class ToolGateway:
                 lookup = entry.get("reconcile")
                 if self.unresolved.has(str(rid)):
                     pass  # stopped between listing and signing it: what it says there is more than we know
-                elif lookup and spec is not None and spec.reconcile is not None:
+                elif (
+                    lookup
+                    and spec is not None
+                    and spec.reconcile is not None
+                    and not spec.reconcile.args_from_answer  # it was in the answer
+                ):
                     self.unresolved.add(
                         str(rid),
                         {
@@ -1067,7 +1075,7 @@ class ToolGateway:
         if spec is None:
             log.warning("cannot reconcile call %s: its tool has no reconcile lookup", entry["receipt_id"])
             return None
-        if not all(_names_one(v) for v in entry["args"].values()):
+        if not all(_names_one(entry["args"].get(p)) for p in (*spec.args, *spec.args_from_answer)):
             # a route leaves such a query out, and would then find what others did
             log.warning("cannot reconcile call %s: it had no value to look it up by", entry["receipt_id"])
             return None
@@ -1593,12 +1601,15 @@ class ToolGateway:
                 if accepted and spec is not None and spec.reconcile and spec.reconcile.status:
                     up["unknown"] = True  # with a status beside it: answered, and what became of it is open
                     receipt["reason"] = "; ".join(filter(None, [receipt["reason"], ACCEPTED]))[:1000]
+                if lookup is not None:
+                    lookup = self._with_the_answers(tool, lookup, done if accepted else None)
                 if once and went_well:
                     session.carried_out[once] = session.carried_out.get(once, False) or not accepted
                 if outcome == "ALLOW" and asked is not None:
                     done = self._held_back(tool, asked, done, receipt)
             except Exception as exc:  # noqa: BLE001 - whatever it was, the call may have gone out
                 accepted = False
+                lookup = lookup and self._with_the_answers(tool, lookup, None)
                 log.exception("call to %s failed inside the gateway", tool)
                 _unknown(receipt, f"gateway error: {type(exc).__name__}", began)
                 done = Outcome(error=(502, "gateway_error", "the call failed inside the gateway"))
@@ -1670,7 +1681,8 @@ class ToolGateway:
                 "result_digest": None,
                 "attestation": _attestation(exc.response.headers.get(ATTESTATION_HEADER)),
             }
-            return Outcome(error=(502, "upstream_too_large", f"the call was made, but {exc}"))
+            too_large = (502, "upstream_too_large", f"the call was made, but {exc}")
+            return Outcome(error=too_large, headers=exc.response.headers)
         except httpx.HTTPError as exc:
             _unknown(receipt, f"upstream connection lost: {type(exc).__name__}", started)
             return Outcome(error=(502, "upstream_unreachable", "the tool is unreachable"))
@@ -1688,7 +1700,7 @@ class ToolGateway:
                 payload = r.json()
                 self._observe(tool, arguments, payload, session)
         kind = r.headers.get("content-type", "application/json")
-        return Outcome(answer=Answer(r.status_code, content, {"content-type": kind}))
+        return Outcome(answer=Answer(r.status_code, content, {"content-type": kind}), headers=r.headers)
 
     async def _call_mcp(
         self,
@@ -1737,13 +1749,7 @@ class ToolGateway:
         reconcile = spec.reconcile if spec else None
         accepted = status == 202
         if not accepted and reconcile is not None and (says := reconcile.answer) is not None:
-            payload: Any = None  # also for an answer too large to read
-            if done.answer is not None:
-                with contextlib.suppress(ValueError):  # not JSON: it does not say it
-                    payload = json.loads(done.answer.body)
-            elif done.result is not None:
-                payload = _result_payload(done.result)
-            said = _values(payload, says.field.split("."))
+            said = _values(_payload(done), says.field.split("."))
             accepted = not said or any(s not in says.done for s in said)
         if accepted and (reconcile is None or reconcile.status is None) and tool not in self._not_followed:
             self._not_followed.add(tool)
@@ -1753,6 +1759,36 @@ class ToolGateway:
                 tool,
             )
         return accepted
+
+    def _with_the_answers(
+        self, tool: str, lookup: dict[str, Any], done: Outcome | None
+    ) -> dict[str, Any] | None:
+        """The lookup with what only the call's answer has: the number the tool gave the work. None when it is
+        needed and not there, as after a lost answer: then nobody but a person can ask."""
+        spec = self._spec(tool)
+        wanted = spec.reconcile.args_from_answer if spec is not None and spec.reconcile is not None else {}
+        if spec is None or spec.reconcile is None or not wanted:
+            return lookup
+        if done is None:
+            return None
+        payload, found = _payload(done), {}
+        route = self.config.tools.get(spec.reconcile.tool)
+        for param, where in wanted.items():
+            if where.startswith(HEADER):
+                value: Any = done.headers.get(where.removeprefix(HEADER).strip())
+            else:
+                value = payload
+                for key in where.split("."):
+                    value = value.get(key) if isinstance(value, dict) else None
+            found[param] = _id_of(value, route.path if route else "", param)
+        if missing := sorted(p for p, v in found.items() if v is None):
+            log.warning(
+                "%s accepted a call, and its answer has no usable %s: what becomes of it is not looked up",
+                tool,
+                " and ".join(f"{wanted[p]!r}" for p in missing),
+            )
+            return None
+        return {**lookup, "args": {**lookup["args"], **found}}
 
     def _held_back(
         self, tool: str, asked: ExecutionContext, done: Outcome, receipt: dict[str, Any]
@@ -1925,6 +1961,38 @@ _NOTHING: Any = object()
 def _names_one(value: Any) -> bool:
     """Whether a lookup by this value asks for one thing. The agent chose it."""
     return isinstance(value, str | int | float) and not isinstance(value, bool) and str(value).strip() != ""
+
+
+def _payload(done: Outcome) -> Any:
+    """What a tool answered, read. None when it is not JSON, too large, or an error."""
+    if done.answer is not None:
+        with contextlib.suppress(ValueError):
+            return json.loads(done.answer.body)
+    return _result_payload(done.result) if done.result is not None else None
+
+
+def _id_of(value: Any, path: str, param: str) -> str | None:
+    """The id in what an answer gave. Of an address (`https://…/jobs/7`, `/jobs/7`) it is the part where the
+    lookup's own path has `{param}`, else the last one. The rest of the address is not used."""
+    if not _names_one(value):
+        return None
+    text = str(value)
+    if "://" in text or text.startswith("/"):
+        try:
+            at = urlsplit(text).path.rstrip("/")
+        except ValueError:
+            return None
+        if f"{{{param}}}" in path:
+            parts = PLACEHOLDER.split(path.rstrip("/"))  # text, name, text, name, …
+            like = "".join(
+                re.escape(p) if i % 2 == 0 else "([^/]+)" if p == param else "[^/]+"
+                for i, p in enumerate(parts)
+            )
+            m = re.search(like + "$", at)
+            text = unquote(m.group(1)) if m else ""
+        else:
+            text = unquote(at.rpartition("/")[2])
+    return text if text.strip() and len(text) <= MAX_ID and text.isprintable() else None
 
 
 def _values(data: Any, keys: list[str]) -> list[Any]:

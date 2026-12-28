@@ -361,6 +361,23 @@ reconcile:
   answer: {field: status, done: [completed]}                                      # in the call's own answer
 ```
 
+**If the tool can be asked only by the number it gave the work**, say where its answer has it:
+
+```yaml
+reconcile:
+  tool: get_job                                     # path: /jobs/{job_id}
+  args_from_answer: {job_id: job.id}                # or header:location, header:operation-location
+  found: id
+  status: {field: status, done: [succeeded], failed: [failed, canceled]}
+```
+
+- Of an address (`https://api.example/v2/jobs/J1000?sig=…`) only the id is taken. The gateway does not go where an answer sends it.
+- If the answer was lost, so was the number, and a person has to look. Prefer `args` with your own key where the tool takes one.
+- **Try the lookup once with a made-up value.** It must find nothing. An API that ignores a parameter it does not know gives everybody's records, and the gateway
+  would sign "took effect" for work of somebody else.
+
+For both ways:
+
 - Every answer that does not say one of `done` is followed. States are compared as text; for `done: true` write `["true"]`.
 - The agent gets the tool's answer. Over MCP, which has no status codes, a sentence is added to a 202: that the tool accepted the call
   and has not said that it is done. **Over HTTP your code gets the 202: tell the model in words.** With the code alone a real model told the customer

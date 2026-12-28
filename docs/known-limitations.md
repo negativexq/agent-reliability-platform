@@ -92,8 +92,9 @@ Stated plainly so nobody mistakes them for features.
   gateway then knows of the first try only from its answer, and says at most that it may have been carried out. With a lookup the
   agent hears `already_done`.
 - **Work that a tool only accepted (202) is followed only if its `reconcile` names the final states**
-  ([ADR-0051](adr/0051-work-that-is-done-later.md)). It is looked up by the call's own arguments, not by an id from
-  the answer, and not through the tasks of MCP. A final state is final: a refund taken back days later is not seen.
+  ([ADR-0051](adr/0051-work-that-is-done-later.md)). It is looked up by the call's own arguments or by the number in
+  the tool's answer, and not through the tasks of MCP. With the number only, a call whose answer was lost cannot be looked up. A status page that says "done" by its
+  status code or a redirect is not read. A final state is final: a refund taken back days later is not seen.
 - **The authorities an upstream's certificate is checked against are read once**, at the first call. A
   changed `SSL_CERT_FILE` counts after a restart of the gateway.
 - **A fact is not found under an id with a `/` in it**, such as `2026/1001`. Every call that needs it is refused, and the reason names the

@@ -28,6 +28,16 @@ It applies to a tool whose `reconcile` has a `status` (the final states), when
 - it answers with 202, or
 - its answer does not say `done` where the new `reconcile.answer` says to look. For APIs that answer 200, and for MCP tools.
 
+**By the number the tool gave the work** (`args_from_answer`, added the same day). Many tools take no key of the caller. They answer "accepted, your job is
+J1000" and can be asked by that number only. It is in the answer (`job.id`), or at the end of an address in a header, as with
+[Azure Maps](https://learn.microsoft.com/en-us/azure/azure-maps/creator-long-running-operation-v2) (`header:operation-location`).
+
+- **The gateway never goes to an address from an answer.** Whoever writes the answer would choose where the gateway sends its credentials. It takes the id out of the
+  address, where the path of the configured lookup has it, and asks the configured lookup. An address with another path gives no id.
+- Without a usable number (missing, empty, several, not text) nothing is looked up. The call stays open and the log says why.
+- **A lost answer had the number in it.** Then only a person can find out. If the tool also takes a key of yours, use `args`: that works in both cases.
+- A lookup is refused at the start when its route does not pass on what it is given. Such a query would find what others did.
+
 **What does not decide.** A state nobody named, a lookup that fails, and *an empty lookup*. After a lost answer "nothing there" means
 that the call never arrived. After an accepted one it can be a slow queue, or a job that was deleted, so it stays open and a person is asked.
 
@@ -73,6 +83,8 @@ Then the awkward cases, taken from the guides of [Azure](https://learn.microsoft
 | It fails, the agent sends it again, it is done | no effect, then took effect | 5 of 5 |
 | It is done and taken back later | took effect | 5 of 5, see below |
 
+- **By the number from the answer**, 10 kinds of answers, five times each, with the gateway killed while all were open: 50 of 50 right. In the body, in a header with a full or
+  a short address, done, failed; and left open where there was no number, an address of another path, a path instead of a number, a lost answer or a redirect at the end.
 - **Killed** with 20 calls open: all 20 decided right after the restart. Killed four times with calls in flight: 160 sent, 90 at the
   bank, each of those signed, none wrong.
 - **A real MCP server** (streamable HTTP) that says its state in its result, structured or as text, with the gateway killed in
@@ -103,7 +115,9 @@ On the way five faults were found and fixed:
   answer over MCP, where the code would be lost. With it: 0 of 18. Over HTTP the agent's code gets the 202 and has to pass it on.
 - A tool that answers 202 and has no `status` in its `reconcile` is not followed. The gateway names it once in its log.
 - **What is final stays final.** A refund that the bank takes back days later is not seen: the gateway does not look again.
-- The lookup uses the call's own arguments, such as its idempotency key. An id that only the answer has (`job_id`) cannot be used yet.
+- A status page that says "done" only with its status code (202 until then, or a redirect to the result) is not read: the lookup's answer has to have the state in it.
+  Such a call stays open and a person is asked.
+- A repeated call to a tool that is asked by its number hears "may have been carried out", also once the work is done: before its answer there is no number to ask by.
 - [Tasks of MCP](https://modelcontextprotocol.io/extensions/tasks) are not followed. A tool that says its state in its result is.
 - An evaluation run waits 10 seconds for the outcome, like for every receipt. Work that takes longer leaves its result inconclusive.
 - `claimed_action` passes once the work is done, also when the agent said so too early: nobody knows the moment it was done.

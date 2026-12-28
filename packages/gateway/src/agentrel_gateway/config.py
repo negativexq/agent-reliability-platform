@@ -124,6 +124,10 @@ class ApprovalLookup(_Strict):
     id_arg: str = "approval_id"
 
 
+HEADER = "header:"
+PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")  # in a route's path
+
+
 class LookupStatus(_Strict):
     """Where a lookup's answer says how far the call has come. What is in neither list is not decided yet, so
     a state the operator forgot does not become a yes or a no."""
@@ -152,11 +156,14 @@ class Reconcile(_Strict):
     """How the gateway asks the system of record what became of a call whose answer it never
     saw (it stopped after sending it, or the connection was lost), or whose answer only said that the work
     was accepted. Looked up with another tool, by values of the call's own arguments, typically its
-    idempotency key."""
+    idempotency key, or by the number the tool gave the work in its answer."""
 
     # a route, or a tool of an MCP server that the policy's `labels` say only reads
     tool: str
-    args: dict[str, str] = Field(min_length=1)  # the lookup's argument -> the call's argument
+    args: dict[str, str] = {}  # the lookup's argument -> the call's argument
+    # the lookup's argument -> where the call's answer has it: `job.id`, or `header:location`. Of an address
+    # only the id is taken; the gateway never goes where an answer sends it
+    args_from_answer: dict[str, str] = {}
     # the field of the lookup's answer that is non-empty exactly when the call took effect; a
     # 404 answer counts as empty, an answer without the field decides nothing
     found: str
@@ -172,6 +179,14 @@ class Reconcile(_Strict):
     def _final_states(self) -> "Reconcile":
         if self.answer is not None and self.status is None:
             raise ValueError("reconcile: `answer` needs `status`, or a record that is there would mean done")
+        if not self.args and not self.args_from_answer:
+            raise ValueError("reconcile: say with `args` or `args_from_answer` what the lookup asks for")
+        if both := set(self.args) & set(self.args_from_answer):
+            raise ValueError(f"reconcile: {sorted(both)} is in `args` and in `args_from_answer`")
+        if self.args_from_answer and self.status is None:
+            raise ValueError("reconcile: `args_from_answer` needs `status`: only accepted work has an answer")
+        if not all(w.removeprefix(HEADER).strip(". ") for w in self.args_from_answer.values()):
+            raise ValueError("reconcile: `args_from_answer` names a field or `header:<name>`")
         return self
 
 
@@ -402,6 +417,19 @@ class GatewayConfig(_Strict):
             if secret := set(spec.reconcile.args.values()) & set(spec.secret_args):
                 # their values would be kept on disk until the call is reconciled
                 raise ValueError(f"tool {name!r}: reconcile cannot use secret arguments {sorted(secret)}")
+            given = {*spec.reconcile.args, *spec.reconcile.args_from_answer}
+            if isinstance(lookup := every[spec.reconcile.tool], Route):
+                in_path = set(PLACEHOLDER.findall(lookup.path))
+                unused = given - in_path - set(lookup.query.values())
+                if (unused and lookup.body != "arguments") or in_path - given:
+                    # a value the route does not pass on asks for nothing: it would find what others did
+                    raise ValueError(
+                        f"tool {name!r}: reconcile gives {sorted(given)}, and the route "
+                        f"{spec.reconcile.tool!r} takes {sorted(in_path | set(lookup.query.values()))}"
+                    )
+            from_headers = [w for w in spec.reconcile.args_from_answer.values() if w.startswith(HEADER)]
+            if from_headers and isinstance(spec, McpTool):
+                raise ValueError(f"tool {name!r}: the answer of an MCP tool has no {from_headers[0]!r}")
         if self.subject is not None and (no := [a.credential_id for a in self.agents if not a.actor]):
             # a token issued to one agent must not be taken from another
             raise ValueError(f"with `subject`, every agent needs its `actor`: {', '.join(no)}")
