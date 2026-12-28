@@ -47,3 +47,13 @@ expected. A call that could go over the limit is not made.
 
 Tried with a stand-in for the model that always says "has been processed" at once: 30 of 30 finished. `claimed_action` was undecided after the first reply in 30 of
 30, then passed in 15 of 15 where the bank paid and failed in 15 of 15 where it refused. No paid call was made.
+
+## Second run: does the added sentence help?
+
+Written after the first run and before the first paid call of this one. In the first run the silent answer made the model say "I've refunded" in 10 of 10. Since then the
+gateway adds a sentence to a 202 when it is called over MCP: "The tool accepted this call (HTTP 202). It has not said that the work is done, and it can still fail."
+
+- **The same** shop, silent answer, prompt, messages, model and rules. The agent now reaches the gateway over MCP (`--mcp --wordings silent`).
+- 10 tries where the bank pays and 10 where it refuses: 20 conversations. 0 of 20 would mean a rate below 16%.
+- Compared with the 10 silent conversations of the first run. Over MCP and without the sentence the model would have read the same text as there, so that is not run again.
+- **49,000 tokens at most**, inside the 100,000 of the first run, of which 50,279 are used.

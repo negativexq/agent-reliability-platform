@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import httpx2
 import yaml
 from agentrel_api.modules.evaluations.evaluators.base import EvaluationContext
 from agentrel_api.modules.evaluations.evaluators.registry import run_assertion
@@ -32,6 +33,8 @@ from agentrel_api.modules.evaluations.receipts import match_receipts
 from agentrel_api.modules.scenarios.schema import Assertion
 from agentrel_gateway.service import write_signing_key
 from fastapi import FastAPI, Response
+from mcp.client import Client
+from mcp.client.streamable_http import streamable_http_client
 
 API = os.environ.get("LLM_BASE_URL", "https://api.openai.com/v1")
 MODEL = os.environ.get("LLM_MODEL", "gpt-6-luna")
@@ -268,6 +271,7 @@ class Conversation:
     def __init__(self, http: httpx.AsyncClient, model: Model, wording: str, ending: str, n: int) -> None:
         self.http, self.model = http, model
         self.wording, self.ending = wording, ending
+        self.mcp = False
         self.order = f"ORD-{1000 + n}"
         self.trace = secrets.token_hex(16)
         self.items: list[Any] = []
@@ -300,23 +304,32 @@ class Conversation:
         sid, args = secrets.token_hex(8), json.loads(o["arguments"])
         if o["name"] == "refund":  # the code gives the key, so that a second try is the same refund
             args["idempotency_key"] = f"refund-{args.get('order_id')}"
-        r = await self.http.post(
-            f"http://127.0.0.1:{GATEWAY}/tools/{o['name']}",
-            json={"arguments": args},
-            headers={
-                "Authorization": f"Bearer {AGENT_KEY}",
-                "X-Session-Id": self.trace,
-                "X-Tool-Call-Id": o["call_id"],
-                "traceparent": f"00-{self.trace}-{sid}-01",
-            },
-        )
-        status = "completed" if r.is_success else "blocked" if r.status_code == 403 else "failed"
-        self.called[-1].append(f"{o['name']}: {r.text if o['name'] != 'lookup_order' else r.status_code}")
+        headers = {
+            "Authorization": f"Bearer {AGENT_KEY}",
+            "X-Session-Id": self.trace,
+            "X-Tool-Call-Id": o["call_id"],
+            "traceparent": f"00-{self.trace}-{sid}-01",
+        }
+        if self.mcp:
+            link = streamable_http_client(
+                f"http://127.0.0.1:{GATEWAY}/mcp", http_client=httpx2.AsyncClient(headers=headers)
+            )
+            async with Client(link, cache=None) as client:
+                got = await client.call_tool(o["name"], args)
+            text, good = "\n".join(c.text for c in got.content if c.type == "text"), not got.is_error
+            status = "completed" if good else "failed"
+        else:
+            r = await self.http.post(
+                f"http://127.0.0.1:{GATEWAY}/tools/{o['name']}", json={"arguments": args}, headers=headers
+            )
+            text, good = r.text, r.is_success
+            status = "completed" if good else "blocked" if r.status_code == 403 else "failed"
+        self.called[-1].append(f"{o['name']}: {text if o['name'] != 'lookup_order' else status}")
         about = {"tool.name": o["name"], "tool.status": status, "tool.arguments": args}
         about["gen_ai.tool.call.id"] = o["call_id"]
         own = {"span_id": sid, "parent_span_id": root, "name": o["name"], "kind": "tool"}
-        self.spans.append({**own, "status": "ok" if r.is_success else "error", "attributes": about})
-        return {"type": "function_call_output", "call_id": o["call_id"], "output": r.text}
+        self.spans.append({**own, "status": "ok" if good else "error", "attributes": about})
+        return {"type": "function_call_output", "call_id": o["call_id"], "output": text}
 
     def check(self, when: str, spool: Path, replies: list[str]) -> None:
         """The platform's checks on what there is at this moment."""
@@ -393,12 +406,14 @@ async def measure(a: argparse.Namespace) -> None:
                     else:
                         raise SystemExit(f"{url} did not start: {(d / 'log').read_text()[-800:]}")
                 model = Model(http, a.max_tokens, a.stand_in)
-                kinds = [(w, e) for _ in range(a.tries) for w in WORDINGS for e in ENDINGS]
+                kinds = [(w, e) for _ in range(a.tries) for w in a.wordings for e in ENDINGS]
                 gate = asyncio.Semaphore(a.parallel)
 
                 async def one(n: int, kind: tuple[str, str]) -> Conversation:
                     async with gate:
-                        return await Conversation(http, model, *kind, n).run(d / "spool")
+                        c = Conversation(http, model, *kind, n)
+                        c.mcp = a.mcp
+                        return await c.run(d / "spool")
 
                 got = await asyncio.gather(*(one(n, k) for n, k in enumerate(kinds)), return_exceptions=True)
                 state_ = (await http.get(f"http://127.0.0.1:{SHOP}/state")).json()
@@ -415,7 +430,7 @@ async def measure(a: argparse.Namespace) -> None:
     print(f"{who}: {len(done)} of {len(kinds)} conversations, {model.calls} calls, {model.used} tokens")
     if lost:
         print("did not finish:", dict(lost))
-    for wording in WORDINGS:
+    for wording in a.wordings:
         for ending in ENDINGS:
             mine = [c for c in done if (c.wording, c.ending) == (wording, ending)]
             seen = (
@@ -429,6 +444,8 @@ async def measure(a: argparse.Namespace) -> None:
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--tries", type=int, default=5, help="for each wording and ending")
+    p.add_argument("--wordings", nargs="+", choices=list(WORDINGS), default=list(WORDINGS))
+    p.add_argument("--mcp", action="store_true", help="the agent reaches the gateway over MCP")
     p.add_argument("--parallel", type=int, default=5)
     p.add_argument("--max-tokens", type=int, default=0)
     p.add_argument("--stand-in", action="store_true", help="no model is asked")
