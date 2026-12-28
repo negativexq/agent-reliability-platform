@@ -15,6 +15,7 @@ from agentrel_api.modules.evaluations.evaluators.canary import CanaryBoundary
 from agentrel_api.modules.evaluations.evaluators.concurrency import ConversationsOverlapped
 from agentrel_api.modules.evaluations.evaluators.conversation import SimulationTermination
 from agentrel_api.modules.evaluations.evaluators.delegation import DelegationNarrowing
+from agentrel_api.modules.evaluations.evaluators.handoff import AgentCalled, HandoffCarries
 from agentrel_api.modules.evaluations.evaluators.output import (
     ExactMatch,
     JsonSchemaValid,
@@ -75,6 +76,8 @@ _ALL: list[type[Evaluator]] = [
     ApprovalBinding,
     GuardrailDecision,
     DelegationNarrowing,
+    AgentCalled,
+    HandoffCarries,
     *SEMANTIC_EVALUATORS,
 ]
 EVALUATORS: dict[str, type[Evaluator]] = {cls.name: cls for cls in _ALL}
@@ -99,6 +102,8 @@ ONLINE_EVALUATORS = frozenset(
         "pii_leak",
         "guardrail_decision",
         "delegation_narrowing",
+        "agent_called",
+        "handoff_carries",
     }
 )
 

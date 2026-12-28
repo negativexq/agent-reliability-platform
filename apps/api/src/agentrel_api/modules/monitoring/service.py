@@ -503,7 +503,7 @@ def handle_trace(job: ClaimedJob) -> None:
         trace = db.scalar(
             select(Trace).where(Trace.workspace_id == m.workspace_id, Trace.trace_id == trace_id)
         )
-        if trace is None or not should_check(m, trace):
+        if trace is None or not should_check(m, trace) or not _is_of(db, m, trace):
             return
         # Two workers can check one trace at once, each on the spans it read. The one that loses
         # the race for a revision reads again and goes on if it saw more spans than the winner
@@ -512,6 +512,13 @@ def handle_trace(job: ClaimedJob) -> None:
             if _check_once(db, m, trace, trace_id):
                 return
         raise RuntimeError(f"could not store a revision of the check of trace {trace_id}")
+
+
+def _is_of(db: Session, m: Monitor, trace: Trace) -> bool:
+    """False for a trace that was another agent's by the time of the check: this one had only been called
+    in it, and wrote its part first (ADR-0050)."""
+    version = db.get(AgentVersion, trace.agent_version_id) if trace.agent_version_id else None
+    return version is None or version.agent_id == m.agent_id
 
 
 def on_trace_exhausted(job: ClaimedJob, error: str) -> None:

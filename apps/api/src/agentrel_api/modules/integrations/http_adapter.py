@@ -82,12 +82,15 @@ class TraceConfig(BaseModel):
     `traceparent` it received. The execution waits for them up to `wait_seconds`: it stops
     when every turn has the agent's span under it and no parent is missing, or, for an agent
     whose spans do not hang under the turns, once none has arrived for `quiet_seconds` (keep it
-    above the exporter's batch interval; OpenTelemetry's default is 5 s)."""
+    above the exporter's batch interval; OpenTelemetry's default is 5 s). `several_programs`: agents
+    it calls run elsewhere and export their part themselves. Nothing in a trace says that a part of it
+    is still to come, so the execution then always waits until none has arrived for `quiet_seconds`."""
 
     model_config = ConfigDict(extra="forbid")
     source: Literal["response", "ingest"] = "response"
     wait_seconds: float = Field(default=15, gt=0, le=60)
     quiet_seconds: float = Field(default=6, gt=0, le=30)
+    several_programs: bool = False
 
 
 class ModelProxyConfig(BaseModel):

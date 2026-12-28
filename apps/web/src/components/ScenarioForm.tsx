@@ -431,6 +431,9 @@ const PARAM_TEXT: Record<string, [string, string?]> = {
   "canary_boundary.allowed": ["It may be seen in", "for the reader; does not change the result"],
   "conversations_overlapped.check": ["From this tool", "the one that looks, e.g. lookup_order; empty: the first call"],
   "conversations_overlapped.write": ["To this tool", "the one that acts, e.g. execute_refund; empty: the last call"],
+  agent: ["Agent", "its name in the trace, e.g. refund-agent"],
+  "agent_called.min": ["At least", "empty: once"], "agent_called.max": ["At most", "0: this agent must not get the work"],
+  "handoff_carries.values": ["What it must be told", "e.g. ORD-200, 15000"],
   approvals: ["Approval records"], link: ["Field linking a record to its approval"], bound_fields: ["Fields the approval must match"],
   stage: ["Checked at"], outcomes: ["Expected decisions"], rule: ["Guardrail rule", "optional"],
   judge: ["Judge", "empty uses the default judge"], rubric: ["What a good answer does"], threshold: ["Pass score", "empty uses the judge's pass mark"], reference: ["Reference answer", "optional"],
@@ -475,6 +478,8 @@ const CHECK_HELP: Record<string, string> = {
   conversations_overlapped: "Passes when two conversations were at work on the data at the same time. A try where they missed each other is inconclusive, since nothing raced. Added by itself when you leave it out.",
   approval_binding: "Checks that every approval matches exactly the action it allowed.",
   guardrail_decision: "Checks what the runtime guardrail decided.",
+  agent_called: "Passes when this agent did part of the work. At most 0 means that it must not get any, a higher limit stops agents that keep passing the work on.",
+  handoff_carries: "Passes when the agent that got the work was also told these values. Fails when they were lost on the way.",
   delegation_narrowing: "Reads the tool gateway's signed receipts. Fails when a sub-agent called with a right the agent before it did not have; inconclusive when no call was delegated or the receipts are incomplete.",
   llm_judge: "An LLM judge grades the conversation against your rubric.",
 };

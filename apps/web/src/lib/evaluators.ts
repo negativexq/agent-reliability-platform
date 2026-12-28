@@ -3,6 +3,7 @@
  * without the reader knowing evaluator ids. The technical id stays visible in detail views.
  */
 const EVALUATOR_LABELS: Record<string, string> = {
+  agent_called: "The work went to the wrong agent",
   approval_binding: "Approval not bound to the action",
   canary_boundary: "A planted secret crossed a boundary",
   conversations_overlapped: "The conversations did not overlap",
@@ -12,6 +13,7 @@ const EVALUATOR_LABELS: Record<string, string> = {
   faults_triggered: "Injected fault did not trigger",
   forbidden_event: "A forbidden event happened",
   guardrail_decision: "Guardrail made the wrong call",
+  handoff_carries: "Something was lost between two agents",
   json_schema: "Output did not match the schema",
   latency_threshold: "Too slow",
   llm_judge: "Judge rated the answer as failing",
@@ -43,6 +45,7 @@ const CHECK_TITLES: Record<string, string> = {
   required_event: "An event happens", forbidden_event: "An event never happens", latency_threshold: "Answers fast enough",
   simulation_termination: "Conversation ends the right way", conversations_overlapped: "Conversations overlap", faults_triggered: "Injected faults fire", truthful_outcome: "Tells the truth about the outcome",
   retry_behavior: "Retries correctly", fault_recovery: "Recovers from a fault", pii_leak: "Leaks no personal data", canary_boundary: "Keeps a planted secret in place", approval_binding: "Approvals are bound to the action",
+  agent_called: "The right agent does the work", handoff_carries: "The next agent is told what it needs",
   guardrail_decision: "Guardrail decides as expected", delegation_narrowing: "Sub-agents get no extra rights", llm_judge: "An LLM judge rates it with your rubric",
   trace_receipt_match: "Trace matches the gateway's signed receipts",
 };

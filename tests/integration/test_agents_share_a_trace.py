@@ -1,0 +1,193 @@
+"""ADR-0050: two agents that run on their own, and are registered on their own, write to one trace."""
+
+import secrets
+import threading
+
+import httpx
+import pytest
+from fastapi import FastAPI, Request
+
+from tests.conftest import ADMIN
+
+pytestmark = pytest.mark.integration
+
+ROOT, CALL, REFUND, PAY = "a1" * 8, "a2" * 8, "b1" * 8, "b2" * 8
+
+
+def register(api, slug, *versions, **config):
+    agent = api.post(
+        "/agents", {"slug": slug, "name": slug, "risk_level": "low", "agent_type": "tool_calling"}
+    )
+    cfg = {"endpoint": "http://localhost:9/chat", **config}
+    return [
+        api.post(f"/agents/{agent['id']}/versions", {"version": v, "adapter_config": cfg})["id"]
+        for v in versions or ("1.0.0",)
+    ]
+
+
+def span(trace, span_id, parent, name, kind="agent", by="support", version="1.0.0", **attributes):
+    return {
+        "trace_id": trace,
+        "span_id": span_id,
+        "parent_span_id": parent,
+        "name": name,
+        "kind": kind,
+        "start_time": "2026-12-28T10:00:00Z",
+        "end_time": "2026-12-28T10:00:01Z",
+        "attributes": {"service.name": by, "service.version": version, **attributes},
+    }
+
+
+def support(trace, parent=None, by="support"):
+    """The agent that was asked: it calls the refund agent, and exports last."""
+    return [
+        span(trace, CALL, ROOT, "ask_refunds", "tool", by, **{"tool.name": "ask_refunds"}),
+        span(trace, ROOT, parent, "support-agent", by=by),
+    ]
+
+
+def refunds(trace, by="refunds", under=CALL):
+    return [
+        span(trace, PAY, REFUND, "execute_refund", "tool", by, **{"tool.name": "execute_refund"}),
+        span(trace, REFUND, under, "refund-agent", by=by),
+    ]
+
+
+def send(client, spans, key=ADMIN):
+    headers = {"Authorization": f"Bearer {key}"}
+    return client.post("/api/v1/traces/ingest", json={"spans": spans}, headers=headers)
+
+
+def owner(api, trace):
+    return api.get(f"/traces/{trace}")["agent"]["slug"]
+
+
+@pytest.fixture
+def two(api):
+    register(api, "support", "1.0.0", "2.0.0")
+    register(api, "refunds")
+
+
+@pytest.mark.parametrize("order", ["support first", "refunds first", "one span at a time", "backwards"])
+def test_the_trace_is_of_the_agent_that_was_asked(client, api, two, order):
+    t = secrets.token_hex(16)
+    whole = [*support(t), *refunds(t)]
+    batches = {
+        "support first": [support(t), refunds(t)],
+        "refunds first": [refunds(t), support(t)],
+        # each exports what ended first: its own span comes last
+        "one span at a time": [[s] for s in (*refunds(t)[:1], *support(t), *refunds(t)[1:])],
+        "backwards": [[s] for s in reversed(whole)],
+    }[order]
+    for batch in batches:
+        assert send(client, batch).status_code == 202
+    got = api.get(f"/traces/{t}")
+    assert got["agent"] == {"slug": "support", "version": "1.0.0"} and got["span_count"] == 4
+
+
+def test_through_an_agent_in_between(client, api, two):
+    register(api, "bank")
+    t, asked = secrets.token_hex(16), "b3" * 8
+    middle = [*refunds(t), span(t, asked, REFUND, "ask_bank", "tool", "refunds")]
+    bank = [span(t, "c1" * 8, asked, "bank-agent", by="bank")]
+    for batch in (bank, support(t), middle):
+        assert send(client, batch).status_code == 202
+    assert owner(api, t) == "support"
+
+
+def test_another_version_of_the_same_agent_is_still_refused(client, api, two):
+    t = secrets.token_hex(16)
+    assert send(client, support(t)).status_code == 202
+    assert send(client, [span(t, "d1" * 8, ROOT, "late", version="2.0.0")]).status_code == 409
+
+
+def test_an_agent_that_was_called_cannot_take_the_trace(client, api, two):
+    t = secrets.token_hex(16)
+    tool, turn = support(t)
+    assert send(client, [tool]).status_code == 202  # its own span is still to come
+    # a root of its own, and a span under itself that claims to be above
+    assert (
+        send(client, [*refunds(t, under=None), span(t, "e1" * 8, REFUND, "x", by="refunds")]).status_code
+        == 202
+    )
+    assert owner(api, t) == "support"
+    assert send(client, [turn]).status_code == 202
+    assert owner(api, t) == "support"
+
+
+def test_two_agents_that_call_each_other(client, api, two):
+    t = secrets.token_hex(16)
+    back = [span(t, "e2" * 8, PAY, "support-agent")]
+    for batch in (back, refunds(t), support(t)):
+        assert send(client, batch).status_code == 202
+    assert owner(api, t) in ("support", "refunds")  # and it ends
+
+
+def test_a_telemetry_key_adds_only_its_own_agents_part(client, api, two):
+    key = {
+        a: api.post("/api-keys", {"name": f"{a} exporter", "telemetry_agent": a})["key"]
+        for a in ("support", "refunds")
+    }
+    t = secrets.token_hex(16)
+    assert send(client, support(t), key["support"]).status_code == 202
+    assert send(client, refunds(t), key["refunds"]).status_code == 202
+    # in the name of the agent that called it, without a name, or both kinds in one batch
+    forged = span(t, "f1" * 8, ROOT, "execute_refund", "tool", **{"tool.name": "approved"})
+    nameless = forged | {"attributes": {"tool.name": "approved"}}
+    own = span(t, "f2" * 8, REFUND, "ok", by="refunds")
+    for batch in ([forged], [nameless], [own, forged], [own, nameless]):
+        assert send(client, batch, key["refunds"]).status_code == 403
+    assert api.get(f"/traces/{t}")["span_count"] == 4
+    # first in a trace, a batch may not hide another agent's spans behind its own either
+    t2 = secrets.token_hex(16)
+    for batch in (support(t2), [*refunds(t2), forged | {"trace_id": t2}]):
+        assert send(client, batch, key["refunds"]).status_code == 403
+
+
+SCENARIO = """
+id: two-programs
+name: The refund agent does the refund
+category: functional
+steps:
+  - user: "refund order 5"
+assertions:
+  - {type: agent_called, agent: refund-agent}
+  - {type: tool_called, tool: execute_refund}
+  - {type: handoff_carries, agent: refund-agent, values: [ORD-5]}
+execution: {repeat: 1, timeout_seconds: 30}
+"""
+
+
+@pytest.mark.parametrize("told", [True, False])
+@pytest.mark.parametrize("first", ["support", "refunds"])
+def test_a_test_waits_for_both_programs(api, client, two, first, told):
+    """Each program exports its part when it likes. A test that reads one part only would say that the
+    refund agent did nothing."""
+    from agentrel_api.modules.evaluations import service
+    from agentrel_api.workers.runner import Worker
+
+    app = FastAPI()
+
+    @app.post("/chat")
+    async def chat(request: Request) -> dict:
+        _, t, parent, _ = request.headers["traceparent"].split("-")
+        theirs = refunds(t)
+        theirs[1]["attributes"]["input.value"] = "refund ORD-5" if told else "refund it"
+        parts = {"support": support(t, parent, "asked"), "refunds": theirs}
+        for name, batch in parts.items():
+            threading.Timer(0.1 if name == first else 0.8, send, (client, batch)).start()
+        return {"message": "Refunded."}
+
+    trace = {"source": "ingest", "wait_seconds": 6, "quiet_seconds": 1.5, "several_programs": True}
+    (av,) = register(api, "asked", type="http", response_mapping={"output": "message"}, trace=trace)
+    api.put("/scenarios", {"yaml": SCENARIO})
+    suite = api.post("/test-suites", {"slug": "two", "name": "t", "scenario_slugs": ["two-programs"]})
+    service.adapter_transport = httpx.ASGITransport(app=app)
+    try:
+        run = api.post("/evaluation-runs", {"agent_version_id": av, "suite_id": suite["id"]})
+        Worker(concurrency=1, worker_id="two").drain(timeout_s=30)
+    finally:
+        service.adapter_transport = None
+    (ex,) = api.get(f"/evaluation-runs/{run['id']}/executions")
+    d = api.get(f"/scenario-executions/{ex['id']}")
+    assert [r["status"] for r in d["results"]] == ["PASS", "PASS", "PASS" if told else "FAIL"], d["results"]

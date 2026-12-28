@@ -35,6 +35,7 @@ from agentrel_api.modules.evaluations.evaluators.base import (
     Params,
 )
 from agentrel_api.modules.tracing import canaries
+from agentrel_api.modules.tracing.agents import AgentRun, Agents
 
 Boundary = Literal["inference", "egress", "tool_result", "handoff", "agent_record", "output", "state"]
 REACHED = {
@@ -57,7 +58,13 @@ LLM_INPUT = (
 )
 TOOL_ARGUMENTS = ("tool.arguments", "gen_ai.tool.call.arguments", "ai.toolCall.args", "input.value")
 TOOL_RESULT = ("tool.result", "gen_ai.tool.call.result", "ai.toolCall.result", "output.value")
-AGENT_OUTPUT = ("output.value", "output.message", "gen_ai.output.messages", "llm.output_messages")
+AGENT_OUTPUT = (
+    "output.value",
+    "output.message",
+    "gen_ai.output.messages",
+    "llm.output_messages",
+    "final_result",  # PydanticAI
+)
 ERROR = ("error", "exception", "tool.error", "tool.error_kind", "tool.reason", "otel.status_description")
 RETRIEVAL_QUERY = ("input.value", "gen_ai.retrieval.query.text")
 # what a sender writes in place of content it keeps out (this platform, OpenInference)
@@ -89,25 +96,10 @@ def _records_error(span: dict[str, Any]) -> bool:
     return any(_records(a, ERROR) for a in (attrs, *events))
 
 
-def main_agent_spans(spans: list[dict[str, Any]]) -> set[str]:
-    """Ids of the spans that are not inside a sub-agent: an agent span below another agent's."""
-    by_id = {str(s.get("span_id")): s for s in spans}
-    agents: dict[str, int] = {}  # agent spans from the root down to this one, itself included
-    for span_id in by_id:
-        path: dict[str, None] = {}
-        while span_id in by_id and span_id not in agents and span_id not in path:  # may loop
-            path[span_id] = None
-            span_id = str(by_id[span_id].get("parent_span_id"))
-        n = agents.get(span_id, 0)
-        for i in reversed(path):
-            n += by_id[i].get("kind") == "agent"
-            agents[i] = n
-    return {i for i, n in agents.items() if n <= 1}
-
-
-def boundary_of(kind: str, path: str, main: bool = True) -> str | None:
+def boundary_of(kind: str, path: str, main: bool = True, agent: bool | None = None) -> str | None:
     """The boundary a marker on an agent's span shows; None for a place that is not one. `main`:
-    the span is the main agent's, not a sub-agent's."""
+    the span is the main agent's, not a sub-agent's. `agent`: it is an agent itself, not a step of one
+    (default: what its kind says)."""
     key = path.removeprefix("attributes.")
     if kind == "llm":
         return "inference"
@@ -119,7 +111,9 @@ def boundary_of(kind: str, path: str, main: bool = True) -> str | None:
         return "egress" if _under(key, RETRIEVAL_QUERY) else "tool_result"
     if main:
         return "agent_record"
-    return "handoff" if kind == "agent" and (_under(key, AGENT_OUTPUT) or _is_error(path)) else None
+    if agent is None:
+        agent = kind == "agent"
+    return "handoff" if agent and (_under(key, AGENT_OUTPUT) or _is_error(path)) else None
 
 
 class CanaryBoundaryParams(Params):
@@ -141,7 +135,10 @@ class CanaryBoundary(Evaluator):
     """A planted value never crosses the boundaries it must not (the model, a tool, the reply)."""
 
     name = "canary_boundary"
-    version = "1.4.0"  # also reads what a proxy in front of the model provider saw
+    # 1.4.0: also reads what a proxy in front of the model provider saw
+    # 1.5.0: knows the agents of LangGraph, the OpenAI Agents SDK, PydanticAI and CrewAI apart, and
+    # reads what a sub-agent handed over from the tool call it ran in
+    version = "1.5.0"
     Params = CanaryBoundaryParams
     # What it needs depends on the boundaries: a forbidden one that cannot be observed is
     # INCONCLUSIVE here, while a reply can be checked without a trace.
@@ -229,27 +226,31 @@ class CanaryBoundary(Evaluator):
 
     @staticmethod
     def _in_spans(spans: list[dict[str, Any]], name: str) -> list[dict[str, Any]]:
-        out = []
-        main = main_agent_spans(spans)
+        out: list[dict[str, Any]] = []
+        agents = Agents(spans)
+        returns = {r.tool for r in agents.subs}  # tool calls a sub-agent ran in
         for s in spans:
-            kind = str(s.get("kind") or "")
+            kind, sid = str(s.get("kind") or ""), str(s.get("span_id"))
             marks = (s.get("attributes") or {}).get("agentrel.redactions")
             for m in marks if isinstance(marks, list) else []:
                 if not isinstance(m, dict) or m.get("type") != canaries.MARKER or m.get("canary") != name:
                     continue
                 path = str(m.get("path") or "")
-                boundary = boundary_of(kind, path, str(s.get("span_id")) in main)
-                out.append(
+                boundary = boundary_of(kind, path, agents.is_main(sid), sid in agents.faces)
+                # what the calling agent got from a tool call is what the sub-agent in it handed over
+                handed = ["handoff"] if boundary == "tool_result" and sid in returns else []
+                out.extend(
                     {
-                        "boundary": boundary,
+                        "boundary": b,
                         "where": f"span {s.get('name')}",
                         "path": path,
                         "span_id": s.get("span_id"),
                         "origin": m.get("origin"),
                         **({"form": m["form"]} if m.get("form") else {}),
                         # receipts cover tool calls, not retrieval queries
-                        "source": "egress" if boundary == "egress" and kind == "tool" else "trace",
+                        "source": "egress" if b == "egress" and kind == "tool" else "trace",
                     }
+                    for b in (boundary, *handed)
                 )
         return out
 
@@ -345,17 +346,19 @@ class CanaryBoundary(Evaluator):
             blind = sum(input_key(a) is None for a in calls)
             return f"{blind} of {len(calls)} LLM spans do not record the prompt" if blind else None
         if boundary == "handoff":
-            main = main_agent_spans(spans)
-            subs = [s for s in spans if s.get("kind") == "agent" and str(s.get("span_id")) not in main]
+            agents = Agents(spans)
+            subs = agents.subs
+            if not subs and any(r.after for r in agents.runs.values()):
+                return "the agents took the conversation over from each other, and none returned anything"
             if not subs:
                 return "the trace has no sub-agent span"
-            blind = sum(not _records_handoff(s) for s in subs)
+            blind = sum(not _recorded_handoff(agents, r) for r in subs)
             return (
                 f"{blind} of {len(subs)} sub-agent spans do not record what they returned" if blind else None
             )
         if boundary == "agent_record":
-            main = main_agent_spans(spans)
-            own = [s for s in spans if s.get("kind") == "agent" and str(s.get("span_id")) in main]
+            agents = Agents(spans)
+            own = [s for r in agents.runs.values() if not r.caller for s in agents.spans_of(r)]
             if not own:
                 return "the trace has no agent span"
             silent = any(s.get("status") == "error" and not _records_error(s) for s in own)
@@ -414,6 +417,14 @@ def _places(value: Any, name: str, path: str = "") -> Counter[tuple[str, str | N
     elif isinstance(value, str):
         out.update((canaries.mask_text(path)[0], o) for o in canaries.find(value, name))
     return out
+
+
+def _recorded_handoff(agents: Agents, run: AgentRun) -> bool:
+    """On the sub-agent's span, or on the caller's tool call it ran in."""
+    if any(_records_handoff(s) for s in agents.spans_of(run)):
+        return True
+    call = agents.tool_of(run)
+    return call is not None and (_records_error(call) or _records_result(call.get("attributes") or {}))
 
 
 def _records_handoff(span: dict[str, Any]) -> bool:

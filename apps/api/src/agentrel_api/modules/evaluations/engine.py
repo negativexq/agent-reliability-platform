@@ -517,6 +517,7 @@ async def execute_case(
             trace_cfg.quiet_seconds,
             turn_ids=[s["span_id"] for s in out.spans if str(s["name"]).startswith("agent.turn[")],
             known_ids={s["span_id"] for s in out.spans},
+            several=trace_cfg.several_programs,
         )
         if not agent_spans:
             # Nothing arrived: the tool path was not observed, which is not "no tool was called".
@@ -576,6 +577,7 @@ async def wait_for_ingested(
     *,
     turn_ids: list[str] | None = None,
     known_ids: set[str] | None = None,
+    several: bool = False,
     poll_s: float = 0.25,
 ) -> list[dict[str, Any]]:
     """The spans the agent exported into the trace, once they are all there.
@@ -584,7 +586,8 @@ async def wait_for_ingested(
     has not arrived: a batch exporter sends spans in the order they end, and the agent's span for
     a turn ends after everything it did in that turn. An agent whose spans do not hang under the
     turns is done once no new span has come for `quiet_s` (longer than its exporter's batch
-    interval: OpenTelemetry's default is 5 s), or after `wait_s` in all."""
+    interval: OpenTelemetry's default is 5 s), or after `wait_s` in all. So is one with `several`
+    programs, or whose spans name more than one: what another one did is not missed by any span here."""
     if ingested is None:
         return []
     turns = set(turn_ids or [])
@@ -597,7 +600,9 @@ async def wait_for_ingested(
         now = time.monotonic()
         if len(latest) != len(spans):
             spans, last_change = latest, now
-        if spans and turns and _complete(spans, turns, known):
+        programs = {(s.get("attributes") or {}).get("service.name") for s in spans} - {None}
+        alone = not several and len(programs) < 2
+        if spans and turns and alone and _complete(spans, turns, known):
             return spans
         if (spans and now - last_change >= quiet_s) or now >= deadline:
             return spans

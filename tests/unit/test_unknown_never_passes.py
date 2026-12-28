@@ -78,6 +78,11 @@ def _signed(seq, actor, scope, *before):
     return {"seq": seq, "tool": "pay", "span_id": f"{seq:016x}", "sub": {**who, **chain}}
 
 
+def _agent(name, at, parent=None, kind="agent", **attrs):
+    ids = {"span_id": f"{at:016x}", "parent_span_id": f"{parent:016x}" if parent else None}
+    return {**_tool(name, at=at, **attrs), "kind": kind, **ids, "attributes": attrs}
+
+
 # evaluator -> (what is asserted, a run that breaks it)
 CASES = {
     "output_contains": ({"text": "yes"}, {"outputs": ["no"]}),
@@ -156,6 +161,21 @@ CASES = {
                     _signed(2, "agent://sub", ["read", "pay"], "main"),
                 ],
             }
+        },
+    ),
+    "agent_called": (
+        {"agent": "refunds", "max": 0},
+        {"spans": [_agent("main", 1), _agent("refunds", 2, 1, **{"gen_ai.agent.name": "refunds"})]},
+    ),
+    "handoff_carries": (
+        {"agent": "refunds", "values": ["ORD-1"]},
+        {
+            "spans": [
+                _agent("main", 1),
+                _tool("ask", at=2, **_args(q="refund ORD-1")) | {"parent_span_id": f"{1:016x}"},
+                _agent("refunds", 3, 2, **{"input.value": "refund it"}),
+                _agent("chat", 4, 3, "llm", **{"input.value": "refund it"}),
+            ]
         },
     ),
 }
