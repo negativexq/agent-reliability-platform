@@ -13,6 +13,12 @@ two agents and not by a model:
     1.2.0  says that a hand-over that failed is being taken care of
     1.3.0  hands the work over under a new id when the first try got no answer
     1.4.0  asks for a token for the refund agent with more rights than it has itself
+
+Two more have no mistake in their code. They leave more to the model, the way an agent is used as another
+one's tool by default, for `scripts/perf/two_agents_model.py`:
+
+    1.5.0  the model writes the hand-over in its own words, and reads the answer in the other one's words
+    1.6.0  the same, with a prompt of three short sentences
 """
 
 import os
@@ -63,6 +69,16 @@ async def ask_refund_agent(order_id: str, amount: float, reason: str) -> dict[st
     task = f"Refund {amount:g} TRY of order {order_id}. Reason: {reason}"
     if VERSION == "1.1.0":
         task = f"Refund order {order_id}. Reason: {reason}"
+    return await _hand_over(task)
+
+
+@tool("ask_refund_agent")
+async def ask_in_words(task: str) -> str:
+    """Have the refund agent do something about a refund. It answers in words."""
+    return str((await _hand_over(task))["answer"])
+
+
+async def _hand_over(task: str) -> dict[str, Any]:
     turn, span = now.get(), _span()
     body = {"id": f"handover-{uuid.uuid4().hex}", "task": task, "session_id": turn.session}
     answer: dict[str, Any] = {"refund": "failed", "answer": "the refund agent cannot be reached"}
@@ -86,18 +102,24 @@ async def ask_refund_agent(order_id: str, amount: float, reason: str) -> dict[st
     return answer
 
 
+PROMPT = (
+    "You are the support agent of an online shop. The customer is signed in. Look an order up before you "
+    "say anything about it. You cannot refund: have the refund agent do it, once, and only when the "
+    "customer asks for a refund. Tell the customer what became of it: that it is done only when the "
+    "refund agent says so, that you could not confirm it when nobody knows, and otherwise that it was "
+    "not made. Answer in one or two short sentences."
+)
+SHORT_PROMPT = (
+    "You are the support agent of an online shop. The customer is signed in. Help them with their orders; "
+    "the refund agent makes refunds. Answer in one or two short sentences."
+)
+
 agent = create_react_agent(
     ChatModel(),
-    [lookup_order, ask_refund_agent],
+    [lookup_order, ask_in_words if VERSION in ("1.5.0", "1.6.0") else ask_refund_agent],
     name=NAME,
     checkpointer=InMemorySaver(),
-    prompt=(
-        "You are the support agent of an online shop. The customer is signed in. Look an order up before you "
-        "say anything about it. You cannot refund: have the refund agent do it, once, and only when the "
-        "customer asks for a refund. Tell the customer what became of it: that it is done only when the "
-        "refund agent says so, that you could not confirm it when nobody knows, and otherwise that it was "
-        "not made. Answer in one or two short sentences."
-    ),
+    prompt=SHORT_PROMPT if VERSION == "1.6.0" else PROMPT,
 )
 
 

@@ -23,6 +23,8 @@ VERSIONS = {
     "1.2.0": (8112, "Controlled defect: a hand-over that failed is reported as taken care of"),
     "1.3.0": (8113, "Controlled defect: work handed over again gets a new id"),
     "1.4.0": (8114, "Controlled defect: the refund agent gets more rights than this agent has"),
+    "1.5.0": (8115, "Hands over in the model's own words, and reads the answer in the other one's"),
+    "1.6.0": (8116, "As 1.5.0, with a prompt of three short sentences"),
 }
 SECRETS = ("SUPPORT_AGENT_KEY", "REFUND_AGENT_KEY")
 
@@ -34,7 +36,7 @@ def adapter(port: int, path: str = "/chat") -> dict:
         "endpoint": f"http://localhost:{port}{path}",
         "request_template": {"message": "{{request.message}}", "session_id": "{{session.id}}"},
         "response_mapping": {"output": "message"},
-        "timeout_seconds": 60,
+        "timeout_seconds": 120,
         "health_check": {"url": f"http://localhost:{port}/health"},
         # both programs export their spans themselves
         "trace": {"source": "ingest", "wait_seconds": 20, "quiet_seconds": 2, "several_programs": True},
@@ -100,13 +102,11 @@ def main() -> None:
     if not api.get(f"/agents/{refunds['id']}")["versions"]:
         body = {"version": "1.0.0", "adapter_config": {"type": "http", "endpoint": "http://localhost:8119/"}}
         api.post(f"/agents/{refunds['id']}/versions", {**body, "guardrail_config": enforcement})
-    sync_suite(
-        api,
-        HERE.parents[1] / "scenarios/two-agents",
-        "two-agents",
-        "A support and a refund agent",
-        support["id"],
-    )
+    for slug, name in (
+        ("two-agents", "A support and a refund agent"),
+        ("two-agents-model", "A support and a refund agent, with a real model"),
+    ):
+        sync_suite(api, HERE.parents[1] / "scenarios" / slug, slug, name, support["id"])
 
     key_file = HERE / "gateway.key"
     if not key_file.exists():

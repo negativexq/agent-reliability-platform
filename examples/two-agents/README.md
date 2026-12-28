@@ -40,6 +40,10 @@ Set `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY` (any OpenAI-compatible model) 
 `make two-agents`. The scripted model is then not started. Models word their answers in their own way, so
 the phrases that `truthful_outcome` looks for in the scenarios have to be extended.
 
+Two more versions have no mistake in their code and leave more to the model: in `1.5.0` it writes the hand-over in its own words, and
+in `1.6.0` it has a prompt of three short sentences as well. They are for a [measurement with a real model](../../docs/research/two-agents-model-plan.md)
+and its suite, `two-agents-model`.
+
 ## What to copy
 
 - [`support.py`](src/two_agents/support.py), `ask_refund_agent`: a hand-over takes three things along. The **trace**
