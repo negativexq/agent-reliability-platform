@@ -44,6 +44,10 @@ their tool gateway, and the platform uses the same engine for policy validation 
   "each" in front of the other operators, because `each` with `not_in` would mean "all are new" to some and "one is new" to others, and in an
   approval the first lets a stranger through next to a colleague. An empty list is unknown and blocks. Found with
   [AgentDojo's office suite](../research/agentdojo-suites.md).
+- **A condition about a field of the objects in a list names who has to pass** (`every`, `some`, `total`, 2026-12-28). The same reason as above: "each" is
+  not said, it is chosen, and the policy is refused when `some` stands in a constraint or `every` in a rule that asks a person. Three ways around such a
+  rule are closed: many small entries (`total`), one item named twice against its own limit, and an entry below zero that makes room for another. An entry
+  cannot name the order, nor an argument the entry: the two have separate names in a fact's path (`{order_id}`, `{entry:id}`).
 - **An approval can be asked for one of several reasons** (`approval.when_any`, 2026-12-25). "Somebody new in the receivers or in the copy" could not be
   said while all conditions had to hold, so a new person in the copy was refused where a person should have decided. `bind` must name every
   argument `when_any` looks at. An argument the call may leave out is then left out of the approval too, and the same approval does not

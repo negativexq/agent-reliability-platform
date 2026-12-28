@@ -98,6 +98,8 @@ def _literal(v: Any, where: str) -> str:
 def _condition(c: Constraint, where: str, *, left_out: bool = False) -> tuple[str, str]:
     """When the condition is known to hold, and when it is known not to. Both are false when it
     cannot be told, as in the engine. `left_out`: what an `if_given` condition says without its argument."""
+    if c.field is not None:
+        raise CedarError(f"{where}: Cedar cannot look into the entries of a list ({c.arg}.{c.field})")
     yes, no = _compared(c, where)
     if c.if_given:
         absent = f"!({_has('context.args', c.arg)})"

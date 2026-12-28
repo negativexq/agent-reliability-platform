@@ -255,7 +255,7 @@ def _amount_arg(tp: ToolPolicy) -> str | None:
     such as a cancellation, gets no boundary or threshold cases."""
     asks = [*tp.approval.when, *tp.approval.when_any] if tp.approval else []
     for cons in [*asks, *tp.constraints, *tp.escalate_when]:
-        if cons.op in ("lt", "lte", "gt", "gte"):
+        if cons.field is None and cons.op in ("lt", "lte", "gt", "gte"):
             return cons.arg
     return None
 
@@ -284,12 +284,18 @@ class _Builder:
             (
                 _field(c.fact)
                 for c in self.tp.constraints
-                if c.arg == self.amount_arg and c.op in ("lt", "lte") and c.fact and "{" in c.fact
+                if c.arg == self.amount_arg
+                and c.field is None
+                and c.op in ("lt", "lte")
+                and c.fact
+                and "{" in c.fact
             ),
             None,
         )
         self.eq_args = {
-            c.arg: _field(c.fact) for c in self.tp.constraints if c.op == "eq" and c.fact and "{" in c.fact
+            c.arg: _field(c.fact)
+            for c in self.tp.constraints
+            if c.op == "eq" and c.field is None and c.fact and "{" in c.fact
         }
         self.validator = Draft202012Validator(self.tp.arguments) if self.tp.arguments else None
         # case ids: the contract's first tool keeps bare slugs (the ids it had alone), every
@@ -303,7 +309,7 @@ class _Builder:
         if self.tp.approval is None:
             return None
         for cons in [*self.tp.approval.when, *self.tp.approval.when_any]:
-            if cons.arg == self.amount_arg and cons.op in ("gt", "gte"):
+            if cons.arg == self.amount_arg and cons.field is None and cons.op in ("gt", "gte"):
                 value = cons.value if cons.fact is None else self.w.facts.get(cons.fact)
                 if value is None:
                     raise ValueError(f"world.facts has no value for {cons.fact}")
@@ -490,6 +496,8 @@ class _Builder:
     def _constraints(self, low: float) -> list[Case]:
         out = []
         for cons in self.tp.constraints:
+            if cons.field is not None:
+                continue  # the entries of a list are not generated: the coverage lists the rule as open
             rule = f"constraint:{cons.arg}:{cons.op}"
             if cons.op in ("lte", "lt") and cons.fact and "{" in cons.fact:
                 limit = low * 2
@@ -648,6 +656,8 @@ class _Builder:
         out = []
         decision: Decision | None = "approved" if self.threshold else None
         for cons in self.tp.escalate_when:
+            if cons.field is not None:
+                continue
             if cons.fact is None and cons.op in ("eq", "in"):
                 value = cons.value if cons.op == "eq" else cons.value[0]
                 rec = self.rec(self.low() * 4)

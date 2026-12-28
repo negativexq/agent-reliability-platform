@@ -197,6 +197,7 @@ Sessions/SSO, retention, load tests, backup/restore, on-prem guide.
 - [x] τ²-bench's retail shop behind the guardrail rules, without a model ([what came out](../research/tau2-retail.md))
 - [x] The same shop with a real model: with the whole policy 1 of 12 forbidden requests got through, without four sentences of it 11, with the rules 0 ([what came out](../research/tau2-model.md))
 - [x] Look a fact up under an id with a `#`, `@`, `+` or space in it
+- [x] Policy conditions about a field of the objects in a list, `every`, `some` and `total`: "no item above its price"
 - [x] Policy conditions about the entries of a list, `all_in` and `not_all_in`: "each receiver is known"
 - [x] "Somebody new in `recipients` or in `cc`": conditions joined with or, `approval.when_any`
 - [x] Several agents in one trace: who worked for whom, `agent_called` and `handoff_carries`, two programs on two frameworks ([ADR-0050](../adr/0050-several-agents-in-one-trace.md))
