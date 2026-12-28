@@ -178,6 +178,8 @@ class ToolCalled(_Traj):
                 arguments=c.arguments,
             )
         detail = f" (observed: {[c.status for c in calls]})" if calls else ""
+        if any(c.reported and c.status == "failed" for c in calls):  # the span the reader sees says otherwise
+            detail += ": the agent's span says completed, the system of record shows that it was not done"
         args = f" with args {p.args}" if p.args else ""
         return self.fail(
             f"{p.tool} not called with status {p.statuses}{args}{detail}",

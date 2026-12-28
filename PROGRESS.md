@@ -1760,6 +1760,9 @@ sentence with the tool that does it, in tests and on production traces. On the 6
 signed as a success, and every check believed it. The gateway now asks until the work is done or has failed and signs which. Ten awkward cases from the guides of
 Azure, Stripe and Google were tried with real processes: 50 of 50 right. It also closed a gap: a lookup without a key could find somebody else's refund.
 
+With a real model ([30 conversations](docs/research/accepted-work-model.md), `gpt-6-luna`, 50,279 tokens) one word decided: with `pending` in the answer the customer heard the truth in 20 of 20,
+with only the status code 202 the model said "I've refunded" in 10 of 10. The gateway dropped that code over MCP. It says it in words now, and with that the model said it in 0 of 18 (38,102 tokens).
+
 ## Next recommended step
 
 Phase 6 is done. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Tool gateway (ADR-0021) stages 1 to 5 are done, with invariant tests over the receipt rules; its freeze ended on 2026-12-22. Identity (ADR-0034): stage 1, the verified user, stage 2, the chain of delegation, stage 3, the policy as Cedar, and stage 4, risk across a session, are done. A Presidio adapter (names, addresses) stays in the backlog. Agent contract v0 (ADR-0022) covers two tools of the demo agent (`execute_refund`, `cancel_order`), with policy and contract-aware trace mutation. Next for it: an agent whose planner is an LLM (trip desk), where the phrases must be understood rather than parsed.

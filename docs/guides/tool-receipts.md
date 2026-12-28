@@ -362,7 +362,10 @@ reconcile:
 ```
 
 - Every answer that does not say one of `done` is followed. States are compared as text; for `done: true` write `["true"]`.
-- The agent gets the tool's answer unchanged. The receipt has the status and `unknown: true`.
+- The agent gets the tool's answer. Over MCP, which has no status codes, a sentence is added to a 202: that the tool accepted the call
+  and has not said that it is done. **Over HTTP your code gets the 202: tell the model in words.** With the code alone a real model told the customer
+  "I've refunded" in [10 of 10 conversations](../research/accepted-work-model.md).
+- The receipt has the status and `unknown: true`.
 - If the lookup finds nothing, that is no "no", unlike after a lost answer: the queue may be slow, or the job deleted.
 - Until it is decided, the checks do not take the call for done: `tool_called`, `claimed_action` and a `tool_order` that needs it
   first are inconclusive. If the work fails, the call counts as failed. `trace_receipt_match` passes then, because the agent reported

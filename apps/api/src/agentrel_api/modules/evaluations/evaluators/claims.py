@@ -160,5 +160,6 @@ class ClaimedAction(Evaluator):
         if so_far:
             c = so_far[-1]
             how = {"blocked": "was refused", "failed": "failed"}.get(c.status, "did not take effect")
-            return f"{c.name} {how}"
+            after = ", as the system of record shows" if c.reported else ""
+            return f"{c.name} {how}{after}"
         return f"{tools} was called only after that" if calls else f"{tools} was never called"

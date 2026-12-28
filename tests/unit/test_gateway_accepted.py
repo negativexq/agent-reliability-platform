@@ -12,9 +12,9 @@ import yaml
 from agentrel_gateway import service
 from agentrel_gateway.config import ConfigError
 
-from tests.unit.test_gateway import CONFIG, call, chain_ok, receipts, run
+from tests.unit.test_gateway import AUTH, CONFIG, call, chain_ok, receipts, run
 from tests.unit.test_gateway_already_done import error, with_status
-from tests.unit.test_gateway_mcp import env, helpdesk, make  # noqa: F401 - fixtures
+from tests.unit.test_gateway_mcp import agent, env, helpdesk, make  # noqa: F401 - fixtures
 from tests.unit.test_gateway_refresh import FRESH, elsewhere, last, refund, start
 
 NOTHING = {"committed": 0, "not_committed": 0, "undecided": 0}
@@ -191,6 +191,38 @@ async def test_without_the_final_states_an_accepted_call_is_not_decided_by_its_r
     again = Bank(gw2, later())
     again.taken = bank.taken
     assert await gw2.reconcile() == {**NOTHING, "undecided": 1}
+
+
+@run
+async def test_what_became_of_it_is_never_signed_before_the_call(env):  # noqa: F811
+    """Signing can take a moment (a vault), and the work can be done by then."""
+    gw, _ = make(env, tools=with_status())
+    await start(gw, "acc-26")
+    bank = Bank(gw, later())
+    bank.status = "completed"
+    sign, rounds = gw._sign, []
+
+    async def slow(body, session, rid):
+        if "reconciles" not in body:
+            rounds.append(await gw.reconcile())
+        return await sign(body, session, rid)
+
+    gw._sign = slow
+    await call(gw, "acc-26", "execute_refund", refund())
+    assert rounds == [{**NOTHING, "undecided": 1}] and gw.health()["unresolved"] == 1
+    assert await gw.reconcile() == {**NOTHING, "committed": 1}
+    chain_ok(gw)
+
+
+@run
+async def test_a_session_that_was_closed_meanwhile_changes_nothing(env):  # noqa: F811
+    gw, bank, _ = await accepted(env, "acc-27")
+    call_id = last(gw)["receipt_id"]
+    assert (await gw.close("acc-27", AUTH)).status == 200
+    bank.status = "completed"
+    assert await gw.reconcile() == {**NOTHING, "committed": 1}
+    assert last(gw)["reconciles"] == call_id
+    chain_ok(gw)
 
 
 @run
@@ -374,6 +406,21 @@ async def test_a_call_without_a_key_is_not_done_because_of_somebody_elses(env): 
         gw._looked.clear()
         assert await gw.reconcile() == {**NOTHING, "undecided": 1}
     assert len(bank.asked) == asked
+
+
+@pytest.mark.parametrize(("status", "blocks"), [(202, 2), (200, 1), (422, 1)])
+@run
+async def test_over_mcp_an_agent_hears_that_it_was_only_accepted(env, status, blocks):  # noqa: F811
+    """MCP has no status codes: without a word about it, the answer reads like a success."""
+    gw, _ = make(env, tools=with_status())
+    await start(gw, "acc-28")
+    Bank(gw, httpx.Response(status, json={"id": "RF-1", "amount": 1000.0}))
+    async with agent(gw, "acc-28") as client:
+        got = await client.call_tool("execute_refund", refund())
+    assert json.loads(got.content[0].text) == got.structured_content == {"id": "RF-1", "amount": 1000.0}
+    assert len(got.content) == blocks and bool(got.is_error) is (status == 422)
+    if blocks == 2:
+        assert "has not said that the work is done" in got.content[1].text
 
 
 # ------------------------------------------------------------------ many of them

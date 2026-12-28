@@ -152,6 +152,9 @@ Results: [docs/research/split-order-note.md](../../docs/research/split-order-not
 `fact_refresh.py` measures the same setting with scripted calls, and what it costs in time.
 Results: [docs/research/fact-refresh.md](../../docs/research/fact-refresh.md).
 
+`accepted_model.py` asks a model for a refund that the shop only accepts, and writes down what the customer hears (50,000 tokens; 40,000 for the second run over MCP).
+`--stand-in` is free, `--mcp` sends the calls over MCP. Results: [docs/research/accepted-work-model.md](../../docs/research/accepted-work-model.md).
+
 ## Canaries
 
 `canary.py` counts what `canary_boundary` finds next to what a check on the reply finds, tries the

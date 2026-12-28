@@ -429,6 +429,8 @@ class ToolGateway:
         self.unresolved = Unresolved(config.path(config.spool_dir))
         self._reconciling = asyncio.Lock()
         self._looked: dict[str, float] = {}  # call receipt id: when it was looked up last
+        # calls that are listed as unresolved before their receipt is signed
+        self._not_signed: set[str] = set()
         self._not_followed: set[str] = set()  # tools that were named in the log for it
         self.spool = Spool(config.path(config.spool_dir), before_compact=self.intents.forget)
         seq, prev = self.spool.head()
@@ -1030,7 +1032,10 @@ class ToolGateway:
 
     def _due(self, entry: dict[str, Any]) -> bool:
         """A call is looked up again once a tenth of its age has passed since the last time, at the latest
-        after an hour."""
+        after an hour. Not before its own receipt is signed, or what became of it would stand in the chain
+        before the call."""
+        if entry["receipt_id"] in self._not_signed:
+            return False
         now = time.time()
         wait = min(max(now - float(entry.get("sent_at") or 0), 0) / 10, 3600)
         # a clock that was set back is no reason to wait
@@ -1600,6 +1605,7 @@ class ToolGateway:
             if lookup is not None and receipt["upstream"].get("unknown"):
                 # sent, and no answer or none that says it is done: looked up in the system of record like
                 # a call a crash cut short; listed before its receipt is signed, as on restart
+                self._not_signed.add(str(rid))
                 try:
                     await asyncio.to_thread(
                         self.unresolved.add,
@@ -1623,6 +1629,8 @@ class ToolGateway:
             return Outcome(error=(503, "signer_unavailable", NO_SIGNER if refused else SENT_UNSIGNED))
         except SpoolError:
             return Outcome(error=(503, "gateway_stopped", STOPPED))
+        finally:  # without a signature nothing is looked up until it is signed
+            self._not_signed.discard(str(rid))
         self.intents.done(rid)
         done.decision = receipt["decision"]
         return done

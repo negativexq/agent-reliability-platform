@@ -75,19 +75,32 @@ Then the awkward cases, taken from the guides of [Azure](https://learn.microsoft
 
 - **Killed** with 20 calls open: all 20 decided right after the restart. Killed four times with calls in flight: 160 sent, 90 at the
   bank, each of those signed, none wrong.
+- **A real MCP server** (streamable HTTP) that says its state in its result, structured or as text, with the gateway killed in
+  between: 35 of 35 calls right.
+- **Two copies of the gateway** that share their sessions: a call taken by one and repeated at the other is one refund, and both
+  receipts got the right outcome. The open calls of a copy that was killed waited until it was back.
+- **Approved by a person first**, or the **vault for signing away** in the middle of the call: followed like the others.
+- **From end to end**, with the platform and a monitor: when the bank refused, "your refund has been paid" was reported as untrue
+  as soon as the outcome arrived, within 5 s of the call.
 - **Cost:** the middle call takes 4.2 ms instead of 4.0; the slowest 5% took 12 to 16 ms while open calls were
   looked up every second, 6 to 7 ms before. Eight lookups at a time were done no sooner than four, and other calls waited longer.
 - **Platform:** the search for overdue calls among 200,000 followed ones takes 0.5 s, every five minutes.
 
-On the way four faults were found and fixed:
+On the way five faults were found and fixed:
 
 - A lookup by a missing or empty key left the key out and could find *somebody else's* refund. Such a call is not looked up now.
 - Until the outcome was known, `tool_called`, `tool_order` and `claimed_action` took the agent's word.
 - One damaged file in the list of open calls stopped every lookup. It is named in the log now.
 - A clock that was set back stopped lookups until it had caught up.
+- With a very fast bank the outcome could be signed before the call it belongs to. A call is looked up only once its receipt is signed.
 
 ## Consequences
 
+- Each copy of a gateway follows the calls it sent itself. If one is gone for good, start another with its `spool_dir`; until then a
+  person is asked after a day.
+- **A model sees the answer's text and not its status code.** When only the 202 said it, a real model told the customer "I've refunded" in 10 of
+  10 conversations; with `pending` in the text in 0 of 10 ([measured](../research/accepted-work-model.md)). So the gateway adds a sentence to such an
+  answer over MCP, where the code would be lost. With it: 0 of 18. Over HTTP the agent's code gets the 202 and has to pass it on.
 - A tool that answers 202 and has no `status` in its `reconcile` is not followed. The gateway names it once in its log.
 - **What is final stays final.** A refund that the bank takes back days later is not seen: the gateway does not look again.
 - The lookup uses the call's own arguments, such as its idempotency key. An id that only the answer has (`job_id`) cannot be used yet.

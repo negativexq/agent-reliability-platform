@@ -261,8 +261,10 @@ async def test_only_an_answer_of_the_lookup_decides(env):  # noqa: F811
     assert await gw.reconcile() == outcome(undecided=1)
     server.down = False
     for server.odd in (failed, no_field, {"content": [{"type": "text", "text": "not json"}]}):
+        gw._looked.clear()  # as if enough time had passed since it asked last
         assert await gw.reconcile() == outcome(undecided=1)
     server.odd = None
+    gw._looked.clear()
     assert await gw.reconcile() == outcome(committed=1)
 
 

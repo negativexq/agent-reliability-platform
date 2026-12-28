@@ -39,6 +39,11 @@ from agentrel_gateway.service import (
 
 log = logging.getLogger("agentrel_gateway")
 RESERVED_META = "io.modelcontextprotocol/"
+# MCP has no status codes, and the body alone reads like a success: asked with it, a model told the customer
+# "I've refunded" in 10 of 10 conversations (ADR-0051)
+ONLY_ACCEPTED = (
+    "The tool accepted this call (HTTP 202). It has not said that the work is done, and it can still fail."
+)
 
 
 def _text(message: str) -> list[types.ContentBlock]:
@@ -79,8 +84,9 @@ def to_result(out: Outcome) -> types.CallToolResult:
         structured = parsed if isinstance(parsed, dict) else None
     except ValueError:
         pass
+    said = _text(body) + (_text(ONLY_ACCEPTED) if a.status == 202 else [])
     return types.CallToolResult(
-        content=_text(body), structured_content=structured, is_error=a.status >= 400, _meta=meta
+        content=said, structured_content=structured, is_error=a.status >= 400, _meta=meta
     )
 
 

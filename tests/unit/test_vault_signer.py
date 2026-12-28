@@ -24,6 +24,8 @@ from cryptography.x509.oid import NameOID
 
 from tests.support.vault import FakeVault
 from tests.unit.test_gateway import AUTH, CONFIG, call, reset, run
+from tests.unit.test_gateway_accepted import Bank, later
+from tests.unit.test_gateway_already_done import with_status
 from tests.unit.test_gateway_mcp import env, helpdesk, make  # noqa: F401 - fixtures
 from tests.unit.test_gateway_refresh import refund, refunded, start
 
@@ -317,6 +319,23 @@ async def test_a_call_made_while_the_vault_goes_away_is_signed_when_it_is_back(w
     assert (await call(gw, "v-4", "get_session")).status == 200
     closed = json.loads((await gw.close("v-4", AUTH)).body)
     assert closed["calls"] == 3  # the late one counts
+
+
+@run
+async def test_work_the_tool_only_accepted_is_followed_once_the_vault_is_back(with_vault, vault):
+    gw = with_vault(tools=with_status())
+    await start(gw, "v-5")
+    bank = Bank(gw, later())
+    bank.status = "completed"
+    vault.fail = [503] * 3
+    a = await call(gw, "v-5", "execute_refund", refund())
+    assert (a.status, code(a)) == (503, "signer_unavailable")
+    assert (await gw.reconcile())["committed"] == 0 and gw.health()["unresolved"] == 1
+    await gw.ask_signer_again()
+    assert (await gw.reconcile())["committed"] == 1
+    sent, decided = (o.payload for o in opened(gw, vault) if o.payload.get("tool") == "execute_refund")
+    assert sent["upstream"]["status"] == 202 and sent["upstream"]["unknown"] is True
+    assert decided["reconciles"] == sent["receipt_id"] and decided["seq"] > sent["seq"]
 
 
 @run

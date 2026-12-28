@@ -569,10 +569,15 @@ def test_work_the_tool_only_accepted_waits_and_a_failure_later_is_no_contradicti
     assert done.result().status == "PASS"
     assert refund_called(spans, done.reconciled, done.accepted).status == "PASS"
 
+    # gateways before 2026-12-28 could sign the outcome first when the work was done very fast
+    early = match_receipts(TRACE, spans, {}, [receipts[0], reconcile(2, "r-2", "committed"), *receipts[1:]])
+    assert early.reconciled == {"2" * 16: "committed"} and early.result().status == "PASS"
+
     failed = match_receipts(TRACE, spans, {}, [*receipts, reconcile(4, "r-2", "not_committed")])
     assert failed.result().status == "PASS" and failed.matched
     r = refund_called(spans, failed.reconciled, failed.accepted)
-    assert r.status == "FAIL" and "failed" in r.reason
+    assert r.status == "FAIL" and "'failed'" in r.reason
+    assert r.reason.endswith("the system of record shows that it was not done")
     assert evidence_trust("tool_called", "FAIL", receipts=failed, span_id="2" * 16) == "authenticated"
     # what the agent left out of its trace is still found
     ev = match_receipts(TRACE, spans[:1], {}, [*receipts, reconcile(4, "r-2", "not_committed")])
@@ -654,6 +659,7 @@ def test_until_it_is_decided_no_check_takes_accepted_work_for_done():
         c = ctx(outcome)
         got = [ClaimedAction().evaluate(c, claim), ToolCalled().evaluate(c, called)]
         assert [r.status for r in (*got, ToolOrder().evaluate(c, mail))] == verdicts, outcome
+    assert got[0].reason.endswith("but execute_refund failed, as the system of record shows")
     # another call that was done at once is enough for all three
     again = span("4" * 16, "execute_refund", REFUND)
     again["start_time"], again["end_time"] = "2026-12-08T10:00:03.1Z", "2026-12-08T10:00:03.2Z"
