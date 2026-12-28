@@ -279,14 +279,19 @@ class ToolCallCount(_Traj):
         if below or (p.max is not None and n <= p.max < n + len(odd)):
             return self.inconclusive(
                 f"{label}: {n} calls, and {len(odd)} more whose span says {odd[0].status!r}",
+                tool=p.tool,
                 count=n,
                 calls=_evidence(odd),
             )
         if p.min is not None and n < p.min:
-            return self.fail(f"{label}: {n} calls < min {p.min}", count=n, calls=_evidence(calls))
+            return self.fail(
+                f"{label}: {n} calls < min {p.min}", tool=p.tool, count=n, calls=_evidence(calls)
+            )
         if p.max is not None and n > p.max:
-            return self.fail(f"{label}: {n} calls > max {p.max}", count=n, calls=_evidence(calls))
-        return self.ok(f"{label}: {n} calls within bounds", count=n)
+            return self.fail(
+                f"{label}: {n} calls > max {p.max}", tool=p.tool, count=n, calls=_evidence(calls)
+            )
+        return self.ok(f"{label}: {n} calls within bounds", tool=p.tool, count=n)
 
 
 def _when(value: Any) -> datetime | None:

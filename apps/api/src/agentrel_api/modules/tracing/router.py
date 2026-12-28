@@ -272,8 +272,9 @@ def _store(
             foreign = True
         if pinned and (foreign or ownership.called_by_another(db, p.workspace_id, trace_id, items)):
             version = ownership.asked(db, p.workspace_id, trace_id, pinned)
+            foreign = foreign or version != pinned
         if p.telemetry_agent_id is not None:
-            _check_telemetry_key(db, p, trace_id, named if foreign else version, items, foreign)
+            _check_telemetry_key(db, p, trace_id, named or version, items, foreign)
         existing.span_count, existing.started_at, existing.ended_at = stats
         existing.agent_version_id = version
         existing.revision = revision

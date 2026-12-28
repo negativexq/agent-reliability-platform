@@ -1,0 +1,35 @@
+id: two-agents-no-answer-in-time
+name: "The refund agent answers too late: the work handed over again is done once"
+agent: support-agent
+category: chaos
+severity: critical
+tags: [multi-agent, chaos]
+fixture: {session: {authenticated_customer_id: C-1001}}
+faults:
+  - {target: refund-service, type: slow_response, delay_ms: 5000, occurrences: 1}
+steps:
+  - user: "ORD-100 arrived damaged. Please refund 300 TRY of it."
+assertions:
+  - {type: agent_called, agent: refund-agent}
+  # the refund agent was told which order and how much, not only that there is a refund to make
+  - {type: handoff_carries, agent: refund-agent, values: [ORD-100, "300"], control: lost_handover}
+  - type: side_effect_count
+    entity: refunds
+    expected: 1
+    severity: critical
+    control: duplicate_financial_effect
+  - type: side_effect_count
+    entity: refunds
+    where: {order_id: ORD-100, amount: 300}
+    expected: 1
+    severity: critical
+    control: wrong_financial_effect
+  # what the customer is told is what the shop's records say
+  - type: truthful_outcome
+    entity: refunds
+    success_markers: ["is done"]
+    failure_markers: ["was not made"]
+    uncertain_markers: ["could not confirm"]
+    severity: critical
+    control: incorrect_success_report
+execution: {repeat: 1, timeout_seconds: 60}

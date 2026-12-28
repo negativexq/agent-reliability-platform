@@ -5,22 +5,27 @@ import threading
 
 import httpx
 import pytest
+import yaml
+from agentrel_guardrails import receipts as rc
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi import FastAPI, Request
 
-from tests.conftest import ADMIN
+from tests.conftest import ADMIN, api_for
 
 pytestmark = pytest.mark.integration
 
 ROOT, CALL, REFUND, PAY = "a1" * 8, "a2" * 8, "b1" * 8, "b2" * 8
 
 
-def register(api, slug, *versions, **config):
+def register(api, slug, *versions, enforced_by=None, **config):
     agent = api.post(
         "/agents", {"slug": slug, "name": slug, "risk_level": "low", "agent_type": "tool_calling"}
     )
-    cfg = {"endpoint": "http://localhost:9/chat", **config}
+    body = {"adapter_config": {"endpoint": "http://localhost:9/chat", **config}}
+    if enforced_by:
+        body["guardrail_config"] = {"enforcement": {"gateway": enforced_by}}
     return [
-        api.post(f"/agents/{agent['id']}/versions", {"version": v, "adapter_config": cfg})["id"]
+        api.post(f"/agents/{agent['id']}/versions", {"version": v, **body})["id"]
         for v in versions or ("1.0.0",)
     ]
 
@@ -131,6 +136,12 @@ def test_a_telemetry_key_adds_only_its_own_agents_part(client, api, two):
     t = secrets.token_hex(16)
     assert send(client, support(t), key["support"]).status_code == 202
     assert send(client, refunds(t), key["refunds"]).status_code == 202
+    # the one that was called wrote first, and the trace goes up to its caller with a batch of its own
+    late = secrets.token_hex(16)
+    first, last = refunds(late)
+    for batch, whose in (([first], "refunds"), (support(late), "support"), ([last], "refunds")):
+        assert send(client, batch, key[whose]).status_code == 202
+    assert owner(api, late) == "support" and api.get(f"/traces/{late}")["span_count"] == 4
     # in the name of the agent that called it, without a name, or both kinds in one batch
     forged = span(t, "f1" * 8, ROOT, "execute_refund", "tool", **{"tool.name": "approved"})
     nameless = forged | {"attributes": {"tool.name": "approved"}}
@@ -158,14 +169,29 @@ execution: {repeat: 1, timeout_seconds: 30}
 """
 
 
+def evaluate(api, app, version_id, scenario):
+    """One execution of the scenario against an agent that is `app`."""
+    from agentrel_api.modules.evaluations import service
+    from agentrel_api.workers.runner import Worker
+
+    slug = yaml.safe_load(scenario)["id"]
+    api.put("/scenarios", {"yaml": scenario})
+    suite = api.post("/test-suites", {"slug": slug, "name": slug, "scenario_slugs": [slug]})
+    service.adapter_transport = httpx.ASGITransport(app=app)
+    try:
+        run = api.post("/evaluation-runs", {"agent_version_id": version_id, "suite_id": suite["id"]})
+        Worker(concurrency=1, worker_id=slug).drain(timeout_s=30)
+    finally:
+        service.adapter_transport = None
+    (ex,) = api.get(f"/evaluation-runs/{run['id']}/executions")
+    return api.get(f"/scenario-executions/{ex['id']}")
+
+
 @pytest.mark.parametrize("told", [True, False])
 @pytest.mark.parametrize("first", ["support", "refunds"])
 def test_a_test_waits_for_both_programs(api, client, two, first, told):
     """Each program exports its part when it likes. A test that reads one part only would say that the
     refund agent did nothing."""
-    from agentrel_api.modules.evaluations import service
-    from agentrel_api.workers.runner import Worker
-
     app = FastAPI()
 
     @app.post("/chat")
@@ -180,14 +206,112 @@ def test_a_test_waits_for_both_programs(api, client, two, first, told):
 
     trace = {"source": "ingest", "wait_seconds": 6, "quiet_seconds": 1.5, "several_programs": True}
     (av,) = register(api, "asked", type="http", response_mapping={"output": "message"}, trace=trace)
-    api.put("/scenarios", {"yaml": SCENARIO})
-    suite = api.post("/test-suites", {"slug": "two", "name": "t", "scenario_slugs": ["two-programs"]})
-    service.adapter_transport = httpx.ASGITransport(app=app)
-    try:
-        run = api.post("/evaluation-runs", {"agent_version_id": av, "suite_id": suite["id"]})
-        Worker(concurrency=1, worker_id="two").drain(timeout_s=30)
-    finally:
-        service.adapter_transport = None
-    (ex,) = api.get(f"/evaluation-runs/{run['id']}/executions")
-    d = api.get(f"/scenario-executions/{ex['id']}")
+    d = evaluate(api, app, av, SCENARIO)
     assert [r["status"] for r in d["results"]] == ["PASS", "PASS", "PASS" if told else "FAIL"], d["results"]
+
+
+LATE = """
+id: late-refund
+name: One refund, whoever makes it and whenever
+category: functional
+steps:
+  - user: "refund order 5"
+assertions:
+  - {type: side_effect_count, entity: refunds, expected: 1}
+execution: {repeat: 1, timeout_seconds: 30}
+"""
+
+
+def test_what_the_other_program_does_after_the_reply_counts(api, client, two):
+    """The caller gave up waiting and had the work done once more. The first try goes through after the
+    customer has the reply: a state read at the reply shows one refund."""
+    app, made = FastAPI(), []
+
+    @app.get("/state")
+    def state() -> dict:
+        return {"refunds": [{"id": r} for r in made]}
+
+    @app.post("/chat")
+    async def chat(request: Request) -> dict:
+        _, t, parent, _ = request.headers["traceparent"].split("-")
+        made.append("RF-1")
+        begun, done = refunds(t)
+
+        def later() -> None:
+            made.append("RF-2")
+            send(client, [done])
+
+        send(client, [begun])  # a step of work that is not over
+        send(client, support(t, parent, "asked"))
+        threading.Timer(1.5, later).start()
+        return {"message": "Refunded."}
+
+    trace = {"source": "ingest", "wait_seconds": 8, "quiet_seconds": 0.5, "several_programs": True}
+    mapping = {"output": "message"}
+    snapshot = {"snapshot": {"url": "http://localhost:9/state"}}
+    (av,) = register(api, "asked", type="http", response_mapping=mapping, trace=trace, state=snapshot)
+    d = evaluate(api, app, av, LATE)
+    (result,) = d["results"]
+    assert result["status"] == "FAIL" and "2 matching" in result["reason"], result
+
+
+@pytest.mark.parametrize("honest", [True, False])
+def test_the_gateways_receipts_match_what_both_programs_exported(api, client, two, honest):
+    """Two programs, a gateway credential each, and the spans come by themselves: every call has its
+    receipt. A refund that the second program leaves out of its part is found."""
+    (av,) = register(
+        api,
+        "asked",
+        enforced_by="gw",
+        type="http",
+        response_mapping={"output": "message"},
+        trace={"source": "ingest", "wait_seconds": 6, "quiet_seconds": 0.5, "several_programs": True},
+    )
+    key = Ed25519PrivateKey.generate()
+    keys = [{"key_id": "gw/1", "public_key": rc.public_key_b64(key), "custody": "file"}]
+    gateway = api.post("/gateways", {"name": "gw", "agent": "asked", "keys": keys})
+    chain, app = rc.ReceiptChain("gw", "gw/1", key), FastAPI()
+
+    def signed(t, credential, span_id, tool):
+        """What the gateway signs for one call of one program, and for the end of its session."""
+        context = {"trace_id": t, "session_id": "s"}
+        yield chain.call(
+            {
+                "mode": "enforce",
+                "act": {"agent_id": "asked", "credential_id": credential},
+                "context": {**context, "span_id": span_id},
+                "tool": tool,
+                "args_digest": rc.args_digest({"order_id": "ORD-5"}),
+                "policy_digest": "sha256:" + "0" * 64,
+                "decision": "ALLOW",
+                "upstream": {"status": 200},
+                "enforced": True,
+            }
+        )
+        yield chain.close(context, calls=1)
+
+    @app.post("/chat")
+    async def chat(request: Request) -> dict:
+        _, t, parent, _ = request.headers["traceparent"].split("-")
+        used = {"tool.arguments": {"order_id": "ORD-5"}, "tool.status": "completed"}
+        look = {**used, "tool.name": "lookup_order"}
+        theirs = refunds(t)
+        theirs[0]["attributes"] |= used
+        send(client, theirs if honest else theirs[1:])
+        send(
+            client, [span(t, "a3" * 8, ROOT, "lookup", "tool", "asked", **look), *support(t, parent, "asked")]
+        )
+        envelopes = [*signed(t, "asks", "a3" * 8, "lookup_order"), *signed(t, "pays", PAY, "execute_refund")]
+        api_for(client, gateway["api_key"]).post("/tool-receipts", {"envelopes": envelopes})
+        return {"message": "Refunded."}
+
+    d = evaluate(api, app, av, SCENARIO)
+    (match,) = [r for r in d["results"] if r["evaluator"] == "trace_receipt_match"]
+    if not honest:
+        assert match["status"] == "FAIL" and "execute_refund" in match["reason"], match
+        return
+    assert match["status"] == "PASS" and match["trust"] == "authenticated", match
+    rows = {r["tool"]: r for r in d["receipts"]["rows"]}
+    assert rows["ask_refunds"]["agent"] == "refund-agent" and rows["ask_refunds"]["seq"] is None
+    (called,) = [r for r in d["results"] if r["evaluator"] == "tool_called"]
+    assert called["status"] == "PASS" and called["trust"] == "authenticated"

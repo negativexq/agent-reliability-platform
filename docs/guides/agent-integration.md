@@ -87,8 +87,14 @@ it scores, and the tool checks read them:
 - an agent whose spans do not hang under the turns is done once none has arrived for
   `quiet_seconds` (default 6, above OpenTelemetry's 5 s batch interval), or after `wait_seconds`
   (default 15, at most 60);
+- when the agent has **another program** do part of the work, declare
+  `"trace": {"source": "ingest", "several_programs": true}`. No span of the first program shows that the second
+  is not done yet. So the execution waits until none has arrived for `quiet_seconds` and none names a
+  parent that is still missing, and then reads the state once more: what the second program did after the
+  reply counts;
 - if none arrive, the tool path was not observed: tool checks are INCONCLUSIVE, never PASS;
-- spans that name another agent version are not this execution's evidence and are not read.
+- spans that name another version of this agent are not this execution's evidence and are not read. Those of
+  another agent are its part of the work, and are.
 
 When the execution is stored, the trace becomes the evaluation's. Spans that arrive after that
 are refused (an evaluation's evidence is written once): the ingest answers 202 with the trace under
@@ -238,6 +244,19 @@ when it failed, `status: error` with `error.message`. Over OpenTelemetry the rec
 the span's status text does the same. With that, `canary_boundary` can tell what a sub-agent handed
 over (`handoff`) from what the main agent wrote down (`agent_record`); without it, a check on
 `handoff` is INCONCLUSIVE ([evaluators](evaluators.md#canaries)).
+
+**An agent in a program of its own** is asked over HTTP or a queue. Three things have to go along
+([`examples/two-agents`](../../examples/two-agents) shows all of them):
+
+- **the trace.** Send `traceparent` with the span of the call as the parent, and let the other program go on from it.
+  Both then write to one trace, each under its own `service.name` and with its own
+  [telemetry key](production-monitoring.md#1-send-production-traces). The trace belongs to the agent that was asked, whoever sends
+  first ([ADR-0050](../adr/0050-several-agents-in-one-trace.md));
+- **an id for the work**, the same one when it is handed over again. Without it, an answer that came too late means a second refund;
+- **a token made for the other agent** from your own, with no more rights
+  ([sub-agents at the gateway](tool-receipts.md#sub-agents)).
+
+The [checks for a hand-over](evaluators.md#work-handed-from-agent-to-agent) say what of this went wrong.
 
 Hand over a code and not the error's text: errors of HTTP clients often quote the request,
 credentials included. In Python, end with `raise CarrierUnavailable() from None`; with `from exc` the

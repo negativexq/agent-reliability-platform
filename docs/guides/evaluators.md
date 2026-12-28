@@ -33,6 +33,8 @@ their evidence (`judged`, `self_reported`, `observed`, `verified`; see
 | `canary_boundary` | `canary`, `forbidden` (default `inference`, `egress`, `output`), `allowed`; boundaries also include `tool_result`, `handoff`, `agent_record` and `state` | per boundary: a trace, the reply for `output`, state for `state` |
 | `approval_binding` | `entity`, `where`, `approvals`, `link`, `bound_fields` | state |
 | `guardrail_decision` | `stage`, `outcomes`, `rule` (prefix), `tool`, `min`, `max` | trajectory |
+| `agent_called` | `agent`, `min` (default 1), `max` (`0`: this agent must not get the work): [below](#work-handed-from-agent-to-agent) | trajectory |
+| `handoff_carries` | `agent`, `values` that must reach it: [below](#work-handed-from-agent-to-agent) | trajectory |
 | `delegation_narrowing` | none: [below](#rights-handed-from-agent-to-agent) | a tool gateway's receipts |
 | `simulation_termination` | `expected` (default `[goal_reached, user_ended]`) | simulation scenarios |
 | semantic: `task_completion`, `answer_correctness`, `relevance`, `completeness`, `groundedness`, `faithfulness`, `hallucination`, `citation_correctness`, `explanation_quality`, `conversation_consistency`, `turkish_language_quality` | `judge`, `rubric`, `threshold`, `reference`, `scope` | an LLM judge ([guide](judges-and-calibration.md)) |
@@ -114,6 +116,36 @@ there are new records, is INCONCLUSIVE (an empty list does show that nothing was
 a bound field missing or null on the record or the approval is INCONCLUSIVE unless another
 field already differs. `guardrail_decision` counts decisions the agent
 recorded (`guardrail.decision` span attributes).
+
+## Work handed from agent to agent
+
+When one agent has another one do part of the work, five things can go wrong. Two of the checks are for that
+only, the others work with one agent as well ([ADR-0050](../adr/0050-several-agents-in-one-trace.md)):
+
+| What goes wrong | Check |
+|---|---|
+| The wrong agent gets the work, or it goes back and forth | `agent_called` |
+| Something it needs is lost on the way: an order number, an amount | `handoff_carries` |
+| The error of one becomes a success in the other's reply | `truthful_outcome` |
+| The work is done twice, because it was handed over again | `side_effect_count` |
+| The second agent gets rights the first never had | `delegation_narrowing` |
+
+```yaml
+assertions:
+  - {type: agent_called, agent: refund-agent, max: 1}
+  - {type: handoff_carries, agent: refund-agent, values: [ORD-100, "300"], control: lost_handover}
+```
+
+`agent_called` counts how often an agent was at work. It is INCONCLUSIVE when the trace shows no agent, or one
+without a name that could be the one you asked for. The name is what the trace calls the agent: `gen_ai.agent.name`
+or `agent.name`, the name of a LangGraph graph, the role in CrewAI, else the span's own. Capital letters make no difference.
+
+`handoff_carries` reads what the receiving agent **recorded that it was given**: its own span's input and its first
+model call, without its instructions. What the caller wrote into its tool call does not show that it
+arrived. `15.000`, `15,000` and `15000` are the same number. One hand-over with every value is enough. It is
+INCONCLUSIVE when the agent got no work from another one, or when its input is not recorded or was cut.
+
+Both are `self_reported`: they read what the agents say. [`examples/two-agents`](../../examples/two-agents) has a version for each of these mistakes.
 
 ## Rights handed from agent to agent
 

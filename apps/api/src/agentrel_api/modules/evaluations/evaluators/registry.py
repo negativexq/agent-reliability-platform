@@ -133,6 +133,7 @@ def evidence_trust(
     receipts: Any = None,
     span_id: str | None = None,
     decided_by: list[str] | None = None,
+    tool: str | None = None,
 ) -> str | None:
     """Trust level of a result's evidence; None when the result decided nothing.
 
@@ -150,7 +151,10 @@ def evidence_trust(
     `decided_by` is what a `canary_boundary` result read: the reply (`output`), tool arguments
     (`egress`), the system of record (`state`), a proxy in front of the model provider (`proxy`) or
     anything else on the agent's spans (`trace`).
-    A leak is as trusted as its best record; a clean result only as its weakest."""
+    A leak is as trusted as its best record; a clean result only as its weakest.
+
+    `tool` is the tool a result is about. A call of another agent is not made through the gateway: only
+    the trace shows it."""
     if status not in ("PASS", "FAIL"):
         return None
     if name == RECEIPT_MATCH or name in READS_RECEIPTS:
@@ -179,7 +183,8 @@ def evidence_trust(
         # the call the check found completed only by the gateway's reconcile receipt: what the
         # system of record said, signed by the gateway, or by the upstream as well
         return "verified" if span_id in receipts.reconcile_attested else "authenticated"
-    if name in RECEIPT_CHECKS and receipts is not None and receipts.matched:
+    asked = receipts is not None and tool in receipts.agent_calls.values()
+    if name in RECEIPT_CHECKS and receipts is not None and receipts.matched and not asked:
         # the tool path is what the gateway signed, in a test run or in production
         if name == "tool_called" and span_id and span_id in receipts.attested_spans:
             return "verified"

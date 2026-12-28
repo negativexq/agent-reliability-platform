@@ -402,7 +402,12 @@ def _check_out(
         "required": r.required,
         "status": r.status,
         "trust": evidence_trust(
-            r.evaluator, r.status, source="trace", receipts=receipts, span_id=ev.get("span_id")
+            r.evaluator,
+            r.status,
+            source="trace",
+            receipts=receipts,
+            span_id=ev.get("span_id"),
+            tool=ev.get("tool"),
         ),
         "reason": (r.reason or "")[:500],
         "evidence": small,

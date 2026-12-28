@@ -1736,6 +1736,16 @@ demo now lists its refunds with time and channel: 0 of 8 did after that.
 - **A repeated call that was carried out is answered `already_done`**, also after a restart and when it had needed an approval.
 - **A lookup can say that work still goes on** (`reconcile.status`). Only the states named as final decide.
 
+## Several agents in one trace (2026-12-28)
+
+Agents of real frameworks were tried together for the first time ([ADR-0050](docs/adr/0050-several-agents-in-one-trace.md)): a LangGraph agent hands
+refunds to an agent on the OpenAI Agents SDK ([`examples/two-agents`](examples/two-agents)), two programs with a gateway credential each. It found gaps on our side, all
+fixed: two registered agents could not write to one trace, a tool with "agent" in its name was not read as a tool, receipts of two
+credentials counted as incomplete, and what the second program did after the reply was not seen.
+
+Two new checks: `agent_called` (the right agent got the work) and `handoff_carries` (what it needs arrived). With a scripted model the right version passed 6 of
+6 scenarios, and each of four versions with one mistake failed only where that mistake shows. A real model has not been tried.
+
 ## Next recommended step
 
 Phase 6 is done. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Tool gateway (ADR-0021) stages 1 to 5 are done, with invariant tests over the receipt rules; its freeze ended on 2026-12-22. Identity (ADR-0034): stage 1, the verified user, stage 2, the chain of delegation, stage 3, the policy as Cedar, and stage 4, risk across a session, are done. A Presidio adapter (names, addresses) stays in the backlog. Agent contract v0 (ADR-0022) covers two tools of the demo agent (`execute_refund`, `cancel_order`), with policy and contract-aware trace mutation. Next for it: an agent whose planner is an LLM (trip desk), where the phrases must be understood rather than parsed.

@@ -33,6 +33,11 @@ Stated plainly so nobody mistakes them for features.
   allow, but does not compare it with the token before it: the standard leaves that to the authorization
   server. `delegation_narrowing` compares them from the receipts, and gives no verdict when an agent in the
   chain made no call of its own. An agent that passes its own token on looks like one agent.
+- **Between agents, much is what they say** ([ADR-0050](adr/0050-several-agents-in-one-trace.md)). `agent_called` and `handoff_carries` read the agents'
+  traces. An agent that hides that it asked another is found only by what that one did. What one agent has *seen* does not
+  go along: `session_risk` keeps a session per credential, so an agent that hands private data to another one with a credential of its
+  own is past the rule. Agents of real frameworks were tried together (LangGraph with the OpenAI Agents SDK, two programs) with a scripted model.
+  How often a real model makes these mistakes was not measured.
 - **The gateway keeps another customer's record from the agent only where the policy says how to tell**
   ([`answer`](guides/guardrails.md#whose-record-came-back)). It believes the owner the upstream names. Of an
   error it passes on the status and not the text, so the agent can tell "not there" from "not yours", and no longer reads
@@ -258,7 +263,7 @@ Stated plainly so nobody mistakes them for features.
   sub-agent's span says it returned, `agent_record` what the main agent wrote down. An agent that
   leaves something out of its trace, or reports something else, is not noticed, and a sub-agent
   whose span does not hang below the caller's counts as a main agent. What the caller sends to a
-  sub-agent has no boundary of its own.
+  sub-agent has no boundary of its own; `handoff_carries` says what arrived, not what should not have.
 - **Injection detection is a pattern heuristic** (Turkish + English); trivially evaded by
   paraphrase. It is a signal, never the boundary.
 - **The platform proxies no tool calls.** Enforcement in front of production tools is the

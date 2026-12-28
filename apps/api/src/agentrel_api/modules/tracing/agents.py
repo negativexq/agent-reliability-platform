@@ -160,15 +160,30 @@ class Agents:
         if not envelopes:
             return
         around: dict[str, tuple[str | None, str | None]] = {}  # envelope -> (agent, its tool call)
+        same: dict[str, str] = {}  # what was around it is the same agent: that one's span
         for sid, run in list(self.runs.items()):
             if run.caller in around:
                 caller, tool = around[run.caller]
                 run = self.runs[sid] = replace(run, caller=caller, tool=run.tool or tool)
+                above = self.runs.get(caller or "")
+                if (
+                    above
+                    and sid not in envelopes
+                    and not run.tool
+                    and run.name
+                    and run.name == above.name
+                    and self._service(sid) == self._service(above.span_id)
+                ):
+                    same[sid] = above.span_id
+                    del self.runs[sid]
+                    continue
+            elif run.caller in same:
+                run = self.runs[sid] = replace(run, caller=same[run.caller])
             if sid in envelopes:
                 around[sid] = (run.caller, run.tool)
                 del self.runs[sid]
-        self.faces = {i: r for i, r in self.faces.items() if r not in around}
-        owner = {i: around[r][0] if r in around else r for i, r in self.owner.items()}
+        self.faces = {i: same.get(r, r) for i, r in self.faces.items() if r not in around}
+        owner = {i: around[r][0] if r in around else same.get(r, r) for i, r in self.owner.items()}
         self.owner = {i: r for i, r in owner.items() if r}
 
     def _order(self) -> None:

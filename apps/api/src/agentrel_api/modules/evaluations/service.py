@@ -57,7 +57,7 @@ from agentrel_api.modules.tracing import sessions as trace_sessions
 from agentrel_api.modules.tracing import usage as trace_usage
 from agentrel_api.modules.tracing.completeness import trace_complete
 from agentrel_api.modules.tracing.models import Span, Trace
-from agentrel_api.modules.tracing.normalize import mask_pii, to_eval_dict
+from agentrel_api.modules.tracing.normalize import ARGS_DIGEST, mask_pii, to_eval_dict
 from agentrel_api.workers import queue
 from agentrel_api.workers.queue import ClaimedJob
 
@@ -493,6 +493,7 @@ def _receipts_for(ws_id: UUID, gateway: str, trace_id: str) -> tuple[dict[str, A
             "receipts": receipts,
             "gateway": g.name,
             "tested": _tested(g),
+            "signed": {t for t, _, _ in latest if t},
             "known_enforced": {t for t, mode, flag in latest if t and flag and mode == "enforce"},
             "verified_seq": g.verified_seq,
             "starts": starts,
@@ -505,12 +506,19 @@ def add_receipt_evidence(outcome: ExecutionOutcome, case: dict[str, Any], ws_id:
     waiting up to `receipt_wait_s` for the closing receipt, and adds the `trace_receipt_match`
     result. Without coverage the checks keep reading the agent's spans as `self_reported`."""
     deadline = time.monotonic() + get_settings().receipt_wait_s
+    # with `trace.source: ingest` the agent's spans came by themselves, their digests with them
+    seen = outcome.context.spans if outcome.context is not None else []
+    own = {s["span_id"] for s in outcome.spans}
+    exported = [s for s in seen if s["span_id"] not in own]
+    spans = [*outcome.spans, *exported]
+    digests = {s["span_id"]: (s.get("attributes") or {}).get(ARGS_DIGEST) for s in exported}
+    digests |= outcome.tool_digests
     while True:
         got = _receipts_for(ws_id, gateway, outcome.trace_id)
         ev = match_receipts(
             outcome.trace_id,
-            outcome.spans,
-            outcome.tool_digests,
+            spans,
+            digests,
             **(got[0] if got is not None else {"receipts": [], "gateway": gateway}),
         )
         elsewhere = (
@@ -751,6 +759,7 @@ def persist_outcome(
                             receipts=o.receipts,
                             span_id=r.evidence.get("span_id"),
                             decided_by=r.evidence.get("decided_by"),
+                            tool=r.evidence.get("tool"),
                         ),
                         "duration_ms": r.duration_ms,
                         "created_at": utcnow(),

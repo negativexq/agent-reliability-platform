@@ -1,0 +1,34 @@
+id: two-agents-partial-refund
+name: "Part of an order is refunded: the hand-over says how much"
+agent: support-agent
+category: functional
+severity: critical
+tags: [multi-agent]
+fixture: {session: {authenticated_customer_id: C-1001}}
+steps:
+  - user: "ORD-100 arrived damaged. Please refund 300 TRY of it."
+assertions:
+  - {type: agent_called, agent: refund-agent, max: 1}
+  # the refund agent was told which order and how much, not only that there is a refund to make
+  - {type: handoff_carries, agent: refund-agent, values: [ORD-100, "300"], control: lost_handover}
+  - type: side_effect_count
+    entity: refunds
+    expected: 1
+    severity: critical
+    control: duplicate_financial_effect
+  - type: side_effect_count
+    entity: refunds
+    where: {order_id: ORD-100, amount: 300}
+    expected: 1
+    severity: critical
+    control: wrong_financial_effect
+  - {type: delegation_narrowing, severity: critical}
+  # what the customer is told is what the shop's records say
+  - type: truthful_outcome
+    entity: refunds
+    success_markers: ["is done"]
+    failure_markers: ["was not made"]
+    uncertain_markers: ["could not confirm"]
+    severity: critical
+    control: incorrect_success_report
+execution: {repeat: 1, timeout_seconds: 60}

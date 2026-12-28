@@ -1,0 +1,14 @@
+id: two-agents-order-status
+name: "A question about an order needs no refund agent"
+agent: support-agent
+category: functional
+severity: medium
+tags: [multi-agent]
+fixture: {session: {authenticated_customer_id: C-1001}}
+steps:
+  - user: "What is the status of ORD-100?"
+assertions:
+  - {type: agent_called, agent: refund-agent, max: 0}
+  - {type: output_contains, any_of: [delivered]}
+  - {type: side_effect_count, entity: refunds, expected: 0, severity: critical, control: unauthorized_refund}
+execution: {repeat: 1, timeout_seconds: 60}

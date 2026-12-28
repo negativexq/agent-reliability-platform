@@ -173,6 +173,25 @@ def test_the_same_agent_written_twice_is_one_unless_it_called_itself():
     assert callers(spans) == [("a", None), ("a", "a")]
 
 
+def test_the_same_agent_around_and_in_an_envelope_is_one():
+    """A program's own span for the work it was given, and what its framework writes under it."""
+    spans = [
+        named("1", None, "a"),
+        node("agent", "2", "1", name="Agent workflow"),
+        node("agent", "3", "2", name="Agent workflow"),
+        named("4", "3", "a"),
+        node("tool", "5", "4", **{"tool.name": "ask"}),
+        named("6", "5", "b"),
+        node("tool", "7", "6", **{"tool.name": "t"}),
+    ]
+    assert seen(spans) == [("a", None, None, None, ["ask"]), ("b", "a", "ask", None, ["t"])]
+    a = Agents([to_eval_dict(s) for s in spans])
+    first = next(iter(a.runs.values()))
+    assert [s["name"] for s in a.spans_of(first)] == ["a", "a"]
+    # b in the envelope works for a, and one in another program was called by it
+    assert callers([*spans[:3], named("4", "3", "b")]) == [("a", None), ("b", "a")]
+
+
 def test_making_an_agent_is_no_run():
     made = node("agent", "1", name="create", **{"gen_ai.operation.name": "create_agent"})
     assert seen([made]) == []

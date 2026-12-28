@@ -524,6 +524,13 @@ async def execute_case(
             caps = {**caps, "trajectory": False}
             out.warnings.append(f"no agent spans arrived for the trace within {trace_cfg.wait_seconds:g}s")
         out.ingested_span_count = len(agent_spans)
+        if trace_cfg.several_programs and caps["state"]:
+            # another program may still have been at work when the reply came: a refund made after it counts
+            try:
+                out.state_after = await adapter.snapshot_state(session_id)
+            except AdapterError as exc:
+                out.error, out.status = str(exc), "error"
+                return out
 
     if proxied is not None:
         out.model_proxy = await proxied(trace_id, origin, time.monotonic() - began)
@@ -586,8 +593,11 @@ async def wait_for_ingested(
     has not arrived: a batch exporter sends spans in the order they end, and the agent's span for
     a turn ends after everything it did in that turn. An agent whose spans do not hang under the
     turns is done once no new span has come for `quiet_s` (longer than its exporter's batch
-    interval: OpenTelemetry's default is 5 s), or after `wait_s` in all. So is one with `several`
-    programs, or whose spans name more than one: what another one did is not missed by any span here."""
+    interval: OpenTelemetry's default is 5 s), or after `wait_s` in all.
+
+    With `several` programs, or spans that name more than one, no span shows that another program's
+    part is still to come: it is done when none has come for `quiet_s`. A span whose parent has not
+    arrived shows a program still at work, so with `several` that is waited for as well."""
     if ingested is None:
         return []
     turns = set(turn_ids or [])
@@ -604,7 +614,8 @@ async def wait_for_ingested(
         alone = not several and len(programs) < 2
         if spans and turns and alone and _complete(spans, turns, known):
             return spans
-        if (spans and now - last_change >= quiet_s) or now >= deadline:
+        at_work = several and not _complete(spans, set(), known)
+        if (spans and now - last_change >= quiet_s and not at_work) or now >= deadline:
             return spans
         await asyncio.sleep(min(poll_s, max(0.0, deadline - now)))
 

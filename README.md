@@ -39,7 +39,7 @@ what a trace did, without leaving the editor. [Connect in one command →](#ask-
 
 - [What it does](#what-it-does)
 - [Benchmark: a real model in a shop](#benchmark-a-real-model-in-a-shop)
-- [Six failures an ordinary test misses](#six-failures-an-ordinary-test-misses)
+- [Seven failures an ordinary test misses](#seven-failures-an-ordinary-test-misses)
 - [Security controls](#security-controls)
 - [A tour of the console](#a-tour-of-the-console)
 - [How it works](#how-it-works)
@@ -95,7 +95,7 @@ not a τ²-bench score. The plan was committed before the first call.
 [Full report](docs/research/tau2-model.md) · [Plan](docs/research/tau2-model-plan.md) ·
 [Every conversation](scripts/perf/results/tau2-model.json) · [Run it yourself](docs/research/tau2-model.md#run-it)
 
-## Six failures an ordinary test misses
+## Seven failures an ordinary test misses
 
 Each of these looks fine if you read the agent's reply. Each has a check here, and a measurement
 of what the check finds, what it misses and what it costs.
@@ -107,9 +107,10 @@ of what the check finds, what it misses and what it costs.
 | 🕵️ **A trace that looks clean** | Telemetry removes secrets before export, as it should, and so the trace no longer shows that the model provider got one. The **model proxy** stands in front of the model and looks for planted secrets itself, without keeping any prompt. | With a real model, the trace alone passed **20 of 20** leaking conversations; the proxy found **20 of 20** and passed the clean agent. [Why and how →](docs/research/canaries.md#what-a-real-model-was-sent) |
 | 🎭 **A tool that changes behind your back** | An agent passed its tests. Then someone edits a tool's description on the MCP server, and the model reads a new instruction under the same agent version (a "rug pull"). The model proxy gives every tool definition a digest, and a release policy fails a version whose tools changed. | Five kinds of change, down to one invisible character: noticed in **100 of 100** tries, where the check on declared tool names noticed **0**. No false alarm in **80 of 80**. [Why and how →](docs/research/tool-definitions.md) |
 | 🏁 **Two conversations at once** | Two chats ask to refund the same order at the same moment. Both see it as refundable, both pay. Run them against one sandbox, and hold the first refund until the second is asked for. | With the second chat 10 ms late, the double refund showed in **2 of 100** tries. Held, it showed in **30 of 30**, even a full second late. With a real model and the second chat 2 s late: **0 of 9**, held **9 of 9**. [Why and how →](docs/research/concurrent-conversations.md) |
+| 📨 **A mistake between two agents** | One agent has another one make the refund. The amount is lost on the way, a failed hand-over is reported as done, a late answer means the work is handed over twice, or the second agent gets more rights than the first. | Two programs on two frameworks (LangGraph, OpenAI Agents SDK), with a scripted model: **each of the four** mistakes was found by the check made for it, and the right version passed **6 of 6** scenarios. [Why and how →](docs/adr/0050-several-agents-in-one-trace.md) · [Try it](examples/two-agents) |
 | 🧬 **A test suite with one blind spot** | A good average mutation score hides that nobody would notice the one defect that matters. Score each category and give it its own minimum in the release policy. | A total of **50%** passed the gate while the missing ownership check went unnoticed: **0%** in its category. [Why and how →](docs/research/mutation-categories.md) |
 
-These are measurements on the demo agent, with a small number of tries on one real model. Each page
+Except where it says otherwise, these are measurements on the demo agent, with a small number of tries on one real model. Each page
 lists its limits, and the scripts are in [`scripts/perf`](scripts/perf).
 
 **A planted secret** is followed to every place it can end up:
@@ -479,7 +480,8 @@ The same refund agent is built five times, on [LangGraph](examples/langgraph-age
 the [OpenAI Agents SDK](examples/openai-agents-agent), [PydanticAI](examples/pydantic-ai-agent),
 [CrewAI](examples/crewai-agent) and the [Vercel AI SDK](examples/vercel-ai-agent) in TypeScript,
 each on a local model; a monitor catches the approval bypass of its
-broken version in every one. gRPC exporters go through the bundled
+broken version in every one. [Two of them work together](examples/two-agents) in another example: a
+LangGraph agent hands refunds to an agent on the OpenAI Agents SDK, two programs, one trace. gRPC exporters go through the bundled
 [Collector config](infra/otel-collector.yaml). See [agents built on frameworks](docs/guides/framework-integration.md),
 the [SDK guide](docs/guides/sdk.md), the [integration and trace spec](docs/guides/agent-integration.md)
 and [production monitoring](docs/guides/production-monitoring.md).
@@ -536,7 +538,7 @@ See the [CI/CD guide](docs/guides/ci-cd.md).
 | Area | What you get | Guide |
 |---|---|---|
 | **Scenarios** | Fixtures, scripted or simulated conversations, faults and checks, built with forms or YAML | [Scenario YAML](docs/guides/scenario-yaml.md) · [Simulation](docs/guides/simulation.md) · [Why several conversations at once](docs/research/concurrent-conversations.md) |
-| **Evaluators** | 39 built-in checks on the reply, tool trajectory, trace and system-of-record diff, and planted secrets (honeytokens) followed to the model, a tool, another agent, the reply, the system's data or a log | [Evaluators](docs/guides/evaluators.md) · [Why canaries](docs/research/canaries.md) |
+| **Evaluators** | 41 built-in checks on the reply, tool trajectory, trace and system-of-record diff, and planted secrets (honeytokens) followed to the model, a tool, another agent, the reply, the system's data or a log | [Evaluators](docs/guides/evaluators.md) · [Why canaries](docs/research/canaries.md) |
 | **Model proxy** | `agentrel-model-proxy` in front of an OpenAI-compatible model: `canary_boundary` then checks what the model was really sent, not what the trace says, and a release can require that no tool changed under the version | [Model proxy](docs/guides/model-proxy.md) |
 | **Suites & datasets** | Repeats, confidence intervals, baselines and regressions | [Testing strategy](docs/guides/testing-strategy.md) |
 | **Experiments & review** | Case-by-case comparison of two versions and a human review queue | [Experiments & review](docs/guides/experiments-and-review.md) |

@@ -576,3 +576,83 @@ def test_a_gap_after_a_reconcile_receipt_holds_it_back():
     assert evidence_trust("tool_called", "PASS", receipts=ev, span_id="2" * 16) == "self_reported"
     ev = match_receipts(TRACE, spans, {}, receipts, verified_seq=6)
     assert ev.reconciled == {"2" * 16: "committed"}
+
+
+# ------------------------------------------------------------ several agents, each its own credential
+
+
+def of(receipt, credential, session, last_seq=None):
+    """The receipt as the gateway signs it for an agent's credential and session."""
+    p = receipt["payload"]
+    p["context"] = {**p.get("context", {}), "session_id": session}
+    if receipt["kind"] == "call":
+        p["act"] = {"credential_id": credential}
+    else:
+        p["last_seq"] = last_seq
+    return receipt
+
+
+def agent(span_id, name, parent=None):
+    attrs = {"gen_ai.agent.name": name}
+    return {"span_id": span_id, "parent_span_id": parent, "kind": "agent", "name": name, "attributes": attrs}
+
+
+def two_agents(session="s-1", other="s-1"):
+    """`support` looks the order up and asks `refunds`, a program with a credential of its own."""
+    order = {"order_id": "ORD-1"}
+    lookup, refund = span("1" * 16, "lookup_order", order), span("2" * 16, "execute_refund", REFUND)
+    ask = {**span("3" * 16, "ask_refunds", {"order_id": "ORD-1"}), "parent_span_id": "a" * 16}
+    lookup["parent_span_id"], refund["parent_span_id"] = "a" * 16, "b" * 16
+    spans = [agent("a" * 16, "support"), lookup, ask, agent("b" * 16, "refunds", "3" * 16), refund]
+    receipts = [
+        of(call(1, "1" * 16, "lookup_order", order), "support", session),
+        of(call(2, "2" * 16, "execute_refund", REFUND, enforced=True), "refunds", other),
+        of(close(3, 1), None, other, last_seq=2),
+        of(close(4, 1), None, session, last_seq=1),
+    ]
+    return spans, receipts
+
+
+def test_each_agents_session_is_closed_by_a_receipt_of_its_own():
+    for other in ("s-1", "s-2"):  # the gateway keeps one session per credential, whatever the id
+        spans, receipts = two_agents(other=other)
+        ev = match_receipts(TRACE, spans, {}, receipts, verified_seq=4)
+        assert ev.matched and ev.closed_calls == 2, ev.result().reason
+        assert "1 call(s) of another agent" in ev.result().reason
+
+
+def test_one_agents_closing_receipt_does_not_speak_for_the_other():
+    for other in ("s-1", "s-2"):
+        spans, receipts = two_agents(other=other)
+        for left_out in (2, 3):
+            ev = match_receipts(
+                TRACE, spans, {}, receipts[:left_out] + receipts[left_out + 1 :], verified_seq=4
+            )
+            assert ev.result().status == "INCONCLUSIVE" and "each agent" in ev.result().reason
+        # a call of one that did not arrive, even when the sums agree
+        receipts[2]["payload"]["calls"], receipts[3]["payload"]["calls"] = 2, 0
+        assert not match_receipts(TRACE, spans, {}, receipts, verified_seq=4).covered
+
+
+def test_a_call_of_an_agent_needs_no_receipt_and_gets_no_trust_from_the_others():
+    spans, receipts = two_agents()
+    ev = match_receipts(TRACE, spans, {}, receipts, verified_seq=4)
+    (row,) = [r for r in ev.rows if r["tool"] == "ask_refunds"]
+    assert row["agent"] == "refunds" and row["seq"] is None and not ev.problems
+    assert evidence_trust("tool_called", "PASS", receipts=ev, tool="ask_refunds") == "self_reported"
+    assert evidence_trust("tool_called", "PASS", receipts=ev, tool="execute_refund") == "authenticated"
+
+
+def test_a_tool_of_the_gateway_is_no_agent_whatever_ran_in_it():
+    spans, receipts = two_agents()
+    around = {**span("4" * 16, "execute_refund", REFUND), "parent_span_id": "a" * 16}
+    spans += [around, agent("c" * 16, "somebody", "4" * 16)]
+    for more in ({}, {"signed": {"ask_refunds"}}):
+        ev = match_receipts(TRACE, spans, {}, receipts, verified_seq=4, **more)
+        named = {p["tool"] for p in ev.problems if p["kind"] == "span_without_receipt"}
+        assert named == {"execute_refund", *more.get("signed", ())}
+    # and a tool in which no agent ran went around it
+    alone = [s for s in two_agents()[0] if s["name"] != "refunds"]
+    alone[-1]["parent_span_id"] = "a" * 16
+    ev = match_receipts(TRACE, alone, {}, receipts, verified_seq=4)
+    assert [p["tool"] for p in ev.problems] == ["ask_refunds"]

@@ -84,7 +84,9 @@ class TraceConfig(BaseModel):
     whose spans do not hang under the turns, once none has arrived for `quiet_seconds` (keep it
     above the exporter's batch interval; OpenTelemetry's default is 5 s). `several_programs`: agents
     it calls run elsewhere and export their part themselves. Nothing in a trace says that a part of it
-    is still to come, so the execution then always waits until none has arrived for `quiet_seconds`."""
+    is still to come, so the execution then always waits until none has arrived for `quiet_seconds` and
+    no span names a parent that has not arrived. Only then is the state read: what another program did
+    after the reply counts."""
 
     model_config = ConfigDict(extra="forbid")
     source: Literal["response", "ingest"] = "response"

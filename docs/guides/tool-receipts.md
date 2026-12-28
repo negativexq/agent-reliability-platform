@@ -476,6 +476,10 @@ sub-agent and its own scope count for access. Your authorization server has to s
 more than the first agent had. The evaluator [`delegation_narrowing`](evaluators.md#rights-handed-from-agent-to-agent)
 checks whether it did.
 
+An agent that runs as a **program of its own** gets an entry and a credential of its own instead of a place in `delegates`. Its token
+still says who it had its rights from. The gateway then keeps a session for each of the two, so what the first agent has
+seen ([`session_risk`](guardrails.md#what-a-session-has-seen)) does not count for the second.
+
 With a [`session_risk`](guardrails.md#what-a-session-has-seen) rule in the policy, each receipt also says what
 the session had seen before the call (`session_taint`).
 
@@ -718,7 +722,11 @@ tool spans:
 - the execution is **covered** when the closing receipt names as many calls as there are call
   receipts, and the gateway's chain is verified (every receipt from seq 1 present and linked)
   through the trace's last receipt. Receipts that verify one by one behind a missing receipt
-  decide nothing until it arrives; then the trace is checked again.
+  decide nothing until it arrives; then the trace is checked again;
+- when several agents worked in the trace, each with a credential of its own, the gateway kept a session for each,
+  and each needs its own closing receipt. One agent's does not speak for the other;
+- a tool call that asked **another agent** has no receipt, because the gateway signs what that agent did. It is listed
+  as "asked agent" and stays `self_reported`. A tool this gateway has signed before does need one.
 
 The result is a check the platform adds to the execution, `trace_receipt_match`, under the
 control `tool_receipts` (critical, trust `authenticated`):

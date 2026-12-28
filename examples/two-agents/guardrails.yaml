@@ -1,0 +1,40 @@
+# What the agents may do. Rights come from the token that names the customer and the agent, not from the
+# agent's prompt: a refund needs `refunds:write`, and the order must be the customer's.
+id: two-agents-gateway
+version: 1
+description: Tool gateway of a support agent and a refund agent.
+default_tool_action: BLOCK
+
+tools:
+  lookup_order:
+    labels: [reads_private, untrusted_input]
+    subject: verified
+    scopes: ["orders:read"]
+    arguments:
+      type: object
+      additionalProperties: false
+      required: [order_id]
+      properties: {order_id: {type: string, pattern: "^ORD-\\d{1,10}$"}}
+    answer: {ownership: {field: customer_id}}   # somebody else's order is not passed on
+  find_refund: {labels: [reads_private]}
+  execute_refund:
+    labels: [changes_state]
+    critical: true
+    subject: verified
+    scopes: ["refunds:write"]
+    arguments:
+      type: object
+      additionalProperties: false
+      required: [order_id, amount, currency, idempotency_key]
+      properties:
+        order_id: {type: string, pattern: "^ORD-\\d{1,10}$"}
+        amount: {type: number, exclusiveMinimum: 0, maximum: 1000000}
+        currency: {type: string, enum: [TRY]}
+        idempotency_key: {type: string, minLength: 8, maxLength: 64}
+    ownership: {fact: "orders.{order_id}.customer_id"}
+    constraints:
+      - {arg: amount, op: lte, fact: "orders.{order_id}.refundable_amount", message: "amount exceeds the refundable remainder"}
+      - {arg: currency, op: eq, fact: "orders.{order_id}.currency", message: "currency differs from the order"}
+    idempotency: {key_arg: idempotency_key}
+    escalate_when:
+      - {arg: amount, op: gt, value: 5000, message: "a person decides on refunds above 5,000 TRY"}

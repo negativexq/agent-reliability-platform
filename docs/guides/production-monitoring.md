@@ -56,15 +56,18 @@ For an exporter that runs next to the agent, create a **telemetry key**: Setting
 New API key, *Access: only send traces of <agent>* (or `POST /api/v1/api-keys {"name": …,
 "telemetry_agent": "<slug>"}`, engineer role or higher). It can only call the two ingest
 endpoints, and only for traces that name a version of that agent (403 otherwise), so a leaked
-exporter key can neither read data nor speak for another agent.
+exporter key can neither read data nor speak for another agent. When agents work together, each
+adds its own part to the trace with its own key.
 
 Production checks read the reply, the tool calls and the latency from the agent's own trace,
 so their evidence is labelled `self_reported` (judge verdicts stay `judged`).
 
 Traces that name no agent are stored and charted, but no monitor checks them. A trace's agent
 version is set by the first batch that names one and cannot change afterwards: a later batch
-that names a different version is refused with 409, so late spans cannot move a trace, and
-its checks, to another agent.
+that names a different version of this agent is refused with 409. Another agent of the workspace may add
+its part. The trace, and its checks, belong to the agent that was asked: if the one it called wrote
+first, the trace goes up to the caller when the caller's spans show the call, and in no other case
+([ADR-0050](../adr/0050-several-agents-in-one-trace.md)).
 
 For checks on the reply, report the user's message and the agent's reply on the root agent
 span. The keys are listed under [Sessions](agent-integration.md#sessions-conversations).

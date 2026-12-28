@@ -1,0 +1,49 @@
+# The tool gateway in front of the shop: both agents call it, each with a credential of its own (ADR-0021,
+# ADR-0034). `make two-agents` starts it on port 8310.
+gateway_id: two-agents-gateway
+agent: support-agent
+mode: enforce
+policy: guardrails.yaml
+signing:
+  key_id: two-agents-gateway/1
+  key_file: gateway.key        # chmod 600; never committed
+  custody: file
+spool_dir: spool
+checkpoint_s: 60
+token_key: env:CS_GATEWAY_TOKEN_KEY   # the shop refunds only for this gateway
+observer: cs_demo.gateway_hooks:observe   # what an order answer says about whose it is and what is left
+
+agents:
+  - {credential_id: support-agent, token: env:SUPPORT_AGENT_KEY, actor: "agent://support-agent"}
+  # called by the support agent: its tokens name both, and are of no use with the other credential
+  - {credential_id: refund-agent, token: env:REFUND_AGENT_KEY, actor: "agent://refund-agent"}
+
+subject:
+  issuer: https://login.customer-service.example
+  audience: two-agents-gateway
+  jwks_url: http://localhost:8101/login/jwks.json
+  allow_http: true                    # the demo's own network; leave it out elsewhere
+  principal: {customer_id: sub}
+
+# whose the order is and what is left of it: read again right before a refund (ADR-0049)
+facts:
+  "orders.{order_id}": {tool: lookup_order, refresh: before_change}
+
+platform: {url: http://localhost:8000, api_key: env:TWO_AGENTS_GATEWAY_PLATFORM_KEY}
+
+upstreams:
+  shop:
+    url: http://localhost:8101
+    forward_headers: [X-Sandbox-Id]   # the demo's sandbox; no credential goes upstream
+    attestation_keys: {}
+
+tools:
+  lookup_order: {upstream: shop, path: "/tools/orders/{order_id}", empty_status: [404]}
+  find_refund: {upstream: shop, path: /tools/refunds, query: {idempotency_key: idempotency_key}}
+  execute_refund:
+    upstream: shop
+    method: POST
+    path: /tools/refunds
+    body: arguments
+    enforced: true
+    reconcile: {tool: find_refund, args: {idempotency_key: idempotency_key}, found: refunds}

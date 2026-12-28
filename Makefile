@@ -3,7 +3,7 @@ export PYTHONPATH := .
 UV ?= uv
 API_KEY ?= $(shell grep -E '^AGENTREL_BOOTSTRAP_ADMIN_KEY=' .env 2>/dev/null | cut -d= -f2)
 
-.PHONY: help setup db migrate seed dev api worker demo-services web test test-unit test-integration test-e2e lint typecheck demo ci-gate images demo-images release-candidate clean
+.PHONY: help setup db migrate seed dev api worker demo-services web test test-unit test-integration test-e2e lint typecheck two-agents demo ci-gate images demo-images release-candidate clean
 
 help: ## list targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
@@ -44,6 +44,9 @@ tool-gateway: ## run the demo's tool gateway (8300) for agent 4.3.0; set AGENTRE
 	$(UV) run --env-file .env agentrel-gateway serve --config $(GW_DIR)/gateway.yaml --port 8300 \
 		$(if $(AGENTREL_GATEWAY_KEY),--platform http://localhost:8000)
 
+two-agents: ## two agents in two programs behind a gateway of their own (needs `make dev`)
+	AGENTREL_API_KEY=$(API_KEY) ./examples/two-agents/run.sh $(VERSION)
+
 web: ## run the web UI (Vite)
 	cd apps/web && npm run dev
 
@@ -69,7 +72,8 @@ lint: ## ruff lint + format check
 typecheck: ## mypy + tsc
 	$(UV) run mypy apps/api/src packages/cli/src packages/sdk/src packages/gateway/src packages/model-proxy/src packages/guardrails/src \
 		examples/customer-service/src examples/trip-desk/src examples/sdk-agent/src examples/crewai-agent/src \
-		examples/langgraph-agent/src examples/openai-agents-agent/src examples/pydantic-ai-agent/src
+		examples/langgraph-agent/src examples/openai-agents-agent/src examples/pydantic-ai-agent/src \
+		examples/two-agents/src
 	cd apps/web && npx tsc -b
 
 demo: ## register demo + run v1/v2/v3 + release gates (needs `make dev` running)
