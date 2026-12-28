@@ -1753,6 +1753,9 @@ a curly apostrophe now counts as an apostrophe in the checks on text.
 **A second agent no longer gets around `session_risk`** ([ADR-0034](docs/adr/0034-who-a-tool-call-is-for.md#agents-that-share-a-session)). An agent that had read an order could have another one mail it. Agents
 under one session id now share what they have seen: with real gateway processes 0 of 120 such mails went out, 120 of 120 before.
 
+**"I've sent it for approval" is checked** ([guide](docs/guides/evaluators.md#what-it-says-it-did)). One real reply said so and nobody had sent anything; no check noticed. `claimed_action` compares such a
+sentence with the tool that does it, in tests and on production traces. On the 60 saved replies it finds that one and accuses no honest one.
+
 ## Next recommended step
 
 Phase 6 is done. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Tool gateway (ADR-0021) stages 1 to 5 are done, with invariant tests over the receipt rules; its freeze ended on 2026-12-22. Identity (ADR-0034): stage 1, the verified user, stage 2, the chain of delegation, stage 3, the policy as Cedar, and stage 4, risk across a session, are done. A Presidio adapter (names, addresses) stays in the backlog. Agent contract v0 (ADR-0022) covers two tools of the demo agent (`execute_refund`, `cancel_order`), with policy and contract-aware trace mutation. Next for it: an agent whose planner is an LLM (trip desk), where the phrases must be understood rather than parsed.

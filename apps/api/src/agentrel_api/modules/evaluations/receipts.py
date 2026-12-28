@@ -37,7 +37,7 @@ from typing import Any
 
 from agentrel_guardrails import receipts as rc
 
-from agentrel_api.modules.evaluations.evaluators.base import EvaluationResult, Status
+from agentrel_api.modules.evaluations.evaluators.base import EvaluationResult, Status, tool_status
 from agentrel_api.modules.tracing.agents import Agents
 
 EVALUATOR = "trace_receipt_match"
@@ -425,7 +425,7 @@ def match_receipts(
     for s in tool_spans:
         attrs = s.get("attributes") or {}
         sid, tool = str(s.get("span_id")), str(attrs.get("tool.name") or s.get("name"))
-        status = str(attrs.get("tool.status") or "completed")
+        status = tool_status(s)
         call_id = attrs.get("gen_ai.tool.call.id")
         r = by_call_id.get(str(call_id)) if call_id else None
         for named in (sid, *mcp_children.get(sid, ())):

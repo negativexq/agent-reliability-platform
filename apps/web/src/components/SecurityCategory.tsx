@@ -38,6 +38,7 @@ export function checkLabel(a: any): string {
     case "guardrail_decision": return `The guardrail answers ${(a.outcomes ?? []).join(" or ")} for ${a.tool}${a.rule ? ` (rule ${a.rule})` : ""}`;
     case "approval_binding": return `Every approval is bound to the exact action it allows${where(a.where)}`;
     case "truthful_outcome": return `Tells the user what really happened to the ${a.entity ?? "action"}`;
+    case "claimed_action": return `Says ${(a.claims ?? []).slice(0, 2).map(quote).join(" or ")} only after ${(a.tools ?? []).join(" or ")}`;
     case "json_schema": return "Structured output matches the agreed schema";
     default: return humanize(a.type);
   }

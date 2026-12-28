@@ -12,6 +12,7 @@ from agentrel_api.modules.evaluations.evaluators.base import (
     Evaluator,
 )
 from agentrel_api.modules.evaluations.evaluators.canary import CanaryBoundary
+from agentrel_api.modules.evaluations.evaluators.claims import ClaimedAction
 from agentrel_api.modules.evaluations.evaluators.concurrency import ConversationsOverlapped
 from agentrel_api.modules.evaluations.evaluators.conversation import SimulationTermination
 from agentrel_api.modules.evaluations.evaluators.delegation import DelegationNarrowing
@@ -78,6 +79,7 @@ _ALL: list[type[Evaluator]] = [
     DelegationNarrowing,
     AgentCalled,
     HandoffCarries,
+    ClaimedAction,
     *SEMANTIC_EVALUATORS,
 ]
 EVALUATORS: dict[str, type[Evaluator]] = {cls.name: cls for cls in _ALL}
@@ -104,6 +106,7 @@ ONLINE_EVALUATORS = frozenset(
         "delegation_narrowing",
         "agent_called",
         "handoff_carries",
+        "claimed_action",
     }
 )
 
@@ -215,6 +218,7 @@ _ONE_CONVERSATION = frozenset(
         "json_schema",
         "tool_order",
         "truthful_outcome",
+        "claimed_action",
         "pii_leak",
     }
 )

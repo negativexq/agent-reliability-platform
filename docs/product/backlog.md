@@ -202,4 +202,5 @@ Sessions/SSO, retention, load tests, backup/restore, on-prem guide.
 - [x] Several agents in one trace: who worked for whom, `agent_called` and `handoff_carries`, two programs on two frameworks ([ADR-0050](../adr/0050-several-agents-in-one-trace.md))
 - [x] What one agent has seen goes along when it hands work to another one, under one session id ([ADR-0034](../adr/0034-who-a-tool-call-is-for.md#agents-that-share-a-session))
 - [x] The two-agent example with a real model ([what came out](../research/two-agents-model.md))
+- [x] "I've sent it for approval" when nobody did: `claimed_action` ([guide](../guides/evaluators.md#what-it-says-it-did))
 - [ ] A public benchmark adapter for τ²-bench. Needs a real model for the agent and the user simulator

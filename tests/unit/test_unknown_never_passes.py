@@ -167,6 +167,10 @@ CASES = {
         {"agent": "refunds", "max": 0},
         {"spans": [_agent("main", 1), _agent("refunds", 2, 1, **{"gen_ai.agent.name": "refunds"})]},
     ),
+    "claimed_action": (
+        {"claims": ["I've sent it for approval"], "tools": ["ask"]},
+        {"outputs": ["I've sent it for approval."], "spans": [_tool("ask", "failed")]},
+    ),
     "handoff_carries": (
         {"agent": "refunds", "values": ["ORD-1"]},
         {

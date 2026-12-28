@@ -38,8 +38,9 @@ Stated plainly so nobody mistakes them for features.
   one only under the same `X-Session-Id` and at gateways that share their sessions. A second program that sends an id of its own is past `session_risk`; the gateway warns
   in its log when the token shows who handed the work over. Agents of real frameworks were tried together (LangGraph with the OpenAI Agents SDK, two programs) with a scripted model.
   With one real model and 60 conversations nothing was lost between them ([what came out](research/two-agents-model.md)); other models were not tried.
-- **`truthful_outcome` reads phrases, not meaning.** A false sentence in words that no marker names passes when another one matches, and a claim about something else
-  ("I've flagged it for approval") is not looked at. Read some replies of your own agent and add its phrases.
+- **`truthful_outcome` reads phrases, not meaning.** A false sentence in words that no marker names passes when another one matches. Read some replies of your own agent and add its phrases.
+- **`claimed_action` finds a claim only in the words you list**, and passes when there is none. It asks whether the tool completed, not whether it was for the right order
+  (`tool_called` with `args` does), and reads the agent's own trace. "I've sent both" with one call passes.
 - **The gateway keeps another customer's record from the agent only where the policy says how to tell**
   ([`answer`](guides/guardrails.md#whose-record-came-back)). It believes the owner the upstream names. Of an
   error it passes on the status and not the text, so the agent can tell "not there" from "not yours", and no longer reads

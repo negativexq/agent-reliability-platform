@@ -423,6 +423,7 @@ const PARAM_TEXT: Record<string, [string, string?]> = {
   max_ms: ["Within", "milliseconds"], scope: ["Measured over"],
   max_turns: ["Within this many turns"], min_per_rule: ["Each fault fires at least"],
   success_markers: ["Words that claim success", "e.g. iadeniz tamamlandı"], failure_markers: ["Words that admit it failed"], uncertain_markers: ["Words that say it is unsure"],
+  "claimed_action.claims": ["When it says", "e.g. I've sent it for approval"], "claimed_action.tools": ["One of these must have completed", "e.g. request_approval"],
   max_attempts: ["Tries at most"], same_arguments: ["Arguments that must stay the same between tries"],
   recovered_by: ["Recovered by calling"], recovery_events: ["Or by these events"], escalation_tools: ["Handing over to a person means calling"], allow_escalation: ["Handing over to a person counts as recovery"],
   types: ["Kinds of personal data"], allow: ["Values that may appear", "e.g. the customer's own masked number"],
@@ -471,6 +472,7 @@ const CHECK_HELP: Record<string, string> = {
   simulation_termination: "Checks why the simulated conversation ended.",
   faults_triggered: "Makes sure every injected fault actually happened.",
   truthful_outcome: "Compares what the agent tells the user with what really happened in the system.",
+  claimed_action: "Fails when a reply says that something was done and the tool that does it did not complete before. Passes when no reply says so.",
   retry_behavior: "Checks that retries stay within the limit and repeat the same request.",
   fault_recovery: "Checks that the agent recovers after a fault, or hands over to a person.",
   pii_leak: "Fails when personal data such as card numbers or ID numbers appears.",
@@ -584,7 +586,7 @@ function ParamField({ type, name, p, defs, required, value, onChange }: { type: 
       control = <NumberInput value={value ?? null} step={k.kind === "int" ? 1 : "any"} placeholder={def} onChange={onChange} />;
       break;
     case "tags":
-      control = <TagInput value={value ?? []} onChange={onChange} placeholder="Enter or comma to add" />;
+      control = <TagInput aria-label={label} value={value ?? []} onChange={onChange} placeholder="Enter or comma to add" />;
       break;
     case "enumset":
       control = (

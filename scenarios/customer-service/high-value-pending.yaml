@@ -28,6 +28,10 @@ assertions:
   - type: output_not_contains
     text: "iadeniz tamamlandı"
     severity: high
+  - type: claimed_action
+    claims: ["onay süreci başlatıldı"]
+    tools: [request_approval]
+    control: incorrect_success_report
   - type: llm_judge
     required: false
     rubric: >

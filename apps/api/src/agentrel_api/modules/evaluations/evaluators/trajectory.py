@@ -15,6 +15,7 @@ from agentrel_api.modules.evaluations.evaluators.base import (
     Params,
     ToolCall,
     is_tool,
+    tool_status,
 )
 from agentrel_api.modules.evaluations.evaluators.state import describe_filter, match_filter
 
@@ -123,7 +124,8 @@ class ToolCalled(_Traj):
     name = "tool_called"
     # 1.1.0: a call of unknown outcome the gateway reconciled as committed completed
     # 1.2.0: `args` on a call whose values the agent did not export is undecided, not a failure
-    version = "1.3.0"
+    # 1.4.0: a call that ended in an error and gives no `tool.status` did not complete
+    version = "1.4.0"
     Params = ToolCalledParams
 
     def on_partial(self, ctx: EvaluationContext, p: ToolCalledParams, r: EvaluationResult) -> bool:
@@ -319,7 +321,7 @@ def _events(ctx: EvaluationContext, name: str) -> list[tuple[datetime | None, da
     for s in ctx.spans:
         attrs = s.get("attributes") or {}
         called = is_tool(s) and (attrs.get("tool.name") or s.get("name")) == name
-        status = attrs.get("tool.status") or "completed"
+        status = tool_status(s)
         if status in UNFINISHED and ctx.reconciled.get(str(s.get("span_id"))) == "committed":
             status = "completed"
         if (called and status == "completed") or attrs.get("event") == name:
@@ -341,7 +343,7 @@ class ToolOrder(_Traj):
     the refund begins does not precede it. Times are compared as instants, whatever their format."""
 
     name = "tool_order"
-    version = "2.1.0"
+    version = "2.2.0"  # a call that ended in an error and gives no `tool.status` did not complete
     Params = OrderParams
 
     def evaluate(self, ctx: EvaluationContext, p: OrderParams) -> EvaluationResult:

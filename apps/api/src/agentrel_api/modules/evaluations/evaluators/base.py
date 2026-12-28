@@ -40,6 +40,12 @@ def is_tool(span: dict[str, Any]) -> bool:
     return kind == "tool" or (not kind and bool((span.get("attributes") or {}).get("tool.name")))
 
 
+def tool_status(span: dict[str, Any]) -> str:
+    """How a call ended. A span that says nothing about it counts as completed, unless it was an error."""
+    said = (span.get("attributes") or {}).get("tool.status")
+    return str(said or ("failed" if span.get("status") == "error" else "completed"))
+
+
 @dataclass(frozen=True)
 class ToolCall:
     name: str
@@ -58,6 +64,7 @@ class ToolCall:
     arguments_recorded: bool = True
     argument_keys: list[str] | None = None
     result_fields: list[str] | None = None
+    status_recorded: bool = True  # False when `completed` is only assumed: the span does not say
 
 
 @dataclass
@@ -157,7 +164,7 @@ class EvaluationContext:
             if not is_tool(s):
                 continue
             attrs = s.get("attributes") or {}
-            sid, status = str(s.get("span_id")), str(attrs.get("tool.status") or "completed")
+            sid, status = str(s.get("span_id")), tool_status(s)
             outcome, reported = self.reconciled.get(sid), None
             if outcome == "committed" and status in UNFINISHED:
                 # the agent saw no reply, the system of record shows the call took effect
@@ -173,6 +180,9 @@ class EvaluationContext:
                     reason=attrs.get("tool.reason"),
                     reconciled=outcome,
                     reported=reported,
+                    status_recorded=bool(attrs.get("tool.status"))
+                    or status != "completed"
+                    or reported is not None,
                     **tool_shape(attrs),
                 )
             )

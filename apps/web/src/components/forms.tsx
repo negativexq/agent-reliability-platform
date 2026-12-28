@@ -92,9 +92,9 @@ export function TagInput({ value, onChange, placeholder, suggestions, "aria-labe
   return (
     <div className="flex min-h-8 flex-wrap items-center gap-1 rounded-lg border border-line bg-panel px-1.5 py-1 shadow-[var(--shadow-card)] focus-within:border-info focus-within:ring-3 focus-within:ring-info/15">
       {items.map((t) => (
-        <span key={t} className="mono inline-flex h-6 items-center gap-1 rounded-md bg-subtle pr-1 pl-2 text-[12px]">
+        <span key={t} className="mono inline-flex min-h-6 max-w-full items-center gap-1 rounded-md bg-subtle py-0.5 pr-1 pl-2 text-[12px] [overflow-wrap:anywhere]">
           {t}
-          <button type="button" onClick={() => onChange(items.filter((x) => x !== t))} className="grid h-4 w-4 place-items-center rounded text-faint hover:bg-line hover:text-fg" aria-label={`Remove ${t}`}><XIcon size={10} /></button>
+          <button type="button" onClick={() => onChange(items.filter((x) => x !== t))} className="grid h-4 w-4 shrink-0 place-items-center rounded text-faint hover:bg-line hover:text-fg" aria-label={`Remove ${t}`}><XIcon size={10} /></button>
         </span>
       ))}
       <input
