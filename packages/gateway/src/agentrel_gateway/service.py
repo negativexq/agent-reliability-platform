@@ -1079,7 +1079,7 @@ class ToolGateway:
             # a route leaves such a query out, and would then find what others did
             log.warning("cannot reconcile call %s: it had no value to look it up by", entry["receipt_id"])
             return None
-        rid = uuid4()  # the reconcile receipt's: an attesting upstream signs over it
+        rid, whole = uuid4(), True  # the reconcile receipt's id: an attesting upstream signs over it
         lookup: dict[str, Any]
         if spec.tool not in self.config.tools:
             answer = await self._ask_mcp(spec.tool, entry)
@@ -1091,17 +1091,27 @@ class ToolGateway:
             return None if found is None else (("committed" if found else "not_committed"), lookup, rid)
         try:
             r = await self.upstream(self.config.tools[spec.tool], entry["args"], entry["headers"], None, rid)
+        except TooLarge as exc:  # a status page can end in the result itself, which may be a large file
+            if spec.status_code is None:
+                log.warning("reconcile lookup for call %s failed: %s", entry["receipt_id"], exc)
+                return None
+            r = httpx.Response(exc.response.status_code, headers=exc.response.headers)
+            whole = False
         except (httpx.HTTPError, KeyError) as exc:
             log.warning("reconcile lookup for call %s failed: %s", entry["receipt_id"], type(exc).__name__)
             return None
         lookup = {
             "tool": spec.tool,
             "status": r.status_code,
-            "result_digest": _digest_of_body(r.content),
+            "result_digest": _digest_of_body(r.content) if whole else None,
             "attestation": _attestation(r.headers.get(ATTESTATION_HEADER)),
         }
         if r.status_code == 404:
             found = self._found(spec, {spec.found: None}, entry)
+        elif (codes := spec.status_code) is not None:
+            found = True if r.status_code in codes.done else False if r.status_code in codes.failed else None
+            if found is None:
+                log.info("call %s is not decided yet: HTTP %s", entry["receipt_id"], r.status_code)
         elif r.is_success:
             try:
                 data = r.json()
@@ -1598,7 +1608,7 @@ class ToolGateway:
                 up = receipt["upstream"]
                 went_well = 200 <= (up["status"] or 0) < 300 and not up.get("tool_error")
                 accepted = went_well and self._only_accepted(tool, spec, done, up["status"])
-                if accepted and spec is not None and spec.reconcile and spec.reconcile.status:
+                if accepted and spec is not None and spec.reconcile and spec.reconcile.follows:
                     up["unknown"] = True  # with a status beside it: answered, and what became of it is open
                     receipt["reason"] = "; ".join(filter(None, [receipt["reason"], ACCEPTED]))[:1000]
                 if lookup is not None:
@@ -1751,7 +1761,7 @@ class ToolGateway:
         if not accepted and reconcile is not None and (says := reconcile.answer) is not None:
             said = _values(_payload(done), says.field.split("."))
             accepted = not said or any(s not in says.done for s in said)
-        if accepted and (reconcile is None or reconcile.status is None) and tool not in self._not_followed:
+        if accepted and (reconcile is None or not reconcile.follows) and tool not in self._not_followed:
             self._not_followed.add(tool)
             log.warning(
                 "%s answers that it accepted a call (202). What becomes of it is not looked up: give it a "

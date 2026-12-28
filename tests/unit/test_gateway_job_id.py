@@ -35,6 +35,7 @@ class Jobs:
 
     def __init__(self, gw, answer: httpx.Response):
         self.jobs = {"job-1": "running", "someone-elses": "done"}
+        self.page: httpx.Response | None = None  # a status page that has no state in it
         self.asked: list[str] = []
         inner, me = gw.upstream_transport.inner, self
 
@@ -45,6 +46,10 @@ class Jobs:
                 if not request.url.path.startswith(("/jobs", "/tenants")):
                     return await inner.handle_async_request(request)
                 me.asked.append(request.url.raw_path.decode())
+                if me.page is not None:
+                    return httpx.Response(
+                        me.page.status_code, content=me.page.content, headers=me.page.headers
+                    )
                 n = request.url.path.rsplit("/", 1)[1]
                 if n not in me.jobs:
                     return httpx.Response(404, json={"error": "no such job"})
@@ -283,6 +288,88 @@ def test_a_lookup_that_takes_all_arguments_in_its_body_is_fine(env):  # noqa: F8
     tools = with_job("/jobs/search")
     tools["get_job"] |= {"method": "POST", "body": "arguments"}
     make(env, tools=tools)
+
+
+# ------------------------------------------------------------------ a status page that only has a code
+
+
+def with_codes(**codes) -> dict:
+    tools = with_job()
+    by = tools["execute_refund"]["reconcile"]
+    del by["found"], by["status"]
+    by["status_code"] = {"done": [200, 303], "failed": [422], **codes}
+    return tools
+
+
+@pytest.mark.parametrize(
+    ("page", "outcome"),
+    [
+        (httpx.Response(202, json={"status": "done"}), None),  # what it says beside the code is not read
+        (httpx.Response(200, text="<html>your export</html>"), "committed"),
+        (httpx.Response(200), "committed"),
+        (httpx.Response(200, text="x" * 5000), "committed"),  # the result itself, larger than what is read
+        (httpx.Response(303, headers={"location": "http://169.254.169.254/x"}), "committed"),
+        (httpx.Response(422, json={}), "not_committed"),
+        (httpx.Response(302, headers={"location": "/login"}), None),
+        (httpx.Response(204), None),
+        *((httpx.Response(c), None) for c in (400, 401, 403, 404, 410, 429, 500, 503)),
+    ],
+    ids=lambda x: str(x.status_code) if isinstance(x, httpx.Response) else None,
+)
+@run
+async def test_the_code_of_a_status_page_says_what_became_of_it(env, monkeypatch, page, outcome):  # noqa: F811
+    gw, _ = make(env, tools=with_codes(), max_response_bytes=1024)
+    await start(gw, "job-o")
+    jobs = Jobs(gw, took({"job": {"id": "job-1"}}))
+    assert (await call(gw, "job-o", "execute_refund", refund())).status == 202
+    jobs.page = page
+    tomorrow(monkeypatch)
+    assert await gw.reconcile() == {**NOTHING, outcome or "undecided": 1}
+    assert jobs.asked == ["/jobs/job-1"]  # a redirect is an answer, and not followed
+    if outcome:
+        assert last(gw)["lookup"]["status"] == page.status_code
+    chain_ok(gw)
+
+
+@pytest.mark.parametrize(("code", "outcome"), [(303, "committed"), (404, "not_committed"), (202, None)])
+@run
+async def test_after_a_lost_answer_a_page_that_is_not_there_is_a_no(env, monkeypatch, code, outcome):  # noqa: F811
+    """Asked by the call's own argument. For accepted work the same 404 decides nothing."""
+    tools = with_codes()
+    tools["execute_refund"]["reconcile"] |= {"args": {"job_id": "idempotency_key"}, "args_from_answer": {}}
+    gw, _ = make(env, tools=tools)
+    await start(gw, "job-p")
+    lose_the_answer(gw, happens=True)
+    assert (await call(gw, "job-p", "execute_refund", refund())).status == 504
+    jobs = Jobs(gw, took())
+    jobs.page = httpx.Response(code)
+    tomorrow(monkeypatch)
+    assert await gw.reconcile() == {**NOTHING, outcome or "undecided": 1}
+
+
+@pytest.mark.parametrize(
+    ("change", "why"),
+    [
+        ({"found": "id"}, "give `found`"),
+        ({"status": JOB["status"]}, "give `found`"),
+        ({"status_code": None}, "give `found`"),
+        ({"status_code": {"done": []}}, "at least 1 item"),
+        ({"status_code": {"done": [202]}}, "Input should be"),
+        ({"status_code": {"done": [200], "failed": [404]}}, "Input should be"),
+        ({"status_code": {"done": [200], "failed": [500]}}, "Input should be"),
+    ],
+)
+def test_codes_that_would_decide_wrongly_are_refused(env, change, why):  # noqa: F811
+    tools = with_codes()
+    tools["execute_refund"]["reconcile"] |= change
+    with pytest.raises(ConfigError, match=why):
+        make(env, tools=tools)
+
+
+def test_an_mcp_tool_has_no_status_code(env):  # noqa: F811
+    lookup = {"found": "", "status_code": {"done": [200]}}
+    with pytest.raises(ConfigError, match="has no `status_code`"):
+        payouts(env, lookup=lookup)
 
 
 # ------------------------------------------------------------------ the id in what was given

@@ -143,6 +143,16 @@ class LookupStatus(_Strict):
         return self
 
 
+class LookupCodes(_Strict):
+    """For a status page that says it with its HTTP status alone: 202 while it works, then 200, or a redirect
+    to the result, which is not followed. Every other code decides nothing."""
+
+    done: list[Literal[200, 201, 204, 302, 303]] = Field(min_length=1)
+    # not those that say something about the question and not about the work: who asks (401, 403), too often
+    # (429), or that the page is gone (404, 410), as it is some days after good work too
+    failed: list[Literal[400, 409, 422, 424]] = []
+
+
 class AnswerStatus(_Strict):
     """Where the call's own answer says that the work is done, for a tool that says "accepted" in other words
     than HTTP 202: a payment API with 200 and `pending`, or an MCP tool, which has no status codes. Every
@@ -166,24 +176,32 @@ class Reconcile(_Strict):
     args_from_answer: dict[str, str] = {}
     # the field of the lookup's answer that is non-empty exactly when the call took effect; a
     # 404 answer counts as empty, an answer without the field decides nothing
-    found: str
+    found: str = ""
     # a call is decided not to have taken effect only this long after it was sent, so an
     # upstream still working on it is not caught half way
     settle_s: float = Field(default=60, ge=0)
     # for work that goes on after the call: the record is there, and only its status says what became of it.
     # With it, a call answered with 202 is looked up until the status is a final one
     status: LookupStatus | None = None
+    status_code: LookupCodes | None = None  # instead of `found` and `status`
     answer: AnswerStatus | None = None
+
+    @property
+    def follows(self) -> bool:
+        """Whether it can tell work that goes on from work that is done."""
+        return self.status is not None or self.status_code is not None
 
     @model_validator(mode="after")
     def _final_states(self) -> "Reconcile":
-        if self.answer is not None and self.status is None:
+        if (self.found == "") is (self.status_code is None) or (self.status and self.status_code):
+            raise ValueError("reconcile: give `found`, with or without `status`, or `status_code`")
+        if self.answer is not None and not self.follows:
             raise ValueError("reconcile: `answer` needs `status`, or a record that is there would mean done")
         if not self.args and not self.args_from_answer:
             raise ValueError("reconcile: say with `args` or `args_from_answer` what the lookup asks for")
         if both := set(self.args) & set(self.args_from_answer):
             raise ValueError(f"reconcile: {sorted(both)} is in `args` and in `args_from_answer`")
-        if self.args_from_answer and self.status is None:
+        if self.args_from_answer and not self.follows:
             raise ValueError("reconcile: `args_from_answer` needs `status`: only accepted work has an answer")
         if not all(w.removeprefix(HEADER).strip(". ") for w in self.args_from_answer.values()):
             raise ValueError("reconcile: `args_from_answer` names a field or `header:<name>`")
@@ -427,6 +445,8 @@ class GatewayConfig(_Strict):
                         f"tool {name!r}: reconcile gives {sorted(given)}, and the route "
                         f"{spec.reconcile.tool!r} takes {sorted(in_path | set(lookup.query.values()))}"
                     )
+            if spec.reconcile.status_code is not None and isinstance(lookup, McpTool):
+                raise ValueError(f"tool {name!r}: the MCP tool {spec.reconcile.tool!r} has no `status_code`")
             from_headers = [w for w in spec.reconcile.args_from_answer.values() if w.startswith(HEADER)]
             if from_headers and isinstance(spec, McpTool):
                 raise ValueError(f"tool {name!r}: the answer of an MCP tool has no {from_headers[0]!r}")

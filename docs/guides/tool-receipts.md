@@ -371,6 +371,18 @@ reconcile:
   status: {field: status, done: [succeeded], failed: [failed, canceled]}
 ```
 
+**If its status page says it only with the HTTP status** (202 while it works, then 200, or a redirect to the result):
+
+```yaml
+reconcile:
+  tool: get_job
+  args_from_answer: {job_id: header:location}
+  status_code: {done: [200, 303], failed: [422]}    # instead of `found` and `status`
+```
+
+A redirect is taken as an answer and not followed. Codes that say nothing about the work cannot be named: 401, 429, 5xx, or 404, because pages of finished work are
+deleted too. Look first whether the page answers 200 while it is still working, or sends you to a login with 302: both would be signed as done.
+
 - Of an address (`https://api.example/v2/jobs/J1000?sig=…`) only the id is taken. The gateway does not go where an answer sends it.
 - If the answer was lost, so was the number, and a person has to look. Prefer `args` with your own key where the tool takes one.
 - **Try the lookup once with a made-up value.** It must find nothing. An API that ignores a parameter it does not know gives everybody's records, and the gateway

@@ -84,7 +84,7 @@ Then the awkward cases, taken from the guides of [Azure](https://learn.microsoft
 | It is done and taken back later | took effect | 5 of 5, see below |
 
 - **By the number from the answer**, 10 kinds of answers, five times each, with the gateway killed while all were open: 50 of 50 right. In the body, in a header with a full or
-  a short address, done, failed; and left open where there was no number, an address of another path, a path instead of a number, a lost answer or a redirect at the end.
+  a short address, done, failed, or a redirect at the end; and left open where there was no number, an address of another path, a path instead of a number, or a lost answer.
 - **Killed** with 20 calls open: all 20 decided right after the restart. Killed four times with calls in flight: 160 sent, 90 at the
   bank, each of those signed, none wrong.
 - **A real MCP server** (streamable HTTP) that says its state in its result, structured or as text, with the gateway killed in
@@ -115,8 +115,8 @@ On the way five faults were found and fixed:
   answer over MCP, where the code would be lost. With it: 0 of 18. Over HTTP the agent's code gets the 202 and has to pass it on.
 - A tool that answers 202 and has no `status` in its `reconcile` is not followed. The gateway names it once in its log.
 - **What is final stays final.** A refund that the bank takes back days later is not seen: the gateway does not look again.
-- A status page that says "done" only with its status code (202 until then, or a redirect to the result) is not read: the lookup's answer has to have the state in it.
-  Such a call stays open and a person is asked.
+- A status page that says "done" only with its status code (202 until then, or a redirect to the result) is read with `status_code`. The operator names the codes. Those
+  that say nothing about the work (401, 404, 429, 5xx) cannot be named. The page's text is then not read, and a large result does not have to fit.
 - A repeated call to a tool that is asked by its number hears "may have been carried out", also once the work is done: before its answer there is no number to ask by.
 - [Tasks of MCP](https://modelcontextprotocol.io/extensions/tasks) are not followed. A tool that says its state in its result is.
 - An evaluation run waits 10 seconds for the outcome, like for every receipt. Work that takes longer leaves its result inconclusive.
