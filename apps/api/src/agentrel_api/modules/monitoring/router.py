@@ -356,6 +356,7 @@ def _incident_full(db: Session, i: Incident) -> dict[str, Any]:
             for f in findings
         ],
         "events": incidents.events(db, i),
+        "related": incidents.related(db, i),
     }
 
 

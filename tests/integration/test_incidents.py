@@ -262,3 +262,88 @@ def test_medium_findings_join_but_do_not_open_and_people_regroup(api, reviewer_a
     assert kinds == ["opened", "finding_added", "severity_changed"]
     assert "finding_removed" in [e["kind"] for e in api.get(f"/incidents/{made['id']}")["events"]]
     assert api.get("/incidents", params={"agent": "customer-service"})["items"][0]["ref"] == "INC-2"
+
+
+def test_the_same_finding_again_shows_the_incident_it_was_in_before(api, reviewer_api, worker, online):
+    """The page of the new incident says what was done the last time, that of the old one that it came
+    back, and the alert names it. Another check of the monitor, or another agent, is not the same."""
+    from agentrel_api.core.db import session_scope, utcnow
+    from agentrel_api.modules.alerts.senders import lines
+    from agentrel_api.modules.monitoring import incidents
+    from agentrel_api.modules.monitoring.models import Finding, Incident, Monitor
+
+    monitors = {"customer-service": _monitor(api)["id"]}
+    api.post("/agents", {"slug": "billing", "name": "B", "risk_level": "low", "agent_type": "rag"})
+    checks = [{"type": "output_not_contains", "any_of": ["x"]}]
+    for slug, agent in (("billing-prod", "billing"), ("second", "customer-service")):
+        body = {"slug": slug, "name": slug, "agent": agent, "assertions": checks}
+        monitors[slug] = api.post("/monitors", body)["id"]
+
+    def incident(key, monitor="customer-service", solved="", cause="", kind="critical_violation"):
+        with session_scope() as db:
+            m, now = db.get(Monitor, monitors[monitor]), utcnow()
+            f = Finding(
+                workspace_id=m.workspace_id,
+                monitor_id=m.id,
+                agent_id=m.agent_id,
+                kind=kind,
+                key=key,
+                title=f"{key} failed",
+                severity="high",
+                first_seen_at=now,
+                last_seen_at=now,
+                updated_at=now,
+            )
+            db.add(f)
+            db.flush()
+            ref = incidents.ref(incidents.finding_opened(db, f))
+        if solved:
+            done = {"note": solved, "root_cause": cause, "resolve_findings": True}
+            reviewer_api.post(f"/incidents/{ref}/resolve", done)
+        return ref
+
+    def related(ref):
+        r = api.get(f"/incidents/{ref}")["related"]
+        return [[o["ref"] for o in r[side]["items"]] for side in ("before", "after")]
+
+    first = incident("approval_bypass", solved="rolled back", cause="v2 skips the approval")
+    assert related(first) == [[], []]
+    others = [
+        incident("tone", solved="ok"),
+        incident("approval_bypass", "second", solved="ok"),
+        incident("approval_bypass", kind="failure_rate_regression", solved="ok"),
+        incident("approval_bypass", "billing-prod", solved="ok"),
+    ]
+    again = incident("approval_bypass", solved="fixed for good")
+    assert related(again) == [[first], []] and related(first) == [[], [again]]
+    assert all(related(o) == [[], []] for o in others)
+    (was,) = api.get(f"/incidents/{again}")["related"]["before"]["items"]
+    assert was["root_cause"] == "v2 skips the approval" and was["note"] == "rolled back"
+
+    # an assistant that reads it over MCP gets the same
+    from agentrel_api.modules.mcp.tools import _same_finding
+
+    (told,) = _same_finding(api.get(f"/incidents/{again}")["related"])
+    assert (told["when"], told["ref"], told["root_cause"]) == ("before", first, "v2 skips the approval")
+    assert _same_finding(api.get(f"/incidents/{others[0]}")["related"]) == []
+
+    # it keeps coming back: the nearest first, no more than five, and how many there are
+    more = [incident("approval_bypass", solved="again") for _ in range(5)]
+    live = incident("approval_bypass")
+    r = api.get(f"/incidents/{live}")["related"]
+    assert [o["ref"] for o in r["before"]["items"]] == more[::-1] and r["before"]["count"] == 7
+    assert related(first)[1] == [again, *more[:4]]
+
+    # the alert says so when the incident opens, and only then
+    with session_scope() as db:
+        i = db.scalar(select(Incident).where(Incident.number == int(live[4:])))
+        sent = incidents.payload(db, i)
+    told = "Happened before: " + ", ".join(more[::-1]) + " and 2 more"
+    assert told in lines({**sent, "event": "incident.opened"})
+    assert told not in lines({**sent, "event": "incident.resolved"})
+
+    # a finding that a person takes out of an incident no longer links it
+    (f,) = api.get(f"/incidents/{first}")["findings"]
+    with session_scope() as db:
+        db.get(Finding, f["id"]).incident_id = None
+    assert related(first) == [[], []] and api.get(f"/incidents/{live}")["related"]["before"]["count"] == 6

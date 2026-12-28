@@ -863,11 +863,22 @@ async def list_incidents(
     return reply({"next_cursor": page.get("next_cursor"), **listed(rows, "incidents"), "incidents": rows})
 
 
+def _same_finding(related: dict[str, Any]) -> list[dict[str, Any]]:
+    """The incidents around this one that had the same finding, and what was written as the cause."""
+    keep = ("ref", "title", "status", "resolved_at", "note", "root_cause")
+    return [
+        lean({"when": when, **{k: clip(o.get(k), 1000) for k in keep}})
+        for when in ("before", "after")
+        for o in (related.get(when) or {}).get("items") or []
+    ]
+
+
 async def get_incident(
     ctx: Context, incident: Annotated[str, Field(description="INC-4, 4, or the incident's id.")]
 ) -> str:
     """An incident with its summary, resolution, findings and timeline (oldest first: who did
-    what, and the notes people wrote)."""
+    what, and the notes people wrote). `same_finding_in`: earlier and later incidents with the same
+    finding, and how they were solved."""
     key = incident.strip()
     i = await platform(ctx).get(f"/incidents/{_incident_key(key)}")
     timeline = []
@@ -889,6 +900,7 @@ async def get_incident(
             "acknowledged_at": i.get("acknowledged_at"),
             "mitigated_at": i.get("mitigated_at"),
             "resolution": i.get("resolution"),
+            **lean({"same_finding_in": _same_finding(i.get("related") or {}) or None}),
             "findings": [finding_head(f) for f in found[:20]],
             **lean({"findings_not_shown": max(0, len(found) - 20) or None}),
             **lean({"earlier_events": max(0, len(events) - PAGE) or None}),

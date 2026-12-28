@@ -161,6 +161,10 @@ def _incident_lines(payload: dict[str, Any]) -> list[str]:
         f"Agent: {agent.get('slug')} · owner: {i.get('owner') or 'nobody yet'}",
         f"Opened: {i.get('opened_at')}",
     ]
+    before = i.get("happened_before") or {}
+    if payload.get("event") == "incident.opened" and before.get("count"):
+        more = before["count"] - len(before["refs"])
+        out.append(f"Happened before: {', '.join(before['refs'])}" + (f" and {more} more" if more else ""))
     res = i.get("resolution") or {}
     if payload.get("event") == "incident.resolved" and res.get("resolved_by"):
         out.append(f"Resolved by {res['resolved_by']}: {res.get('note', '')}")

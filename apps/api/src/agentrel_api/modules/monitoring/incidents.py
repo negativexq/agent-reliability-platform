@@ -13,7 +13,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select, text
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from agentrel_api.core.auth import Principal
 from agentrel_api.core.config import get_settings
@@ -268,6 +268,56 @@ def out(i: Incident, agent: Agent | None, counts: tuple[int, int] = (0, 0)) -> d
     }
 
 
+RELATED_SHOWN = 5
+
+
+def related(db: Session, i: Incident) -> dict[str, dict[str, Any]]:
+    """The agent's other incidents about the same thing: one of their findings has the source, kind and key
+    of one of this incident's. `before` are the earlier ones and `after` those that came since, the nearest
+    first. Read each time, so findings that people move between incidents count where they are now."""
+    mine, theirs = aliased(Finding), aliased(Finding)
+    same = (
+        select(theirs.incident_id)
+        .join(
+            mine,
+            (mine.kind == theirs.kind)
+            & (mine.key == theirs.key)
+            & mine.monitor_id.is_not_distinct_from(theirs.monitor_id)
+            & mine.gateway_id.is_not_distinct_from(theirs.gateway_id),
+        )
+        .where(mine.incident_id == i.id, theirs.incident_id == Incident.id)
+        .exists()
+    )
+    out: dict[str, dict[str, Any]] = {}
+    for name, side, order in (
+        ("before", Incident.number < i.number, Incident.number.desc()),
+        ("after", Incident.number > i.number, Incident.number.asc()),
+    ):
+        rows = db.execute(
+            select(Incident, func.count().over())
+            .where(Incident.agent_id == i.agent_id, side, same)
+            .order_by(order)
+            .limit(RELATED_SHOWN)
+        ).all()
+        out[name] = {
+            "count": rows[0][1] if rows else 0,
+            "items": [
+                {
+                    "id": o.id,
+                    "ref": ref(o),
+                    "title": o.title,
+                    "status": o.status,
+                    "opened_at": o.opened_at,
+                    "resolved_at": o.resolved_at,
+                    "note": (o.resolution or {}).get("note"),
+                    "root_cause": (o.resolution or {}).get("root_cause") or None,
+                }
+                for o, _ in rows
+            ],
+        }
+    return out
+
+
 def events(db: Session, i: Incident) -> list[dict[str, Any]]:
     rows = db.scalars(
         select(IncidentEvent)
@@ -479,6 +529,7 @@ def remove_finding(db: Session, p: Principal, i: Incident, finding_id: UUID) -> 
 def payload(db: Session, i: Incident) -> dict[str, Any]:
     agent = db.get(Agent, i.agent_id)
     counts = finding_counts(db, [i.id]).get(i.id, (0, 0))
+    before = related(db, i)["before"]
     return {
         "incident": {
             "id": str(i.id),
@@ -492,6 +543,7 @@ def payload(db: Session, i: Incident) -> dict[str, Any]:
             "findings": counts[0],
             "agent": {"id": str(agent.id), "slug": agent.slug, "name": agent.name} if agent else None,
             "resolution": i.resolution,
+            "happened_before": {"count": before["count"], "refs": [o["ref"] for o in before["items"]]},
         },
         "url": f"{get_settings().console_url.rstrip('/')}/incidents/{i.id}",
     }

@@ -39,6 +39,8 @@ and there is no single record of what happened and when.
      findings are still live, unless the request asks to resolve them with the same note.
    - A new finding joining a *mitigated* incident sets it back to *open* (the impact is back).
      A resolved incident is never reopened: a recurrence opens a new incident, as findings do.
+     Incidents that share a finding's source, kind and key are shown on each other's page (added 2026-12-29). It is read,
+     not stored: findings that people move count where they are now.
 
    All transitions need the reviewer role, like findings.
 5. **The timeline is append-only evidence.** Every change (opened, finding added or removed,
