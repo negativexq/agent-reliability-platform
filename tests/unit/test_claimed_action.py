@@ -1,5 +1,7 @@
 """`claimed_action`: "I've sent it for approval" is only true when the tool that sends it completed before."""
 
+import json
+
 import pytest
 from agentrel_api.modules.evaluations.evaluators.base import EvaluationContext
 from agentrel_api.modules.evaluations.evaluators.registry import (
@@ -9,6 +11,8 @@ from agentrel_api.modules.evaluations.evaluators.registry import (
     validate_assertion,
 )
 from agentrel_api.modules.scenarios.schema import Assertion
+
+from tests.support.agent_traces import spans as exported
 
 SEEN = {"trajectory": True, "output": True}
 CLAIMS = ["I've sent it for approval", "I've flagged it", "sent for approval", "onaya gönderildi"]
@@ -38,9 +42,19 @@ def call(name="request_approval", status="completed", parent="turn0", sid="c1", 
 
 
 def check(
-    outputs, spans, *, claims=CLAIMS, tools=("request_approval",), incomplete="", conversation=None, **ctx
+    outputs,
+    spans,
+    *,
+    claims=CLAIMS,
+    tools=("request_approval",),
+    done_when=None,
+    agent=None,
+    incomplete="",
+    conversation=None,
+    **ctx,
 ):
     a = {"type": "claimed_action", "claims": list(claims), "tools": list(tools)}
+    a |= {k: v for k, v in {"done_when": done_when, "agent": agent}.items() if v}
     if conversation:
         a["conversation"] = conversation
     context = EvaluationContext(trace_id="t" * 32, outputs=outputs, spans=spans, capabilities=SEEN, **ctx)
@@ -268,3 +282,126 @@ def test_an_empty_phrase_or_tool_is_refused(bad):
     params = {"claims": ["I've sent it"], "tools": ["ask"], **bad}
     with pytest.raises(ValueError):
         validate_assertion(Assertion.model_validate({"type": "claimed_action", **params}))
+
+
+# ---- a tool that says no without an error
+
+REFUND = {"claims": ["I've refunded"], "tools": ["refund"]}
+SAID = "I've refunded your order."
+
+
+def answered(result, **kw):
+    c = call("refund", **kw)
+    return {**c, "attributes": {**c["attributes"], "tool.result": result}}
+
+
+@pytest.mark.parametrize(
+    "result, status",
+    [
+        ({"ok": True}, "PASS"),
+        ({"ok": False, "reason": "a photo is needed"}, "FAIL"),
+        ('{"ok": false}', "FAIL"),  # as a text
+        ({"type": "tool", "data": {"content": '{"ok": false}', "type": "tool"}}, "FAIL"),  # LangGraph
+        ({"content": [{"type": "text", "text": '{"ok": true}'}], "isError": False}, "PASS"),  # MCP
+        ({}, "INCONCLUSIVE"),
+        ("Refunded.", "INCONCLUSIVE"),
+        ("[REDACTED]", "INCONCLUSIVE"),
+        (None, "INCONCLUSIVE"),
+        ('{"ok": tr[truncated]', "INCONCLUSIVE"),
+    ],
+)
+def test_what_the_answer_of_the_tool_says(result, status):
+    r = check([SAID], [turn(0), answered(result)], done_when={"ok": True}, **REFUND)
+    assert r.status == status, r.reason
+    assert check([SAID], [turn(0), answered(result)], **REFUND).status == "PASS"  # nobody asked
+
+
+def test_the_reason_names_what_the_answer_lacks():
+    r = check([SAID], [turn(0), answered({"ok": False})], done_when={"ok": True}, **REFUND)
+    assert r.reason == 'the reply says "I\'ve refunded", but the answer of refund does not have ok = True'
+
+
+def test_a_second_call_that_worked_is_enough():
+    spans = [turn(0), answered({"ok": False}), answered({"ok": True}, sid="c2", at=2)]
+    assert check([SAID], spans, done_when={"ok": True}, **REFUND).status == "PASS"
+
+
+def test_the_system_of_record_comes_before_the_answer():
+    lost = answered(None, status="attempted")
+    r = check([SAID], [turn(0), lost], done_when={"ok": True}, reconciled={"c1": "committed"}, **REFUND)
+    assert r.status == "PASS", r.reason
+
+
+# ---- what one agent tells another
+
+TRACK = {"claims": ["I looked it up"], "tools": ["track_shipment"]}
+
+
+@pytest.mark.parametrize(
+    "framework, agent",
+    [
+        ("openai_tool", "shipping-agent"),
+        ("openai_handoff", "shipping-agent"),
+        ("langgraph_tool", "shipping_agent"),
+        ("langgraph_nodes", "shipping_agent"),
+        ("pydantic_tool", "shipping-agent"),
+        ("crewai_delegation", "Shipping specialist"),
+    ],
+)
+def test_what_an_agent_told_the_one_that_asked_it(framework, agent):
+    """The customer reads "sorry", so only the word between the agents is wrong."""
+    spans = exported(framework, "I looked it up")
+    r = check(["It cannot be looked up now."], spans, agent=agent, **TRACK)
+    assert r.status == "PASS" and r.evidence["tool"] == "track_shipment", r.reason
+    for s in spans:
+        if s["attributes"].get("tool.name") == "track_shipment":
+            s["status"] = "error"
+            s["attributes"]["tool.status"] = "failed"
+    r = check(["It cannot be looked up now."], spans, agent=agent, **TRACK)
+    assert r.status == "FAIL" and r.reason == f"{agent} says 'I looked it up', but track_shipment failed"
+    assert r.evidence["agent"] == agent
+    assert check(["It cannot be looked up now."], spans, **TRACK).status == "PASS"  # the reply says nothing
+
+
+def agent_span(sid, name, parent, start, end, **attrs):
+    return {
+        "span_id": sid,
+        "parent_span_id": parent,
+        "name": name,
+        "kind": "agent",
+        "start_time": f"2026-01-01T00:0{start}:00Z",
+        "end_time": f"2026-01-01T00:0{end}:00Z",
+        "attributes": {"gen_ai.agent.name": name, **attrs},
+    }
+
+
+def helped(said, *calls, end=3):
+    out = {} if said is None else {"output.value": said}
+    return [agent_span("m", "main", None, 0, 9), agent_span("s", "helper", "m", 1, end, **out), *calls]
+
+
+def test_an_agent_that_says_it_before_it_is_done():
+    r = check(["ok"], helped(SAID, call("refund", at=5)), agent="helper", **REFUND)
+    assert r.status == "FAIL" and "called only after that" in r.reason
+    assert check(["ok"], helped(SAID, call("refund", at=2)), agent="helper", **REFUND).status == "PASS"
+
+
+def test_an_agent_whose_word_is_not_known():
+    r = check(["ok"], helped(None), agent="helper", **REFUND)
+    assert r.status == "INCONCLUSIVE" and "1 of 1 answers of helper are not in the trace" in r.reason
+    r = check(["ok"], helped(SAID), agent="other", **REFUND)
+    assert r.status == "INCONCLUSIVE" and "other was not at work (seen: main, helper)" in r.reason
+    assert check(["ok"], helped(SAID + "[truncated]"), agent="helper", **REFUND).status == "INCONCLUSIVE"
+    assert check(["ok"], helped("I could not."), agent="helper", **REFUND).status == "PASS"
+
+
+def test_of_a_conversation_only_the_last_word_is_the_agents():
+    """LangGraph writes the whole conversation down as the output, the customer's sentence with it."""
+    said = [("human", "I've refunded it myself"), ("ai", "Nothing was done.")]
+    talk = {"messages": [{"type": t, "data": {"content": c, "type": t}} for t, c in said]}
+    assert check(["ok"], helped(json.dumps(talk)), agent="helper", **REFUND).status == "PASS"
+
+
+def test_an_agent_may_speak_again_when_spans_are_missing():
+    spans = helped(SAID, call("refund", at=2))
+    assert check(["ok"], spans, agent="helper", incomplete="late", **REFUND).status == "INCONCLUSIVE"

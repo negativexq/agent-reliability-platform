@@ -30,11 +30,11 @@ _NUMBER = re.compile(r"(?<![\w.,-])\d+(?:[.,]\d+)*")
 AgentName = Annotated[str, Field(min_length=1, max_length=200)]
 
 
-def _is(name: str | None, wanted: str) -> bool:
+def is_named(name: str | None, wanted: str) -> bool:
     return name is not None and name.casefold() == wanted.casefold()
 
 
-def _seen(agents: Agents) -> list[str]:
+def names_seen(agents: Agents) -> list[str]:
     return list(dict.fromkeys(agents.label(r) or "an agent without a name" for r in agents.runs.values()))
 
 
@@ -69,13 +69,13 @@ class AgentCalled(Evaluator):
         if not agents.runs:
             return self.inconclusive("the trace has no agent span: cannot tell which agent did the work")
         least = p.min if p.min is not None else 0 if p.max == 0 else 1
-        runs = [r for r in agents.runs.values() if _is(agents.label(r), p.agent)]
+        runs = [r for r in agents.runs.values() if is_named(agents.label(r), p.agent)]
         nameless = sum(agents.label(r) is None for r in agents.runs.values())
         n = len(runs)
         ev: dict[str, Any] = {
             "count": n,
             "named": all(r.name for r in runs),
-            "agents": _seen(agents)[:20],
+            "agents": names_seen(agents)[:20],
             "trace_id": ctx.trace_id,
         }
         if runs:
@@ -120,10 +120,12 @@ class HandoffCarries(Evaluator):
                 f"{len(masked)} of the values are of a kind that is masked in every trace"
             )
         agents = Agents(ctx.spans)
-        given = [r for r in agents.runs.values() if (r.caller or r.after) and _is(agents.label(r), p.agent)]
+        given = [
+            r for r in agents.runs.values() if (r.caller or r.after) and is_named(agents.label(r), p.agent)
+        ]
         if not given:
             return self.inconclusive(
-                f"no agent handed work to {p.agent} (seen: {', '.join(_seen(agents)) or 'no agent'})",
+                f"no agent handed work to {p.agent} (seen: {', '.join(names_seen(agents)) or 'no agent'})",
                 trace_id=ctx.trace_id,
             )
         lost: tuple[AgentRun, list[str]] | None = None

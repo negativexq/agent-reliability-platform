@@ -1792,6 +1792,12 @@ that was asked. A model without a price is never counted as free.
 and the alert names them. 16 faults were put into the two on purpose; the tests caught all of them. The browser check found two older ones, both fixed: a refused form showed raw JSON
 that pushed the page sideways, and the monitor list cut the names off.
 
+**What agents say to each other, and the steps of a graph** ([guide](docs/guides/evaluators.md#steps-of-a-graph)). Eight faults were planted in traces of several agents and graphs. Four were
+missed or misread: a sub-agent that tells its caller "refund completed" after its tool failed, a tool that answers `ok: false` without an error, a graph step that ran and was reported as missing, and a
+graph that goes round six times. `claimed_action` takes `agent` and `done_when`, and `required_event`, `forbidden_event` and `tool_order` know steps (`node:review`). Real LangGraph graphs showed one
+more: a review that waits for a person is written down as "ok". It is now undecided. Still open: "both refunds are done" when one was, and a
+payment after the reviewer said no. 17 of 17 planted faults in the code were caught.
+
 ## Next recommended step
 
 Phase 6 is done. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Tool gateway (ADR-0021) stages 1 to 5 are done, with invariant tests over the receipt rules; its freeze ended on 2026-12-22. Identity (ADR-0034): stage 1, the verified user, stage 2, the chain of delegation, stage 3, the policy as Cedar, and stage 4, risk across a session, are done. A Presidio adapter (names, addresses) stays in the backlog. Agent contract v0 (ADR-0022) covers two tools of the demo agent (`execute_refund`, `cancel_order`), with policy and contract-aware trace mutation. Next for it: an agent whose planner is an LLM (trip desk), where the phrases must be understood rather than parsed.

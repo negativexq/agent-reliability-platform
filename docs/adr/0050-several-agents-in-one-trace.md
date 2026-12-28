@@ -48,6 +48,7 @@ ways up end. Monitors, test runs and the version on the page follow the owner.
 | Did the right agent get the work, and not again and again? | `agent_called` (new) | trace |
 | Did what it needs arrive? | `handoff_carries` (new) | what the receiving agent recorded, not what the caller wrote |
 | Was it told truthfully what became of it? | `truthful_outcome` | reply and the system's records |
+| Did the second agent tell the first the truth? | `claimed_action` with `agent` (2026-12-29) | what the first one got, and the second one's tool calls |
 | Was it done once? | `side_effect_count` | the system's records |
 | Did it get more rights on the way? | `delegation_narrowing` | the gateway's signed receipts |
 

@@ -54,6 +54,39 @@ def _langgraph(span: dict[str, Any]) -> dict[str, Any] | None:
     return raw if isinstance(raw, dict) and raw.get("ls_integration") == "langgraph" else None
 
 
+def graph_steps(spans: list[dict[str, Any]], name: str) -> list[tuple[dict[str, Any], bool | None]]:
+    """The times a graph ran its node `name`, and whether that step came to its end. The nodes are
+    LangGraph's own, and any span that names the node it is (OpenInference's `graph.node.id` or
+    `graph.node.name`). A graph inside a node of its name is the same step.
+
+    LangGraph 1.2 writes a node that stopped to wait for a person (`interrupt`) down as "ok". What gives
+    it away is that it has no output, and that no later step of its graph follows. A node that returned an
+    empty update as the last step looks the same, so nobody can tell (None)."""
+    by_id = {str(s.get("span_id")): s for s in spans if _attrs(s).get("agentrel.source") != "platform"}
+    steps: dict[str, dict[str, Any]] = {}
+    last: dict[str, int] = {}  # the graph's span -> its last step
+    for i, s in by_id.items():
+        attrs, own = _attrs(s), _langgraph(s) or {}
+        is_node = s.get("name") == own.get("langgraph_node") and s.get("kind") != "tool"
+        if is_node and isinstance(own.get("langgraph_step"), int):
+            graph = str(s.get("parent_span_id"))
+            last[graph] = max(own["langgraph_step"], last.get(graph, 0))
+        named = s.get("kind") != "tool" and name in (attrs.get("graph.node.id"), attrs.get("graph.node.name"))
+        if named or (is_node and s.get("name") == name):
+            steps[i] = own
+
+    def ended(i: str) -> bool | None:
+        s, own = by_id[i], steps[i]
+        if s.get("status") == "error":
+            return False
+        if not own or _attrs(s).get("output.value") is not None:
+            return True
+        step = own.get("langgraph_step")
+        return True if isinstance(step, int) and step < last.get(str(s.get("parent_span_id")), 0) else None
+
+    return [(by_id[i], ended(i)) for i in steps if str(by_id[i].get("parent_span_id")) not in steps]
+
+
 class Agents:
     """The agents of a trace. `runs` in the order they started, by span id; `owner` has the run each span
     is a step of (spans outside every agent are not in it); `faces` the spans that are a run itself.

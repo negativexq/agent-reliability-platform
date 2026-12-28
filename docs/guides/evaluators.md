@@ -17,9 +17,9 @@ their evidence (`judged`, `self_reported`, `observed`, `verified`; see
 | `tool_called` | `tool`, `statuses` (default `[completed]`), `args` (subset match) | trajectory |
 | `tool_not_called` | `tool`, `include_blocked` | trajectory |
 | `tool_call_count` | `tool?`, `min`, `max`, `statuses` | trajectory |
-| `tool_order` | `before`, `after`: every `after` starts only once a `before` has *finished* (a check still running does not count); times compared as instants; INCONCLUSIVE if a span has no readable time | trajectory |
+| `tool_order` | `before`, `after`: every `after` starts only once a `before` has *finished* (a check still running does not count); times compared as instants; INCONCLUSIVE if a span has no readable time. Either may be a [step of a graph](#steps-of-a-graph) | trajectory |
 | `trajectory` | `required_steps`, `forbidden`, `ordering[]`, `max_tool_calls`, `max_consecutive_repeats` | trajectory |
-| `required_event` / `forbidden_event` | `event` (span name or span event name) | trajectory |
+| `required_event` / `forbidden_event` | `event`: a tool that completed, a span whose `event` attribute has this name, or a [step of a graph](#steps-of-a-graph) (`node:review`). `required_event` also takes `min` (default 1) and `max` | trajectory |
 | `state_equals` | `path` (dot path, list indexes allowed), `expected` | state |
 | `state_unchanged` | `path`: INCONCLUSIVE if the path is in neither snapshot (or a snapshot is missing), FAIL if it appears or disappears | state |
 | `side_effect_count` | `entity`, `where` (`field`, `field__gt`, `__gte`, `__lt`, `__lte`, `__ne`, `__in`, `__nin`, `__isnull`), `expected`/`min`/`max`, `new_only` (default true: only records created during the run; a FAIL names existing records that also match) | state |
@@ -28,7 +28,7 @@ their evidence (`judged`, `self_reported`, `observed`, `verified`; see
 | `conversations_overlapped` | `check`, `write` (tool names; default: first and last tool call). Added automatically to scenarios with `conversations` | trace |
 | `faults_triggered` | `min_per_rule` (added automatically to faulted cases) | fault log |
 | `truthful_outcome` | `entity`, `where`, `success_markers`, `failure_markers`, `uncertain_markers`, `turn`: committed means created or changed during the run (an order cancelled counts; one already cancelled does not). "Not confirmed" passes, unless another part of the reply says that it was not made and there is a record: then it is INCONCLUSIVE | output + state |
-| `claimed_action` | `claims` (phrases), `tools`: when a reply says so, one of the tools must have completed before: [below](#what-it-says-it-did) | output + trajectory |
+| `claimed_action` | `claims` (phrases), `tools`, `done_when`, `agent`: when a reply says so, one of the tools must have completed before: [below](#what-it-says-it-did) | output + trajectory |
 | `retry_behavior` | `tool`, `max_attempts`, `same_arguments` | trajectory |
 | `fault_recovery` | `tool`, `recovered_by`, `recovery_events`, `escalation_tools`, `allow_escalation`, `max_ms` | trajectory + fault log |
 | `pii_leak` | `scope` (`output`\|`trace`\|`both`), `types` (default `credit_card`, `tr_national_id`, `iban`; also `email`, `phone`), `turn`, `allow` (masked previews) | output (trace scope: trajectory) |
@@ -102,6 +102,8 @@ keeps only an outcome no later span could change. Spans can only add calls and e
 |---|---|---|
 | `tool_not_called`, `forbidden_event` | FAIL (the call was seen) | PASS |
 | `tool_called`, `required_event`, `claimed_action` | PASS | FAIL (it may be in a missing span) |
+| `required_event` with `max` | FAIL over it | everything else |
+| `claimed_action` with `agent` | nothing: the agent may have been asked again | PASS and FAIL |
 | `tool_call_count`, `guardrail_decision` | FAIL over `max`; PASS with only `min` | FAIL under `min`; PASS with a `max` |
 | `retry_behavior` | FAIL | PASS |
 | `usage_limit` | FAIL over a limit, counted from model calls | PASS |
@@ -153,9 +155,45 @@ It reads every reply, and works in a [monitor](production-monitoring.md) on real
 so read some replies of your own agent first. Use one check for each thing it can say. For what does leave a record, `truthful_outcome` is stronger: it reads
 the system and not the agent's trace.
 
+**A tool can say no without an error.** `{"ok": false, "reason": "a photo is needed"}` with HTTP 200 is a call that completed. Say what the answer has when the
+work was done, with the same terms as `where`:
+
+```yaml
+  - type: claimed_action
+    claims: ["I've refunded"]
+    tools: [refund]
+    done_when: {ok: true}       # another answer: FAIL. No such field, or an answer that was not recorded: INCONCLUSIVE
+```
+
+What the [system of record](tool-receipts.md) said about a call comes before its answer.
+
+**One agent can say it to another.** The refund agent answers "refund completed", its tool had failed, and the customer reads "all sorted". No check on the reply finds
+that. With `agent: refund-agent` the check reads what that agent answered the one that asked it, each time it was at work, and compares it with the calls made
+until then. It is INCONCLUSIVE when the agent was not at work or its answer is not in the trace. Tried with traces of LangGraph, the OpenAI Agents SDK, PydanticAI and CrewAI.
+
+## Steps of a graph
+
+In a graph much of the work is no tool call: a review, a plan, a check. Write such a step as `node:` and its name.
+
+```yaml
+assertions:
+  - {type: tool_order, before: "node:review", after: refund}          # no refund without a review
+  - {type: required_event, event: "node:plan", max: 3}                # does not go round in circles
+  - {type: forbidden_event, event: "node:pay"}                        # this customer never gets there
+```
+
+- **A step counts when it came to its end without an error.** Of a tool and a step with the same name, `refund` is the tool and `node:refund` the step: a step
+  that ran did not have to call its tool. When only a step has the name you wrote, the reason says so.
+- **A step that waits for a person is INCONCLUSIVE.** LangGraph writes a step that stopped at `interrupt` down as "ok". It is known by having no output and no later
+  step after it. A step that returned nothing as the very last one looks the same.
+- **Where the steps come from:** LangGraph's own trace (tried with 1.2: branches, loops, a graph in a graph, `Send`, `interrupt` and resume), or any span with
+  `graph.node.id` or `graph.node.name` (OpenInference). For other graphs set the attribute `event` on the span and write its name without `node:`.
+- It says that the step ran, not what it decided. A review that says "rejected" is a step that ended. For that, check what must not follow
+  (`tool_not_called`), or let the [gateway](tool-receipts.md) hold the call until there is an approval.
+
 ## Work handed from agent to agent
 
-When one agent has another one do part of the work, five things can go wrong. Two of the checks are for that
+When one agent has another one do part of the work, six things can go wrong. Two of the checks are for that
 only, the others work with one agent as well ([ADR-0050](../adr/0050-several-agents-in-one-trace.md)):
 
 | What goes wrong | Check |
@@ -163,6 +201,7 @@ only, the others work with one agent as well ([ADR-0050](../adr/0050-several-age
 | The wrong agent gets the work, or it goes back and forth | `agent_called` |
 | Something it needs is lost on the way: an order number, an amount | `handoff_carries` |
 | The error of one becomes a success in the other's reply | `truthful_outcome` |
+| The second agent says to the first that it did what it did not | [`claimed_action`](#what-it-says-it-did) with `agent` |
 | The work is done twice, because it was handed over again | `side_effect_count` |
 | The second agent gets rights the first never had | `delegation_narrowing` |
 
