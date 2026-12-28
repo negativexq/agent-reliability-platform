@@ -205,6 +205,7 @@ Sessions/SSO, retention, load tests, backup/restore, on-prem guide.
       later: a lookup by an id from the answer, tasks of MCP
 - [x] What one agent has seen goes along when it hands work to another one, under one session id ([ADR-0034](../adr/0034-who-a-tool-call-is-for.md#agents-that-share-a-session))
 - [x] The two-agent example with a real model ([what came out](../research/two-agents-model.md))
+- [x] Names and postal addresses masked where the data says they are such, and wherever the request repeats them
 - [x] API keys held to one agent, for reading, CI and read-only MCP (ADR-0052)
 - [x] A status page that says "done" with its HTTP status alone (`status_code`, ADR-0051)
 - [x] Accepted work followed by the number the tool gave it (`args_from_answer`, ADR-0051)

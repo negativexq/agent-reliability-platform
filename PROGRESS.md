@@ -1772,6 +1772,11 @@ A status page that says "done" with its HTTP status alone is read too (`status_c
 **An API key can be held to one agent** ([ADR-0052](docs/adr/0052-a-key-for-one-agent.md)), for reading, CI and read-only MCP. It finds nothing of another agent, and a `ci` key
 of one agent cannot change the policies and tests it is measured by.
 
+**Names and postal addresses are masked** ([guide](docs/guides/personal-data.md#names-and-addresses)), when a workspace turns it on. No model guesses them: a name is learned from
+the field or the words that say it is one, and found again in the whole request. In 47 saved conversations of a real model 205 of 207 mentions of the customer were masked.
+With two agents in two programs and a `ci` key held to one of them, the right version passed 6 of 6, each of four faulty versions failed where its fault is, and no name was
+stored.
+
 ## Next recommended step
 
 Phase 6 is done. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Tool gateway (ADR-0021) stages 1 to 5 are done, with invariant tests over the receipt rules; its freeze ended on 2026-12-22. Identity (ADR-0034): stage 1, the verified user, stage 2, the chain of delegation, stage 3, the policy as Cedar, and stage 4, risk across a session, are done. A Presidio adapter (names, addresses) stays in the backlog. Agent contract v0 (ADR-0022) covers two tools of the demo agent (`execute_refund`, `cancel_order`), with policy and contract-aware trace mutation. Next for it: an agent whose planner is an LLM (trip desk), where the phrases must be understood rather than parsed.

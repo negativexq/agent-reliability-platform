@@ -230,8 +230,10 @@ Stated plainly so nobody mistakes them for features.
   security scenarios are hand-written and the demo agent is a deterministic planner, so they
   show the evaluation machinery, not the robustness of a real LLM agent.
 - **PII detection is regex + checksum** (card/Luhn, TR id check digits, IBAN mod-97, email,
-  phone). It does not detect names, addresses or free-text identifiers (no Presidio). Only the
-  checksum-validated types are masked by default; a workspace turns on email and phone, and adds
+  phone). Names and addresses are learned from fields and words that announce them, for one request at a
+  time: a name that nothing announces, or that another request announced, stays
+  ([how well](guides/personal-data.md#names-and-addresses)). There is no language model for it. Only the
+  checksum-validated types are masked by default; a workspace turns on the others, and adds
   its own RE2 rules, under Settings → Personal data. A policy change applies to data stored
   from then on: what was stored before is not masked again.
 - **A canary is found in a few forms, not in all.** `canary_boundary` finds the planted value whole,

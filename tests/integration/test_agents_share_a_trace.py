@@ -155,6 +155,33 @@ def test_a_telemetry_key_adds_only_its_own_agents_part(client, api, two):
         assert send(client, batch, key["refunds"]).status_code == 403
 
 
+def test_names_in_a_trace_of_two_agents(client, api, two):
+    """Each agent sends its part in a request of its own, and a name is learned from one request."""
+    api.put("/workspace/pii-policy", {"types": ["person_name", "address"], "rules": []})
+    key = {
+        a: api.post("/api-keys", {"name": f"{a} exporter", "telemetry_agent": a})["key"]
+        for a in ("support", "refunds")
+    }
+    t = secrets.token_hex(16)
+    order = '{"customer_name": "Ayşe Yılmaz", "shipping_address": "Gül Sok. No: 5 İzmir"}'
+    tool, turn = support(t)
+    tool["attributes"] |= {"tool.result": order}
+    turn["attributes"] |= {"output.message": "Paranız yolda Ayşe, adresiniz Gül Sok. No: 5"}
+    pay, asked = refunds(t)
+    # what the first agent handed over names her in a field, so the second one's part gives her away as well
+    asked["attributes"] |= {"input.message": '{"customer_name": "Ayşe Yılmaz", "amount": 300}'}
+    pay["attributes"] |= {"tool.arguments": '{"note": "Ayşe Yılmaz için iade"}'}
+    assert send(client, [pay, asked], key["refunds"]).status_code == 202
+    assert send(client, [tool, turn], key["support"]).status_code == 202
+    stored = str(api.get(f"/traces/{t}"))
+    assert "Ayşe" not in stored and "Yılmaz" not in stored and "Gül" not in stored
+    assert "[PERSON_NAME] için iade" in stored
+    # the limit (docs/guides/personal-data.md): a request that only mentions her does not say it is a name
+    bare = span(t, "f3" * 8, REFUND, "log", by="refunds", note="Ayşe bekliyor")
+    assert send(client, [bare], key["refunds"]).status_code == 202
+    assert "Ayşe bekliyor" in str(api.get(f"/traces/{t}"))
+
+
 SCENARIO = """
 id: two-programs
 name: The refund agent does the refund

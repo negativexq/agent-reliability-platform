@@ -28,7 +28,7 @@ This registers both agents, their gateway and six [scenarios](../../scenarios/tw
 out of git), and starts the programs. Then, in another terminal:
 
 ```bash
-uv run --env-file .env agentrel run --agent support-agent --version 1.3.0 --suite two-agents
+uv run --env-file .env agentrel test run --agent support-agent --version 1.3.0 --suite two-agents
 ```
 
 Or in the console: **Evaluation runs → New run**, agent `support-agent`, suite `two-agents`. Open a failed scenario: it shows the

@@ -476,6 +476,14 @@ def validate_output(parsed: Any, cfg: JudgeDefinition) -> tuple[float, str, list
 
 
 def masked_task(task: JudgeTask, policy: PiiPolicy = DEFAULT_POLICY) -> JudgeTask:
+    policy = policy.knowing(
+        task.turns,
+        task.tool_calls,
+        task.state_changes,
+        task.observed_state,
+        task.request_context,
+        task.reference,
+    )
     return replace(
         task,
         turns=mask_pii(task.turns, policy=policy),

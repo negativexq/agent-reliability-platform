@@ -48,6 +48,8 @@ What follows from it:
 - every other route of the API, more than 120: 403
 - 17 filters that name the other agent, and every id a pipeline sends in a body
 - the same statements by two keys in turn, because compiled statements are cached
+- the [two agents in two programs](../../examples/two-agents/README.md), with real processes and a `ci` key of the support agent: the right version passed 6 of 6
+  scenarios and four faulty ones failed where their fault is, as with an unlimited key. The refund agent's key saw none of these 31 traces
 - a table that is added later without saying whose rows it holds fails a test
 
 14 faults were planted in the code, one at a time. Twelve were caught; the other two (a route to write policies on the list, and spans that

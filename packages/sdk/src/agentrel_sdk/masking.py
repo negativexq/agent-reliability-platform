@@ -17,7 +17,9 @@ card number although it never receives the number:
 - reply and structured-output markers go into the response's `redactions` list.
 
 `pii_masker` uses the platform's own detectors (card numbers with Luhn, Turkish national ids
-with their check digits, IBANs with mod-97; email and phone by pattern on request). It needs the
+with their check digits, IBANs with mod-97; on request email and phone by pattern, and names and
+addresses). Names are learned from the fields and words that say so and found again in the whole
+answer: a mask may have a method `knowing(*values)` that returns the mask to use for them. It needs the
 `agentrel-guardrails` package (`pip install agentrel-sdk[pii]`).
 """
 
@@ -36,16 +38,34 @@ def pii_masker(types: Sequence[str] = DEFAULT_TYPES) -> TextMask:
         from agentrel_guardrails import pii
     except ImportError as exc:  # pragma: no cover - depends on the installation
         raise ImportError("pii_masker needs agentrel-guardrails: pip install 'agentrel-sdk[pii]'") from exc
-    unknown = set(types) - set(pii.PII_TYPES)
+    unknown = set(types) - set(pii.ALL_TYPES)
     if unknown:
-        raise ValueError(f"unknown PII types: {sorted(unknown)}; known: {list(pii.PII_TYPES)}")
-    chosen = list(types)
+        raise ValueError(f"unknown PII types: {sorted(unknown)}; known: {list(pii.ALL_TYPES)}")
+    return _PiiMask(tuple(types))
 
-    def mask(text: str) -> tuple[str, list[Marker]]:
-        masked, matches = pii.mask(text, chosen)
+
+class _PiiMask:
+    def __init__(self, types: tuple[str, ...], known: Any = None):
+        self._types, self._known = types, known
+
+    def __call__(self, text: str) -> tuple[str, list[Marker]]:
+        from agentrel_guardrails import pii
+
+        masked, matches = pii.mask(text, self._types, known=self._known)
         return masked, [{"type": m.type, "preview": m.preview} for m in matches]
 
-    return mask
+    def knowing(self, *values: Any) -> TextMask:
+        from agentrel_guardrails import people
+
+        if set(people.PEOPLE_TYPES).isdisjoint(self._types):
+            return self
+        return _PiiMask(self._types, people.learn(values, self._known))
+
+
+def knowing(mask: TextMask, *values: Any) -> TextMask:
+    """The mask to use for values that belong together, so a name in one is found in the others."""
+    learned = getattr(mask, "knowing", None)
+    return learned(*values) if callable(learned) else mask
 
 
 def mask_value(value: Any, mask: TextMask, path: str, found: list[Marker]) -> Any:
@@ -70,6 +90,7 @@ def mask_span(span: dict[str, Any], mask: TextMask) -> dict[str, Any]:
     """A copy of an exported span with its name, attributes and events masked; the markers are
     added to (never replace) the span's `agentrel.redactions` attribute."""
     found: list[Marker] = []
+    mask = knowing(mask, span)
     attrs = dict(span.get("attributes") or {})
     earlier = list(attrs.pop("agentrel.redactions", None) or [])
     attrs = mask_value(attrs, mask, "attributes", found)

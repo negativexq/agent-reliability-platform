@@ -5,7 +5,6 @@ touches the database, so the worker can call it without holding a transaction.
 """
 
 import asyncio
-import functools
 import secrets
 import time
 from collections.abc import Awaitable, Callable
@@ -221,7 +220,10 @@ async def execute_case(
     when the adapter declares `trace.source: ingest`. `proxied` reads what the proxy in front of the
     model provider saw of it (trace id, execution part of its canaries, seconds it took)."""
     began = time.monotonic()
-    platform_span = functools.partial(_platform_span, policy=pii)
+
+    def platform_span(*args: Any) -> dict[str, Any]:
+        return _platform_span(*args, policy=pii)  # with the names that were learned by then
+
     origin = canaries.origin_of(session_id)
     case = canaries.plant(case, origin)  # the values live in this call only
     trace_id = secrets.token_hex(16)
@@ -270,8 +272,10 @@ async def execute_case(
     async def invoke_turn(
         talk: Talk, i: int, message: str, history: list[dict[str, str]]
     ) -> tuple[str, list[dict]]:
+        nonlocal pii
         turn_span = secrets.token_hex(8)
         parent = talk.span_id or root_id
+        pii = pii.knowing(message)
         t0 = _now()
         started = time.perf_counter()
         status, attrs = "ok", {"turn.index": i, "input.message": message, **talk.attributes}
@@ -301,6 +305,7 @@ async def execute_case(
             )
             raise
         talk.latencies_ms.append((time.perf_counter() - started) * 1000)
+        pii = pii.knowing(resp.output, resp.structured, resp.spans)
         talk.outputs.append(resp.output)
         talk.structured.append(resp.structured)
         attrs["output.message"] = resp.output
@@ -387,12 +392,15 @@ async def execute_case(
     ] or [Talk(session_id=session_id)]
 
     async def run() -> None:
+        nonlocal pii
+        pii = pii.knowing(case.get("fixture"), case.get("steps"), *(t.steps for t in talks))
         if caps["reset"]:
             await adapter.reset(session_id, case.get("fixture", {}))
         if faults:
             await faults.install(session_id)  # after reset: a reset sandbox has no faults
         if caps["state"]:
             out.state_before = await adapter.snapshot_state(session_id)
+            pii = pii.knowing(out.state_before)
         if concurrent:
             # All first messages are sent in one go. When one conversation breaks, the others
             # still finish: what they wrote is in the state either way.

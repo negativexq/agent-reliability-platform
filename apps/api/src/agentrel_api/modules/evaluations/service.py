@@ -654,7 +654,9 @@ def persist_outcome(
     caps: dict[str, Any],
 ) -> bool:
     db.execute(select(EvaluationRun.id).where(EvaluationRun.id == run_id).with_for_update())
-    policy = pii_policy.load(db, ws_id)
+    policy = pii_policy.load(db, ws_id).knowing(
+        o.inputs, o.outputs, o.structured, o.conversations, o.state_before, o.state_after
+    )
 
     def mask(value: Any) -> Any:
         return mask_pii(value, policy=policy)

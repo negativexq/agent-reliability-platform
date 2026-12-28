@@ -23,7 +23,7 @@ from typing import Any
 from opentelemetry.sdk.trace import Event, ReadableSpan
 from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
 
-from agentrel_sdk.masking import Marker, TextMask, pii_masker
+from agentrel_sdk.masking import Marker, TextMask, knowing, pii_masker
 
 MARKERS = "agentrel.redactions"
 
@@ -58,23 +58,24 @@ class MaskingSpanExporter(SpanExporter):
         self._exporter = exporter
         self._mask = mask or pii_masker()
 
-    def mask_span(self, span: ReadableSpan) -> ReadableSpan:
+    def mask_span(self, span: ReadableSpan, mask: TextMask | None = None) -> ReadableSpan:
+        mask = mask or self._learned([span])
         found: list[Marker] = []
         source = dict(span.attributes or {})
         earlier = _earlier(source.pop(MARKERS, None))
-        attrs = {k: _masked(v, self._mask, f"attributes.{k}", found) for k, v in source.items()}
+        attrs = {k: _masked(v, mask, f"attributes.{k}", found) for k, v in source.items()}
         events = [
             Event(
                 e.name,
                 {
-                    k: _masked(v, self._mask, f"events[{i}].attributes.{k}", found)
+                    k: _masked(v, mask, f"events[{i}].attributes.{k}", found)
                     for k, v in (e.attributes or {}).items()
                 },
                 e.timestamp,
             )
             for i, e in enumerate(span.events)
         ]
-        name = _masked(span.name, self._mask, "name", found)
+        name = _masked(span.name, mask, "name", found)
         if earlier or found:
             attrs[MARKERS] = json.dumps((earlier + found)[:50], ensure_ascii=False)
         return ReadableSpan(
@@ -93,7 +94,15 @@ class MaskingSpanExporter(SpanExporter):
         )
 
     def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
-        return self._exporter.export([self.mask_span(s) for s in spans])
+        mask = self._learned(spans)
+        return self._exporter.export([self.mask_span(s, mask) for s in spans])
+
+    def _learned(self, spans: Sequence[ReadableSpan]) -> TextMask:
+        """The mask with the names that these spans give away."""
+        return knowing(
+            self._mask,
+            *(dict(a) for s in spans for a in (s.attributes, *(e.attributes for e in s.events)) if a),
+        )
 
     def shutdown(self) -> None:
         self._exporter.shutdown()

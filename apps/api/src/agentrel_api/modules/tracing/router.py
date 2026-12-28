@@ -842,6 +842,8 @@ def delete_traces_of(
     traces that hold only the masked form of the id: they may be this person's or another's, and stay."""
     policy = pii_policy.load(db, p.workspace_id)
     named = body.user_id or body.session_id or ""
+    if body.user_id is not None:  # an agent may send the person's name as the id
+        policy = policy.knowing({"full_name": named})
     masked = str(mask_pii(named, policy=policy))
     if re.search(end_users.MASKED, named):
         raise ValidationFailed("this is a masked id: other people share it, so nothing was deleted")
