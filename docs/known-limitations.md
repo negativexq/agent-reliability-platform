@@ -387,8 +387,9 @@ Stated plainly so nobody mistakes them for features.
 - **API keys and console sessions only** (both stored as SHA-256; keys shown once,
   workspace-scoped). No OIDC/SAML. A key may end and may be for one use (MCP, CI, traces,
   a model proxy, only reading; ADR-0032). A new key cannot sign for its member unless that was chosen
-  ([ADR-0043](adr/0043-a-key-does-not-sign.md)), but these uses are the choice there is: a key cannot be held to one agent (except
-  for traces and the model proxy) or to single actions, and keys made
+  ([ADR-0043](adr/0043-a-key-does-not-sign.md)), and one for reading, CI or read-only MCP can be held to one agent ([ADR-0052](adr/0052-a-key-for-one-agent.md)). Such a key
+  does not reach sessions, gateways, receipts, experiments or the audit log, not even its own agent's. These are the choices there are: a key cannot be held to
+  single actions or to several agents, and keys made
   before keep full access until someone replaces them. A full key in an agent's
   hands can do what its member can, approving a release included; the list of keys shows which are full. The console's session
   cookie needs the console and the API on the same site (ADR-0026).

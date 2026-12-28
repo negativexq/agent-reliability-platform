@@ -1766,6 +1766,12 @@ with only the status code 202 the model said "I've refunded" in 10 of 10. The ga
 Work can also be followed by the number the tool gave it (`args_from_answer`), from its answer or from an address in a header. The gateway takes the id and never goes to the address.
 50 of 50 right with real processes and the gateway killed in between.
 
+**Rules about the objects in a list** ([guide](docs/guides/guardrails.md#policy)): "no item above its price", "all items together within the order", "one large item asks a person".
+A status page that says "done" with its HTTP status alone is read too (`status_code`).
+
+**An API key can be held to one agent** ([ADR-0052](docs/adr/0052-a-key-for-one-agent.md)), for reading, CI and read-only MCP. It finds nothing of another agent, and a `ci` key
+of one agent cannot change the policies and tests it is measured by.
+
 ## Next recommended step
 
 Phase 6 is done. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Tool gateway (ADR-0021) stages 1 to 5 are done, with invariant tests over the receipt rules; its freeze ended on 2026-12-22. Identity (ADR-0034): stage 1, the verified user, stage 2, the chain of delegation, stage 3, the policy as Cedar, and stage 4, risk across a session, are done. A Presidio adapter (names, addresses) stays in the backlog. Agent contract v0 (ADR-0022) covers two tools of the demo agent (`execute_refund`, `cancel_order`), with policy and contract-aware trace mutation. Next for it: an agent whose planner is an LLM (trip desk), where the phrases must be understood rather than parsed.
