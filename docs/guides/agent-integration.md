@@ -245,7 +245,7 @@ the span's status text does the same. With that, `canary_boundary` can tell what
 over (`handoff`) from what the main agent wrote down (`agent_record`); without it, a check on
 `handoff` is INCONCLUSIVE ([evaluators](evaluators.md#canaries)).
 
-**An agent in a program of its own** is asked over HTTP or a queue. Three things have to go along
+**An agent in a program of its own** is asked over HTTP or a queue. Four things have to go along
 ([`examples/two-agents`](../../examples/two-agents) shows all of them):
 
 - **the trace.** Send `traceparent` with the span of the call as the parent, and let the other program go on from it.
@@ -254,7 +254,9 @@ over (`handoff`) from what the main agent wrote down (`agent_record`); without i
   first ([ADR-0050](../adr/0050-several-agents-in-one-trace.md));
 - **an id for the work**, the same one when it is handed over again. Without it, an answer that came too late means a second refund;
 - **a token made for the other agent** from your own, with no more rights
-  ([sub-agents at the gateway](tool-receipts.md#sub-agents)).
+  ([sub-agents at the gateway](tool-receipts.md#sub-agents));
+- **the session id**, the same `X-Session-Id` at the gateway. What one agent has read then counts for the other one too
+  ([`session_risk`](guardrails.md#what-a-session-has-seen)).
 
 The [checks for a hand-over](evaluators.md#work-handed-from-agent-to-agent) say what of this went wrong.
 

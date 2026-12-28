@@ -477,11 +477,11 @@ more than the first agent had. The evaluator [`delegation_narrowing`](evaluators
 checks whether it did.
 
 An agent that runs as a **program of its own** gets an entry and a credential of its own instead of a place in `delegates`. Its token
-still says who it had its rights from. The gateway then keeps a session for each of the two, so what the first agent has
-seen ([`session_risk`](guardrails.md#what-a-session-has-seen)) does not count for the second.
+still says who it had its rights from. Send the same `X-Session-Id` from both: limits and idempotency keys are kept for each of the two, and what one has
+seen ([`session_risk`](guardrails.md#what-a-session-has-seen)) counts for the other as well.
 
 With a [`session_risk`](guardrails.md#what-a-session-has-seen) rule in the policy, each receipt also says what
-the session had seen before the call (`session_taint`).
+the session had seen before the call (`session_taint`), the other agents under its id included.
 
 With an [`answer`](guardrails.md#whose-record-came-back) rule, a call can be refused after it was made: the tool
 returned somebody else's record, and the gateway kept it. The receipt says `BLOCK`, the rule in `reason`, and

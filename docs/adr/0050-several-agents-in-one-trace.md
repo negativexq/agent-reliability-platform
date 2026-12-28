@@ -90,8 +90,8 @@ was lost, the support agent with a short prompt told the customer in 2 of 5 that
 
 - **A trace is still what the agents say.** An agent that leaves out that it asked another one is found only by
   what that one did: its receipts, or the system's records.
-- **What a session has seen stays with the credential.** `session_risk` remembers what *one* agent read. When it hands private data
-  to another agent with a credential of its own, that agent's session starts clean.
+- **~~What a session has seen stays with the credential.~~** Solved the same day: agents under one session id
+  [share what they have seen](0034-who-a-tool-call-is-for.md#agents-that-share-a-session).
 - **A part that comes after `wait_seconds`** is not in the evidence. A program that has not sent any span by the end of
   the quiet time cannot be missed.
 - **Frameworks change.** Other versions, or an instrumentation of your own, may write agents down differently. Then a check is

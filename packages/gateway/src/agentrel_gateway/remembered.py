@@ -26,7 +26,7 @@ import os
 import re
 import secrets
 import time
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -67,6 +67,10 @@ class Store(Protocol):
     """Where the sessions are kept: `Remembered` or `SharedDb`."""
 
     def turn(self, credential: str, sid: str) -> contextlib.AbstractAsyncContextManager[Turn]: ...
+
+    async def others(self, credentials: Iterable[str], sid: str) -> dict[str, Past]:
+        """What other agents did under this session id, by credential, for those that did something."""
+        ...
 
     async def place(self) -> str | None: ...
 
@@ -199,6 +203,20 @@ class Remembered:
             return Past()
         except (OSError, ValueError) as exc:
             return _unknown(exc)
+
+    async def others(self, credentials: Iterable[str], sid: str) -> dict[str, Past]:
+        # no lock: a file is replaced whole, and what an agent has seen is in it before its call goes out
+        found = {}
+        for c in credentials:
+            p = self._path(c, sid)
+            try:
+                if not self._idle(p):
+                    found[c] = past(p.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                continue
+            except (OSError, ValueError) as exc:
+                found[c] = _unknown(exc)
+        return found
 
     def save(self, credential: str, sid: str, p: Past) -> None:
         """Raises SpoolError: a call that nobody would remember must not go out."""

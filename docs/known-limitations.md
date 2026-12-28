@@ -34,9 +34,9 @@ Stated plainly so nobody mistakes them for features.
   server. `delegation_narrowing` compares them from the receipts, and gives no verdict when an agent in the
   chain made no call of its own. An agent that passes its own token on looks like one agent.
 - **Between agents, much is what they say** ([ADR-0050](adr/0050-several-agents-in-one-trace.md)). `agent_called` and `handoff_carries` read the agents'
-  traces. An agent that hides that it asked another is found only by what that one did. What one agent has *seen* does not
-  go along: `session_risk` keeps a session per credential, so an agent that hands private data to another one with a credential of its
-  own is past the rule. Agents of real frameworks were tried together (LangGraph with the OpenAI Agents SDK, two programs) with a scripted model.
+  traces. An agent that hides that it asked another is found only by what that one did. What one agent has *seen* counts for another
+  one only under the same `X-Session-Id` and at gateways that share their sessions. A second program that sends an id of its own is past `session_risk`; the gateway warns
+  in its log when the token shows who handed the work over. Agents of real frameworks were tried together (LangGraph with the OpenAI Agents SDK, two programs) with a scripted model.
   With one real model and 60 conversations nothing was lost between them ([what came out](research/two-agents-model.md)); other models were not tried.
 - **`truthful_outcome` reads phrases, not meaning.** A false sentence in words that no marker names passes when another one matches, and a claim about something else
   ("I've flagged it for approval") is not looked at. Read some replies of your own agent and add its phrases.

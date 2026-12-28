@@ -267,6 +267,7 @@ needed a test and has it now; the other turned out to change nothing.
   fields out of an answer, and the demo keeps its one tool.
 - After `session_idle_s` without a call a session has seen nothing, while the model may still remember. The
   same goes for a new session id in the same conversation.
+- ~~It remembered what *one* agent had seen.~~ Solved on 2026-12-28, [below](#agents-that-share-a-session).
 - ~~After a restart it had seen nothing either.~~ Solved on 2026-12-23. Restarting a gateway is ordinary, and it
   gave every session its clean start back, with it one more refund where the policy allows one. What a session
   has seen, its counters, its idempotency keys and its user are now on the gateway's disk, written before a
@@ -277,6 +278,41 @@ needed a test and has it now; the other turned out to change nothing.
 - Text the user types and what the agent keeps in a memory of its own do not pass the gateway.
 - The agent's reply is not a tool call. [Canaries](../guides/evaluators.md#canaries) and the output controls look
   at that.
+
+### Agents that share a session
+
+Added on 2026-12-28. The gateway kept a session for each credential. So an agent that had read the customer's order could
+ask a second agent to send the mail: the second one had seen nothing, and the rule let it through.
+
+**Agents that call under one session id work on one conversation**, and what one has seen now counts for all of them. Before a call is
+decided, the gateway looks up what the other credentials did under that id, on its disk or in the shared database.
+
+- **In both directions.** What the second agent reads comes back in its answer, so it counts for the first one too. One that read private data and
+  another that read a stranger's text make the whole together.
+- **It stays with the one that got it**, also when the first agent's session is forgotten. The reason names who read it: `lookup_order by support-agent`.
+- **Unknown is not harmless here either.** A record of the first agent that cannot be read counts as everything, and when the database does not
+  answer, the call does not go out.
+- **Only what was seen goes along.** Call limits, idempotency keys and the user stay with each agent.
+- **Nothing to configure.** It applies with `session_risk` and more than one credential.
+
+| Real gateway processes, with real tokens | Before | Now |
+|---|---|---|
+| The first agent reads the order, the second one mails it | sent | refused |
+| The second one reads it, the first one mails it | sent | refused |
+| 40 conversations at once, 3 mails each right after the read | 120 of 120 sent | **0 of 120** |
+| A mail before anything was read | sent | sent |
+| One call, sessions on disk (p50) | 5.3 ms | 5.3 ms |
+| One call, sessions in PostgreSQL (p50) | 6.9 ms | 7.2 ms |
+
+The first four rows came out the same with one gateway on its disk and with two that share PostgreSQL, the agents at one each. Of 14 changes that each break one part, the tests notice 13.
+The other one makes the gateway look at an agent's own record as well, which changes nothing.
+
+**What it does not do.** The session id comes from the agent's program. If the second program sends an id of its own, the gateway takes it for another conversation, and the mail goes
+out (tried as well). When the second agent's token says for whom it works, and that one made no call in the session, the gateway writes a warning to its log, once for each pair. It
+does not refuse: an agent that only passes work on makes no calls, and nothing would ever come through. Agents at gateways with separate stores do not see each other either.
+
+The other way would have been to go by the user in the token and count everything read for them. That also stops an honest mail because of another
+conversation the customer had an hour before.
 
 ## With a real model
 

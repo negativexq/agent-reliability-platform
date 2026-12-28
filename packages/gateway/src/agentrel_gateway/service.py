@@ -52,7 +52,7 @@ from agentrel_guardrails import (
 from agentrel_guardrails import receipts as rc
 from agentrel_guardrails.approvals import effective_status
 from agentrel_guardrails.engine import UNKNOWN_TENANT, place
-from agentrel_guardrails.policy import ToolPolicy
+from agentrel_guardrails.policy import TAINTS, ToolPolicy
 from agentrel_guardrails.tokens import IssuerKey
 from agentrel_guardrails.tokens import issue as issue_token
 from agentrel_guardrails.vault import Signer, SignerUnavailable, VaultSigner
@@ -439,6 +439,7 @@ class ToolGateway:
             shared=config.shared_dir is not None,
         )
         self.store: Store = self.shared_db or self.remembered
+        self.strangers: set[tuple[str, str]] = set()  # who hands work to whom without the session, once each
         # end users in receipts: hashed with a key, so an e-mail address or number cannot be guessed
         if config.user_key:
             secret = resolve(config.user_key).encode()
@@ -595,6 +596,32 @@ class ToolGateway:
             if before is not None:
                 session.guard, session.user = before
             raise
+
+    async def _seen_by_others(self, cred: Any, session: Session, subject: Subject | None) -> None:
+        """Agents that call under one session id work on one conversation: what one has read may be in what
+        it hands to the next, and in the answer it gives back (ADR-0034). What another one reads from now on
+        cannot be in this call. Raises StateUnavailable."""
+        others = {c.credential_id: c for c in self.credentials.values()}
+        del others[cred.credential_id]
+        if not others or self.engine.policy.session_risk is None or not session.known:
+            return
+        if all(label in session.guard.taint for label in TAINTS):
+            return
+        found = await self.store.others(others, session.id)
+        for name, past in found.items():
+            for label, tool in past.guard.taint.items():
+                session.guard.taint.setdefault(label, tool if " by " in tool else f"{tool} by {name}")
+        for name, c in others.items():
+            if not subject or not {c.actor, *c.delegates} & set(subject.delegation):
+                continue
+            pair = (cred.credential_id, name)
+            if pair not in self.strangers and name not in found and (name, session.id) not in self.sessions:
+                self.strangers.add(pair)
+                log.warning(
+                    "%s works for %s in a session in which that one made no call here. If it did make calls, "
+                    "pass its X-Session-Id on: what it has seen counts only within one session",
+                    *pair,
+                )
 
     async def _keep(self, turn: Turn, session: Session, tool: str) -> None:
         """What the session did, before the call goes out. Raises SpoolError."""
@@ -1379,6 +1406,7 @@ class ToolGateway:
         before: bool | None = False  # whether an earlier try of this very call was carried out
         checked = False
         try:
+            await self._seen_by_others(cred, session, subject)
             decision = await decide()
             while spec and decision.missing:
                 path_of = next((p for p in self.config.facts if _under(p, decision.missing)), None)

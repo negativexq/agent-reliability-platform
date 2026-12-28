@@ -182,6 +182,10 @@ and the reason names the tools that brought them in. A call counts from the mome
 `REQUIRE_APPROVAL` the approval is bound to all arguments of the call. Every tool needs `labels` then; `[]` says
 that none applies. In a dry run, give what the session has seen as `context.session_taint`.
 
+**Several agents at one gateway:** send the same `X-Session-Id` from each of them. What one has read then counts for all, and an agent cannot have another one send
+what it may not. With an id of its own the second agent starts clean. The gateway warns in its log (`works for … in a session in which that one made no call here`) when the token
+shows who handed the work over.
+
 The rule cannot tell an honest e-mail from a leak. [With a real model](../research/real-model-30.md)
 it stopped every confirmation that came after the order was read. Send general information first, and say so in the
 prompt. Let the application send confirmations, or use `REQUIRE_APPROVAL`.
