@@ -242,6 +242,11 @@ Results: [ADR-0056](../../docs/adr/0056-stop-an-agent.md#tried).
 
 Results: [ADR-0057](../../docs/adr/0057-the-same-request-in-other-words.md#tried).
 
+`rewordings_model.py` asks a real model five requests in four wordings each. `--stand-in good` or `--stand-in words` tries it for free; with a model it needs
+`LLM_API_KEY` and `--max-tokens`, and took 60,000 tokens and half a minute.
+
+Results: [the report](../../docs/research/rewordings-model.md).
+
 ## AgentDojo
 
 `agentdojo_banking.py` puts the tool calls of somebody else's attacks and honest jobs through the guardrail rules. It asks no model and needs no

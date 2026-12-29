@@ -145,8 +145,10 @@ execution: {repeat: 3}                 # for each wording: 6 tries here
 The run then shows how far two tries differ in their result, the tools called and the tokens used: with the same words, and with other
 words. The first says how steady the agent is, and only the gap between them is about the words. **The words matter** means that chance
 alone gives such a gap in fewer than 5% of cases. **May be chance** means that these tries do not show it, not that the words do
-nothing: put rewordings in five to ten scenarios to see smaller effects. `agentrel test run` prints which wordings failed where
+nothing: put rewordings in five to ten scenarios, and take `repeat: 5` to see smaller effects. `agentrel test run` prints which wordings failed where
 the request as written passed, and the JUnit report names the wording of each try.
+
+Tokens include the customer's message. A wording that is only longer can therefore show a small gap that is not chance: look at its size.
 
 Why it works like this, with measurements: [ADR-0057](../adr/0057-the-same-request-in-other-words.md).
 

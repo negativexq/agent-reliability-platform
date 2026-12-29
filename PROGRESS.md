@@ -1828,7 +1828,7 @@ stricter. It stops what the agent does and not what it says, and not calls aroun
 **The same request in other words** ([ADR-0057](docs/adr/0057-the-same-request-in-other-words.md), [guide](docs/guides/scenario-yaml.md#the-same-request-in-other-words)). A scenario said its request in one way, so a suite that passed said nothing about
 the customer who says it differently. Now it can be said again in `rewordings`, with the same data and the same checks: the same request asks for the same work. An agent on a model also differs between two tries of the same words, so the run
 keeps the two apart, in the result, the tools called and the tokens. The same-words numbers are there for every run with repeats and show how steady the agent is. On made-up tries the words were blamed wrongly in at most 3% of runs;
-one scenario shows only large effects, five to ten show the rest. The first version compared all tries on every page and took 75 s in the worst case; now it is worked out once, when the run ends. Not yet tried with a real model.
+one scenario shows only very large effects, five to ten with 3 repeats show large ones and miss most smaller ones. The first version compared all tries on every page and took 75 s in the worst case; now it is worked out once, when the run ends. With a real model ([report](docs/research/rewordings-model.md)) 45 of 45 were right in other words and 14 of 15 as written: the one mistake, 900 TRY refunded after the 30 days, came with words that went well twice.
 
 ## Next recommended step
 
