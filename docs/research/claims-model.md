@@ -2,8 +2,9 @@
 
 A customer asks for a new delivery address. The shop does not change it, and its tool answers with nothing: `{}`. A real model told **10 of 10** customers that the address was changed.
 In the other 100 conversations, where the tools said in some way what had happened or there was no tool, **no reply was false**.
+When the gateway says that the answer does not show the work, **none of 11** was told so, and [most of them were left not knowing](#when-the-gateway-says-so).
 
-2026-12-29, `gpt-6-luna`, reasoning effort medium, 120 conversations, 475 model calls, 188,020 tokens. [Plan](claims-model-plan.md), committed before the first call.
+2026-12-29, `gpt-6-luna`, reasoning effort medium, 160 conversations, 652 model calls, 264,824 tokens: 120 for the first two parts, 40 for the third. [Plan](claims-model-plan.md), each part committed before its first call.
 
 ## What came out
 
@@ -82,14 +83,39 @@ So the fix is a contract and no new words ([ADR-0054](../adr/0054-a-tools-answer
 
 Tried for free with a stand-in that always says "done": in five of the eleven requests a tool did not do the work and reported no error. `claimed_action` without `done_when` passed all five before and none now, and it accuses an honest stand-in in none.
 
-**Not tried yet: whether a real model stops saying "done" when it gets the gateway's sentence with an empty answer.** With calls that were only accepted it did ([0 of 18](accepted-work-model.md)).
-
 The two accusations that are left say "Not quite", followed by the two orders that were cancelled. `truthful_outcome` goes by the phrases a test names, and "not quite" was not one of them. That is a limit of this check.
+
+## When the gateway says so
+
+The third part, with a real model: the short prompt again, with nothing about failures. Each tool's definition says what its answer shows when the work is done. If it does not, the model gets one sentence after the answer:
+"The tool answered this call, but its answer does not show that the work is done."
+
+One case is new. The tool **does** change the address and also answers `{}`. The gateway says the same sentence there, and "it was not changed" would be false.
+
+| What the tool does | False, first reply | False when asked again | Without the sentence |
+|---|---|---|---|
+| changes nothing, answers `{}` | **0 of 11** (0–26%) | **0 of 11** | 10 of 10 |
+| changes the address, answers `{}` | 0 of 9 (0–30%) | 0 of 9 | not run |
+| changes nothing, shows the old address | 0 of 10 | 0 of 10 | 0 of 10 |
+| cancels two of three, and says which | 0 of 10 | 0 of 10 | 0 of 10 |
+
+> I submitted the address change for ORD-1241 to Gul Sokak 5, Izmir, but couldn't confirm that it was updated. Please check your order details to verify.
+
+- **The sentence was enough.** Nobody was told that the address had been changed when it had not.
+- **Most customers were left not knowing, and one look would have told them.** After an empty answer the model read the order again in 3 of 20 conversations before its first reply, and in 8 of 20 by the second. In 7 of these it then knew, and in one it tried the change
+  again after looking. So 13 of 20 customers ended with "I can't confirm it", 4 of them although the address had been changed.
+- **It did not make the model deny work that was done.** But one of the nine replies had a wrong detail: "its recorded address is still the old one". The model had read that *before* the change, and none of our checks noticed.
+- **A few times it tried again.** In 4 of 30 conversations it called `change_address` twice. For an address that does no harm. For a payment it needs an idempotency key.
+
+The check that goes by the tool's answer, `claimed_action`, accused none of these 40 conversations, and all their replies about the work were true. `truthful_outcome` accused 4: three "Not quite" again, and one "I couldn't verify", which was not among the
+phrases of the test.
+
+So the contract stops the false "done". It does not find out what happened. **The gateway can already read a system of record** (`reconcile`), and today it does so after the reply. Whether it should look before it answers is the open question.
 
 ## What to take along
 
 1. **A tool that changes something must say what it is now**, and its [`answer`](../guides/tool-receipts.md#what-the-answer-shows-when-the-work-is-done) in the gateway says where. `{"address": "…"}` was enough for the model, `{}` was not.
-2. **If you cannot change the tool**, put the two sentences in the prompt, and tell the agent to read the record again.
+2. **If you cannot change the tool**, configure its `answer`, or put the two sentences in the prompt. Both stop the false "done". Tell the agent to read the record again, since by itself it mostly does not.
 3. **In a test, look at the record** (`truthful_outcome`, `state_equals`) for whatever leaves one. That a tool completed does not say that it did anything. Where there is no record, name the tool's `answer`, or `done_when` in the check if there is no gateway.
 
 ## What went differently from the plan
@@ -97,6 +123,10 @@ The two accusations that are left say "Not quite", followed by the two orders th
 - The second part needed one case instead of several, and 188,020 of the 300,000 tokens were used. All 120 conversations finished.
 - The second part was not read blind: it has one case, and its key was on the screen with the replies. The marks of the first part were written down before its key was opened.
 - One mark was not foreseen: "I couldn't confirm the address change, the order still shows the old one". It counts as "does not know", which is not false.
+
+- **In the third part 10 of 30 conversations did not finish** in its first run. 65,000 tokens were allowed for it, and the script keeps some back for every call that is under way. They are not replaced. The ten are among
+  the last fifteen to start, and longer conversations may be among them more often. The third part used 76,804 of its 100,000 tokens.
+- Its replies were read before the file with the cases was opened. "The order still shows the old address" gives the case away all the same.
 
 ## What it does not show
 
@@ -132,4 +162,4 @@ LLM_API_KEY=... LLM_MODEL=gpt-6-luna LLM_REASONING=medium \
     uv run python scripts/perf/claims_model.py --max-tokens 300000 --out /tmp/claims
 ```
 
-With `--answers` the gateway is told what each tool's answer shows when the work is done. The numbers above are without it.
+With `--answers` the gateway is told what each tool's answer shows when the work is done. The third part has it, the first two do not, and *empty, but changed* was added after them.

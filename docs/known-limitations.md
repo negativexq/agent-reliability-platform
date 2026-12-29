@@ -97,7 +97,8 @@ Stated plainly so nobody mistakes them for features.
   agent hears `already_done`.
 - **A tool that answers without doing the work is noticed only if its `answer` is configured** ([ADR-0054](adr/0054-a-tools-answer-shows-that-the-work-is-done.md)). Without it
   every good answer but a 202 counts as done, also `{}`. The gateway's log names the tools that have none when it starts. A tool whose answer shows nothing has to be changed first.
-  Whether a real model stops saying "done" with it is not measured.
+  With it a real model no longer says "done" ([0 of 11](research/claims-model.md#when-the-gateway-says-so), 10 of 10 without), but it does not find out either: 13 of 20 customers ended with "I can't confirm it", although
+  the agent had a tool to look. The gateway's own lookup (`reconcile`) comes after the reply.
 - **Work that a tool only accepted (202) is followed only if its `reconcile` names the final states**
   ([ADR-0051](adr/0051-work-that-is-done-later.md)). It is looked up by the call's own arguments or by the number in
   the tool's answer, and not through the tasks of MCP. With the number only, a call whose answer was lost cannot be looked up. A final state is final: a refund taken back days later is not seen.

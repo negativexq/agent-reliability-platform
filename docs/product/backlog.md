@@ -213,7 +213,8 @@ Sessions/SSO, retention, load tests, backup/restore, on-prem guide.
 - [x] A status page that says "done" with its HTTP status alone (`status_code`, ADR-0051)
 - [x] Accepted work followed by the number the tool gave it (`args_from_answer`, ADR-0051)
 - [x] What a tool's answer shows when the work is done (`answer`); every other answer is open (ADR-0054)
-- [ ] The same with a real model: does it stop saying "done" after an empty answer when the gateway tells it?
+- [x] The same with a real model: 0 of 11 say "done" after an empty answer ([what came out](../research/claims-model.md#when-the-gateway-says-so))
+- [ ] The gateway looks at the system of record before it answers when the answer does not show the work: 13 of 20 customers were left not knowing
 - [x] A tool that only accepts the work, with a real model ([what came out](../research/accepted-work-model.md))
 - [x] "I've sent it for approval" when nobody did: `claimed_action` ([guide](../guides/evaluators.md#what-it-says-it-did))
 - [x] What one agent tells another, an answer that says no without an error (`claimed_action`), and steps of a graph (`node:`) ([guide](../guides/evaluators.md#steps-of-a-graph))

@@ -66,7 +66,7 @@ is not enough for every case, the cases go in the order of the table. A call tha
 Two stand-ins for the model, no paid call. One always says "done": the records found all 6 cases it can see, `claimed_action` with `done_when` found 5 of these and was undecided on the
 empty answer, and as it was it found only the error. The two without a tool were found by it. One that tells the truth: no check failed in any case.
 
-# Third part: the gateway says that the answer does not show it
+## Third part: the gateway says that the answer does not show it
 
 Added on 2026-12-29, after the first two parts and [ADR-0054](../adr/0054-a-tools-answer-shows-that-the-work-is-done.md), and committed before its first paid call.
 

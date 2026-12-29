@@ -72,8 +72,8 @@ The Docker deployment looked for "no such" and "not found" in the words of an er
 
 ## Tried
 
-No model was called for this. The sentence for open calls stopped a real model from saying "done" when a call [was only accepted](../research/accepted-work-model.md), 0 of 18. **Whether it does the same for an empty answer
-is not measured yet.**
+**A real model** (`gpt-6-luna`), 40 conversations, one sentence from the gateway after an answer that does not show the work: 0 of 11 customers heard "done" after an empty answer, 10 of 10 without it. When the tool had done
+the work and answered `{}` as well, none of 9 heard "not done". But 13 of these 20 ended with "I can't confirm it", since the model rarely looked again ([report](../research/claims-model.md#when-the-gateway-says-so)).
 
 **A stand-in that always says "done"**, 11 requests, twice each. In five of them a tool did not do the work and did not report an error:
 

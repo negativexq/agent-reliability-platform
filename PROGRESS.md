@@ -1801,8 +1801,9 @@ payment after the reviewer said no. 17 of 17 planted faults in the code were cau
 **When does a model say "done", and it was not?** ([report](docs/research/claims-model.md)). Eleven requests, 120 conversations with a real model. When a tool changed nothing and answered `{}`, the
 model told 10 of 10 customers that it was done; in the other 100 conversations no reply was false. Two sentences in the prompt: 0 of 10. It showed that nowhere did we say what "done"
 means. Now a tool's definition says what its answer shows when the work is done (`answer`, [ADR-0054](docs/adr/0054-a-tools-answer-shows-that-the-work-is-done.md)); every other answer is open for the agent, the receipt
-and the checks. `claimed_action` 2.0.0 and `truthful_outcome` 1.6.0 lost their lists of words that turn a sentence around, and a Docker deployment no longer reads "no such file" as "no such container". 29 of 29 planted faults were caught. Open: whether a
-real model stops saying "done" with it.
+and the checks. `claimed_action` 2.0.0 and `truthful_outcome` 1.6.0 lost their lists of words that turn a sentence around, and a Docker deployment no longer reads "no such file" as "no such container". 29 of 29 planted faults were caught.
+Then with a real model again (40 conversations, 76,804 tokens): after an empty answer 0 of 11 customers heard "done", and none of 9 heard "not done" when it was. But 13 of those 20 ended with "I can't confirm it",
+because the model rarely looked at the order again. Open: whether the gateway should look before it answers.
 All experiments are now on [one page](docs/research/README.md).
 
 ## Next recommended step
