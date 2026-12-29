@@ -41,7 +41,14 @@ from agentrel_api.modules.judges.models import (
 )
 from agentrel_api.modules.llm.models import ModelPrice, ModelProvider
 from agentrel_api.modules.model_proxy.models import ModelProxy, ModelRequest, ModelToolSet, RunToolSet
-from agentrel_api.modules.monitoring.models import Finding, Incident, IncidentEvent, Monitor, OnlineEvaluation
+from agentrel_api.modules.monitoring.models import (
+    AnsweringModel,
+    Finding,
+    Incident,
+    IncidentEvent,
+    Monitor,
+    OnlineEvaluation,
+)
 from agentrel_api.modules.mutations.models import MutationResult, MutationRun
 from agentrel_api.modules.policies.models import Policy, PolicyVersion
 from agentrel_api.modules.releases.models import (
@@ -62,6 +69,7 @@ from agentrel_api.modules.tracing.models import Span, Trace, TraceSession
 from agentrel_api.workers.models import Job
 
 __all__ = [
+    "AnsweringModel",
     "Base",
     "CanaryScan",
     "AgentStop",

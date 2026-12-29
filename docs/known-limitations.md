@@ -128,6 +128,8 @@ Stated plainly so nobody mistakes them for features.
   All calls that count in one total wait for each other for a moment: a few hundred a second with the database, about 1,800 with a folder.
 - **["Too fast to read"](guides/approvals.md#can-it-have-been-read) finds approvals nobody can have read, not those nobody thought about** ([ADR-0060](adr/0060-can-it-have-been-read.md)). A single decision after a long pause always had time enough, a short request is read in a
   second and may need minutes of checking, and who reads several first and then decides them is counted as too fast. Only business approvals are timed, from migration 0062 on, not those of releases, policies and tests.
+- **[Another model](guides/production-monitoring.md#another-model-answers) is seen by its name only** ([ADR-0061](adr/0061-another-model-answers.md)), as the agent's traces report it. Other weights under the same name are not seen. A name written in
+  two ways, by two libraries, is two models. Traces that name no registered version are not looked at, and nothing is stopped: the finding says that the test results are about another model, not that the new one is worse.
 - **Stopping an agent stops its tool calls, and nothing else** ([ADR-0056](adr/0056-stop-an-agent.md)). Its program runs on and can still talk to customers, and calls that go
   around the gateway go on. It takes up to two seconds and the time a question needs to arrive; a gateway that cannot reach the platform does not hear of it and is shown as not
   confirmed. Nobody is stopped automatically: a program of yours can do it with an API key. A call that was allowed and is caught in the last moment has already been counted for its session: where a

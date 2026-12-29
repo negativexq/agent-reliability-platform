@@ -84,6 +84,10 @@ _MODEL_KEYS = (
     "ai.response.model",
     "ai.model.id",
 )
+# The same, told apart: the name the agent asked for, and the one that did the work. OpenInference has one
+# name for both, of the model that was used.
+_ASKED_KEYS = ("gen_ai.request.model", "ai.model.id")
+_ANSWERED_KEYS = ("gen_ai.response.model", "ai.response.model", "llm.model_name")
 _INPUT_TOKEN_KEYS = (
     "gen_ai.usage.input_tokens",
     "gen_ai.usage.prompt_tokens",
@@ -266,6 +270,12 @@ def usage(attrs: dict[str, Any]) -> dict[str, Any]:
         "output_tokens": _count(_first(attrs, _OUTPUT_TOKEN_KEYS)),
         "reported_cost_usd": _amount(_first(attrs, _COST_KEYS)),
     }
+
+
+def asked_and_answered(attrs: dict[str, Any]) -> tuple[str, str] | None:
+    """The model a span asked for and the one that answered, "" for what it does not say."""
+    pair = [str(_first(attrs, keys) or "")[:200] for keys in (_ASKED_KEYS, _ANSWERED_KEYS)]
+    return (pair[0], pair[1]) if any(pair) else None
 
 
 def price_for(span: dict[str, Any], prices: dict[str, tuple[float, float]]) -> tuple[float, float] | None:

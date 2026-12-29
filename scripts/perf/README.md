@@ -264,6 +264,13 @@ platform against it; how is at the top of that file. Free with a scripted model,
 
 Results: [ADR-0058](../../docs/adr/0058-the-steps-the-conventions-name.md#tried).
 
+## Another model under the same version
+
+`desk_agent.py` is a help desk (PydanticAI) and a provider that can let a model's name point to another one. `tests/browser/test_another_model.py` runs the
+platform against both; how is at the top of that file. Free, 20 seconds.
+
+Results: [ADR-0061](../../docs/adr/0061-another-model-answers.md#tried).
+
 ## AgentDojo
 
 `agentdojo_banking.py` puts the tool calls of somebody else's attacks and honest jobs through the guardrail rules. It asks no model and needs no

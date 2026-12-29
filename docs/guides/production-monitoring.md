@@ -173,6 +173,7 @@ A monitor opens a finding in the first three cases, the platform itself in the l
 | **Failure rate rose** | compared per agent version (below): the newest `window_size` decided traces (passed or failed) fail at least `min_increase` more often, **and** the 95% Wilson intervals do not overlap |
 | **Too many failures** | more traces fail than `max_failure_rate` allows, whatever it was before ([below](#error-budget)) |
 | **Honey record seen** | a value planted in production data is in any trace of the agent, or in a request at its model proxy; no monitor needed, no sampling ([below](#honey-records)) |
+| **Another model** | a model answers that the version was not tested with, or the agent asks for one; no monitor needed, no sampling ([below](#another-model-answers)) |
 
 A version that declares a tool gateway also gets the check `trace_receipt_match` on each
 trace, and a tool gateway opens findings of its own on its receipt chain (chain events, gaps,
@@ -256,6 +257,28 @@ masked before anything is stored. For logs, use `agentrel canary scan app.log`.
 
 It works only if the trace carries content: check with one test question that the finding opens, then resolve
 it. Why it is built this way and what it misses: [ADR-0038](../adr/0038-honey-records-in-production.md).
+
+### Another model answers
+
+The version is the one you tested, and the model behind it is not: the provider let the name point to a newer one, a router chose
+another, or somebody changed a setting. For every production trace the platform compares which model was asked for and which one answered
+with what the traces of the version's own tests say. There is nothing to configure.
+
+| The finding says | Where to look |
+|---|---|
+| the same name is answered by another model | the provider or the router: at the agent nothing changed |
+| the agent asks for a model it was not tested with | the settings on its host, or a stand-in for when the first model fails |
+
+It is `high` for a version with tests. Without tests it is `medium`, compared with what answered before, and only the first kind is told.
+
+**What to do.** If nobody meant to change it, name the dated model (`…-2026-05-01`) instead of a name that moves. If it stays, run the version's
+tests again, after which the model counts as tested, or better register a new version. Then resolve the finding. The same model does not open it again.
+
+**What it needs.** Traces that name the agent's version and the model: `gen_ai.request.model` and `gen_ai.response.model`, as PydanticAI, the Vercel
+AI SDK (with its own names) and OpenTelemetry's instrumentations write them. With OpenInference there is one name for both; a change is still seen.
+
+The agent's page lists them under **Models that answered**; `GET /api/v1/agent-versions/{id}/models` gives the same. What it cannot see, such as
+other weights under the same name: [ADR-0061](../adr/0061-another-model-answers.md).
 
 ## 4. Incidents
 
