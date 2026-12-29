@@ -31,6 +31,7 @@ import time
 from collections import deque
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
+from decimal import Decimal
 from functools import cache, partial
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import quote, unquote, urlsplit
@@ -86,6 +87,7 @@ from agentrel_gateway.remembered import (
 from agentrel_gateway.spool import Record, Spool, SpoolError
 from agentrel_gateway.stopped import ANSWER_S, StopOrder
 from agentrel_gateway.subject import Subject, SubjectRefused, Verifier
+from agentrel_gateway.totals import MAX_TRIES, Ledger, Taken, key_of, taken
 
 if TYPE_CHECKING:
     from agentrel_gateway.shared_db import SharedDb
@@ -509,6 +511,12 @@ class ToolGateway:
         if len(secret) < 16:
             raise ConfigError("user_key is shorter than 16 bytes")
         self._user_key = hmac.digest(secret, b"agentrel end user", "sha256")
+        # and customers in the totals: this one outlives a new signing key
+        self._totals_key = hmac.digest(secret, b"agentrel totals", "sha256")
+        if self.engine.policy.totals and not config.user_key:
+            self._totals_key = self.remembered.secret()
+        # calls that were refused because of a total, by this process, to be shown beside it
+        self.over = {name: Ledger(t.per) for name, t in self.engine.policy.totals.items()}
         self.recovered = self._recover()
         self._start()
         self.lock = asyncio.Lock()
@@ -666,7 +674,8 @@ class ToolGateway:
                     g, now = session.guard, past.guard
                     # what this gateway knows is there too, unless another one found the session idle
                     calls, keys = {**g.calls, **now.calls}, {**g.idempotency, **now.idempotency}
-                    session.guard = SessionState(calls, keys, {**g.taint, **now.taint})
+                    counted = {**g.counted, **now.counted}
+                    session.guard = SessionState(calls, keys, {**g.taint, **now.taint}, counted)
                     session.user, session.known = past.user or session.user, session.known and past.known
                 before = copy.deepcopy((session.guard, session.user))
                 yield turn
@@ -705,6 +714,113 @@ class ToolGateway:
         """What the session did, before the call goes out. Raises SpoolError."""
         self.engine.saw(tool, session.guard)
         await turn.save(session.past())
+
+    # ------------------------------------------------------------------ totals (ADR-0059)
+
+    def _where(self, tool: str, principal: Mapping[str, str]) -> dict[str, tuple[str, str]]:
+        """Each total the tool counts in: its name -> where it is kept, and its period. One that is for each
+        customer is left out while nobody knows whose the call is."""
+        out: dict[str, tuple[str, str]] = {}
+        for name, total in self.engine.policy.totals.items():
+            who = principal.get(total.each) if total.each else None
+            if tool in total.of and not (total.each and who in (None, "")):
+                out[name] = (key_of(name, total, who, self._totals_key), total.per)
+        return out
+
+    async def _count(
+        self,
+        turn: Turn,
+        cred: Any,
+        session: Session,
+        once: str,
+        adds: Mapping[str, Decimal],
+        found: tuple[float, dict[str, Ledger | None]],
+        keys: Mapping[str, tuple[str, str]],
+        rid: str,
+    ) -> Taken | None:
+        """Writes down what the call adds before it goes out, as if it were done: what cannot be counted
+        afterwards has to be counted now. Raises SpoolError."""
+        now, ledgers = found
+        into: dict[str, tuple[str, int, str]] = {}
+        until = now
+        for name, n in adds.items():
+            key, per = keys[name]
+            if (ledger := ledgers[key]) is None:  # only in log_only: the policy refuses it otherwise
+                continue
+            slot = ledger.add(now, n)
+            into[key] = (per, slot, format(n, "f"))
+            until = max(until, ledger.until(slot))
+        if not into:
+            return None
+        await turn.keep_totals({k: v for k in into if (v := ledgers[k]) is not None})
+        if once:
+            session.guard.counted[once] = {
+                "until": until,
+                "tries": [rid],
+                "in": {k: list(v) for k, v in into.items()},
+            }
+        return Taken(cred.credential_id, session.id, once, into)
+
+    def _tried_again(self, cred: Any, session: Session, once: str, rid: str) -> Taken | None:
+        """Another try of a call that is counted: what it added stays for as long as one of them may have
+        done it. After many nobody keeps track, and it stays."""
+        c = session.guard.counted.get(once)
+        if c is None or not c["tries"]:
+            return None
+        c["tries"] = [*c["tries"], rid] if len(c["tries"]) < MAX_TRIES else ["many"] * (MAX_TRIES + 1)
+        return Taken(cred.credential_id, session.id, once, {k: tuple(v) for k, v in c["in"].items()})
+
+    async def _give_back(self, entry: Mapping[str, Any] | None, rid: str) -> None:
+        """Nothing was done, and that is known: the call does not count. If it cannot be written, the call
+        stays counted, which allows less and never more."""
+        if entry is None:
+            return
+        try:
+            t = taken(entry)
+            here = self.sessions.get((t.credential, t.session))
+            async with self.store.turn(t.credential, t.session) as turn:
+                past = turn.past or (here.past() if here else self.remembered.load(t.credential, t.session))
+                if t.once:
+                    c = past.guard.counted.get(t.once)
+                    if not past.known or c is None or rid not in c["tries"]:
+                        return
+                    c["tries"] = [x for x in c["tries"] if x != rid]
+                    if here is not None:
+                        here.guard.counted[t.once] = c
+                    await turn.save(past)
+                    if c["tries"]:  # another try may have done it
+                        return
+                _, ledgers = await turn.totals({k: per for k, (per, _, _) in t.into.items()})
+                changed = {}
+                for key, (_, slot, n) in t.into.items():
+                    if (ledger := ledgers[key]) is not None:
+                        ledger.take_back(slot, Decimal(n))
+                        changed[key] = ledger
+                await turn.keep_totals(changed)
+        except (SessionBusy, StateUnavailable, SpoolError, KeyError, TypeError, ValueError) as exc:
+            log.warning("call %s did nothing and stays counted: %s", rid, exc)
+
+    async def _totals_now(self) -> list[dict[str, Any]]:
+        """For the checkpoint: how much of each total is used, and how often it stopped a call."""
+        policy = self.engine.policy.totals
+        if not policy:
+            return []
+        one = {n: key_of(n, t, None, self._totals_key) for n, t in policy.items() if not t.each}
+        used = await self.store.sums({key: policy[n].per for n, key in one.items()})
+        out = []
+        for name, t in policy.items():
+            n = used.get(one[name]) if name in one else None
+            out.append(
+                {
+                    "name": name,
+                    "max": format(Decimal(str(t.max)), "f"),
+                    "per": t.per,
+                    "each": t.each,
+                    "used": None if n is None else format(n, "f"),
+                    "stopped": int(self.over[name].used(time.time())),
+                }
+            )
+        return out
 
     def _context(
         self, headers: Mapping[str, str], session: Session, meta: Mapping[str, Any] | None = None
@@ -1026,6 +1142,7 @@ class ToolGateway:
                             "args": lookup["args"],
                             "headers": lookup.get("headers") or {},
                             "asked": lookup.get("asked") or {},
+                            **({"counted": entry["counted"]} if entry.get("counted") else {}),
                         },
                     )
                 said = "outcome unknown: the gateway stopped after sending the call upstream"
@@ -1169,6 +1286,8 @@ class ToolGateway:
         }
         await self._sign(body, None, rid)
         await asyncio.to_thread(self.unresolved.remove, call)
+        if outcome == "not_committed":  # after the entry is gone, or a crash could give it back twice
+            await self._give_back(entry.get("counted"), call)
         # one that was looked up at once is a call like any other, and no sign of trouble
         log.log(logging.WARNING if within is None else logging.INFO, "call %s reconciled: %s", call, outcome)
         return outcome
@@ -1384,6 +1503,7 @@ class ToolGateway:
     async def checkpoint(self, boundary: dict[str, Any] | None = None) -> bool:
         """Whether one was signed and is on disk."""
         place = await self.store.place()  # before the lock: a database can take a while to say nothing
+        totals = await self._totals_now()
         async with self.lock:
             if self.broken or not await self._sign_waiting():
                 return False
@@ -1396,6 +1516,7 @@ class ToolGateway:
                         sessions_in=place,
                         boundary=boundary,
                         stopped=stopped,
+                        totals=totals,
                     )
                 )
             except SignerUnavailable as exc:
@@ -1567,10 +1688,37 @@ class ToolGateway:
                     out = _with(out, keys, fresh.get(p, _NOTHING))
             return out
 
+        rid = uuid4()  # chosen now: what is counted, the upstream and the intent all name the call by it
+        done_so_far: dict[str, Decimal] | None = None  # by the policy's totals, once they were read
+        counted: Taken | None = None
+
+        async def count(
+            turn: Turn,
+            adds: dict[str, Decimal],
+            where: dict[str, tuple[str, str]],
+            found: tuple[float, dict[str, Ledger | None]] | None,
+        ) -> None:
+            nonlocal counted
+            if adds and found is not None:
+                counted = await self._count(turn, cred, session, once, adds, found, where, str(rid))
+            elif once:
+                counted = self._tried_again(cred, session, once, str(rid))
+
         async def decide() -> Decision:
+            nonlocal done_so_far
             async with self._turn(cred, session) as turn:
+                done_so_far, found = None, None
+                where: dict[str, tuple[str, str]] = {}
                 d = judge()
+                if d.wants_totals and spec is not None and asked is not None:
+                    # only now: they are held until the turn ends, and other sessions wait for them
+                    where = self._where(tool, asked.principal)
+                    found = await turn.totals(dict(where.values()))
+                    now, ledgers = found
+                    done_so_far = {n: v.used(now) for n, (k, _) in where.items() if (v := ledgers[k])}
+                    d = judge()
                 if d.outcome == "ALLOW" and spec is not None:
+                    await count(turn, d.adds, where, found)
                     await self._keep(turn, session, tool)
                     if fresh and once:
                         session.decided_with[once] = dict(fresh)
@@ -1603,6 +1751,7 @@ class ToolGateway:
                 facts=facts_now(),
                 approval=approval,
                 scopes=frozenset(subject.scope) if subject else None,
+                totals=done_so_far,
             )
             return self.engine.check_tool(tool, arguments, asked, session.guard if session.known else None)
 
@@ -1650,6 +1799,17 @@ class ToolGateway:
             let_out = not enforce and spec is not None and decision.rule != AGENT_STOPPED
             if let_out and decision.outcome != "ALLOW":  # log_only lets it out
                 async with self._turn(cred, session) as turn:
+                    adds: dict[str, Decimal] = {}
+                    where: dict[str, tuple[str, str]] = {}
+                    found = None
+                    if rule_of is not None and not self.engine.counted_before(tool, arguments, session.guard):
+                        who = asked.principal if asked else {}
+                        where = self._where(tool, who)
+                        adds = {
+                            n: v for n, v in self.engine.adds(tool, arguments).items() if v and n in where
+                        }
+                        found = await turn.totals(dict(where.values())) if adds else None
+                    await count(turn, adds, where, found)
                     await self._keep(turn, session, tool)
         except SessionBusy as exc:
             log.error("a call was not made: %s", exc)
@@ -1684,8 +1844,9 @@ class ToolGateway:
             decision.approval_request = None
         if spec is None and outcome == "ALLOW":
             outcome, rule, reason = "BLOCK", "no_route", f"no upstream route for {tool!r}"
+        if (rule or "").startswith("total:"):
+            self.over[str(rule).partition(":")[2]].add(time.time(), Decimal(1))
         context = self._context(headers, session, meta)
-        rid = uuid4()  # chosen now: the upstream gets it with the call, the intent is filed under it
         receipt: dict[str, Any] = {
             "mode": self.config.mode,
             "act": self._act(cred),
@@ -1709,6 +1870,8 @@ class ToolGateway:
         # a stop is no rule of the policy, which log_only only takes notes of
         refused = outcome != "ALLOW" and (enforce or spec is None or rule == AGENT_STOPPED)
         entry: dict[str, Any] | None = None  # the call, if what became of it is to be looked up
+        adds_to = counted.entry() if counted else None
+        says: Literal["done", "failed", "open"] | None = None
         token = decision.token
         if (
             token is None
@@ -1730,7 +1893,7 @@ class ToolGateway:
             try:
                 # on disk before the call can have an effect; in a thread, so the loop goes on
                 lookup = self._reconcile_entry(tool, arguments, headers)
-                await asyncio.to_thread(self.intents.open, rid, receipt, lookup)
+                await asyncio.to_thread(self.intents.open, rid, receipt, lookup, adds_to)
             except SpoolError as exc:
                 self.broken = str(exc)
                 log.error("a call cannot be put on disk, refusing all calls: %s", exc)
@@ -1740,6 +1903,7 @@ class ToolGateway:
                 return Outcome(error=(503, "gateway_stopped", STOPPED))
             if self.no_signer:
                 self.intents.done(rid)
+                await self._give_back(adds_to, str(rid))
                 return Outcome(error=(503, "signer_unavailable", NO_SIGNER))
             sent_at = time.time()
             began = time.monotonic()
@@ -1801,6 +1965,7 @@ class ToolGateway:
                     "sent_at": sent_at,
                     **lookup,
                     **({"accepted": True} if accepted else {}),
+                    **({"counted": adds_to} if adds_to else {}),
                 }
                 try:
                     await asyncio.to_thread(self.unresolved.add, str(rid), entry)
@@ -1811,6 +1976,8 @@ class ToolGateway:
         try:
             done.receipt_id = await self._sign(receipt, session, rid)
             self.intents.done(rid)
+            if _did_nothing(receipt["upstream"], says):  # and signed, or a crash could give it back twice
+                await self._give_back(adds_to, str(rid))
             if entry is not None and done.open:
                 allowed = self._timeout(tool)
                 await self._look_now(
@@ -2150,6 +2317,15 @@ def _trusted() -> ssl.SSLContext:
 
 
 _NOTHING: Any = object()
+
+
+def _did_nothing(upstream: Mapping[str, Any], says: str | None) -> bool:
+    """Whether it is known that a call changed nothing: it never left, the tool refused the request, or its
+    answer says so. An error of the tool's own (5xx, an MCP tool error) can come after half of the work."""
+    status = upstream["status"]
+    if status is None:
+        return not upstream.get("unknown")
+    return says == "failed" or 400 <= status < 500
 
 
 def _names_one(value: Any) -> bool:

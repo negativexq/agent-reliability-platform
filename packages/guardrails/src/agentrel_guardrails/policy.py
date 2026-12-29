@@ -2,7 +2,7 @@
 
 import hashlib
 from collections.abc import Mapping
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import yaml
 from jsonschema import Draft202012Validator
@@ -244,15 +244,18 @@ class ToolPolicy(_Strict):
                 raise ValueError("`{entry:...}` is for conditions with `every` or `some`")
         return self
 
+    def may_be_left_out(self, arg: str) -> bool:
+        """Whether a call without the argument says that it has none: it cannot come under another name."""
+        schema = self.arguments or {}
+        closed = schema.get("additionalProperties") is False and not schema.get("patternProperties")
+        return closed and arg in schema.get("properties", {})
+
     @model_validator(mode="after")
     def _no_other_name(self) -> "ToolPolicy":
         """`if_given` lets a call pass that does not have the argument. It must then not be possible to send
         the value under a name the rule does not look at, like `Recipient`, and have the tool read it."""
-        rules = self.conditions()
-        schema = self.arguments or {}
-        closed = schema.get("additionalProperties") is False and not schema.get("patternProperties")
-        for c in rules:
-            if c.if_given and not (closed and c.arg in schema.get("properties", {})):
+        for c in self.conditions():
+            if c.if_given and not self.may_be_left_out(c.arg):
                 raise ValueError(
                     f"`if_given` on {c.arg!r} needs `arguments` that list it under `properties` and have "
                     "`additionalProperties: false`, or the value could come under another name"
@@ -269,6 +272,42 @@ class ToolPolicy(_Strict):
                 "external_comms, and not `critical`"
             )
         return self
+
+
+class Counted(_Strict):
+    """How much one call adds to a total. `sum`: the number in an argument, or of each entry of a list of
+    objects (`items.quantity`). `entries`: how many entries the arguments have together, such as everybody a
+    mail goes to (`[to, cc, bcc]`); a single value is one."""
+
+    sum: str | None = Field(default=None, max_length=130, pattern=r"^[^.]+(\.[^.]+)?$")
+    entries: list[Annotated[str, Field(min_length=1, max_length=64)]] | None = Field(
+        default=None, min_length=1, max_length=10
+    )
+
+    @field_validator("entries", mode="before")
+    @classmethod
+    def _one(cls, v: Any) -> Any:
+        return [v] if isinstance(v, str) else v
+
+    @model_validator(mode="after")
+    def _one_way(self) -> "Counted":
+        if (self.sum is None) == (self.entries is None):
+            raise ValueError("a tool adds `calls`, or one of `sum` and `entries`")
+        return self
+
+
+class Total(_Strict):
+    """How much may be done within a period, whatever the number of sessions: what the tools under `of` do is
+    counted together. The period is the last hour, day or week, and not one that starts anew at midnight.
+
+    `each`: a total for everybody the calls are for, by this key of the principal. Without it one for the
+    agent. `action`: what becomes of a call that would go over it."""
+
+    max: int | float = Field(gt=0, allow_inf_nan=False)
+    per: Literal["hour", "day", "week"]
+    of: dict[str, Literal["calls"] | Counted] = Field(min_length=1, max_length=200)
+    each: str | None = Field(default=None, min_length=1, max_length=64)
+    action: Literal["BLOCK", "REQUIRE_APPROVAL"] = "BLOCK"
 
 
 class ForbiddenPhrase(_Strict):
@@ -299,6 +338,18 @@ class GuardrailPolicy(_Strict):
     default_tool_action: Literal["BLOCK", "ESCALATE"] = "BLOCK"  # tools not listed
     output: OutputControls = Field(default_factory=OutputControls)
     session_risk: SessionRisk | None = None
+    totals: dict[Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_\-]{0,63}$")], Total] = Field(
+        default_factory=dict, max_length=50
+    )
+
+    @model_validator(mode="after")
+    def _tools_of_totals(self) -> "GuardrailPolicy":
+        for name, total in self.totals.items():
+            if unknown := sorted(set(total.of) - set(self.tools)):
+                raise ValueError(
+                    f"total {name!r} counts tools the policy does not have: {', '.join(unknown)}"
+                )
+        return self
 
     @model_validator(mode="after")
     def _labelled(self) -> "GuardrailPolicy":

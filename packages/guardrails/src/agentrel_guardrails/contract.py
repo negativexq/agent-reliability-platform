@@ -15,6 +15,7 @@ Everything is deterministic: the same inputs give byte-identical files.
 import copy
 import hashlib
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
 
@@ -776,6 +777,7 @@ def run_policy_test(policy: GuardrailPolicy, t: dict[str, Any]) -> tuple[str, st
         authenticated=ctx_d["authenticated"],
         principal=dict(ctx_d["principal"]),
         facts=copy.deepcopy(ctx_d["facts"]),
+        totals=dict.fromkeys(policy.totals, Decimal(0)),  # on a day on which nothing was done yet
     )
     state = SessionState()
     for args in t["before"]:

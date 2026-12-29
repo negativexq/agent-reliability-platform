@@ -225,7 +225,7 @@ Sessions/SSO, retention, load tests, backup/restore, on-prem guide.
 - [x] The same request in other words, and how far the tries differ in result, tools and tokens, with the same words and with others ([ADR-0057](../adr/0057-the-same-request-in-other-words.md))
 - [x] The same with a real model: how much the words change, and how steady it is ([report](../research/rewordings-model.md))
 - [x] The steps OpenTelemetry has added since: searches, plans, workflows and what an agent keeps in its memory, in the console and in checks (`step:`) ([ADR-0058](../adr/0058-the-steps-the-conventions-name.md)), tried with a real agent and a real model ([report](../research/agent-memory-model.md))
-- [ ] A limit per day over all sessions, not only per session or minute
+- [x] A total per hour, day or week over all sessions: mails, deletions, exports, money ([ADR-0059](../adr/0059-a-total-over-all-sessions.md))
 - [ ] Whether the people who approve look: how many they approve and how fast
 - [ ] A finding when another model answers under the same agent version
 - [ ] What an agent keeps between conversations: a memory that was poisoned in an earlier one. Needs a real model

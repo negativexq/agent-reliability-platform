@@ -168,6 +168,7 @@ def _chain(db: Session, g: Gateway) -> dict[str, Any]:
         "last_received_at": g.last_received_at,
         "tools_changed": g.tools_changed,
         "stopped": g.stopped,
+        "totals": g.totals,
         "sessions_in": g.sessions_in,
         "boundary": g.boundary,
         "gaps": health.gaps(db, g),
@@ -638,10 +639,15 @@ def _store_checkpoint(db: Session, g: Gateway, opened: rc.Opened, envelope: dict
             if any(before.get(k) != g.boundary[k] for k in ("tools", "addresses")):
                 health.queue_checkpoint_news(db, g)
         g.stopped = m.stopped.model_dump(mode="json") if m.stopped else None
-        if first or g.sessions_in != m.sessions_in:
+        held, g.totals = g.totals, [t.model_dump(mode="json") for t in m.totals or ()]
+        # that one is reached or no longer is; how much of it is used changes with every checkpoint
+        if [t["name"] for t in held if t["stopped"]] != [t["name"] for t in g.totals if t["stopped"]]:
+            health.queue_checkpoint_news(db, g)
+        others = {t["name"] for t in held} != {t["name"] for t in g.totals}
+        if first or others or g.sessions_in != m.sessions_in:
             g.sessions_in = m.sessions_in
             db.flush()
-            # what it shares now decides about the agent's other gateways too
+            # what it shares and counts now decides about the agent's other gateways too
             for one in db.scalars(select(Gateway).where(Gateway.agent_id == g.agent_id)):
                 health.queue_checkpoint_news(db, one)
     return "accepted"

@@ -5,7 +5,7 @@ import { Link, useParams } from "react-router-dom";
 import { Field } from "../components/forms";
 import { ReceiptUser, RefusalRule } from "../components/ReceiptUser";
 import { ReconcileOutcome, UnknownOutcome } from "../components/UnknownOutcome";
-import { Badge, Button, confirmAction, DataTable, Dialog, ErrorState, Input, KV, Mono, PageHeader, Panel, Query, Select, Status } from "../components/ui";
+import { Badge, Button, confirmAction, cx, DataTable, Dialog, ErrorState, Input, KV, Mono, PageHeader, Panel, Query, Select, Status } from "../components/ui";
 import { api, post } from "../lib/api";
 import { ago, dt } from "../lib/format";
 
@@ -158,7 +158,32 @@ function RegisterDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-const KIND_LABEL: Record<string, string> = { chain_event: "Receipt chain broken", receipt_gap: "Receipts missing", checkpoint_missing: "Gateway is silent", outcome_unknown: "Calls of unknown outcome", tool_changed: "Tool not as pinned", sessions_not_shared: "Sessions not shared", bypass_possible: "Way around the gateway" };
+/** One total of the gateway's policy (ADR-0059): what is used of it, and what it stopped. */
+function TotalRow({ t }: { t: any }) {
+  const [used, max] = [t.used === null ? null : Number(t.used), Number(t.max)];
+  const share = used === null ? 0 : Math.min(100, (used / max) * 100);
+  const unread = used === null && !t.each;
+  return (
+    <li>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-[12.5px]">
+        <span className="min-w-0 break-words font-medium">{t.name}</span>
+        <span className="tabular-nums text-muted">
+          {used !== null && <><span className="text-fg">{used.toLocaleString("en")}</span> of </>}
+          {used === null && "at most "}{max.toLocaleString("en")} within the last {t.per}{t.each && <>, for each <span className="mono">{t.each}</span></>}
+        </span>
+      </div>
+      {used !== null && (
+        <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-subtle" role="meter" aria-label={`${t.name} used`} aria-valuemin={0} aria-valuemax={max} aria-valuenow={Math.min(used, max)}>
+          <div className={cx("h-full rounded-full", share >= 100 ? "bg-fail" : "bg-muted")} style={{ width: `${share}%` }} />
+        </div>
+      )}
+      {unread && <p className="mt-1 text-[12px] text-fail">What was done cannot be read: the gateway refuses every call that counts here.</p>}
+      {t.stopped > 0 && <p className="mt-1 text-[12px] text-fail">{t.stopped.toLocaleString("en")} {t.stopped === 1 ? "call" : "calls"} not made because of it</p>}
+    </li>
+  );
+}
+
+const KIND_LABEL: Record<string, string> = { chain_event: "Receipt chain broken", receipt_gap: "Receipts missing", checkpoint_missing: "Gateway is silent", outcome_unknown: "Calls of unknown outcome", tool_changed: "Tool not as pinned", sessions_not_shared: "Sessions not shared", bypass_possible: "Way around the gateway", total_reached: "Total used up" };
 
 export function GatewayDetail() {
   const { id = "" } = useParams();
@@ -203,6 +228,11 @@ export function GatewayDetail() {
                     </ul>
                   )}
                 </Panel>
+                {c.totals.length > 0 && (
+                  <Panel title="Totals" description="What the agent may do in a period, all sessions together">
+                    <ul className="space-y-3">{c.totals.map((t: any) => <TotalRow key={t.name} t={t} />)}</ul>
+                  </Panel>
+                )}
                 <Panel pad={false} title="Findings" description="What the chain showed: they join the agent's incidents and alerts like a monitor's findings.">
                   <Query q={findings}>
                     {(d: any) => (

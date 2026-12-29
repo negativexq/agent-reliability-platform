@@ -186,7 +186,8 @@ user_key: env:CS_USER_KEY        # the same secret for all, at least 16 characte
 
 Register the others as a copy of the first (`copy_of`, or "Another process of" in the console). The platform then opens a
 [finding](#in-production) when two running copies do not share the same folder, also when each has one of its own. Two that
-are not registered as copies are compared only once a session went through both. The agent needs the same `credential_id` at
+are not registered as copies are compared once a session went through both, or when both have a
+[total](guardrails.md#how-much-in-a-day) of the same name. The agent needs the same `credential_id` at
 all of them. Agent versions keep
 declaring the first one's name. Balance on `X-Session-Id`, so that a session stays at one gateway: the limits hold
 anyway, but a trace whose calls are in two chains cannot be decided
@@ -213,8 +214,12 @@ CREATE TABLE agentrel_gateway_proofs (
     agent text NOT NULL, id text NOT NULL, ends timestamptz NOT NULL, PRIMARY KEY (agent, id)
 );
 CREATE TABLE agentrel_gateway_stores (agent text PRIMARY KEY, id text NOT NULL);
+CREATE TABLE agentrel_gateway_totals (            -- needed when the policy has `totals`
+    agent text NOT NULL, key text NOT NULL, body text NOT NULL,
+    at timestamptz NOT NULL DEFAULT clock_timestamp(), PRIMARY KEY (agent, key)
+) WITH (fillfactor = 70);
 GRANT SELECT, INSERT, UPDATE, DELETE ON agentrel_gateway_sessions, agentrel_gateway_proofs,
-    agentrel_gateway_stores TO gateway;
+    agentrel_gateway_stores, agentrel_gateway_totals TO gateway;
 ```
 
 The tables hold counters and hashes, no arguments and no answers. While the database is away calls are refused with 503
@@ -964,7 +969,8 @@ like a monitor's:
 | `outcome_unknown` | high | calls of unknown outcome that no reconcile receipt decides `AGENTREL_UNKNOWN_OUTCOME_GRACE_S` (default 900) after they arrived, or `AGENTREL_ACCEPTED_CALL_GRACE_S` (default 86400, a day) for those the tool only accepted: their route has no `reconcile` lookup, the lookup keeps failing, or the gateway lost its disk. Check them in the system of record |
 | `tool_changed` | high | an MCP server describes a tool otherwise than it was [pinned](#over-mcp). The gateway refuses the tool; the finding clears when it is as pinned again |
 | `bypass_possible` | high | the last [try](#no-way-around-it) found a way around the gateway: a tool whose upstream the agent can connect to and which takes calls without the token, or an address it must not reach. It clears when a later try finds none |
-| `sessions_not_shared` | high | two running copies of a gateway do not name the same shared folder in their checkpoints, so a limit per session holds once per copy ([why](../adr/0041-several-gateways-one-session.md)). Also two gateways of one agent that were registered apart, once a session's calls went through both in the last day. It clears when they name the same folder, or when only one is left running |
+| `total_reached` | high | calls were refused, or left to a person, because a [total](guardrails.md#how-much-in-a-day) of the policy is used up or cannot be read. One for each total. It clears when none was refused within the period, or the gateway was restarted |
+| `sessions_not_shared` | high | two running copies of a gateway do not name the same shared folder in their checkpoints, so a limit per session holds once per copy ([why](../adr/0041-several-gateways-one-session.md)). Also two gateways of one agent that were registered apart, once a session's calls went through both in the last day or when both have a total of the same name. It clears when they name the same folder, or when only one is left running |
 
 The job `gateway.sweep` checks every gateway every five minutes, at once when a chain event is
 stored, when a gap's grace has passed, and when a call of unknown outcome is overdue. When the condition clears (the receipts arrive,

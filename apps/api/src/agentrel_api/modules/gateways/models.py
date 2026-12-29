@@ -56,6 +56,9 @@ class Gateway(IdMixin, CreatedMixin, Base):
     boundary: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     # the stop of its agent it holds, by the last checkpoint: `receipts.StopHeld` (ADR-0056)
     stopped: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # the totals of its policy and how much of each is used, by the last checkpoint: [`receipts.TotalHeld`]
+    # (ADR-0059)
+    totals: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, server_default="[]")
 
 
 class AgentStop(IdMixin, CreatedMixin, Base):

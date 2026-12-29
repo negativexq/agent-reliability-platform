@@ -202,6 +202,22 @@ def _tool(name: str, t: ToolPolicy, policy: GuardrailPolicy) -> list[str]:
         if t.idempotency is not None:
             few = f'context.session.key == "retry" || {few}'
         base.append((f"rate limit per {t.rate_limit.per}", few))
+    for total_name, total in policy.totals.items():
+        if name not in total.of:
+            continue
+        if total.action != "BLOCK":
+            raise CedarError(
+                f"totals.{total_name}: only a total with the action BLOCK can be written in Cedar"
+            )
+        if (most := _decimal(total.max)) is None:
+            raise CedarError(f"totals.{total_name}: Cedar holds four decimal places, not {total.max!r}")
+        with_it = _get("context.totals", total_name)
+        base.append(
+            (
+                f"total {total_name} within the last {total.per}",
+                f'{_has("context.totals", total_name)} && {with_it}.lessThanOrEqual(decimal("{most}"))',
+            )
+        )
 
     escalations = [_condition(c, f"{where}.escalate_when[{i}]") for i, c in enumerate(t.escalate_when)]
     calm = [("nothing asks for a human decision", no) for _, no in escalations]
@@ -278,6 +294,7 @@ HEADER = """\
 //   args             name -> value (text; a number as plain digits, "5" for 5.0), number (decimal)
 //   facts            path as written in the policy -> text, value, number, list
 //   session          saw, calls (in the rate limit's window), key (none | new | retry | reused)
+//   totals           what was done within each total's period, with this call; 0 for one that adds nothing
 //   approval         none | pending | approved | refused, for exactly this call
 //
 // Not here: input and output controls, the capability token a critical tool's backend checks, and the
@@ -341,6 +358,29 @@ def _fact(v: Any) -> dict[str, Any]:
     return {"text": str(v), **_value(v), **_list(v)}
 
 
+def _totals(
+    engine: GuardrailEngine,
+    tool: str,
+    args: dict[str, Any],
+    ctx: ExecutionContext,
+    state: SessionState | None,
+) -> dict[str, Any]:
+    """What cannot be told is left out, and the rule then denies."""
+    out = {}
+    before = tool in engine.policy.tools and state is not None and engine.counted_before(tool, args, state)
+    for name, more in engine.adds(tool, args).items():
+        each, done = engine.policy.totals[name].each, (ctx.totals or {}).get(name)
+        if before or more == 0:
+            with_it = Decimal(0)
+        elif more is None or done is None or (each and ctx.principal.get(each) in (None, "")):
+            continue
+        else:
+            with_it = done + more
+        if (written := _decimal(format(with_it, "f"))) is not None:
+            out[name] = {"__extn": {"fn": "decimal", "arg": written}}
+    return out
+
+
 def request(
     engine: GuardrailEngine,
     tool: str,
@@ -368,6 +408,7 @@ def request(
         "args": {k: _arg(args[k]) for k in sorted(names) if k in args},
         "facts": facts,
         "approval": "none",
+        "totals": _totals(engine, tool, args, ctx, state),
     }
     if ctx.scopes is not None:
         context["scopes"] = sorted(ctx.scopes)

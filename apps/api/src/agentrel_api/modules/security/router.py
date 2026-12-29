@@ -1,8 +1,10 @@
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
 from agentrel_guardrails import ExecutionContext, GuardrailEngine, SessionState, load_policy, policy_digest
-from agentrel_guardrails.policy import TAINTS
+from agentrel_guardrails.policy import TAINTS, GuardrailPolicy
+from agentrel_guardrails.values import number
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select
@@ -118,7 +120,7 @@ class CheckIn(PolicyIn):
     structured: dict[str, Any] | None = None
     context: dict[str, Any] = Field(
         default_factory=dict
-    )  # session, tenant, authenticated, principal, facts, approval
+    )  # session, tenant, authenticated, principal, facts, approval, session_taint, totals
 
 
 def _policy(db: Session, p: Principal, body: PolicyIn):
@@ -154,6 +156,17 @@ def validate(body: PolicyIn, db: Session = Depends(get_db), p: Principal = Depen
     }
 
 
+def _done(policy: GuardrailPolicy, said: Any) -> dict[str, Decimal]:
+    """What was done before within the period of each total (ADR-0059): nothing, unless the caller says."""
+    said = {} if said is None else said
+    if not isinstance(said, dict) or not set(said) <= set(policy.totals):
+        raise ValidationFailed(f"context.totals names totals of the policy: {', '.join(policy.totals)}")
+    done = {name: number(said.get(name, 0)) for name in policy.totals}
+    if any(n is None or n < 0 for n in done.values()):
+        raise ValidationFailed("context.totals has a number for each, not below zero")
+    return {name: n for name, n in done.items() if n is not None}
+
+
 @router.post("/guardrails/check")
 def check(body: CheckIn, db: Session = Depends(get_db), p: Principal = Depends(reader)):
     """Dry run of the same deterministic engine the agent runs. No capability tokens are
@@ -175,6 +188,7 @@ def check(body: CheckIn, db: Session = Depends(get_db), p: Principal = Depends(r
                 principal={str(k): str(v) for k, v in (c.get("principal") or {}).items()},
                 facts=dict(c.get("facts") or {}),
                 approval=c.get("approval"),
+                totals=_done(engine.policy, c.get("totals")),
             )
         except (TypeError, ValueError) as exc:
             raise ValidationFailed(f"invalid context: {exc}") from exc

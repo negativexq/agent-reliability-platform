@@ -465,7 +465,7 @@ function FailingChecks({ checks, title }: { checks?: Record<string, number>; tit
 
 const FINDING_FILTERS = ["live", "open", "acknowledged", "resolved", "all"] as const;
 const FINDING_LABEL: Record<string, string> = { live: "Needs action", open: "Open", acknowledged: "Acknowledged", resolved: "Resolved", all: "All" };
-const KIND_LABEL: Record<string, string> = { critical_violation: "Critical check failed", failure_rate_regression: "Failure rate rose", error_budget: "Too many failures", chain_event: "Receipt chain broken", receipt_gap: "Receipts missing", checkpoint_missing: "Gateway is silent", outcome_unknown: "Calls of unknown outcome", tool_changed: "Tool not as pinned", sessions_not_shared: "Sessions not shared", bypass_possible: "Way around the gateway", honey_record: "Honey record seen" };
+const KIND_LABEL: Record<string, string> = { critical_violation: "Critical check failed", failure_rate_regression: "Failure rate rose", error_budget: "Too many failures", chain_event: "Receipt chain broken", receipt_gap: "Receipts missing", checkpoint_missing: "Gateway is silent", outcome_unknown: "Calls of unknown outcome", tool_changed: "Tool not as pinned", sessions_not_shared: "Sessions not shared", bypass_possible: "Way around the gateway", total_reached: "Total used up", honey_record: "Honey record seen" };
 
 export function FindingsPage() {
   const [params, setParams] = useSearchParams();
@@ -534,12 +534,20 @@ function GatewayEvidence({ f }: { f: any }) {
         ? [
             ...Object.entries(ev.folders ?? {}).map(([name, id]: any): [string, ReactNode] => [name, id ? <span>shares in folder <span className="mono" title={id}>{id.slice(0, 8)}</span></span> : <span className="text-muted">does not say that it shares</span>]),
             ...(ev.sessions ? [["Sessions at both", <span className="[overflow-wrap:anywhere]">{ev.sessions.both} in the last day, such as <span className="mono">{ev.sessions.example}</span></span>] as [string, ReactNode]] : []),
+            ...(ev.totals ? [["Totals at both", <span className="mono [overflow-wrap:anywhere]">{ev.totals.join(", ")}</span>] as [string, ReactNode]] : []),
           ]
       : f.kind === "bypass_possible"
         ? [
             ...Object.entries(ev.tools ?? {}).map(([t, w]: any): [string, ReactNode] => [t, `${w.network === "open" ? "the agent can connect to it" : "whether the agent can connect is not known"}, and ${w.token === "not_refused" ? "it takes a call without the gateway's token" : "whether it refuses a call without the gateway's token is not known"}`]),
             ...((ev.addresses ?? []).length ? [["Also reached", <span className="mono [overflow-wrap:anywhere]">{ev.addresses.join(", ")}</span>] as [string, ReactNode]] : []),
             ["Tried", dt(ev.tried_at)],
+          ]
+      : f.kind === "total_reached"
+        ? [
+            ["Total", <span className="mono [overflow-wrap:anywhere]">{ev.total?.name}</span>],
+            ["Limit", <span className="tabular-nums">{Number(ev.total?.max).toLocaleString("en")} within the last {ev.total?.per}{ev.total?.each ? <>, for each <span className="mono">{ev.total.each}</span></> : ", all sessions together"}</span>],
+            ...(ev.total?.each ? [] : [["Used", ev.total?.used === null ? <span className="text-fail">cannot be read, so every call that counts here is refused</span> : <span className="tabular-nums">{Number(ev.total?.used).toLocaleString("en")}</span>] as [string, ReactNode]]),
+            ["Calls not made", <span className="tabular-nums">{Number(ev.total?.stopped).toLocaleString("en")}</span>],
           ]
       : f.kind === "receipt_gap"
         ? [["Missing receipts", <span className="tabular-nums">{(ev.gaps ?? []).map((x: any) => x.from_seq === x.to_seq ? `${x.from_seq}` : `${x.from_seq}–${x.to_seq}`).join(", ")}</span>], ["Known missing since", dt(ev.since)], ["Verified up to", <span className="tabular-nums">receipt {ev.verified_seq}</span>]]
@@ -552,11 +560,12 @@ function GatewayEvidence({ f }: { f: any }) {
       : "The gateway signs a checkpoint every minute. Without them, receipts it withholds cannot be told apart from calls that never happened.",
     outcome_unknown: "The gateway sent these calls upstream and never saw an answer (the tool timed out, or the gateway stopped), or the tool answered without showing that the work is done. Nobody has said since whether they took effect. Give their routes a reconcile lookup, check that the gateway reaches the system of record, or check these calls there by hand.",
     tool_changed: "A model follows what a tool's description says. An MCP server now says something else than the text somebody read, so the gateway keeps the tool from the agent.",
-    sessions_not_shared: "Each of these gateways counts what a session did for itself. A limit of one refund per conversation then allows one at each of them, and what was read at one does not stop an e-mail at the other.",
+    sessions_not_shared: "Each of these gateways counts what a session did for itself. A limit of one refund per conversation then allows one at each of them, and what was read at one does not stop an e-mail at the other. A total for the day is used up once at each of them, too.",
     bypass_possible: "Somebody tried it from where the agent runs. A call that goes around the gateway meets no rule, and no receipt says that it was made.",
+    total_reached: "These calls no longer fit into what the policy allows within the period, so the gateway did not make them. Each may have been fine by itself; together they are more than somebody expected.",
   };
   return (
-    <Panel title={f.kind === "tool_changed" ? "What the gateway saw" : f.kind === "sessions_not_shared" ? "What the gateways said" : f.kind === "bypass_possible" ? "What the agent can reach" : "What the receipt chain showed"}>
+    <Panel title={f.kind === "tool_changed" ? "What the gateway saw" : f.kind === "sessions_not_shared" ? "What the gateways said" : f.kind === "bypass_possible" ? "What the agent can reach" : f.kind === "total_reached" ? "What the gateway counted" : "What the receipt chain showed"}>
       {help[f.kind] && <p className="mb-3 text-[12.5px] text-muted">{help[f.kind]}</p>}
       <KV items={[...items, ...(ev.cleared_at ? ([["Cleared", <span className="text-pass">{dt(ev.cleared_at)}: resolve it once you know why</span>]] as [string, ReactNode][]) : [])]} />
     </Panel>
@@ -721,7 +730,7 @@ export function FindingDetail() {
                     </ol>
                   ) : f.kind === "sessions_not_shared" && f.gateway ? (
                     <ol className="list-decimal space-y-1.5 pl-4 text-[12.5px] text-muted">
-                      <li>Until this is settled, send {ev.sessions ? "each session to only one of them" : "all sessions to one of the copies"}.</li>
+                      <li>Until this is settled, send {ev.sessions ? "each session to only one of them" : ev.totals ? "all sessions to only one of them" : "all sessions to one of the copies"}.</li>
                       <li>Set the same <span className="mono">shared_dir</span> for both, on a disk that both can write. Two folders with the same path on two machines are not one folder.{ev.sessions && <> The agent needs the same <span className="mono">credential_id</span> at both: a session belongs to it.</>}</li>
                       <li>If one already has it, it may be from before gateways said so: update it.</li>
                       <li>Restart them, and look for calls that went over a limit in the receipts of both. Then resolve the finding.</li>
@@ -732,6 +741,13 @@ export function FindingDetail() {
                       <li>Where that is not possible, let the tool refuse calls without the gateway's token, and name a call that shows it under <span className="mono">boundary.refusals</span>.</li>
                       <li>Run <span className="mono">agentrel-gateway probe</span> again where the agent runs. The finding says so here once no way is found.</li>
                       <li>Compare what the tools did with the receipts: a call without one went around the gateway. Then resolve the finding.</li>
+                    </ol>
+                  ) : f.kind === "total_reached" && f.gateway ? (
+                    <ol className="list-decimal space-y-1.5 pl-4 text-[12.5px] text-muted">
+                      <li>Look at the calls that were made, in the receipts of the <Link className="text-info hover:underline" to={`/gateways/${f.gateway.id}`}>gateway</Link>: whom they were for, and whether many sessions do the same.</li>
+                      <li>If the agent does something nobody wants, stop it on its page. The room that comes free with time would let it go on.</li>
+                      <li>If it is only a busy day, raise <span className="mono">max</span> in the policy and restart the gateway. What was done stays counted.</li>
+                      <li>Resolve the finding with what you found. It says so here once no call was refused within the period.</li>
                     </ol>
                   ) : f.kind === "checkpoint_missing" && ev.registered_at && f.gateway ? (
                     <ol className="list-decimal space-y-1.5 pl-4 text-[12.5px] text-muted">

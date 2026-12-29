@@ -5,7 +5,9 @@ import asyncio
 import json
 import multiprocessing
 import time
+from decimal import Decimal
 
+import httpx
 import psycopg
 import pytest
 from agentrel_gateway import shared_db
@@ -19,6 +21,7 @@ from agentrel_guardrails import receipts as rc
 
 import tests.unit.test_gateway_proof as dpop
 from tests.conftest import DB_OK, TEST_DB
+from tests.unit.office import ask, last_receipt, office
 from tests.unit.test_gateway import call, receipts, reset, run
 from tests.unit.test_gateway_mcp import env, helpdesk, make  # noqa: F401 - fixtures
 from tests.unit.test_gateway_shared import POLICY, REFUND, VERIFY
@@ -30,7 +33,7 @@ pytestmark = [
 fork = multiprocessing.get_context("spawn")
 URL = TEST_DB.replace("+psycopg", "")
 HOST, PORT = psycopg.conninfo.conninfo_to_dict(URL)["host"], psycopg.conninfo.conninfo_to_dict(URL)["port"]
-TABLES = ("sessions", "proofs", "stores")
+TABLES = ("sessions", "proofs", "stores", "totals")
 
 
 def sql(text: str, *args) -> list:
@@ -364,3 +367,118 @@ async def test_a_call_does_not_go_out_while_nobody_can_read_what_the_others_saw(
     d = db(url=f"postgresql://nobody@{HOST}:1/none")
     with pytest.raises(StateUnavailable):
         await d.others(["a"], "s")
+
+
+# ------------------------------------------------------------------ totals over all sessions (ADR-0059)
+
+MAILS = {**POLICY, "totals": {"paid": {"max": 25, "per": "day", "of": {"pay": "calls"}}}}
+KEY = {"k" * 64: "day"}
+
+
+def _counter(start, results, i: int) -> None:
+    async def go() -> None:
+        d = SharedDb(URL, "pay", load_policy(MAILS), 3600)
+        await d.place()
+        start.wait()
+
+        async def one(n: int) -> None:
+            async with d.turn("cred", f"s-{i}-{n}") as turn:  # a session of its own: nothing else is shared
+                now, held = await turn.totals(KEY)
+                ledger = held["k" * 64]
+                if ledger.used(now) < 25:
+                    ledger.add(now, Decimal(1))
+                    await turn.keep_totals(held)
+                    results.put(n)
+
+        await asyncio.gather(*(one(n) for n in range(40)))
+        await d.close()
+
+    asyncio.run(go())
+
+
+def test_four_processes_with_sessions_of_their_own_have_one_total():
+    start, results = fork.Barrier(4), fork.Queue()
+    ps = [fork.Process(target=_counter, args=(start, results, i)) for i in range(4)]
+    for p in ps:
+        p.start()
+    got = [results.get(timeout=30) for _ in range(25)]
+    for p in ps:
+        p.join(30)
+    assert all(p.exitcode == 0 for p in ps) and results.empty() and len(got) == 25
+
+
+@run
+async def test_the_office_has_one_total_at_two_gateways_and_a_restart_changes_nothing(tmp_path, monkeypatch):
+    monkeypatch.setenv("CS_SHARED_DB", URL)
+    monkeypatch.setenv("CS_USER_KEY", "a-key-for-both-gateways")
+    own = {"shared_db": "env:CS_SHARED_DB", "user_key": "env:CS_USER_KEY"}
+    a, one = office(tmp_path / "a", monkeypatch, **own)
+    b, two = office(tmp_path / "b", monkeypatch, **own)
+    calls = (ask(gw, f"s-{gw is a}-{i}", "send_mail", to="p@a.test") for i in range(20) for gw in (a, b))
+    said = await asyncio.gather(*calls)
+    assert said.count("ok") == 10 == one.count("send_mail") + two.count("send_mail")
+    # given back at one gateway, room for the other
+    one.fails = lambda *_: httpx.Response(422)
+    for _ in range(3):
+        assert await ask(a, "s-x", "delete_folder", files=5) == "422"
+    assert await ask(b, "s-y", "delete_folder", files=5) == "ok"
+    for gw in (a, b):
+        for person in ("ann", "bob"):
+            await ask(gw, f"s-{person}", "whoami", person=person)
+    assert await ask(a, "s-ann", "export_contacts", rows=70) == "422"
+    one.fails = lambda *_: None
+    assert await ask(a, "s-ann", "export_contacts", rows=70) == "ok"
+    assert await ask(b, "s-ann", "export_contacts", rows=70) == "total:exports"
+    assert await ask(b, "s-bob", "export_contacts", rows=70) == "ok"
+    assert [t["used"] for t in await a._totals_now()] == ["10", "5", "0", None]
+    text = str(sql("SELECT * FROM agentrel_gateway_totals"))
+    assert not any(x in text for x in ("ann", "bob", "exports", "p@a.test"))
+    await a.store.close()
+    c, _ = office(tmp_path / "a", monkeypatch, **own)
+    assert await ask(c, "s-new", "send_mail", to="p@a.test") == "total:mails"
+
+
+@run
+async def test_a_total_in_the_database_that_cannot_be_read_or_reached_refuses(tmp_path, monkeypatch):
+    monkeypatch.setenv("CS_SHARED_DB", URL)
+    monkeypatch.setenv("CS_USER_KEY", "a-key-for-both-gateways")
+    gw, shop = office(tmp_path, monkeypatch, shared_db="env:CS_SHARED_DB", user_key="env:CS_USER_KEY")
+    assert await ask(gw, "s-1", "send_mail", to="p@a.test") == "ok"
+    sql("UPDATE agentrel_gateway_totals SET body = '{}'")
+    assert await ask(gw, "s-2", "send_mail", to="p@a.test") == "total:mails"
+    assert "cannot be read" in last_receipt(gw)["reason"]
+    assert (await gw._totals_now())[0]["used"] is None
+    sql("DROP TABLE agentrel_gateway_totals")  # what it cannot ask, it does not guess
+    assert await ask(gw, "s-3", "send_mail", to="p@a.test") != "ok"
+    assert shop.count("send_mail") == 1
+
+
+@run
+async def test_old_totals_leave_the_database(tmp_path, monkeypatch):
+    monkeypatch.setenv("CS_SHARED_DB", URL)
+    monkeypatch.setenv("CS_USER_KEY", "a-key-for-both-gateways")
+    gw, _ = office(tmp_path, monkeypatch, shared_db="env:CS_SHARED_DB", user_key="env:CS_USER_KEY")
+    await ask(gw, "s-1", "send_mail", to="p@a.test")
+    await gw.store.sweep()
+    assert len(sql("SELECT 1 FROM agentrel_gateway_totals")) == 1
+    sql("UPDATE agentrel_gateway_totals SET at = at - interval '15 days'")
+    await gw.store.sweep()
+    assert sql("SELECT 1 FROM agentrel_gateway_totals") == []
+
+
+@run
+async def test_two_totals_taken_in_any_order_do_not_wait_for_each_other_forever():
+    d = SharedDb(URL, "pay", load_policy(MAILS), 3600)
+    keys = ["a" * 64, "b" * 64]
+
+    async def one(n: int) -> None:
+        async with d.turn("cred", f"s-{n}") as turn:
+            order = keys if n % 2 else keys[::-1]
+            now, held = await turn.totals(dict.fromkeys(order, "day"))
+            for ledger in held.values():
+                ledger.add(now, Decimal(1))
+            await turn.keep_totals(held)
+
+    await asyncio.wait_for(asyncio.gather(*(one(n) for n in range(60))), 20)
+    assert set((await d.sums(dict.fromkeys(keys, "day"))).values()) == {Decimal(60)}
+    await d.close()

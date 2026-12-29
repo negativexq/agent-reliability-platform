@@ -426,6 +426,72 @@ def test_a_way_around_the_gateway_is_a_finding_until_a_try_finds_none(prod, work
     assert cleared["id"] == f["id"] and cleared["evidence"]["cleared_at"]
 
 
+def _total(name: str = "mails", used: str | None = "7", stopped: int = 0, **other) -> dict:
+    held = {"name": name, "max": "10", "per": "day", "each": None, "used": used, "stopped": stopped}
+    return {**held, **other}
+
+
+def test_a_total_that_is_used_up_is_a_finding_until_nothing_is_refused_for_it(prod, worker):
+    """How much of each is used, by the gateway's checkpoints (ADR-0059). By an agent that sends mails."""
+    chain, page = prod["chain"], f"/gateways/{prod['reg']['id']}"
+    start = datetime.now(UTC) - timedelta(minutes=1)
+    second = iter(range(20))
+
+    def says(*totals: dict) -> dict[str, dict]:
+        sent = chain.checkpoint(at=start + timedelta(seconds=next(second)), totals=list(totals))
+        out = prod["gw"].post("/tool-receipts", {"envelopes": [sent]})
+        assert out["results"][0]["status"] == "accepted", out
+        worker.drain()
+        assert prod["api"].get(page)["chain"]["totals"] == list(totals)
+        return {f["evidence"]["total"]["name"]: f for f in _gateway_findings(prod["api"], "total_reached")}
+
+    deleted, each = _total("deleted"), _total("exports", None, each="person")
+    assert says() == {} and says(_total(), deleted, each) == {}
+    found = says(_total(used="10", stopped=3), deleted, each)
+    assert list(found) == ["mails"] and found["mails"]["occurrences"] == 3
+    assert "mails: 3 call(s) not made, at most 10 within the last day" in found["mails"]["title"]
+    # one at a time, and the other one keeps its own
+    both = says(_total(used="10", stopped=4), {**deleted, "used": None, "stopped": 1}, each)
+    assert set(both) == {"mails", "deleted"} and not both["mails"]["evidence"].get("cleared_at")
+    after = says(_total(used="4"), {**deleted, "stopped": 2}, {**each, "stopped": 1})
+    assert after["mails"]["evidence"]["cleared_at"] and after["mails"]["status"] == "open"
+    assert not after["deleted"]["evidence"].get("cleared_at") and set(after) == {
+        "mails",
+        "deleted",
+        "exports",
+    }
+    # a policy without the total any more
+    assert all(f["evidence"]["cleared_at"] for f in says().values())
+
+
+@pytest.mark.parametrize("odd", [{"used": "-1"}, {"used": "NaN"}, {"max": "1e9"}, {"per": "month"}, {"x": 1}])
+def test_a_total_that_says_something_odd_is_no_checkpoint(prod, odd):
+    with pytest.raises(rc.ReceiptError):
+        prod["chain"].checkpoint(totals=[{**_total(), **odd}])
+
+
+def test_two_gateways_registered_apart_with_one_total_each_count_it_twice(prod, client, worker):
+    api = prod["api"]
+    key = Ed25519PrivateKey.generate()
+    public = {"key_id": "mail-gateway/1", "public_key": rc.public_key_b64(key), "custody": "kms"}
+    reg = api.post("/gateways", {"name": "mail-gateway", "agent": "customer-service", "keys": [public]})
+    other, sender = rc.ReceiptChain("mail-gateway", "mail-gateway/1", key), api_for(client, reg["api_key"])
+    start, second = datetime.now(UTC) - timedelta(minutes=1), iter(range(20))
+
+    def say(first: list, last: list, folder: str | None = None) -> list[dict]:
+        for chain, to, totals in ((prod["chain"], prod["gw"], first), (other, sender, last)):
+            at = start + timedelta(seconds=next(second))
+            sent = chain.checkpoint(at=at, totals=totals, sessions_in=folder)
+            assert to.post("/tool-receipts", {"envelopes": [sent]})["results"][0]["status"] == "accepted"
+        worker.drain()
+        found = _gateway_findings(api, "sessions_not_shared")
+        return [f["evidence"]["totals"] for f in found if not f["evidence"].get("cleared_at")]
+
+    assert say([_total("deleted")], [_total("mails")]) == []  # a job of its own each
+    assert say([_total("deleted"), _total()], [_total()]) == [["mails"]]
+    assert say([_total("deleted"), _total()], [_total()], "a" * 32) == []
+
+
 def test_two_copies_that_do_not_share_their_sessions_open_a_finding(prod, client, worker):
     """Two gave 60 of 60 sessions a second refund, and nobody was told (ADR-0041)."""
     from agentrel_api.modules.gateways import health

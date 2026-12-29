@@ -6,6 +6,7 @@ import random
 import re
 from collections import Counter
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 import cedarpy
@@ -106,6 +107,17 @@ def some_policy(r: random.Random, odd: bool = False) -> dict:
     policy = {"id": "p", "tools": tools, "default_tool_action": r.choice(["BLOCK", "ESCALATE"])}
     if r.random() < 0.7:
         policy["session_risk"] = {"action": r.choice(["BLOCK", "REQUIRE_APPROVAL"])}
+    ways = ["calls", {"sum": "a"}, {"entries": "b"}, {"entries": ["many", "b"]}]
+    if r.random() < 0.25:
+        policy["totals"] = {
+            f"total-{i}": {
+                "max": r.choice([7.25, 12, 40, 40]),
+                "per": r.choice(["hour", "day", "week"]),
+                "of": {t: r.choice(ways) for t in r.sample(list(tools), r.randint(1, 3))},
+                **({"each": r.choice(["customer_id", "other"])} if r.random() < 0.3 else {}),
+            }
+            for i in range(r.randint(1, 2))
+        }
     return policy
 
 
@@ -129,11 +141,17 @@ def some_call(r: random.Random, e: GuardrailEngine, values=VALUES, lists=None):
         facts=facts,
         scopes=r.choice([None, frozenset(), frozenset({"read"}), frozenset({"read", "pay"})]),
     )
+    done = [Decimal(0), Decimal(4), Decimal("6.25"), Decimal(12)]
+    if r.random() < 0.95:
+        ctx.totals = {name: r.choice(done) for name in e.policy.totals if r.random() < 0.9}
     state = SessionState()
     for _ in range(r.choice([0, 0, 1, 3])):  # what the engine itself leaves behind
         e.check_tool(r.choice([tool, "seen"]), args if r.random() < 0.7 else {**args, "a": 1}, ctx, state)
     if r.random() < 0.3:
         state.calls[tool] = [datetime.now(UTC).timestamp() - r.choice([1, 600])] * r.randint(1, 3)
+    if (key := f"{tool}:{args['key']}") in state.idempotency and r.random() < 0.5:  # counted by its first try
+        later = datetime.now(UTC).timestamp() + r.choice([600, 600, -1])
+        state.counted[key] = {"until": later, "tries": r.choice([["x"], ["x"], []]), "in": {}}
     if r.random() < 0.3:
         state.taint = {"reads_private": "seen", "untrusted_input": "seen"}
     first = e.check_tool(tool, args, ctx, copy_of(state))
@@ -152,7 +170,8 @@ def some_call(r: random.Random, e: GuardrailEngine, values=VALUES, lists=None):
 def copy_of(s: SessionState | None) -> SessionState | None:
     if s is None:
         return None
-    return SessionState({k: list(v) for k, v in s.calls.items()}, dict(s.idempotency), dict(s.taint))
+    calls = {k: list(v) for k, v in s.calls.items()}
+    return SessionState(calls, dict(s.idempotency), dict(s.taint), dict(s.counted))
 
 
 def both(e: GuardrailEngine, policies, tool, args, ctx, state):
@@ -186,7 +205,7 @@ def test_both_engines_decide_alike():
     assert rules == {
         "allowed", "tool_allowlist", "subject_required", "scope_missing", "authentication",
         "argument_schema", "tenant_boundary", "authorization", "business_constraint", "session_state",
-        "idempotency", "rate_limit", "escalate", "session_risk", "approval",
+        "idempotency", "rate_limit", "total", "escalate", "session_risk", "approval",
     }  # fmt: skip
 
 
@@ -261,6 +280,7 @@ def broken(text: str):
 FULL = {
     "id": "p",
     "session_risk": {"action": "REQUIRE_APPROVAL"},
+    "totals": {"sent": {"max": 20, "per": "day", "of": {"t": {"entries": "to"}}}},
     "tools": {
         "seen": {"labels": ["reads_private", "untrusted_input"], "authentication": "none"},
         "t": {
@@ -324,12 +344,14 @@ def full_requests(e: GuardrailEngine) -> list[tuple[dict, str]]:
     names = ["bob", "ann", 5]
     who = {"session": "s", "tenant": "acme", "authenticated": True, "principal": {"customer_id": "7"}}
     who |= {"facts": {"o": {"1": order}, "limit": 10, "names": names}, "scopes": frozenset({"read", "pay"})}
+    who["totals"] = {"sent": Decimal(18)}  # and two more with this call
     limits = {"a": [500, 500.0001], "b": ["x", 1, "1"], "c": [99.9999, 100], "e": [50, 50.0001], "f": ["h"]}
     limits |= {"i": ["known", "new"], "j": ["y", "h"], "m": ["x"], "other": ["new"]}
     limits |= {"g": [9.9999, 10], "id": ["2"], "key": ["", "k2"], "note": [1]}
     limits |= {"to": [["ann"], ["ann", "eve"], ["eve"], ["5"], [], "ann", ["ann", None], [["ann"]]]}
     limits |= {"cc": [["ann"], ["bob", "ann"], ["eve"], [], "eve"]}
     contexts = [{}, {"tenant": "other"}, {"authenticated": False}, {"scopes": None}, {"principal": {}}]
+    contexts += [{"totals": x} for x in (None, {}, {"sent": Decimal("18.0001")}, {"sent": Decimal(0)})]
     contexts += [{"principal": {"customer_id": "8"}}, {"scopes": frozenset({"read"})}, {"facts": {}}]
     more = {"limit": 10, "names": names}
     contexts += [{"facts": {"o": {"1": order}, **{k: v for k, v in more.items() if k != x}}} for x in more]
@@ -348,6 +370,8 @@ def full_requests(e: GuardrailEngine) -> list[tuple[dict, str]]:
         yield SessionState(calls={"t": [now] * 2})
         yield SessionState(calls={"t": [now] * 2}, idempotency={"t:k": cd.args_digest(args)})
         yield SessionState(idempotency={"t:k": "other"})
+        counted = {"t:k": {"until": now + 600, "tries": ["x"], "in": {}}}  # a retry adds nothing
+        yield SessionState(idempotency={"t:k": cd.args_digest(args)}, counted=counted)
 
     out = {}
     for start in (good, {**good, "g": 10}, {**good, "e": 51}, {**good, "f": "h"}):

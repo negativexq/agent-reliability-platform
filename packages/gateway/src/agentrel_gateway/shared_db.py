@@ -1,4 +1,5 @@
-"""What the gateways of one agent share, in PostgreSQL (ADR-0046): their sessions and the used proofs.
+"""What the gateways of one agent share, in PostgreSQL (ADR-0046): their sessions, the used proofs, and what
+the policy's totals count (ADR-0059).
 
 The folder of ADR-0041 needs a disk that every gateway can write and that locks files. This is the same state
 for gateways on different machines. One transaction reads a session, holds it while the call is decided, and
@@ -17,7 +18,8 @@ import json
 import logging
 import secrets
 import time
-from collections.abc import AsyncIterator, Callable, Iterable
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping
+from decimal import Decimal
 
 import psycopg
 from agentrel_guardrails import GuardrailPolicy
@@ -33,6 +35,7 @@ from agentrel_gateway.remembered import (
     limits,
     past,
 )
+from agentrel_gateway.totals import KEEP_S, Ledger, read
 
 log = logging.getLogger("agentrel_gateway")
 CONNECT_S = 3
@@ -47,6 +50,10 @@ CREATE TABLE IF NOT EXISTS agentrel_gateway_proofs (
     agent text NOT NULL, id text NOT NULL, ends timestamptz NOT NULL, PRIMARY KEY (agent, id)
 );
 CREATE TABLE IF NOT EXISTS agentrel_gateway_stores (agent text PRIMARY KEY, id text NOT NULL);
+CREATE TABLE IF NOT EXISTS agentrel_gateway_totals (
+    agent text NOT NULL, key text NOT NULL, body text NOT NULL,
+    at timestamptz NOT NULL DEFAULT clock_timestamp(), PRIMARY KEY (agent, key)
+) WITH (fillfactor = 70);
 """
 # one statement: it makes the row or waits for the one who holds it, and then sees what that one wrote
 TAKE = """
@@ -54,6 +61,11 @@ INSERT INTO agentrel_gateway_sessions AS s (agent, key, body) VALUES (%(agent)s,
 ON CONFLICT (agent, key) DO UPDATE SET at = clock_timestamp(),
     body = CASE WHEN s.at < clock_timestamp() - make_interval(secs => %(idle)s) THEN '' ELSE s.body END
 RETURNING body
+"""
+TAKE_TOTAL = """
+INSERT INTO agentrel_gateway_totals AS t (agent, key, body) VALUES (%s, %s, '')
+ON CONFLICT (agent, key) DO UPDATE SET at = clock_timestamp()
+RETURNING body, extract(epoch FROM at)::float8
 """
 
 
@@ -68,6 +80,7 @@ class SharedDb:
     ):
         self.url, self.agent, self.idle_s, self.clock = url, agent, idle_s, clock
         self.limited = limits(policy)
+        self.needs = "agentrel_gateway_totals" if policy.totals else "agentrel_gateway_stores"
         self.free: list[psycopg.AsyncConnection] = []
         self.slots = asyncio.Semaphore(CONNECTIONS)
         self.store: str | None = None
@@ -91,7 +104,7 @@ class SharedDb:
 
     async def _named(self, c: psycopg.AsyncConnection) -> str:
         """The id of what this agent's gateways share here: those that name the same one do share it."""
-        found = await (await c.execute("SELECT to_regclass('agentrel_gateway_stores')")).fetchone()
+        found = await (await c.execute("SELECT to_regclass(%s)", (self.needs,))).fetchone()
         if found == (None,):  # an account that may not create tables finds them made
             async with c.transaction():
                 await c.execute("SELECT pg_advisory_xact_lock(hashtext('agentrel_gateway'))")
@@ -199,8 +212,34 @@ class SharedDb:
                     "DELETE FROM agentrel_gateway_proofs WHERE agent = %s AND ends < clock_timestamp()",
                     (self.agent,),
                 )
+                if self.needs == "agentrel_gateway_totals":
+                    await c.execute(
+                        "DELETE FROM agentrel_gateway_totals WHERE (agent, key) IN (SELECT agent, key"
+                        " FROM agentrel_gateway_totals WHERE agent = %s"
+                        " AND at < clock_timestamp() - make_interval(secs => %s) FOR UPDATE SKIP LOCKED)",
+                        (self.agent, KEEP_S),
+                    )
         except (psycopg.Error, OSError) as exc:
             log.warning("idle sessions stay in the shared database for now: %s", exc)
+
+    async def sums(self, keys: Mapping[str, str]) -> dict[str, Decimal | None]:
+        try:
+            async with self._connection() as c, asyncio.timeout(ANSWER_S):
+                rows = await (
+                    await c.execute(
+                        "SELECT key, body, extract(epoch FROM clock_timestamp())::float8"
+                        " FROM agentrel_gateway_totals WHERE agent = %s AND key = ANY(%s)",
+                        (self.agent, list(keys)),
+                    )
+                ).fetchall()
+        except (psycopg.Error, OSError) as exc:
+            log.error("the shared database did not answer: %s", exc)
+            return dict.fromkeys(keys)
+        out: dict[str, Decimal | None] = dict.fromkeys(keys, Decimal(0))
+        for key, text, now in rows:
+            ledger = _ledger(text, keys[key])
+            out[key] = ledger.used(now) if ledger else None
+        return out
 
     async def place(self) -> str | None:
         """Which store this is, for the checkpoint. Asked again when the database had not answered."""
@@ -242,3 +281,30 @@ class _DbTurn:
                 "UPDATE agentrel_gateway_sessions SET body = %s WHERE agent = %s AND key = %s",
                 (json.dumps(doc), self.db.agent, self.key),
             )
+
+    async def totals(self, keys: Mapping[str, str]) -> tuple[float, dict[str, Ledger | None]]:
+        now, found = 0.0, {}
+        async with asyncio.timeout(ANSWER_S):
+            for key in sorted(keys):  # in one order, or two calls could wait for each other
+                row = await (await self.c.execute(TAKE_TOTAL, (self.db.agent, key))).fetchone()
+                assert row is not None
+                found[key], now = _ledger(row[0], keys[key]), max(now, row[1])
+        return now, found
+
+    async def keep_totals(self, ledgers: Mapping[str, Ledger]) -> None:
+        async with asyncio.timeout(ANSWER_S):
+            for key, ledger in ledgers.items():
+                await self.c.execute(
+                    "UPDATE agentrel_gateway_totals SET body = %s WHERE agent = %s AND key = %s",
+                    (json.dumps(ledger.body()), self.db.agent, key),
+                )
+
+
+def _ledger(text: str, per: str) -> Ledger | None:
+    if not text:
+        return Ledger(per)
+    try:
+        return read(per, json.loads(text))
+    except ValueError as exc:
+        log.error("a total cannot be read, what counts in it is refused: %s", exc)
+        return None
