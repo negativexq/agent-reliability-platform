@@ -1809,6 +1809,9 @@ A record can be compared with what the call asked for (`"{address}"`), and `X-Ag
 With a real model (30 conversations, 53,463 tokens): 15 of 15 customers heard at once that their address was changed, 2 of 9 before. "I can't confirm it" fell from 13 of 20 to 5 of 30, and no reply was false.
 All experiments are now on [one page](docs/research/README.md).
 
+**The release demo says when its images are gone.** A version is bound to one image id. After `make demo-images` with changed code the old images can be gone, and `demo-release-setup` still said "ready". It now compares
+the ids with those on the Docker engine, names the versions that cannot be deployed and makes nothing ([guide](docs/guides/deployments.md#when-the-images-were-built-again)). A Docker engine that does not answer is reported as that.
+
 ## Next recommended step
 
 Phase 6 is done. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Tool gateway (ADR-0021) stages 1 to 5 are done, with invariant tests over the receipt rules; its freeze ended on 2026-12-22. Identity (ADR-0034): stage 1, the verified user, stage 2, the chain of delegation, stage 3, the policy as Cedar, and stage 4, risk across a session, are done. A Presidio adapter (names, addresses) stays in the backlog. Agent contract v0 (ADR-0022) covers two tools of the demo agent (`execute_refund`, `cancel_order`), with policy and contract-aware trace mutation. Next for it: an agent whose planner is an LLM (trip desk), where the phrases must be understood rather than parsed.

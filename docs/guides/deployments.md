@@ -32,6 +32,23 @@ environments:
 | production | local-production :18140 | release | staging | admin |
 | acme-onprem | acme-onprem (manifest) | release | staging | admin |
 
+### When the images were built again
+
+A version is bound to the id of one image, so that nobody can put another one behind an approved version. `make demo-images` after a change in the code makes new
+images with new ids, and Docker may drop the old ones. The versions in the database still name those and cannot be deployed. `demo-release-setup` then stops and names them; it changes nothing.
+
+For your own agent, register a new version with the new image. The demo's version numbers are fixed, so give it a new, empty database. Your data stays where it is:
+
+```bash
+docker compose exec postgres createdb -U agentrel agentrel_release_try
+export AGENTREL_DATABASE_URL=postgresql+psycopg://agentrel:agentrel@localhost:5433/agentrel_release_try
+make dev
+```
+
+`make dev` fills the new database. Then run the two setup commands, as above. To go back, start the platform from a shell without the variable.
+
+### Settings
+
 The worker resolves `secret:CS_GATEWAY_TOKEN_KEY` from `AGENTREL_SECRET_CS_GATEWAY_TOKEN_KEY`
 in `.env`. `make setup` (`scripts/ensure_gateway_key.py`) writes both values.
 
