@@ -57,7 +57,7 @@ from agentrel_api.modules.tracing import sessions as trace_sessions
 from agentrel_api.modules.tracing import usage as trace_usage
 from agentrel_api.modules.tracing.completeness import trace_complete
 from agentrel_api.modules.tracing.models import Span, Trace
-from agentrel_api.modules.tracing.normalize import mask_pii, to_eval_dict
+from agentrel_api.modules.tracing.normalize import ARGS_DIGEST, mask_pii, to_eval_dict
 from agentrel_api.workers import queue
 from agentrel_api.workers.queue import ClaimedJob
 
@@ -351,6 +351,7 @@ def _execute(job: ClaimedJob, execution_id: UUID) -> None:
         gateway = declared_gateway(av.guardrail_config)
         llm = llm_services(db, ws_id, run.config)
         pii = pii_policy.load(db, ws_id)
+        prices = trace_usage.model_prices(db, ws_id)
 
     # 2) no transaction open while the agent (and any judge / simulator model) runs
     adapter = build_adapter(adapter_cfg, transport=adapter_transport)
@@ -364,6 +365,7 @@ def _execute(job: ClaimedJob, execution_id: UUID) -> None:
             llm=llm,
             fault_history=history,
             pii=pii,
+            prices=prices,
             ingested=functools.partial(ingested_spans, ws_id, av_id),
             proxied=functools.partial(
                 model_proxy.seen_in_execution, ws_id, agent_id, adapter.config.model_proxy.wait_seconds
@@ -417,6 +419,10 @@ def _load_ingested(ws_id: UUID, av_id: UUID, trace_id: str) -> list[dict[str, An
                     "start_time": s.start_time,
                     "end_time": s.end_time,
                     "attributes": s.attributes or {},
+                    "model": s.model,
+                    "input_tokens": s.input_tokens,
+                    "output_tokens": s.output_tokens,
+                    "cost_usd": s.cost_usd,
                 }
             )
             for s in rows
@@ -493,6 +499,7 @@ def _receipts_for(ws_id: UUID, gateway: str, trace_id: str) -> tuple[dict[str, A
             "receipts": receipts,
             "gateway": g.name,
             "tested": _tested(g),
+            "signed": {t for t, _, _ in latest if t},
             "known_enforced": {t for t, mode, flag in latest if t and flag and mode == "enforce"},
             "verified_seq": g.verified_seq,
             "starts": starts,
@@ -505,12 +512,19 @@ def add_receipt_evidence(outcome: ExecutionOutcome, case: dict[str, Any], ws_id:
     waiting up to `receipt_wait_s` for the closing receipt, and adds the `trace_receipt_match`
     result. Without coverage the checks keep reading the agent's spans as `self_reported`."""
     deadline = time.monotonic() + get_settings().receipt_wait_s
+    # with `trace.source: ingest` the agent's spans came by themselves, their digests with them
+    seen = outcome.context.spans if outcome.context is not None else []
+    own = {s["span_id"] for s in outcome.spans}
+    exported = [s for s in seen if s["span_id"] not in own]
+    spans = [*outcome.spans, *exported]
+    digests = {s["span_id"]: (s.get("attributes") or {}).get(ARGS_DIGEST) for s in exported}
+    digests |= outcome.tool_digests
     while True:
         got = _receipts_for(ws_id, gateway, outcome.trace_id)
         ev = match_receipts(
             outcome.trace_id,
-            outcome.spans,
-            outcome.tool_digests,
+            spans,
+            digests,
             **(got[0] if got is not None else {"receipts": [], "gateway": gateway}),
         )
         elsewhere = (
@@ -538,8 +552,8 @@ def add_receipt_evidence(outcome: ExecutionOutcome, case: dict[str, Any], ws_id:
     if outcome.context is not None:
         outcome.context.tool_receipts = ev.calls_seen() if got is not None else None
         severity = case.get("severity", "medium")
-        if ev.reconciled:
-            _rerun_on_reconciled(outcome, assertions, severity, ev.reconciled)
+        if ev.reconciled or ev.accepted:
+            _rerun_on_reconciled(outcome, assertions, severity, ev)
         for i, raw in enumerate(assertions[: len(outcome.results)]):
             a = Assertion.model_validate(raw)
             if a.type in READS_RECEIPTS:
@@ -569,12 +583,13 @@ def _around(gateway: str, ev: ReceiptEvidence, tools: set[str]) -> dict[str, Any
 
 
 def _rerun_on_reconciled(
-    outcome: ExecutionOutcome, assertions: list[Any], severity: str, reconciled: dict[str, str]
+    outcome: ExecutionOutcome, assertions: list[Any], severity: str, ev: ReceiptEvidence
 ) -> None:
     """Runs the checks that read the tool path again, with each call of unknown outcome as the
     system of record decided it (ADR-0021): a refund the gateway could not see finish but the
-    ledger shows is a refund that was made. LLM judges are not asked again."""
-    ctx = dataclasses.replace(outcome.context, reconciled=reconciled)
+    ledger shows is a refund that was made, and one that the bank only accepted is not made yet. LLM
+    judges are not asked again."""
+    ctx = dataclasses.replace(outcome.context, reconciled=ev.reconciled, accepted=ev.accepted)
     for i, raw in enumerate(assertions[: len(outcome.results)]):
         a = Assertion.model_validate(raw)
         cls = EVALUATORS.get(a.type)
@@ -645,7 +660,9 @@ def persist_outcome(
     caps: dict[str, Any],
 ) -> bool:
     db.execute(select(EvaluationRun.id).where(EvaluationRun.id == run_id).with_for_update())
-    policy = pii_policy.load(db, ws_id)
+    policy = pii_policy.load(db, ws_id).knowing(
+        o.inputs, o.outputs, o.structured, o.conversations, o.state_before, o.state_after
+    )
 
     def mask(value: Any) -> Any:
         return mask_pii(value, policy=policy)
@@ -751,6 +768,7 @@ def persist_outcome(
                             receipts=o.receipts,
                             span_id=r.evidence.get("span_id"),
                             decided_by=r.evidence.get("decided_by"),
+                            tool=r.evidence.get("tool"),
                         ),
                         "duration_ms": r.duration_ms,
                         "created_at": utcnow(),

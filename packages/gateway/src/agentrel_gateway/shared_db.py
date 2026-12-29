@@ -17,7 +17,7 @@ import json
 import logging
 import secrets
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterable
 
 import psycopg
 from agentrel_guardrails import GuardrailPolicy
@@ -167,6 +167,23 @@ class SharedDb:
             # no detail in it: a connection error may name the user and the host
             log.error("the shared database did not answer: %s", exc)
             raise StateUnavailable("what the session did cannot be read or written right now") from exc
+
+    async def others(self, credentials: Iterable[str], sid: str) -> dict[str, Past]:
+        """Raises StateUnavailable: what cannot be read may be what the call must not go out for."""
+        of = {self._key(c, sid): c for c in credentials}
+        try:
+            async with self._connection() as c, asyncio.timeout(ANSWER_S):
+                rows = await (
+                    await c.execute(
+                        "SELECT key, body FROM agentrel_gateway_sessions WHERE agent = %s AND key = ANY(%s)"
+                        " AND at >= clock_timestamp() - make_interval(secs => %s)",
+                        (self.agent, list(of), self.idle_s),
+                    )
+                ).fetchall()
+        except (psycopg.Error, OSError) as exc:
+            log.error("the shared database did not answer: %s", exc)
+            raise StateUnavailable("what other agents of this session did cannot be read right now") from exc
+        return {of[key]: past(text) if text else Past() for key, text in rows}
 
     async def sweep(self) -> None:
         """Forgets this agent's idle sessions and the proofs that are too old to be taken."""

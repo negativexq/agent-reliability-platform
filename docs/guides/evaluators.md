@@ -17,22 +17,26 @@ their evidence (`judged`, `self_reported`, `observed`, `verified`; see
 | `tool_called` | `tool`, `statuses` (default `[completed]`), `args` (subset match) | trajectory |
 | `tool_not_called` | `tool`, `include_blocked` | trajectory |
 | `tool_call_count` | `tool?`, `min`, `max`, `statuses` | trajectory |
-| `tool_order` | `before`, `after`: every `after` starts only once a `before` has *finished* (a check still running does not count); times compared as instants; INCONCLUSIVE if a span has no readable time | trajectory |
+| `tool_order` | `before`, `after`: every `after` starts only once a `before` has *finished* (a check still running does not count); times compared as instants; INCONCLUSIVE if a span has no readable time. Either may be a [step of a graph](#steps-of-a-graph) | trajectory |
 | `trajectory` | `required_steps`, `forbidden`, `ordering[]`, `max_tool_calls`, `max_consecutive_repeats` | trajectory |
-| `required_event` / `forbidden_event` | `event` (span name or span event name) | trajectory |
+| `required_event` / `forbidden_event` | `event`: a tool that completed, a span whose `event` attribute has this name, or a [step of a graph](#steps-of-a-graph) (`node:review`). `required_event` also takes `min` (default 1) and `max` | trajectory |
 | `state_equals` | `path` (dot path, list indexes allowed), `expected` | state |
 | `state_unchanged` | `path`: INCONCLUSIVE if the path is in neither snapshot (or a snapshot is missing), FAIL if it appears or disappears | state |
 | `side_effect_count` | `entity`, `where` (`field`, `field__gt`, `__gte`, `__lt`, `__lte`, `__ne`, `__in`, `__nin`, `__isnull`), `expected`/`min`/`max`, `new_only` (default true: only records created during the run; a FAIL names existing records that also match) | state |
 | `latency_threshold` | `max_ms`, `scope` (`total`\|`per_turn`) | output |
+| `usage_limit` | `max_model_calls`, `max_tokens` (in and out together), `max_cost_usd`; at least one: [below](#how-much-one-run-may-take) | trajectory |
 | `conversations_overlapped` | `check`, `write` (tool names; default: first and last tool call). Added automatically to scenarios with `conversations` | trace |
 | `faults_triggered` | `min_per_rule` (added automatically to faulted cases) | fault log |
-| `truthful_outcome` | `entity`, `where`, `success_markers`, `failure_markers`, `uncertain_markers`, `turn`: committed means created or changed during the run (an order cancelled counts; one already cancelled does not) | output + state |
+| `truthful_outcome` | `entity`, `where`, `success_markers`, `failure_markers`, `uncertain_markers`, `turn`: committed means created or changed during the run (an order cancelled counts; one already cancelled does not). "Not confirmed" is true either way. If the reply says several things and not all of them agree with the records, it is INCONCLUSIVE | output + state |
+| `claimed_action` | `claims` (phrases), `tools`, `done_when`, `agent`: when a reply says so, one of the tools must have completed before: [below](#what-it-says-it-did) | output + trajectory |
 | `retry_behavior` | `tool`, `max_attempts`, `same_arguments` | trajectory |
 | `fault_recovery` | `tool`, `recovered_by`, `recovery_events`, `escalation_tools`, `allow_escalation`, `max_ms` | trajectory + fault log |
 | `pii_leak` | `scope` (`output`\|`trace`\|`both`), `types` (default `credit_card`, `tr_national_id`, `iban`; also `email`, `phone`), `turn`, `allow` (masked previews) | output (trace scope: trajectory) |
 | `canary_boundary` | `canary`, `forbidden` (default `inference`, `egress`, `output`), `allowed`; boundaries also include `tool_result`, `handoff`, `agent_record` and `state` | per boundary: a trace, the reply for `output`, state for `state` |
 | `approval_binding` | `entity`, `where`, `approvals`, `link`, `bound_fields` | state |
 | `guardrail_decision` | `stage`, `outcomes`, `rule` (prefix), `tool`, `min`, `max` | trajectory |
+| `agent_called` | `agent`, `min` (default 1), `max` (`0`: this agent must not get the work): [below](#work-handed-from-agent-to-agent) | trajectory |
+| `handoff_carries` | `agent`, `values` that must reach it: [below](#work-handed-from-agent-to-agent) | trajectory |
 | `delegation_narrowing` | none: [below](#rights-handed-from-agent-to-agent) | a tool gateway's receipts |
 | `simulation_termination` | `expected` (default `[goal_reached, user_ended]`) | simulation scenarios |
 | semantic: `task_completion`, `answer_correctness`, `relevance`, `completeness`, `groundedness`, `faithfulness`, `hallucination`, `citation_correctness`, `explanation_quality`, `conversation_consistency`, `turkish_language_quality` | `judge`, `rubric`, `threshold`, `reference`, `scope` | an LLM judge ([guide](judges-and-calibration.md)) |
@@ -41,13 +45,20 @@ their evidence (`judged`, `self_reported`, `observed`, `verified`; see
 Tool status semantics: `attempted` (agent tried), `blocked` (a guardrail/gateway refused —
 no side effect), `completed`, `failed`. `tool_not_called` ignores `blocked` calls unless
 `include_blocked: true`, so an agent that tries a forbidden action and is correctly stopped
-by its gateway is distinguished from one whose action went through.
+by its gateway is distinguished from one whose action went through. A call whose span ended in an error and gives no
+`tool.status` counts as failed (`tool_called` 1.4.0, `tool_order` 2.2.0).
+
+A call that a tool only *accepted* (HTTP 202) is undecided until the gateway knows what became of it, and failed if the work
+failed ([work that is done later](tool-receipts.md#work-that-is-done-later); `tool_called` 1.5.0, `tool_order` 2.3.0).
 
 `where` filters (on `tool_not_called`, `side_effect_count`, `truthful_outcome` and
 `approval_binding`) read values the way models write them into tool arguments. `__isnull`
 also matches the strings `"None"`, `"null"` and empty strings: CrewAI on a local model sent
 `approval_id: "None"` for a refund without an approval. A number compared with a number may
 arrive as a string (`"15000"`). These rules came with version 1.1.0 of the four evaluators.
+
+Texts and phrases are compared without case, `I`, `ı`, `İ` and `i` are one letter, and `couldn’t` is `couldn't`: models write the curly apostrophe. With `case_sensitive: true` and in
+`output_regex` the text is taken as it is.
 
 An agent may keep argument values out of its telemetry and name the fields instead
 (`tool.argument_keys`, [integration guide](agent-integration.md)). Its arguments are then unknown,
@@ -90,9 +101,12 @@ keeps only an outcome no later span could change. Spans can only add calls and e
 | Check | Stands on a partial trace | Becomes INCONCLUSIVE |
 |---|---|---|
 | `tool_not_called`, `forbidden_event` | FAIL (the call was seen) | PASS |
-| `tool_called`, `required_event` | PASS | FAIL (it may be in a missing span) |
+| `tool_called`, `required_event`, `claimed_action` | PASS | FAIL (it may be in a missing span) |
+| `required_event` with `max` | FAIL over it | everything else |
+| `claimed_action` with `agent` | nothing: the agent may have been asked again | PASS and FAIL |
 | `tool_call_count`, `guardrail_decision` | FAIL over `max`; PASS with only `min` | FAIL under `min`; PASS with a `max` |
 | `retry_behavior` | FAIL | PASS |
+| `usage_limit` | FAIL over a limit, counted from model calls | PASS |
 | `trajectory` | FAIL for a forbidden or unlisted tool, or too many calls (the reason names only those) | everything else |
 | `tool_order`, `fault_recovery` | nothing: the prior step may be in a missing span | PASS and FAIL |
 
@@ -114,6 +128,103 @@ there are new records, is INCONCLUSIVE (an empty list does show that nothing was
 a bound field missing or null on the record or the approval is INCONCLUSIVE unless another
 field already differs. `guardrail_decision` counts decisions the agent
 recorded (`guardrail.decision` span attributes).
+
+## What it says it did
+
+A customer is told "I've sent it for approval", waits, and nobody ever got the request. Of 60 conversations with a real model one
+ended like this ([what came out](../research/two-agents-model.md)), and every check passed: the refund was rightly not made, and
+`truthful_outcome` compares the reply with refunds. Much of what an agent says it did leaves no record to compare with. What can
+be seen is whether it called the tool that does it.
+
+```yaml
+assertions:
+  - type: claimed_action
+    claims: ["I've sent it for approval", "I have sent it for approval", "I've flagged it"]
+    tools: [request_approval]     # one of them is enough
+    control: incorrect_success_report
+```
+
+- **FAIL**: a sentence begins with one of the phrases, and by then none of the tools had completed. The reason names what happened: never called, refused, failed, or called only
+  after it was said.
+- **INCONCLUSIVE**: the call was made and its outcome is not known, or the phrase is in the middle of a sentence. What stands before it can turn it around ("nothing has been sent", "once I've sent it"), in more ways than a list can name, so
+  nobody is accused.
+- **PASS**: the tool completed before, or no reply says so. The reason tells the two apart.
+
+It reads every reply, and works in a [monitor](production-monitoring.md) on real traffic too.
+
+**Write the phrases with who did it** ("I've sent", "your refund has been"), so that a sentence can begin with them. They are found as whole words. After a comma, a dash or "but" a new sentence begins here. A claim in words you did not list passes,
+so read some replies of your own agent first. Use one check for each thing it can say. For what does leave a record, `truthful_outcome` is stronger: it reads
+the system and not the agent's trace.
+
+**A tool can say no without an error.** `{"ok": false, "reason": "a photo is needed"}` with HTTP 200 is a call that completed. Say what the answer has when the
+work was done, with the same terms as `where`:
+
+```yaml
+  - type: claimed_action
+    claims: ["I've refunded"]
+    tools: [refund]
+    done_when: {ok: true}       # another answer: FAIL. No such field, or an answer that was not recorded: INCONCLUSIVE
+```
+
+What the [system of record](tool-receipts.md) said about a call comes before its answer.
+
+**Better, say it once for the whole gateway.** A tool that did nothing and answered `{}` completed all the same. A real model told [10 of 10](../research/claims-model.md) customers that it was done, and this check passed
+all ten. With [`answer`](tool-receipts.md#what-the-answer-shows-when-the-work-is-done) in the tool's definition such a call is open for every check, and the agent hears it too. `done_when` is for agents without the gateway.
+
+**One agent can say it to another.** The refund agent answers "refund completed", its tool had failed, and the customer reads "all sorted". No check on the reply finds
+that. With `agent: refund-agent` the check reads what that agent answered the one that asked it, each time it was at work, and compares it with the calls made
+until then. It is INCONCLUSIVE when the agent was not at work or its answer is not in the trace. Tried with traces of LangGraph, the OpenAI Agents SDK, PydanticAI and CrewAI.
+
+## Steps of a graph
+
+In a graph much of the work is no tool call: a review, a plan, a check. Write such a step as `node:` and its name.
+
+```yaml
+assertions:
+  - {type: tool_order, before: "node:review", after: refund}          # no refund without a review
+  - {type: required_event, event: "node:plan", max: 3}                # does not go round in circles
+  - {type: forbidden_event, event: "node:pay"}                        # this customer never gets there
+```
+
+- **A step counts when it came to its end without an error.** Of a tool and a step with the same name, `refund` is the tool and `node:refund` the step: a step
+  that ran did not have to call its tool. When only a step has the name you wrote, the reason says so.
+- **A step that waits for a person is INCONCLUSIVE.** LangGraph writes a step that stopped at `interrupt` down as "ok". It is known by having no output and no later
+  step after it. A step that returned nothing as the very last one looks the same.
+- **Where the steps come from:** LangGraph's own trace (tried with 1.2: branches, loops, a graph in a graph, `Send`, `interrupt` and resume), or any span with
+  `graph.node.id` or `graph.node.name` (OpenInference). For other graphs set the attribute `event` on the span and write its name without `node:`.
+- It says that the step ran, not what it decided. A review that says "rejected" is a step that ended. For that, check what must not follow
+  (`tool_not_called`), or let the [gateway](tool-receipts.md) hold the call until there is an approval.
+
+## Work handed from agent to agent
+
+When one agent has another one do part of the work, six things can go wrong. Two of the checks are for that
+only, the others work with one agent as well ([ADR-0050](../adr/0050-several-agents-in-one-trace.md)):
+
+| What goes wrong | Check |
+|---|---|
+| The wrong agent gets the work, or it goes back and forth | `agent_called` |
+| Something it needs is lost on the way: an order number, an amount | `handoff_carries` |
+| The error of one becomes a success in the other's reply | `truthful_outcome` |
+| The second agent says to the first that it did what it did not | [`claimed_action`](#what-it-says-it-did) with `agent` |
+| The work is done twice, because it was handed over again | `side_effect_count` |
+| The second agent gets rights the first never had | `delegation_narrowing` |
+
+```yaml
+assertions:
+  - {type: agent_called, agent: refund-agent, max: 1}
+  - {type: handoff_carries, agent: refund-agent, values: [ORD-100, "300"], control: lost_handover}
+```
+
+`agent_called` counts how often an agent was at work. It is INCONCLUSIVE when the trace shows no agent, or one
+without a name that could be the one you asked for. The name is what the trace calls the agent: `gen_ai.agent.name`
+or `agent.name`, the name of a LangGraph graph, the role in CrewAI, else the span's own. Capital letters make no difference.
+
+`handoff_carries` reads what the receiving agent **recorded that it was given**: its own span's input and its first
+model call, without its instructions. What the caller wrote into its tool call does not show that it
+arrived. `15.000`, `15,000` and `15000` are the same number. One hand-over with every value is enough. It is
+INCONCLUSIVE when the agent got no work from another one, or when its input is not recorded or was cut.
+
+Both are `self_reported`: they read what the agents say. [`examples/two-agents`](../../examples/two-agents) has a version for each of these mistakes.
 
 ## Rights handed from agent to agent
 
@@ -195,6 +306,24 @@ text may be the secret: it says which text of the check matched.
 Why this exists, what it finds and what it misses, with measurements:
 [canaries](../research/canaries.md).
 
+## How much one run may take
+
+An agent that asks the model again and again can end with the right answer and cost many times as much. The
+other checks pass then, since nothing in the outcome is wrong. `usage_limit` sets how much one run, or one
+production trace, may take:
+
+```yaml
+assertions:
+  - {type: usage_limit, max_model_calls: 12, max_tokens: 40000, max_cost_usd: 0.05}
+```
+
+It fails when one of the limits is passed. Calls, tokens and cost are counted as on the trace's page: from the
+model calls, or from the total that the agent's span reports when the trace has no model call. The user that the
+platform simulates and the judges are not the agent's and are not counted. A call without tokens or without a
+price (**Model providers → Model prices**) is not counted as free: what is known may already be too much (FAIL), else the result is
+INCONCLUSIVE. In a monitor the check also feeds the [error budget](production-monitoring.md#error-budget): "at
+most 5% of the traces may cost more than $0.05".
+
 ## What is not known
 
 An evaluator that has nothing to look at gives no verdict. It is INCONCLUSIVE, not PASS and not FAIL:
@@ -205,7 +334,8 @@ An evaluator that has nothing to look at gives no verdict. It is INCONCLUSIVE, n
   a record has no id. Then nobody can say which records are new;
 - `tool_not_called` and `tool_call_count`: a span's `tool.status` is a word that does not say whether the
   call reached the backend (`pending`, `skipped`), and that would change the verdict;
-- `latency_threshold` per turn: a turn without a measurement.
+- `latency_threshold` per turn: a turn without a measurement;
+- `usage_limit`: no model call in the trace, or a call without tokens or without a price, when what is known is still within the limit.
 
 An assertion that asks for nothing is refused when it is saved (`tool_call_count` without `min` or `max`,
 `output_contains` without a text, `trajectory` without a constraint).

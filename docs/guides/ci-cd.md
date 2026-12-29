@@ -11,6 +11,10 @@ evaluations and asks the gate, and it can never approve a release
 from git but not approve them: after a change of either, the first deployment to production waits until a
 reviewer has read it ([why](deployments.md#a-policy-and-tests-a-second-person-has-read)).
 
+**For one agent's pipeline, choose the agent as well** (`--agent <slug>`). The key then finds nothing of another agent, and it cannot write
+policies, scenarios or test suites, or deploy ([ADR-0052](../adr/0052-a-key-for-one-agent.md)). It is enough for the two commands below
+with a policy's slug. A pipeline that applies policies or tests from git, or deploys, needs a CI key without an agent.
+
 ```bash
 agentrel --json test run --agent customer-service --version 2.0.1 --suite cs-regression \
   --junit artifacts/junit.xml > artifacts/run.json

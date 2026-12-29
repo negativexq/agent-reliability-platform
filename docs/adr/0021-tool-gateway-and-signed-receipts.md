@@ -409,7 +409,7 @@ Checked against MCP 2026-07-28 and the MCP SDK for Python 2.3.
   it left (τ-bench compares the final database with the goal) over its own trajectory.
   `tool_called` 1.1.0 says when a PASS rests on it (`reconciled`, `reported_status`), and its
   trust is the reconcile receipt's: `authenticated`, or `verified` when the upstream signed the
-  lookup's answer, covered or not. `not_committed` changes no status (the call still reached
+  lookup's answer, covered or not. `not_committed` changes no status, except for a call that was only accepted ([ADR-0051](0051-work-that-is-done-later.md)) (the call still reached
   the upstream). LLM judges are not asked again.
 - **When the decision arrives.** An evaluation run waits for it as for the closing receipt
   (`AGENTREL_RECEIPT_WAIT_S`), then runs the tool-path checks again with it. Stored results

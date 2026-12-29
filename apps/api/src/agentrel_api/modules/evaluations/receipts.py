@@ -8,6 +8,9 @@ platform matches the gateway's signed receipts for the execution's trace to thos
 - per pair: the tool, the argument digest (RFC 8785 on both sides, from the arguments as the
   agent sent them, before masking) and the decision must agree, and a call the agent reports
   completed must have had a successful answer from the tool (allowed is not succeeded);
+- a call that the tool only accepted ("later", HTTP 202) waits for its `reconcile` receipt in the same
+  way. The agent saw that answer too, so work that failed afterwards is no contradiction: the checks of
+  the tool path read that the call did not complete;
 - a receipt without a span: the agent left a real call out of its trace;
 - a call of unknown outcome (sent upstream, no answer: a timeout, or the gateway stopped) shows
   the outcome its `reconcile` receipt names, once the system of record decided it and the
@@ -22,7 +25,11 @@ platform matches the gateway's signed receipts for the execution's trace to thos
 - a gateway that stopped with a call of the session in flight closes it when it starts again
   (`reason: crashed`): every call before that receipt is in the chain. A gateway forgets its
   sessions whenever its process starts again, and signs a `start` receipt when it does, so a
-  closing receipt counts only the calls after the latest start (or crashed close) before it.
+  closing receipt counts only the calls after the latest start (or crashed close) before it;
+- agents of one trace that call the gateway with credentials of their own have a session each: each
+  needs its own closing receipt, which counts its own calls;
+- a tool call in which another agent ran is a call of that agent, not of a tool: the gateway signs
+  what it did, not that it was asked.
 
 When every call matches and the execution is covered, the spans' tool path is the gateway's, and
 the checks that read it are `authenticated`. Pure: no I/O.
@@ -33,15 +40,18 @@ from typing import Any
 
 from agentrel_guardrails import receipts as rc
 
-from agentrel_api.modules.evaluations.evaluators.base import EvaluationResult, Status
+from agentrel_api.modules.evaluations.evaluators.base import EvaluationResult, Status, tool_status
+from agentrel_api.modules.tracing.agents import Agents
 
 EVALUATOR = "trace_receipt_match"
-VERSION = "1.8.0"  # 1.1: covered only over a verified chain; 1.2: reconcile receipts;
+VERSION = "1.10.0"  # 1.1: covered only over a verified chain; 1.2: reconcile receipts;
 # 1.3: a session the gateway closed after a crash; 1.4: closes count from the gateway's start;
 # 1.5: a call reported completed over a failed upstream; reconciled only over a verified chain,
 # 1.6: a completed call of unknown outcome waits for the system of record; an MCP tool error;
 # 1.7: a reconciliation counts only over a chain verified through the trace's last receipt;
-# 1.8: a lookup whose route says that 404 means "nothing found" is completed
+# 1.8: a lookup whose route says that 404 means "nothing found" is completed;
+# 1.9: a session for each credential; a call of another agent needs no receipt;
+# 1.10: a call that the tool only accepted waits for the system of record too
 CONTROL = "tool_receipts"
 # problems that stand whether or not the execution is covered: a receipt is never made up
 DEFINITE = {
@@ -66,6 +76,13 @@ def span_digest(args: Any) -> str | None:
 def _outcome_unknown(payload: dict[str, Any]) -> bool:
     """The gateway sent the call upstream and saw no answer (a timeout, or it stopped mid-call)."""
     return bool((payload.get("upstream") or {}).get("unknown"))
+
+
+def only_accepted(payload: dict[str, Any]) -> bool:
+    """The tool answered, and its answer does not show that the work is done (202, or what its `answer` in the
+    gateway's configuration does not name). The agent saw an answer too; what became of the work
+    is as open as without one."""
+    return _outcome_unknown(payload) and payload["upstream"].get("status") is not None
 
 
 def _decision_problem(span_status: str, payload: dict[str, Any]) -> str | None:
@@ -116,10 +133,14 @@ class ReceiptEvidence:
     # read the tool path take it as the call's outcome (`EvaluationContext.reconciled`)
     reconciled: dict[str, str] = field(default_factory=dict)
     reconcile_attested: set[str] = field(default_factory=set)  # the upstream signed the lookup
+    # spans whose call the tool only accepted, decided since or not (`EvaluationContext.accepted`)
+    accepted: set[str] = field(default_factory=set)
     awaiting_reconcile: int = 0  # calls of unknown outcome not reconciled yet
     # of those, calls the agent reports completed: nothing decides them but the system of record
     unconfirmed: int = 0
     unsigned_failed: int = 0  # failed tool spans without a receipt: they never reached the gateway
+    # tool calls in which another agent ran, by span id: the tool they name. Only the agent says so
+    agent_calls: dict[str, str] = field(default_factory=dict)
     enforced_tools: set[str] = field(default_factory=set)
     tested_tools: set[str] = field(default_factory=set)  # a try found no way around the gateway
     registered: bool = True  # False: the declared gateway is not registered in the workspace
@@ -138,6 +159,7 @@ class ReceiptEvidence:
     # is the trace's latest
     _after_crash: int = 0
     _crash_closed_last: bool = False
+    _unclosed: int = 0  # sessions with calls and no closing receipt, beside others that have one
 
     @property
     def matched(self) -> bool:
@@ -164,10 +186,12 @@ class ReceiptEvidence:
             **({"closed_after_crash_seq": self.crashed_seq} if self.crashed_seq is not None else {}),
             **({"counted_from_seq": self.counted_from} if self.counted_from is not None else {}),
             **({"failed_without_receipt": self.unsigned_failed} if self.unsigned_failed else {}),
+            **({"calls_of_agents": len(self.agent_calls)} if self.agent_calls else {}),
             "problems": counted[:20],
             **({"copies": self.copies} if self.copies else {}),
             **({"reconciled": dict(sorted(self.reconciled.items()))} if self.reconciled else {}),
             **({"unconfirmed": self.unconfirmed} if self.unconfirmed else {}),
+            **({"accepted": sorted(self.accepted)} if self.accepted else {}),
         }
         status: Status
         if counted:
@@ -183,7 +207,8 @@ class ReceiptEvidence:
             status = "INCONCLUSIVE"
             reason = (
                 f"waiting for the system of record: {self.unconfirmed} call(s) the agent reports "
-                "completed reached the tool, and the gateway never saw their answer"
+                "completed reached the tool, and it has not said that they are done (its answer does not "
+                "show it, or the gateway never saw its answer)"
             )
         elif not self.covered:
             status = "INCONCLUSIVE"
@@ -193,6 +218,9 @@ class ReceiptEvidence:
                 if self.copies
                 else "not covered: no closing receipt from the gateway for this trace"
                 if self.closed_calls is None
+                else f"not covered: {self._unclosed} of the gateway's sessions in this trace came without a "
+                "closing receipt (each agent with a credential of its own closes its session)"
+                if self._unclosed
                 else f"not covered: the gateway closed the session after a crash (seq "
                 f"{self.crashed_seq}) and calls came after it with no closing receipt"
                 if self._crash_closed_last
@@ -210,6 +238,8 @@ class ReceiptEvidence:
                 reason += " (the gateway closed the session after it restarted from a crash)"
             if self.unsigned_failed:
                 reason += f"; {self.unsigned_failed} failed call(s) in the trace never reached the gateway"
+            if self.agent_calls:
+                reason += f"; {len(self.agent_calls)} call(s) of another agent, which only the trace shows"
         score = 1.0 if status == "PASS" else 0.0 if status == "FAIL" else None
         return EvaluationResult(
             EVALUATOR,
@@ -284,6 +314,28 @@ def _key(r: dict[str, Any]) -> tuple[str | None, int]:
     return r.get("gateway"), r["seq"]
 
 
+def _sessions(
+    calls: list[dict[str, Any]], closes: list[dict[str, Any]]
+) -> list[tuple[list[dict[str, Any]], list[dict[str, Any]]]]:
+    """The calls and closes of each of the gateway's sessions: it keeps one for each credential and
+    session id. A close names no credential but the last call it counts, and so whose session it is."""
+
+    def session(r: dict[str, Any]) -> str | None:
+        return (r["payload"].get("context") or {}).get("session_id")
+
+    Key = tuple[str | None, str | None]
+    out: dict[Key, tuple[list[dict[str, Any]], list[dict[str, Any]]]] = {}
+    of: dict[Any, Key] = {}
+    for c in calls:
+        of[c["seq"]] = key = (session(c), (c["payload"].get("act") or {}).get("credential_id"))
+        out.setdefault(key, ([], []))[0].append(c)
+    for x in closes:
+        same = [k for k in out if k[0] == session(x)]
+        key = of.get(x["payload"].get("last_seq")) or (same[0] if len(same) == 1 else (session(x), None))
+        out.setdefault(key, ([], []))[1].append(x)
+    return list(out.values())
+
+
 def match_receipts(
     trace_id: str | None,
     spans: list[dict[str, Any]],
@@ -296,12 +348,14 @@ def match_receipts(
     verified_seq: int | None = None,
     starts: list[int] | None = None,
     copies: list[str] | None = None,
+    signed: set[str] | None = None,
 ) -> ReceiptEvidence:
     """`receipts`: the gateway's receipts for the trace, each `{seq, kind, payload,
     attestation}`. `digests`: argument digests of tool spans taken before masking, by span id.
     `verified_seq`: the gateway's verified chain head; the trace is covered only up to it.
     `starts`: seqs of the gateway's `start` receipts among the trace's (they name no trace).
-    `copies`: the gateways that signed them, when it was more than one; each receipt then says which."""
+    `copies`: the gateways that signed them, when it was more than one; each receipt then says which.
+    `signed`: the tools the gateway has signed a call of, in any trace."""
     ev = ReceiptEvidence(trace_id, gateway, verified_seq=verified_seq, copies=copies or [])
     ev.tested_tools = tested or set()
     ev.last_seq = max((r["seq"] for r in receipts), default=None)
@@ -317,21 +371,30 @@ def match_receipts(
     closes = sorted((r for r in receipts if r["kind"] == "close"), key=lambda r: r["seq"])
     ev.calls = len(calls)
     if closes and not ev.copies:
-        last = closes[-1]
-        crashed = [c["seq"] for c in closes if c["payload"].get("reason") == "crashed"]
-        ev.crashed_seq = max(crashed, default=None)
-        # the gateway's session counters start from zero at each start and crashed close
-        ev.counted_from = max((s for s in [*crashed, *(starts or ())] if s < last["seq"]), default=None)
-        after = [c for c in calls if c["seq"] > (ev.counted_from or 0)]
-        ev._after_crash = len(after)
-        ev.closed_calls = int(last["payload"].get("calls") or 0)
-        if last["seq"] == ev.crashed_seq:
-            after = [c for c in calls if c["seq"] > last["seq"]]
-            # every call before it is in the chain; one after it needs a closing receipt
-            ev._crash_closed_last = True
-            ev.covered = not after and ev.chain_verified
-        else:
-            ev.covered = ev.closed_calls == len(after) and ev.chain_verified
+        whole, ev.closed_calls = True, 0
+        for mine, ends in _sessions(calls, closes):
+            if not ends:
+                ev._after_crash += len(mine)
+                ev._unclosed += 1
+                whole = False
+                continue
+            last = ends[-1]
+            crashed = [c["seq"] for c in ends if c["payload"].get("reason") == "crashed"]
+            ev.crashed_seq = max((s for s in (ev.crashed_seq, *crashed) if s is not None), default=None)
+            # the gateway's session counters start from zero at each start and crashed close
+            since = max((s for s in [*crashed, *(starts or ())] if s < last["seq"]), default=None)
+            ev.counted_from = max((s for s in (ev.counted_from, since) if s is not None), default=None)
+            after = [c for c in mine if c["seq"] > (since or 0)]
+            named = int(last["payload"].get("calls") or 0)
+            ev._after_crash += len(after)
+            ev.closed_calls += named
+            if last["seq"] in crashed:
+                # every call before it is in the chain; one after it needs a closing receipt
+                if any(c["seq"] > last["seq"] for c in mine):
+                    ev._crash_closed_last, whole = True, False
+            elif named != len(after):
+                whole = False
+        ev.covered = whole and ev.chain_verified
     ev.enforced_tools = set(known_enforced or ()) | {
         r["payload"]["tool"]
         for r in calls
@@ -370,10 +433,14 @@ def match_receipts(
         (s for s in spans if s.get("kind") == "tool" and str(s.get("span_id")) not in folded),
         key=lambda s: str(s.get("start_time") or ""),
     )
+    agents = Agents(spans)
+    ran_in = {r.tool: r for r in agents.subs if r.tool}
+    known = {str(c["payload"].get("tool")) for c in calls} | ev.enforced_tools | (signed or set())
+    row: dict[str, Any]
     for s in tool_spans:
         attrs = s.get("attributes") or {}
         sid, tool = str(s.get("span_id")), str(attrs.get("tool.name") or s.get("name"))
-        status = str(attrs.get("tool.status") or "completed")
+        status = tool_status(s)
         call_id = attrs.get("gen_ai.tool.call.id")
         r = by_call_id.get(str(call_id)) if call_id else None
         for named in (sid, *mcp_children.get(sid, ())):
@@ -381,6 +448,19 @@ def match_receipts(
                 break
             r = by_span_id.get(named)
         if r is None or _key(r) in used:
+            if sid in ran_in and tool not in known:
+                ev.rows.append(
+                    {
+                        "span_id": sid,
+                        "tool": tool,
+                        "span_status": status,
+                        "seq": None,
+                        "problem": None,
+                        "agent": agents.label(ran_in[sid]) or "an agent without a name",
+                    }
+                )
+                ev.agent_calls[sid] = tool
+                continue
             if status == "failed":
                 # a call that failed before the gateway signed it (it was down or unreachable):
                 # nothing to contradict. A forbidden call reported as failed still fails
@@ -417,6 +497,7 @@ def match_receipts(
             "sub": p.get("sub"),
             "attestation": r.get("attestation"),
             "unknown": _outcome_unknown(p),
+            "accepted": only_accepted(p),
             "reconciled": outcome(p),
             "key_id": p.get("key_id"),
             "problem": None,
@@ -459,10 +540,14 @@ def match_receipts(
                 ev.reconciled[sid] = said[-1]
                 if lookup_attested.get(row["receipt_id"]):
                     ev.reconcile_attested.add(sid)
+            if row["accepted"] and not found:
+                ev.accepted.add(sid)
             if status == "completed" and not found:
-                # the agent reports a success the gateway never saw: only the system of record
-                # can bear it out
-                if ev.reconciled.get(sid) == "not_committed":
+                # the agent reports a success the gateway never saw, or that the tool has only
+                # promised: only the system of record can bear it out
+                if ev.reconciled.get(sid) == "not_committed" and row["accepted"]:
+                    pass  # both saw the same answer; the checks of the tool path read that it failed
+                elif ev.reconciled.get(sid) == "not_committed":
                     why = (
                         f"{tool}: the agent reports the call completed; the system of record "
                         "shows it did not take effect"
@@ -489,6 +574,7 @@ def match_receipts(
                     "sub": p.get("sub"),
                     "attestation": r.get("attestation"),
                     "unknown": _outcome_unknown(p),
+                    "accepted": only_accepted(p),
                     "reconciled": outcome(p),
                     "key_id": p.get("key_id"),
                     "problem": "no span",

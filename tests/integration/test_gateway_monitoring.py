@@ -76,10 +76,20 @@ CALLS = [
 
 
 def _production(
-    prod, *, hide=(), span_args=None, extra_attrs=None, close=True, calls=CALLS, unknown=None, elsewhere=None
+    prod,
+    *,
+    hide=(),
+    span_args=None,
+    extra_attrs=None,
+    close=True,
+    calls=CALLS,
+    unknown=None,
+    elsewhere=None,
+    accepted=False,
 ):
     """One production turn: the agent's spans, and the gateway's receipts for the same trace. `elsewhere`:
-    tool -> the chain of another gateway that signs it, and the list its receipt goes to."""
+    tool -> the chain of another gateway that signs it, and the list its receipt goes to. `accepted`: the
+    calls of `unknown` were answered with 202."""
     at = datetime.now(UTC) - timedelta(seconds=5)
     tid, root = secrets.token_hex(16), secrets.token_hex(8)
     spans = [
@@ -110,7 +120,9 @@ def _production(
                     "policy_digest": "sha256:" + "0" * 64,
                     "decision": "ALLOW",
                     # a receipt signed on restart after the gateway stopped mid-call
-                    "upstream": {"unknown": True} if tool in (unknown or {}) else {"status": 200},
+                    "upstream": {"unknown": True, **({"status": 202} if accepted else {})}
+                    if tool in (unknown or {})
+                    else {"status": 200},
                     "enforced": tool == "execute_refund",
                 },
                 **({"receipt_id": UUID((unknown or {})[tool])} if tool in (unknown or {}) else {}),
@@ -784,6 +796,71 @@ def test_a_call_of_unknown_outcome_opens_a_finding_until_it_is_reconciled(prod, 
     prod["gw"].post("/tool-receipts", {"envelopes": [decided]})
     health.sweep(now=datetime.now(UTC) + timedelta(seconds=700))
     assert api.get(f"/findings/{f['id']}")["evidence"]["cleared_at"]
+
+
+def test_a_call_the_tool_only_accepted_has_a_day(prod, worker, monkeypatch):
+    from agentrel_api.core.config import get_settings
+    from agentrel_api.modules.gateways import health
+
+    api, chain = prod["api"], prod["chain"]
+    monkeypatch.setattr(get_settings(), "unknown_outcome_grace_s", 600)
+    ids = [f"aaaaaaaa-bbbb-4ccc-8ddd-00000000000{i}" for i in range(2)]
+    for rid, upstream in zip(ids, ({"status": 202, "unknown": True}, {"unknown": True}), strict=True):
+        body = {**_payload(chain, "c" * 32), "tool": "execute_refund", "upstream": upstream}
+        prod["gw"].post("/tool-receipts", {"envelopes": [chain.call(body, receipt_id=UUID(rid))]})
+    worker.drain()
+    now = datetime.now(UTC)
+    health.sweep(now=now + timedelta(seconds=700))
+    (f,) = _gateway_findings(api)
+    calls = api.get(f"/findings/{f['id']}")["evidence"]["calls"]
+    assert [c["receipt_id"] for c in calls] == [ids[1]]  # the lost answer, and not yet the accepted call
+    health.sweep(now=now + timedelta(seconds=86_500))
+    ev = api.get(f"/findings/{f['id']}")["evidence"]
+    assert [(c["receipt_id"], c.get("accepted", False)) for c in ev["calls"]] == [
+        (ids[0], True),
+        (ids[1], False),
+    ]
+    assert (ev["grace_s"], ev["accepted_grace_s"]) == (600, 86_400)
+
+
+def test_a_refund_that_failed_after_it_was_accepted_was_not_made(prod, worker):
+    """The monitor checks the trace again once it is signed what became of the work."""
+    api, chain = prod["api"], prod["chain"]
+    api.post(
+        "/monitors",
+        {
+            "slug": "cs-refunds",
+            "name": "Refunds are made",
+            "agent": "customer-service",
+            "assertions": [{"type": "tool_called", "tool": "execute_refund"}],
+        },
+    )
+    rid = "aaaaaaaa-bbbb-4ccc-8ddd-000000000002"
+    tid = _production(prod, unknown={"execute_refund": rid}, accepted=True)
+    worker.drain()
+
+    def checked():
+        items = api.get("/online-evaluations", params={"trace_id": tid})["items"]
+        (e,) = [x for x in items if x["monitor"]["slug"] == "cs-refunds"]
+        return e["status"], {c["evaluator"]: c["status"] for c in e["checks"]}
+
+    # until then nobody says that the refund was made, whatever the agent reports
+    assert checked() == (
+        "inconclusive",
+        {"tool_called": "INCONCLUSIVE", "trace_receipt_match": "INCONCLUSIVE"},
+    )
+    decided = chain.reconcile(
+        {
+            "context": {"trace_id": tid},
+            "tool": "execute_refund",
+            "reconciles": rid,
+            "outcome": "not_committed",
+            "lookup": {"tool": "find_refund", "status": 200},
+        }
+    )
+    prod["gw"].post("/tool-receipts", {"envelopes": [decided]})
+    worker.drain()
+    assert checked() == ("failed", {"tool_called": "FAIL", "trace_receipt_match": "PASS"})
 
 
 def test_a_refund_the_system_of_record_shows_counts_as_made(prod, worker):

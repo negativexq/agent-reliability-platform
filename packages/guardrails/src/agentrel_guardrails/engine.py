@@ -13,13 +13,14 @@ import re
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any
 
 from jsonschema import Draft202012Validator
 
 from agentrel_guardrails import injection, pii
 from agentrel_guardrails.approvals import ApprovalError, binding_digest, check_consumable, effective_status
-from agentrel_guardrails.policy import TAINTS, Constraint, GuardrailPolicy, ToolPolicy, policy_digest
+from agentrel_guardrails.policy import ENTRY, TAINTS, Constraint, GuardrailPolicy, ToolPolicy, policy_digest
 from agentrel_guardrails.tokens import IssuerKey, args_digest, issue
 from agentrel_guardrails.values import number, same_as
 
@@ -111,6 +112,13 @@ def _no_id(path: str, args: dict[str, Any]) -> str | None:
                 "and - _ . : # @ +"
             )
     return None
+
+
+def _with_entry(args: Mapping[str, Any], entry: Mapping[str, Any]) -> dict[str, Any]:
+    """The arguments and the fields of one entry, each under a name of its own: an entry cannot say which
+    order the call is about, nor an argument what the entry is."""
+    own = {k: v for k, v in args.items() if not str(k).startswith(ENTRY[1:])}
+    return {**own, **{f"{ENTRY[1:]}{k}": v for k, v in entry.items()}}
 
 
 def place(path: str, args: Mapping[str, Any]) -> list[str] | None:
@@ -288,27 +296,65 @@ class GuardrailEngine:
             if cons.if_given:
                 return left_out, "", None
             return None, f"argument {cons.arg!r} missing", None
+        if cons.field is not None:
+            return self._check_entries(cons, args, ctx)
+        return self._check_one(cons, args[cons.arg], cons.arg, args, ctx)
+
+    def _check_entries(
+        self, cons: Constraint, args: dict[str, Any], ctx: ExecutionContext
+    ) -> tuple[bool | None, str, str | None]:
+        """A condition about a field of the entries of a list."""
+        entries, name = args[cons.arg], cons.field
+        if not isinstance(entries, list) or not entries or not all(isinstance(e, dict) for e in entries):
+            return None, f"{cons.arg} has to be a list of objects with at least one in it", None
+        if lacking := [i for i, e in enumerate(entries) if name not in e]:
+            return None, f"{cons.arg}[{lacking[0]}] has no {name!r}", None
+        if cons.total is not None:
+            numbers = [number(e[name]) for e in entries]
+            if any(n is None or n < 0 for n in numbers):
+                # one below zero would hide another that is too large
+                return None, f"the total of {cons.arg}.{name} needs numbers that are not below zero", None
+            total = format(sum((n for n in numbers if n is not None), Decimal(0)), "f")
+            return self._check_one(cons, total, f"the total of {cons.arg}.{name}", args, ctx)
+        own = [_with_entry(args, e) for e in entries]
+        if cons.fact is not None and ENTRY in cons.fact and cons.op in ("lt", "lte", "gt", "gte"):
+            places = [tuple(p) for x in own if (p := place(cons.fact, x)) is not None]
+            if len(set(places)) < len(places):
+                # each would be compared with the whole of what there is
+                return None, f"{cons.arg} names the same entry more than once: put them together", None
+        found = [
+            self._check_one(cons, e[name], f"{cons.arg}[{i}].{name}", x, ctx)
+            for i, (e, x) in enumerate(zip(entries, own, strict=True))
+        ]
+        decides = cons.some is not None  # one that holds decides `some`, one that does not `every`
+        first = next((f for f in found if f[0] is decides), None)
+        return first or next((f for f in found if f[0] is None), found[0])
+
+    def _check_one(
+        self, cons: Constraint, left: Any, name: str, args: dict[str, Any], ctx: ExecutionContext
+    ) -> tuple[bool | None, str, str | None]:
+        """One value against the condition; `name` is what a reason calls it."""
         if cons.fact is not None:
             ok, right = resolve(ctx.facts, cons.fact, args)
             if not ok and (bad := _no_id(cons.fact, args)):
                 return None, bad, None
             if not ok or right is None:
-                why = f"cannot verify {cons.arg} {cons.op} {cons.fact}: fact not observed"
+                why = f"cannot verify {name} {cons.op} {cons.fact}: fact not observed"
                 return None, why, None if ok else cons.fact
         else:
             right = cons.value
         each = cons.op in ("all_in", "not_all_in")
-        if not _comparable(args[cons.arg], cons.op, right):
+        if not _comparable(left, cons.op, right):
             why = "not comparable"
             if each and isinstance(right, list):
-                why = f"{cons.arg} has to be a list of values with at least one in it"
-            return None, f"cannot verify {cons.arg} {cons.op} {cons.fact or right!r}: {why}", None
-        if not _compare(args[cons.arg], cons.op, right):
-            why = f"{cons.arg}={args[cons.arg]!r} violates {cons.op} {right!r}"
+                why = f"{name} has to be a list of values with at least one in it"
+            return None, f"cannot verify {name} {cons.op} {cons.fact or right!r}: {why}", None
+        if not _compare(left, cons.op, right):
+            why = f"{name}={left!r} violates {cons.op} {right!r}"
             if each:  # says which ones, and not who else is known
-                new = ", ".join(repr(v) for v in _others(args[cons.arg], right)[:5])
+                new = ", ".join(repr(v) for v in _others(left, right)[:5])
                 found = f"{new} not" if new else "every entry"
-                why = f"{cons.arg}: {found} in {cons.fact or 'the list of the policy'}"
+                why = f"{name}: {found} in {cons.fact or 'the list of the policy'}"
             why = cons.message or why
             return False, why, None
         return True, "", None

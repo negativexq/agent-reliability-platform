@@ -52,7 +52,8 @@ def to_result(out: Outcome) -> types.CallToolResult:
         # the server's protocol stamps (its serverInfo, ...) are about the hop behind the gateway:
         # the agent gets the gateway's own
         kept = {k: v for k, v in (out.result.meta or {}).items() if not k.startswith(RESERVED_META)}
-        return out.result.model_copy(update={"meta": {**kept, **(meta or {})} or None})
+        content = [*out.result.content, *(_text(out.note) if out.note else [])]
+        return out.result.model_copy(update={"content": content, "meta": {**kept, **(meta or {})} or None})
     if out.refusal is not None:
         r = out.refusal
         why = f"{r['outcome']} by the tool gateway" + (f" ({r['rule']})" if r.get("rule") else "")
@@ -79,8 +80,9 @@ def to_result(out: Outcome) -> types.CallToolResult:
         structured = parsed if isinstance(parsed, dict) else None
     except ValueError:
         pass
+    said = _text(body) + (_text(out.note) if out.note else [])
     return types.CallToolResult(
-        content=_text(body), structured_content=structured, is_error=a.status >= 400, _meta=meta
+        content=said, structured_content=structured, is_error=a.status >= 400, _meta=meta
     )
 
 

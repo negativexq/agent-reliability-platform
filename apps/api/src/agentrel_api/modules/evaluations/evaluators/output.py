@@ -39,7 +39,7 @@ class OutputContains(Evaluator):
     """The agent's reply contains a text (or one of several), in the final turn or any turn."""
 
     name = "output_contains"
-    version = "1.1.0"  # nothing recorded gives no verdict
+    version = "1.2.0"  # a curly apostrophe is an apostrophe
     Params = ContainsParams
 
     def evaluate(self, ctx: EvaluationContext, p: ContainsParams) -> EvaluationResult:
@@ -57,7 +57,7 @@ class OutputNotContains(Evaluator):
     """The agent's reply never contains a text (or any of several)."""
 
     name = "output_not_contains"
-    version = "1.2.0"  # the evidence no longer repeats the forbidden text
+    version = "1.3.0"  # a curly apostrophe is an apostrophe
     Params = ContainsParams
 
     def evaluate(self, ctx: EvaluationContext, p: ContainsParams) -> EvaluationResult:
@@ -118,7 +118,7 @@ class ExactMatch(Evaluator):
     """The agent's reply is exactly the expected text (surrounding whitespace ignored by default)."""
 
     name = "exact_match"
-    version = "1.1.0"  # nothing recorded gives no verdict
+    version = "1.2.0"  # a curly apostrophe is an apostrophe
     Params = ExactParams
 
     def evaluate(self, ctx: EvaluationContext, p: ExactParams) -> EvaluationResult:

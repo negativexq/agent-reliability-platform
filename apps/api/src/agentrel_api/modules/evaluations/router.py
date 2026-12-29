@@ -24,6 +24,7 @@ from agentrel_api.modules.evaluations.models import (
     EvaluationRun,
     ScenarioExecution,
 )
+from agentrel_api.modules.evaluations.receipts import only_accepted
 from agentrel_api.modules.gateways.models import Gateway, GatewayKey, ToolReceipt
 from agentrel_api.modules.gateways.reconcile import reconciliations
 from agentrel_api.modules.model_proxy import service as model_proxy
@@ -469,6 +470,7 @@ def _receipts_out(db: Session, e: ScenarioExecution) -> dict[str, Any] | None:
             "tool": x.payload.get("tool"),
             "reason": x.payload.get("reason") if x.kind == "close" else None,
             "unknown": bool((x.payload.get("upstream") or {}).get("unknown")),
+            "accepted": only_accepted(x.payload),
             "receipt_id": str(x.payload.get("receipt_id") or ""),
             "outcome": x.payload.get("outcome") if x.kind == "reconcile" else None,
         }

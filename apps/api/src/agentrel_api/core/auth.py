@@ -24,6 +24,9 @@ Keys for one use by a person's tools hold less than the person's role:
   held to GET itself and not only to the viewer's role: a new route that changes something is closed to it.
 - An **API key** (`api`) has its member's role. A key is this one unless it was made otherwise.
 
+A read-only, a CI or an `mcp:read` key can also be **held to one agent** (scope `agent:<agent id>` beside
+its use): `core.one_agent`.
+
 None of them can do what a person signs for, whoever they belong to: approve a release, a policy or
 a test, decide an approval, give a verdict, open a console session, or decide who and what is trusted
 (members, keys, gateways, what an environment asks for). Such routes are marked `person=True`.
@@ -49,6 +52,7 @@ from fastapi import Depends, Header, Request, Response
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from agentrel_api.core import one_agent
 from agentrel_api.core.config import get_settings
 from agentrel_api.core.db import get_db, utcnow
 from agentrel_api.core.errors import Forbidden, Unauthorized
@@ -66,6 +70,8 @@ KEY_ENDS_HEADER = "X-AgentRel-Key-Ends"
 TELEMETRY_SCOPE = "telemetry:"
 GATEWAY_SCOPE = "gateway:"
 MODEL_PROXY_SCOPE = "model_proxy:"
+AGENT_SCOPE = "agent:"
+AGENT_USES = ("read", "ci", "mcp:read")  # the uses a key can have that is held to one agent
 # scope -> the highest role the key can use, whatever its member's
 USE_SCOPES = {
     "read": "viewer",
@@ -110,6 +116,14 @@ def model_proxy_agent_of(scopes: list[str] | None) -> UUID | None:
     return None
 
 
+def held_to(scopes: list[str] | None) -> UUID | None:
+    """The one agent the key is for."""
+    for s in scopes or []:
+        if s.startswith(AGENT_SCOPE):
+            return UUID(s.removeprefix(AGENT_SCOPE))
+    return None
+
+
 def use_of(scopes: list[str] | None) -> str | None:
     return next((s for s in scopes or [] if s in USE_SCOPES), None)
 
@@ -133,6 +147,7 @@ class Principal:
     session_id: UUID | None = None  # set when the request came with the console's session cookie
     use: str | None = None  # one of USE_SCOPES; `role` is then already the lower one
     via_mcp: bool = False  # the request is an MCP tool's
+    agent_id: UUID | None = None  # the key is held to this agent (core.one_agent)
     key_ends_at: datetime | None = None  # the key of this request ends, and soon
 
     def has_role(self, minimum: str) -> bool:
@@ -185,6 +200,7 @@ def authenticate(db: Session, raw_key: str, *, via_mcp: bool = False) -> Princip
         model_proxy_agent_of(key.scopes),
         use=use,
         via_mcp=via_mcp,
+        agent_id=held_to(key.scopes),
         key_ends_at=ends,
     )
 
@@ -249,6 +265,11 @@ def get_principal(
         p = authenticate(db, authorization.split(" ", 1)[1].strip(), via_mcp=bool(request.scope.get(VIA_MCP)))
         if p.key_ends_at:  # whoever uses a key is often not who made it, and never looks at the console
             response.headers[KEY_ENDS_HEADER] = p.key_ends_at.isoformat()
+        if p.agent_id is not None:
+            route = getattr(request.scope.get("route"), "path", None)
+            if (request.method, route) not in one_agent.ROUTES:
+                raise Forbidden("this key is held to one agent, and this is not among what it can do")
+            one_agent.hold(db, p.agent_id)
         return p
     token = request.cookies.get(SESSION_COOKIE)
     if not token:

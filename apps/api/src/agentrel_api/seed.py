@@ -12,10 +12,11 @@ from datetime import timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from agentrel_api.core.auth import ROLE_RANK, USE_SCOPES, generate_key, hash_key
+from agentrel_api.core.auth import AGENT_SCOPE, AGENT_USES, ROLE_RANK, USE_SCOPES, generate_key, hash_key
 from agentrel_api.core.config import get_settings
 from agentrel_api.core.db import session_scope, utcnow
 from agentrel_api.core.passwords import hash_password, verify_password
+from agentrel_api.modules.agents.models import Agent
 from agentrel_api.modules.identity.models import ApiKey, Membership, User, Workspace
 
 
@@ -95,10 +96,18 @@ def seed() -> None:
 
 
 def create_key(
-    email: str, role: str, workspace: str = "demo", use: str | None = None, days: int | None = None
+    email: str,
+    role: str,
+    workspace: str = "demo",
+    use: str | None = None,
+    days: int | None = None,
+    agent: str | None = None,
 ) -> None:
     with session_scope() as db:
         ws = ensure_workspace(db, workspace)
+        held = agent and db.scalar(select(Agent.id).where(Agent.workspace_id == ws.id, Agent.slug == agent))
+        if agent and not held:
+            raise SystemExit(f"no agent '{agent}' in workspace '{workspace}'")
         user = ensure_member(db, ws, email, role)
         raw = generate_key()
         db.add(
@@ -108,7 +117,7 @@ def create_key(
                 name=f"cli-{use or role}",
                 prefix=raw[:11],
                 key_hash=hash_key(raw),
-                scopes=[use] if use else ["*"],
+                scopes=[use, *([f"{AGENT_SCOPE}{held}"] if held else [])] if use else ["*"],
                 expires_at=utcnow() + timedelta(days=days) if days else None,
             )
         )
@@ -128,8 +137,11 @@ if __name__ == "__main__":
         help="what the key may do (default: everything, signing included)",
     )
     new.add_argument("--days", type=int, help="days until the key ends (default: until revoked)")
+    new.add_argument("--agent", help=f"hold the key to this agent (with --use {', '.join(AGENT_USES)})")
     args = parser.parse_args()
+    if args.command == "create-key" and args.agent and args.use not in AGENT_USES:
+        parser.error(f"--agent needs --use {', '.join(AGENT_USES)}")
     if args.command == "create-key":
-        create_key(args.email, args.role, args.workspace, args.use, args.days)
+        create_key(args.email, args.role, args.workspace, args.use, args.days, args.agent)
     else:
         seed()

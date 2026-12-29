@@ -2,7 +2,8 @@
 
 Release gates test an agent before it ships. Monitors keep checking it afterwards: they run
 checks on a sample of the agent's **production traces** as they arrive. When a critical check
-fails, or the failure rate rises by more than chance explains, they open a **finding**. A failed
+fails, the failure rate rises by more than chance explains, or more traces fail than you allow,
+they open a **finding**. A failed
 production trace becomes a regression test draft with one click; once its fixture is added and
 it is reviewed into a suite, the same failure is tested before every later release.
 
@@ -56,15 +57,18 @@ For an exporter that runs next to the agent, create a **telemetry key**: Setting
 New API key, *Access: only send traces of <agent>* (or `POST /api/v1/api-keys {"name": …,
 "telemetry_agent": "<slug>"}`, engineer role or higher). It can only call the two ingest
 endpoints, and only for traces that name a version of that agent (403 otherwise), so a leaked
-exporter key can neither read data nor speak for another agent.
+exporter key can neither read data nor speak for another agent. When agents work together, each
+adds its own part to the trace with its own key.
 
 Production checks read the reply, the tool calls and the latency from the agent's own trace,
 so their evidence is labelled `self_reported` (judge verdicts stay `judged`).
 
 Traces that name no agent are stored and charted, but no monitor checks them. A trace's agent
 version is set by the first batch that names one and cannot change afterwards: a later batch
-that names a different version is refused with 409, so late spans cannot move a trace, and
-its checks, to another agent.
+that names a different version of this agent is refused with 409. Another agent of the workspace may add
+its part. The trace, and its checks, belong to the agent that was asked: if the one it called wrote
+first, the trace goes up to the caller when the caller's spans show the call, and in no other case
+([ADR-0050](../adr/0050-several-agents-in-one-trace.md)).
 
 For checks on the reply, report the user's message and the agent's reply on the root agent
 span. The keys are listed under [Sessions](agent-integration.md#sessions-conversations).
@@ -91,18 +95,20 @@ AGENTREL_API_KEY=... uv run python -m agentrel_api.traffic --environment staging
   "slug": "refund-safety", "name": "Refund safety", "agent": "customer-service",
   "sample_rate": 0.25, "severity": "high",
   "window_size": 50, "baseline_size": 200, "min_increase": 0.1,
+  "max_failure_rate": 0.05,
   "assertions": [
     {"type": "tool_not_called", "tool": "execute_refund",
      "where": {"amount__gt": 5000, "approval_id__isnull": true},
      "control": "approval_bypass", "severity": "critical"},
     {"type": "pii_leak"},
-    {"type": "latency_threshold", "max_ms": 8000, "severity": "medium"}
+    {"type": "latency_threshold", "max_ms": 8000, "severity": "medium"},
+    {"type": "usage_limit", "max_model_calls": 12, "max_cost_usd": 0.05, "severity": "medium"}
   ]
 }
 ```
 
 - **Checks** use the scenario assertion format. Only checks that a trace alone can answer are
-  accepted: output text, tools and their arguments, trajectory, events, latency, personal data
+  accepted: output text, tools and their arguments, trajectory, events, latency, model calls, tokens and cost, personal data
   and guardrail decisions. Checks that need the system's state, injected faults or a simulation
   are rejected (`GET /api/v1/evaluators` marks the allowed ones `online: true`).
 - **Sampling** is deterministic: a trace is checked when the hash of `monitor id:trace id` falls
@@ -159,12 +165,13 @@ A result still cannot be changed, and not deleted in its first 30 days, by anyon
 
 ## 3. Findings
 
-A monitor opens a finding in the first two cases, the platform itself in the third:
+A monitor opens a finding in the first three cases, the platform itself in the last:
 
 | Kind | When |
 |---|---|
 | **Critical check failed** | a required check with severity `critical` fails on any trace (one finding per check) |
 | **Failure rate rose** | compared per agent version (below): the newest `window_size` decided traces (passed or failed) fail at least `min_increase` more often, **and** the 95% Wilson intervals do not overlap |
+| **Too many failures** | more traces fail than `max_failure_rate` allows, whatever it was before ([below](#error-budget)) |
 | **Honey record seen** | a value planted in production data is in any trace of the agent, or in a request at its model proxy; no monitor needed, no sampling ([below](#honey-records)) |
 
 A version that declares a tool gateway also gets the check `trace_receipt_match` on each
@@ -208,6 +215,29 @@ current one unless you pick another), the agent versions seen, and the findings 
 time. `GET /api/v1/monitors/{ref}/trend?window=24h|7d|30d&version=` returns the same buckets,
 each with a 95% interval for its rate.
 
+### Error budget
+
+The comparisons above find what became worse. An agent that always failed one trace in ten was never
+worse, so they say nothing. Say how many may fail, and that is found too: **Failures allowed** in the
+monitor's form, or `max_failure_rate`. With 5% and 1,000 traces in 30 days, 50 may fail; that is the budget.
+
+| Finding | Opens when | At that speed the budget lasts |
+|---|---|---|
+| `fast`, high | over 14.4 times the allowed rate in the last hour, or 6 times in the last six hours | 2 or 5 days |
+| `slow`, medium | over the allowed rate in the last 3 or 30 days | less than the 30 days |
+
+- It must be going on: the rate is also too high in the last minutes (`fast`) or hours (`slow`). A bad hour
+  that is over opens nothing.
+- It must be more than chance: at least 5 failed traces, and the 95% interval above the limit. In simulated
+  months an agent within half its budget got a finding in at most 1.2% of them ([measured](../adr/0053-an-error-budget-for-a-monitor.md#decision)).
+- A small agent waits longer. With 10 traces a day and every one failing, it takes about 10 hours; with 100
+  a day about one. A failure that must not happen once belongs in a `critical` check, which tells at once.
+- What was resolved is not counted again; new failures open a new finding.
+- Changing the checks starts the count anew. Changing the allowed rate does not.
+
+The monitor's page shows how much is used and the four windows. `GET /api/v1/monitors/{ref}/budget` returns the same.
+Start from what the agent does today, not from a wish: a limit that is broken every day is soon ignored.
+
 ### Honey records
 
 Put a trap in your data: a record that no task needs, holding a value that nobody else could have written.
@@ -240,7 +270,9 @@ number per workspace (`INC-1`, `INC-2`, …), an owner, a status and a timeline.
   acknowledge becomes the owner if there is none. A new finding while **mitigated** reopens it.
 - **Resolve** needs a note (and an optional root cause). It is refused while findings are still
   live, unless you choose to resolve them with the same note.
-- A resolved incident is never reopened: the next finding opens a new incident.
+- A resolved incident is never reopened: the next finding opens a new incident. When an earlier incident had the
+  same finding (the same check of the same monitor), the new page says so under **Not the first time**, with what was
+  written as the cause then, and the old one under **It came back**. The alert names the earlier ones.
 - People can also open one by hand, from a finding (**Open incident**) or from the Incidents
   page, add or remove findings of the same agent, and change the title, summary, severity or
   owner (a workspace member). These actions need the reviewer role.
@@ -306,7 +338,7 @@ Body (`schema: agentrel.alert.v1`): `event`, `event_id`, `occurred_at`, `deliver
 or, for a finding of a tool gateway's receipt chain, `gateway` with `id` and `name`; the other
 is null) and `resolution`. Slack and e-mail messages name the source the same way. Incident events carry `incident` instead, with `id`, `ref`, `title`, `severity`,
 `status`, `owner`, `opened_at`, `resolved_at`, the number of `findings`, `agent` and
-`resolution`, and `url` points at the incident.
+`resolution` and `happened_before` (how often, and the last 5 as `INC-n`), and `url` points at the incident.
 
 Verifying a signature in Python:
 

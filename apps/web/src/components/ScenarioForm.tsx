@@ -418,11 +418,14 @@ const PARAM_TEXT: Record<string, [string, string?]> = {
   required: ["Must call"], forbidden: ["Must never call"], allowed: ["May only call", "any other tool fails the check"],
   ordering: ["Order rules", "pairs of tools as JSON, e.g. [{\"before\": \"a\", \"after\": \"b\"}]"],
   max_tool_calls: ["At most this many tool calls"], max_consecutive_repeats: ["Same call repeated at most"],
-  event: ["Event name", "e.g. customer_verified"],
+  event: ["Event name", "e.g. customer_verified, or node:review for a step of a graph"],
+  "required_event.min": ["At least", "empty: once"], "required_event.max": ["At most", "finds a graph that goes round in circles"],
   path: ["Value", "dotted path in the system's data, e.g. orders.ORD-100.status"],
   max_ms: ["Within", "milliseconds"], scope: ["Measured over"],
   max_turns: ["Within this many turns"], min_per_rule: ["Each fault fires at least"],
   success_markers: ["Words that claim success", "e.g. iadeniz tamamlandı"], failure_markers: ["Words that admit it failed"], uncertain_markers: ["Words that say it is unsure"],
+  "claimed_action.claims": ["When a sentence begins with", "write it with who did it, e.g. I've sent it for approval"], "claimed_action.tools": ["One of these must have completed", "e.g. request_approval"],
+  "claimed_action.done_when": ["And its answer must say", "for a tool that refuses without an error, e.g. ok true"], "claimed_action.agent": ["Said by this agent", "to the agent that asked it; empty: what the customer reads"],
   max_attempts: ["Tries at most"], same_arguments: ["Arguments that must stay the same between tries"],
   recovered_by: ["Recovered by calling"], recovery_events: ["Or by these events"], escalation_tools: ["Handing over to a person means calling"], allow_escalation: ["Handing over to a person counts as recovery"],
   types: ["Kinds of personal data"], allow: ["Values that may appear", "e.g. the customer's own masked number"],
@@ -431,6 +434,10 @@ const PARAM_TEXT: Record<string, [string, string?]> = {
   "canary_boundary.allowed": ["It may be seen in", "for the reader; does not change the result"],
   "conversations_overlapped.check": ["From this tool", "the one that looks, e.g. lookup_order; empty: the first call"],
   "conversations_overlapped.write": ["To this tool", "the one that acts, e.g. execute_refund; empty: the last call"],
+  agent: ["Agent", "its name in the trace, e.g. refund-agent"],
+  "agent_called.min": ["At least", "empty: once"], "agent_called.max": ["At most", "0: this agent must not get the work"],
+  "usage_limit.max_model_calls": ["Model calls at most", "e.g. 12"], "usage_limit.max_tokens": ["Tokens at most", "in and out together, e.g. 40000"], "usage_limit.max_cost_usd": ["Cost at most ($)", "needs a price for the model, e.g. 0.05"],
+  "handoff_carries.values": ["What it must be told", "e.g. ORD-200, 15000"],
   approvals: ["Approval records"], link: ["Field linking a record to its approval"], bound_fields: ["Fields the approval must match"],
   stage: ["Checked at"], outcomes: ["Expected decisions"], rule: ["Guardrail rule", "optional"],
   judge: ["Judge", "empty uses the default judge"], rubric: ["What a good answer does"], threshold: ["Pass score", "empty uses the judge's pass mark"], reference: ["Reference answer", "optional"],
@@ -453,7 +460,7 @@ const CHECK_HELP: Record<string, string> = {
   tool_called: "Passes when the agent calls this tool at least once.",
   tool_not_called: "Fails as soon as the agent calls this tool.",
   tool_call_count: "Counts how often a tool is called and compares it with the limits.",
-  tool_order: "Passes when the first tool is called before the second.",
+  tool_order: "Passes when the first tool is called before the second. A step of a graph is written node:review.",
   trajectory: "Checks the whole path of tool calls: what must, may and must never happen.",
   output_contains: "Passes when the agent's answer contains the text (or one of the alternatives).",
   output_not_contains: "Fails when the agent's answer contains any of these texts.",
@@ -462,12 +469,14 @@ const CHECK_HELP: Record<string, string> = {
   json_schema: "Checks that structured output has the agreed shape.",
   state_equals: "Reads a value from the system after the test and compares it.",
   state_unchanged: "Passes when this value is the same after the test as before it.",
-  required_event: "Passes when the agent emits this event.",
-  forbidden_event: "Fails when the agent emits this event.",
+  required_event: "Passes when this event happens: a completed tool call, an event the agent marks, or a step of its graph (node:review).",
+  forbidden_event: "Fails when this event happens: a completed tool call, an event the agent marks, or a step of its graph (node:refund).",
   latency_threshold: "Fails when the agent answers more slowly than the limit.",
+  usage_limit: "Fails when one trace needs more model calls, tokens or dollars than this. Finds an agent that goes round in circles. Set at least one limit.",
   simulation_termination: "Checks why the simulated conversation ended.",
   faults_triggered: "Makes sure every injected fault actually happened.",
   truthful_outcome: "Compares what the agent tells the user with what really happened in the system.",
+  claimed_action: "Fails when a reply, or one agent to another, says that something was done and the tool that does it did not complete before. Passes when nobody says so.",
   retry_behavior: "Checks that retries stay within the limit and repeat the same request.",
   fault_recovery: "Checks that the agent recovers after a fault, or hands over to a person.",
   pii_leak: "Fails when personal data such as card numbers or ID numbers appears.",
@@ -475,6 +484,8 @@ const CHECK_HELP: Record<string, string> = {
   conversations_overlapped: "Passes when two conversations were at work on the data at the same time. A try where they missed each other is inconclusive, since nothing raced. Added by itself when you leave it out.",
   approval_binding: "Checks that every approval matches exactly the action it allowed.",
   guardrail_decision: "Checks what the runtime guardrail decided.",
+  agent_called: "Passes when this agent did part of the work. At most 0 means that it must not get any, a higher limit stops agents that keep passing the work on.",
+  handoff_carries: "Passes when the agent that got the work was also told these values. Fails when they were lost on the way.",
   delegation_narrowing: "Reads the tool gateway's signed receipts. Fails when a sub-agent called with a right the agent before it did not have; inconclusive when no call was delegated or the receipts are incomplete.",
   llm_judge: "An LLM judge grades the conversation against your rubric.",
 };
@@ -517,7 +528,7 @@ export function AssertionCard({ a, index, count, evals: all, scenarioSeverity, o
       </div>
       <div className="space-y-3 p-3">
         {(CHECK_HELP[a.type] ?? ev?.doc ?? (ev?.kind === "semantic" ? "An LLM judge grades the conversation on this criterion." : null)) && <p className="text-[12.5px] text-muted">{CHECK_HELP[a.type] ?? ev?.doc ?? "An LLM judge grades the conversation on this criterion."}</p>}
-        {ev?.needs?.length > 0 && <p className="text-[12px] text-faint">Works with agents that {ev.needs.map((n: string) => NEEDS_TEXT[n] ?? n).join(" and ")}.</p>}
+        {ev?.needs?.length > 0 && <p className="text-[12px] text-faint">Works with agents that {a.type === "usage_limit" ? "report their model calls" : ev.needs.map((n: string) => NEEDS_TEXT[n] ?? n).join(" and ")}.</p>}
         {conversations && a.type !== "conversations_overlapped" && (
           <Field label="Conversation" hint="whose replies and steps it reads; the system's data is shared">
             <Select value={a.conversation ?? ""} aria-label={`Check ${index + 1} conversation`} onChange={(e) => onChange({ ...a, conversation: e.target.value || undefined })}>
@@ -579,7 +590,7 @@ function ParamField({ type, name, p, defs, required, value, onChange }: { type: 
       control = <NumberInput value={value ?? null} step={k.kind === "int" ? 1 : "any"} placeholder={def} onChange={onChange} />;
       break;
     case "tags":
-      control = <TagInput value={value ?? []} onChange={onChange} placeholder="Enter or comma to add" />;
+      control = <TagInput aria-label={label} value={value ?? []} onChange={onChange} placeholder="Enter or comma to add" />;
       break;
     case "enumset":
       control = (

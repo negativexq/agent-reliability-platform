@@ -70,10 +70,10 @@ export function NumberInput({ value, onChange, min, max, step, placeholder, clas
 }
 
 /** Percentage field over a 0–1 value: shows 95, stores 0.95. */
-export function PercentInput({ value, onChange, placeholder, "aria-label": ariaLabel }: { value: number | null | undefined; onChange: (v: number | null) => void; placeholder?: string; "aria-label"?: string }) {
+export function PercentInput({ value, onChange, placeholder, min = 0, max = 100, "aria-label": ariaLabel }: { value: number | null | undefined; onChange: (v: number | null) => void; placeholder?: string; min?: number; max?: number; "aria-label"?: string }) {
   return (
     <div className="relative">
-      <NumberInput value={value == null ? null : Math.round(value * 10000) / 100} onChange={(v) => onChange(v == null ? null : Math.round(v * 100) / 10000)} min={0} max={100} placeholder={placeholder} aria-label={ariaLabel} className="pr-7" />
+      <NumberInput value={value == null ? null : Math.round(value * 10000) / 100} onChange={(v) => onChange(v == null ? null : Math.round(v * 100) / 10000)} min={min} max={max} placeholder={placeholder} aria-label={ariaLabel} className="pr-7" />
       <span className="pointer-events-none absolute inset-y-0 right-2.5 grid place-items-center text-[12px] text-faint">%</span>
     </div>
   );
@@ -92,9 +92,9 @@ export function TagInput({ value, onChange, placeholder, suggestions, "aria-labe
   return (
     <div className="flex min-h-8 flex-wrap items-center gap-1 rounded-lg border border-line bg-panel px-1.5 py-1 shadow-[var(--shadow-card)] focus-within:border-info focus-within:ring-3 focus-within:ring-info/15">
       {items.map((t) => (
-        <span key={t} className="mono inline-flex h-6 items-center gap-1 rounded-md bg-subtle pr-1 pl-2 text-[12px]">
+        <span key={t} className="mono inline-flex min-h-6 max-w-full items-center gap-1 rounded-md bg-subtle py-0.5 pr-1 pl-2 text-[12px] [overflow-wrap:anywhere]">
           {t}
-          <button type="button" onClick={() => onChange(items.filter((x) => x !== t))} className="grid h-4 w-4 place-items-center rounded text-faint hover:bg-line hover:text-fg" aria-label={`Remove ${t}`}><XIcon size={10} /></button>
+          <button type="button" onClick={() => onChange(items.filter((x) => x !== t))} className="grid h-4 w-4 shrink-0 place-items-center rounded text-faint hover:bg-line hover:text-fg" aria-label={`Remove ${t}`}><XIcon size={10} /></button>
         </span>
       ))}
       <input

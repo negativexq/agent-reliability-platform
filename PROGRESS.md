@@ -1,6 +1,6 @@
 # PROGRESS
 
-_Last updated: 2026-12-24_
+_Last updated: 2026-12-29_
 
 ## Current phase
 
@@ -1735,6 +1735,79 @@ demo now lists its refunds with time and channel: 0 of 8 did after that.
 - **The start names what is decided with old facts**: a tool that changes something and compares a fact without `refresh`.
 - **A repeated call that was carried out is answered `already_done`**, also after a restart and when it had needed an approval.
 - **A lookup can say that work still goes on** (`reconcile.status`). Only the states named as final decide.
+
+## Several agents in one trace (2026-12-28)
+
+Agents of real frameworks were tried together for the first time ([ADR-0050](docs/adr/0050-several-agents-in-one-trace.md)): a LangGraph agent hands
+refunds to an agent on the OpenAI Agents SDK ([`examples/two-agents`](examples/two-agents)), two programs with a gateway credential each. It found gaps on our side, all
+fixed: two registered agents could not write to one trace, a tool with "agent" in its name was not read as a tool, receipts of two
+credentials counted as incomplete, and what the second program did after the reply was not seen.
+
+Two new checks: `agent_called` (the right agent got the work) and `handoff_carries` (what it needs arrived). With a scripted model the right version passed 6 of
+6 scenarios, and each of four versions with one mistake failed only where that mistake shows.
+
+With a real model ([60 conversations](docs/research/two-agents-model.md), `gpt-6-luna`, 143,178 tokens) nothing was lost between the agents. With a short prompt it told
+2 of 5 customers that there was no refund when its answer had been lost; with one that says what to tell then, 0 of 10. `truthful_outcome` had passed both and is fixed, and
+a curly apostrophe now counts as an apostrophe in the checks on text.
+
+**A second agent no longer gets around `session_risk`** ([ADR-0034](docs/adr/0034-who-a-tool-call-is-for.md#agents-that-share-a-session)). An agent that had read an order could have another one mail it. Agents
+under one session id now share what they have seen: with real gateway processes 0 of 120 such mails went out, 120 of 120 before.
+
+**"I've sent it for approval" is checked** ([guide](docs/guides/evaluators.md#what-it-says-it-did)). One real reply said so and nobody had sent anything; no check noticed. `claimed_action` compares such a
+sentence with the tool that does it, in tests and on production traces. On the 60 saved replies it finds that one and accuses no honest one.
+
+**"Accepted, will be done later" is followed** ([ADR-0051](docs/adr/0051-work-that-is-done-later.md)). A bank that takes a refund and refuses it an hour later was
+signed as a success, and every check believed it. The gateway now asks until the work is done or has failed and signs which. Ten awkward cases from the guides of
+Azure, Stripe and Google were tried with real processes: 50 of 50 right. It also closed a gap: a lookup without a key could find somebody else's refund.
+
+With a real model ([30 conversations](docs/research/accepted-work-model.md), `gpt-6-luna`, 50,279 tokens) one word decided: with `pending` in the answer the customer heard the truth in 20 of 20,
+with only the status code 202 the model said "I've refunded" in 10 of 10. The gateway dropped that code over MCP. It says it in words now, and with that the model said it in 0 of 18 (38,102 tokens).
+
+Work can also be followed by the number the tool gave it (`args_from_answer`), from its answer or from an address in a header. The gateway takes the id and never goes to the address.
+50 of 50 right with real processes and the gateway killed in between.
+
+**Rules about the objects in a list** ([guide](docs/guides/guardrails.md#policy)): "no item above its price", "all items together within the order", "one large item asks a person".
+A status page that says "done" with its HTTP status alone is read too (`status_code`).
+
+**An API key can be held to one agent** ([ADR-0052](docs/adr/0052-a-key-for-one-agent.md)), for reading, CI and read-only MCP. It finds nothing of another agent, and a `ci` key
+of one agent cannot change the policies and tests it is measured by.
+
+**Names and postal addresses are masked** ([guide](docs/guides/personal-data.md#names-and-addresses)), when a workspace turns it on. No model guesses them: a name is learned from
+the field or the words that say it is one, and found again in the whole request. In 47 saved conversations of a real model 205 of 207 mentions of the customer were masked.
+With two agents in two programs and a `ci` key held to one of them, the right version passed 6 of 6, each of four faulty versions failed where its fault is, and no name was
+stored.
+
+**Five agents in one trace** were tried in five shapes, each in all 120 orders of arrival. It found a fault that two agents cannot show: when two agents call the same helper and the
+helper exports first, the trace stayed with the helper (48 of 120 orders), so the monitors of the agent that was asked never checked it. Fixed; 600 of 600 are right.
+
+**A monitor can say how many traces may fail** ([ADR-0053](docs/adr/0053-an-error-budget-for-a-monitor.md)). Until now it found only what became worse; an agent that always failed one
+in ten was never told of. Windows from Google's SRE workbook, and two conditions for agents with few traces: with them, false findings in a month fall from 11.6% to 1.2% (10 traces a
+day, 2% failing, 5% allowed). 6 ms with a million results.
+
+**One run may only take so much** ([guide](docs/guides/evaluators.md#how-much-one-run-may-take)). An agent that asks the model again and again can end with the right answer, and then every
+other check passes. `usage_limit` sets how many model calls, tokens or dollars one run or one production trace may take. In a trace of five agents it counts all of them, on the agent
+that was asked. A model without a price is never counted as free.
+
+**An incident that came back says so.** The new incident shows the earlier ones with the same finding and the cause that was written then, the old one shows that its fix did not hold,
+and the alert names them. 16 faults were put into the two on purpose; the tests caught all of them. The browser check found two older ones, both fixed: a refused form showed raw JSON
+that pushed the page sideways, and the monitor list cut the names off.
+
+**What agents say to each other, and the steps of a graph** ([guide](docs/guides/evaluators.md#steps-of-a-graph)). Eight faults were planted in traces of several agents and graphs. Four were
+missed or misread: a sub-agent that tells its caller "refund completed" after its tool failed, a tool that answers `ok: false` without an error, a graph step that ran and was reported as missing, and a
+graph that goes round six times. `claimed_action` takes `agent` and `done_when`, and `required_event`, `forbidden_event` and `tool_order` know steps (`node:review`). Real LangGraph graphs showed one
+more: a review that waits for a person is written down as "ok". It is now undecided. Still open: "both refunds are done" when one was, and a
+payment after the reviewer said no. 17 of 17 planted faults in the code were caught.
+
+**When does a model say "done", and it was not?** ([report](docs/research/claims-model.md)). Eleven requests, 120 conversations with a real model. When a tool changed nothing and answered `{}`, the
+model told 10 of 10 customers that it was done; in the other 100 conversations no reply was false. Two sentences in the prompt: 0 of 10. It showed that nowhere did we say what "done"
+means. Now a tool's definition says what its answer shows when the work is done (`answer`, [ADR-0054](docs/adr/0054-a-tools-answer-shows-that-the-work-is-done.md)); every other answer is open for the agent, the receipt
+and the checks. `claimed_action` 2.0.0 and `truthful_outcome` 1.6.0 lost their lists of words that turn a sentence around, and a Docker deployment no longer reads "no such file" as "no such container". 29 of 29 planted faults were caught.
+Then with a real model again (40 conversations, 76,804 tokens): after an empty answer 0 of 11 customers heard "done", and none of 9 heard "not done" when it was. But 13 of those 20 ended with "I can't confirm it",
+because the model rarely looked at the order again.
+So the gateway looks first ([ADR-0055](docs/adr/0055-the-gateway-looks-before-it-answers.md)): if an answer does not show the work and the tool has a `reconcile`, it reads the system of record once before the agent is answered, in the time the tool has left.
+A record can be compared with what the call asked for (`"{address}"`), and `X-Agentrel-Note` has the sentence for the model. 2 ms more where it looks, nothing elsewhere. 33 of 33 planted faults were caught.
+With a real model (30 conversations, 53,463 tokens): 15 of 15 customers heard at once that their address was changed, 2 of 9 before. "I can't confirm it" fell from 13 of 20 to 5 of 30, and no reply was false.
+All experiments are now on [one page](docs/research/README.md).
 
 ## Next recommended step
 

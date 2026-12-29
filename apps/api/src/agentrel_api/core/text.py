@@ -3,6 +3,7 @@
 `str.casefold()` alone mishandles Turkish: "TAMAMLANDI".casefold() == "tamamlandi" but the
 Turkish word is "tamamlandı", and "İ".casefold() yields "i" + U+0307. Folding dotted and
 dotless i to plain "i" on both sides makes matching work for Turkish and English text alike.
+A model may write "couldn’t" where a person types "couldn't": both apostrophes are one here.
 """
 
 import json
@@ -12,7 +13,7 @@ import unicodedata
 from typing import Any
 
 _REPLACE = re.compile("[\x00\ud800-\udfff]")
-_TABLE = str.maketrans({"ı": "i", "̇": None})
+_TABLE = str.maketrans({"ı": "i", "̇": None, "’": "'", "‘": "'"})
 
 # Shown as nothing, though Unicode files them under marks and letters: variation selectors (a run of
 # them can spell a text; the two that style an emoji stay) and blank fillers.

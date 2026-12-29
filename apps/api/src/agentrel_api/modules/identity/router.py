@@ -18,6 +18,8 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from agentrel_api.core.auth import (
+    AGENT_SCOPE,
+    AGENT_USES,
     MODEL_PROXY_SCOPE,
     ROLE_RANK,
     SESSION_COOKIE,
@@ -27,6 +29,7 @@ from agentrel_api.core.auth import (
     gateway_of,
     generate_key,
     hash_key,
+    held_to,
     is_full,
     model_proxy_agent_of,
     origin_allowed,
@@ -56,6 +59,7 @@ def key_out(
     agent_id = telemetry_agent_of(k.scopes)
     gateway_id = gateway_of(k.scopes)
     proxy_of = model_proxy_agent_of(k.scopes)
+    only = held_to(k.scopes)
     return {
         "id": k.id,
         "name": k.name,
@@ -63,6 +67,7 @@ def key_out(
         "user": email,
         "telemetry_agent": {"id": agent_id, "slug": agent_slug} if agent_id else None,
         "model_proxy_agent": {"id": proxy_of, "slug": agent_slug} if proxy_of else None,
+        "agent": {"id": only, "slug": agent_slug} if only else None,  # held to it, beside its `use`
         "gateway": {"id": gateway_id, "name": gateway_name} if gateway_id else None,
         "use": use_of(k.scopes),
         "full": is_full(k.scopes),
@@ -302,6 +307,7 @@ def me(p: Principal = Depends(reader), db: Session = Depends(get_db)) -> dict[st
         "workspace_id": p.workspace_id,
         "api_key_id": p.api_key_id,
         "use": p.use,
+        "agent_id": p.agent_id,
         "key_ends_at": p.key_ends_at,
         "session": _session_out(session, p.email, name, p.role)["session"] if session else None,
     }
@@ -439,6 +445,10 @@ def members(p: Principal = Depends(reader), db: Session = Depends(get_db)) -> li
     ]
 
 
+def _agent_of(k: ApiKey) -> UUID | None:
+    return telemetry_agent_of(k.scopes) or model_proxy_agent_of(k.scopes) or held_to(k.scopes)
+
+
 @router.get("/api-keys")
 def list_keys(p: Principal = Depends(reader), db: Session = Depends(get_db)) -> list[dict[str, Any]]:
     q = (
@@ -449,7 +459,7 @@ def list_keys(p: Principal = Depends(reader), db: Session = Depends(get_db)) -> 
     if not p.has_role("admin"):
         q = q.where(ApiKey.user_id == p.user_id)
     rows = db.execute(q.order_by(ApiKey.created_at.desc())).all()
-    ids = {a for k, _ in rows if (a := telemetry_agent_of(k.scopes) or model_proxy_agent_of(k.scopes))}
+    ids = {a for k, _ in rows if (a := _agent_of(k))}
     slugs = dict(db.execute(select(Agent.id, Agent.slug).where(Agent.id.in_(ids))).all()) if ids else {}
     gids = {g for k, _ in rows if (g := gateway_of(k.scopes))}
     named = select(Gateway.id, Gateway.name).where(Gateway.id.in_(gids))
@@ -458,7 +468,7 @@ def list_keys(p: Principal = Depends(reader), db: Session = Depends(get_db)) -> 
         key_out(
             k,
             e,
-            slugs.get(a) if (a := telemetry_agent_of(k.scopes) or model_proxy_agent_of(k.scopes)) else None,
+            slugs.get(a) if (a := _agent_of(k)) else None,
             names.get(g) if (g := gateway_of(k.scopes)) else None,
         )
         for k, e in rows
@@ -484,6 +494,12 @@ class KeyIn(BaseModel):
         "of these can approve a release, decide an approval, sign in, or change members, keys and gateways. "
         "`full` can do all of that in its member's name; only the member can make it",
     )
+    agent: str | None = Field(
+        default=None,
+        min_length=1,
+        description="agent slug or id: the key sees and does only what is about this agent. With the uses "
+        "`read`, `ci` and `mcp:read`",
+    )
     expires_in_days: int | None = Field(default=None, ge=1, le=3650, description="omitted: until revoked")
 
     @model_validator(mode="after")
@@ -492,6 +508,8 @@ class KeyIn(BaseModel):
             raise ValueError("a key has one use: telemetry_agent, model_proxy_agent or use")
         if not (self.telemetry_agent or self.model_proxy_agent or self.use):
             self.use = "api"
+        if self.agent is not None and self.use not in AGENT_USES:
+            raise ValueError(f"only a key with the use {', '.join(AGENT_USES)} can be held to one agent")
         return self
 
 
@@ -515,9 +533,11 @@ def create_key(body: KeyIn, p: Principal = Depends(person), db: Session = Depend
         ("telemetry_agent", TELEMETRY_SCOPE)
         if body.telemetry_agent
         else ("model_proxy_agent", MODEL_PROXY_SCOPE)
+        if body.model_proxy_agent
+        else ("agent", AGENT_SCOPE)
     )
-    if ref := body.telemetry_agent or body.model_proxy_agent:
-        if ROLE_RANK[membership.role] < ROLE_RANK["engineer"]:
+    if ref := body.telemetry_agent or body.model_proxy_agent or body.agent:
+        if not body.agent and ROLE_RANK[membership.role] < ROLE_RANK["engineer"]:
             what = (
                 "a telemetry key sends traces" if body.telemetry_agent else "a model proxy key sends records"
             )
@@ -539,7 +559,8 @@ def create_key(body: KeyIn, p: Principal = Depends(person), db: Session = Depend
         name=body.name,
         prefix=raw[:11],
         key_hash=hash_key(raw),
-        scopes=[f"{scope}{agent.id}"] if agent else ["*" if body.use == "full" else body.use],
+        scopes=(["*" if body.use == "full" else body.use] if body.use else [])
+        + ([f"{scope}{agent.id}"] if agent else []),
         expires_at=utcnow() + timedelta(days=body.expires_in_days) if body.expires_in_days else None,
     )
     db.add(k)

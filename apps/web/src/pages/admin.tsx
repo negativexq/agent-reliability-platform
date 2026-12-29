@@ -436,12 +436,13 @@ function ConnectionForm() {
 /** What a key may do. None but the last can do what a person signs for (core/auth.py). */
 const KEY_USES = [
   { value: "api", option: "The API, by the member's role", short: "API, cannot sign", hint: "For scripts and services. It does what its member's role allows, except what a person signs for: it cannot approve a release, decide an approval, open the console, or change members, keys and gateways." },
-  { value: "read", option: "The API, read only", short: "API, read only", hint: "For a dashboard, a report or a script that only looks. It reads what a viewer can see, for every agent of the workspace, and changes nothing." },
+  { value: "read", option: "The API, read only", short: "API, read only", hint: "For a dashboard, a report or a script that only looks. It reads what a viewer can see and changes nothing." },
   { value: "mcp:read", option: "MCP: read only", short: "MCP, read only", hint: "For a coding agent. It works on the MCP endpoint and opens nothing in the REST API." },
   { value: "mcp:write", option: "MCP: read, and the write tools", short: "MCP, write tools", hint: "For a coding agent you let save scenarios, start runs and handle findings. It works on the MCP endpoints only and can never approve a release." },
   { value: "ci", option: "CI: run evaluations and ask the gate", short: "CI", hint: "For a pipeline. It works as an engineer at most, and can never approve a release, sign in or make keys." },
   { value: "full", option: "Everything, signing included", short: "everything, can sign", hint: "Whoever holds it can approve a release in your name and open the console as you. Keep it to yourself: never give it to an agent, a script or a pipeline." },
 ];
+const AGENT_USES = ["read", "ci", "mcp:read"]; // the uses a key can have that is held to one agent
 const expired = (k: any) => !!k.expires_at && new Date(k.expires_at) <= new Date();
 const endDay = (at: string | number) => new Date(at).toLocaleDateString(LOCALE, { month: "short", day: "numeric", year: "numeric" });
 const timeLeft = (at: string) => {
@@ -481,18 +482,20 @@ function NewKeyButton({ isAdmin }: { isAdmin: boolean }) {
   const [email, setEmail] = useState("");
   // what the key may do: one of KEY_USES, "telemetry:<agent>" or "proxy:<agent>"
   const [use, setUse] = useState("api");
+  const [only, setOnly] = useState(""); // the one agent the key is held to; "": every agent
   // days until the key ends; null: not chosen, so what suits its use
   const [chosenDays, setDays] = useState<string | null>(null);
   const [what, agent] = [use.split(":")[0], use.slice(use.indexOf(":") + 1)];
   // a component that sends records would fall silent on the day its key ends
   const days = chosenDays ?? (what === "telemetry" || what === "proxy" ? "" : "90");
   const oneUse = KEY_USES.find((u) => u.value === use);
+  const holdable = AGENT_USES.includes(use);
   const qc = useQueryClient();
   const members = useQuery({ queryKey: ["members"], queryFn: () => api("/members"), enabled: isAdmin && open });
   const agents = useQuery({ queryKey: ["agents", "key-form"], queryFn: () => api("/agents"), enabled: open });
   const agentRows: any[] = Array.isArray(agents.data) ? agents.data : (agents.data as any)?.items ?? [];
-  const create = useMutation({ meta: { success: "API key created" }, mutationFn: () => post("/api-keys", { name, email: email || null, telemetry_agent: what === "telemetry" ? agent : null, model_proxy_agent: what === "proxy" ? agent : null, use: oneUse?.value ?? null, expires_in_days: days ? Number(days) : null }), onSuccess: () => qc.invalidateQueries({ queryKey: ["api-keys"] }) });
-  const close = () => { setOpen(false); setName(""); setEmail(""); setUse("api"); setDays(null); create.reset(); };
+  const create = useMutation({ meta: { success: "API key created" }, mutationFn: () => post("/api-keys", { name, email: email || null, telemetry_agent: what === "telemetry" ? agent : null, model_proxy_agent: what === "proxy" ? agent : null, use: oneUse?.value ?? null, agent: holdable && only ? only : null, expires_in_days: days ? Number(days) : null }), onSuccess: () => qc.invalidateQueries({ queryKey: ["api-keys"] }) });
+  const close = () => { setOpen(false); setName(""); setEmail(""); setUse("api"); setOnly(""); setDays(null); create.reset(); };
   return (
     <>
       <Button variant="primary" onClick={() => setOpen(true)}>New API key</Button>
@@ -522,6 +525,15 @@ function NewKeyButton({ isAdmin }: { isAdmin: boolean }) {
               {what === "proxy" && <p className="mt-1.5 text-[12px] text-muted">For <span className="mono">agentrel-model-proxy</span> in front of {agent}'s model. It can report what the proxy saw, and nothing else. Keep it from the agent: with it, the agent could report for the proxy.</p>}
               {what === "telemetry" && <p className="mt-1.5 text-[12px] text-muted">This key can send traces that name a version of {agent}, and nothing else: no reading, no other agent.</p>}
             </div>
+            {holdable && agentRows.length > 0 && (
+              <div><Label hint="a leaked key shows no other agent">Agent</Label>
+                <Select aria-label="Agent" value={only} onChange={(e) => setOnly(e.target.value)}>
+                  <option value="">Every agent</option>
+                  {agentRows.map((a: any) => <option key={a.id} value={a.slug}>Only {a.slug}</option>)}
+                </Select>
+                {only && <p className="mt-1.5 text-[12px] text-muted">{use === "ci" ? `It registers versions of ${only}, runs its tests and asks the gate. It cannot write policies, scenarios or test suites, and cannot deploy.` : `It finds nothing of another agent. Policies, and tests that name no agent, stay readable.`}</p>}
+              </div>
+            )}
             <div><Label hint="a leaked key stops by itself">Expires</Label>
               <Select aria-label="Expires" value={days} onChange={(e) => setDays(e.target.value)}>
                 <option value="30">In 30 days</option>
@@ -553,7 +565,7 @@ function ApiKeysTable({ meKeyId }: { meKeyId?: string }) {
         return (
           <div className="overflow-hidden rounded-xl border border-line bg-panel">
             <DataTable data={shown} dense empty="No active keys" columns={[
-              { header: "Name", accessorKey: "name", cell: ({ row }) => <div className="min-w-0"><div className={cx("truncate", row.original.revoked_at ? "text-faint line-through" : "font-medium")} title={row.original.name}>{row.original.name}</div><div className="text-[11.5px] text-faint [overflow-wrap:anywhere]"><span className="mono">{row.original.prefix}…</span>{(row.original.use || row.original.full) && <span title={row.original.full ? "Whoever holds this key can do everything its member can, approving included" : undefined}> · {KEY_USES.find((u) => u.value === (row.original.use ?? "full"))?.short}</span>}{row.original.telemetry_agent && <span> · traces of {row.original.telemetry_agent.slug ?? "a deleted agent"} only</span>}{row.original.model_proxy_agent && <span> · model proxy of {row.original.model_proxy_agent.slug ?? "a deleted agent"} only</span>}{row.original.gateway && <span> · receipts of gateway {row.original.gateway.name ?? "(deleted)"} only</span>}</div><div className="truncate text-[11.5px] text-faint xl:hidden" title={row.original.user}><span className="lg:hidden">{row.original.revoked_at ? "revoked · " : expired(row.original) ? "expired · " : row.original.id === meKeyId ? "your session · " : ""}</span>{row.original.last_used_at ? `used ${ago(row.original.last_used_at)}` : "never used"} · {row.original.user}</div></div> },
+              { header: "Name", accessorKey: "name", cell: ({ row }) => <div className="min-w-0"><div className={cx("truncate", row.original.revoked_at ? "text-faint line-through" : "font-medium")} title={row.original.name}>{row.original.name}</div><div className="text-[11.5px] text-faint [overflow-wrap:anywhere]"><span className="mono">{row.original.prefix}…</span>{(row.original.use || row.original.full) && <span title={row.original.full ? "Whoever holds this key can do everything its member can, approving included" : undefined}> · {KEY_USES.find((u) => u.value === (row.original.use ?? "full"))?.short}</span>}{row.original.agent && <span> · {row.original.agent.slug ?? "a deleted agent"} only</span>}{row.original.telemetry_agent && <span> · traces of {row.original.telemetry_agent.slug ?? "a deleted agent"} only</span>}{row.original.model_proxy_agent && <span> · model proxy of {row.original.model_proxy_agent.slug ?? "a deleted agent"} only</span>}{row.original.gateway && <span> · receipts of gateway {row.original.gateway.name ?? "(deleted)"} only</span>}</div><div className="truncate text-[11.5px] text-faint xl:hidden" title={row.original.user}><span className="lg:hidden">{row.original.revoked_at ? "revoked · " : expired(row.original) ? "expired · " : row.original.id === meKeyId ? "your session · " : ""}</span>{row.original.last_used_at ? `used ${ago(row.original.last_used_at)}` : "never used"} · {row.original.user}</div></div> },
               { header: "Member", accessorKey: "user", meta: { width: "10.5rem", hideBelow: "xl" }, cell: (c) => <span className="block truncate text-muted" title={c.getValue()}>{c.getValue()}</span> },
               { header: "Last used", accessorKey: "last_used_at", meta: { width: "5.75rem", hideBelow: "xl" }, cell: ({ row }) => <span className="text-muted" title={`Created ${dt(row.original.created_at)}`}>{row.original.last_used_at ? ago(row.original.last_used_at) : "never"}</span> },
               { header: "Expires", accessorKey: "expires_at", meta: { width: "7rem", narrow: "6.25rem" }, cell: ({ row }) => <KeyEnd k={row.original} /> },

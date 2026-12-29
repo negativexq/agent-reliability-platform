@@ -178,7 +178,8 @@ class Upstream(_Strict):
     result_digest: Digest | None = None
     attestation: dict[str, Any] | None = None  # the upstream's own signature, if it gives one
     # the gateway sent the call and saw no answer (a timeout, or it stopped mid-call): the call
-    # is on record though its result is not
+    # is on record though its result is not. With a `status` beside it, the tool answered that it accepted
+    # the call and not that it is done (202). A reconcile receipt says what became of either
     unknown: bool = False
     # the server answered and the tool reported a failure (an MCP result with isError): the
     # protocol succeeded, the call did not
@@ -260,9 +261,10 @@ class StartReceipt(_Chained):
 
 
 class ReconcileReceipt(_Chained):
-    """What became of a call whose answer the gateway never saw (`upstream.unknown`), as the
-    system of record told the gateway afterwards. `reconciles` is that call's receipt id;
-    `context` and `tool` are copied from it, so the platform finds it with the trace."""
+    """What became of a call whose answer the gateway never saw, or whose tool only accepted it
+    (`upstream.unknown`), as the system of record told the gateway afterwards. `reconciles` is that
+    call's receipt id; `context` and `tool` are copied from it, so the platform finds it with the
+    trace."""
 
     kind: Literal["reconcile"]
     context: CallContext

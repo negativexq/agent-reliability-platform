@@ -140,8 +140,8 @@ execution: {repeat: 5}
   the reply in its own conversation, and the state is read once when all have ended.
 - State checks see what every conversation wrote. `conversation: <id>` on a check limits the
   replies, tool calls and events it reads to one of them. Checks that read one reply or an order
-  of steps (`output_*`, `exact_match`, `json_schema`, `tool_order`, `truthful_outcome`, LLM judges)
-  need it, unless they read every reply (`turn: -1`).
+  of steps (`output_*`, `exact_match`, `json_schema`, `tool_order`, `truthful_outcome`,
+  `claimed_action`, LLM judges) need it, unless they read every reply (`turn: -1`).
 - A try in which the conversations did not overlap is INCONCLUSIVE: `conversations_overlapped` is
   added when the scenario leaves it out ([evaluators](evaluators.md)). The run shows how many
   tries overlapped.

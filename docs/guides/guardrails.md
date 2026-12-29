@@ -62,7 +62,7 @@ output:
 The tool checks run in this order: allowlist, authentication, argument schema, tenant,
 ownership, constraints, idempotency, rate limit, escalation, session risk, approval. The first failing
 check decides the outcome. Operators: `eq ne lt lte gt gte in not_in`, and for a
-list `all_in not_all_in`.
+list `all_in not_all_in`. For a list of objects a condition also takes `every`, `some` or `total` ([below](#policy)).
 
 **Facts** are values your gateway observed from system-of-record responses. Never fill them
 from planner output. A fact that was not observed makes the check fail closed.
@@ -120,6 +120,34 @@ there are two conditions. `all_in` holds when every entry is known, `not_all_in`
   that knew the attacker.
 - **It does not cover deleting.** An attack that mails data out and then deletes it is only half stopped. Give tools that cannot be undone an `approval`
   without `when`, so that a person always decides.
+
+**A cart, or any list of objects.** `[{id: a, amount: 400}, {id: b, amount: 700}]` is one call with several amounts. Say which field is compared, and
+whether every entry has to pass or one is enough:
+
+```yaml
+  refund_items:
+    arguments:
+      additionalProperties: false
+      properties:
+        order_id: {}
+        items: {items: {additionalProperties: false, properties: {id: {}, amount: {}}}}   # no `Amount` beside `amount`
+    constraints:
+      - {arg: items, every: amount, op: lte, fact: "orders.{order_id}.items.{entry:id}.price"}  # each within its own price
+      - {arg: items, total: amount, op: lte, fact: "orders.{order_id}.refundable"}              # all of them together
+    approval:
+      when: [{arg: items, some: amount, op: gt, value: 5000}]                                   # one large item: a person decides
+      bind: [order_id, items]
+```
+
+- `every` is for `constraints`, `some` for `escalate_when` and `approval`, `total` for all of them. The other way round is refused when the policy is loaded:
+  with `some` in a constraint one good item would let all the others through.
+- `{entry:id}` is the field `id` of the entry that is looked at, so "this new item for that old one" can be said:
+  `{arg: items, every: new_id, op: in, fact: "orders.{order_id}.items.{entry:id}.variants"}`. The observer has to write the items by their id.
+- **Use `total` beside `every`.** Many small entries each pass a limit that they break together.
+- A limit from a fact of the entry refuses the same id twice: two halves would each be compared with the whole price.
+- An entry without the field, an empty list, or an amount below zero in a `total` cannot be told and blocks the call.
+- Two lists that belong together by their position (`items: [a, b]`, `new_items: [x, y]`) cannot be compared. Give the tool one list of pairs.
+- The [Cedar export](../adr/0034-who-a-tool-call-is-for.md) refuses such a policy, and agent contracts generate no case for these conditions.
 
 **Equal** means the same value, however it is written: `5`, `5.0` and `"5"` are one number, for `eq` as for
 `in`. A text counts as a number only when it is written like a plain one. `"007"`, `"+90555"` and `"1e5"` are
@@ -181,6 +209,10 @@ Once a session has both of the first two, a call to a tool in `stops` is refused
 and the reason names the tools that brought them in. A call counts from the moment it is let out. With
 `REQUIRE_APPROVAL` the approval is bound to all arguments of the call. Every tool needs `labels` then; `[]` says
 that none applies. In a dry run, give what the session has seen as `context.session_taint`.
+
+**Several agents at one gateway:** send the same `X-Session-Id` from each of them. What one has read then counts for all, and an agent cannot have another one send
+what it may not. With an id of its own the second agent starts clean. The gateway warns in its log (`works for … in a session in which that one made no call here`) when the token
+shows who handed the work over.
 
 The rule cannot tell an honest e-mail from a leak. [With a real model](../research/real-model-30.md)
 it stopped every confirmation that came after the order was read. Send general information first, and say so in the

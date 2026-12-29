@@ -86,6 +86,21 @@ def test_openinference_tool_span_uses_input_and_output_values():
     )
 
 
+def test_a_tool_with_agent_in_its_name_is_still_a_tool():
+    """The LangChain instrumentation marks it AGENT: a forbidden `contact_agent` would never be seen."""
+    called = {"tool.name": "contact_agent", "input.value": '{"about": "ORD-1"}', "output.value": "ok"}
+    s = _span({"openinference.span.kind": "AGENT", **called})
+    a = s["attributes"]
+    assert (s["kind"], a["tool.arguments"], a["tool.result"], a["tool.status"]) == (
+        "tool",
+        {"about": "ORD-1"},
+        "ok",
+        "completed",
+    )
+    for agent in ({}, {"tool.name": "x", "gen_ai.agent.name": "refund-agent"}):
+        assert _span({"openinference.span.kind": "AGENT", **agent})["kind"] == "agent"
+
+
 def test_native_spans_are_left_alone():
     # explicit kind wins over conventions, and nothing the agent wrote is replaced
     s = _span({"gen_ai.operation.name": "chat", "tool.name": "x"}, kind="tool")

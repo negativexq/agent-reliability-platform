@@ -197,6 +197,28 @@ Sessions/SSO, retention, load tests, backup/restore, on-prem guide.
 - [x] τ²-bench's retail shop behind the guardrail rules, without a model ([what came out](../research/tau2-retail.md))
 - [x] The same shop with a real model: with the whole policy 1 of 12 forbidden requests got through, without four sentences of it 11, with the rules 0 ([what came out](../research/tau2-model.md))
 - [x] Look a fact up under an id with a `#`, `@`, `+` or space in it
+- [x] Policy conditions about a field of the objects in a list, `every`, `some` and `total`: "no item above its price"
 - [x] Policy conditions about the entries of a list, `all_in` and `not_all_in`: "each receiver is known"
 - [x] "Somebody new in `recipients` or in `cc`": conditions joined with or, `approval.when_any`
+- [x] Several agents in one trace: who worked for whom, `agent_called` and `handoff_carries`, two programs on two frameworks ([ADR-0050](../adr/0050-several-agents-in-one-trace.md))
+- [x] Work a tool accepted and does later: followed until it is done or has failed ([ADR-0051](../adr/0051-work-that-is-done-later.md));
+      later: a lookup by an id from the answer, tasks of MCP
+- [x] What one agent has seen goes along when it hands work to another one, under one session id ([ADR-0034](../adr/0034-who-a-tool-call-is-for.md#agents-that-share-a-session))
+- [x] The two-agent example with a real model ([what came out](../research/two-agents-model.md))
+- [x] Names and postal addresses masked where the data says they are such, and wherever the request repeats them
+- [x] A limit on model calls, tokens and cost for one run or one production trace: `usage_limit` ([guide](../guides/evaluators.md#how-much-one-run-may-take))
+- [x] An incident shows the earlier ones with the same finding and how they were solved, and an old one that it came back (ADR-0020)
+- [x] Error budget per monitor: how many traces may fail, and a finding when they are used up too fast (ADR-0053)
+- [x] API keys held to one agent, for reading, CI and read-only MCP (ADR-0052)
+- [x] A status page that says "done" with its HTTP status alone (`status_code`, ADR-0051)
+- [x] Accepted work followed by the number the tool gave it (`args_from_answer`, ADR-0051)
+- [x] What a tool's answer shows when the work is done (`answer`); every other answer is open (ADR-0054)
+- [x] The same with a real model: 0 of 11 say "done" after an empty answer ([what came out](../research/claims-model.md#when-the-gateway-says-so))
+- [x] The gateway looks at the system of record before it answers when the answer does not show the work (ADR-0055): 13 of 20 customers were left not knowing
+- [x] The same with a real model: 15 of 15 heard that it was done, 10 of 15 that it was not ([what came out](../research/claims-model.md#when-the-gateway-looks-first))
+- [x] A tool that only accepts the work, with a real model ([what came out](../research/accepted-work-model.md))
+- [x] "I've sent it for approval" when nobody did: `claimed_action` ([guide](../guides/evaluators.md#what-it-says-it-did))
+- [x] What one agent tells another, an answer that says no without an error (`claimed_action`), and steps of a graph (`node:`) ([guide](../guides/evaluators.md#steps-of-a-graph))
+- [ ] What a step or an agent decided, as a condition: paid only after the reviewer said yes
+- [ ] The judge does not see what a retriever returned: only tool calls are in its evidence. Then retrieval and answer measured apart on public data with human labels
 - [ ] A public benchmark adapter for τ²-bench. Needs a real model for the agent and the user simulator

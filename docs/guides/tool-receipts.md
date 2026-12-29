@@ -104,7 +104,7 @@ gateway:
    aside as `torn-<time>.jsonl` when the gateway starts: it was never flushed whole, so never
    answered nor sent, and the call's intent signs it again.
 
-Every answer carries `X-Agentrel-Receipt` (the receipt id) and `X-Agentrel-Decision`. A refused
+Every answer carries `X-Agentrel-Receipt` (the receipt id) and `X-Agentrel-Decision`. If there is an `X-Agentrel-Note`, [give it to the model](#what-the-answer-shows-when-the-work-is-done) with the answer. A refused
 call is a 403 with `{"error": {"code": "guardrail", "outcome", "rule", "reason"}}`, and is signed
 like any other. `POST /sessions/{id}/close` signs a close receipt with the number of calls the
 gateway saw in the session. A session belongs to one agent credential: another credential
@@ -295,8 +295,8 @@ unlike a stop, can lose the last call. Keep `spool_dir` on a volume.
 
 A call signed as of unknown outcome happened, but nobody knows whether it took effect: the
 upstream's answer never reached the gateway (it timed out, the connection dropped, or the
-gateway stopped). For a tool with `reconcile`, the
-gateway asks the system of record:
+gateway stopped), or it only said that the work [will be done later](#work-that-is-done-later). For a tool with
+`reconcile`, the gateway asks the system of record:
 
 ```yaml
 execute_refund:
@@ -330,16 +330,137 @@ execute_refund:
 
   `field` goes through a list to each entry. A status in `done` is `committed`, one in `failed` (every entry, if
   there are several) is `not_committed` at once. **Any other status decides nothing**, also a missing one or one nobody
-  thought of, however long ago the call was. The gateway asks again each round, and after 15 minutes the
-  platform asks a person (`outcome_unknown`). Without `status`, a record that is there means done.
+  thought of, however long ago the call was. The gateway asks again, the older the call the less often (after a tenth
+  of its age, at most an hour), and in the end the platform asks a person (`outcome_unknown`). Without `status`, a record that is there means done.
 - The reconcile receipt is a receipt in the chain: `reconciles` (the call's receipt id), the
   call's `tool` and `context`, `outcome`, and `lookup` (its tool, status, result digest and,
   if the upstream signs its answers, attestation over the reconcile receipt's id). It is not a
   call: closing receipts do not count it.
 - `/health` reports how many calls are `unresolved`.
+- A call without a value to look it up by (no idempotency key, or an empty one) is not looked up: the lookup would find what others
+  did.
 - **MCP tools can have a `reconcile` too**, and the lookup can be a route or an MCP tool, also of another server. An MCP lookup must
   only read, and the policy has to say so with its `labels`; otherwise the gateway does not start. `found` is a field of the
   tool's structured content, or of its text if that is JSON. A tool that reports an error decides nothing.
+
+### What the answer shows when the work is done
+
+That a tool answered does not say that it did anything. A tool that changed nothing and answered `{}` made a real model tell
+[10 of 10 customers](../research/claims-model.md) that it was done. So say once, for each tool that changes something, what its answer has when the work is done:
+
+```yaml
+tools:
+  change_address:                                     # MCP tools take the same line
+    # upstream, method, path, body …
+    answer: {field: order.address, done: ["{address}"]}               # what the call asked for
+  refund:
+    # …
+    answer: {field: status, done: [completed], failed: [refused]}
+```
+
+This is the gateway's configuration. The policy's [`answer`](guardrails.md#whose-record-came-back) is another thing: whose record came back.
+
+| The answer | The call | What the agent gets |
+|---|---|---|
+| has one of `done` | done | the tool's answer |
+| has one of `failed` | failed, and may be made again | the tool's answer as an error (HTTP 422, or `is_error` over MCP) |
+| anything else: `{}`, a renamed field, two of three | **open** | the tool's answer with HTTP 202, or over MCP with the sentence "its answer does not show that the work is done" |
+
+- Through a list, every entry counts: `field: orders.status` is done when each order is.
+- Values are compared as text: for `ok: true` write `["true"]`. `"{address}"` is what the call gave for `address`.
+- The checks go by it. An open call is not taken for done by `tool_called`, `tool_order` and `claimed_action`, and a failed one counts as failed.
+- **Over HTTP, give the model the header `X-Agentrel-Note` with the answer.** It says in one sentence what the code means, and a model does not see the code. Over MCP the sentence is in the result.
+- Without a `reconcile`, a person is asked about an open call after a day.
+- If the answer has nothing that shows it, let the tool return what it changed. Without `answer` every good answer but a 202 counts as done; the gateway's log names such tools when it starts.
+
+**Better: let the gateway find out.** "I can't confirm it" is true and helps nobody. With a `reconcile` that has a `status`, the gateway reads the system of record once before the agent gets the answer:
+
+```yaml
+  change_address:
+    # …
+    answer: {field: order.address, done: ["{address}"]}
+    reconcile:
+      tool: lookup_order
+      args: {order_id: order_id}
+      found: id
+      status: {field: address, done: ["{address}"]}     # is it the address this call asked for?
+```
+
+| The record shows | What the agent gets |
+|---|---|
+| done | the tool's answer and its own status, with the note "it shows that the work is done" |
+| failed | an error, as above |
+| neither | 202, with the note that the record does not show it yet. It is looked up again later |
+
+- The look takes only what is left of the tool's `timeout_s`. If the record cannot be read in that time, the call stays open, and the note does not speak of a look.
+- An answer that shows the work costs nothing extra. Neither does a 202: the tool says itself that it takes longer.
+- `"{address}"` works in `done` and `failed`. Its value is kept on disk until the call is decided, so it cannot be a `secret_args` argument.
+- A record that shows the wanted state says "done" whoever wrote it. To know about *this* call, look it up by its idempotency key.
+
+Why it is so: [ADR-0054](../adr/0054-a-tools-answer-shows-that-the-work-is-done.md) and [ADR-0055](../adr/0055-the-gateway-looks-before-it-answers.md).
+
+### Work that is done later
+
+Some tools only take the work: "accepted, we will pay it out". That is no yes. With `status` in the tool's `reconcile`, the
+gateway follows a call that was answered with **HTTP 202** until the system of record names a final state, and signs which it
+was. Nothing else to set up.
+
+A tool that says it in other words, such as a payment API with 200 and `pending`, or any MCP tool, also needs its `answer` from above.
+
+```yaml
+answer: {field: status, done: [completed]}                                        # in the call's own answer
+reconcile:
+  tool: find_refund
+  args: {idempotency_key: idempotency_key}
+  found: refunds
+  status: {field: refunds.status, done: [completed], failed: [failed, canceled]}  # in the lookup's answer
+```
+
+**If the tool can be asked only by the number it gave the work**, say where its answer has it:
+
+```yaml
+reconcile:
+  tool: get_job                                     # path: /jobs/{job_id}
+  args_from_answer: {job_id: job.id}                # or header:location, header:operation-location
+  found: id
+  status: {field: status, done: [succeeded], failed: [failed, canceled]}
+```
+
+**If its status page says it only with the HTTP status** (202 while it works, then 200, or a redirect to the result):
+
+```yaml
+reconcile:
+  tool: get_job
+  args_from_answer: {job_id: header:location}
+  status_code: {done: [200, 303], failed: [422]}    # instead of `found` and `status`
+```
+
+A redirect is taken as an answer and not followed. Codes that say nothing about the work cannot be named: 401, 429, 5xx, or 404, because pages of finished work are
+deleted too. Look first whether the page answers 200 while it is still working, or sends you to a login with 302: both would be signed as done.
+
+- Of an address (`https://api.example/v2/jobs/J1000?sig=…`) only the id is taken. The gateway does not go where an answer sends it.
+- If the answer was lost, so was the number, and a person has to look. Prefer `args` with your own key where the tool takes one.
+- **Try the lookup once with a made-up value.** It must find nothing. An API that ignores a parameter it does not know gives everybody's records, and the gateway
+  would sign "took effect" for work of somebody else.
+
+For both ways:
+
+- Every answer that does not say one of `done` is followed. States are compared as text; for `done: true` write `["true"]`.
+- The agent gets the tool's answer. Over MCP, which has no status codes, a sentence is added to a 202: that the tool accepted the call
+  and has not said that it is done. **Over HTTP the sentence is in the header `X-Agentrel-Note`: give it to the model.** With the code alone a real model told the customer
+  "I've refunded" in [10 of 10 conversations](../research/accepted-work-model.md).
+- The receipt has the status and `unknown: true`.
+- If the lookup finds nothing, that is no "no", unlike after a lost answer: the queue may be slow, or the job deleted.
+- Until it is decided, the checks do not take the call for done: `tool_called`, `claimed_action` and a `tool_order` that needs it
+  first are inconclusive. If the work fails, the call counts as failed. `trace_receipt_match` passes then, because the agent reported
+  the answer it got.
+- The console shows *answered, not shown to be done*. After a day (`AGENTREL_ACCEPTED_CALL_GRACE_S`) a person is asked.
+- A tool that answers 202 without a `status` in its `reconcile` is not followed; the gateway's log names it once.
+- A refund that is taken back after it was done is not seen: the gateway stops asking at a final state.
+
+What was tried, and why it is built so: [ADR-0051](../adr/0051-work-that-is-done-later.md).
+
+### What the platform does with it
 
 The platform shows the outcome beside the call: *took effect (reconciled)* or *no effect
 (reconciled)* on the gateway's receipts (the API adds `reconciled` to the call) and in an
@@ -476,8 +597,12 @@ sub-agent and its own scope count for access. Your authorization server has to s
 more than the first agent had. The evaluator [`delegation_narrowing`](evaluators.md#rights-handed-from-agent-to-agent)
 checks whether it did.
 
+An agent that runs as a **program of its own** gets an entry and a credential of its own instead of a place in `delegates`. Its token
+still says who it had its rights from. Send the same `X-Session-Id` from both: limits and idempotency keys are kept for each of the two, and what one has
+seen ([`session_risk`](guardrails.md#what-a-session-has-seen)) counts for the other as well.
+
 With a [`session_risk`](guardrails.md#what-a-session-has-seen) rule in the policy, each receipt also says what
-the session had seen before the call (`session_taint`).
+the session had seen before the call (`session_taint`), the other agents under its id included.
 
 With an [`answer`](guardrails.md#whose-record-came-back) rule, a call can be refused after it was made: the tool
 returned somebody else's record, and the gateway kept it. The receipt says `BLOCK`, the rule in `reason`, and
@@ -718,7 +843,11 @@ tool spans:
 - the execution is **covered** when the closing receipt names as many calls as there are call
   receipts, and the gateway's chain is verified (every receipt from seq 1 present and linked)
   through the trace's last receipt. Receipts that verify one by one behind a missing receipt
-  decide nothing until it arrives; then the trace is checked again.
+  decide nothing until it arrives; then the trace is checked again;
+- when several agents worked in the trace, each with a credential of its own, the gateway kept a session for each,
+  and each needs its own closing receipt. One agent's does not speak for the other;
+- a tool call that asked **another agent** has no receipt, because the gateway signs what that agent did. It is listed
+  as "asked agent" and stays `self_reported`. A tool this gateway has signed before does need one.
 
 The result is a check the platform adds to the execution, `trace_receipt_match`, under the
 control `tool_receipts` (critical, trust `authenticated`):
@@ -804,7 +933,7 @@ like a monitor's:
 | `chain_event` | critical | at once, on a second receipt for a sequence number, a broken link, a checkpoint that disagrees with a stored receipt, or a checkpoint that goes back: newer than the last one but at a lower sequence number (a second gateway signing with the same key, or a lost spool). It is kept but does not move the last checkpoint back |
 | `receipt_gap` | high | receipts missing for longer than `AGENTREL_RECEIPT_GAP_GRACE_S` (default 300) since a later receipt or a checkpoint showed them missing |
 | `checkpoint_missing` | high | no checkpoint for `AGENTREL_CHECKPOINT_MAX_AGE_S` (default 300) from a gateway that has sent them before, or none ever, `AGENTREL_GATEWAY_START_GRACE_S` (default 86400, a day) after it was registered: the agent may be calling its tools without it. One that is not meant to run: revoke its keys |
-| `outcome_unknown` | high | calls of unknown outcome that no reconcile receipt decides `AGENTREL_UNKNOWN_OUTCOME_GRACE_S` (default 900) after they arrived: their route has no `reconcile` lookup, the lookup keeps failing, or the gateway lost its disk. Check them in the system of record |
+| `outcome_unknown` | high | calls of unknown outcome that no reconcile receipt decides `AGENTREL_UNKNOWN_OUTCOME_GRACE_S` (default 900) after they arrived, or `AGENTREL_ACCEPTED_CALL_GRACE_S` (default 86400, a day) for those the tool only accepted: their route has no `reconcile` lookup, the lookup keeps failing, or the gateway lost its disk. Check them in the system of record |
 | `tool_changed` | high | an MCP server describes a tool otherwise than it was [pinned](#over-mcp). The gateway refuses the tool; the finding clears when it is as pinned again |
 | `bypass_possible` | high | the last [try](#no-way-around-it) found a way around the gateway: a tool whose upstream the agent can connect to and which takes calls without the token, or an address it must not reach. It clears when a later try finds none |
 | `sessions_not_shared` | high | two running copies of a gateway do not name the same shared folder in their checkpoints, so a limit per session holds once per copy ([why](../adr/0041-several-gateways-one-session.md)). Also two gateways of one agent that were registered apart, once a session's calls went through both in the last day. It clears when they name the same folder, or when only one is left running |

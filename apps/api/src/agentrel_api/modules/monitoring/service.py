@@ -20,7 +20,8 @@ of it; the older revision stays as evidence and only the newest counts (`current
   `window_size` decided results of a version against the version it replaces (`version`) and
   against its own `baseline_size` before them (`drift`). A rate at least `min_increase`
   higher, with non-overlapping 95% Wilson intervals, opens a regression finding.
-  Inconclusive results are left out of both rates.
+  Inconclusive results are left out of both rates;
+- in the same job, a monitor that says how many traces may fail is held to it (`budget.check`).
 
 Findings stay until a person resolves them, typically by saving a regression test made from
 one of the failed traces (`regression_draft`), so the failure is checked before every release.
@@ -47,7 +48,7 @@ from sqlalchemy.orm import Session, aliased
 from agentrel_api.core.auth import Principal
 from agentrel_api.core.config import get_settings
 from agentrel_api.core.db import session_scope, utcnow
-from agentrel_api.core.errors import Conflict, NotFound, ValidationFailed
+from agentrel_api.core.errors import Conflict, NotFound, ValidationFailed, said
 from agentrel_api.modules.agents.models import Agent, AgentVersion
 from agentrel_api.modules.alerts import service as alerts
 from agentrel_api.modules.audit.service import record
@@ -125,6 +126,9 @@ class MonitorIn(BaseModel):
     window_size: int = Field(default=50, ge=10, le=1000)
     baseline_size: int = Field(default=200, ge=10, le=10000)
     min_increase: float = Field(default=0.1, gt=0, le=1)
+    max_failure_rate: float | None = Field(
+        default=None, ge=0.001, le=0.5, description="the share of checked traces that may fail (error budget)"
+    )
 
     @field_validator("assertions")
     @classmethod
@@ -144,6 +148,7 @@ class MonitorPatch(BaseModel):
     window_size: int | None = Field(default=None, ge=10, le=1000)
     baseline_size: int | None = Field(default=None, ge=10, le=10000)
     min_increase: float | None = Field(default=None, gt=0, le=1)
+    max_failure_rate: float | None = Field(default=None, ge=0.001, le=0.5)  # null: no budget
 
     @field_validator("assertions")
     @classmethod
@@ -158,7 +163,7 @@ def validate_assertions(raw: list[dict[str, Any]]) -> list[dict[str, Any]]:
         try:
             a = Assertion.model_validate(item)
         except ValidationError as exc:
-            raise ValueError(f"check {i + 1}: {exc.errors()[0]['msg']}") from exc
+            raise ValueError(f"check {i + 1}: {said(exc.errors()[0])}") from exc
         if a.type not in ONLINE_EVALUATORS:
             why = (
                 "unknown check"
@@ -173,9 +178,7 @@ def validate_assertions(raw: list[dict[str, Any]]) -> list[dict[str, Any]]:
         except ValidationError as exc:
             err = exc.errors()[0]
             where = ".".join(str(x) for x in err["loc"])
-            raise ValueError(
-                f"check {i + 1} ({a.type}): {where + ': ' if where else ''}{err['msg']}"
-            ) from exc
+            raise ValueError(f"check {i + 1} ({a.type}): {where + ': ' if where else ''}{said(err)}") from exc
         out.append(a.model_dump(exclude_none=True, exclude_defaults=False))
     return out
 
@@ -362,8 +365,9 @@ def _receipts_changed(latest: OnlineEvaluation, receipts: ReceiptEvidence | None
     if before is None:
         return False
     now = _receipt_result(receipts)
-    if (before.get("evidence") or {}).get("reconciled") != (now.evidence or {}).get("reconciled"):
-        return True  # a call of unknown outcome was decided: the tool checks read it now
+    for part in ("reconciled", "accepted"):
+        if (before.get("evidence") or {}).get(part) != (now.evidence or {}).get(part):
+            return True  # a call was decided, or turned out to be only accepted: the tool checks read it
     decided = ("PASS", "FAIL")
     if before.get("status") not in decided:
         return now.status in decided
@@ -402,7 +406,12 @@ def _check_out(
         "required": r.required,
         "status": r.status,
         "trust": evidence_trust(
-            r.evaluator, r.status, source="trace", receipts=receipts, span_id=ev.get("span_id")
+            r.evaluator,
+            r.status,
+            source="trace",
+            receipts=receipts,
+            span_id=ev.get("span_id"),
+            tool=ev.get("tool"),
         ),
         "reason": (r.reason or "")[:500],
         "evidence": small,
@@ -459,7 +468,7 @@ def check_trace(
     are `authenticated` when it holds."""
     ctx = evidence.context(trace, spans)
     if receipts is not None:  # calls of unknown outcome, as the system of record decided them
-        ctx.reconciled = receipts.reconciled
+        ctx.reconciled, ctx.accepted = receipts.reconciled, receipts.accepted
         ctx.tool_receipts = receipts.calls_seen() if receipts.registered else None
     results: list[EvaluationResult] = []
     checks: list[dict[str, Any]] = []
@@ -503,7 +512,7 @@ def handle_trace(job: ClaimedJob) -> None:
         trace = db.scalar(
             select(Trace).where(Trace.workspace_id == m.workspace_id, Trace.trace_id == trace_id)
         )
-        if trace is None or not should_check(m, trace):
+        if trace is None or not should_check(m, trace) or not _is_of(db, m, trace):
             return
         # Two workers can check one trace at once, each on the spans it read. The one that loses
         # the race for a revision reads again and goes on if it saw more spans than the winner
@@ -512,6 +521,13 @@ def handle_trace(job: ClaimedJob) -> None:
             if _check_once(db, m, trace, trace_id):
                 return
         raise RuntimeError(f"could not store a revision of the check of trace {trace_id}")
+
+
+def _is_of(db: Session, m: Monitor, trace: Trace) -> bool:
+    """False for a trace that was another agent's by the time of the check: this one had only been called
+    in it, and wrote its part first (ADR-0050)."""
+    version = db.get(AgentVersion, trace.agent_version_id) if trace.agent_version_id else None
+    return version is None or version.agent_id == m.agent_id
 
 
 def on_trace_exhausted(job: ClaimedJob, error: str) -> None:
@@ -664,10 +680,13 @@ def _queue_comparison(db: Session, m: Monitor, version_id: UUID) -> None:
 
 
 def handle_compare(job: ClaimedJob) -> None:
+    from agentrel_api.modules.monitoring import budget  # it opens findings with this module
+
     with session_scope() as db:
         m = db.get(Monitor, UUID(job.payload["monitor_id"]))
         if m is not None:
             detect_regression(db, m, UUID(job.payload["agent_version_id"]))
+            budget.check(db, m)
 
 
 # ----------------------------------------------------------------------------- findings

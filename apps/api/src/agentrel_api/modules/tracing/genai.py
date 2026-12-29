@@ -110,11 +110,19 @@ def _json_or_text(v: Any) -> Any:
     return v
 
 
+def _openinference_kind(attrs: dict[str, Any]) -> str | None:
+    """The LangChain instrumentation writes AGENT for whatever has "agent" in its name, a tool like
+    `contact_agent` too. It gives only tools a `tool.name`, and that call must not go unseen."""
+    kind = str(attrs.get("openinference.span.kind", "")).upper()
+    if kind == "AGENT" and attrs.get("tool.name") and not attrs.get("gen_ai.agent.name"):
+        kind = "TOOL"
+    return _OPENINFERENCE_KINDS.get(kind)
+
+
 def convention_kind(attrs: dict[str, Any]) -> str | None:
     """The platform span kind implied by OpenInference or GenAI attributes, if any."""
-    oi = attrs.get("openinference.span.kind")
-    if oi is not None and str(oi).upper() in _OPENINFERENCE_KINDS:
-        return _OPENINFERENCE_KINDS[str(oi).upper()]
+    if oi := _openinference_kind(attrs):
+        return oi
     op = attrs.get("gen_ai.operation.name")
     if op is not None and str(op).lower() in _GENAI_OPERATIONS:
         return _GENAI_OPERATIONS[str(op).lower()]
@@ -159,7 +167,7 @@ def enrich(kind: str, status: str, attrs: dict[str, Any]) -> dict[str, Any]:
     out = dict(attrs)
     if kind != "tool":
         return out
-    oi_tool = str(attrs.get("openinference.span.kind", "")).upper() == "TOOL"
+    oi_tool = _openinference_kind(attrs) == "tool"
     sources: dict[str, Any] = {
         "tool.name": _first(attrs, ("gen_ai.tool.name", "ai.toolCall.name")),
         "tool.call_id": _first(attrs, ("gen_ai.tool.call.id", "ai.toolCall.id")),

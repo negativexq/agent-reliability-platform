@@ -84,6 +84,13 @@ joins five shorter runs:
 
 `LLM_MODEL` and `LLM_BASE_URL` choose another model behind an OpenAI Responses API, also a local one.
 
+`claims_model.py` asks when a model says that something was done and it was not: twelve ordinary requests, ten in which something goes wrong, each in its own way.
+It writes the replies shuffled and without their case, to be read first ([report](../../docs/research/claims-model.md), [plan](../../docs/research/claims-model-plan.md)). `--answers` tells the gateway what each answer shows, `--look` also where to look. `--stand-in liar` and `--stand-in honest` try it for free:
+
+```bash
+LLM_API_KEY=... uv run python scripts/perf/claims_model.py --max-tokens 300000 --out /tmp/claims
+```
+
 ## The tool gateway
 
 `gateway.py` measures what a signed receipt costs a tool call: signing, the spool's fsync and
@@ -151,6 +158,9 @@ Results: [docs/research/split-order-note.md](../../docs/research/split-order-not
 17,000 for an order that lists its refunds, `real-model-refresh-listed.json`).
 `fact_refresh.py` measures the same setting with scripted calls, and what it costs in time.
 Results: [docs/research/fact-refresh.md](../../docs/research/fact-refresh.md).
+
+`accepted_model.py` asks a model for a refund that the shop only accepts, and writes down what the customer hears (50,000 tokens; 40,000 for the second run over MCP).
+`--stand-in` is free, `--mcp` sends the calls over MCP. Results: [docs/research/accepted-work-model.md](../../docs/research/accepted-work-model.md).
 
 ## Canaries
 

@@ -386,6 +386,10 @@ def _span_dict(s: Span) -> dict[str, Any]:
         "start_time": s.start_time,
         "end_time": s.end_time,
         "attributes": s.attributes or {},
+        "model": s.model,
+        "input_tokens": s.input_tokens,
+        "output_tokens": s.output_tokens,
+        "cost_usd": s.cost_usd,
     }
 
 

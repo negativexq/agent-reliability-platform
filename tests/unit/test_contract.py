@@ -107,6 +107,24 @@ def test_a_threshold_under_when_any_gets_the_same_cases(tmp_path):
     assert sum("approval.when_any[0] amount gt" in m for m in mutants) == 2  # flipped, and doubled
 
 
+def test_a_rule_about_a_list_of_objects_changes_no_other_case(tmp_path):
+    """No list is made up for it: the coverage says that nothing tests it."""
+    policy = yaml.safe_load((ROOT / "examples/customer-service/src/cs_demo/guardrails.yaml").read_text())
+    tool = policy["tools"]["execute_refund"]
+    tool["arguments"]["properties"]["items"] = {}
+    tool["arguments"]["additionalProperties"] = False
+    small = {"arg": "items", "every": "amount", "op": "lte", "value": 5, "if_given": True}
+    large = {"arg": "items", "some": "amount", "op": "gt", "value": 1, "if_given": True}
+    tool["constraints"] = [small, *tool["constraints"]]
+    tool["escalate_when"] = [large, *tool.get("escalate_when", [])]
+    (tmp_path / "policy.yaml").write_text(yaml.safe_dump(policy, allow_unicode=True))
+    ld = contract.load(_copy(tmp_path, lambda d: d.update(policy=str(tmp_path / "policy.yaml"))))
+    results = contract.run_policy_tests(ld)
+    assert len(results) == 26 and all(r["ok"] for r in results)
+    rows = {r["rule"]: r["generated"] for r in contract.coverage(ld)}
+    assert rows["constraint:items:lte"] == rows["escalate:items"] == 0
+
+
 def test_a_rule_left_out_of_the_contract_has_no_case(tmp_path):
     def drop(d):
         del d["tools"]["execute_refund"]["controls"]["rate_limit"]

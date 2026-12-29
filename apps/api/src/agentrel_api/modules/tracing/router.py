@@ -23,7 +23,15 @@ from agentrel_api.modules.audit.service import record
 from agentrel_api.modules.evaluations.models import EvaluationResult, ScenarioExecution
 from agentrel_api.modules.monitoring import honey
 from agentrel_api.modules.monitoring import service as monitoring
-from agentrel_api.modules.tracing import end_users, metrics, pii_policy, retention, sessions, usage
+from agentrel_api.modules.tracing import (
+    end_users,
+    metrics,
+    ownership,
+    pii_policy,
+    retention,
+    sessions,
+    usage,
+)
 from agentrel_api.modules.tracing import span_cursor as span_cursor_lib
 from agentrel_api.modules.tracing.models import Span, Trace, TraceSession
 from agentrel_api.modules.tracing.normalize import (
@@ -137,8 +145,17 @@ def _reported_version(db: Session, workspace_id: UUID, items: list[dict[str, Any
     return None
 
 
-def _check_telemetry_key(db: Session, p: Principal, trace_id: str, version: UUID | None) -> None:
-    """A telemetry key speaks for one agent: each trace it sends must name a version of it."""
+def _check_telemetry_key(
+    db: Session,
+    p: Principal,
+    trace_id: str,
+    version: UUID | None,
+    items: list[dict[str, Any]],
+    foreign: bool,
+) -> None:
+    """A telemetry key speaks for one agent: each trace it sends must name a version of it, and no span
+    another registered agent. In a trace of another agent (`foreign`) every span must say that it is this
+    agent's."""
     agent = db.get(Agent, p.telemetry_agent_id)
     slug = agent.slug if agent else str(p.telemetry_agent_id)
     owner = db.scalar(select(AgentVersion.agent_id).where(AgentVersion.id == version)) if version else None
@@ -146,6 +163,19 @@ def _check_telemetry_key(db: Session, p: Principal, trace_id: str, version: UUID
         raise Forbidden(
             f"trace {trace_id}: a telemetry key of agent '{slug}' only sends traces that name a version "
             f"of '{slug}' (agent_version_id, or service.name and service.version)"
+        )
+    others = {(s.get("attributes") or {}).get("service.name") for s in items} - {slug}
+    if others and (
+        foreign
+        or db.scalar(
+            select(Agent.id)
+            .where(Agent.workspace_id == p.workspace_id, Agent.slug.in_({str(o) for o in others}))
+            .limit(1)
+        )
+    ):
+        raise Forbidden(
+            f"trace {trace_id}: a telemetry key of agent '{slug}' sends no spans in the name of another "
+            f"agent, and into another agent's trace only spans with service.name '{slug}'"
         )
 
 
@@ -227,18 +257,24 @@ def _store(
                 Span.workspace_id == p.workspace_id, Span.trace_id == trace_id
             )
         ).one()
-        # A trace's agent version is set once, by the first batch that names it; later spans
-        # (a late export, a retry) cannot move the trace, and its checks, to another version.
+        # A trace's agent version is set by the first batch that names it; later spans (a late export,
+        # a retry) cannot move the trace, and its checks, to another version of that agent. Another
+        # agent may add its part. The trace is of the one that was asked, which often writes last.
         named = agent_version_id or _reported_version(db, p.workspace_id, items)
         pinned = existing.agent_version_id
+        version, foreign = pinned or named, False
         if pinned and named and named != pinned:
-            raise Conflict(
-                f"trace {trace_id} already belongs to agent version {pinned}; "
-                f"spans naming agent version {named} were refused"
-            )
-        version = pinned or named
+            if ownership.same_agent(db, pinned, named):
+                raise Conflict(
+                    f"trace {trace_id} already belongs to agent version {pinned}; "
+                    f"spans naming agent version {named} were refused"
+                )
+            foreign = True
+        if pinned and (foreign or ownership.called_by_another(db, p.workspace_id, trace_id, items)):
+            version = ownership.asked(db, p.workspace_id, trace_id, pinned)
+            foreign = foreign or version != pinned
         if p.telemetry_agent_id is not None:
-            _check_telemetry_key(db, p, trace_id, version)
+            _check_telemetry_key(db, p, trace_id, named or version, items, foreign)
         existing.span_count, existing.started_at, existing.ended_at = stats
         existing.agent_version_id = version
         existing.revision = revision
@@ -260,7 +296,7 @@ def _store(
             db.flush()
             touched_sessions.update(x for x in (before, trace.session_id) if x)
             honey.on_ingest(
-                db, trace, items, named_now=not created and pinned is None and version is not None
+                db, trace, items, named_now=not created and version is not None and version != pinned
             )
         stored.append((trace_id, version))
     if refused and not stored:
@@ -806,6 +842,8 @@ def delete_traces_of(
     traces that hold only the masked form of the id: they may be this person's or another's, and stay."""
     policy = pii_policy.load(db, p.workspace_id)
     named = body.user_id or body.session_id or ""
+    if body.user_id is not None:  # an agent may send the person's name as the id
+        policy = policy.knowing({"full_name": named})
     masked = str(mask_pii(named, policy=policy))
     if re.search(end_users.MASKED, named):
         raise ValidationFailed("this is a masked id: other people share it, so nothing was deleted")

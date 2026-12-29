@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
+from agentrel_api.core import one_agent
 from agentrel_api.core.auth import Principal, reader, require, writer
 from agentrel_api.core.db import get_db
 from agentrel_api.core.errors import NotFound
@@ -269,7 +270,8 @@ def components(release_id: UUID, db: Session = Depends(get_db), p: Principal = D
 @router.post("/releases/{release_id}/evaluate")
 def evaluate(release_id: UUID, db: Session = Depends(get_db), p: Principal = Depends(writer)):
     rel = service.get_release(db, p, release_id)
-    return decision_out(service.evaluate_release(db, p, rel))
+    with one_agent.seeing_all(db):  # the same decision, whatever the key may see
+        return decision_out(service.evaluate_release(db, p, rel))
 
 
 @router.post("/releases/{release_id}/reviews")

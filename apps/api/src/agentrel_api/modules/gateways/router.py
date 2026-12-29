@@ -712,7 +712,12 @@ def ingest(
                     _check_receipt(db, g, agent, m)
                     out["status"] = _store_receipt(db, g, opened, envelope, now)
                     out.update(receipt_id=str(m.receipt_id), seq=m.seq)
-                    if isinstance(m, rc.CallReceipt) and m.upstream.unknown and out["status"] == "accepted":
+                    if (
+                        isinstance(m, rc.CallReceipt)
+                        and m.upstream.unknown
+                        and m.upstream.status is None  # an accepted call has a day: the regular sweep sees it
+                        and out["status"] == "accepted"
+                    ):
                         unknown += 1
                     if m.context.trace_id:
                         traces[m.context.trace_id] = max(m.seq, traces.get(m.context.trace_id, 0))

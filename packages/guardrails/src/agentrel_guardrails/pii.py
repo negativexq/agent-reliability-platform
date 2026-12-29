@@ -7,8 +7,8 @@ validated detectors are *high confidence*; email and phone are pattern-only.
 Digits inside an identifier (a UUID, or a hex token such as a digest or a trace id) are never
 taken for a card, national id or phone number: ids must survive masking and still parse.
 
-This is not a replacement for a full PII/NER service (e.g. Microsoft Presidio): names,
-addresses and free-form identifiers are not detected.
+Names and addresses (`people.py`) are found on request, where the data says that they are such. This is
+not a replacement for a full PII/NER service (e.g. Microsoft Presidio).
 """
 
 import bisect
@@ -17,8 +17,12 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
+from agentrel_guardrails import people
+from agentrel_guardrails.people import PEOPLE_TYPES
+
 PII_TYPES = ("credit_card", "tr_national_id", "iban", "email", "phone")
 HIGH_CONFIDENCE = frozenset({"credit_card", "tr_national_id", "iban"})
+ALL_TYPES = (*PII_TYPES, *PEOPLE_TYPES)  # the last two only where somebody asks for them by name
 
 # What people put between groups of digits: spaces (also the ones that do not break), dots, dashes.
 _GAP = r"[ \t\u00a0\u2007\u202f._\u2013-]"
@@ -135,11 +139,15 @@ def _preview(kind: str, raw: str) -> str:
 
 
 def detect(
-    text: str, types: Sequence[str] | None = None, extra: Sequence[tuple[str, Finder]] = ()
+    text: str,
+    types: Sequence[str] | None = None,
+    extra: Sequence[tuple[str, Finder]] = (),
+    known: people.Known | None = None,
 ) -> list[PiiMatch]:
     """All PII matches in `text` (non-overlapping, ordered by position). `extra` adds custom
     rules, `(name, compiled pattern)`, checked after the built-in types; a custom match's
-    preview is its tag, `[NAME]`, since its format says nothing about what may be shown."""
+    preview is its tag, `[NAME]`, since its format says nothing about what may be shown. `known`
+    holds the names and addresses that the rest of the payload gave away (`people.learn`)."""
     if not text:
         return []
     wanted = set(types or PII_TYPES)
@@ -186,6 +194,10 @@ def detect(
     if "phone" in wanted:
         for m in _PHONE.finditer(text):
             add("phone", m.start(), m.end())
+    if wanted & set(PEOPLE_TYPES):
+        for kind, start, end in people.find(text, known):
+            if kind in wanted:
+                add(kind, start, end, f"[{kind.upper()}]")
     for name, finder in extra:
         for custom in finder.finditer(text):
             add(name, custom.start(), custom.end(), f"[{name.upper()}]")
@@ -193,10 +205,13 @@ def detect(
 
 
 def mask(
-    text: str, types: Sequence[str] | None = None, extra: Sequence[tuple[str, Finder]] = ()
+    text: str,
+    types: Sequence[str] | None = None,
+    extra: Sequence[tuple[str, Finder]] = (),
+    known: people.Known | None = None,
 ) -> tuple[str, list[PiiMatch]]:
     """Replaces every detected value with its masked preview. Returns (masked text, matches)."""
-    matches = detect(text, types, extra)
+    matches = detect(text, types, extra, known)
     if not matches:
         return text, []
     out, pos = [], 0

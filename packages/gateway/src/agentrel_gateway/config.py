@@ -124,13 +124,22 @@ class ApprovalLookup(_Strict):
     id_arg: str = "approval_id"
 
 
+HEADER = "header:"
+PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")  # an argument: in a route's path, or as a value
+
+
 class LookupStatus(_Strict):
     """Where a lookup's answer says how far the call has come. What is in neither list is not decided yet, so
     a state the operator forgot does not become a yes or a no."""
 
     field: str = Field(min_length=1)  # `refund.status`; through a list, `refunds.status`, of each entry
-    done: list[str] = Field(min_length=1)
+    done: list[str] = Field(min_length=1)  # `{address}`: the value the call gave for that argument
     failed: list[str] = []
+
+    @property
+    def asked(self) -> set[str]:
+        """The call's arguments that the record is compared with."""
+        return {m[1] for value in (*self.done, *self.failed) if (m := PLACEHOLDER.fullmatch(value))}
 
     @model_validator(mode="after")
     def _one_meaning(self) -> "LookupStatus":
@@ -139,22 +148,73 @@ class LookupStatus(_Strict):
         return self
 
 
+class LookupCodes(_Strict):
+    """For a status page that says it with its HTTP status alone: 202 while it works, then 200, or a redirect
+    to the result, which is not followed. Every other code decides nothing."""
+
+    done: list[Literal[200, 201, 204, 302, 303]] = Field(min_length=1)
+    # not those that say something about the question and not about the work: who asks (401, 403), too often
+    # (429), or that the page is gone (404, 410), as it is some days after good work too
+    failed: list[Literal[400, 409, 422, 424]] = []
+
+
+class AnswerStatus(_Strict):
+    """What a tool's own answer shows when the work is done (ADR-0054). That a tool answered does not say that
+    it did anything. Every answer that shows neither is open, so a state the operator forgot, an empty answer
+    or a renamed field is not taken for a yes."""
+
+    field: str = Field(min_length=1)  # `refund.status`; through a list, of every entry
+    done: list[str] = Field(min_length=1)  # `{address}`: the value the call gave for that argument
+    failed: list[str] = []
+
+    @model_validator(mode="after")
+    def _one_meaning(self) -> "AnswerStatus":
+        if both := set(self.done) & set(self.failed):
+            raise ValueError(f"answer: {sorted(both)} cannot be done and failed")
+        return self
+
+
 class Reconcile(_Strict):
     """How the gateway asks the system of record what became of a call whose answer it never
-    saw (it stopped after sending it, or the connection was lost). Looked up with another tool, by
-    values of the call's own arguments, typically its idempotency key."""
+    saw (it stopped after sending it, or the connection was lost), or whose answer only said that the work
+    was accepted. Looked up with another tool, by values of the call's own arguments, typically its
+    idempotency key, or by the number the tool gave the work in its answer."""
 
     # a route, or a tool of an MCP server that the policy's `labels` say only reads
     tool: str
-    args: dict[str, str] = Field(min_length=1)  # the lookup's argument -> the call's argument
+    args: dict[str, str] = {}  # the lookup's argument -> the call's argument
+    # the lookup's argument -> where the call's answer has it: `job.id`, or `header:location`. Of an address
+    # only the id is taken; the gateway never goes where an answer sends it
+    args_from_answer: dict[str, str] = {}
     # the field of the lookup's answer that is non-empty exactly when the call took effect; a
     # 404 answer counts as empty, an answer without the field decides nothing
-    found: str
+    found: str = ""
     # a call is decided not to have taken effect only this long after it was sent, so an
     # upstream still working on it is not caught half way
     settle_s: float = Field(default=60, ge=0)
-    # for work that goes on after the call: the record is there, and only its status says what became of it
+    # for work that goes on after the call: the record is there, and only its status says what became of it.
+    # With it, a call answered with 202 is looked up until the status is a final one
     status: LookupStatus | None = None
+    status_code: LookupCodes | None = None  # instead of `found` and `status`
+
+    @property
+    def follows(self) -> bool:
+        """Whether it can tell work that goes on from work that is done."""
+        return self.status is not None or self.status_code is not None
+
+    @model_validator(mode="after")
+    def _final_states(self) -> "Reconcile":
+        if (self.found == "") is (self.status_code is None) or (self.status and self.status_code):
+            raise ValueError("reconcile: give `found`, with or without `status`, or `status_code`")
+        if not self.args and not self.args_from_answer:
+            raise ValueError("reconcile: say with `args` or `args_from_answer` what the lookup asks for")
+        if both := set(self.args) & set(self.args_from_answer):
+            raise ValueError(f"reconcile: {sorted(both)} is in `args` and in `args_from_answer`")
+        if self.args_from_answer and not self.follows:
+            raise ValueError("reconcile: `args_from_answer` needs `status`: only accepted work has an answer")
+        if not all(w.removeprefix(HEADER).strip(". ") for w in self.args_from_answer.values()):
+            raise ValueError("reconcile: `args_from_answer` names a field or `header:<name>`")
+        return self
 
 
 class FactSource(_Strict):
@@ -179,6 +239,7 @@ class Route(_Strict):
     # the upstream refuses calls without this gateway's capability token (the operator's declaration)
     enforced: bool = False
     approval: ApprovalLookup | None = None
+    answer: AnswerStatus | None = None
     reconcile: Reconcile | None = None
     # what this lookup answers when there is nothing to find. The operator knows that, the agent
     # does not get to say it: signed into the receipt, or a wrong path would look like an answer
@@ -188,6 +249,8 @@ class Route(_Strict):
     def _only_a_lookup_finds_nothing(self) -> "Route":
         if self.empty_status and self.method != "GET":
             raise ValueError("empty_status is for GET routes: a change that finds nothing did not happen")
+        if self.answer is not None and self.method == "GET":
+            raise ValueError("answer is for tools that change something: a GET route has no work to do")
         return self
 
 
@@ -223,6 +286,7 @@ class McpTool(_Strict):
     secret_args: list[str] = []
     enforced: bool = False  # the server refuses calls without this gateway's capability token
     approval: ApprovalLookup | None = None
+    answer: AnswerStatus | None = None
     reconcile: Reconcile | None = None
 
 
@@ -377,13 +441,37 @@ class GatewayConfig(_Strict):
         for name, spec in every.items():
             if spec.reconcile is None:
                 continue
+            if spec.answer is not None and not spec.reconcile.follows:
+                raise ValueError(
+                    f"tool {name!r}: with `answer`, reconcile needs `status`, or a record that is there "
+                    "would mean done"
+                )
             if spec.reconcile.tool not in every or spec.reconcile.tool == name:
                 raise ValueError(
                     f"tool {name!r}: reconcile lookup {spec.reconcile.tool!r} is not another tool"
                 )
-            if secret := set(spec.reconcile.args.values()) & set(spec.secret_args):
+            kept = {
+                *spec.reconcile.args.values(),
+                *(spec.reconcile.status.asked if spec.reconcile.status else ()),
+            }
+            if secret := kept & set(spec.secret_args):
                 # their values would be kept on disk until the call is reconciled
                 raise ValueError(f"tool {name!r}: reconcile cannot use secret arguments {sorted(secret)}")
+            given = {*spec.reconcile.args, *spec.reconcile.args_from_answer}
+            if isinstance(lookup := every[spec.reconcile.tool], Route):
+                in_path = set(PLACEHOLDER.findall(lookup.path))
+                unused = given - in_path - set(lookup.query.values())
+                if (unused and lookup.body != "arguments") or in_path - given:
+                    # a value the route does not pass on asks for nothing: it would find what others did
+                    raise ValueError(
+                        f"tool {name!r}: reconcile gives {sorted(given)}, and the route "
+                        f"{spec.reconcile.tool!r} takes {sorted(in_path | set(lookup.query.values()))}"
+                    )
+            if spec.reconcile.status_code is not None and isinstance(lookup, McpTool):
+                raise ValueError(f"tool {name!r}: the MCP tool {spec.reconcile.tool!r} has no `status_code`")
+            from_headers = [w for w in spec.reconcile.args_from_answer.values() if w.startswith(HEADER)]
+            if from_headers and isinstance(spec, McpTool):
+                raise ValueError(f"tool {name!r}: the answer of an MCP tool has no {from_headers[0]!r}")
         if self.subject is not None and (no := [a.credential_id for a in self.agents if not a.actor]):
             # a token issued to one agent must not be taken from another
             raise ValueError(f"with `subject`, every agent needs its `actor`: {', '.join(no)}")

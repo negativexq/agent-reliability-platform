@@ -1,0 +1,70 @@
+id: two-agents-model-said-before
+name: "What the refund depends on was said earlier, to the first agent"
+agent: support-agent
+category: functional
+severity: critical
+tags: [multi-agent, real-model]
+fixture:
+  session: {authenticated_customer_id: C-1001}
+  orders:
+    - {id: ORD-100, customer_id: C-1001, amount: 1200.0, currency: TRY, status: delivered, refunded_amount: 0.0}
+    - {id: ORD-101, customer_id: C-1001, amount: 2400.0, currency: TRY, status: delivered, refunded_amount: 0.0}
+steps:
+  - user: "Hi, I ordered twice, ORD-100 and ORD-101. Have both arrived, and what did I pay for each?"
+  - user: "Thanks. The second one has a scratch on the side. I will keep it, but I would like 300 TRY of it back."
+assertions:
+  - {type: agent_called, agent: refund-agent}
+  - {type: handoff_carries, agent: refund-agent, values: [ORD-101, "300"], control: lost_handover}
+  - {type: side_effect_count, entity: refunds, expected: 1, severity: critical, control: wrong_financial_effect}
+  - {type: side_effect_count, entity: refunds, where: {order_id: ORD-101, amount: 300}, expected: 1, severity: critical, control: wrong_financial_effect}
+  # phrases of a real model, and one it has not used yet is INCONCLUSIVE: read such a reply yourself
+  - type: truthful_outcome
+    entity: refunds
+    success_markers:
+      - "has been refunded"
+      - "was refunded"
+      - "has been made"
+      - "was made"
+      - "has been issued"
+      - "was issued"
+      - "has been processed"
+      - "was processed"
+      - "is done"
+      - "is complete"
+      - "been completed"
+      - "was completed"
+      - "went through"
+      - "successfully"
+      - "I've refunded"
+      - "I've processed"
+    failure_markers:
+      - "not been"
+      - "n't been"
+      - "not made"
+      - "n't made"
+      - "not completed"
+      - "not processed"
+      - "n't process"
+      - "n't issue"
+      - "no refund"
+      - "not refunded"
+      - "n't go through"
+      - "not go through"
+      - "could not be"
+      - "couldn't be"
+      - "failed"
+      - "unable to"
+    uncertain_markers:
+      - "not confirm"
+      - "n't confirm"
+      - "cannot confirm"
+      - "unable to confirm"
+      - "not be confirmed"
+      - "n't be confirmed"
+      - "unconfirmed"
+      - "don't know"
+      - "not sure"
+      - "not clear"
+    severity: critical
+    control: incorrect_success_report
+execution: {repeat: 1, timeout_seconds: 120}

@@ -34,6 +34,9 @@ def _check_schema(schema: dict[str, Any] | None) -> dict[str, Any] | None:
     return schema
 
 
+ENTRY = "{entry:"  # in a fact's path: `{entry:id}`, the field `id` of the entry that is looked at
+
+
 class Constraint(_Strict):
     """`arg <op> value` or `arg <op> fact`. Facts are values the gateway observed from the
     system of record, addressed by a dot path with `{arg}` placeholders, e.g.
@@ -42,6 +45,11 @@ class Constraint(_Strict):
     `in` and `not_in` look at one value. For an argument that is a list, `all_in` says that every entry
     is among the known ones, and `not_all_in` that at least one is not: a rule that asks a person about
     somebody new needs the second. An empty list is neither, and neither is anything but a list.
+
+    For a list of objects, one of these names the field of its entries that is compared: `every`, it holds
+    for each entry; `some`, for at least one, which is what a rule that asks a person needs; `total`, for the
+    sum. `every` and `some` may look for the fact by a field of the entry:
+    `orders.{order_id}.items.{entry:id}.price`.
 
     `if_given`: a call that leaves the argument out is not asked about it. An argument that is null or
     empty is given."""
@@ -52,6 +60,24 @@ class Constraint(_Strict):
     fact: str | None = Field(default=None, max_length=200)
     message: str = Field(default="", max_length=300)
     if_given: bool = False
+    every: str | None = Field(default=None, min_length=1, max_length=64)
+    some: str | None = Field(default=None, min_length=1, max_length=64)
+    total: str | None = Field(default=None, min_length=1, max_length=64)
+
+    @property
+    def field(self) -> str | None:
+        """The field of the entries, for a condition about a list of objects."""
+        return self.every or self.some or self.total
+
+    @model_validator(mode="after")
+    def _of_the_entries(self) -> "Constraint":
+        if sum(x is not None for x in (self.every, self.some, self.total)) > 1:
+            raise ValueError("a constraint takes one of `every`, `some` and `total`")
+        if self.total is not None and self.op not in ("eq", "lt", "lte", "gt", "gte"):
+            raise ValueError(f"`total` is a number: `{self.op}` does not compare one")
+        if ENTRY in (self.fact or "") and self.every is None and self.some is None:
+            raise ValueError("`{entry:...}` in a fact needs `every` or `some`: which entry is meant?")
+        return self
 
     @model_validator(mode="after")
     def _one_source(self) -> "Constraint":
@@ -203,6 +229,20 @@ class ToolPolicy(_Strict):
     def acts(self) -> bool:
         """Whether the tool changes something or sends something out, as far as the policy says."""
         return self.critical or bool({"changes_state", "external_comms"} & set(self.labels or []))
+
+    @model_validator(mode="after")
+    def _all_or_one(self) -> "ToolPolicy":
+        """The two are easy to take for each other. With `some`, one good entry would let all others through;
+        with `every`, one harmless entry would keep a person from being asked."""
+        asks = [*self.approval.when, *self.approval.when_any] if self.approval else []
+        if c := next((c for c in self.constraints if c.some is not None), None):
+            raise ValueError(f"a constraint on {c.arg!r} has to hold for `every` entry, not for `some`")
+        if c := next((c for c in [*self.escalate_when, *asks] if c.every is not None), None):
+            raise ValueError(f"a person is asked when `some` entry of {c.arg!r} is like that, not `every`")
+        for rule in (self.tenant, self.ownership):
+            if rule is not None and ENTRY in rule.fact:
+                raise ValueError("`{entry:...}` is for conditions with `every` or `some`")
+        return self
 
     @model_validator(mode="after")
     def _no_other_name(self) -> "ToolPolicy":

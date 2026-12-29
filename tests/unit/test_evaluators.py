@@ -270,3 +270,12 @@ def test_two_long_account_numbers_are_not_one():
     for to in (ACCOUNT, str(ACCOUNT)):
         assert (called(to, {"to": ACCOUNT}), called(to, {"to": NEXT})) == ("FAIL", "PASS")
         assert (called(to, {"to__gte": NEXT}), called(to, {"to__lt": NEXT})) == ("PASS", "FAIL")
+
+
+def test_a_curly_apostrophe_is_an_apostrophe():
+    said = ctx(outputs=("I couldn’t process the refund.",))
+    assert run({"type": "output_contains", "text": "couldn't process"}, said).status == "PASS"
+    assert run({"type": "output_not_contains", "text": "couldn't process"}, said).status == "FAIL"
+    assert run({"type": "exact_match", "expected": "I couldn't process the refund."}, said).status == "PASS"
+    exact = {"type": "output_contains", "text": "couldn't process", "case_sensitive": True}
+    assert run(exact, said).status == "FAIL"

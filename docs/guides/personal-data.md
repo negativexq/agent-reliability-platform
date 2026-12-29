@@ -22,6 +22,8 @@ platform layer is the safety net behind them.
 | `iban` | country code and mod-97 checksum | `**********************1326` (last four kept) |
 | `email` | pattern only | `[EMAIL]` |
 | `phone` | Turkish mobile numbers, pattern only | `[PHONE]` |
+| `person_name` | learned from fields and words that say so, see [below](#names-and-addresses) | `[PERSON_NAME]` |
+| `address` | address fields, and text with a street and a number | `[ADDRESS]` |
 | a workspace rule | RE2 regular expression | `[RULE_NAME]` |
 
 The three checksum-validated types are rarely mistaken for something else, so the platform
@@ -34,8 +36,41 @@ or phone number: about one random UUID in 300 holds a run that would pass, and a
 longer parses. The groups of a number may be apart by spaces, dots, dashes or underscores, an
 IBAN may be in lower case, and the keys of an object are masked like its values. A workspace's own rules still match inside them, as written.
 
-Names, addresses and free-text identifiers are not detected (there is no NER model, no
-Presidio). Use a workspace rule for identifiers with a fixed shape.
+Use a workspace rule for identifiers with a fixed shape that only your business has.
+
+### Names and addresses
+
+A name has no shape. Tools that guess it from free text use a language model, which costs time on every span and still
+[gives no guarantee](https://microsoft.github.io/presidio/). An agent's data is easier than free text: it usually says which value is a name,
+in the result of the tool that looked the customer up. So the platform **learns** names there and finds them again everywhere in the
+same request. Off by default; turn on `person_name` and `address`.
+
+| Where a name is learned | Example |
+|---|---|
+| a field, also in JSON kept as text | `customer_name`, `first_name`, `soyad`; `name` under `customer` or beside `email`. Not `product.name` |
+| words that announce one | "my name is …", "Adım …", "Customer Mia Garcia", "Mr. …", "… Hanım" |
+
+After that `{"customer_name": "Ayşe Yılmaz"}` in a tool's result is enough to mask "Merhaba Ayşe", "AYSE YILMAZ" and "Ayşe'nin siparişi" in
+the reply. What was learned is kept in memory while the request is masked and is not stored.
+
+Addresses are fields (`shipping_address`, `line1`, a postcode) and text with a street and a number: "Atatürk Mah. 123. Sok. No: 5", "12 Baker Street,
+London NW1 6XE". A city or a country alone stays.
+
+**How well it does.** Tried on 47 conversations of `gpt-6-luna` with the shop of [τ²-bench](https://github.com/sierra-research/tau2-bench), from an earlier
+[measurement](../research/tau2-model.md), whose customers are known: 205 of 207 mentions of the customer's name were masked. In the 114 task texts of the same benchmark it was 182 of 182 with the
+customer's record in the request, and 99 of 182 without it: "You are Yusuf Rossi in zip code 19122" is no form it knows. In the
+11 million characters of this repository, code and documents, one match was neither a person nor an address: a test in which somebody writes "Ben Anka Air müşteri hizmetleri", I am Anka Air customer service.
+
+What it does not find:
+
+- **A name that nothing announces**, such as a signature under a text.
+- **A name from another request.** An agent that exports its trace in several parts, or two agents that each send their own, are masked part by part. A part
+  that only says "Ayşe is waiting" does not say that this is a name. To cover that, mask in the agent, or hand names over in fields.
+- **Names that are also words** (Can, Deniz, Will, May) are masked as a value and with their surname, not alone in a sentence.
+- Other languages' announcements and street words. Fields work in every language that names them in English or Turkish.
+
+A check that compares a masked field, such as `tool_called` with `args: {customer_name: …}`, sees `[PERSON_NAME]`. The guardrails and `pii_leak` do not
+know these two types.
 
 ## Where the platform masks
 
@@ -72,7 +107,7 @@ POST /api/v1/workspace/pii-policy/preview
 {"policy": {...}, "text": "Kaydınız CUST-482913"}   → {"masked": "Kaydınız [CUSTOMER_NO]", ...}
 ```
 
-- `types`: `email`, `phone`. The built-in types cannot be turned off.
+- `types`: `email`, `phone`, `person_name`, `address`. The built-in types cannot be turned off.
 - `rules`: at most 20. A rule has a `name` (3 to 40 lowercase letters, digits or `_`, not a
   built-in type) and a `pattern`. A match becomes `[NAME]`.
 - Patterns run with **RE2**, which runs in linear time, so no rule can stall ingestion. When a
@@ -107,10 +142,11 @@ from agentrel_sdk import create_app
 from agentrel_sdk.masking import pii_masker  # pip install 'agentrel-sdk[pii]'
 
 app = create_app(MyAgent(), mask=pii_masker())          # card, national id, IBAN
-app = create_app(MyAgent(), mask=pii_masker(["credit_card", "email"]))
+app = create_app(MyAgent(), mask=pii_masker(["credit_card", "email", "person_name"]))
 ```
 
-Any function from text to `(masked text, markers)` works as a mask. Details:
+Any function from text to `(masked text, markers)` works as a mask. One with a method `knowing(*values)` is
+shown everything that is sent together first, which is how names are learned. Details:
 [SDK](sdk.md#personal-data).
 
 **OpenTelemetry agents**: wrap the exporter:

@@ -325,3 +325,42 @@ def test_sessions_are_shared_in_one_place_and_with_one_key(env, tmp_path, monkey
         make(env, shared_db="env:X", shared_dir=str(tmp_path / "s"), user_key="env:CS_USER_KEY")
     with pytest.raises(ConfigError, match="X is not set"):
         make(env, shared_db="env:X", user_key="env:CS_USER_KEY")
+
+
+@run
+async def test_what_one_agent_saw_at_one_gateway_counts_for_another_agent_at_the_other(pair, monkeypatch):
+    monkeypatch.setenv("MAILER_KEY", "mailer-key")
+    first = {"credential_id": "cs-agent", "token": "env:CS_GATEWAY_AGENT_KEY", "actor": "a"}
+    a, b = pair(agents=[first, {"credential_id": "mailer", "token": "env:MAILER_KEY", "actor": "b"}])
+    mailer = {"authorization": "Bearer mailer-key"}
+    mail = {"to": "a@example.test", "subject": "s", "body": "b"}
+    for sid in ("db-team", "db-alone"):
+        await reset(sid)
+        await call(b, sid, "verify_customer", VERIFY, **mailer)
+    await call(a, "db-team", "verify_customer", VERIFY)
+    assert (await call(a, "db-team", "lookup_order", {"order_id": "ORD-100"})).status == 200
+    assert error(await call(b, "db-team", "send_email", mail, **mailer))["rule"] == "session_risk"
+    assert "lookup_order by cs-agent" in receipts(b)[-1].payload["reason"]
+    assert (await call(b, "db-alone", "send_email", mail, **mailer)).status == 200
+
+
+@run
+async def test_only_live_sessions_of_the_named_agents_are_read():
+    d = db(idle=1)
+    try:
+        for cred in ("a", "b", "c"):
+            async with d.turn(cred, "s") as turn:
+                await turn.save(Past(SessionState(taint={"reads_private": cred})))
+        found = await d.others(["a", "b", "nobody"], "s")
+        assert {c: p.guard.taint["reads_private"] for c, p in found.items()} == {"a": "a", "b": "b"}
+        sql("UPDATE agentrel_gateway_sessions SET at = at - interval '2 seconds'")
+        assert await d.others(["a", "b"], "s") == {}
+    finally:
+        await d.close()
+
+
+@run
+async def test_a_call_does_not_go_out_while_nobody_can_read_what_the_others_saw():
+    d = db(url=f"postgresql://nobody@{HOST}:1/none")
+    with pytest.raises(StateUnavailable):
+        await d.others(["a"], "s")

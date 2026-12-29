@@ -273,15 +273,35 @@ def test_a_container_that_was_started_again_and_answers_is_healthy(monkeypatch):
     assert got.status == "healthy" and got.details["restarts"] == 2
 
 
+@pytest.mark.parametrize("kind", ["container", "network", "image"])
 @pytest.mark.parametrize(
-    "says", ["No such container: x", "No such image: x:latest", "network x not found", "cannot connect", ""]
+    "why",
+    ["No such container: x", "context not found: meta.json: no such file or directory", "", "Kein Objekt"],
 )
-def test_an_engine_that_does_not_answer_is_not_taken_for_one_that_has_nothing(monkeypatch, says):
+@pytest.mark.parametrize(
+    "code, listed, there_is_none",
+    [
+        (0, "", True),
+        (0, "other\nx-prev\nmy-x\n", True),
+        (0, "other\nalias,x\n", False),  # it is there, and inspect failed for another reason
+        (1, "", False),  # the engine does not answer
+    ],
+)
+def test_only_the_engines_own_list_says_that_there_is_none(
+    monkeypatch, kind, why, code, listed, there_is_none
+):
+    """The words of an error do not decide: "no such file" is also what a missing engine is called."""
     a = docker_local.DockerLocalAdapter(binary="none")
-    failed = subprocess.CompletedProcess([], 1, "", says)
-    monkeypatch.setattr(a, "_docker", lambda args, env=None: failed)
-    if "o such" in says or "not found" in says:
-        assert a._inspect("container", "x") is None
+
+    def docker(args, env=None):
+        assert args[0] == kind and args[1] in ("inspect", "ls")
+        if args[1] == "ls":
+            return subprocess.CompletedProcess(args, code, listed, "")
+        return subprocess.CompletedProcess(args, 1, "", why)
+
+    monkeypatch.setattr(a, "_docker", docker)
+    if there_is_none:
+        assert a._inspect(kind, "x") is None
         return
     with pytest.raises(DeployError, match="did not answer"):
-        a._inspect("container", "x")
+        a._inspect(kind, "x")

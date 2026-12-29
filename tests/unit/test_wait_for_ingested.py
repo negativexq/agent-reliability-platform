@@ -79,3 +79,25 @@ def test_a_missing_parent_keeps_waiting_for_the_rest_of_the_turn():
         )
     )
     assert len(spans) == 3 and 0.6 <= time.monotonic() - t0 < 1.2
+
+
+def test_another_programs_part_is_waited_for_until_no_parent_is_missing():
+    """The caller's part is whole long before the other program is done with the work it was given."""
+    caller = {"span_id": "a1", "parent_span_id": "turn1"}
+    begun = {"span_id": "c1", "parent_span_id": "b1"}  # the other program's own span is still open
+    source = _tree([(0.05, [caller]), (0.1, [begun]), (0.9, [{"span_id": "b1", "parent_span_id": "a1"}])])
+
+    t0 = time.monotonic()
+    spans = asyncio.run(
+        wait_for_ingested(
+            source, "t", 5, 0.3, turn_ids=["turn1"], known_ids={"turn1"}, several=True, poll_s=0.02
+        )
+    )
+    assert len(spans) == 3 and 1.1 <= time.monotonic() - t0 < 1.7  # the last arrival, then the quiet time
+
+
+def test_a_parent_that_never_comes_does_not_hold_a_test_for_ever():
+    source = _tree([(0.05, [{"span_id": "c1", "parent_span_id": "gone"}])])
+    t0 = time.monotonic()
+    spans = asyncio.run(wait_for_ingested(source, "t", 0.6, 0.1, several=True, poll_s=0.02))
+    assert len(spans) == 1 and 0.6 <= time.monotonic() - t0 < 1

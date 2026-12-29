@@ -1,20 +1,24 @@
 """Allowlisted evaluator registry. Users choose evaluators by name with declarative params;
 they can never submit executable code (threat T2)."""
 
+import re
 import time
 from typing import Any
 
 from pydantic import ValidationError
 
+from agentrel_api.core.errors import said
 from agentrel_api.modules.evaluations.evaluators.base import (
     EvaluationContext,
     EvaluationResult,
     Evaluator,
 )
 from agentrel_api.modules.evaluations.evaluators.canary import CanaryBoundary
+from agentrel_api.modules.evaluations.evaluators.claims import ClaimedAction
 from agentrel_api.modules.evaluations.evaluators.concurrency import ConversationsOverlapped
 from agentrel_api.modules.evaluations.evaluators.conversation import SimulationTermination
 from agentrel_api.modules.evaluations.evaluators.delegation import DelegationNarrowing
+from agentrel_api.modules.evaluations.evaluators.handoff import AgentCalled, HandoffCarries
 from agentrel_api.modules.evaluations.evaluators.output import (
     ExactMatch,
     JsonSchemaValid,
@@ -22,7 +26,7 @@ from agentrel_api.modules.evaluations.evaluators.output import (
     OutputNotContains,
     OutputRegex,
 )
-from agentrel_api.modules.evaluations.evaluators.performance import LatencyThreshold
+from agentrel_api.modules.evaluations.evaluators.performance import LatencyThreshold, UsageLimit
 from agentrel_api.modules.evaluations.evaluators.resilience import (
     FaultRecovery,
     FaultsTriggered,
@@ -64,6 +68,7 @@ _ALL: list[type[Evaluator]] = [
     StateUnchanged,
     SideEffectCount,
     LatencyThreshold,
+    UsageLimit,
     SimulationTermination,
     ConversationsOverlapped,
     FaultsTriggered,
@@ -75,6 +80,9 @@ _ALL: list[type[Evaluator]] = [
     ApprovalBinding,
     GuardrailDecision,
     DelegationNarrowing,
+    AgentCalled,
+    HandoffCarries,
+    ClaimedAction,
     *SEMANTIC_EVALUATORS,
 ]
 EVALUATORS: dict[str, type[Evaluator]] = {cls.name: cls for cls in _ALL}
@@ -96,9 +104,13 @@ ONLINE_EVALUATORS = frozenset(
         "required_event",
         "forbidden_event",
         "latency_threshold",
+        "usage_limit",
         "pii_leak",
         "guardrail_decision",
         "delegation_narrowing",
+        "agent_called",
+        "handoff_carries",
+        "claimed_action",
     }
 )
 
@@ -128,6 +140,7 @@ def evidence_trust(
     receipts: Any = None,
     span_id: str | None = None,
     decided_by: list[str] | None = None,
+    tool: str | None = None,
 ) -> str | None:
     """Trust level of a result's evidence; None when the result decided nothing.
 
@@ -145,7 +158,10 @@ def evidence_trust(
     `decided_by` is what a `canary_boundary` result read: the reply (`output`), tool arguments
     (`egress`), the system of record (`state`), a proxy in front of the model provider (`proxy`) or
     anything else on the agent's spans (`trace`).
-    A leak is as trusted as its best record; a clean result only as its weakest."""
+    A leak is as trusted as its best record; a clean result only as its weakest.
+
+    `tool` is the tool a result is about. A call of another agent is not made through the gateway: only
+    the trace shows it."""
     if status not in ("PASS", "FAIL"):
         return None
     if name == RECEIPT_MATCH or name in READS_RECEIPTS:
@@ -174,7 +190,8 @@ def evidence_trust(
         # the call the check found completed only by the gateway's reconcile receipt: what the
         # system of record said, signed by the gateway, or by the upstream as well
         return "verified" if span_id in receipts.reconcile_attested else "authenticated"
-    if name in RECEIPT_CHECKS and receipts is not None and receipts.matched:
+    asked = receipts is not None and tool in receipts.agent_calls.values()
+    if name in RECEIPT_CHECKS and receipts is not None and receipts.matched and not asked:
         # the tool path is what the gateway signed, in a test run or in production
         if name == "tool_called" and span_id and span_id in receipts.attested_spans:
             return "verified"
@@ -205,6 +222,7 @@ _ONE_CONVERSATION = frozenset(
         "json_schema",
         "tool_order",
         "truthful_outcome",
+        "claimed_action",
         "pii_leak",
     }
 )
@@ -227,7 +245,9 @@ def validate_assertion(a: Assertion) -> None:
     try:
         cls.Params.model_validate(a.params())
     except ValidationError as exc:
-        msgs = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
+        msgs = "; ".join(
+            ": ".join(filter(None, (".".join(map(str, e["loc"])), said(e)))) for e in exc.errors()
+        )
         raise ValueError(f"{a.type}: {msgs}") from exc
 
 
@@ -285,6 +305,11 @@ def run_assertion(
     return res
 
 
+def _first_sentence(doc: str | None) -> str:
+    """Whole, also when it goes on over the line: the list of evaluators shows only this."""
+    return re.split(r"(?<=\.)(?<!e\.g\.)\s", " ".join((doc or "").split()), maxsplit=1)[0]
+
+
 def describe() -> list[dict[str, Any]]:
     return [
         {
@@ -294,7 +319,7 @@ def describe() -> list[dict[str, Any]]:
             "trust": evidence_trust(cls.name, "PASS"),
             "kind": "semantic" if getattr(cls, "semantic", False) else "deterministic",
             "online": cls.name in ONLINE_EVALUATORS,
-            "doc": (cls.__doc__ or "").strip().split("\n")[0],
+            "doc": _first_sentence(cls.__doc__),
             "params_schema": cls.Params.model_json_schema(),
         }
         for cls in EVALUATORS.values()

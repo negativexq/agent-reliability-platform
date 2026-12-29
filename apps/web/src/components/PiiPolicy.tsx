@@ -17,9 +17,11 @@ const BUILT_IN: Record<string, [string, string]> = {
 const OPTIONAL: { type: string; label: string; hint: string }[] = [
   { type: "email", label: "Email addresses", hint: "Also masks support and system addresses the agent is meant to share." },
   { type: "phone", label: "Turkish mobile numbers", hint: "Matched by shape only: an order or tracking number of the same shape is masked too." },
+  { type: "person_name", label: "Names of people", hint: "Found where the data says it is a name (customer_name, “my name is …”, “Sayın …”) and wherever the same request repeats it. A name that nothing announces stays." },
+  { type: "address", label: "Postal addresses", hint: "Address fields, and text with a street and a number, Turkish or English. City and country fields stay." },
 ];
 const MAX_RULES = 20;
-const SAMPLE = "Kaydınız CUST-482913, onay ayse@example.com adresine gitti. Kart 4111 1111 1111 1111.";
+const SAMPLE = "Sayın Ayşe Yılmaz, kaydınız CUST-482913, onay ayse@example.com adresine gitti. Kart 4111 1111 1111 1111.";
 
 /** Validation messages from the API, by rule index and field: {"0.pattern": "..."} */
 function ruleErrors(error: unknown, prefix: string[]): Record<string, string> {
@@ -94,7 +96,7 @@ function PolicyForm({ stored, editable }: { stored: Stored; editable: boolean })
 
       <div>
         <h3 className="text-[13.5px] font-semibold">Also mask</h3>
-        <p className="mt-0.5 mb-2 text-[12px] text-muted">Matched by pattern only, so they are off unless you turn them on.</p>
+        <p className="mt-0.5 mb-2 text-[12px] text-muted">Without a checksum to prove them, so they are off unless you turn them on.</p>
         <div className="space-y-2.5 rounded-xl border border-line bg-panel p-4">
           {OPTIONAL.map((o) => (
             <Check key={o.type} checked={types.includes(o.type)} onChange={(v) => toggle(o.type, v)} disabled={!editable} hint={o.hint}>{o.label}</Check>

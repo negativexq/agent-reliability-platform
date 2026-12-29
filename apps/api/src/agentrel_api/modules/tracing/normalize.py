@@ -84,6 +84,8 @@ def mask_pii(
     the raw value ever being stored. Canary values (`tracing.canaries`) are masked everywhere too."""
     if found is None:
         found = []
+    if policy.people and policy.known is None:
+        policy = policy.knowing(value)
     if isinstance(value, dict):
         out: dict[Any, Any] = {}
         for key, v in value.items():
@@ -104,7 +106,7 @@ def mask_pii(
         return masked if masked != str(value) else value
     # the built-in identifiers have at least 11 characters; a workspace's types and rules may not
     if isinstance(value, str) and (len(value) >= 11 or (value and not policy.default)):
-        masked, matches = pii.mask(value, policy.types, policy.rules)
+        masked, matches = pii.mask(value, policy.types, policy.rules, policy.known)
         if matches:
             found.extend({"path": path, "type": m.type, "preview": m.preview} for m in matches)
             return masked
@@ -259,6 +261,13 @@ def _exception(event: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _read(raw: Any) -> Any:
+    try:
+        return raw() if callable(raw) else raw
+    except (ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError) as exc:
+        return exc
+
+
 Rejected = list[dict[str, Any]]  # {"span": its place in the request, "reason"}
 
 
@@ -268,6 +277,9 @@ def normalize_spans(
     """Every span that can be read, and why the others cannot. An exporter sends many at once and does
     not send them again: one bad span must not take the others with it."""
     spans, rejected = [], []
+    if policy.people:  # what one span names, the others of the request may repeat
+        raws = [_read(raw) for raw in raws]
+        policy = policy.knowing(*(raw for raw in raws if isinstance(raw, dict)))
     for n, raw in enumerate(raws):
         try:
             if isinstance(raw, Exception):

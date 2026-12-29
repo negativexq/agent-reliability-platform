@@ -59,8 +59,20 @@ arrived with named arguments, model calls with token counts, and the same `appro
 monitor passed version 0.1.0 and failed version 0.2.0 of each. "No" means the framework writes
 the same vocabularies, but no run against a real agent of that framework has been checked here.
 
-These examples have one agent each. How a framework's sub-agents and hand-overs show up in a trace
-has not been checked with a real run; what the platform needs to tell them apart is under
+### Several agents
+
+The examples in the table have one agent each. How agents that work together show up in a trace was checked with real
+output of four frameworks (December 2026, a scripted model): one agent as a tool of another, and, where the framework has it, a hand-over
+of the conversation.
+
+| Framework | What it writes | How the platform reads it |
+|---|---|---|
+| LangGraph 1.2 | the graph under its name, a step called `agent` in it, and the graph again inside a node | the graph is the agent, the step is not, and the second one is the same agent. Give each graph a `name`: without one the agent has none |
+| OpenAI Agents SDK 0.26 | a span "Agent workflow" around the agents | not an agent |
+| PydanticAI | `invoke_agent` spans with the agent's name | as they are |
+| CrewAI | a span `<role>.<task>.execute` for each agent, below the coworker's delegation | the agents, by role |
+
+[`examples/two-agents`](../../examples/two-agents) runs two of them as two programs that write to one trace. What to pass on is under
 [agents that call other agents](agent-integration.md#agents-that-call-other-agents).
 
 Set the provider up once, before the agent is built (Python shown; the
@@ -112,6 +124,8 @@ Without a reply on the root span, output checks are INCONCLUSIVE; tool checks st
 
 ## Known gaps
 
+- The LangChain instrumentation marks everything with "agent" in its name as an agent, a tool called `contact_agent` too. The platform
+  reads it as the tool call it is.
 - LangChain tools with a single argument report it as a bare value (`input.value: "ORD-200"`)
   without its name, so checks on that tool's arguments cannot match a name. Tools with several
   arguments report a JSON object. Tool name and status checks work either way.

@@ -531,15 +531,24 @@ export function Loading({ label = "Loading", rows = 4 }: { label?: string; rows?
   );
 }
 
+/** What is wrong with each field of a refused request, as the server lists it. The message is the first of them in words. */
+const fieldErrors = (d: unknown): any[] | null => Array.isArray(d) && d.length > 0 && d.every((x) => x?.loc && x?.msg) ? d : null;
+
 export function ErrorState({ error }: { error: unknown }) {
   const e = error as ApiError;
+  const fields = fieldErrors(e?.details);
   return (
     <div className="flex items-start gap-2.5 rounded-xl border border-fail/25 bg-fail/5 p-3.5 text-fail" role="alert">
       <AlertTriangle size={14} className="mt-0.5 shrink-0" />
-      <div>
-        <div className="font-medium">{e?.message ?? "Something went wrong"}</div>
+      <div className="min-w-0 flex-1">
+        <div className="font-medium break-words">{e?.message ?? "Something went wrong"}</div>
         {e?.status === 401 && <div className="mt-1 text-xs">Check the API key in Settings.</div>}
-        {e?.details != null && <Json value={e.details} className="mt-2 text-fg" maxHeight={200} />}
+        {fields && fields.length > 1 && (
+          <ul className="mt-1.5 max-h-52 space-y-0.5 overflow-auto text-xs break-words text-fg">
+            {fields.slice(1).map((x, i) => <li key={i}><span className="mono">{x.loc.slice(1).join(".")}</span>: {String(x.msg).replace(/^Value error, /, "")}</li>)}
+          </ul>
+        )}
+        {e?.details != null && !fields && <Json value={e.details} className="mt-2 text-fg" maxHeight={200} />}
       </div>
     </div>
   );

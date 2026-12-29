@@ -143,10 +143,13 @@ async def test_work_that_goes_on_is_neither_done_nor_not_done(env, monkeypatch):
     monkeypatch.setattr(time, "time", lambda: real() + 3600)  # long after `settle_s`
     for going_on in (["processing"], ["requires_action"], ["failed", "processing"], [None], ["COMPLETED"]):
         says(gw, *going_on)
+        gw._looked.clear()  # as if enough time had passed since it asked last
         assert (await gw.reconcile())["undecided"] == 1, going_on
     says(gw, "completed", key="state")  # the field was renamed: that is no yes
+    gw._looked.clear()
     assert (await gw.reconcile())["undecided"] == 1 and gw.health()["unresolved"] == 1
     says(gw, "completed")
+    gw._looked.clear()
     assert (await gw.reconcile())["committed"] == 1 and gw.health()["unresolved"] == 0
     assert receipts(gw)[-1].payload["outcome"] == "committed"
 

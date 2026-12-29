@@ -8,7 +8,8 @@ the upstream answered, when it was sent, and, for a route with `reconcile`, what
 needs (the arguments it looks up by and the headers forwarded upstream).
 
 A call signed as of unknown outcome whose route can be reconciled moves to `unresolved/`
-(`Unresolved`) until the system of record says what became of it.
+(`Unresolved`) until the system of record says what became of it. So does one whose answer only
+said that the work was accepted.
 """
 
 import json
@@ -74,8 +75,8 @@ class Intents:
 class Unresolved:
     """Calls signed as of unknown outcome that the gateway still has to look up in the system of
     record, one file each, `unresolved/<receipt id>.json`: the call's tool, context, when it was
-    sent, and the lookup's arguments and headers. Written before the unknown receipt is signed,
-    removed once the reconcile receipt is in the spool."""
+    sent, the lookup's arguments and headers, and whether the tool said that it accepted it. Written
+    before the unknown receipt is signed, removed once the reconcile receipt is in the spool."""
 
     def __init__(self, spool_dir: str | Path):
         self.dir = Path(spool_dir) / "unresolved"
@@ -88,13 +89,23 @@ class Unresolved:
         except OSError as exc:
             raise SpoolError(f"cannot write the list of unresolved calls: {exc}") from exc
 
+    def has(self, receipt_id: str) -> bool:
+        return (self.dir / f"{receipt_id}.json").exists()
+
     def remove(self, receipt_id: str) -> None:
         """Flushed: an entry brought back by a power loss would be reconciled a second time."""
         (self.dir / f"{receipt_id}.json").unlink(missing_ok=True)
         _sync_dir(self.dir)
 
     def all(self) -> list[dict[str, Any]]:
-        return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(self.dir.glob("*.json"))]
+        """One that cannot be read is named in the log, and does not hold up the others."""
+        out = []
+        for p in sorted(self.dir.glob("*.json")):
+            try:
+                out.append({"receipt_id": p.stem, **json.loads(p.read_text(encoding="utf-8"))})
+            except (OSError, ValueError, TypeError) as exc:
+                log.error("cannot read the unresolved call %s: %s", p.name, exc)
+        return out
 
     def count(self) -> int:
         return sum(1 for _ in self.dir.glob("*.json"))

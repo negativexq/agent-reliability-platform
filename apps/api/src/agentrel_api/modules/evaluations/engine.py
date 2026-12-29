@@ -5,7 +5,6 @@ touches the database, so the worker can call it without holding a transaction.
 """
 
 import asyncio
-import functools
 import secrets
 import time
 from collections.abc import Awaitable, Callable
@@ -36,7 +35,7 @@ from agentrel_api.modules.integrations.base import (
 )
 from agentrel_api.modules.integrations.http_adapter import AgentFaultInjector, HttpAgentAdapter
 from agentrel_api.modules.scenarios.schema import Assertion
-from agentrel_api.modules.tracing import canaries
+from agentrel_api.modules.tracing import canaries, usage
 from agentrel_api.modules.tracing.normalize import SpanFormatError, normalize_span, to_eval_dict
 from agentrel_api.modules.tracing.pii_policy import DEFAULT_POLICY, PiiPolicy
 
@@ -213,15 +212,20 @@ async def execute_case(
     pii: PiiPolicy = DEFAULT_POLICY,
     ingested: IngestedSpans | None = None,
     proxied: ProxiedRequests | None = None,
+    prices: dict[str, tuple[float, float]] | None = None,
 ) -> ExecutionOutcome:
     """Runs one case. `pii` is the workspace's personal-data policy: spans are masked with it as
     they are recorded (the checks read the unmasked replies and snapshots in memory).
 
     `ingested` reads the spans the agent exported itself into this execution's trace; it is used
     when the adapter declares `trace.source: ingest`. `proxied` reads what the proxy in front of the
-    model provider saw of it (trace id, execution part of its canaries, seconds it took)."""
+    model provider saw of it (trace id, execution part of its canaries, seconds it took). `prices` are the
+    workspace's for the models, for what the agent's own spans cost."""
     began = time.monotonic()
-    platform_span = functools.partial(_platform_span, policy=pii)
+
+    def platform_span(*args: Any) -> dict[str, Any]:
+        return _platform_span(*args, policy=pii)  # with the names that were learned by then
+
     origin = canaries.origin_of(session_id)
     case = canaries.plant(case, origin)  # the values live in this call only
     trace_id = secrets.token_hex(16)
@@ -270,8 +274,10 @@ async def execute_case(
     async def invoke_turn(
         talk: Talk, i: int, message: str, history: list[dict[str, str]]
     ) -> tuple[str, list[dict]]:
+        nonlocal pii
         turn_span = secrets.token_hex(8)
         parent = talk.span_id or root_id
+        pii = pii.knowing(message)
         t0 = _now()
         started = time.perf_counter()
         status, attrs = "ok", {"turn.index": i, "input.message": message, **talk.attributes}
@@ -301,6 +307,7 @@ async def execute_case(
             )
             raise
         talk.latencies_ms.append((time.perf_counter() - started) * 1000)
+        pii = pii.knowing(resp.output, resp.structured, resp.spans)
         talk.outputs.append(resp.output)
         talk.structured.append(resp.structured)
         attrs["output.message"] = resp.output
@@ -387,12 +394,15 @@ async def execute_case(
     ] or [Talk(session_id=session_id)]
 
     async def run() -> None:
+        nonlocal pii
+        pii = pii.knowing(case.get("fixture"), case.get("steps"), *(t.steps for t in talks))
         if caps["reset"]:
             await adapter.reset(session_id, case.get("fixture", {}))
         if faults:
             await faults.install(session_id)  # after reset: a reset sandbox has no faults
         if caps["state"]:
             out.state_before = await adapter.snapshot_state(session_id)
+            pii = pii.knowing(out.state_before)
         if concurrent:
             # All first messages are sent in one go. When one conversation breaks, the others
             # still finish: what they wrote is in the state either way.
@@ -517,16 +527,25 @@ async def execute_case(
             trace_cfg.quiet_seconds,
             turn_ids=[s["span_id"] for s in out.spans if str(s["name"]).startswith("agent.turn[")],
             known_ids={s["span_id"] for s in out.spans},
+            several=trace_cfg.several_programs,
         )
         if not agent_spans:
             # Nothing arrived: the tool path was not observed, which is not "no tool was called".
             caps = {**caps, "trajectory": False}
             out.warnings.append(f"no agent spans arrived for the trace within {trace_cfg.wait_seconds:g}s")
         out.ingested_span_count = len(agent_spans)
+        if trace_cfg.several_programs and caps["state"]:
+            # another program may still have been at work when the reply came: a refund made after it counts
+            try:
+                out.state_after = await adapter.snapshot_state(session_id)
+            except AdapterError as exc:
+                out.error, out.status = str(exc), "error"
+                return out
 
     if proxied is not None:
         out.model_proxy = await proxied(trace_id, origin, time.monotonic() - began)
 
+    usage.price_with(prices or {}, out.spans)
     ctx = EvaluationContext(
         trace_id=trace_id,
         outputs=out.outputs,
@@ -576,6 +595,7 @@ async def wait_for_ingested(
     *,
     turn_ids: list[str] | None = None,
     known_ids: set[str] | None = None,
+    several: bool = False,
     poll_s: float = 0.25,
 ) -> list[dict[str, Any]]:
     """The spans the agent exported into the trace, once they are all there.
@@ -584,7 +604,11 @@ async def wait_for_ingested(
     has not arrived: a batch exporter sends spans in the order they end, and the agent's span for
     a turn ends after everything it did in that turn. An agent whose spans do not hang under the
     turns is done once no new span has come for `quiet_s` (longer than its exporter's batch
-    interval: OpenTelemetry's default is 5 s), or after `wait_s` in all."""
+    interval: OpenTelemetry's default is 5 s), or after `wait_s` in all.
+
+    With `several` programs, or spans that name more than one, no span shows that another program's
+    part is still to come: it is done when none has come for `quiet_s`. A span whose parent has not
+    arrived shows a program still at work, so with `several` that is waited for as well."""
     if ingested is None:
         return []
     turns = set(turn_ids or [])
@@ -597,9 +621,12 @@ async def wait_for_ingested(
         now = time.monotonic()
         if len(latest) != len(spans):
             spans, last_change = latest, now
-        if spans and turns and _complete(spans, turns, known):
+        programs = {(s.get("attributes") or {}).get("service.name") for s in spans} - {None}
+        alone = not several and len(programs) < 2
+        if spans and turns and alone and _complete(spans, turns, known):
             return spans
-        if (spans and now - last_change >= quiet_s) or now >= deadline:
+        at_work = several and not _complete(spans, set(), known)
+        if (spans and now - last_change >= quiet_s and not at_work) or now >= deadline:
             return spans
         await asyncio.sleep(min(poll_s, max(0.0, deadline - now)))
 

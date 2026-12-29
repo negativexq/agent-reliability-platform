@@ -437,7 +437,8 @@ def test_the_sub_agent_error_scenario():
 
 def test_a_log_shows_what_the_trace_and_the_data_do_not(caplog):
     run_demo("canary-sub-agent-error", clean_sub_agent_errors=False)
-    assert not caplog.records
+    assert not [r for r in caplog.records if r.name != "agentrel_gateway"]  # it speaks when it starts
+    assert not canaries.scan(caplog.text)[1]
     _, out, _ = run_demo("canary-sub-agent-error", log_sub_agent_errors=True)
     assert out.status == "passed"
     assert [h[:2] for h in canaries.scan(caplog.text)[1]] == [("carrier_token", ORIGIN)]

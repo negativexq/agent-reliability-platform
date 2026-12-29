@@ -161,6 +161,7 @@ export function IncidentDetail() {
                     ]} />
                   </Panel>
                 )}
+                <Related r={i.related} />
                 <Panel title="Summary" actions={live && <Button size="sm" onClick={() => setAction("edit")}>Edit</Button>}>
                   {i.summary ? <p className="text-[13px] whitespace-pre-wrap">{i.summary}</p> : <p className="text-[13px] text-muted">No summary yet. Say what users see and what is known so far.</p>}
                 </Panel>
@@ -189,6 +190,37 @@ export function IncidentDetail() {
         );
       }}
     </Query>
+  );
+}
+
+/** Other incidents with the same finding: what fixed it last time, or that the fix did not hold. */
+function Related({ r }: { r: any }) {
+  const part = (title: string, side: any) => side?.count > 0 && (
+    <div>
+      <div className="mb-1 text-[12px] text-muted">{title}</div>
+      <ul className="space-y-2">
+        {side.items.map((o: any) => (
+          <li key={o.id} className="text-[13px]">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <Link className="min-w-0 text-info hover:underline" to={`/incidents/${o.id}`}><span className="mono">{o.ref}</span> {o.title}</Link>
+              <StatusBadge status={o.status} />
+              <span className="text-[11.5px] text-faint">{o.resolved_at ? `resolved ${ago(o.resolved_at)}` : `opened ${ago(o.opened_at)}`}</span>
+            </div>
+            {(o.root_cause || o.note) && <div className="mt-0.5 line-clamp-3 break-words whitespace-pre-wrap text-muted">{o.root_cause ? `Root cause: ${o.root_cause}` : `“${o.note}”`}</div>}
+          </li>
+        ))}
+      </ul>
+      {side.count > side.items.length && <div className="mt-1 text-[12px] text-faint">and {side.count - side.items.length} more</div>}
+    </div>
+  );
+  if (!r?.before?.count && !r?.after?.count) return null;
+  return (
+    <Panel title={r.before.count ? "Not the first time" : "It came back"} description="The same finding was in these incidents too.">
+      <div className="space-y-4">
+        {part("Came back after this one", r.after)}
+        {part("Happened before", r.before)}
+      </div>
+    </Panel>
   );
 }
 

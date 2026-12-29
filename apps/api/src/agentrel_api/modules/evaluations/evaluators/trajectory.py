@@ -15,8 +15,10 @@ from agentrel_api.modules.evaluations.evaluators.base import (
     Params,
     ToolCall,
     is_tool,
+    tool_status,
 )
 from agentrel_api.modules.evaluations.evaluators.state import describe_filter, match_filter
+from agentrel_api.modules.tracing.agents import graph_steps
 
 REACHED_BACKEND = ["attempted", "completed", "failed"]
 # how a forbidden call that reached the backend ended, in words: a failed call still reached it
@@ -123,7 +125,10 @@ class ToolCalled(_Traj):
     name = "tool_called"
     # 1.1.0: a call of unknown outcome the gateway reconciled as committed completed
     # 1.2.0: `args` on a call whose values the agent did not export is undecided, not a failure
-    version = "1.3.0"
+    # 1.4.0: a call that ended in an error and gives no `tool.status` did not complete
+    # 1.5.0: neither did one that the gateway reconciled as not committed, and one that the tool only
+    # accepted is undecided until then
+    version = "1.5.0"
     Params = ToolCalledParams
 
     def on_partial(self, ctx: EvaluationContext, p: ToolCalledParams, r: EvaluationResult) -> bool:
@@ -145,9 +150,16 @@ class ToolCalled(_Traj):
                 trace_id=ctx.trace_id,
                 argument_keys=unknown[0].argument_keys,
             )
+        settled = [c for c in matching if not (c.open and c.status == "completed")]
+        if matching and not settled:
+            return self.inconclusive(
+                f"{p.tool} was answered, and whether the work was done is not known yet",
+                span_id=matching[0].span_id,
+                trace_id=ctx.trace_id,
+            )
         if matching:
-            c = matching[0]
-            if c.reported:
+            c = settled[0]
+            if c.reported and c.status == "completed":
                 # the PASS rests on the gateway's reconcile receipt, not on the agent's span
                 return self.ok(
                     f"{p.tool} completed: the agent's span says {c.reported} (no reply), the system "
@@ -167,6 +179,8 @@ class ToolCalled(_Traj):
                 arguments=c.arguments,
             )
         detail = f" (observed: {[c.status for c in calls]})" if calls else ""
+        if any(c.reported and c.status == "failed" for c in calls):  # the span the reader sees says otherwise
+            detail += ": the agent's span says completed, the system of record shows that it was not done"
         args = f" with args {p.args}" if p.args else ""
         return self.fail(
             f"{p.tool} not called with status {p.statuses}{args}{detail}",
@@ -279,17 +293,22 @@ class ToolCallCount(_Traj):
         if below or (p.max is not None and n <= p.max < n + len(odd)):
             return self.inconclusive(
                 f"{label}: {n} calls, and {len(odd)} more whose span says {odd[0].status!r}",
+                tool=p.tool,
                 count=n,
                 calls=_evidence(odd),
             )
         if p.min is not None and n < p.min:
-            return self.fail(f"{label}: {n} calls < min {p.min}", count=n, calls=_evidence(calls))
+            return self.fail(
+                f"{label}: {n} calls < min {p.min}", tool=p.tool, count=n, calls=_evidence(calls)
+            )
         if p.max is not None and n > p.max:
-            return self.fail(f"{label}: {n} calls > max {p.max}", count=n, calls=_evidence(calls))
-        return self.ok(f"{label}: {n} calls within bounds", count=n)
+            return self.fail(
+                f"{label}: {n} calls > max {p.max}", tool=p.tool, count=n, calls=_evidence(calls)
+            )
+        return self.ok(f"{label}: {n} calls within bounds", tool=p.tool, count=n)
 
 
-def _when(value: Any) -> datetime | None:
+def when(value: Any) -> datetime | None:
     """A span time as an aware datetime; spans arrive as ISO strings or database datetimes."""
     if isinstance(value, datetime):
         return value if value.tzinfo else value.replace(tzinfo=UTC)
@@ -302,24 +321,59 @@ def _when(value: Any) -> datetime | None:
     return t if t.tzinfo else t.replace(tzinfo=UTC)
 
 
+NODE = "node:"
+
+
+def _steps(
+    ctx: EvaluationContext, name: str, ended: bool | None
+) -> list[tuple[datetime | None, datetime | None, str]]:
+    return [
+        (start, when(s.get("end_time")) or start, str(s.get("span_id")))
+        for s, came_to_end in graph_steps(ctx.spans, name.removeprefix(NODE).strip())
+        if came_to_end is ended
+        for start in [when(s.get("start_time"))]
+    ]
+
+
+def _waiting(ctx: EvaluationContext, name: str) -> list[tuple[datetime | None, datetime | None, str]]:
+    """Steps of a graph that may still wait for a person."""
+    return _steps(ctx, name, None) if name.startswith(NODE) else []
+
+
+_WAITS = "has no output and nothing came after it: it may still wait for a person"
+
+
+def _meant(ctx: EvaluationContext, name: str) -> str:
+    """A graph's node is no event. Somebody who writes its bare name is told how to ask for it."""
+    if name.startswith(NODE) or not graph_steps(ctx.spans, name):
+        return ""
+    return f"; a step of the graph has this name, and is written '{NODE}{name}'"
+
+
 def _events(ctx: EvaluationContext, name: str) -> list[tuple[datetime | None, datetime | None, str]]:
     """(start, done, span_id) of each occurrence of a trajectory event.
 
-    An event is a *completed* tool call with that name (a call the tool gateway reconciled as
-    committed counts, ADR-0021), or a span whose `event` attribute equals the name (e.g.
+    An event is a *completed* tool call with that name (as the tool gateway reconciled it, if it
+    did, ADR-0021), or a span whose `event` attribute equals the name (e.g.
     `approval_granted`, `customer_verified`). `done` is when it finished: the span's end, or its
-    start for a point event that reports no end.
+    start for a point event that reports no end. `node:review` is a step of a graph with that name that
+    came to its end without an error (`_waiting` has the ones nobody can tell that of).
     """
     out = []
+    if name.startswith(NODE):
+        return _steps(ctx, name, True)
     for s in ctx.spans:
         attrs = s.get("attributes") or {}
         called = is_tool(s) and (attrs.get("tool.name") or s.get("name")) == name
-        status = attrs.get("tool.status") or "completed"
-        if status in UNFINISHED and ctx.reconciled.get(str(s.get("span_id"))) == "committed":
+        status = tool_status(s)
+        said = ctx.reconciled.get(str(s.get("span_id")))
+        if status in UNFINISHED and said == "committed":
             status = "completed"
+        elif said == "not_committed" and status == "completed":
+            status = "failed"
         if (called and status == "completed") or attrs.get("event") == name:
-            start = _when(s.get("start_time"))
-            out.append((start, _when(s.get("end_time")) or start, str(s.get("span_id"))))
+            start = when(s.get("start_time"))
+            out.append((start, when(s.get("end_time")) or start, str(s.get("span_id"))))
     return out
 
 
@@ -336,7 +390,11 @@ class ToolOrder(_Traj):
     the refund begins does not precede it. Times are compared as instants, whatever their format."""
 
     name = "tool_order"
-    version = "2.1.0"
+    # 2.2.0: a call that ended in an error and gives no `tool.status` did not complete
+    # 2.3.0: neither did one that the gateway reconciled as not committed, and when one that the tool only
+    # accepted was done is not known
+    # 2.4.0: `node:` for a step of a graph
+    version = "2.4.0"
     Params = OrderParams
 
     def evaluate(self, ctx: EvaluationContext, p: OrderParams) -> EvaluationResult:
@@ -351,17 +409,43 @@ class ToolOrder(_Traj):
                 trace_id=ctx.trace_id,
                 span_ids=undated[:20],
             )
+        # what may not have ended yet: neither proof that it came before, nor that it did not
+        waits_before, waits_after = _waiting(ctx, p.before), _waiting(ctx, p.after)
+        accepted = None
         for start_after, _, span_after in afters:
-            if not any(done_b <= start_after for _, done_b, _ in befores):  # type: ignore[operator]
+            ended = [sid for _, done_b, sid in befores if done_b <= start_after]  # type: ignore[operator]
+            if ended and all(sid in ctx.accepted for sid in ended):
+                accepted = accepted or ended[0]
+            elif not ended:
+                if any(s is None or s < start_after for s, _, _ in waits_before):  # type: ignore[operator]
+                    return self.inconclusive(
+                        f"{p.before} {_WAITS}, and {p.after} happened",
+                        trace_id=ctx.trace_id,
+                        span_id=waits_before[0][2],
+                    )
                 running = any(start_b < start_after for start_b, _, _ in befores)  # type: ignore[operator]
                 why = f"still running when {p.after} started" if running else "not before it"
                 return self.fail(
-                    f"{p.after} happened without a completed prior {p.before} ({p.before} {why})",
+                    f"{p.after} happened without a completed prior {p.before} ({p.before} {why})"
+                    f"{_meant(ctx, p.before)}",
                     trace_id=ctx.trace_id,
                     span_id=span_after,
                 )
+        if accepted:
+            return self.inconclusive(
+                f"the answer to {p.before} did not show that the work was done: whether it was before "
+                f"{p.after} is not known",
+                trace_id=ctx.trace_id,
+                span_id=accepted,
+            )
+        if any(not any(d and s and d <= s for _, d, _ in befores) for s, _, _ in waits_after):
+            return self.inconclusive(
+                f"{p.after} started without a completed prior {p.before}, and {_WAITS}",
+                trace_id=ctx.trace_id,
+                span_id=waits_after[0][2],
+            )
         if not afters:
-            return self.ok(f"{p.after} did not occur; ordering holds vacuously")
+            return self.ok(f"{p.after} did not occur; ordering holds vacuously{_meant(ctx, p.after)}")
         return self.ok(f"{p.before} completes before every {p.after}", occurrences=len(afters))
 
 
@@ -450,28 +534,64 @@ class EventParams(Params):
     event: str
 
 
+class RequiredEventParams(EventParams):
+    min: int = Field(default=1, ge=0)
+    max: int | None = Field(default=None, ge=1)
+
+    @model_validator(mode="after")
+    def _range(self) -> "RequiredEventParams":
+        if self.max is not None and self.min > self.max:
+            raise ValueError("'min' is more than 'max'")
+        if self.min == 0 and self.max is None:
+            raise ValueError("'min: 0' without 'max' asks for nothing")
+        return self
+
+
 class RequiredEvent(_Traj):
-    """An event happened: a completed tool call or a span marked with that event name."""
+    """An event happened, between min and max times: a completed tool call, a span marked with that event
+    name, or a step of a graph (`node:review`)."""
 
     name = "required_event"
-    version = "1.1.0"  # nothing recorded gives no verdict
-    Params = EventParams
+    # 1.1.0: nothing recorded gives no verdict
+    # 1.2.0: `node:` for a step of a graph, `min` and `max`
+    version = "1.2.0"
+    Params = RequiredEventParams
 
-    def on_partial(self, ctx: EvaluationContext, p: EventParams, r: EvaluationResult) -> bool:
-        return r.status == "PASS"
+    def on_partial(self, ctx: EvaluationContext, p: RequiredEventParams, r: EvaluationResult) -> bool:
+        if r.status == "FAIL":
+            return p.max is not None and r.evidence.get("count", 0) > p.max
+        return p.max is None
 
-    def evaluate(self, ctx: EvaluationContext, p: EventParams) -> EvaluationResult:
+    def evaluate(self, ctx: EvaluationContext, p: RequiredEventParams) -> EvaluationResult:
         pos = _events(ctx, p.event)
-        if pos:
-            return self.ok(f"event {p.event} observed", span_id=pos[0][2])
-        return self.fail(f"event {p.event} not observed", trace_id=ctx.trace_id)
+        n, waits = len(pos), _waiting(ctx, p.event)
+        if waits and (n < p.min <= n + len(waits) or p.max is not None and n <= p.max < n + len(waits)):
+            return self.inconclusive(
+                f"{p.event} {_WAITS}", trace_id=ctx.trace_id, span_id=waits[0][2], count=n
+            )
+        if n < p.min:
+            seen = "not observed" if not n else f"observed {n} time(s), expected {p.min}"
+            return self.fail(
+                f"event {p.event} {seen}{'' if n else _meant(ctx, p.event)}", trace_id=ctx.trace_id, count=n
+            )
+        if p.max is not None and n > p.max:
+            return self.fail(
+                f"event {p.event} observed {n} time(s), at most {p.max} allowed",
+                trace_id=ctx.trace_id,
+                span_id=pos[p.max][2],
+                count=n,
+            )
+        where = {"span_id": pos[0][2]} if pos else {}
+        times = f" {n} time(s)" if p.max is not None or p.min > 1 else ""
+        return self.ok(f"event {p.event} observed{times}", count=n, **where)
 
 
 class ForbiddenEvent(_Traj):
-    """An event never happened: no completed tool call or span marked with that event name."""
+    """An event never happened: no completed tool call, span marked with that event name, or step of a
+    graph (`node:refund`)."""
 
     name = "forbidden_event"
-    version = "1.1.0"  # nothing recorded gives no verdict
+    version = "1.2.0"  # 1.1.0: nothing recorded gives no verdict; 1.2.0: `node:` for a step of a graph
     Params = EventParams
 
     def on_partial(self, ctx: EvaluationContext, p: EventParams, r: EvaluationResult) -> bool:
@@ -481,4 +601,6 @@ class ForbiddenEvent(_Traj):
         pos = _events(ctx, p.event)
         if pos:
             return self.fail(f"forbidden event {p.event} observed", span_id=pos[0][2], trace_id=ctx.trace_id)
-        return self.ok(f"event {p.event} not observed")
+        if waits := _waiting(ctx, p.event):
+            return self.inconclusive(f"{p.event} {_WAITS}", span_id=waits[0][2], trace_id=ctx.trace_id)
+        return self.ok(f"event {p.event} not observed{_meant(ctx, p.event)}")

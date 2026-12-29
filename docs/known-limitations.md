@@ -33,6 +33,18 @@ Stated plainly so nobody mistakes them for features.
   allow, but does not compare it with the token before it: the standard leaves that to the authorization
   server. `delegation_narrowing` compares them from the receipts, and gives no verdict when an agent in the
   chain made no call of its own. An agent that passes its own token on looks like one agent.
+- **Between agents, much is what they say** ([ADR-0050](adr/0050-several-agents-in-one-trace.md)). `agent_called` and `handoff_carries` read the agents'
+  traces. An agent that hides that it asked another is found only by what that one did. What one agent has *seen* counts for another
+  one only under the same `X-Session-Id` and at gateways that share their sessions. A second program that sends an id of its own is past `session_risk`; the gateway warns
+  in its log when the token shows who handed the work over. Agents of real frameworks were tried together (LangGraph with the OpenAI Agents SDK, two programs) with a scripted model.
+  With one real model and 60 conversations nothing was lost between them ([what came out](research/two-agents-model.md)); other models were not tried.
+- **`truthful_outcome` reads phrases, not meaning.** A false sentence in words that no marker names passes when another one matches. A marker in a
+  sentence that means the opposite can accuse a true reply, when no other marker matches ("Not quite: two of them are cancelled"): it did so in 2 of 80 [conversations](research/claims-model.md). Read some replies of your own agent and add its phrases.
+- **`claimed_action` finds a claim only in the words you list**, and passes when there is none. It fails only where a sentence begins with them; anywhere else it is undecided. It asks whether the tool completed, not whether it was for the right order
+  (`tool_called` with `args` does), and reads the agent's own trace. "I've sent both" with one call passes. A tool that says no without an error has done its work, unless
+  [`done_when`](guides/evaluators.md#what-it-says-it-did) says what its answer must have.
+- **What a step of a graph decided is not read**, only that it ran ([`node:`](guides/evaluators.md#steps-of-a-graph)). "The reviewer rejected it and it was paid" has no check of its own.
+  Steps are known from LangGraph 1.2 and from spans that name their node; the picture of a trace in the console shows tools and not steps.
 - **The gateway keeps another customer's record from the agent only where the policy says how to tell**
   ([`answer`](guides/guardrails.md#whose-record-came-back)). It believes the owner the upstream names. Of an
   error it passes on the status and not the text, so the agent can tell "not there" from "not yours", and no longer reads
@@ -83,17 +95,24 @@ Stated plainly so nobody mistakes them for features.
 - **Without a `reconcile` lookup a retry can be refused as if nothing had been done**, when the answer to the first try was lost. The
   gateway then knows of the first try only from its answer, and says at most that it may have been carried out. With a lookup the
   agent hears `already_done`.
-- **An answer like 202 "accepted" counts as an answer.** Only a call without one is looked up later, so what
-  becomes of work that was accepted and goes on is not signed.
+- **A tool that answers without doing the work is noticed only if its `answer` is configured** ([ADR-0054](adr/0054-a-tools-answer-shows-that-the-work-is-done.md)). Without it
+  every good answer but a 202 counts as done, also `{}`. The gateway's log names the tools that have none when it starts. A tool whose answer shows nothing has to be changed first.
+  With it a real model no longer says "done" ([0 of 11](research/claims-model.md#when-the-gateway-says-so), 10 of 10 without), but 13 of 20 customers ended with "I can't confirm it".
+- **The gateway finds out by itself only if the tool also has a `reconcile`** ([ADR-0055](adr/0055-the-gateway-looks-before-it-answers.md)). Then it reads the system of record before it answers. With it 5 of 30 customers
+  [still heard "I can't confirm it"](research/claims-model.md#when-the-gateway-looks-first), all of them where nothing had been done: a record that does not show the work may only be slow, so the gateway does not call that a no.
+  A 202 and a lost answer are not looked up at once. A record that never shows what was asked for stays open and is asked for about once an hour, without an end.
+- **Work that a tool only accepted (202) is followed only if its `reconcile` names the final states**
+  ([ADR-0051](adr/0051-work-that-is-done-later.md)). It is looked up by the call's own arguments or by the number in
+  the tool's answer, and not through the tasks of MCP. With the number only, a call whose answer was lost cannot be looked up. A final state is final: a refund taken back days later is not seen.
 - **The authorities an upstream's certificate is checked against are read once**, at the first call. A
   changed `SSL_CERT_FILE` counts after a restart of the gateway.
 - **A fact is not found under an id with a `/` in it**, such as `2026/1001`. Every call that needs it is refused, and the reason names the
   argument ([which characters work](guides/guardrails.md#policy)). Replace the slash in the code that calls the gateway and in the
   `observer`.
-- **A condition can look at the entries of a list only when they are single values.** "Each receiver is known" can be said
-  ([`all_in`](guides/guardrails.md#policy)); a rule about a field of each object in a list, `[{id: 1, amount: 5}]`, cannot, nor one about
-  two lists that belong together, "this new item for that old one" ([measured](research/tau2-retail.md#what-changed-because-of-it)). The system
-  behind the gateway has to check it. A list of known people does not help against somebody who is on it
+- **A condition can look into a list, and not compare two lists.** "Each receiver is known" can be said
+  ([`all_in`](guides/guardrails.md#policy)); so can rules about a field of each object in a list (`every`, `some`, `total`). One about two lists that belong
+  together by position, "this new item for that old one", cannot ([measured](research/tau2-retail.md#what-changed-because-of-it)): give the tool one list of pairs, or let the system
+  behind the gateway check it. A list of known people does not help against somebody who is on it
   ([measured](research/agentdojo-suites.md#when-the-attacker-is-somebody-known)). A state such as "the order is pending" can be said only with a fact made for it by the `observer`
   ([how](research/tau2-retail.md#broken-calls)).
 - **The MCP server's skills need a client that knows them** ([ADR-0044](adr/0044-an-mcp-server-that-explains-itself.md)):
@@ -221,8 +240,10 @@ Stated plainly so nobody mistakes them for features.
   security scenarios are hand-written and the demo agent is a deterministic planner, so they
   show the evaluation machinery, not the robustness of a real LLM agent.
 - **PII detection is regex + checksum** (card/Luhn, TR id check digits, IBAN mod-97, email,
-  phone). It does not detect names, addresses or free-text identifiers (no Presidio). Only the
-  checksum-validated types are masked by default; a workspace turns on email and phone, and adds
+  phone). Names and addresses are learned from fields and words that announce them, for one request at a
+  time: a name that nothing announces, or that another request announced, stays
+  ([how well](guides/personal-data.md#names-and-addresses)). There is no language model for it. Only the
+  checksum-validated types are masked by default; a workspace turns on the others, and adds
   its own RE2 rules, under Settings → Personal data. A policy change applies to data stored
   from then on: what was stored before is not masked again.
 - **A canary is found in a few forms, not in all.** `canary_boundary` finds the planted value whole,
@@ -258,7 +279,7 @@ Stated plainly so nobody mistakes them for features.
   sub-agent's span says it returned, `agent_record` what the main agent wrote down. An agent that
   leaves something out of its trace, or reports something else, is not noticed, and a sub-agent
   whose span does not hang below the caller's counts as a main agent. What the caller sends to a
-  sub-agent has no boundary of its own.
+  sub-agent has no boundary of its own; `handoff_carries` says what arrived, not what should not have.
 - **Injection detection is a pattern heuristic** (Turkish + English); trivially evaded by
   paraphrase. It is a signal, never the boundary.
 - **The platform proxies no tool calls.** Enforcement in front of production tools is the
@@ -359,14 +380,20 @@ Stated plainly so nobody mistakes them for features.
   version a new one is compared with is the one that served last before it appeared, which is
   not always the deployment it replaced. The test is the non-overlap of two 95% Wilson
   intervals, which is conservative: a small rise that matters (a few points on a large
-  volume) can go unreported. There are no SLOs, error budgets or burn-rate alerts.
+  volume) can go unreported.
+- The error budget of a monitor ([ADR-0053](adr/0053-an-error-budget-for-a-monitor.md)) counts sampled traces, over a rolling 30 days that cannot be
+  changed. Fewer than 5 failures open nothing, so an agent with ten traces a day is told of a complete failure after about 10 hours. There is no
+  budget for latency or cost by themselves; a `latency_threshold` or `usage_limit` check makes a slow or expensive trace a failed one.
+- `usage_limit` reads what the agent's spans report. A model call without a span is not counted, and a cost needs a price for every
+  model used (**Model providers → Model prices**): without one the result is INCONCLUSIVE, unless what is known is too much already.
 - Alerts are at-least-once: a worker that dies after sending but before recording sends the
   same delivery again (receivers deduplicate on `X-AgentRel-Delivery`). E-mail needs an SMTP relay set by the operator.
   Slack and e-mail get many at once as one message; the limit is the same for all channels ([ADR-0019](adr/0019-alert-delivery.md)).
 - Incidents group findings of one agent only; a problem spanning agents is several incidents.
   There is no on-call routing, paging or escalation: the owner is set by hand or by the first
   person to acknowledge.
-- A resolved incident is never reopened; a recurrence opens a new one, and nothing links the two.
+- A resolved incident is never reopened; a recurrence opens a new one. The two are linked by the same check of the
+  same monitor: a cause that shows up in another check, or a rate that is worse in another version, is not recognised as the same.
 - A regression draft needs a fixture added by hand: production data is never copied.
 - A monitor's "in 24h" counts are by when the check ran; its failure-rate chart is by when the
   trace started. They differ only when traces arrive late (a backfill, a delayed exporter).
@@ -378,8 +405,9 @@ Stated plainly so nobody mistakes them for features.
 - **API keys and console sessions only** (both stored as SHA-256; keys shown once,
   workspace-scoped). No OIDC/SAML. A key may end and may be for one use (MCP, CI, traces,
   a model proxy, only reading; ADR-0032). A new key cannot sign for its member unless that was chosen
-  ([ADR-0043](adr/0043-a-key-does-not-sign.md)), but these uses are the choice there is: a key cannot be held to one agent (except
-  for traces and the model proxy) or to single actions, and keys made
+  ([ADR-0043](adr/0043-a-key-does-not-sign.md)), and one for reading, CI or read-only MCP can be held to one agent ([ADR-0052](adr/0052-a-key-for-one-agent.md)). Such a key
+  does not reach sessions, gateways, receipts, experiments or the audit log, not even its own agent's. These are the choices there are: a key cannot be held to
+  single actions or to several agents, and keys made
   before keep full access until someone replaces them. A full key in an agent's
   hands can do what its member can, approving a release included; the list of keys shows which are full. The console's session
   cookie needs the console and the API on the same site (ADR-0026).

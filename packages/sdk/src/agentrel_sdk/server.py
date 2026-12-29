@@ -22,7 +22,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from agentrel_sdk.adapter import AgentAdapter, capabilities_of
-from agentrel_sdk.masking import Marker, TextMask, mask_span, mask_value
+from agentrel_sdk.masking import Marker, TextMask, knowing, mask_span, mask_value
 from agentrel_sdk.tracing import recording
 from agentrel_sdk.types import AgentRequest, AgentResponse, ExecutionContext
 
@@ -98,9 +98,10 @@ def create_app(adapter: AgentAdapter, *, token: str | None = None, mask: TextMas
             # nothing unmasked leaves the process; the markers say what was masked, so the
             # platform still sees a leak it never receives
             found: list[Marker] = []
-            body["output"] = mask_value(resp.output, mask, "output", found)
-            body["structured"] = mask_value(resp.structured, mask, "structured", found)
-            body["spans"] = [mask_span(sp, mask) for sp in spans]
+            one = knowing(mask, data, resp.output, resp.structured, spans)
+            body["output"] = mask_value(resp.output, one, "output", found)
+            body["structured"] = mask_value(resp.structured, one, "structured", found)
+            body["spans"] = [mask_span(sp, one) for sp in spans]
             body["redactions"] = found
         return JSONResponse(body)
 
@@ -115,7 +116,7 @@ def create_app(adapter: AgentAdapter, *, token: str | None = None, mask: TextMas
         if not caps["state"]:
             return JSONResponse({"error": "adapter is not stateful"}, status_code=404)
         snap = await _maybe_await(adapter.snapshot_state(request.path_params["session_id"]))  # type: ignore[attr-defined]
-        return JSONResponse(snap if mask is None else mask_value(snap, mask, "", []))
+        return JSONResponse(snap if mask is None else mask_value(snap, knowing(mask, snap), "", []))
 
     return Starlette(
         routes=[
