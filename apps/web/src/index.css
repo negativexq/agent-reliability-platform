@@ -63,6 +63,7 @@
   --color-cat-violet: var(--cat-violet);
   --color-cat-cyan: var(--cat-cyan);
   --color-cat-pink: var(--cat-pink);
+  --color-cat-lime: var(--cat-lime);
   --color-pass: var(--pass);
   --color-fail: var(--fail);
   --color-warn: var(--warn);
@@ -94,6 +95,7 @@
   --cat-violet: oklch(0.58 0.17 295);
   --cat-cyan: oklch(0.62 0.11 210);
   --cat-pink: oklch(0.62 0.18 350);
+  --cat-lime: oklch(0.62 0.14 120);
   --shadow-card: 0 1px 2px oklch(0.2 0.02 240 / 0.04);
   color-scheme: light;
 }
@@ -120,6 +122,7 @@
   --cat-violet: oklch(0.72 0.14 295);
   --cat-cyan: oklch(0.78 0.11 210);
   --cat-pink: oklch(0.74 0.15 350);
+  --cat-lime: oklch(0.8 0.15 120);
   --shadow-card: none;
   color-scheme: dark;
 }

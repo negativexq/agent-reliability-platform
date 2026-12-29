@@ -142,8 +142,26 @@ function ToolCalls({ c }: { c?: { calls: number; failed: number; blocked: number
 type SpanNode = any & { children: SpanNode[]; depth: number };
 
 const KIND_COLOR: Record<string, string> = {
-  agent: "bg-info", tool: "bg-pass", llm: "bg-cat-violet", approval: "bg-warn", internal: "bg-faint", guardrail: "bg-fail", retrieval: "bg-cat-cyan", backend: "bg-cat-pink",
+  agent: "bg-info", tool: "bg-pass", llm: "bg-cat-violet", approval: "bg-warn", internal: "bg-faint", guardrail: "bg-fail", retrieval: "bg-cat-cyan", memory: "bg-cat-lime", plan: "bg-fg", workflow: "bg-info/50", backend: "bg-cat-pink",
 };
+
+const MEMORY_DID: Record<string, string> = {
+  search_memory: "Searched", create_memory: "Kept something new", update_memory: "Changed what it kept", upsert_memory: "Kept or changed something",
+  delete_memory: "Deleted", create_memory_store: "Made a store", delete_memory_store: "Deleted a store",
+};
+
+/** What a search or a memory step did, in words. The records themselves are among the attributes. */
+function stepRows(s: any): [string, React.ReactNode][] {
+  const a = s.attributes ?? {};
+  const rows: [string, React.ReactNode][] = [];
+  const text = (v: unknown) => <span className="[overflow-wrap:anywhere]">{String(v)}</span>;
+  const count = a["gen_ai.memory.record.count"];
+  if (s.kind === "memory") rows.push(["Memory", `${MEMORY_DID[a["gen_ai.operation.name"]] ?? "Not said what it did"}${count != null ? ` (${count} ${Number(count) === 1 ? "record" : "records"})` : ""}`]);
+  if (a["gen_ai.memory.store.id"] != null) rows.push(["Store", text(a["gen_ai.memory.store.id"])]);
+  const query = a["gen_ai.memory.query.text"] ?? a["gen_ai.retrieval.query.text"];
+  if (query != null) rows.push(["Searched for", text(query)]);
+  return rows;
+}
 
 /** Tokens over cost; a dash when the trace reported no usage at all. */
 export function Usage({ t }: { t: any }) {
@@ -235,7 +253,7 @@ export function TraceExplorer() {
             />
             <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(320px,1fr)]">
               <Panel pad={false} title={
-                <FilterChips label="Trace view" options={["tree", "graph"] as const} value={view} onChange={setView} render={(v) => (v === "tree" ? "Span tree & waterfall" : `Tool call graph (${stepsOf(t.spans).length} calls)`)} />
+                <FilterChips label="Trace view" options={["tree", "graph"] as const} value={view} onChange={setView} render={(v) => (v === "tree" ? "Span tree & waterfall" : `Step graph (${stepsOf(t.spans).length})`)} />
               }>
                 {view === "graph" ? (
                   <TraceGraph spans={t.spans} evidence={t.evaluator_evidence} selected={selected?.span_id} onSelect={setSel} />
@@ -273,7 +291,7 @@ export function TraceExplorer() {
                   })}
                 </div>
                 <div className="flex flex-wrap gap-3 border-t border-line px-3 py-2 text-xs text-muted">
-                  {Object.entries(KIND_COLOR).map(([k, c]) => <span key={k} className="flex items-center gap-1"><span className={cx("h-2 w-2 rounded-sm", c)} />{k}</span>)}
+                  {Object.entries(KIND_COLOR).filter(([k]) => t.spans.some((s: any) => s.kind === k)).map(([k, c]) => <span key={k} className="flex items-center gap-1"><span className={cx("h-2 w-2 rounded-sm", c)} />{k}</span>)}
                 </div>
                 </>)}
               </Panel>
@@ -284,7 +302,7 @@ export function TraceExplorer() {
                     <KV items={[
                       ["Span id", <Mono copy={selected.span_id}>{selected.span_id}</Mono>],
                       ["Parent", <Mono>{selected.parent_span_id ?? "—"}</Mono>],
-                      ["Kind", selected.kind], ["Status", <Status value={selected.status} />],
+                      ["Kind", selected.kind], ...stepRows(selected), ["Status", <Status value={selected.status} />],
                       ["Duration", ms(selected.duration_ms)],
                       ...(selected.model || selected.input_tokens != null || selected.cost_usd != null
                         ? ([

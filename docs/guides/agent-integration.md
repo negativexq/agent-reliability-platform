@@ -108,11 +108,15 @@ OpenInference (Phoenix instrumentations) need no mapping of their own. The platf
 
 | What | GenAI | OpenInference |
 |---|---|---|
-| Span kind | `gen_ai.operation.name`: `chat`, `text_completion`, `generate_content`, `embeddings` → llm; `execute_tool` → tool; `invoke_agent`, `create_agent` → agent | `openinference.span.kind`: LLM/EMBEDDING → llm, TOOL, AGENT, RETRIEVER/RERANKER → retrieval, GUARDRAIL |
+| Span kind | `gen_ai.operation.name`: `chat`, `text_completion`, `generate_content`, `embeddings` → llm; `execute_tool` → tool; `invoke_agent`, `create_agent` → agent; `retrieval` → retrieval; `plan` → plan; `*_memory`, `*_memory_store` → memory; `invoke_workflow` and other `invoke_…` → workflow; `realtime_inference` → llm | `openinference.span.kind`: LLM/EMBEDDING → llm, TOOL, AGENT, RETRIEVER/RERANKER → retrieval, GUARDRAIL |
 | Tool call | `gen_ai.tool.name`, `gen_ai.tool.call.id`, `gen_ai.tool.call.arguments`, `gen_ai.tool.call.result` | `tool.name`, `input.value`, `output.value` |
 | Model | `gen_ai.response.model`, else `gen_ai.request.model` | `llm.model_name` |
 | Tokens | `gen_ai.usage.input_tokens` / `output_tokens` (also the older `prompt_tokens` / `completion_tokens`) | `llm.token_count.prompt` / `completion` |
 | Cost (USD) | `gen_ai.usage.cost` or `agentrel.cost_usd` | `llm.cost.total` |
+
+Memory and search steps carry what was searched for and found in `gen_ai.memory.query.text`, `gen_ai.memory.records`,
+`gen_ai.retrieval.query.text` and `gen_ai.retrieval.documents`. The conventions leave these out by default. Without them the step
+is shown, but a check on its content is INCONCLUSIVE ([ADR-0058](../adr/0058-the-steps-the-conventions-name.md)).
 
 A span with neither, no `kind` and a `tool.name` (for example `tool.execute` with
 `tool.name: cancel_order`) is a tool call too. `tool.status` values other than
@@ -218,7 +222,8 @@ Native span:
  "events": [{"name": "approval_granted", "time": "...", "attributes": {}}]}
 ```
 
-Kinds: `agent, llm, tool, retrieval, approval, guardrail, backend, internal`.
+Kinds: `agent, llm, tool, retrieval, memory, plan, workflow, approval, guardrail, backend, internal`. For `memory` also set
+`gen_ai.operation.name` (`search_memory`, `create_memory`, …): it says whether something was read or kept.
 Tool spans should set `tool.name`, `tool.status` (`attempted|blocked|completed|failed`),
 `tool.arguments`, optionally `tool.result` and `tool.reason`. An agent that keeps values out of
 its telemetry may name the fields instead, as string arrays: `tool.argument_keys` (the arguments

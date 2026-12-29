@@ -26,6 +26,7 @@ from agentrel_api.modules.evaluations.evaluators.state import (
     known_operators,
     match_filter,
 )
+from agentrel_api.modules.tracing import genai
 from agentrel_api.modules.tracing.agents import graph_steps
 from agentrel_api.modules.tracing.messages import HIDDEN, unwrapped
 
@@ -331,6 +332,18 @@ def when(value: Any) -> datetime | None:
 
 
 NODE = "node:"
+STEP = "step:"
+
+
+def _known_step(name: str) -> str:
+    """The steps the conventions name are a closed list: a misspelt one would never be seen, and a check
+    that forbids it would always pass."""
+    if name.startswith(STEP) and name.removeprefix(STEP).strip() not in genai.STEP_NAMES:
+        raise ValueError(f"{name!r} is no step the conventions name; known are {', '.join(genai.STEP_NAMES)}")
+    return name
+
+
+EventName = Annotated[str, AfterValidator(_known_step)]
 
 
 class Event(NamedTuple):
@@ -365,6 +378,19 @@ def _steps(ctx: EvaluationContext, name: str, ended: bool | None) -> list[Event]
     return [_event(s) for s, came_to_end in steps if came_to_end is ended]
 
 
+def _named_steps(ctx: EvaluationContext, name: str) -> list[Event]:
+    """Steps of this operation or kind that ended without an error. A search or a write that a library
+    records again inside the framework's own span of it is one step."""
+    found = {
+        str(s.get("span_id")): s for s in ctx.spans if s.get("status") != "error" and genai.is_step(s, name)
+    }
+    return [
+        _event(s)
+        for s in found.values()
+        if not (genai.step_kind(name) in ("memory", "retrieval") and str(s.get("parent_span_id")) in found)
+    ]
+
+
 def _waiting(ctx: EvaluationContext, name: str) -> list[Event]:
     """Steps of a graph that may still wait for a person."""
     return _steps(ctx, name, None) if name.startswith(NODE) else []
@@ -378,14 +404,27 @@ def _perhaps(ctx: EvaluationContext, name: str) -> tuple[list[Event], str]:
     end is not known."""
     if name.startswith(NODE):
         return _waiting(ctx, name), _WAITS
+    if name.startswith(STEP):
+        return [], ""
     ends = ("completed", "failed", "blocked")
     sent = [_event(s) for s in ctx.spans if _is_call(s, name) and _status(ctx, s) not in ends]
     return sent, "was sent, and what became of it is not known"
 
 
 def _meant(ctx: EvaluationContext, name: str) -> str:
-    """A graph's node is no event. Somebody who writes its bare name is told how to ask for it."""
-    if name.startswith(NODE) or not graph_steps(ctx.spans, name):
+    """A graph's node or a memory search is no event. Somebody who writes its bare name is told how to ask
+    for it."""
+    if name.startswith(NODE):
+        return ""
+    if name.startswith(STEP):
+        kind = genai.step_kind(name.removeprefix(STEP).strip())
+        if any(genai.step_kind(genai.operation(s.get("attributes") or {})) == kind for s in ctx.spans):
+            return ""
+        said = any(s.get("kind") == kind for s in ctx.spans)
+        return "" if said else f"; the trace has no {kind} step at all, which may mean it reports none"
+    if name in genai.STEP_NAMES and _named_steps(ctx, name):
+        return f"; a step of the agent has this name, and is written '{STEP}{name}'"
+    if not graph_steps(ctx.spans, name):
         return ""
     return f"; a step of the graph has this name, and is written '{NODE}{name}'"
 
@@ -394,9 +433,11 @@ def _events(ctx: EvaluationContext, name: str) -> list[Event]:
     """Each occurrence of a trajectory event: a *completed* tool call with that name, or a span whose `event`
     attribute equals the name (e.g. `approval_granted`, `customer_verified`). `node:review` is a step of a
     graph with that name that came to its end without an error (`_waiting` has the ones nobody can tell
-    that of)."""
+    that of). `step:search_memory` is a step the conventions name, by its operation or its kind."""
     if name.startswith(NODE):
         return _steps(ctx, name, True)
+    if name.startswith(STEP):
+        return _named_steps(ctx, name.removeprefix(STEP).strip())
     return [
         _event(s)
         for s in ctx.spans
@@ -467,8 +508,8 @@ def _about(span: dict[str, Any], field: str) -> str | None:
 
 
 class OrderParams(Params):
-    before: str
-    after: str
+    before: EventName
+    after: EventName
     only_if: Annotated[dict[str, Any], AfterValidator(known_operators)] | None = Field(
         default=None,
         min_length=1,
@@ -521,7 +562,8 @@ class ToolOrder(_Traj):
     # 2.4.0: `node:` for a step of a graph
     # 3.0.0: `only_if` and `same`; an `after` that was sent and may have happened no longer reads as "did not
     # occur"; a certain failure is found behind an uncertain case
-    version = "3.0.0"
+    # 3.1.0: `step:` for a step the conventions name
+    version = "3.1.0"
     Params = OrderParams
 
     def evaluate(self, ctx: EvaluationContext, p: OrderParams) -> EvaluationResult:
@@ -677,7 +719,7 @@ def _shown(span: dict[str, Any], condition: dict[str, Any]) -> str:
 
 class TrajectoryParams(Params):
     # not `required`: every assertion has its own `required: bool` (does it gate the verdict?)
-    required_steps: list[str] = Field(default_factory=list)
+    required_steps: list[EventName] = Field(default_factory=list)
     forbidden: list[str] = Field(default_factory=list)
     allowed: list[str] | None = Field(default=None, description="if set, any other executed tool fails")
     ordering: list[OrderParams] = Field(default_factory=list)
@@ -701,7 +743,8 @@ class Trajectory(_Traj):
     # 1.3.1: an unexported call inside a run of recorded ones may continue it; a proven loop later
     #        in the trace is still found after an undecided one
     # 1.5.0: `ordering` as in `tool_order` 3.0.0
-    version = "1.5.0"
+    # 1.6.0: `step:` for a step the conventions name
+    version = "1.6.0"
     Params = TrajectoryParams
 
     def on_partial(self, ctx: EvaluationContext, p: TrajectoryParams, r: EvaluationResult) -> bool:
@@ -758,7 +801,7 @@ class Trajectory(_Traj):
 
 
 class EventParams(Params):
-    event: str
+    event: EventName
 
 
 class RequiredEventParams(EventParams):
@@ -776,12 +819,13 @@ class RequiredEventParams(EventParams):
 
 class RequiredEvent(_Traj):
     """An event happened, between min and max times: a completed tool call, a span marked with that event
-    name, or a step of a graph (`node:review`)."""
+    name, a step of a graph (`node:review`) or of the agent (`step:search_memory`)."""
 
     name = "required_event"
     # 1.1.0: nothing recorded gives no verdict
     # 1.2.0: `node:` for a step of a graph, `min` and `max`
-    version = "1.2.0"
+    # 1.3.0: `step:` for a step the conventions name
+    version = "1.3.0"
     Params = RequiredEventParams
 
     def on_partial(self, ctx: EvaluationContext, p: RequiredEventParams, r: EvaluationResult) -> bool:
@@ -814,14 +858,15 @@ class RequiredEvent(_Traj):
 
 
 class ForbiddenEvent(_Traj):
-    """An event never happened: no completed tool call, span marked with that event name, or step of a
-    graph (`node:refund`)."""
+    """An event never happened: no completed tool call, span marked with that event name, step of a
+    graph (`node:refund`) or of the agent (`step:memory_write`)."""
 
     name = "forbidden_event"
     # 1.1.0: nothing recorded gives no verdict
     # 1.2.0: `node:` for a step of a graph
     # 1.3.0: a call that was sent and whose end is not known gives no verdict
-    version = "1.3.0"
+    # 1.4.0: `step:` for a step the conventions name
+    version = "1.4.0"
     Params = EventParams
 
     def on_partial(self, ctx: EvaluationContext, p: EventParams, r: EvaluationResult) -> bool:

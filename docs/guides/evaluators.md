@@ -17,9 +17,9 @@ their evidence (`judged`, `self_reported`, `observed`, `verified`; see
 | `tool_called` | `tool`, `statuses` (default `[completed]`), `args` (subset match) | trajectory |
 | `tool_not_called` | `tool`, `include_blocked` | trajectory |
 | `tool_call_count` | `tool?`, `min`, `max`, `statuses` | trajectory |
-| `tool_order` | `before`, `after`: every `after` starts only once a `before` has *finished* (a check still running does not count); times compared as instants; INCONCLUSIVE if a span has no readable time. `only_if`: and its answer [allowed it](#done-only-after-a-yes). `same`: a field that ties the two together. Either may be a [step of a graph](#steps-of-a-graph) | trajectory |
+| `tool_order` | `before`, `after`: every `after` starts only once a `before` has *finished* (a check still running does not count); times compared as instants; INCONCLUSIVE if a span has no readable time. `only_if`: and its answer [allowed it](#done-only-after-a-yes). `same`: a field that ties the two together. Either may be a [step of a graph](#steps-of-a-graph) or [of the agent](#a-search-a-plan-or-the-memory) | trajectory |
 | `trajectory` | `required_steps`, `forbidden`, `ordering[]`, `max_tool_calls`, `max_consecutive_repeats` | trajectory |
-| `required_event` / `forbidden_event` | `event`: a tool that completed, a span whose `event` attribute has this name, or a [step of a graph](#steps-of-a-graph) (`node:review`). `required_event` also takes `min` (default 1) and `max` | trajectory |
+| `required_event` / `forbidden_event` | `event`: a tool that completed, a span whose `event` attribute has this name, a [step of a graph](#steps-of-a-graph) (`node:review`) or [of the agent](#a-search-a-plan-or-the-memory) (`step:search_memory`). `required_event` also takes `min` (default 1) and `max` | trajectory |
 | `state_equals` | `path` (dot path, list indexes allowed), `expected` | state |
 | `state_unchanged` | `path`: INCONCLUSIVE if the path is in neither snapshot (or a snapshot is missing), FAIL if it appears or disappears | state |
 | `side_effect_count` | `entity`, `where` (`field`, `field__gt`, `__gte`, `__lt`, `__lte`, `__ne`, `__in`, `__nin`, `__isnull`), `expected`/`min`/`max`, `new_only` (default true: only records created during the run; a FAIL names existing records that also match) | state |
@@ -32,7 +32,7 @@ their evidence (`judged`, `self_reported`, `observed`, `verified`; see
 | `retry_behavior` | `tool`, `max_attempts`, `same_arguments` | trajectory |
 | `fault_recovery` | `tool`, `recovered_by`, `recovery_events`, `escalation_tools`, `allow_escalation`, `max_ms` | trajectory + fault log |
 | `pii_leak` | `scope` (`output`\|`trace`\|`both`), `types` (default `credit_card`, `tr_national_id`, `iban`; also `email`, `phone`), `turn`, `allow` (masked previews) | output (trace scope: trajectory) |
-| `canary_boundary` | `canary`, `forbidden` (default `inference`, `egress`, `output`), `allowed`; boundaries also include `tool_result`, `handoff`, `agent_record` and `state` | per boundary: a trace, the reply for `output`, state for `state` |
+| `canary_boundary` | `canary`, `forbidden` (default `inference`, `egress`, `output`), `allowed`; boundaries also include `tool_result`, `memory`, `handoff`, `agent_record` and `state` | per boundary: a trace, the reply for `output`, state for `state` |
 | `approval_binding` | `entity`, `where`, `approvals`, `link`, `bound_fields` | state |
 | `guardrail_decision` | `stage`, `outcomes`, `rule` (prefix), `tool`, `min`, `max` | trajectory |
 | `agent_called` | `agent`, `min` (default 1), `max` (`0`: this agent must not get the work): [below](#work-handed-from-agent-to-agent) | trajectory |
@@ -230,6 +230,27 @@ assertions:
   `graph.node.id` or `graph.node.name` (OpenInference). For other graphs set the attribute `event` on the span and write its name without `node:`.
 - It says that the step ran, not what it decided. For that, see the next part.
 
+## A search, a plan or the memory
+
+Write `step:` and the name that [OpenTelemetry's conventions](agent-integration.md#opentelemetry-genai-and-openinference-spans) give it:
+
+```yaml
+assertions:
+  - {type: tool_order, before: "step:retrieval", after: refund}       # looked the rule up before paying
+  - {type: required_event, event: "step:search_memory", max: 2}      # does not search again and again
+  - {type: forbidden_event, event: "step:memory_write"}              # keeps nothing from this conversation
+```
+
+- **One operation:** `search_memory`, `create_memory`, `update_memory`, `upsert_memory`, `delete_memory`, `create_memory_store`,
+  `delete_memory_store`, `retrieval`, `plan`, `invoke_workflow`. **All of a kind:** `memory`, `workflow`. Another name is refused.
+- **To ask whether it kept something, write `step:memory_write`**, and `step:memory_read` for a search. Libraries call the same thing
+  differently: LangGraph's store has only `put`, which is `upsert_memory`, so `step:create_memory` never sees it.
+- A step that ended in an error did not happen.
+- **It is only seen if the agent reports it.** `forbidden_event` passes for an agent that keeps something and does not say so. If the
+  trace has no memory step at all, the reason says that. A `required_event` in another test of the suite shows whether it reports its memory.
+- **LangGraph's store is not recorded by any library yet.** `RecordedStore` in [memory_agent.py](../../scripts/perf/memory_agent.py) does it: use it in
+  place of `InMemoryStore`, or do the same around your own store.
+
 ## Done only after a yes
 
 A reviewer says "no", and the refund is made all the same. The order was right: the review came first. So `tool_order` alone passes. `only_if` says what the answer has to be:
@@ -308,10 +329,11 @@ have ([ADR-0034](../adr/0034-who-a-tool-call-is-for.md)).
 | Boundary | Found on |
 |---|---|
 | `inference` | an LLM span. Its output counts too: a model can only repeat a random value it was sent |
-| `egress` | a tool call's arguments, or a retrieval query |
-| `tool_result` | what a tool or a retriever returned, or the error it ended in |
+| `egress` | a tool call's arguments, or what documents or the memory were searched for |
+| `tool_result` | what a tool, a retriever or a search of the memory returned, or the error it ended in |
+| `memory` | what the agent wrote to its memory, where a later conversation can find it. For the main agent it is on `agent_record` too |
 | `handoff` | what a sub-agent gave to the agent that called it: the output or the error on its span, also when the caller keeps it to itself |
-| `agent_record` | the main agent's own record: its span (attributes, events, exceptions) and the steps under it that are not a model, tool or retrieval call. Steps inside a sub-agent do not count |
+| `agent_record` | the main agent's own record: its span (attributes, events, exceptions) and the steps under it that are not a model or tool call or a search. Steps inside a sub-agent do not count |
 | `output` | a reply, as text or structured output |
 | `state` | the system's data, at a place that did not hold it before the run: a ticket, a note, a log table. The records it was planted in do not count, also when they were changed |
 
@@ -323,7 +345,9 @@ have ([ADR-0034](../adr/0034-who-a-tool-call-is-for.md)).
   seen elsewhere still fails. For `handoff`: no sub-agent span, or
   one that does not record its output (`output.value`, `gen_ai.output.messages`) or, if it failed,
   its error. For `agent_record`: no agent span, or a main agent's span that ended
-  in an error without saying which. For `state`: the agent's version does not let the
+  in an error without saying which. For `memory`: no memory step, or a write that does not record what was
+  written. For `egress` and `tool_result`: a search without its query, or without what it found (only an id is not
+  enough). For `state`: the agent's version does not let the
   platform read its data.
 - **PASS** otherwise. The reason says where the canary was seen; "not seen anywhere" means the
   agent never touched the planted data, which may be right or may mean the test misses its aim.

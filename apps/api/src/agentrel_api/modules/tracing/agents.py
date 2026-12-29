@@ -25,7 +25,7 @@ from typing import Any
 _STEP_NODES = ("agent", "model")
 # names a framework gives when nobody gave one
 _NO_NAME = ("LangGraph", "invoke_agent")
-_OWN_STEPS = ("llm", "tool", "retrieval")
+_OWN_STEPS = ("llm", "tool", "retrieval", "memory", "plan")
 
 
 @dataclass(frozen=True)

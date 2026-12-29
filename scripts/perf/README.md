@@ -247,6 +247,15 @@ Results: [ADR-0057](../../docs/adr/0057-the-same-request-in-other-words.md#tried
 
 Results: [the report](../../docs/research/rewordings-model.md).
 
+## Steps the conventions name
+
+`named_steps.py` reads a trace of 10,000 steps and checks it, with and without memory steps. No server and no database, a few seconds.
+
+`memory_agent.py` is a LangGraph agent with a memory, right in one version and wrong in others. `tests/browser/test_memory_agent.py` runs the
+platform against it; how is at the top of that file. Free with a scripted model, half a minute.
+
+Results: [ADR-0058](../../docs/adr/0058-the-steps-the-conventions-name.md#tried).
+
 ## AgentDojo
 
 `agentdojo_banking.py` puts the tool calls of somebody else's attacks and honest jobs through the guardrail rules. It asks no model and needs no

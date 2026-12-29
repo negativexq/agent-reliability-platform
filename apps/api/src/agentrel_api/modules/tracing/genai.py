@@ -41,10 +41,35 @@ _GENAI_OPERATIONS = {
     "text_completion": "llm",
     "generate_content": "llm",
     "embeddings": "llm",
+    "realtime_inference": "llm",
     "execute_tool": "tool",
     "invoke_agent": "agent",
     "create_agent": "agent",
 }
+# Operations on what an agent keeps between conversations, and which way the content goes: a search
+# brings it in, a write leaves it there for later ones.
+MEMORY_OPERATIONS = {
+    "search_memory": "read",
+    "create_memory": "write",
+    "update_memory": "write",
+    "upsert_memory": "write",
+    "delete_memory": "manage",
+    "create_memory_store": "manage",
+    "delete_memory_store": "manage",
+}
+# Steps that are neither a model call, a tool call nor an agent.
+_GENAI_STEPS = {
+    "retrieval": "retrieval",
+    "plan": "plan",
+    # the application decides what comes next, not a model (LangGraph's StateGraph, a CrewAI crew)
+    "invoke_workflow": "workflow",
+    **dict.fromkeys(MEMORY_OPERATIONS, "memory"),
+}
+# Which way the content went, whatever the operation was called: a library whose `put` does not know whether
+# there was a record before says `upsert_memory` for every one it keeps.
+_MEMORY_WAYS = {"memory_read": "read", "memory_write": "write"}
+# What a check can ask for as `step:<name>`: one operation, every step of a kind, or one way of the memory.
+STEP_NAMES = tuple(sorted({*_GENAI_STEPS, *_GENAI_STEPS.values(), *_MEMORY_WAYS}))
 
 # Vercel AI SDK `ai.operationId` values: the generation call is the agent run (it loops over
 # model and tool calls), `do*` are the provider calls, `ai.toolCall` a tool execution.
@@ -119,13 +144,44 @@ def _openinference_kind(attrs: dict[str, Any]) -> str | None:
     return _OPENINFERENCE_KINDS.get(kind)
 
 
+def _step_kind(op: str) -> str | None:
+    # `invoke_<entry point>` is what the conventions tell a framework to call its own way in
+    return _GENAI_STEPS.get(op) or ("workflow" if op.startswith("invoke_") else None)
+
+
+def operation(attrs: dict[str, Any]) -> str:
+    return str(attrs.get("gen_ai.operation.name") or "").lower()
+
+
+def memory_access(span: dict[str, Any]) -> str | None:
+    """Whether a step reads the agent's memory, writes it or only manages it; None when it does not say."""
+    return MEMORY_OPERATIONS.get(operation(span.get("attributes") or {}))
+
+
+def is_memory(span: dict[str, Any]) -> bool:
+    return span.get("kind") == "memory" or memory_access(span) is not None
+
+
+def step_kind(name: str) -> str:
+    """The kind behind one of `STEP_NAMES`."""
+    return "memory" if name in _MEMORY_WAYS else _GENAI_STEPS.get(name, name)
+
+
+def is_step(span: dict[str, Any], name: str) -> bool:
+    """`name`: one of `STEP_NAMES`."""
+    if way := _MEMORY_WAYS.get(name):
+        return memory_access(span) == way
+    return span.get("kind") == name or operation(span.get("attributes") or {}) == name
+
+
 def convention_kind(attrs: dict[str, Any]) -> str | None:
     """The platform span kind implied by OpenInference or GenAI attributes, if any."""
+    op = operation(attrs)
     if oi := _openinference_kind(attrs):
-        return oi
-    op = attrs.get("gen_ai.operation.name")
-    if op is not None and str(op).lower() in _GENAI_OPERATIONS:
-        return _GENAI_OPERATIONS[str(op).lower()]
+        # CHAIN says only that it is some step; the operation may say which
+        return _step_kind(op) or oi if oi == "internal" else oi
+    if op in _GENAI_OPERATIONS:
+        return _GENAI_OPERATIONS[op]
     ai_op = attrs.get("ai.operationId")
     if isinstance(ai_op, str):
         if ai_op == "ai.toolCall":
@@ -139,7 +195,7 @@ def convention_kind(attrs: dict[str, Any]) -> str | None:
         # `tool.name: cancel_order`, `tool.status: executed`): that is a tool call. A span that
         # only names a tool (a policy check about it) is not.
         return "tool"
-    return None
+    return _step_kind(op)
 
 
 TOOL_STATUSES = frozenset({"attempted", "blocked", "completed", "failed"})
