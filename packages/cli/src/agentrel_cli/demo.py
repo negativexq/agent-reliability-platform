@@ -622,6 +622,11 @@ RELEASE_VERSIONS = [
     ("5.1.1", "v3-fixed", "Image-bound candidate with the approval check restored"),
 ]
 DEMO_IMAGE_REPO = "agentrel/cs-demo-agent"
+LOST_IMAGES = (
+    "{versions}: registered with images that this Docker engine no longer has, so they cannot be deployed. "
+    "Building again gives new images, and a version keeps the one it was registered with. "
+    'Set the demo up in a new database: docs/guides/deployments.md, "When the images were built again"'
+)
 
 DEMO_ENVIRONMENTS = [
     {
@@ -684,26 +689,33 @@ class ImageError(RuntimeError):
     pass
 
 
-def inspect_image(image: str, docker: str = "docker") -> dict[str, Any]:
+def _docker_image(docker: str, *args: str) -> str:
     """Runs on the operator's machine (trusted CLI), never in the platform API."""
-    import json as _json
     import subprocess
 
     try:
         res = subprocess.run(  # noqa: S603 - fixed argv
-            [docker, "image", "inspect", "--format", "{{json .}}", image],
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
+            [docker, "image", *args], capture_output=True, text=True, timeout=30, check=False
         )
     except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
-        raise ImageError(f"docker image inspect failed: {exc}") from exc
-    if res.returncode != 0:
-        raise ImageError(
-            f"image {image} not found on the local Docker engine (run scripts/build_demo_images.sh)"
-        )
-    info = _json.loads(res.stdout)
+        raise ImageError(f"docker image {args[0]} failed: {exc}") from exc
+    if res.returncode != 0:  # in Docker's words: that it does not answer is not that there is no image
+        raise ImageError(f"docker image {args[0]} failed: {res.stderr.strip()[:300]}")
+    return res.stdout
+
+
+def local_images(docker: str = "docker") -> set[str]:
+    """The ids of every image on the Docker engine, also of those that no name points to any more."""
+    return set(_docker_image(docker, "ls", "--all", "--no-trunc", "--quiet").split())
+
+
+def inspect_image(image: str, docker: str = "docker") -> dict[str, Any]:
+    import json as _json
+
+    try:
+        info = _json.loads(_docker_image(docker, "inspect", "--format", "{{json .}}", image))
+    except ImageError as exc:
+        raise ImageError(f"{image}: {exc} (scripts/build_demo_images.sh builds the demo images)") from exc
     labels = (info.get("Config") or {}).get("Labels") or {}
     return {
         "image_id": info["Id"],
@@ -717,6 +729,11 @@ def setup_release(
 ) -> dict[str, Any]:
     agent = api.agent("customer-service")
     existing = {v["version"]: v for v in agent["versions"]}
+    if known := [existing[version] for version, _, _ in RELEASE_VERSIONS if version in existing]:
+        have_images = local_images(docker)
+        lost = [v for v in known if v["artifact"].get("image_id") not in have_images]
+        if lost:
+            raise ImageError(LOST_IMAGES.format(versions=", ".join(v["version"] for v in lost)))
     versions = {}
     for version, variant, notes in RELEASE_VERSIONS:
         if version in existing:

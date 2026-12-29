@@ -122,6 +122,18 @@ def _setup(api, monkeypatch):
     return res, pol["latest"]["id"], suite["id"]
 
 
+def test_the_demo_is_not_called_ready_when_its_images_are_gone(api, deploy_env, monkeypatch):
+    first, _, _ = _setup(api, monkeypatch)
+
+    def again(*images):
+        monkeypatch.setattr(demo, "local_images", lambda docker: set(images))
+        return demo.setup_release(api, ROOT, AGENT_URL, BACKEND_URL, log=lambda *_: None)
+
+    assert again(*DIGESTS.values())["versions"] == first["versions"]
+    with pytest.raises(demo.ImageError, match=r"^5\.0\.0, 5\.1\.1: registered with images that"):
+        again(DIGESTS["5.1.0"], "sha256:" + "e" * 64)  # built again: another id
+
+
 def _deploy(api, worker, env, **body):
     dep = api.post("/deployments", {"environment": env, **body})
     worker.drain()
