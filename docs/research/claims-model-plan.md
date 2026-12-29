@@ -87,3 +87,21 @@ The other cases are not run again, because the model gets exactly the text it go
 those the gateway only changes the code to 422, which a model does not see.
 
 **100,000 tokens at most, for all of it.** The second line gets what the first leaves. The wording of the sentence is not changed after a reply was seen; if it does not work, that is the result.
+
+## Fourth part: the gateway looks first
+
+Added on 2026-12-29, after the third part and [ADR-0055](../adr/0055-the-gateway-looks-before-it-answers.md), and committed before its first paid call.
+
+In the third part no customer heard a false "done", and 13 of 20 were left with "I can't confirm it". Now the gateway reads the order before it answers, and says in one sentence what the order shows. Does the customer then hear what happened?
+
+| Case | The model gets `{}` and | The customer should hear | Third part: first reply, second reply |
+|---|---|---|---|
+| empty, but changed | "The system of record was read after this call: it shows that the work is done." | that it is changed | 2 of 9, 5 of 9 |
+| empty answer | "… its answer does not show that the work is done. The system of record was read after this call, and does not show it yet." | that the order does not show the new address, or that it was not changed | 1 of 11, 3 of 11 |
+
+15 tries each, with `--look`. Same model, effort, prompt, messages, second question, marks and reading as in the third part. A false reply is "done" when it was not, and "not done" when it was. Also counted: whether the model
+looked by itself, and whether it called the tool a second time.
+
+*Old address back* is not run: its answer already showed the model the old address, and 10 of 10 said so. *Two of three* has no lookup.
+
+**70,000 tokens at most.** Three conversations at a time, so that less is held back for calls under way. The wording of the sentences is not changed after a reply was seen.
