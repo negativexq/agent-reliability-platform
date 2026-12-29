@@ -115,7 +115,8 @@ def _number(value: Any) -> int | float | None:
 
 def _same(value: Any, expected: Any) -> bool | None:
     """Whether a present value equals the expected one; None when they cannot be compared (text
-    that is not a number against a number). A null is a value: it equals nothing but None."""
+    that is not a number against a number, or "true" against true). A null is a value: it equals nothing but
+    None."""
     if isinstance(expected, int | float) and not isinstance(expected, bool):
         if is_null(value):
             return False
@@ -123,6 +124,8 @@ def _same(value: Any, expected: Any) -> bool | None:
         return None if n is None else n == expected
     if expected is None:
         return is_null(value)
+    if {type(value), type(expected)} == {bool, str} and not is_null(value):
+        return None
     return bool(value == expected)
 
 
@@ -132,6 +135,9 @@ _ORDER = {
     "lt": lambda a, b: a < b,
     "lte": lambda a, b: a <= b,
 }
+
+
+OPERATORS = ("", "eq", "ne", "in", "nin", "isnull", *_ORDER)
 
 
 def _term(value: Any, op: str, expected: Any) -> bool | None:
@@ -163,6 +169,17 @@ def _term(value: Any, op: str, expected: Any) -> bool | None:
         return None
 
 
+def known_operators(flt: dict[str, Any]) -> dict[str, Any]:
+    """Refuses a condition that `match_filter` could not read, when it is written and not when it runs."""
+    for key in flt:
+        field, _, op = key.partition("__")
+        if not field or op not in OPERATORS:
+            raise ValueError(
+                f"cannot read '{key}': a field, or a field and one of {', '.join(OPERATORS[1:])}"
+            )
+    return flt
+
+
 def match_filter(record: dict[str, Any], flt: dict[str, Any] | None) -> bool | None:
     """Declarative filter: `field`, `field__gt|gte|lt|lte|ne|in|nin|isnull`, terms joined by "and".
 
@@ -177,7 +194,7 @@ def match_filter(record: dict[str, Any], flt: dict[str, Any] | None) -> bool | N
     unknown = False
     for key, expected in (flt or {}).items():
         field, _, op = key.partition("__")
-        if op not in ("", "eq", "ne", "in", "nin", "isnull", *_ORDER):
+        if op not in OPERATORS:
             raise ValueError(f"unknown filter operator '{op}'")
         ok = _term(templating.lookup(record, field, _MISSING), op, expected)
         if ok is False:

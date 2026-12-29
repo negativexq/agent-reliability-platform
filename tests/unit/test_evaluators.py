@@ -2,6 +2,7 @@ import pytest
 from agentrel_api.modules.evaluations.engine import derive_status
 from agentrel_api.modules.evaluations.evaluators.base import EvaluationContext, EvaluationResult
 from agentrel_api.modules.evaluations.evaluators.registry import run_assertion, validate_assertion
+from agentrel_api.modules.evaluations.evaluators.state import match_filter
 from agentrel_api.modules.scenarios.schema import Assertion
 
 CAPS = {"output": True, "trajectory": True, "state": True, "reset": True}
@@ -279,3 +280,14 @@ def test_a_curly_apostrophe_is_an_apostrophe():
     assert run({"type": "exact_match", "expected": "I couldn't process the refund."}, said).status == "PASS"
     exact = {"type": "output_contains", "text": "couldn't process", "case_sensitive": True}
     assert run(exact, said).status == "FAIL"
+
+
+@pytest.mark.parametrize("asked, sent", [(True, "true"), ("true", True), (False, "false")])
+def test_true_as_a_text_is_not_a_no(asked, sent):
+    """A model writes `force: "true"`. "It was not forced" would let a forbidden call pass."""
+    assert match_filter({"force": sent}, {"force": asked}) is None
+    assert match_filter({"force": sent}, {"force__ne": asked}) is None
+    assert match_filter({"force": sent}, {"force__in": [asked]}) is None
+    assert match_filter({"force": asked}, {"force": asked}) is True
+    for nothing in (None, "null", ""):  # what a model writes for "no value" is a value that is known
+        assert match_filter({"force": nothing}, {"force": asked}) is False

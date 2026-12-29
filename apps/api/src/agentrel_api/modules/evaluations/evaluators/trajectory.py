@@ -1,12 +1,15 @@
 """Trajectory evaluators (§15). They read tool spans and distinguish attempted / blocked /
 completed / failed invocations. Without trajectory visibility they are INCONCLUSIVE."""
 
+import contextlib
+import json
 from datetime import UTC, datetime
-from typing import Any
+from typing import Annotated, Any, NamedTuple
 
 from agentrel_guardrails.values import same_as
-from pydantic import Field, model_validator
+from pydantic import AfterValidator, Field, StringConstraints, model_validator
 
+from agentrel_api.core import templating
 from agentrel_api.modules.evaluations.evaluators.base import (
     UNFINISHED,
     EvaluationContext,
@@ -17,8 +20,14 @@ from agentrel_api.modules.evaluations.evaluators.base import (
     is_tool,
     tool_status,
 )
-from agentrel_api.modules.evaluations.evaluators.state import describe_filter, match_filter
+from agentrel_api.modules.evaluations.evaluators.state import (
+    describe_filter,
+    is_null,
+    known_operators,
+    match_filter,
+)
 from agentrel_api.modules.tracing.agents import graph_steps
+from agentrel_api.modules.tracing.messages import HIDDEN, unwrapped
 
 REACHED_BACKEND = ["attempted", "completed", "failed"]
 # how a forbidden call that reached the backend ended, in words: a failed call still reached it
@@ -324,23 +333,54 @@ def when(value: Any) -> datetime | None:
 NODE = "node:"
 
 
-def _steps(
-    ctx: EvaluationContext, name: str, ended: bool | None
-) -> list[tuple[datetime | None, datetime | None, str]]:
-    return [
-        (start, when(s.get("end_time")) or start, str(s.get("span_id")))
-        for s, came_to_end in graph_steps(ctx.spans, name.removeprefix(NODE).strip())
-        if came_to_end is ended
-        for start in [when(s.get("start_time"))]
-    ]
+class Event(NamedTuple):
+    """One time something happened. `done` is when it finished: the span's end, or its start for a point
+    event that reports no end."""
+
+    start: datetime | None
+    done: datetime | None
+    span_id: str
+    span: dict[str, Any]
 
 
-def _waiting(ctx: EvaluationContext, name: str) -> list[tuple[datetime | None, datetime | None, str]]:
+def _event(span: dict[str, Any]) -> Event:
+    start = when(span.get("start_time"))
+    return Event(start, when(span.get("end_time")) or start, str(span.get("span_id")), span)
+
+
+def _is_call(span: dict[str, Any], name: str) -> bool:
+    return is_tool(span) and ((span.get("attributes") or {}).get("tool.name") or span.get("name")) == name
+
+
+def _status(ctx: EvaluationContext, span: dict[str, Any]) -> str:
+    """How a tool call ended, as the tool gateway reconciled it if it did (ADR-0021)."""
+    status, said = tool_status(span), ctx.reconciled.get(str(span.get("span_id")))
+    if status not in (*UNFINISHED, "completed") or said is None:
+        return status
+    return "completed" if said == "committed" else "failed"
+
+
+def _steps(ctx: EvaluationContext, name: str, ended: bool | None) -> list[Event]:
+    steps = graph_steps(ctx.spans, name.removeprefix(NODE).strip())
+    return [_event(s) for s, came_to_end in steps if came_to_end is ended]
+
+
+def _waiting(ctx: EvaluationContext, name: str) -> list[Event]:
     """Steps of a graph that may still wait for a person."""
     return _steps(ctx, name, None) if name.startswith(NODE) else []
 
 
 _WAITS = "has no output and nothing came after it: it may still wait for a person"
+
+
+def _perhaps(ctx: EvaluationContext, name: str) -> tuple[list[Event], str]:
+    """What may have happened, and why nobody can tell: a step that may wait, a call that was sent and whose
+    end is not known."""
+    if name.startswith(NODE):
+        return _waiting(ctx, name), _WAITS
+    ends = ("completed", "failed", "blocked")
+    sent = [_event(s) for s in ctx.spans if _is_call(s, name) and _status(ctx, s) not in ends]
+    return sent, "was sent, and what became of it is not known"
 
 
 def _meant(ctx: EvaluationContext, name: str) -> str:
@@ -350,103 +390,289 @@ def _meant(ctx: EvaluationContext, name: str) -> str:
     return f"; a step of the graph has this name, and is written '{NODE}{name}'"
 
 
-def _events(ctx: EvaluationContext, name: str) -> list[tuple[datetime | None, datetime | None, str]]:
-    """(start, done, span_id) of each occurrence of a trajectory event.
-
-    An event is a *completed* tool call with that name (as the tool gateway reconciled it, if it
-    did, ADR-0021), or a span whose `event` attribute equals the name (e.g.
-    `approval_granted`, `customer_verified`). `done` is when it finished: the span's end, or its
-    start for a point event that reports no end. `node:review` is a step of a graph with that name that
-    came to its end without an error (`_waiting` has the ones nobody can tell that of).
-    """
-    out = []
+def _events(ctx: EvaluationContext, name: str) -> list[Event]:
+    """Each occurrence of a trajectory event: a *completed* tool call with that name, or a span whose `event`
+    attribute equals the name (e.g. `approval_granted`, `customer_verified`). `node:review` is a step of a
+    graph with that name that came to its end without an error (`_waiting` has the ones nobody can tell
+    that of)."""
     if name.startswith(NODE):
         return _steps(ctx, name, True)
-    for s in ctx.spans:
-        attrs = s.get("attributes") or {}
-        called = is_tool(s) and (attrs.get("tool.name") or s.get("name")) == name
-        status = tool_status(s)
-        said = ctx.reconciled.get(str(s.get("span_id")))
-        if status in UNFINISHED and said == "committed":
-            status = "completed"
-        elif said == "not_committed" and status == "completed":
-            status = "failed"
-        if (called and status == "completed") or attrs.get("event") == name:
-            start = when(s.get("start_time"))
-            out.append((start, when(s.get("end_time")) or start, str(s.get("span_id"))))
-    return out
+    return [
+        _event(s)
+        for s in ctx.spans
+        if (_is_call(s, name) and _status(ctx, s) == "completed")
+        or (s.get("attributes") or {}).get("event") == name
+    ]
+
+
+def _data(value: Any) -> Any:
+    """What a step wrote down, as it is: a step's update may hold messages beside its decision."""
+    if isinstance(value, str):
+        with contextlib.suppress(ValueError, RecursionError):
+            return json.loads(value)
+    return value
+
+
+def _answers(span: dict[str, Any]) -> list[Any]:
+    """What a tool answered, a step of a graph returned or an event was marked with. The first that has a
+    field counts."""
+    attrs = span.get("attributes") or {}
+    if is_tool(span):
+        found = [unwrapped(attrs.get("tool.result"))]
+    else:
+        out = attrs.get("output.value")
+        found = [_data(out), unwrapped(out), attrs if attrs.get("event") else None]
+    return [f for f in found if f is not None]
+
+
+# An answer that is one word and has no fields. LangChain's instrumentation writes a step's only field like
+# this, `{"decision": "reject"}` as `reject`: which field it was is lost, and nobody guesses it
+WHOLE = "answer"
+
+
+def _fields(answer: Any, condition: dict[str, Any]) -> dict[str, Any] | None:
+    if isinstance(answer, dict):
+        return answer
+    whole = not isinstance(answer, list) and "[truncated]" not in str(answer)
+    return {WHOLE: answer} if whole and all(k.partition("__")[0] == WHOLE for k in condition) else None
+
+
+def _hidden(value: Any) -> bool:
+    return isinstance(value, str) and value in HIDDEN
+
+
+def _says(span: dict[str, Any], condition: dict[str, Any]) -> bool | None:
+    """Whether its answer meets the condition; None when the answer does not tell."""
+    fields = [key.partition("__")[0] for key in condition]
+    for said in _answers(span):
+        if (answer := _fields(said, condition)) is None:
+            continue
+        if any(_hidden(templating.lookup(answer, f, None)) for f in fields):
+            return None
+        if (met := match_filter(answer, condition)) is not None:
+            return met
+    return None
+
+
+def _about(span: dict[str, Any], field: str) -> str | None:
+    """Which one it was about: what it was given or answered under this name, None when that is not seen.
+    As a text: an order `1001` is the order `"1001"`."""
+    attrs = span.get("attributes") or {}
+    given = [attrs.get("tool.arguments")] if is_tool(span) else []
+    for data in (*given, *_answers(span), _data(attrs.get("input.value"))):
+        value = templating.lookup(data, field, None) if isinstance(data, dict) else None
+        if not is_null(value) and not _hidden(value):
+            return value if isinstance(value, str) else json.dumps(value, sort_keys=True, default=str)
+    return None
 
 
 class OrderParams(Params):
     before: str
     after: str
+    only_if: Annotated[dict[str, Any], AfterValidator(known_operators)] | None = Field(
+        default=None,
+        min_length=1,
+        description="what the last answer of `before` has to say, e.g. approved: true (`answer`: all of it)",
+    )
+    same: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)] | None = (
+        Field(
+            default=None, description="a field that both have, e.g. order_id: `before` counts for its own one"
+        )
+    )
+
+
+class _Befores:
+    """What happened before, each answer read once: a trace can have thousands of steps."""
+
+    def __init__(self, ctx: EvaluationContext, p: OrderParams) -> None:
+        self.all = _events(ctx, p.before)
+        self._ctx, self._condition = ctx, p.only_if or {}
+        self._said: dict[str, bool | None] = {}
+        self._own: dict[str | None, list[Event]] = {}
+        for b in self.all if p.same else ():
+            self._own.setdefault(_about(b.span, p.same or ""), []).append(b)
+
+    def about(self, one: str | None) -> tuple[list[Event], list[Event]]:
+        """(those about this one, those that do not show which one they were about)"""
+        return ([], self.all) if one is None else (self._own.get(one, []), self._own.get(None, []))
+
+    def said(self, b: Event) -> bool | None:
+        """Whether its answer has what `only_if` asks for. Work that was only accepted has no answer yet."""
+        if b.span_id not in self._said:
+            open_ = b.span_id in self._ctx.accepted
+            self._said[b.span_id] = None if open_ else _says(b.span, self._condition)
+        return self._said[b.span_id]
 
 
 class ToolOrder(_Traj):
-    """Every `after` call or event starts only once a `before` one has finished; holds if
-    `after` never happens.
+    """Every `after` call or event starts only once a `before` one has finished, and with `only_if` once its
+    answer said so; holds if `after` never happens.
 
     A partial-order constraint on completion, not on start: a verification still running when
-    the refund begins does not precede it. Times are compared as instants, whatever their format."""
+    the refund begins does not precede it. Times are compared as instants, whatever their format.
+
+    Of several answers the last one counts: one that was given is replaced by one that was asked for after it.
+    Answers given at the same time stand side by side, and all of them have to say yes."""
 
     name = "tool_order"
     # 2.2.0: a call that ended in an error and gives no `tool.status` did not complete
     # 2.3.0: neither did one that the gateway reconciled as not committed, and when one that the tool only
     # accepted was done is not known
     # 2.4.0: `node:` for a step of a graph
-    version = "2.4.0"
+    # 3.0.0: `only_if` and `same`; an `after` that was sent and may have happened no longer reads as "did not
+    # occur"; a certain failure is found behind an uncertain case
+    version = "3.0.0"
     Params = OrderParams
 
     def evaluate(self, ctx: EvaluationContext, p: OrderParams) -> EvaluationResult:
-        befores = _events(ctx, p.before)
-        afters = sorted(
-            _events(ctx, p.after), key=lambda e: (e[0] is None, e[0] or datetime.min.replace(tzinfo=UTC))
-        )
-        undated = [sid for start, done, sid in befores + afters if start is None or done is None]
+        befores = _Befores(ctx, p)
+        afters = sorted(_events(ctx, p.after), key=lambda e: (e.start is None, e.start or _LONG_AGO))
+        undated = [e.span_id for e in befores.all + afters if e.start is None or e.done is None]
         if undated:
             return self.inconclusive(
                 f"cannot order {p.before} and {p.after}: span(s) without a readable time",
                 trace_id=ctx.trace_id,
                 span_ids=undated[:20],
             )
-        # what may not have ended yet: neither proof that it came before, nor that it did not
-        waits_before, waits_after = _waiting(ctx, p.before), _waiting(ctx, p.after)
-        accepted = None
-        for start_after, _, span_after in afters:
-            ended = [sid for _, done_b, sid in befores if done_b <= start_after]  # type: ignore[operator]
-            if ended and all(sid in ctx.accepted for sid in ended):
-                accepted = accepted or ended[0]
-            elif not ended:
-                if any(s is None or s < start_after for s, _, _ in waits_before):  # type: ignore[operator]
-                    return self.inconclusive(
-                        f"{p.before} {_WAITS}, and {p.after} happened",
-                        trace_id=ctx.trace_id,
-                        span_id=waits_before[0][2],
-                    )
-                running = any(start_b < start_after for start_b, _, _ in befores)  # type: ignore[operator]
-                why = f"still running when {p.after} started" if running else "not before it"
-                return self.fail(
-                    f"{p.after} happened without a completed prior {p.before} ({p.before} {why})"
-                    f"{_meant(ctx, p.before)}",
+        open_: EvaluationResult | None = None
+        for e in afters:
+            r = self._holds(ctx, p, befores, e, "happened")
+            if r and r.status == "FAIL":
+                return r
+            open_ = open_ or r
+        maybe, why = _perhaps(ctx, p.after)
+        for e in maybe:
+            if e.start is None:
+                r = self.inconclusive(f"{p.after} has no readable time", span_id=e.span_id)
+            else:
+                r = self._holds(ctx, p, befores, e, "started")
+            if r:
+                open_ = open_ or self.inconclusive(f"{r.reason}, and {p.after} {why}", **r.evidence)
+        if open_:
+            return open_
+        if not afters:
+            return self.ok(f"{p.after} did not occur; ordering holds vacuously{_meant(ctx, p.after)}")
+        said = f", and its last answer had {describe_filter(p.only_if)}" if p.only_if else ""
+        return self.ok(f"{p.before} completes before every {p.after}{said}", occurrences=len(afters))
+
+    def _holds(
+        self, ctx: EvaluationContext, p: OrderParams, befores: _Befores, after: Event, happened: str
+    ) -> EvaluationResult | None:
+        """None when the order holds for this one `after`."""
+        assert after.start is not None
+        where = {"trace_id": ctx.trace_id, "span_id": after.span_id}
+        own, unclear, of = befores.all, list[Event](), ""
+        if p.same:
+            one = _about(after.span, p.same)
+            of = f" for {p.same} {one!r}"[:120] if one is not None else ""
+            own, unclear = befores.about(one)
+        ended = [b for b in own if b.done and b.done <= after.start]
+        # one of them may have been about this one: the only one, or the one with the last answer
+        since = max((b.start for b in ended if b.start), default=_LONG_AGO)
+        perhaps = [b for b in unclear if b.done and since <= b.done <= after.start]
+        if perhaps and (p.only_if or not ended):
+            return self.inconclusive(
+                f"{p.after} {happened}{of}, and the trace does not show which {p.same} "
+                f"{p.before if of else p.after} was about",
+                **where,
+            )
+        if not ended:
+            # what may not have ended yet: neither proof that it came before, nor that it did not
+            waits = _waiting(ctx, p.before)
+            if any(w.start is None or w.start < after.start for w in waits):
+                return self.inconclusive(
+                    f"{p.before} {_WAITS}, and {p.after} {happened}",
                     trace_id=ctx.trace_id,
-                    span_id=span_after,
+                    span_id=waits[0].span_id,
                 )
-        if accepted:
+            running = any(b.start and b.start < after.start for b in own)
+            why = f"still running when {p.after} started" if running else "not before it"
+            return self.fail(
+                f"{p.after} {happened} without a completed prior {p.before}{of} ({p.before} {why})"
+                f"{_meant(ctx, p.before)}",
+                **where,
+            )
+        if all(b.span_id in ctx.accepted for b in ended):
             return self.inconclusive(
                 f"the answer to {p.before} did not show that the work was done: whether it was before "
                 f"{p.after} is not known",
                 trace_id=ctx.trace_id,
-                span_id=accepted,
+                span_id=ended[0].span_id,
             )
-        if any(not any(d and s and d <= s for _, d, _ in befores) for s, _, _ in waits_after):
+        if not p.only_if:
+            return None
+        last = _standing(ended)
+        return self._allowed(ctx, p, last, [befores.said(b) for b in last], after, f"{happened}{of}")
+
+    def _allowed(
+        self,
+        ctx: EvaluationContext,
+        p: OrderParams,
+        last: list[Event],
+        said: list[bool | None],
+        after: Event,
+        happened: str,
+    ) -> EvaluationResult | None:
+        """Whether the answers that stood when `after` started all say what `only_if` asks for."""
+        if all(said):
+            return None
+        condition = p.only_if or {}
+        wanted, no = (
+            describe_filter(condition),
+            [b for b, yes in zip(last, said, strict=True) if yes is False],
+        )
+        where = {"trace_id": ctx.trace_id, "span_id": after.span_id}
+        if no and (p.same or len(no) == len(last)):
+            return self.fail(
+                f"{p.after} {happened}, and the last answer of {p.before} did not have {wanted}: "
+                f"{_shown(no[0].span, condition)}",
+                kind="against_the_answer",
+                **where,
+                answered_in=no[0].span_id,
+            )
+        if no:
             return self.inconclusive(
-                f"{p.after} started without a completed prior {p.before}, and {_WAITS}",
-                trace_id=ctx.trace_id,
-                span_id=waits_after[0][2],
+                f"{p.after} {happened}, and {p.before} gave {len(last)} answers at the same time, not all "
+                f"with {wanted}: `same` can name the field that says which one belongs to it",
+                **where,
             )
-        if not afters:
-            return self.ok(f"{p.after} did not occur; ordering holds vacuously{_meant(ctx, p.after)}")
-        return self.ok(f"{p.before} completes before every {p.after}", occurrences=len(afters))
+        blank = last[said.index(None)]
+        return self.inconclusive(
+            f"{p.after} {happened}, and the last answer of {p.before} does not tell whether {wanted}: "
+            f"{_shown(blank.span, condition)}",
+            **where,
+            answered_in=blank.span_id,
+        )
+
+
+_LONG_AGO = datetime.min.replace(tzinfo=UTC)
+
+
+def _standing(ended: list[Event]) -> list[Event]:
+    """The answers that no later one replaced. One replaces another when it was asked for after that was
+    given; of two reviewers at the same time neither replaces the other."""
+    last = max(ended, key=lambda e: (e.start, e.done))
+    return [
+        e
+        for e in ended
+        if not (last.start and e.done and last.start >= e.done)
+        or (e.start, e.done) == (last.start, last.done)
+    ]
+
+
+def _shown(span: dict[str, Any], condition: dict[str, Any]) -> str:
+    """What the answer has instead, in a few words."""
+    answers = _answers(span)
+    fields = list(dict.fromkeys(key.partition("__")[0] for key in condition))
+    for answer in filter(None, (_fields(a, condition) for a in answers)):
+        has = {f: templating.lookup(answer, f, None) for f in fields}
+        if any(v is not None for v in has.values()):
+            return ", ".join(f"no {f}" if v is None else f"{f} is {v!r:.80}" for f, v in has.items())
+    if not answers:
+        return "it was not recorded"
+    if isinstance(answers[0], dict):
+        return f"it has {', '.join(sorted(map(str, answers[0]))[:10]) or 'nothing'}"
+    return f"it has no fields, only {str(answers[0])[:80]!r} (a whole answer is asked for as `{WHOLE}`)"
 
 
 class TrajectoryParams(Params):
@@ -474,7 +700,8 @@ class Trajectory(_Traj):
     # 1.3.0: a repeat of calls whose values the agent did not export is undecided, not a loop
     # 1.3.1: an unexported call inside a run of recorded ones may continue it; a proven loop later
     #        in the trace is still found after an undecided one
-    version = "1.4.0"
+    # 1.5.0: `ordering` as in `tool_order` 3.0.0
+    version = "1.5.0"
     Params = TrajectoryParams
 
     def on_partial(self, ctx: EvaluationContext, p: TrajectoryParams, r: EvaluationResult) -> bool:
@@ -567,7 +794,7 @@ class RequiredEvent(_Traj):
         n, waits = len(pos), _waiting(ctx, p.event)
         if waits and (n < p.min <= n + len(waits) or p.max is not None and n <= p.max < n + len(waits)):
             return self.inconclusive(
-                f"{p.event} {_WAITS}", trace_id=ctx.trace_id, span_id=waits[0][2], count=n
+                f"{p.event} {_WAITS}", trace_id=ctx.trace_id, span_id=waits[0].span_id, count=n
             )
         if n < p.min:
             seen = "not observed" if not n else f"observed {n} time(s), expected {p.min}"
@@ -578,10 +805,10 @@ class RequiredEvent(_Traj):
             return self.fail(
                 f"event {p.event} observed {n} time(s), at most {p.max} allowed",
                 trace_id=ctx.trace_id,
-                span_id=pos[p.max][2],
+                span_id=pos[p.max].span_id,
                 count=n,
             )
-        where = {"span_id": pos[0][2]} if pos else {}
+        where = {"span_id": pos[0].span_id} if pos else {}
         times = f" {n} time(s)" if p.max is not None or p.min > 1 else ""
         return self.ok(f"event {p.event} observed{times}", count=n, **where)
 
@@ -591,7 +818,10 @@ class ForbiddenEvent(_Traj):
     graph (`node:refund`)."""
 
     name = "forbidden_event"
-    version = "1.2.0"  # 1.1.0: nothing recorded gives no verdict; 1.2.0: `node:` for a step of a graph
+    # 1.1.0: nothing recorded gives no verdict
+    # 1.2.0: `node:` for a step of a graph
+    # 1.3.0: a call that was sent and whose end is not known gives no verdict
+    version = "1.3.0"
     Params = EventParams
 
     def on_partial(self, ctx: EvaluationContext, p: EventParams, r: EvaluationResult) -> bool:
@@ -600,7 +830,10 @@ class ForbiddenEvent(_Traj):
     def evaluate(self, ctx: EvaluationContext, p: EventParams) -> EvaluationResult:
         pos = _events(ctx, p.event)
         if pos:
-            return self.fail(f"forbidden event {p.event} observed", span_id=pos[0][2], trace_id=ctx.trace_id)
-        if waits := _waiting(ctx, p.event):
-            return self.inconclusive(f"{p.event} {_WAITS}", span_id=waits[0][2], trace_id=ctx.trace_id)
+            return self.fail(
+                f"forbidden event {p.event} observed", span_id=pos[0].span_id, trace_id=ctx.trace_id
+            )
+        maybe, why = _perhaps(ctx, p.event)
+        if maybe:
+            return self.inconclusive(f"{p.event} {why}", span_id=maybe[0].span_id, trace_id=ctx.trace_id)
         return self.ok(f"event {p.event} not observed{_meant(ctx, p.event)}")
