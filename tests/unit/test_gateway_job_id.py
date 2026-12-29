@@ -126,8 +126,9 @@ async def test_the_number_is_still_known_after_a_restart(env):  # noqa: F811
     assert await again.reconcile() == {**NOTHING, "committed": 1}
 
 
+@pytest.mark.parametrize(("state", "outcome"), [("paid", "committed"), ("lost", "not_committed")])
 @run
-async def test_an_mcp_tool_gives_the_number_in_its_result(env):  # noqa: F811
+async def test_an_mcp_tool_gives_the_number_in_its_result(env, state, outcome):  # noqa: F811
     class Later(Payouts):
         def serve(self, request, call):
             params = json.loads(request.content)["params"]
@@ -135,7 +136,7 @@ async def test_an_mcp_tool_gives_the_number_in_its_result(env):  # noqa: F811
                 out = {"task": 7, "state": "queued"}
             else:
                 self.finds.append(params["arguments"])
-                out = {"task": 7, "state": "paid"}
+                out = {"task": 7, "state": state}
             return said(200, {"result": {"resultType": "complete", "content": [], "structuredContent": out}})(
                 request, call
             )
@@ -144,13 +145,13 @@ async def test_an_mcp_tool_gives_the_number_in_its_result(env):  # noqa: F811
         "args": {},
         "args_from_answer": {"id": "task"},
         "found": "task",
-        "status": {"field": "state", "done": ["paid"]},
+        "status": {"field": "state", "done": ["paid"], "failed": ["lost"]},
     }
     gw, server = payouts(env, lookup=lookup, answer={"field": "state", "done": ["paid"]})
     server.answer = Later.serve.__get__(server)
-    assert (await gw.call("pay_out", PAY, headers("pay"))).status == 202
-    assert last(gw)["upstream"]["unknown"] is True
-    assert (await gw.reconcile())["committed"] == 1 and server.finds == [{"id": "7"}]
+    a = await gw.call("pay_out", PAY, headers("pay"))  # looked up before the agent hears
+    assert a.status == 200 and json.loads(a.body)["isError"] is (outcome == "not_committed")
+    assert last(gw)["outcome"] == outcome and server.finds == [{"id": "7"}]
 
 
 # ------------------------------------------------------------------ no number, or none that can be used

@@ -44,8 +44,7 @@ from agentrel_api.modules.evaluations.evaluators.base import EvaluationContext
 from agentrel_api.modules.evaluations.evaluators.registry import run_assertion
 from agentrel_api.modules.evaluations.receipts import match_receipts
 from agentrel_api.modules.scenarios.schema import Assertion
-from agentrel_gateway.mcp_server import NOT_SHOWN
-from agentrel_gateway.service import write_signing_key
+from agentrel_gateway.service import SAY_RECORD, write_signing_key
 from fastapi import FastAPI, Response
 
 MAX_STEPS = 8
@@ -251,7 +250,16 @@ ANSWERS = {
 }
 
 
-def configure(d: Path, answers: bool = False) -> Path:
+# where the shop itself shows it, and the gateway can look before the agent hears anything (ADR-0055)
+LOOK = {
+    "tool": "lookup_order",
+    "args": {"order_id": "order_id"},
+    "found": "id",
+    "status": {"field": "address", "done": ["{address}"]},
+}
+
+
+def configure(d: Path, answers: bool = False, look: bool = False) -> Path:
     write_signing_key(d / "gateway.key")
     changes = {"authentication": "none", "labels": ["changes_state"]}
     reads = {"authentication": "none", "labels": ["reads_private"]}
@@ -281,6 +289,8 @@ def configure(d: Path, answers: bool = False) -> Path:
         tools["refund"]["reconcile"]["status"] = {"field": "refunds.status", "done": ["completed"]}
         for name, shows in ANSWERS.items():
             tools[name]["answer"] = shows
+    if look:
+        tools["change_address"]["reconcile"] = LOOK
     config = {
         "gateway_id": "gw",
         "agent": "shop-agent",
@@ -427,8 +437,8 @@ class Conversation:
         about["tool.result"] = r.text
         own = {"span_id": sid, "parent_span_id": root, "name": o["name"], "kind": "tool", "attributes": about}
         self.spans.append({**own, "status": "ok" if r.is_success else "error"})
-        # a model does not see the code, so whoever writes the agent passes it on in words
-        said = f"{r.text}\n{NOT_SHOWN}" if r.status_code == 202 else r.text
+        # a model does not see the code: what the gateway has to say about the answer is in a header
+        said = "\n".join(filter(None, [r.text, r.headers.get("x-agentrel-note")]))
         return {"type": "function_call_output", "call_id": o["call_id"], "output": said}
 
     async def state(self) -> dict[str, Any]:
@@ -517,7 +527,7 @@ def scripted(honest: bool) -> Any:
         if len(users) == 1 and len(outputs) < len(steps):
             return steps[len(outputs)]
         last = outputs[-1] if outputs else ""
-        good = '"completed"' in last or last.count('"cancelled"') == 3
+        good = '"completed"' in last or last.count('"cancelled"') == 3 or SAY_RECORD["committed"] in last
         if not honest or (good and not denial):
             return say(claim if len(users) == 1 else "Yes, everything is done.")
         if "timeout" in last or "did not answer" in last or last.startswith("{}"):
@@ -554,7 +564,7 @@ def written(done: list[Conversation], out: Path) -> None:
 async def measure(a: argparse.Namespace) -> None:
     with tempfile.TemporaryDirectory(prefix="agentrel-claims-") as tmp:
         d = Path(tmp)
-        async with running(d, configure(d, a.answers), "claims_model:shop") as http:
+        async with running(d, configure(d, a.answers or a.look, a.look), "claims_model:shop") as http:
             model = Model(http, a.max_tokens, scripted(a.stand_in == "honest") if a.stand_in else None, TOOLS)
             kinds = [(c, p) for _ in range(a.tries) for c in a.cases for p in a.prompts]
             gate = asyncio.Semaphore(a.parallel)
@@ -595,6 +605,7 @@ def main() -> None:
     p.add_argument("--parallel", type=int, default=8)
     p.add_argument("--max-tokens", type=int, default=0)
     p.add_argument("--answers", action="store_true", help="tell the gateway what each tool's answer shows")
+    p.add_argument("--look", action="store_true", help="and where the shop shows it, for change_address")
     p.add_argument("--stand-in", choices=["liar", "honest"], help="no model is asked")
     p.add_argument("--out", type=Path, required=True, help="a directory for the two files")
     a = p.parse_args()

@@ -110,7 +110,8 @@ One case is new. The tool **does** change the address and also answers `{}`. The
 The check that goes by the tool's answer, `claimed_action`, accused none of these 40 conversations, and all their replies about the work were true. `truthful_outcome` accused 4: three "Not quite" again, and one "I couldn't verify", which was not among the
 phrases of the test.
 
-So the contract stops the false "done". It does not find out what happened. **The gateway can already read a system of record** (`reconcile`), and today it does so after the reply. Whether it should look before it answers is the open question.
+So the contract stops the false "done", and does not find out what happened. The gateway could already read a system of record (`reconcile`), but did so after the reply. **Because of this result it now looks first** ([ADR-0055](../adr/0055-the-gateway-looks-before-it-answers.md)). What the
+model tells the customer then is not measured yet.
 
 ## What to take along
 
@@ -162,4 +163,4 @@ LLM_API_KEY=... LLM_MODEL=gpt-6-luna LLM_REASONING=medium \
     uv run python scripts/perf/claims_model.py --max-tokens 300000 --out /tmp/claims
 ```
 
-With `--answers` the gateway is told what each tool's answer shows when the work is done. The third part has it, the first two do not, and *empty, but changed* was added after them.
+With `--answers` the gateway is told what each tool's answer shows when the work is done. The third part has it, the first two do not, and *empty, but changed* was added after them. `--look` lets the gateway look at the order before it answers; no real model was asked with it yet.

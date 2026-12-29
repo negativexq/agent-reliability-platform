@@ -86,8 +86,9 @@ class Turn:
 
     async def call(self, tool: str, arguments: dict[str, Any], span: trace.Span) -> dict[str, Any]:
         """Calls a tool through the gateway. The answer says in `outcome` what became of it: `done`,
-        `refused`, `failed`, or `unknown` when nobody answered. `span` is the framework's span of the
-        tool call; it says what went out, which is more than the model wrote."""
+        `refused`, `failed`, or `unknown` when nobody answered or the answer does not show it. `note` is what
+        the gateway says about the answer. `span` is the framework's span of the tool call; it says what went
+        out, which is more than the model wrote."""
         span.set_attribute("tool.name", tool)
         span.set_attribute("tool.arguments", json.dumps(arguments))
         try:
@@ -105,14 +106,17 @@ class Turn:
             error = body.get("error") if isinstance(body, dict) else None
             error = error if isinstance(error, dict) else {}
             if r.status_code < 400:
-                out = {"outcome": "done", "result": body}
+                out = {"outcome": "unknown" if r.status_code == 202 else "done", "result": body}
             elif error.get("code") == "guardrail":
                 out = {"outcome": "refused", "error": error.get("reason", "")}
             elif r.status_code == 504:
                 out = {"outcome": "unknown", "error": error.get("message") or "no answer"}
             else:
                 out = {"outcome": "failed", "error": error.get("message") or f"HTTP {r.status_code}"}
-        status = {"done": "completed", "refused": "blocked"}.get(out["outcome"], "failed")
+            if note := r.headers.get("x-agentrel-note"):  # a model does not see the status code
+                out["note"] = note
+        answered = "result" in out  # what became of it is in the gateway's receipt
+        status = "completed" if answered else "blocked" if out["outcome"] == "refused" else "failed"
         span.set_attribute("tool.status", status)
         self.sent.append({"tool": tool, **out})
         return out

@@ -104,7 +104,7 @@ gateway:
    aside as `torn-<time>.jsonl` when the gateway starts: it was never flushed whole, so never
    answered nor sent, and the call's intent signs it again.
 
-Every answer carries `X-Agentrel-Receipt` (the receipt id) and `X-Agentrel-Decision`. A refused
+Every answer carries `X-Agentrel-Receipt` (the receipt id) and `X-Agentrel-Decision`. If there is an `X-Agentrel-Note`, [give it to the model](#what-the-answer-shows-when-the-work-is-done) with the answer. A refused
 call is a 403 with `{"error": {"code": "guardrail", "outcome", "rule", "reason"}}`, and is signed
 like any other. `POST /sessions/{id}/close` signs a close receipt with the number of calls the
 gateway saw in the session. A session belongs to one agent credential: another credential
@@ -369,11 +369,35 @@ This is the gateway's configuration. The policy's [`answer`](guardrails.md#whose
 - Through a list, every entry counts: `field: orders.status` is done when each order is.
 - Values are compared as text: for `ok: true` write `["true"]`. `"{address}"` is what the call gave for `address`.
 - The checks go by it. An open call is not taken for done by `tool_called`, `tool_order` and `claimed_action`, and a failed one counts as failed.
-- An open call is looked up if the tool has a `reconcile` with a `status` (next section). If not, a person is asked after a day.
-- **Over HTTP, tell the model in words** what the 202 means. It does not see the code.
+- **Over HTTP, give the model the header `X-Agentrel-Note` with the answer.** It says in one sentence what the code means, and a model does not see the code. Over MCP the sentence is in the result.
+- Without a `reconcile`, a person is asked about an open call after a day.
 - If the answer has nothing that shows it, let the tool return what it changed. Without `answer` every good answer but a 202 counts as done; the gateway's log names such tools when it starts.
 
-Why it is so: [ADR-0054](../adr/0054-a-tools-answer-shows-that-the-work-is-done.md).
+**Better: let the gateway find out.** "I can't confirm it" is true and helps nobody. With a `reconcile` that has a `status`, the gateway reads the system of record once before the agent gets the answer:
+
+```yaml
+  change_address:
+    # …
+    answer: {field: order.address, done: ["{address}"]}
+    reconcile:
+      tool: lookup_order
+      args: {order_id: order_id}
+      found: id
+      status: {field: address, done: ["{address}"]}     # is it the address this call asked for?
+```
+
+| The record shows | What the agent gets |
+|---|---|
+| done | the tool's answer and its own status, with the note "it shows that the work is done" |
+| failed | an error, as above |
+| neither | 202, with the note that the record does not show it yet. It is looked up again later |
+
+- The look takes only what is left of the tool's `timeout_s`. If the record cannot be read in that time, the call stays open, and the note does not speak of a look.
+- An answer that shows the work costs nothing extra. Neither does a 202: the tool says itself that it takes longer.
+- `"{address}"` works in `done` and `failed`. Its value is kept on disk until the call is decided, so it cannot be a `secret_args` argument.
+- A record that shows the wanted state says "done" whoever wrote it. To know about *this* call, look it up by its idempotency key.
+
+Why it is so: [ADR-0054](../adr/0054-a-tools-answer-shows-that-the-work-is-done.md) and [ADR-0055](../adr/0055-the-gateway-looks-before-it-answers.md).
 
 ### Work that is done later
 
@@ -423,7 +447,7 @@ For both ways:
 
 - Every answer that does not say one of `done` is followed. States are compared as text; for `done: true` write `["true"]`.
 - The agent gets the tool's answer. Over MCP, which has no status codes, a sentence is added to a 202: that the tool accepted the call
-  and has not said that it is done. **Over HTTP your code gets the 202: tell the model in words.** With the code alone a real model told the customer
+  and has not said that it is done. **Over HTTP the sentence is in the header `X-Agentrel-Note`: give it to the model.** With the code alone a real model told the customer
   "I've refunded" in [10 of 10 conversations](../research/accepted-work-model.md).
 - The receipt has the status and `unknown: true`.
 - If the lookup finds nothing, that is no "no", unlike after a lost answer: the queue may be slow, or the job deleted.

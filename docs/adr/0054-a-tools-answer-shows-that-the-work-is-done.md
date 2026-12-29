@@ -1,6 +1,6 @@
 # ADR-0054: A tool's answer shows that the work is done
 
-**Status:** accepted, built 2026-12-29 · **Date:** 2026-12-29 · **Extends:** ADR-0021, ADR-0051
+**Status:** accepted, built 2026-12-29 · **Date:** 2026-12-29 · **Extends:** ADR-0021, ADR-0051 · **Extended by:** [ADR-0055](0055-the-gateway-looks-before-it-answers.md)
 
 ## Context
 
@@ -92,7 +92,7 @@ these replies are undecided instead: a person has to read "nothing has been refu
 - **Without `answer` nothing changes.** Only 202 is then known to mean "not done yet". The gateway cannot find out by itself what a tool means.
   Its log names, when it starts, the tools that change something and have none.
 - **If the tool's answer has no field that shows it, there is nothing to name.** Then change the tool: `{"address": "…"}` is one line, and it was enough for the model to notice.
-- Over HTTP the agent's code gets 202 or 422 and has to pass that on in words, because a model does not see the code.
+- Over HTTP the agent's code gets 202 or 422 and has to pass that on in words, because a model does not see the code. Since [ADR-0055](0055-the-gateway-looks-before-it-answers.md) the words are in a header.
 - A part of the work is open and not failed. The answer names the parts, and the agent can read them.
 - An agent whose code takes 422 for a crash now sees one where it got a 200 with `ok: false`. It gets it only for a tool whose configuration names `failed`.
 - `claimed_action` decides less than before when a phrase has no subject ("has been refunded"). Write it with who did it: "I've refunded", "your refund has been".

@@ -110,6 +110,10 @@ META_RECEIPT = "agentrel/receipt"  # on the answer to the agent
 META_DECISION = "agentrel/decision"
 
 
+# what a lookup says of a call; `undecided`: it could be read, and does not say it yet
+Found = Literal["committed", "not_committed", "undecided"]
+
+
 def _unknown(receipt: dict[str, Any], why: str, started: float) -> None:
     """The call was sent and no answer came back: it may have taken effect upstream."""
     said = f"{why}; outcome unknown: no answer after the call was sent"
@@ -273,6 +277,7 @@ class Outcome:
     headers: Mapping[str, str] = field(default_factory=httpx.Headers)  # the upstream's; not passed on
     # nothing in a good answer shows that the work is done. Not set when the tool itself said 202
     open: bool = False
+    note: str | None = None  # what the agent's model has to know and the tool's answer does not say
 
     def http(self) -> Answer:
         if self.error is not None:
@@ -289,6 +294,8 @@ class Outcome:
             a.headers.update(
                 {"x-agentrel-receipt": self.receipt_id, "x-agentrel-decision": str(self.decision)}
             )
+        if self.note:
+            a.headers["x-agentrel-note"] = self.note
         return a
 
 
@@ -320,6 +327,18 @@ ALREADY_DONE = "already done, and not again now: an earlier call with this idemp
 ACCEPTED = "the tool accepted the call and has not said that it is done: the system of record is asked"
 NOT_SHOWN = "the tool's answer does not show that the work is done"
 NOT_DONE = "the tool's answer says that it did not do it"
+# What the agent is told beside the tool's answer, for its model to read. A code alone does not reach a model,
+# and the body reads like a success: 10 of 10 customers were told "I've refunded" when it was only accepted
+# (ADR-0051), and "changed" after an empty answer (ADR-0054)
+SAY_ACCEPTED = (
+    "The tool accepted this call (HTTP 202). It has not said that the work is done, and it can still fail."
+)
+SAY_NOT_SHOWN = "The tool answered this call, but its answer does not show that the work is done."
+SAY_RECORD = {  # what the gateway found when it looked by itself
+    "committed": "The system of record was read after this call: it shows that the work is done.",
+    "not_committed": "The system of record was read after this call: it shows that the work was not done.",
+    "undecided": f"{SAY_NOT_SHOWN} The system of record was read after this call, and does not show it yet.",
+}
 NO_SIGNER = "receipts cannot be signed right now"
 # calls looked up at the same time: with 8 they were done no sooner, and other calls waited longer
 LOOKUPS = 4
@@ -439,7 +458,7 @@ class ToolGateway:
         self._reconciling = asyncio.Lock()
         self._looked: dict[str, float] = {}  # call receipt id: when it was looked up last
         # calls that are listed as unresolved before their receipt is signed
-        self._not_signed: set[str] = set()
+        self._in_call: set[str] = set()
         self._not_followed: set[str] = set()  # tools that were named in the log for it
         self.spool = Spool(config.path(config.spool_dir), before_compact=self.intents.forget)
         seq, prev = self.spool.head()
@@ -564,6 +583,12 @@ class ToolGateway:
         if (route := self.config.tools.get(tool)) is not None:
             return route
         return self.mcp_tools[tool][1] if tool in self.mcp_tools else None
+
+    def _timeout(self, tool: str) -> float:
+        """How long the agent has to expect to wait for this tool."""
+        if (route := self.config.tools.get(tool)) is not None:
+            return self.config.upstreams[route.upstream].timeout_s
+        return self.mcp_tools[tool][0].server.timeout_s
 
     # ------------------------------------------------------------------ the agent
 
@@ -924,7 +949,7 @@ class ToolGateway:
         # `sent_at` 0: "nothing there" is an answer at once, since the call is then only decided anew
         earlier = {"receipt_id": "(a retry)", "sent_at": 0, "accepted": answered is False}
         found = await self._look_up({**entry, "tool": tool, **earlier})
-        if found is None:
+        if found is None or found[0] == "undecided":
             nothing = {"status": None, "result_digest": None, "attestation": None}
             return otherwise, {"tool": spec.reconcile.tool, **nothing}
         return found[0] == "committed", found[1]
@@ -973,6 +998,7 @@ class ToolGateway:
                             "sent_at": entry.get("sent_at"),
                             "args": lookup["args"],
                             "headers": lookup.get("headers") or {},
+                            "asked": lookup.get("asked") or {},
                         },
                     )
                 said = "outcome unknown: the gateway stopped after sending the call upstream"
@@ -1013,8 +1039,9 @@ class ToolGateway:
     def _reconcile_entry(
         self, tool: str, arguments: Mapping[str, Any], headers: Mapping[str, str]
     ) -> dict[str, Any] | None:
-        """What a later lookup of this call needs, kept with its intent: the lookup's arguments
-        and the headers its upstream gets from the agent's call (never credentials)."""
+        """What a later lookup of this call needs, kept with its intent: the lookup's arguments, the
+        headers its upstream gets from the agent's call (never credentials), and what the call asked for, if
+        that is what the record is compared with."""
         called = self._spec(tool)
         if called is None or called.reconcile is None:
             return None
@@ -1026,6 +1053,7 @@ class ToolGateway:
         return {
             "args": {param: arguments.get(arg) for param, arg in spec.args.items()},
             "headers": {h.lower(): headers[h.lower()] for h in forwarded if h.lower() in headers},
+            "asked": {a: arguments.get(a) for a in sorted(spec.status.asked)} if spec.status else {},
         }
 
     async def reconcile(self) -> dict[str, int]:
@@ -1055,22 +1083,55 @@ class ToolGateway:
 
     def _due(self, entry: dict[str, Any]) -> bool:
         """A call is looked up again once a tenth of its age has passed since the last time, at the latest
-        after an hour. Not before its own receipt is signed, or what became of it would stand in the chain
-        before the call."""
-        if entry["receipt_id"] in self._not_signed:
+        after an hour. Not while its agent still waits: before its own receipt is signed what became of it
+        would stand in the chain before the call, and then it is looked up there (`_look_now`). The round's
+        list can be older than that."""
+        if entry["receipt_id"] in self._in_call or not self.unresolved.has(entry["receipt_id"]):
             return False
         now = time.time()
         wait = min(max(now - float(entry.get("sent_at") or 0), 0) / 10, 3600)
         # a clock that was set back is no reason to wait
         return not 0 <= now - self._looked[entry["receipt_id"]] < wait
 
-    async def _reconcile_one(self, entry: dict[str, Any]) -> str | None:
+    async def _look_now(
+        self, entry: dict[str, Any], within: float, done: Outcome, status: int, session: Session, once: str
+    ) -> None:
+        """The tool answered, and its answer does not show the work: the system of record is read once before
+        the agent hears anything, so that it does not have to say "I do not know" when one look would tell.
+        `within`: what is left of the time the tool itself had, so no call takes longer than it could before.
+        What cannot be signed is not told."""
+        if within <= 0:
+            return
+        try:
+            outcome = await self._reconcile_one(entry, within)
+        except Exception as exc:  # noqa: BLE001 - the call was made: its answer goes out as it is
+            log.warning("call %s could not be looked up at once: %s", entry["receipt_id"], type(exc).__name__)
+            return
+        if outcome is None:
+            return
+        done.note = SAY_RECORD[outcome]
+        if outcome == "undecided":
+            return
+        done.open = False
+        if done.answer is not None:
+            done.answer.status = status if outcome == "committed" else 422
+        elif done.result is not None and outcome == "not_committed":
+            done.result = done.result.model_copy(update={"is_error": True})
+        if once and outcome == "committed":
+            session.carried_out[once] = True
+        elif once and not session.carried_out.get(once):
+            session.carried_out.pop(once, None)  # not carried out: it may be tried again
+
+    async def _reconcile_one(self, entry: dict[str, Any], within: float | None = None) -> Found | None:
+        """Looks one call up and signs what became of it, if that is decided. `within`: seconds for the
+        lookup alone, and then TimeoutError. None: it could not be read."""
         call = entry["receipt_id"]
         self._looked[call] = time.time()
-        decided = await self._look_up(entry)
-        if decided is None:
-            return None
-        outcome, lookup, rid = decided
+        async with asyncio.timeout(within):
+            looked = await self._look_up(entry)
+        if looked is None or looked[0] == "undecided":
+            return looked and looked[0]
+        outcome, lookup, rid = looked
         body = {
             "kind": "reconcile",
             "context": entry["context"],
@@ -1081,10 +1142,13 @@ class ToolGateway:
         }
         await self._sign(body, None, rid)
         await asyncio.to_thread(self.unresolved.remove, call)
-        log.warning("call %s reconciled: %s", call, outcome)
+        # one that was looked up at once is a call like any other, and no sign of trouble
+        log.log(logging.WARNING if within is None else logging.INFO, "call %s reconciled: %s", call, outcome)
         return outcome
 
-    async def _look_up(self, entry: dict[str, Any]) -> tuple[str, dict[str, Any], UUID] | None:
+    async def _look_up(self, entry: dict[str, Any]) -> tuple[Found, dict[str, Any], UUID] | None:
+        """What the system of record says of a call, and the lookup for its receipt. None: it did not say
+        anything that can be read, which is not the same as `undecided`."""
         called = self._spec(str(entry.get("tool")))
         spec = called.reconcile if called else None
         if spec is None:
@@ -1103,7 +1167,7 @@ class ToolGateway:
             data, digest = answer
             lookup = {"tool": spec.tool, "status": 200, "result_digest": digest, "attestation": None}
             found = self._found(spec, data, entry)
-            return None if found is None else (("committed" if found else "not_committed"), lookup, rid)
+            return found and (found, lookup, rid)
         try:
             r = await self.upstream(self.config.tools[spec.tool], entry["args"], entry["headers"], None, rid)
         except TooLarge as exc:  # a status page can end in the result itself, which may be a large file
@@ -1124,9 +1188,13 @@ class ToolGateway:
         if r.status_code == 404:
             found = self._found(spec, {spec.found: None}, entry)
         elif (codes := spec.status_code) is not None:
-            found = True if r.status_code in codes.done else False if r.status_code in codes.failed else None
-            if found is None:
+            if r.status_code in codes.done:
+                found = "committed"
+            elif r.status_code in codes.failed:
+                found = "not_committed"
+            else:  # an error says something about the question, and nothing about the work
                 log.info("call %s is not decided yet: HTTP %s", entry["receipt_id"], r.status_code)
+                found = None if r.is_error else "undecided"
         elif r.is_success:
             try:
                 data = r.json()
@@ -1135,10 +1203,10 @@ class ToolGateway:
             found = self._found(spec, data, entry)
         else:
             return None
-        return None if found is None else (("committed" if found else "not_committed"), lookup, rid)
+        return found and (found, lookup, rid)
 
-    def _found(self, spec: Reconcile, data: Any, entry: dict[str, Any]) -> bool | None:
-        """Whether the call took effect, by the lookup's answer. None: it does not decide that yet."""
+    def _found(self, spec: Reconcile, data: Any, entry: dict[str, Any]) -> Found | None:
+        """Whether the call took effect, by the lookup's answer. None: it is not the answer to that."""
         if not isinstance(data, dict) or spec.found not in data:
             # not the answer the lookup promises (an error body, another schema): an absent
             # field is not an empty one, so it decides nothing
@@ -1146,20 +1214,20 @@ class ToolGateway:
             return None
         if not data[spec.found]:
             if entry.get("accepted"):  # the tool took it: that there is no trace of it is for a person
-                return None
+                return "undecided"
             # not there yet, perhaps: the upstream may still be working on it
             settled = time.time() - float(entry.get("sent_at") or 0) >= spec.settle_s
-            return False if settled else None
+            return "not_committed" if settled else "undecided"
         if spec.status is None:
             # an accepted call is there from the start. The configuration had a `status` when it was made
-            return None if entry.get("accepted") else True
-        said = _values(data, spec.status.field.split("."))
-        if any(s in spec.status.done for s in said):
-            return True
-        if said and all(s in spec.status.failed for s in said):
-            return False
-        log.info("call %s is not decided yet: %s is %s", entry["receipt_id"], spec.status.field, said)
-        return None
+            return "undecided" if entry.get("accepted") else "committed"
+        said, asked = _values(data, spec.status.field.split(".")), entry.get("asked") or {}
+        if any(_is(s, d, asked) for s in said for d in spec.status.done):
+            return "committed"
+        if said and all(any(_is(s, f, asked) for f in spec.status.failed) for s in said):
+            return "not_committed"
+        log.info("call %s is not decided yet: by its %s", entry["receipt_id"], spec.status.field)
+        return "undecided"
 
     async def _ask_mcp(self, tool: str, entry: dict[str, Any]) -> tuple[Any, str | None] | None:
         """A lookup's answer and its digest. One that reports an error has not said that there is nothing."""
@@ -1569,6 +1637,7 @@ class ToolGateway:
         if has_rule:  # left out otherwise: a platform from before stage 4 refuses it
             receipt["session_taint"] = seen
         refused = outcome != "ALLOW" and (enforce or spec is None)
+        entry: dict[str, Any] | None = None  # the call, if what became of it is to be looked up
         token = decision.token
         if (
             token is None
@@ -1649,33 +1718,39 @@ class ToolGateway:
             if lookup is not None and receipt["upstream"].get("unknown"):
                 # sent, and no answer or none that says it is done: looked up in the system of record like
                 # a call a crash cut short; listed before its receipt is signed, as on restart
-                self._not_signed.add(str(rid))
+                self._in_call.add(str(rid))
+                entry = {
+                    "tool": tool,
+                    "context": receipt["context"],
+                    "sent_at": sent_at,
+                    **lookup,
+                    **({"accepted": True} if accepted else {}),
+                }
                 try:
-                    await asyncio.to_thread(
-                        self.unresolved.add,
-                        str(rid),
-                        {
-                            "tool": tool,
-                            "context": receipt["context"],
-                            "sent_at": sent_at,
-                            "args": lookup["args"],
-                            "headers": lookup.get("headers") or {},
-                            **({"accepted": True} if accepted else {}),
-                        },
-                    )
+                    await asyncio.to_thread(self.unresolved.add, str(rid), entry)
                 except SpoolError as exc:
                     self.broken = str(exc)
                     log.error("cannot list a call of unknown outcome, refusing all calls: %s", exc)
                     return Outcome(error=(503, "gateway_stopped", STOPPED))
         try:
             done.receipt_id = await self._sign(receipt, session, rid)
+            self.intents.done(rid)
+            if entry is not None and done.open:
+                allowed = self._timeout(tool)
+                await self._look_now(
+                    {"receipt_id": str(rid), **entry},
+                    allowed - (time.monotonic() - began),
+                    done,
+                    receipt["upstream"]["status"],
+                    session,
+                    once,
+                )
         except NoSignature:
             return Outcome(error=(503, "signer_unavailable", NO_SIGNER if refused else SENT_UNSIGNED))
         except SpoolError:
             return Outcome(error=(503, "gateway_stopped", STOPPED))
         finally:  # without a signature nothing is looked up until it is signed
-            self._not_signed.discard(str(rid))
-        self.intents.done(rid)
+            self._in_call.discard(str(rid))
         done.decision = receipt["decision"]
         return done
 
@@ -2058,13 +2133,17 @@ def _is(said: Any, wanted: str, arguments: dict[str, Any]) -> bool:
 def _in_plain_codes(done: Outcome, says: Literal["done", "failed", "open"]) -> Outcome:
     """The agent gets the tool's answer with a code that says what it means: 202 for work that is not shown to
     be done, 422 for work that the tool refused. MCP has an error flag for the second."""
-    if says == "done" or (done.answer is not None and done.answer.status == 202):
+    if done.answer is not None and done.answer.status == 202:
+        done.note = SAY_ACCEPTED
+        return done
+    if says == "done":
         return done
     if done.answer is not None:
         done.answer.status = 202 if says == "open" else 422
     elif done.result is not None and says == "failed":
         done.result = done.result.model_copy(update={"is_error": True})
-    done.open = says == "open"
+    if says == "open":
+        done.open, done.note = True, SAY_NOT_SHOWN
     return done
 
 

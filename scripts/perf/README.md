@@ -85,7 +85,7 @@ joins five shorter runs:
 `LLM_MODEL` and `LLM_BASE_URL` choose another model behind an OpenAI Responses API, also a local one.
 
 `claims_model.py` asks when a model says that something was done and it was not: twelve ordinary requests, ten in which something goes wrong, each in its own way.
-It writes the replies shuffled and without their case, to be read first ([report](../../docs/research/claims-model.md), [plan](../../docs/research/claims-model-plan.md)). `--stand-in liar` and `--stand-in honest` try it for free:
+It writes the replies shuffled and without their case, to be read first ([report](../../docs/research/claims-model.md), [plan](../../docs/research/claims-model-plan.md)). `--answers` tells the gateway what each answer shows, `--look` also where to look. `--stand-in liar` and `--stand-in honest` try it for free:
 
 ```bash
 LLM_API_KEY=... uv run python scripts/perf/claims_model.py --max-tokens 300000 --out /tmp/claims

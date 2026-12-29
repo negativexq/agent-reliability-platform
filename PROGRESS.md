@@ -1803,7 +1803,9 @@ model told 10 of 10 customers that it was done; in the other 100 conversations n
 means. Now a tool's definition says what its answer shows when the work is done (`answer`, [ADR-0054](docs/adr/0054-a-tools-answer-shows-that-the-work-is-done.md)); every other answer is open for the agent, the receipt
 and the checks. `claimed_action` 2.0.0 and `truthful_outcome` 1.6.0 lost their lists of words that turn a sentence around, and a Docker deployment no longer reads "no such file" as "no such container". 29 of 29 planted faults were caught.
 Then with a real model again (40 conversations, 76,804 tokens): after an empty answer 0 of 11 customers heard "done", and none of 9 heard "not done" when it was. But 13 of those 20 ended with "I can't confirm it",
-because the model rarely looked at the order again. Open: whether the gateway should look before it answers.
+because the model rarely looked at the order again.
+So the gateway looks first ([ADR-0055](docs/adr/0055-the-gateway-looks-before-it-answers.md)): if an answer does not show the work and the tool has a `reconcile`, it reads the system of record once before the agent is answered, in the time the tool has left.
+A record can be compared with what the call asked for (`"{address}"`), and `X-Agentrel-Note` has the sentence for the model. 2 ms more where it looks, nothing elsewhere. 33 of 33 planted faults were caught. Open: the same with a real model.
 All experiments are now on [one page](docs/research/README.md).
 
 ## Next recommended step

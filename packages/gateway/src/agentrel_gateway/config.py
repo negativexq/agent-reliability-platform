@@ -125,7 +125,7 @@ class ApprovalLookup(_Strict):
 
 
 HEADER = "header:"
-PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")  # in a route's path
+PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")  # an argument: in a route's path, or as a value
 
 
 class LookupStatus(_Strict):
@@ -133,8 +133,13 @@ class LookupStatus(_Strict):
     a state the operator forgot does not become a yes or a no."""
 
     field: str = Field(min_length=1)  # `refund.status`; through a list, `refunds.status`, of each entry
-    done: list[str] = Field(min_length=1)
+    done: list[str] = Field(min_length=1)  # `{address}`: the value the call gave for that argument
     failed: list[str] = []
+
+    @property
+    def asked(self) -> set[str]:
+        """The call's arguments that the record is compared with."""
+        return {m[1] for value in (*self.done, *self.failed) if (m := PLACEHOLDER.fullmatch(value))}
 
     @model_validator(mode="after")
     def _one_meaning(self) -> "LookupStatus":
@@ -445,7 +450,11 @@ class GatewayConfig(_Strict):
                 raise ValueError(
                     f"tool {name!r}: reconcile lookup {spec.reconcile.tool!r} is not another tool"
                 )
-            if secret := set(spec.reconcile.args.values()) & set(spec.secret_args):
+            kept = {
+                *spec.reconcile.args.values(),
+                *(spec.reconcile.status.asked if spec.reconcile.status else ()),
+            }
+            if secret := kept & set(spec.secret_args):
                 # their values would be kept on disk until the call is reconciled
                 raise ValueError(f"tool {name!r}: reconcile cannot use secret arguments {sorted(secret)}")
             given = {*spec.reconcile.args, *spec.reconcile.args_from_answer}
