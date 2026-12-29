@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+import yaml
 from agentrel_cli import demo
 from agentrel_cli.client import ApiError
 from agentrel_guardrails import tokens
@@ -699,6 +700,21 @@ def test_the_dry_run_takes_what_a_session_has_seen(api):
     body["context"]["session_taint"] = ["everything"]
     with pytest.raises(ApiError, match="session_taint"):
         api.post("/guardrails/check", body)
+
+
+def test_the_dry_run_takes_what_was_done_before(api):
+    from tests.unit.office import POLICY
+
+    body = {"yaml": yaml.safe_dump(POLICY), "stage": "tool", "tool": "send_mail"}
+    body["args"] = {"to": ["a@a.test"] * 3}
+    assert api.post("/guardrails/check", body)["outcome"] == "ALLOW"
+    body["context"] = {"totals": {"mails": 7}}
+    assert api.post("/guardrails/check", body)["outcome"] == "ALLOW"
+    body["context"] = {"totals": {"mails": 7.5}}
+    assert api.post("/guardrails/check", body)["rule"] == "total:mails"
+    for odd in ({"faxes": 1}, {"mails": -1}, {"mails": "many"}, [1]):
+        with pytest.raises(ApiError, match="totals"):
+            api.post("/guardrails/check", {**body, "context": {"totals": odd}})
 
 
 def _all_receipts(api, gateway_id):

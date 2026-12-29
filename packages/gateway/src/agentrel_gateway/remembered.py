@@ -15,6 +15,9 @@ engine refuses what the policy limits.
 Several gateways of one agent can keep them in one folder (ADR-0041). Each then reads the file, decides and
 writes it while it holds the session's lock, so two calls at two gateways do not both count as the first.
 Gateways on different machines can keep them in PostgreSQL instead (`shared_db`, ADR-0046).
+
+What the policy's `totals` count goes over all sessions (ADR-0059). It lies beside them, one file for each
+total, and for each customer if it is counted for each.
 """
 
 import contextlib
@@ -26,8 +29,9 @@ import os
 import re
 import secrets
 import time
-from collections.abc import AsyncIterator, Callable, Iterable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -35,6 +39,7 @@ from agentrel_guardrails import GuardrailPolicy, SessionState
 from agentrel_guardrails.policy import TAINTS
 
 from agentrel_gateway.spool import SpoolError
+from agentrel_gateway.totals import KEEP_S, Ledger, read
 
 log = logging.getLogger("agentrel_gateway")
 LOCK_WAIT_S = 2.0  # a lock is held for the time it takes to read a small file, decide and write it
@@ -62,6 +67,13 @@ class Turn(Protocol):
 
     async def save(self, p: Past) -> None: ...
 
+    async def totals(self, keys: Mapping[str, str]) -> tuple[float, dict[str, Ledger | None]]:
+        """The time, and each total by its key (key -> period), held until the turn ends. None: one that
+        cannot be read."""
+        ...
+
+    async def keep_totals(self, ledgers: Mapping[str, Ledger]) -> None: ...
+
 
 class Store(Protocol):
     """Where the sessions are kept: `Remembered` or `SharedDb`."""
@@ -73,6 +85,12 @@ class Store(Protocol):
         ...
 
     async def place(self) -> str | None: ...
+
+    async def sums(self, keys: Mapping[str, str]) -> dict[str, Decimal | None]:
+        """How much of each total is used up, to show it: nothing is held."""
+        ...
+
+    async def sweep(self) -> None: ...
 
 
 def limits(policy: GuardrailPolicy) -> dict[str, str]:
@@ -87,6 +105,14 @@ def past(text: str) -> Past:
             calls={str(k): [float(x) for x in v] for k, v in d["calls"].items()},
             idempotency={str(k): str(v) for k, v in d["idempotency"].items()},
             taint={str(k): str(v) for k, v in d["taint"].items()},
+            counted={
+                str(k): {
+                    "until": float(c["until"]),
+                    "tries": [str(x) for x in c["tries"]],
+                    "in": dict(c["in"]),
+                }
+                for k, c in d.get("counted", {}).items()  # not in one from before ADR-0059
+            },
         )
         return Past(guard, None if d["user"] is None else str(d["user"]))
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
@@ -107,7 +133,8 @@ def body(p: Past, limited: dict[str, str], now: float) -> dict[str, Any] | None:
     }
     if not (any(calls.values()) or p.guard.idempotency or p.guard.taint or p.user):
         return None
-    return {"calls": calls, "idempotency": p.guard.idempotency, "taint": p.guard.taint, "user": p.user}
+    out = {"calls": calls, "idempotency": p.guard.idempotency, "taint": p.guard.taint, "user": p.user}
+    return {**out, "counted": p.guard.counted} if p.guard.counted else out
 
 
 class Remembered:
@@ -122,6 +149,8 @@ class Remembered:
         """`shared`: other gateways use the folder too."""
         self.dir = Path(spool_dir) / "sessions"
         self.dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.totals = self.dir.parent / "totals"
+        self.totals.mkdir(exist_ok=True, mode=0o700)
         self.locks = self.dir.parent / "locks" if shared else None
         if self.locks is not None:
             self.locks.mkdir(exist_ok=True, mode=0o700)
@@ -132,6 +161,7 @@ class Remembered:
             with self._lock(p.name), contextlib.suppress(FileNotFoundError):
                 if (p.suffix == ".tmp" and not shared) or self._idle(p):
                     p.unlink()
+        self._sweep_totals()
 
     def _name_folder(self) -> None:
         """Gives the folder an id, once, whichever gateway comes first. Gateways that name the same one do
@@ -158,14 +188,64 @@ class Remembered:
     async def place(self) -> str | None:
         return self.folder()
 
+    # ------------------------------------------------------------------ totals
+
+    def secret(self) -> bytes:
+        """What customers are hashed with when the configuration has no `user_key`: made once, and not the
+        signing key, or a new one of those would start every customer anew."""
+        path = self.totals / "secret"
+        with contextlib.suppress(FileExistsError):
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "wb") as f:
+                f.write(secrets.token_bytes(32))
+        if len(found := path.read_bytes()) != 32:
+            raise SpoolError(f"{path} is not what the gateway wrote")
+        return found
+
+    def ledger(self, key: str, per: str) -> Ledger | None:
+        try:
+            return read(per, json.loads((self.totals / f"{key}.json").read_text(encoding="utf-8")))
+        except FileNotFoundError:
+            return Ledger(per)
+        except (OSError, ValueError) as exc:
+            log.error("a total cannot be read, what counts in it is refused: %s", exc)
+            return None
+
+    def keep_ledger(self, key: str, ledger: Ledger) -> None:
+        path = self.totals / f"{key}.json"
+        try:
+            _replace(path, ledger.body())
+        except OSError as exc:
+            raise SpoolError(f"cannot write what was done in total: {exc}") from exc
+
+    async def sums(self, keys: Mapping[str, str]) -> dict[str, Decimal | None]:
+        found = {k: self.ledger(k, per) for k, per in keys.items()}  # a file is replaced whole
+        return {k: v.used(self.clock()) if v else None for k, v in found.items()}
+
+    def _sweep_totals(self) -> None:
+        def old(p: Path) -> bool:
+            with contextlib.suppress(OSError):
+                return time.time() - p.stat().st_mtime > KEEP_S
+            return False
+
+        if found := [p for p in self.totals.glob("*.json") if old(p)]:
+            with self._lock("totals"):  # or one that is written to at this moment would be lost
+                for p in found:
+                    if old(p):
+                        p.unlink(missing_ok=True)
+
+    async def sweep(self) -> None:
+        self._sweep_totals()
+
     def held(self, credential: str, sid: str) -> contextlib.AbstractContextManager[None]:
         return self._lock(self._path(credential, sid).name)
 
     @contextlib.asynccontextmanager
     async def turn(self, credential: str, sid: str) -> AsyncIterator[Turn]:
         """Held while the session is read, decided about and written. Raises SessionBusy."""
-        with self.held(credential, sid):
-            yield _FileTurn(self, credential, sid, None if self.locks is None else self.load(credential, sid))
+        with self.held(credential, sid), contextlib.ExitStack() as held:
+            found = None if self.locks is None else self.load(credential, sid)
+            yield _FileTurn(self, credential, sid, found, held)
 
     @contextlib.contextmanager
     def _lock(self, name: str) -> Iterator[None]:
@@ -226,12 +306,8 @@ class Remembered:
         if (doc := body(p, self.limited, now)) is None:
             return
         path = self._path(credential, sid)
-        tmp = path.with_suffix(f".{os.getpid()}.tmp")
         try:
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(doc, f)
-            os.replace(tmp, path)
+            _replace(path, doc)
             os.utime(path, (now, now))
         except OSError as exc:
             raise SpoolError(f"cannot write what a session did: {exc}") from exc
@@ -250,8 +326,32 @@ class Remembered:
 
 
 class _FileTurn:
-    def __init__(self, files: Remembered, credential: str, sid: str, found: Past | None):
-        self.files, self.of, self.past = files, (credential, sid), found
+    def __init__(
+        self,
+        files: Remembered,
+        credential: str,
+        sid: str,
+        found: Past | None,
+        held: contextlib.ExitStack[bool | None],
+    ):
+        self.files, self.of, self.past, self.held = files, (credential, sid), found, held
 
     async def save(self, p: Past) -> None:
         self.files.save(*self.of, p)
+
+    async def totals(self, keys: Mapping[str, str]) -> tuple[float, dict[str, Ledger | None]]:
+        self.held.enter_context(self.files._lock("totals"))  # one for all: always taken after a session's
+        return self.files.clock(), {k: self.files.ledger(k, per) for k, per in keys.items()}
+
+    async def keep_totals(self, ledgers: Mapping[str, Ledger]) -> None:
+        for key, ledger in ledgers.items():
+            self.files.keep_ledger(key, ledger)
+
+
+def _replace(path: Path, doc: dict[str, Any]) -> None:
+    """Written whole, and put in the place of the old one."""
+    tmp = path.with_suffix(f".{os.getpid()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(doc, f)
+    os.replace(tmp, path)

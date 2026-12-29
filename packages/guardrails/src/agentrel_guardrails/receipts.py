@@ -328,6 +328,20 @@ class StopHeld(_Strict):
     open: int = Field(ge=0)  # calls whose outcome is still being looked up
 
 
+_Amount = Annotated[str, Field(pattern=r"^[0-9]{1,40}(\.[0-9]{1,40})?$")]
+
+
+class TotalHeld(_Strict):
+    """A total of the policy, as the gateway counts it."""
+
+    name: Annotated[str, Field(min_length=1, max_length=64)]
+    max: _Amount
+    per: Literal["hour", "day", "week"]
+    each: Annotated[str, Field(max_length=64)] | None  # one for each of these; then `used` says nothing
+    used: _Amount | None  # None also when it could not be read
+    stopped: int = Field(ge=0)  # calls this process refused for it within the period
+
+
 class Checkpoint(_Strict):
     """The chain's tip at a moment, signed even when there was no traffic."""
 
@@ -356,6 +370,8 @@ class Checkpoint(_Strict):
     boundary: BoundaryResult | None = None
     # while its agent is stopped, and left out otherwise
     stopped: StopHeld | None = None
+    # the totals of its policy, and left out when it has none (ADR-0059)
+    totals: Annotated[list[TotalHeld], Field(max_length=50)] | None = None
 
     def model_post_init(self, _: Any) -> None:
         if (self.seq == 0) != (self.digest is None):
@@ -621,6 +637,7 @@ class ReceiptChain:
         sessions_in: str | None = None,
         boundary: dict[str, Any] | None = None,
         stopped: dict[str, Any] | None = None,
+        totals: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "v": 1,
@@ -638,5 +655,7 @@ class ReceiptChain:
             payload["boundary"] = {"at": _iso(datetime.now(UTC)), **boundary}
         if stopped:
             payload["stopped"] = stopped
+        if totals:
+            payload["totals"] = totals
         validate_payload(CHECKPOINT_TYPE, payload)
         return sign(CHECKPOINT_TYPE, _serialize(payload), self.key_id, self.key)

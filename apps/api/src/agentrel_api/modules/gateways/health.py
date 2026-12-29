@@ -20,9 +20,11 @@ alerts, a person resolves them):
 - `sessions_not_shared`: two copies of one gateway are running and do not name the same shared folder
   (ADR-0041), so each counts a session for itself and a limit holds once per copy. Two gateways of one
   agent that were registered apart may each have a job of their own, so there it takes a session whose
-  calls went through both.
+  calls went through both, or a total of the same name in the policy of both.
 - `bypass_possible`: the last try found a way around the gateway (ADR-0045): the agent can connect to a
   tool's upstream, which takes calls without the gateway's token, or to an address it must not reach.
+- `total_reached`: calls were refused, or left to a person, because a total of the policy is used up
+  (ADR-0059): more is done than somebody thought there would be, or the limit is too low.
 
 When the condition clears (the receipts arrive, checkpoints resume) the finding records
 `cleared_at` and stays for a person to resolve. The periodic sweep runs every few minutes.
@@ -379,6 +381,16 @@ def _boundary(db: Session, g: Gateway, now: datetime) -> None:
     )
 
 
+def _totals(db: Session, g: Gateway, now: datetime) -> None:
+    reached = {t["name"]: t for t in g.totals if t["stopped"]}
+    for f in _live(db, g):
+        if f.kind == "total_reached" and f.key not in reached:
+            _clear(db, g, "total_reached", f.key, now)
+    for name, t in reached.items():
+        title = f"{name}: {t['stopped']} call(s) not made, at most {t['max']} within the last {t['per']}"
+        _open(db, g, "total_reached", name, title, "high", {"total": t}, t["stopped"])
+
+
 def _recent_sessions(g: Gateway, now: datetime) -> Any:
     """The sessions whose calls the gateway took lately, from its newest receipts."""
     session = ToolReceipt.payload["context"]["session_id"].astext
@@ -392,13 +404,16 @@ def _recent_sessions(g: Gateway, now: datetime) -> Any:
 
 
 def _split(db: Session, g: Gateway, running: list[Gateway], now: datetime) -> dict[str, Any] | None:
-    """A running gateway of the same agent, registered before `g` and not as its copy, that took calls of
-    the same sessions and does not share a folder with it."""
+    """A running gateway of the same agent, registered before `g` and not as its copy, that does not share
+    a folder with it, and has a total of the same name or took calls of the same sessions."""
+    own = {t["name"] for t in g.totals}
     for other in running:
         if other.id == g.id:
             return None
         if (other.copy_of or other.id) == (g.copy_of or g.id) or _shares(g, other):
             continue
+        if twice := sorted(own & {t["name"] for t in other.totals}):
+            return {"other": other, "totals": twice}
         both = _recent_sessions(g, now).intersect(_recent_sessions(other, now)).subquery()
         n, example = db.execute(select(func.count(), func.min(both.c.session))).one()
         if n:
@@ -464,6 +479,7 @@ def sweep(now: datetime | None = None, gateway_id: UUID | None = None) -> int:
             _unknown(db, g, now)
             _tools(db, g, now)
             _boundary(db, g, now)
+            _totals(db, g, now)
             _sessions(db, g, now)
     return len(ids)
 

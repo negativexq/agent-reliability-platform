@@ -1,11 +1,13 @@
 """ADR-0041: several gateways of one agent that share what a session did. The race is between real processes,
 since a lock that only one process can see would pass any test inside it."""
 
+import asyncio
 import json
 import multiprocessing
 import os
 import time
 from contextlib import nullcontext
+from decimal import Decimal
 
 import pytest
 from agentrel_gateway import remembered as rem
@@ -130,6 +132,43 @@ def _race(tmp_path, locked: bool) -> list[int]:
         time.sleep(0.01)
     assert all(p.exitcode == 0 for p in ps)
     return got
+
+
+def _count(folder: str, start, results, locked: bool, i: int) -> None:
+    async def go() -> None:
+        r = Remembered(folder, load_policy(POLICY), 3600, shared=True)
+        if not locked:
+            r._lock = lambda *a: nullcontext()  # type: ignore[method-assign]
+        start.wait()
+        for n in range(60):
+            async with r.turn("cred", f"s-{i}-{n}") as turn:  # each in a session of its own
+                now, held = await turn.totals({"total": "day"})
+                time.sleep(0.0005)
+                held["total"].add(now, Decimal(1))
+                await turn.keep_totals(held)
+        results.put(i)
+
+    asyncio.run(go())
+
+
+def _counted_by_four(tmp_path, locked: bool) -> Decimal:
+    start, results = fork.Barrier(4), fork.Queue()
+    ps = [fork.Process(target=_count, args=(str(tmp_path), start, results, locked, i)) for i in range(4)]
+    for p in ps:
+        p.start()
+    for p in ps:
+        p.join(60)
+    assert all(p.exitcode == 0 for p in ps)
+    return (
+        Remembered(str(tmp_path), load_policy(POLICY), 3600, shared=True)
+        .ledger("total", "day")
+        .used(time.time())
+    )
+
+
+def test_four_processes_add_to_one_total_and_none_is_lost(tmp_path):
+    assert _counted_by_four(tmp_path / "with", True) == 240
+    assert _counted_by_four(tmp_path / "without", False) < 240  # the test would see it
 
 
 def test_of_four_processes_one_makes_the_only_call_a_session_has(tmp_path):

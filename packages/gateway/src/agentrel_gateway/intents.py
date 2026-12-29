@@ -31,7 +31,11 @@ class Intents:
         self.dir.mkdir(parents=True, exist_ok=True, mode=0o700)
 
     def open(
-        self, receipt_id: UUID, receipt: dict[str, Any], reconcile: dict[str, Any] | None = None
+        self,
+        receipt_id: UUID,
+        receipt: dict[str, Any],
+        reconcile: dict[str, Any] | None = None,
+        counted: dict[str, Any] | None = None,
     ) -> None:
         """Durable before it returns; raises SpoolError otherwise (the call must not go out)."""
         entry = {
@@ -39,6 +43,7 @@ class Intents:
             "receipt": receipt,
             "sent_at": time.time(),
             "reconcile": reconcile,
+            "counted": counted,  # what it added to the totals, to be taken back if it did nothing
         }
         try:
             write_durably(self.dir, f"{receipt_id}.json", entry)

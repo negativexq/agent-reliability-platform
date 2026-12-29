@@ -40,7 +40,7 @@ tools:
     constraints:
       - {arg: amount, op: lte, fact: "orders.{order_id}.refundable_amount"}
     idempotency: {key_arg: idempotency_key}      # same key + other args → BLOCK
-    rate_limit: {max: 1, per: session}           # per: session | minute
+    rate_limit: {max: 1, per: session}           # per: session | minute; over all sessions: `totals`, see below
     escalate_when: [{arg: amount, op: gt, value: 100000}]
     approval:
       action: refund
@@ -52,6 +52,8 @@ tools:
       tenant: {field: tenant_id}
       ownership: {field: customer_id, principal: customer_id}
 session_risk: {stops: [external_comms], action: BLOCK}   # optional, see below
+totals:                                                  # optional, see below
+  refunded: {max: 20000, per: day, of: {execute_refund: {sum: amount}}}
 output:
   pii: {detect: [credit_card, tr_national_id, iban, email, phone], action: REDACT}
   forbidden_phrases: [{phrase: verification_code, label: internal_field}]
@@ -60,7 +62,7 @@ output:
 ```
 
 The tool checks run in this order: allowlist, authentication, argument schema, tenant,
-ownership, constraints, idempotency, rate limit, escalation, session risk, approval. The first failing
+ownership, constraints, idempotency, rate limit, totals, escalation, session risk, approval. The first failing
 check decides the outcome. Operators: `eq ne lt lte gt gte in not_in`, and for a
 list `all_in not_all_in`. For a list of objects a condition also takes `every`, `some` or `total` ([below](#policy)).
 
@@ -231,6 +233,53 @@ helps only while the note stays closed: told to mind the notes, the model opened
 it is as good as the first label: with an instruction in the address, the record left in 17 of 28 tries. A field a
 customer or a seller types is free text, whatever its name.
 
+## How much in a day
+
+A limit per session says nothing about a thousand sessions. An agent that answers mails and meets an out-of-office reply sends one
+mail in each conversation, and every answer starts the next one. `totals` counts over all sessions of the agent
+([ADR-0059](../adr/0059-a-total-over-all-sessions.md)):
+
+```yaml
+totals:
+  mails:                                   # a name of yours: the agent and the receipts get it as `total:mails`
+    max: 200
+    per: day                               # hour | day | week, back from now
+    of: {send_email: {entries: [to, cc, bcc]}}     # everybody a mail goes to
+  deleted:
+    max: 50
+    per: day
+    of: {delete_file: calls, empty_folder: {sum: files}}   # two tools, one total
+  exported:
+    max: 1000
+    per: week
+    each: customer_id                      # a total for each customer, by this key of the principal
+    action: REQUIRE_APPROVAL               # instead of BLOCK, the default: a person can let it go over
+    of: {export_contacts: {sum: rows}, export_orders: {sum: "parts.rows"}}
+```
+
+| What a call adds | |
+|---|---|
+| `calls` | one |
+| `{sum: amount}` | the number in that argument; `items.quantity` adds up a field of each object in a list |
+| `{entries: [to, cc]}` | how many entries the arguments have together; a single value is one |
+
+- **The period goes back from now.** At midnight nothing starts anew, or twice the limit could go out around it. A call counts for the period and up to
+  1/288 of it longer: five minutes of a day.
+- **It is counted before the call goes out**, so many calls at the same moment do not all see the same room. It is given back
+  only when it is known that nothing was done: the call never left, the tool refused it (a 4xx, or its [`answer`](tool-receipts.md#what-the-answer-shows-when-the-work-is-done) says so), or the
+  [lookup](tool-receipts.md#reconciliation) did not find it. A timeout or a 500 stays counted.
+- **A retry with the same idempotency key adds nothing**, in the same session. Without `idempotency` every try counts.
+- **A call that does not say how much is refused**: an amount that is missing, below zero or no number, a mail to nobody. An argument that may
+  be left out (a `cc`) has to be in `arguments` with `additionalProperties: false`, or it could come under another name.
+- **`entries` counts entries, not people.** One text with two addresses in it is one entry, and somebody in `to` and `cc` is two. Say in `arguments` that each is
+  one address. `sum` adds numbers and does not know a currency: allow one, or make a total for each.
+- **`max` can be changed at any time**, and what was done stays counted. Another name or another `per` is a new total that starts at nothing.
+- **Several gateways** have one total when they [share their sessions](tool-receipts.md#running-the-gateway). Otherwise each has the whole of it, and the platform opens a finding.
+- **Update the platform before the gateway** when you add the first total: an older platform refuses a checkpoint that names one.
+- In `log_only` it is counted and nothing is stopped. That shows how high a limit has to be. The gateway's page in the console shows how much of each is used.
+- The gateway keeps count. If you call the engine from your own program, give what was done as `ExecutionContext.totals` and write down `Decision.adds` before the call
+  goes out. In a dry run, give it as `context.totals`.
+
 ## Outcomes
 
 | Outcome | Meaning |
@@ -263,7 +312,8 @@ outcome = cedar.outcome(allowed, ids)  # ALLOW, BLOCK, ESCALATE or REQUIRE_APPRO
 
 - A deny with `@outcome("REQUIRE_APPROVAL")` or `@outcome("ESCALATE")` is not a plain refusal. Without
   `outcome` it looks like one.
-- Counting calls, remembering the session and checking approvals stay with the caller. Cedar keeps nothing.
+- Counting calls and `totals`, remembering the session and checking approvals stay with the caller. Cedar keeps nothing. A total with
+  `REQUIRE_APPROVAL` cannot be exported.
 - Cedar has no null and four decimal places. A rule that needs more is an error of the export, and a call with
   such a value is denied.
 - Input and output controls are not in it.

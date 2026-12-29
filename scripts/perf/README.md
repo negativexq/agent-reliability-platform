@@ -236,6 +236,14 @@ kills the platform while it is stopped. It needs an empty database whose name en
 
 Results: [ADR-0056](../../docs/adr/0056-stop-an-agent.md#tried).
 
+## A total over all sessions
+
+`daily_total.py` runs an office agent (`office_agent.py`, LangGraph) behind three gateways, in front of an office where a mail is a file and a deleted file is gone.
+It answers mails that answer back and empties folders, with limits per session and with totals, while gateways are killed, and it times what a total costs. It needs a PostgreSQL
+of its own and `examples/two-agents/.venv`; the commands are at the top of the file. Two to three minutes.
+
+Results: [ADR-0059](../../docs/adr/0059-a-total-over-all-sessions.md#tried).
+
 ## The same request in other words
 
 `rewordings.py` makes up tries where it is known whether the words matter, and counts how often a run says so. No model and no database, about a minute.

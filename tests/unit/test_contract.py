@@ -94,6 +94,16 @@ def test_policy_tests_pass_and_kill_every_mutant(tmp_path):
     assert flip["by"] == ["approval-at-threshold"]  # only the boundary case kills it
 
 
+def test_a_total_over_all_sessions_does_not_stop_the_cases(tmp_path):
+    """They are about one call on a day on which nothing was done yet."""
+    policy = yaml.safe_load((ROOT / "examples/customer-service/src/cs_demo/guardrails.yaml").read_text())
+    money = {"max": 10**6, "per": "day", "each": "customer_id", "of": {"execute_refund": {"sum": "amount"}}}
+    policy["totals"] = {"money": money}
+    (tmp_path / "policy.yaml").write_text(yaml.safe_dump(policy, allow_unicode=True))
+    ld = contract.load(_copy(tmp_path, lambda d: d.update(policy=str(tmp_path / "policy.yaml"))))
+    assert [r for r in contract.run_policy_tests(ld) if not r["ok"]] == []
+
+
 def test_a_threshold_under_when_any_gets_the_same_cases(tmp_path):
     policy = yaml.safe_load((ROOT / "examples/customer-service/src/cs_demo/guardrails.yaml").read_text())
     approval = policy["tools"]["execute_refund"]["approval"]

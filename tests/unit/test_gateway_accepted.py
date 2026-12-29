@@ -342,6 +342,7 @@ async def test_an_mcp_tool_says_it_in_its_result(env, done, open_):  # noqa: F81
     assert (up["status"], bool(up.get("unknown"))) == (200, open_), a.body
     if open_:
         bank.taken, bank.status = ["iade kosullari"], "completed"
+        gw._looked.clear()  # as if enough time had passed since it was looked up at once
         assert (await gw.reconcile())["committed"] == 1
 
 

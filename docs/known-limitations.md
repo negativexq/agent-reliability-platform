@@ -122,6 +122,10 @@ Stated plainly so nobody mistakes them for features.
   per job, a skill made no visible difference for writing a test. With `connect-agent` the model connected a small bot that
   could be tested, after the skill had been made more concrete. A workspace cannot add skills of its own, and sign-in is by
   key, not OAuth.
+- **A [total](guides/guardrails.md#how-much-in-a-day) counts what a call's arguments say** ([ADR-0059](adr/0059-a-total-over-all-sessions.md)), not what the tool did, and not whether two entries are the
+  same person or two amounts the same currency: the tool's argument schema has to rule that out. It is one agent's, over the gateways that share their sessions. A call of
+  unknown outcome stays counted until its lookup decides or the period is over. How many calls were stopped is counted by each gateway process and starts anew with it.
+  All calls that count in one total wait for each other for a moment: a few hundred a second with the database, about 1,800 with a folder.
 - **Stopping an agent stops its tool calls, and nothing else** ([ADR-0056](adr/0056-stop-an-agent.md)). Its program runs on and can still talk to customers, and calls that go
   around the gateway go on. It takes up to two seconds and the time a question needs to arrive; a gateway that cannot reach the platform does not hear of it and is shown as not
   confirmed. Nobody is stopped automatically: a program of yours can do it with an API key. A call that was allowed and is caught in the last moment has already been counted for its session: where a

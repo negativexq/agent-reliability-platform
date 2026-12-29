@@ -14,13 +14,22 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
+from functools import partial
 from typing import Any
 
 from jsonschema import Draft202012Validator
 
 from agentrel_guardrails import injection, pii
 from agentrel_guardrails.approvals import ApprovalError, binding_digest, check_consumable, effective_status
-from agentrel_guardrails.policy import ENTRY, TAINTS, Constraint, GuardrailPolicy, ToolPolicy, policy_digest
+from agentrel_guardrails.policy import (
+    ENTRY,
+    TAINTS,
+    Constraint,
+    Counted,
+    GuardrailPolicy,
+    ToolPolicy,
+    policy_digest,
+)
 from agentrel_guardrails.tokens import IssuerKey, args_digest, issue
 from agentrel_guardrails.values import number, same_as
 
@@ -49,6 +58,9 @@ class ExecutionContext:
     approval: dict[str, Any] | None = None  # approval record the agent presents
     # the scopes of the token that names the user, once verified; None: no user is verified
     scopes: frozenset[str] | None = None
+    # what was done within the period of each total, for whoever this call counts for; a total that is not in
+    # it cannot be read. None: nobody has looked yet (`Decision.wants_totals`)
+    totals: Mapping[str, Decimal] | None = None
 
 
 @dataclass
@@ -59,6 +71,9 @@ class SessionState:
     calls: dict[str, list[float]] = field(default_factory=dict)
     idempotency: dict[str, str] = field(default_factory=dict)  # tool:key -> args digest
     taint: dict[str, str] = field(default_factory=dict)  # reads_private | untrusted_input -> first tool
+    # tool:key -> what its first try added to the totals: {"until": when it leaves the period, "tries": [...],
+    # "in": ...}. A retry is the same work and adds nothing, while `tries` has one that may have done it
+    counted: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 @dataclass
@@ -77,6 +92,10 @@ class Decision:
     session_taint: list[str] | None = None
     # the fact of the policy that nobody has observed, when that is why: `orders.{order_id}.currency`
     missing: str | None = None
+    # the call is allowed but for the totals, and `ExecutionContext.totals` did not say what they are
+    wants_totals: bool = False
+    # what an allowed call adds to each total. Whoever lets it out has to write it down before it goes
+    adds: dict[str, Decimal] = field(default_factory=dict)
 
     @property
     def allowed(self) -> bool:
@@ -154,6 +173,41 @@ def _in_answer(value: Any, path: list[str]) -> list[Any]:
     if path[0] == "*":
         return [v for x in value for v in _in_answer(x, path[1:])] if isinstance(value, list) else [None]
     return _in_answer(value[path[0]], path[1:]) if isinstance(value, dict) and path[0] in value else [None]
+
+
+def _exact(v: int | float) -> Decimal:
+    n = number(v)
+    assert n is not None  # the policy has checked it
+    return n
+
+
+def _amount(how: Counted, t: ToolPolicy, args: Mapping[str, Any]) -> Decimal | None:
+    """What one call adds, by its arguments. None: they do not say it, or say something that is no amount."""
+    if how.sum is not None:
+        arg, _, field_ = how.sum.partition(".")
+        values = [args.get(arg)]
+        if field_:
+            if not isinstance(values[0], list) or not all(isinstance(e, dict) for e in values[0]):
+                return None
+            values = [e.get(field_) for e in values[0]]
+        numbers = [number(v) for v in values]
+        known = [n for n in numbers if n is not None and n >= 0]  # one below zero would make room for others
+        return sum(known, Decimal(0)) if numbers and len(known) == len(numbers) else None
+    found = 0
+    for arg in how.entries or ():
+        if arg not in args and t.may_be_left_out(arg):
+            continue
+        v = args.get(arg)
+        if isinstance(v, list):
+            if not all(map(_single, v)) and not all(isinstance(e, dict) for e in v):
+                return None
+            found += len(v)
+        elif _single(v):
+            found += 1
+        else:
+            return None
+    # to a tool, nobody named can mean everybody
+    return Decimal(found) if found else None
 
 
 def _single(v: Any) -> bool:
@@ -424,6 +478,50 @@ class GuardrailEngine:
         risk = self.policy.session_risk
         return risk is not None and bool(set(risk.stops) & set(t.labels or []))
 
+    def adds(self, tool: str, args: Mapping[str, Any]) -> dict[str, Decimal | None]:
+        """What the call adds to each total its tool counts in. None: that cannot be told."""
+        of = ((name, total.of.get(tool)) for name, total in self.policy.totals.items())
+        return {
+            name: Decimal(1) if how == "calls" else _amount(how, self.policy.tools[tool], args)
+            for name, how in of
+            if how is not None
+        }
+
+    def counted_before(self, tool: str, args: Mapping[str, Any], state: SessionState) -> bool:
+        """Whether this is another try of a call that is in the totals already."""
+        rule = self.policy.tools[tool].idempotency
+        if rule is None or not self.is_retry(tool, args, state):
+            return False
+        c = state.counted.get(f"{tool}:{args.get(rule.key_arg)}")
+        return c is not None and bool(c["tries"]) and time.time() < c["until"]
+
+    def _check_totals(
+        self, tool: str, adds: dict[str, Decimal | None], ctx: ExecutionContext
+    ) -> tuple[Decision | None, tuple[str, str] | None]:
+        """The refusal, or the total that a person has to let it go over, and why."""
+        ask = None
+        for name, more in adds.items():
+            if more == 0:
+                continue
+            total = self.policy.totals[name]
+            refused = partial(self._d, "tool", "BLOCK", rule=f"total:{name}", target=tool)
+            if more is None:
+                return refused(reason="cannot tell how much this call adds to it"), None
+            if total.each is not None and ctx.principal.get(total.each) in (None, ""):
+                return refused(reason=f"it is not established whose it is ({total.each})"), None
+            if ctx.totals is None:
+                why = "nobody has looked up what was done before"
+                return refused(reason=why, wants_totals=True), None
+            if (done := ctx.totals.get(name)) is None:
+                return refused(reason="what was done before cannot be read"), None
+            if done + more > _exact(total.max):
+                whose = "for this one" if total.each else "for all sessions of the agent together"
+                why = f"at most {total.max} within the last {total.per}, {whose}, and this call goes over it"
+                if total.action == "BLOCK":
+                    return refused(reason=why), None
+                ask = ask or (name, why)
+        return None, ask
+
     def is_retry(self, tool: str, args: Mapping[str, Any], state: SessionState) -> bool:
         """Whether the session was allowed this very call before, under the same idempotency key."""
         t = self.policy.tools.get(tool)
@@ -595,6 +693,10 @@ class GuardrailEngine:
                     target=tool,
                     reason=f"at most {t.rate_limit.max} call(s) per {t.rate_limit.per}",
                 )
+        adds = {} if self.counted_before(tool, args, state) else self.adds(tool, args)
+        stopped, over = self._check_totals(tool, adds, ctx)
+        if stopped is not None:
+            return stopped
         for cons in t.escalate_when:
             holds, why, fact = self._check(cons, args, ctx, left_out=False)
             if holds is None:
@@ -625,7 +727,8 @@ class GuardrailEngine:
                 return self._d("tool", "BLOCK", rule="session_risk", target=tool, reason=why_risky)
         approval_id = None
         asked, unknown = self._asks(t, args, ctx)
-        if risky or asked:
+        whole = risky or over is not None  # a person sees all of the call, whatever the tool's rule binds
+        if whole or asked:
             if unknown is not None:
                 return self._d(
                     "tool",
@@ -644,15 +747,17 @@ class GuardrailEngine:
                     target=tool,
                     reason=f"cannot bind approval: {missing} missing",
                 )
-            request = self.approval_request(tool, args, ctx, risky=risky)
+            request = self.approval_request(tool, args, ctx, risky=whole)
             if ctx.approval is None:
                 return self._d(
                     "tool",
                     "REQUIRE_APPROVAL",
-                    rule="session_risk" if risky else "approval",
+                    rule="session_risk" if risky else f"total:{over[0]}" if over else "approval",
                     target=tool,
                     reason=f"{why_risky}: a person has to approve what it sends or changes"
                     if risky
+                    else f"{over[1]}: a person has to approve it"
+                    if over
                     else "this action requires an approval bound to its parameters",
                     approval_request=request,
                 )
@@ -689,6 +794,7 @@ class GuardrailEngine:
             target=tool,
             token=token,
             reason="idempotent retry of an allowed call" if retry else "",
+            adds={name: n for name, n in adds.items() if n},
         )
 
     # ------------------------------------------------------------------ output
