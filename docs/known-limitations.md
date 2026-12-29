@@ -338,7 +338,7 @@ Stated plainly so nobody mistakes them for features.
   high pass^k. It says how consistent the agent is on these scenarios, not on other inputs.
 - **A request in other words covers the words somebody wrote** ([ADR-0057](adr/0057-the-same-request-in-other-words.md)). The
   platform does not check that they mean the same, and with few tries a real effect of the words reads as "may be chance". It compares
-  which tools were called, not their arguments. Runs from before it have no such comparison until they are run again.
+  which tools were called, not their arguments, and the tokens include the customer's message. Runs from before it have no such comparison until they are run again.
 
 ## Release engineering (Phase 5)
 

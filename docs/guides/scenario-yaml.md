@@ -148,6 +148,8 @@ alone gives such a gap in fewer than 5% of cases. **May be chance** means that t
 nothing: put rewordings in five to ten scenarios, and take `repeat: 5` to see smaller effects. `agentrel test run` prints which wordings failed where
 the request as written passed, and the JUnit report names the wording of each try.
 
+Tokens include the customer's message. A wording that is only longer can therefore show a small gap that is not chance: look at its size.
+
 Why it works like this, with measurements: [ADR-0057](../adr/0057-the-same-request-in-other-words.md).
 
 ## Several conversations at once

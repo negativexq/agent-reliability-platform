@@ -223,7 +223,7 @@ Sessions/SSO, retention, load tests, backup/restore, on-prem guide.
 - [x] "Both refunds are done" when one was: `each` and `same` in `claimed_action` compare one by one ([guide](../guides/evaluators.md#said-of-two-done-for-one))
 - [x] A person can stop an agent: its gateways refuse every call until somebody lets it go on ([ADR-0056](../adr/0056-stop-an-agent.md))
 - [x] The same request in other words, and how far the tries differ in result, tools and tokens, with the same words and with others ([ADR-0057](../adr/0057-the-same-request-in-other-words.md))
-- [ ] The same with a real model: how much the words change, and how steady it is
+- [x] The same with a real model: how much the words change, and how steady it is ([report](../research/rewordings-model.md))
 - [ ] The steps OpenTelemetry has added since (`retrieval`, `invoke_workflow`, `plan`, memory): they are read as `internal`
 - [ ] A limit per day over all sessions, not only per session or minute
 - [ ] Whether the people who approve look: how many they approve and how fast

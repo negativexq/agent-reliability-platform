@@ -6,7 +6,7 @@ import { cx, Panel } from "./ui";
 const ROWS: [string, string, string][] = [
   ["verdict", "Result", "one passes and the other fails"],
   ["steps", "Tools called", "which ones, and in what order"],
-  ["tokens", "Tokens used", "read and written by the model"],
+  ["tokens", "Tokens used", "read and written by the model, the message too"],
 ];
 
 export const wordingName = (w?: string | null) => w ?? "as written";
