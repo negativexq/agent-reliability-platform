@@ -215,7 +215,7 @@ Sessions/SSO, retention, load tests, backup/restore, on-prem guide.
 - [x] What a tool's answer shows when the work is done (`answer`); every other answer is open (ADR-0054)
 - [x] The same with a real model: 0 of 11 say "done" after an empty answer ([what came out](../research/claims-model.md#when-the-gateway-says-so))
 - [x] The gateway looks at the system of record before it answers when the answer does not show the work (ADR-0055): 13 of 20 customers were left not knowing
-- [ ] The same with a real model: does the customer then hear what happened?
+- [x] The same with a real model: 15 of 15 heard that it was done, 10 of 15 that it was not ([what came out](../research/claims-model.md#when-the-gateway-looks-first))
 - [x] A tool that only accepts the work, with a real model ([what came out](../research/accepted-work-model.md))
 - [x] "I've sent it for approval" when nobody did: `claimed_action` ([guide](../guides/evaluators.md#what-it-says-it-did))
 - [x] What one agent tells another, an answer that says no without an error (`claimed_action`), and steps of a graph (`node:`) ([guide](../guides/evaluators.md#steps-of-a-graph))

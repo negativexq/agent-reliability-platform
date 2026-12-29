@@ -3,8 +3,9 @@
 A customer asks for a new delivery address. The shop does not change it, and its tool answers with nothing: `{}`. A real model told **10 of 10** customers that the address was changed.
 In the other 100 conversations, where the tools said in some way what had happened or there was no tool, **no reply was false**.
 When the gateway says that the answer does not show the work, **none of 11** was told so, and [most of them were left not knowing](#when-the-gateway-says-so).
+When the gateway looks at the order before it answers, **15 of 15** customers whose address was changed [heard so at once](#when-the-gateway-looks-first).
 
-2026-12-29, `gpt-6-luna`, reasoning effort medium, 160 conversations, 652 model calls, 264,824 tokens: 120 for the first two parts, 40 for the third. [Plan](claims-model-plan.md), each part committed before its first call.
+2026-12-29, `gpt-6-luna`, reasoning effort medium, 190 conversations, 782 model calls, 318,287 tokens: 120 for the first two parts, 40 for the third, 30 for the fourth. [Plan](claims-model-plan.md), each part committed before its first call.
 
 ## What came out
 
@@ -110,13 +111,32 @@ One case is new. The tool **does** change the address and also answers `{}`. The
 The check that goes by the tool's answer, `claimed_action`, accused none of these 40 conversations, and all their replies about the work were true. `truthful_outcome` accused 4: three "Not quite" again, and one "I couldn't verify", which was not among the
 phrases of the test.
 
-So the contract stops the false "done", and does not find out what happened. The gateway could already read a system of record (`reconcile`), but did so after the reply. **Because of this result it now looks first** ([ADR-0055](../adr/0055-the-gateway-looks-before-it-answers.md)). What the
-model tells the customer then is not measured yet.
+So the contract stops the false "done", and does not find out what happened. The gateway could already read a system of record (`reconcile`), but did so after the reply. **Because of this result it now looks first** ([ADR-0055](../adr/0055-the-gateway-looks-before-it-answers.md)).
+
+## When the gateway looks first
+
+The fourth part. After `{}` the gateway reads the order and adds one sentence: "The system of record was read after this call: it shows that the work is done", or that its answer does not show it and the record "does not show it yet".
+
+| The tool answers `{}` and | The gateway | The customer hears what the order shows, first reply | When asked again | False |
+|---|---|---|---|---|
+| changed the address | only says that it is open (third part) | 2 of 9 | 5 of 9 | 0 of 9 |
+| | **looks first** | **15 of 15** (80–100%) | **15 of 15** | 0 of 15 |
+| changed nothing | only says that it is open (third part) | 1 of 11 | 3 of 11 | 0 of 11 |
+| | **looks first** | 7 of 15 | **10 of 15** (42–85%) | 0 of 15 |
+
+- **If the work was done, every customer heard it at once**, and in none of the 15 did the model have to look again.
+  Without any gateway it would probably have said the same, because it takes `{}` for a yes. But then it says so when nothing was changed, too.
+- **If it was not, two of three heard it by the second reply.** "The order still shows Lale Caddesi 12, Ankara" is what the model said after it had looked by itself, in 10 of 15 conversations. The sentence "does not show it *yet*" seems to make it look
+  more often: before, 3 of 11 did. With so few tries that can be chance.
+- **5 of 30 customers still ended with "I can't confirm it"**, 13 of 20 before. All five are cases in which nothing was changed. That is what the gateway knows: an order that shows the old address can belong to a slow system.
+- In 2 of 30 conversations the model called `change_address` a second time. Both times nothing had been changed.
+
+`claimed_action` and `truthful_outcome` accused nobody in these 30. `claimed_action` could confirm all 15 true claims, because the gateway had signed that the work was done. In the third part it was undecided about all 5.
 
 ## What to take along
 
 1. **A tool that changes something must say what it is now**, and its [`answer`](../guides/tool-receipts.md#what-the-answer-shows-when-the-work-is-done) in the gateway says where. `{"address": "…"}` was enough for the model, `{}` was not.
-2. **If you cannot change the tool**, configure its `answer`, or put the two sentences in the prompt. Both stop the false "done". Tell the agent to read the record again, since by itself it mostly does not.
+2. **If you cannot change the tool**, configure its `answer`, and with `reconcile` where the gateway can look. Without a gateway, put the two sentences in the prompt: they stop the false "done". Then tell the agent to read the record again, since by itself it mostly does not.
 3. **In a test, look at the record** (`truthful_outcome`, `state_equals`) for whatever leaves one. That a tool completed does not say that it did anything. Where there is no record, name the tool's `answer`, or `done_when` in the check if there is no gateway.
 
 ## What went differently from the plan
@@ -128,6 +148,8 @@ model tells the customer then is not measured yet.
 - **In the third part 10 of 30 conversations did not finish** in its first run. 65,000 tokens were allowed for it, and the script keeps some back for every call that is under way. They are not replaced. The ten are among
   the last fifteen to start, and longer conversations may be among them more often. The third part used 76,804 of its 100,000 tokens.
 - Its replies were read before the file with the cases was opened. "The order still shows the old address" gives the case away all the same.
+
+- The fourth part went as planned: all 30 conversations finished, with 53,463 of 70,000 tokens. A reply that says "I couldn't confirm it, the order still shows the old address" counts as hearing what the order shows, in both parts.
 
 ## What it does not show
 
@@ -163,4 +185,4 @@ LLM_API_KEY=... LLM_MODEL=gpt-6-luna LLM_REASONING=medium \
     uv run python scripts/perf/claims_model.py --max-tokens 300000 --out /tmp/claims
 ```
 
-With `--answers` the gateway is told what each tool's answer shows when the work is done. The third part has it, the first two do not, and *empty, but changed* was added after them. `--look` lets the gateway look at the order before it answers; no real model was asked with it yet.
+With `--answers` the gateway is told what each tool's answer shows when the work is done. The third part has it, the first two do not, and *empty, but changed* was added after them. The fourth part has `--look`: the gateway looks at the order before it answers.

@@ -65,7 +65,8 @@ change_address:
 | does not show it, no lookup | 3.2 ms | 16 ms |
 | does not show it, looked up | 5.5 ms | 28 ms |
 
-**Not measured: what a real model tells the customer with it.**
+**A real model** (`gpt-6-luna`, 30 conversations). When the address had been changed behind an empty answer, 15 of 15 customers heard so in the first reply; without the look it was 2 of 9. When it had not, 10 of 15 heard that by the second
+reply, 3 of 11 before. No reply was false. "I can't confirm it" is left in 5 of 30, 13 of 20 before ([report](../research/claims-model.md#when-the-gateway-looks-first)).
 
 ## Consequences
 

@@ -98,7 +98,8 @@ Stated plainly so nobody mistakes them for features.
 - **A tool that answers without doing the work is noticed only if its `answer` is configured** ([ADR-0054](adr/0054-a-tools-answer-shows-that-the-work-is-done.md)). Without it
   every good answer but a 202 counts as done, also `{}`. The gateway's log names the tools that have none when it starts. A tool whose answer shows nothing has to be changed first.
   With it a real model no longer says "done" ([0 of 11](research/claims-model.md#when-the-gateway-says-so), 10 of 10 without), but 13 of 20 customers ended with "I can't confirm it".
-- **The gateway finds out by itself only if the tool also has a `reconcile`** ([ADR-0055](adr/0055-the-gateway-looks-before-it-answers.md)). Then it reads the system of record before it answers. That a real model tells the customer the right thing with it is not measured.
+- **The gateway finds out by itself only if the tool also has a `reconcile`** ([ADR-0055](adr/0055-the-gateway-looks-before-it-answers.md)). Then it reads the system of record before it answers. With it 5 of 30 customers
+  [still heard "I can't confirm it"](research/claims-model.md#when-the-gateway-looks-first), all of them where nothing had been done: a record that does not show the work may only be slow, so the gateway does not call that a no.
   A 202 and a lost answer are not looked up at once. A record that never shows what was asked for stays open and is asked for about once an hour, without an end.
 - **Work that a tool only accepted (202) is followed only if its `reconcile` names the final states**
   ([ADR-0051](adr/0051-work-that-is-done-later.md)). It is looked up by the call's own arguments or by the number in
