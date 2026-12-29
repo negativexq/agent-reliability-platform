@@ -16,7 +16,7 @@ def reconciliations(
 ) -> dict[str, dict[str, Any]]:
     """Call receipt id: `{outcome, seq, at, attestation, differs}`, from the newest reconcile
     receipt for it. `differs`: two of them disagree (a correct gateway signs one, or the same
-    outcome again after a power loss)."""
+    outcome again after a power loss). A second look (`no_longer`) is not what became of the call."""
     ids = {str(r) for r in receipt_ids if r}
     refs = list(set(gateway_refs))
     if not ids or not refs:
@@ -26,6 +26,7 @@ def reconciliations(
         .where(
             ToolReceipt.gateway_ref.in_(refs),
             ToolReceipt.kind == "reconcile",
+            ToolReceipt.payload["outcome"].astext != "no_longer",
             ToolReceipt.payload["reconciles"].astext.in_(ids),
         )
         .order_by(ToolReceipt.seq)
@@ -42,3 +43,14 @@ def reconciliations(
             "differs": bool(before and (before["differs"] or before["outcome"] != r.payload.get("outcome"))),
         }
     return out
+
+
+def no_longer(db: Session, gateway_ref: UUID, receipt_ids: Iterable[str]) -> dict[str, int]:
+    """Call receipt id: the seq of the receipt that says that the record no longer shows its work."""
+    q = select(ToolReceipt.payload["reconciles"].astext, ToolReceipt.seq).where(
+        ToolReceipt.gateway_ref == gateway_ref,
+        ToolReceipt.kind == "reconcile",
+        ToolReceipt.payload["outcome"].astext == "no_longer",
+        ToolReceipt.payload["reconciles"].astext.in_([str(r) for r in receipt_ids]),
+    )
+    return {rid: seq for rid, seq in db.execute(q).all()}

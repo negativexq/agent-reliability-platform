@@ -221,3 +221,47 @@ def test_a_receipt_says_whether_its_user_was_proved(admin_page, client, api):
     expect(rows.filter(has=holds)).to_contain_text("bound")
     expect(page.get_by_title("agent agent://shipping, with rights from agent://pay")).to_be_visible()
     expect(rows.filter(has_text="second").get_by_title(why)).to_have_text("subject_changed")
+
+
+def test_work_that_did_not_stay_done_reaches_a_person(admin_page, client, api, worker):
+    """The new IBAN was saved, and a nightly import wrote the old one back (ADR-0064)."""
+    _agent(api)
+    key = Ed25519PrivateKey.generate()
+    reg = api.post("/gateways", {"name": "gw-hr", "agent": "pay-agent", "keys": [_key_in(key, "gw-hr/1")]})
+    chain = rc.ReceiptChain("gw-hr", "gw-hr/1", key)
+    rid = UUID("11111111-2222-4333-8444-555555555555")
+    lookup = {"tool": "lookup_employee", "status": 200}
+    about = {
+        "context": {"trace_id": "a" * 32},
+        "tool": "change_iban",
+        "reconciles": str(rid),
+        "lookup": lookup,
+    }
+    envelopes = [
+        chain.call(_call(tool="change_iban"), receipt_id=rid),
+        chain.reconcile({**about, "outcome": "no_longer"}),
+        chain.call(_call(tool="book_room")),
+    ]
+    out = api_for(client, reg["api_key"]).post("/tool-receipts", {"envelopes": envelopes})
+    assert [x["status"] for x in out["results"]] == ["accepted"] * 3
+    worker.drain()
+
+    page = admin_page
+    page.goto(f"/gateways/{reg['id']}")
+    rows = page.get_by_role("row")
+    expect(rows.filter(has_text="reconcile · change_iban")).to_contain_text("no longer so")
+    expect(rows.filter(has_text="change_iban").filter(has_text="ALLOW")).to_contain_text("no longer so")
+    expect(rows.filter(has_text="book_room")).not_to_contain_text("no longer so")
+    folder = os.environ.get("AGENTREL_SHOTS")
+    if folder:
+        page.screenshot(path=Path(folder) / "no-longer-gateway.png", full_page=True)
+
+    page.get_by_text("1 call(s) were done, and the record no longer shows it").first.click()
+    expect(page.get_by_text("What the second look found")).to_be_visible()
+    expect(page.get_by_text("If a person changed it on purpose, nothing is wrong.")).to_be_visible()
+    expect(page.get_by_role("link", name="trace aaaaaaaaaaaa")).to_be_visible()
+    for name, size in (("wide", (1280, 900)), ("phone", (390, 844))):
+        page.set_viewport_size({"width": size[0], "height": size[1]})
+        assert page.evaluate("document.documentElement.scrollWidth - innerWidth") <= 0
+        if folder:
+            page.screenshot(path=Path(folder) / f"no-longer-finding-{name}.png", full_page=True)

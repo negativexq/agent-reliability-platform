@@ -73,7 +73,7 @@ from agentrel_gateway.config import (
     Route,
     resolve,
 )
-from agentrel_gateway.intents import Intents, Unresolved
+from agentrel_gateway.intents import Intents, SecondLooks, Unresolved
 from agentrel_gateway.mcp_client import McpUpstream, UpstreamError
 from agentrel_gateway.pins import for_config as pinned_definitions
 from agentrel_gateway.proof import ProofChecker
@@ -115,8 +115,20 @@ META_DECISION = "agentrel/decision"
 
 
 # what a lookup says of a call; `undecided`: it could be read, and does not say it yet; `ruled_out`: not
-# done, and it cannot be any more, while the call may have changed something else (ADR-0063)
-Found = Literal["committed", "not_committed", "ruled_out", "undecided"]
+# done, and it cannot be any more, while the call may have changed something else (ADR-0063); `contested`:
+# done, and another change of the same record is still on its way (ADR-0064)
+Found = Literal["committed", "not_committed", "ruled_out", "contested", "undecided"]
+
+
+@dataclass(frozen=True)
+class Change:
+    """What a call that nobody knows the end of wants one place of the system of record to be, and until when
+    it can still arrive there."""
+
+    place: str  # the lookup, what it is looked up by, and the field
+    wants: str
+    sent_at: float
+    until: float
 
 
 def _unknown(receipt: dict[str, Any], why: str, started: float) -> None:
@@ -345,6 +357,7 @@ STOPPED = "receipts cannot be written"
 ALREADY_DONE = "already done, and not again now: an earlier call with this idempotency key was carried out"
 ACCEPTED = "the tool accepted the call and has not said that it is done: the system of record is asked"
 RECORD_DECIDES = "the tool answered, and only the system of record says whether the work is done"
+CONTESTED = "done, and another change of the same record has had no answer yet: the system of record is asked"
 NOT_SHOWN = "the tool's answer does not show that the work is done"
 NOT_DONE = "the tool's answer says that it did not do it"
 # What the agent is told beside the tool's answer, for its model to read. A code alone does not reach a model,
@@ -359,6 +372,8 @@ SAY_RECORD = {  # what the gateway found when it looked by itself
     "not_committed": "The system of record was read after this call: it shows that the work was not done.",
     "ruled_out": "The system of record was read after this call: the work was not done, and the record "
     "rules it out now. The call may have changed something else. Making it again does not help.",
+    "contested": "The work is done now. Another call that asked for something else in the same record has "
+    "had no answer yet, and can still arrive and replace it. So it is not certain that it stays like this.",
     "undecided": f"{SAY_NOT_SHOWN} The system of record was read after this call, and does not show it yet.",
 }
 AGENT_STOPPED = "agent_stopped"  # the rule in the receipt of a call that was refused for it (ADR-0056)
@@ -369,6 +384,7 @@ SAY_STOPPED = (  # for the model as well: it says what is true of this call, and
 NO_SIGNER = "receipts cannot be signed right now"
 # calls looked up at the same time: with 8 they were done no sooner, and other calls waited longer
 LOOKUPS = 4
+AGAIN_RETRY_S = 60.0  # a second look that could not be made
 SENT_UNSIGNED = (
     "the call was sent, and its receipt cannot be signed right now: look up what became of it, "
     "or try again later with the same idempotency key"
@@ -486,7 +502,10 @@ class ToolGateway:
             raise ConfigError("boundary.token is an agent's credential: the agent could say what it likes")
         self.intents = Intents(config.path(config.spool_dir))
         self.unresolved = Unresolved(config.path(config.spool_dir))
+        self.again = SecondLooks(config.path(config.spool_dir))
+        self.open_changes: dict[str, Change] = {}  # by receipt id: sent, and they can still arrive
         self._reconciling = asyncio.Lock()
+        self._looking_again = asyncio.Lock()
         self._looked: dict[str, float] = {}  # call receipt id: when it was looked up last
         # calls that are listed as unresolved before their receipt is signed
         self._in_call: set[str] = set()
@@ -523,6 +542,9 @@ class ToolGateway:
         # calls that were refused because of a total, by this process, to be shown beside it
         self.over = {name: Ledger(t.per) for name, t in self.engine.policy.totals.items()}
         self.recovered = self._recover()
+        for left in self.unresolved.all():  # sent before the gateway stopped
+            self._on_its_way(left["receipt_id"], left)
+            self.again.remove(left["receipt_id"])  # shown to be done, and not signed: it is looked up anew
         self._start()
         self.lock = asyncio.Lock()
         self.broken: str | None = None
@@ -1225,7 +1247,8 @@ class ToolGateway:
             async def work() -> None:
                 for entry in left:  # shared: each of the workers takes the next one
                     outcome = await self._reconcile_one(entry) if self._due(entry) else None
-                    out["not_committed" if outcome == "ruled_out" else outcome or "undecided"] += 1
+                    said = {"ruled_out": "not_committed", "contested": "undecided"}
+                    out[said.get(outcome or "", outcome) or "undecided"] += 1
 
             done = await asyncio.gather(*(work() for _ in range(LOOKUPS)), return_exceptions=True)
         for failed in done:
@@ -1262,7 +1285,7 @@ class ToolGateway:
         if outcome is None:
             return
         done.note = SAY_RECORD[outcome]
-        if outcome == "undecided":
+        if outcome in ("undecided", "contested"):
             return
         done.open = False
         if done.answer is not None:
@@ -1284,6 +1307,8 @@ class ToolGateway:
         if looked is None or looked[0] == "undecided":
             return looked and looked[0]
         outcome, lookup, rid = looked
+        if outcome == "committed" and self._contested(call, entry):
+            return "contested"
         body = {
             "kind": "reconcile",
             "context": entry["context"],
@@ -1297,9 +1322,116 @@ class ToolGateway:
         # after the entry is gone, or a crash could give it back twice. What may have changed something counts
         if outcome == "not_committed":
             await self._give_back(entry.get("counted"), call)
+        self.open_changes.pop(call, None)
+        if outcome == "committed":
+            await self._again_later(call, entry)
         # one that was looked up at once is a call like any other, and no sign of trouble
         log.log(logging.WARNING if within is None else logging.INFO, "call %s reconciled: %s", call, outcome)
         return outcome
+
+    # ------------------------------------------------------------------ does it stay so (ADR-0064)
+
+    def _place(self, entry: Mapping[str, Any]) -> tuple[str, str] | None:
+        """Where a call is looked up, and what it wants to be there. The same place for every tool that is
+        looked up in the same way; one looked up by its own key is alone there. None: that cannot be said."""
+        called = self._spec(str(entry.get("tool")))
+        spec = called.reconcile if called else None
+        args = entry.get("args") or {}
+        if spec is None or spec.status is None:
+            return None
+        if not all(_names_one(args.get(p)) for p in (*spec.args, *spec.args_from_answer)):
+            return None
+        asked = entry.get("asked") or {}
+        wants = [str(asked.get(m[1])) if (m := PLACEHOLDER.fullmatch(d)) else d for d in spec.status.done]
+        named = {k: str(v) for k, v in args.items()}
+        return json.dumps([spec.tool, named, spec.status.field], sort_keys=True), json.dumps(sorted(wants))
+
+    def _on_its_way(self, call: str, entry: Mapping[str, Any], waits: float = 0) -> None:
+        """A change that left, and nobody knows yet what became of it. Also one that the tool answered without
+        showing the work: it can arrive as late. `waits`: how long the gateway is still waiting for it."""
+        spec, place = self._spec(str(entry.get("tool"))), self._place(entry)
+        if place is not None and spec is not None and spec.reconcile is not None:
+            sent = float(entry.get("sent_at") or 0)
+            self.open_changes[call] = Change(*place, sent, sent + waits + spec.reconcile.settle_s)
+
+    def _contested(self, call: str, entry: Mapping[str, Any]) -> bool:
+        """Whether what became of another call that asked for something else in the same place is still open.
+        What is there now may then not stay, and two calls would be signed as done where one of them is."""
+        now = time.time()
+        self.open_changes = {c: o for c, o in self.open_changes.items() if o.until > now}
+        if (mine := self._place(entry)) is None:
+            return False
+        place, wants = mine
+        return any(c != call and o.place == place and o.wants != wants for c, o in self.open_changes.items())
+
+    async def _again_later(self, call: str, entry: dict[str, Any]) -> None:
+        """A call that is done: what was asked for before in the same place need not be there any longer, and
+        this one is looked up once more if its tool wants that."""
+        spec, place = self._spec(str(entry.get("tool"))), self._place(entry)
+        if place is None or spec is None or spec.reconcile is None:
+            return
+        sent = float(entry.get("sent_at") or 0)
+        if spec.reconcile.look_again_s is None:
+            await asyncio.to_thread(self.again.settled, place[0], sent)
+            return
+        kept = {k: entry.get(k) for k in ("tool", "context", "args", "headers", "asked")}
+        due = time.time() + spec.reconcile.look_again_s
+        add = {**kept, "receipt_id": call, "sent_at": sent, "place": place[0], "due": due}
+        try:
+            await asyncio.to_thread(self.again.add, add)
+        except SpoolError as exc:  # the call is done and signed: what is lost is the second look
+            log.error("call %s is not looked at again: %s", call, exc)
+
+    async def look_again(self) -> int:
+        """Reads the record once more for each call whose second look is due. One that no longer shows the
+        work is signed (`no_longer`), and a person hears of it. Returns how many those were."""
+        if self.broken or self.no_signer or self._looking_again.locked():
+            return 0
+        async with self._looking_again:
+            left = iter(self.again.due(time.time()))
+            gone = 0
+
+            async def work() -> None:
+                nonlocal gone
+                for entry in left:  # shared: each of the workers takes the next one
+                    gone += await self._second_look(entry)
+
+            done = await asyncio.gather(*(work() for _ in range(LOOKUPS)), return_exceptions=True)
+        for failed in done:
+            if isinstance(failed, BaseException) and not isinstance(failed, SpoolError):
+                raise failed
+        return gone
+
+    async def _second_look(self, entry: dict[str, Any]) -> bool:
+        call = entry["receipt_id"]
+        if self._place(entry) is None:  # another configuration than the one it was made with
+            await asyncio.to_thread(self.again.remove, call)
+            return False
+        looked = await self._look_up(entry)
+        if call not in self.again.held:  # a later change of the same place was done meanwhile
+            return False
+        newer = any(
+            o.place == entry["place"] and o.sent_at > entry["sent_at"] for o in self.open_changes.values()
+        )
+        if looked is None or (newer and looked[0] != "committed"):
+            # it could not be read, or what became of a later change will say why it is different
+            now = time.time()
+            wanted = entry.setdefault("wanted", entry["due"])
+            entry["due"] = now + max(AGAIN_RETRY_S, now - wanted)  # each wait as long as all before it
+            return False
+        if looked[0] != "committed":
+            body = {
+                "kind": "reconcile",
+                "context": entry["context"],
+                "tool": entry["tool"],
+                "reconciles": call,
+                "outcome": "no_longer",
+                "lookup": looked[1],
+            }
+            await self._sign(body, None, looked[2])
+            log.warning("call %s was done, and the system of record no longer shows it", call)
+        await asyncio.to_thread(self.again.remove, call)
+        return looked[0] != "committed"
 
     async def _look_up(self, entry: dict[str, Any]) -> tuple[Found, dict[str, Any], UUID] | None:
         """What the system of record says of a call, and the lookup for its receipt. None: it did not say
@@ -1922,6 +2054,10 @@ class ToolGateway:
                 if self.stop.now is not None:  # the last look before it leaves
                     raise _StoppedMeanwhile
                 self.under_way.add(str(rid))
+                if lookup is not None:
+                    self._on_its_way(
+                        str(rid), {"tool": tool, "sent_at": sent_at, **lookup}, self._timeout(tool)
+                    )
                 if route is not None:
                     done = await self._call_route(
                         route, tool, arguments, headers, token, receipt, session, rid
@@ -1934,6 +2070,10 @@ class ToolGateway:
                 up = receipt["upstream"]
                 went_well = 200 <= (up["status"] or 0) < 300 and not up.get("tool_error")
                 says = self._says(tool, spec, done, up["status"], arguments) if went_well else None
+                contested = False
+                if says == "done" and lookup is not None:
+                    contested = self._contested(str(rid), {"tool": tool, **lookup})
+                    says = "open" if contested else says
                 accepted = says == "open"
                 follows = spec is not None and spec.reconcile is not None and spec.reconcile.follows
                 if accepted and spec is not None and (follows or spec.answer is not None):
@@ -1941,12 +2081,14 @@ class ToolGateway:
                     why = ACCEPTED if follows else NOT_SHOWN
                     if up["status"] != 202 and spec.reconcile is not None and spec.reconcile.decides:
                         why = RECORD_DECIDES
+                    why = CONTESTED if contested else why
                     receipt["reason"] = "; ".join(filter(None, [receipt["reason"], why]))[:1000]
                 elif says == "failed":
                     up["tool_error"], went_well = True, False
                     receipt["reason"] = "; ".join(filter(None, [receipt["reason"], NOT_DONE]))[:1000]
                 if says is not None:
                     done = _in_plain_codes(done, says)
+                    done.note = SAY_RECORD["contested"] if contested else done.note
                 if lookup is not None:
                     lookup = self._with_the_answers(tool, lookup, done if accepted else None)
                 if once and went_well:
@@ -1968,15 +2110,19 @@ class ToolGateway:
                 log.exception("call to %s failed inside the gateway", tool)
                 _unknown(receipt, f"gateway error: {type(exc).__name__}", began)
                 done = Outcome(error=(502, "gateway_error", "the call failed inside the gateway"))
-            if lookup is not None and receipt["upstream"].get("unknown"):
+            up = receipt["upstream"]
+            made = {"tool": tool, "context": receipt["context"], "sent_at": sent_at, **(lookup or {})}
+            self.open_changes.pop(str(rid), None)
+            if up.get("unknown"):
+                self._on_its_way(str(rid), made)
+            if says == "done" and lookup is not None:
+                await self._again_later(str(rid), made)
+            if lookup is not None and up.get("unknown"):
                 # sent, and no answer or none that says it is done: looked up in the system of record like
                 # a call a crash cut short; listed before its receipt is signed, as on restart
                 self._in_call.add(str(rid))
                 entry = {
-                    "tool": tool,
-                    "context": receipt["context"],
-                    "sent_at": sent_at,
-                    **lookup,
+                    **made,
                     **({"accepted": True} if accepted else {}),
                     **({"counted": adds_to} if adds_to else {}),
                 }
@@ -2318,6 +2464,7 @@ class ToolGateway:
             "seq": self.chain.seq,
             "backlog_bytes": self.spool.backlog(),
             "unresolved": self.unresolved.count(),
+            "second_looks": len(self.again.held),
             "unsigned": len(self.unsigned),
             "rejected": self.rejected,
             "tools_changed": self.changed_tools(),

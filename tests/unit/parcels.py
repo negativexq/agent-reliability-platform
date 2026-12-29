@@ -198,5 +198,12 @@ def outcomes(gw: ToolGateway) -> list[str]:
     return [p["outcome"] for p in signed(gw) if p.get("kind") == "reconcile"]
 
 
+def done(gw: ToolGateway) -> list[str]:
+    """The addresses of the changes that are signed as done after a lookup, in that order."""
+    asked = {p["receipt_id"]: p for p in signed(gw) if p.get("tool") == "change_address"}
+    found = [asked[p["reconciles"]] for p in signed(gw) if p.get("outcome") == "committed"]
+    return [p["args_preview"]["address"] for p in found]
+
+
 def words(a: Any) -> str:
     return re.sub(r"\s+", " ", a.headers.get("x-agentrel-note", ""))

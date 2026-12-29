@@ -320,6 +320,17 @@ uv run python scripts/perf/label_check.py
 
 Results: [ADR-0063](../../docs/adr/0063-the-record-the-next-step-reads.md).
 
+`change_orders.py` plays two changes of one record in all 133 orders in which things can happen around them, and counts
+how often a call is told or signed as done while the parcel goes elsewhere. No database, no model, 15 seconds:
+
+```bash
+uv run python scripts/perf/change_orders.py [--no-second-look]
+```
+
+The numbers from before are those of commit `9d4ecd6`, with its `packages/` on `PYTHONPATH` and `--no-second-look`.
+
+Results: [ADR-0064](../../docs/adr/0064-does-it-stay-so.md#tried).
+
 ## Races
 
 `race.py` asks two versions of the demo agent for one refund from several conversations at once,

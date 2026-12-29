@@ -25,6 +25,9 @@ alerts, a person resolves them):
   tool's upstream, which takes calls without the gateway's token, or to an address it must not reach.
 - `total_reached`: calls were refused, or left to a person, because a total of the policy is used up
   (ADR-0059): more is done than somebody thought there would be, or the limit is too low.
+- `no_longer_done`: a call had been done, and when the gateway read the system of record again the work was
+  not there any more (ADR-0064): another system wrote the old value back, a call that was given up arrived
+  late, or somebody changed it on purpose, which only a person can tell. Each is counted once.
 
 When the condition clears (the receipts arrive, checkpoints resume) the finding records
 `cleared_at` and stays for a person to resolve. The periodic sweep runs every few minutes.
@@ -281,6 +284,7 @@ def unreconciled(db: Session, g: Gateway) -> list[Any]:
             ~exists().where(
                 rec.gateway_ref == g.id,
                 rec.kind == "reconcile",
+                rec.payload["outcome"].astext != "no_longer",
                 rec.payload["reconciles"].astext == cast(ToolReceipt.receipt_id, String),
                 rec.seq <= g.verified_seq,
             ),
@@ -291,7 +295,11 @@ def unreconciled(db: Session, g: Gateway) -> list[Any]:
         rid
         for (rid,) in db.execute(
             select(rec.payload["reconciles"].astext)
-            .where(rec.gateway_ref == g.id, rec.kind == "reconcile")
+            .where(
+                rec.gateway_ref == g.id,
+                rec.kind == "reconcile",
+                rec.payload["outcome"].astext != "no_longer",
+            )
             .group_by(text("1"))  # the same expression twice would bind its key twice
             .having(func.count(func.distinct(rec.payload["outcome"].astext)) > 1)
         ).all()
@@ -343,6 +351,56 @@ def _unknown(db: Session, g: Gateway, now: datetime) -> None:
         },
         len(old),
     )
+
+
+def _no_longer(db: Session, g: Gateway) -> None:
+    """One finding for each tool. What a person has resolved is not brought up again."""
+    before: dict[str, Finding] = {}  # by the tool, the newest one
+    q = select(Finding).where(Finding.gateway_id == g.id, Finding.kind == "no_longer_done")
+    for f in db.scalars(q.order_by(Finding.first_seen_at)):
+        before[f.key] = f
+    # up to where they were counted: when they came in, as one behind a gap has a lower seq than others
+    counted = max((str((f.evidence or {}).get("counted_to", "")) for f in before.values()), default="")
+    what = (
+        ToolReceipt.received_at,
+        ToolReceipt.seq,
+        ToolReceipt.tool,
+        ToolReceipt.trace_id,
+        ToolReceipt.at,
+        ToolReceipt.payload["reconciles"].astext.label("call"),
+    )
+    new: dict[str, list[dict[str, Any]]] = {}
+    upto = counted
+    for r in db.execute(
+        select(*what)
+        .where(
+            ToolReceipt.gateway_ref == g.id,
+            ToolReceipt.kind == "reconcile",
+            ToolReceipt.payload["outcome"].astext == "no_longer",
+            *([ToolReceipt.received_at > datetime.fromisoformat(counted)] if counted else []),
+        )
+        .order_by(ToolReceipt.received_at, ToolReceipt.seq)
+    ):
+        upto = r.received_at.isoformat()
+        seen = {"seq": r.seq, "receipt_id": r.call, "trace_id": r.trace_id, "at": r.at.isoformat()}
+        new.setdefault(str(r.tool), []).append(seen)
+    for tool, calls in new.items():
+        live = before.get(tool)
+        had = live if live is not None and live.status != "resolved" else None
+        n = (had.occurrences if had else 0) + len(calls)
+        _open(
+            db,
+            g,
+            "no_longer_done",
+            tool,
+            f"{tool}: {n} call(s) were done, and the record no longer shows it",
+            "high",
+            {
+                "calls": [*((had.evidence or {}).get("calls", []) if had else []), *calls][-20:],
+                "counted_to": upto,
+            },
+            n,
+        )
 
 
 def _tools(db: Session, g: Gateway, now: datetime) -> None:
@@ -477,6 +535,7 @@ def sweep(now: datetime | None = None, gateway_id: UUID | None = None) -> int:
             _gaps(db, g, now)
             _checkpoints(db, g, now)
             _unknown(db, g, now)
+            _no_longer(db, g)
             _tools(db, g, now)
             _boundary(db, g, now)
             _totals(db, g, now)
@@ -490,11 +549,20 @@ def handle_sweep(job: ClaimedJob) -> None:
 
 
 def queue_after_ingest(
-    db: Session, g: Gateway, events: int, found: list[dict[str, int]], unknown: int = 0
+    db: Session, g: Gateway, events: int, found: list[dict[str, int]], unknown: int = 0, undone: bool = False
 ) -> None:
     """Called by ingest: a new chain event is looked at now, a gap once its grace has passed, a
     call of unknown outcome once its reconciliation is overdue; a reconcile receipt clears it
     at the next sweep."""
+    if undone:
+        queue.enqueue(
+            db,
+            JOB_KIND,
+            {"gateway_id": str(g.id)},
+            workspace_id=g.workspace_id,
+            dedupe_key=f"{JOB_KIND}:{g.id}:n{utcnow().isoformat()}",  # one behind a gap adds no higher seq
+            priority=50,
+        )
     if events:
         queue.enqueue(
             db,

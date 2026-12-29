@@ -212,6 +212,9 @@ class Reconcile(_Strict):
     # the record says whether the work is done, and no answer of the tool can (ADR-0063): it is read before
     # the agent hears anything. For a tool that writes one record while the next step reads another
     decides: bool = False
+    # so long after the call was shown to be done the record is read once more. Another system may have
+    # written the old value back, or a call that was given up arrived late (ADR-0064)
+    look_again_s: float | None = Field(default=None, gt=0)
 
     @property
     def follows(self) -> bool:
@@ -230,6 +233,8 @@ class Reconcile(_Strict):
             raise ValueError("reconcile: `args_from_answer` needs `status`: only accepted work has an answer")
         if self.decides and not self.follows:
             raise ValueError("reconcile: `decides` needs `status`, or a record that is there would mean done")
+        if self.look_again_s is not None and self.status is None:
+            raise ValueError("reconcile: `look_again_s` needs `status`: it says what has to be there still")
         if not all(w.removeprefix(HEADER).strip(". ") for w in self.args_from_answer.values()):
             raise ValueError("reconcile: `args_from_answer` names a field or `header:<name>`")
         return self
@@ -269,8 +274,12 @@ class Route(_Strict):
             raise ValueError("empty_status is for GET routes: a change that finds nothing did not happen")
         if self.answer is not None and self.method == "GET":
             raise ValueError("answer is for tools that change something: a GET route has no work to do")
-        if self.reconcile is not None and self.reconcile.decides and self.method == "GET":
-            raise ValueError("reconcile: `decides` is for tools that change something, not for a GET route")
+        if self.reconcile is not None and self.method == "GET":
+            for name in ("decides", "look_again_s"):
+                if getattr(self.reconcile, name):
+                    raise ValueError(
+                        f"reconcile: `{name}` is for tools that change something, not for a GET route"
+                    )
         return self
 
 

@@ -366,6 +366,8 @@ def match_receipts(
     lookup_attested: dict[str, bool] = {}
     for x in sorted((r for r in receipts if r["kind"] == "reconcile"), key=lambda r: r["seq"]):
         rid = str(x["payload"].get("reconciles"))
+        if x["payload"].get("outcome") == "no_longer":
+            continue  # what became of the record later does not change what the call did (ADR-0064)
         reconciled.setdefault(rid, []).append(str(x["payload"].get("outcome")))
         lookup_attested[rid] = x.get("attestation") == "verified"
     closes = sorted((r for r in receipts if r["kind"] == "close"), key=lambda r: r["seq"])

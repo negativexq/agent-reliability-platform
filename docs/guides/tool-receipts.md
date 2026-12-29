@@ -338,7 +338,7 @@ execute_refund:
   thought of, however long ago the call was. The gateway asks again, the older the call the less often (after a tenth
   of its age, at most an hour), and in the end the platform asks a person (`outcome_unknown`). Without `status`, a record that is there means done.
 - The reconcile receipt is a receipt in the chain: `reconciles` (the call's receipt id), the
-  call's `tool` and `context`, `outcome`, and `lookup` (its tool, status, result digest and,
+  call's `tool` and `context`, `outcome` (`committed`, `not_committed`, or `no_longer` after a [second look](#does-it-stay-so)), and `lookup` (its tool, status, result digest and,
   if the upstream signs its answers, attestation over the reconcile receipt's id). It is not a
   call: closing receipts do not count it.
 - `/health` reports how many calls are `unresolved`.
@@ -449,6 +449,48 @@ tools:
 ```
 
 If the parcel cannot be read, the call is refused too. **Keep `decides` as well:** a label printed between the gateway's look and the tool's writing gets through, in 40 of 40 tries that were made so.
+
+#### Does it stay so?
+
+"Done" is true when the gateway looks. An older call can arrive later, and an import at night can write the old value back.
+
+**An older call that is still open.** The customer wants address X, the answer is lost, and the customer now wants Y. As long as nobody knows what became of X, the call for Y is answered with 202 and this note, although the record shows Y:
+
+> The work is done now. Another call that asked for something else in the same record has had no answer yet, and can still arrive and replace it. So it is not certain that it stays like this.
+
+Nothing to set up. It counts for every tool with a `status` that is looked up at the same place, so also for `cancel` and `ship` of one order. After `settle_s` the record decides, and one of the two calls is signed as done.
+
+**A second look.** Say when the record is read once more:
+
+```yaml
+reconcile:
+  tool: lookup_employee
+  args: {employee_id: employee_id}
+  found: id
+  status: {field: iban, done: ["{iban}"]}
+  decides: true
+  look_again_s: 86400        # a day later: after the import of the night, before the salaries
+```
+
+- If the work is not there any more, the gateway signs `no_longer`, and the platform opens the finding [`no_longer_done`](#in-production). The call itself stays done: that was true.
+- If a later call through this gateway changed the same place, there is no look and no alarm.
+- **Choose the time by the next step.** After whatever usually overwrites it, and before what cannot be undone: the salary run, the truck.
+- **Name in `done` every state that follows, too:** `[shipped, delivered]`. With `[shipped]` alone, each parcel that arrives is an alarm.
+- What somebody changes by hand in the back office is an alarm as well, and so is a change through another copy of the gateway. For records where that is common, leave it out.
+- The value it looks for stays on disk until then, in `<spool_dir>/again`. `/health` counts them as `second_looks`.
+- Update the platform before you set this: an older one refuses the receipt.
+
+**What prevents it is the backend.** A change names the version it saw, and the backend refuses it when there is a newer one:
+
+```http
+PUT /employees/E-7/iban
+If-Match: "7"
+
+412 Precondition Failed
+```
+
+Then an old call that arrives late changes nothing, whoever sent it. In a count of 133 orders of events the gateway alone said and signed "done" in 27 while the parcel went elsewhere and nobody heard of it; with both rules in none
+([what was tried](../adr/0064-does-it-stay-so.md#tried)). They notice it. Only the backend can stop it.
 
 ### Work that is done later
 
@@ -1016,6 +1058,7 @@ like a monitor's:
 | `tool_changed` | high | an MCP server describes a tool otherwise than it was [pinned](#over-mcp). The gateway refuses the tool; the finding clears when it is as pinned again |
 | `bypass_possible` | high | the last [try](#no-way-around-it) found a way around the gateway: a tool whose upstream the agent can connect to and which takes calls without the token, or an address it must not reach. It clears when a later try finds none |
 | `total_reached` | high | calls were refused, or left to a person, because a [total](guardrails.md#how-much-in-a-day) of the policy is used up or cannot be read. One for each total. It clears when none was refused within the period, or the gateway was restarted |
+| `no_longer_done` | high | a call was done, and at the [second look](#does-it-stay-so) the record did not show it any more. One for each tool, and each call is counted once. It does not clear by itself: a person says whether it was meant |
 | `sessions_not_shared` | high | two running copies of a gateway do not name the same shared folder in their checkpoints, so a limit per session holds once per copy ([why](../adr/0041-several-gateways-one-session.md)). Also two gateways of one agent that were registered apart, once a session's calls went through both in the last day or when both have a total of the same name. It clears when they name the same folder, or when only one is left running |
 
 The job `gateway.sweep` checks every gateway every five minutes, at once when a chain event is

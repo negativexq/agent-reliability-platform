@@ -1,6 +1,6 @@
 # ADR-0063: The record that the next step reads says whether it is done
 
-**Status:** accepted, built 2026-12-30 · **Date:** 2026-12-30 · **Extends:** ADR-0054, ADR-0055
+**Status:** accepted, built 2026-12-30 · **Date:** 2026-12-30 · **Extends:** ADR-0054, ADR-0055 · **Extended by:** [ADR-0064](0064-does-it-stay-so.md)
 
 ## Context
 
@@ -95,11 +95,11 @@ Reading the right record answers "is it so now?". It does not answer "will it st
 
 What helps today: look up by the call's own key where the tool takes one, read from where the data is written, let the lookup return what the label says and not what the parcel would say, and let the backend refuse a write that is older than the last one (a version number that goes along).
 
-The first row is one the gateway could see by itself, because it sent both calls. The second needs a second look after a "done". Neither is built.
+The first row is one the gateway could see by itself, because it sent both calls. The second needs a second look after a "done". Both were built afterwards ([ADR-0064](0064-does-it-stay-so.md)); the table shows how it was before.
 
 ## What it does not do
 
 - **It believes the record it is given.** Whoever names the order again gets the same wrong "done", now signed after a look. Nobody but the person who sets it up knows what the warehouse reads.
 - **It does not put the order back.** Order and parcel stay different, and a person has to see to it.
-- **What becomes of it after "done" is not followed.** A parcel that is redirected later is not seen.
+- **What becomes of it after "done" is not followed.** A parcel that is redirected later is seen only with the second look of ADR-0064.
 - An older gateway does not know the two settings and does not start with them. Update the gateway before its configuration.

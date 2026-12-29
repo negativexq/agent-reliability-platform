@@ -1,15 +1,16 @@
-"""Races that are left when the record of the next step decides (ADR-0063): what the agent hears, what is
-signed, and what the customer has in the end. Where the two differ it is a known limit, kept here so that
-nobody takes it for solved, and so that a fix shows."""
+"""Races around a call that is done: what the agent hears, what is signed, and what the customer has in the
+end. Where the two differ it is a known limit, kept here so that nobody takes it for solved, and so that a fix
+shows. The first three were such limits (ADR-0063) until ADR-0064."""
 
 import asyncio
+import time
 from typing import Any
 
 import httpx
 import pytest
 from agentrel_gateway.service import SAY_RECORD
 
-from tests.unit.parcels import OLD, ask, looks, outcomes, parcels, words
+from tests.unit.parcels import OLD, ask, done, looks, outcomes, parcels, words
 from tests.unit.test_gateway import run
 
 X, Y = "Papatya Yolu 1, Bursa", "Menekse Sokak 9, Adana"
@@ -28,8 +29,8 @@ async def later(gw) -> None:
 
 @run
 async def test_the_first_try_arrives_after_the_second(tmp_path, monkeypatch):
-    """The answer to X is lost, the customer wants Y, and then X arrives. The parcel goes to X, and both calls
-    are signed as done. The gateway sent both of them."""
+    """The answer to X is lost, the customer wants Y, and then X arrives. The parcel goes to X, and only that
+    call is signed as done."""
     gw, shop = parcels(tmp_path, monkeypatch, "http", DECIDES)
     use, held = shop.use, []
 
@@ -40,10 +41,14 @@ async def test_the_first_try_arrives_after_the_second(tmp_path, monkeypatch):
         return await use(tool, args)
 
     shop.use = slow
-    assert [await to(gw, X), await to(gw, Y)] == ["504", "committed"]
+    assert [await to(gw, X), await to(gw, Y)] == ["504", "contested"]
     shop.shipment["address"] = held[0]
     await later(gw)
-    assert outcomes(gw) == ["committed", "committed"] and shop.shipment["address"] == X  # and not Y
+    assert outcomes(gw) == [] and shop.shipment["address"] == X  # not yet: Y is as open
+    real = time.time
+    monkeypatch.setattr(time, "time", lambda: real() + 61)
+    await later(gw)
+    assert outcomes(gw) == ["committed"] and done(gw) == [X]
 
 
 @run
@@ -52,7 +57,7 @@ async def test_another_system_writes_the_old_value_back(tmp_path, monkeypatch):
     assert await to(gw, X) == "committed"
     shop.shipment["address"] = OLD  # a nightly import
     await later(gw)
-    assert outcomes(gw) == ["committed"]  # nobody looks again after a yes
+    assert outcomes(gw) == ["committed"]  # without `look_again_s` nobody looks again after a yes
 
 
 @run
@@ -62,7 +67,7 @@ async def test_there_and_back_with_a_copy_that_lags(tmp_path, monkeypatch):
     shop.sees = dict(shop.shipment)
     assert await to(gw, X) == "undecided"
     shop.shipment["label_printed"] = True
-    assert await to(gw, OLD) == "committed" and shop.shipment["address"] == X
+    assert await to(gw, OLD) == "contested" and shop.shipment["address"] == X
 
 
 @run
@@ -103,7 +108,8 @@ async def test_two_agents_refund_and_one_is_paid(tmp_path, monkeypatch, by):
 
 @run
 async def test_two_people_at_the_same_moment(tmp_path, monkeypatch):
-    """Both have written before either is looked up: only the one whose address stayed hears "done"."""
+    """Both have written before either is looked up. Nobody hears a firm yes, and the one whose address stayed
+    is signed as done."""
     gw, shop = parcels(tmp_path, monkeypatch, "http", DECIDES)
     use, both = shop.use, asyncio.Barrier(2)
 
@@ -116,4 +122,8 @@ async def test_two_people_at_the_same_moment(tmp_path, monkeypatch):
     shop.use = together
     heard = dict(zip((X, Y), await asyncio.gather(to(gw, X, "s1"), to(gw, Y, "s2")), strict=True))
     stayed = shop.shipment["address"]
-    assert heard.pop(stayed) == "committed" and list(heard.values()) == ["undecided"]
+    assert heard.pop(stayed) == "contested" and list(heard.values()) == ["undecided"]
+    real = time.time
+    monkeypatch.setattr(time, "time", lambda: real() + 61)
+    await later(gw)
+    assert outcomes(gw) == ["committed"] and done(gw) == [stayed]

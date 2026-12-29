@@ -11,9 +11,9 @@ export function UnknownOutcome({ reconciled, accepted = false, className = "" }:
   return <span className={`text-warn ${className}`} title="The gateway sent this call upstream and never saw an answer (the tool timed out, or the gateway stopped and signed the receipt when it started again): whether the call took effect is not known yet. The gateway looks it up in the system of record when its route has a reconcile lookup; otherwise check by hand.">outcome unknown</span>;
 }
 
-const OUTCOME_TEXT: Record<string, string> = { committed: "took effect", not_committed: "not done" };
+const OUTCOME_TEXT: Record<string, string> = { committed: "took effect", not_committed: "not done", no_longer: "no longer so" };
 
 /** A reconcile receipt itself: the outcome it names for an earlier call. */
 export function ReconcileOutcome({ outcome }: { outcome?: string }) {
-  return <span className={outcome === "committed" ? "text-pass" : "text-muted"}>{OUTCOME_TEXT[outcome ?? ""] ?? outcome}</span>;
+  return <span className={outcome === "committed" ? "text-pass" : outcome === "no_longer" ? "text-warn" : "text-muted"}>{OUTCOME_TEXT[outcome ?? ""] ?? outcome}</span>;
 }

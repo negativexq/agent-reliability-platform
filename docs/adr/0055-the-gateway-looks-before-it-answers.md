@@ -1,6 +1,6 @@
 # ADR-0055: The gateway looks before it answers
 
-**Status:** accepted, built 2026-12-29 · **Date:** 2026-12-29 · **Extends:** ADR-0051, ADR-0054 · **Extended by:** [ADR-0063](0063-the-record-the-next-step-reads.md)
+**Status:** accepted, built 2026-12-29 · **Date:** 2026-12-29 · **Extends:** ADR-0051, ADR-0054 · **Extended by:** [ADR-0063](0063-the-record-the-next-step-reads.md), [ADR-0064](0064-does-it-stay-so.md)
 
 ## Context
 
