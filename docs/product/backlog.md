@@ -219,6 +219,7 @@ Sessions/SSO, retention, load tests, backup/restore, on-prem guide.
 - [x] A tool that only accepts the work, with a real model ([what came out](../research/accepted-work-model.md))
 - [x] "I've sent it for approval" when nobody did: `claimed_action` ([guide](../guides/evaluators.md#what-it-says-it-did))
 - [x] What one agent tells another, an answer that says no without an error (`claimed_action`), and steps of a graph (`node:`) ([guide](../guides/evaluators.md#steps-of-a-graph))
-- [ ] What a step or an agent decided, as a condition: paid only after the reviewer said yes
+- [x] What a step or a tool decided, as a condition: paid only after the reviewer said yes, `only_if` and `same` in `tool_order` ([guide](../guides/evaluators.md#done-only-after-a-yes))
+- [ ] "Both refunds are done" when one was: `claimed_action` does not count
 - [ ] The judge does not see what a retriever returned: only tool calls are in its evidence. Then retrieval and answer measured apart on public data with human labels
 - [ ] A public benchmark adapter for τ²-bench. Needs a real model for the agent and the user simulator

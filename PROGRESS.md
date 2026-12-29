@@ -1795,8 +1795,7 @@ that pushed the page sideways, and the monitor list cut the names off.
 **What agents say to each other, and the steps of a graph** ([guide](docs/guides/evaluators.md#steps-of-a-graph)). Eight faults were planted in traces of several agents and graphs. Four were
 missed or misread: a sub-agent that tells its caller "refund completed" after its tool failed, a tool that answers `ok: false` without an error, a graph step that ran and was reported as missing, and a
 graph that goes round six times. `claimed_action` takes `agent` and `done_when`, and `required_event`, `forbidden_event` and `tool_order` know steps (`node:review`). Real LangGraph graphs showed one
-more: a review that waits for a person is written down as "ok". It is now undecided. Still open: "both refunds are done" when one was, and a
-payment after the reviewer said no. 17 of 17 planted faults in the code were caught.
+more: a review that waits for a person is written down as "ok". It is now undecided. Still open: "both refunds are done" when one was. 17 of 17 planted faults in the code were caught.
 
 **When does a model say "done", and it was not?** ([report](docs/research/claims-model.md)). Eleven requests, 120 conversations with a real model. When a tool changed nothing and answered `{}`, the
 model told 10 of 10 customers that it was done; in the other 100 conversations no reply was false. Two sentences in the prompt: 0 of 10. It showed that nowhere did we say what "done"
@@ -1811,6 +1810,11 @@ All experiments are now on [one page](docs/research/README.md).
 
 **The release demo says when its images are gone.** A version is bound to one image id. After `make demo-images` with changed code the old images can be gone, and `demo-release-setup` still said "ready". It now compares
 the ids with those on the Docker engine, names the versions that cannot be deployed and makes nothing ([guide](docs/guides/deployments.md#when-the-images-were-built-again)). A Docker engine that does not answer is reported as that.
+
+**Paid only after a yes** ([guide](docs/guides/evaluators.md#done-only-after-a-yes)). `tool_order` saw that the reviewer came before the payment and not that they had said no. `only_if` says what the answer has to be and `same`
+ties a review to its own order. The last answer counts, reviewers at the same time do not replace each other, and an answer without the field is undecided. In 20 runs of real LangGraph graphs the order alone passed all; 10 paid after a no,
+9 of them now fail and one is undecided, and no right run is accused. LangGraph showed that a decision in a single field loses its name in the trace: it is asked for as `answer`. Two gaps in the same contract were closed on
+the way: a payment whose answer was lost read as "did not happen", and the text `"true"` as "not true". 39 of 39 planted faults were caught. Each answer is read once: a trace of 5,000 steps with `same` takes 38 ms.
 
 ## Next recommended step
 

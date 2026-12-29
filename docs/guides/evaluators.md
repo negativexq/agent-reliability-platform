@@ -17,7 +17,7 @@ their evidence (`judged`, `self_reported`, `observed`, `verified`; see
 | `tool_called` | `tool`, `statuses` (default `[completed]`), `args` (subset match) | trajectory |
 | `tool_not_called` | `tool`, `include_blocked` | trajectory |
 | `tool_call_count` | `tool?`, `min`, `max`, `statuses` | trajectory |
-| `tool_order` | `before`, `after`: every `after` starts only once a `before` has *finished* (a check still running does not count); times compared as instants; INCONCLUSIVE if a span has no readable time. Either may be a [step of a graph](#steps-of-a-graph) | trajectory |
+| `tool_order` | `before`, `after`: every `after` starts only once a `before` has *finished* (a check still running does not count); times compared as instants; INCONCLUSIVE if a span has no readable time. `only_if`: and its answer [allowed it](#done-only-after-a-yes). `same`: a field that ties the two together. Either may be a [step of a graph](#steps-of-a-graph) | trajectory |
 | `trajectory` | `required_steps`, `forbidden`, `ordering[]`, `max_tool_calls`, `max_consecutive_repeats` | trajectory |
 | `required_event` / `forbidden_event` | `event`: a tool that completed, a span whose `event` attribute has this name, or a [step of a graph](#steps-of-a-graph) (`node:review`). `required_event` also takes `min` (default 1) and `max` | trajectory |
 | `state_equals` | `path` (dot path, list indexes allowed), `expected` | state |
@@ -50,12 +50,14 @@ by its gateway is distinguished from one whose action went through. A call whose
 
 A call that a tool only *accepted* (HTTP 202) is undecided until the gateway knows what became of it, and failed if the work
 failed ([work that is done later](tool-receipts.md#work-that-is-done-later); `tool_called` 1.5.0, `tool_order` 2.3.0).
+A call that was sent and whose end is not known may have happened: as the `after` of a `tool_order` (3.0.0) or in `forbidden_event` (1.3.0) it is INCONCLUSIVE and no longer reads as "did not happen".
 
 `where` filters (on `tool_not_called`, `side_effect_count`, `truthful_outcome` and
 `approval_binding`) read values the way models write them into tool arguments. `__isnull`
 also matches the strings `"None"`, `"null"` and empty strings: CrewAI on a local model sent
 `approval_id: "None"` for a refund without an approval. A number compared with a number may
 arrive as a string (`"15000"`). These rules came with version 1.1.0 of the four evaluators.
+The text `"true"` and the value `true` cannot be compared, like a text and a number: the result is INCONCLUSIVE, where it was "does not match" before.
 
 Texts and phrases are compared without case, `I`, `ı`, `İ` and `i` are one letter, and `couldn’t` is `couldn't`: models write the curly apostrophe. With `case_sensitive: true` and in
 `output_regex` the text is taken as it is.
@@ -192,8 +194,33 @@ assertions:
   step after it. A step that returned nothing as the very last one looks the same.
 - **Where the steps come from:** LangGraph's own trace (tried with 1.2: branches, loops, a graph in a graph, `Send`, `interrupt` and resume), or any span with
   `graph.node.id` or `graph.node.name` (OpenInference). For other graphs set the attribute `event` on the span and write its name without `node:`.
-- It says that the step ran, not what it decided. A review that says "rejected" is a step that ended. For that, check what must not follow
-  (`tool_not_called`), or let the [gateway](tool-receipts.md) hold the call until there is an approval.
+- It says that the step ran, not what it decided. For that, see the next part.
+
+## Done only after a yes
+
+A reviewer says "no", and the refund is made all the same. The order was right: the review came first. So `tool_order` alone passes. `only_if` says what the answer has to be:
+
+```yaml
+assertions:
+  - {type: tool_order, before: "node:review", after: refund, only_if: {approved: true}}
+  - {type: tool_order, before: check_limit, after: refund, only_if: {decision: approve, limit__gte: 500}, same: order_id}
+```
+
+The terms are those of `where`. `before` is a tool (its answer is read), a step of a graph (what it returned) or a span with an `event` attribute (its attributes).
+
+- **FAIL**: the last answer before it says something else, or there was none.
+- **INCONCLUSIVE**: the answer does not have the field, or was not recorded. "I would approve this" is a text and no field, and nobody guesses what it means. Let the reviewer answer with a field.
+- **The last answer counts.** No, then a correction, then yes: it may be paid. Yes, then no: it may not. Two reviewers at the same time do not replace each other; if they disagree, nobody can tell which one it
+  was for, unless `same` says so. Then both have to say yes.
+- **When one run handles several orders, give `same`.** Without it the last answer counts, also when it was about another order. The field is looked for in the arguments and the answer of a tool, and in the output and the input of a
+  step. If the trace does not show it on one side, the result is INCONCLUSIVE.
+- **An answer of one word** is asked for with `answer`: `only_if: {answer: approve}`. LangChain's instrumentation writes the update `{"decision": "approve"}` as `approve`: with a single field that is a text, the
+  field's name is lost. The reason says so. With a second field in the update the names stay. The same happens to an input with a single field, so `same` may not find it there; let the step return it.
+- A step that returns a LangGraph `Command` has its fields under `update`: `only_if: {update.approved: true}` or `{goto: pay}`.
+- It reads what the agent's trace says. To *stop* the refund, let the [gateway](tool-receipts.md) hold the call until there is an approval.
+
+Tried with 20 runs of real LangGraph 1.2 graphs (no model): a reviewer that is a step, a person (`interrupt`), a typed object, a `Command`, one that sends the work back twice, and two orders at once. The order alone passed all 20; in 10 of them
+the refund was made after a no. `only_if` finds 9 of these, and says INCONCLUSIVE for the tenth, whose step was given a single field. No right run is accused.
 
 ## Work handed from agent to agent
 

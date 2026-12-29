@@ -862,8 +862,7 @@ export function ProductionChecks({ traceId }: { traceId: string }) {
               {e.checks.map((c: any, i: number) => (
                 <li key={i} className="flex items-start gap-2 text-[12.5px]">
                   <Status value={c.status} slot />
-                  <span className="shrink-0">{checkName(c)}</span>
-                  <span className="min-w-0 text-muted">{c.reason}</span>
+                  <span className="min-w-0 break-words">{checkName(c)}<span className="block text-muted">{c.reason}</span></span>
                 </li>
               ))}
             </ul>

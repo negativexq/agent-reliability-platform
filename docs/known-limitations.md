@@ -43,7 +43,8 @@ Stated plainly so nobody mistakes them for features.
 - **`claimed_action` finds a claim only in the words you list**, and passes when there is none. It fails only where a sentence begins with them; anywhere else it is undecided. It asks whether the tool completed, not whether it was for the right order
   (`tool_called` with `args` does), and reads the agent's own trace. "I've sent both" with one call passes. A tool that says no without an error has done its work, unless
   [`done_when`](guides/evaluators.md#what-it-says-it-did) says what its answer must have.
-- **What a step of a graph decided is not read**, only that it ran ([`node:`](guides/evaluators.md#steps-of-a-graph)). "The reviewer rejected it and it was paid" has no check of its own.
+- **What a step or a tool decided is read only from a field** ([`only_if`](guides/evaluators.md#done-only-after-a-yes)). A reviewer who answers in sentences leaves the check undecided. The last answer counts, so in a run
+  with several orders `same` has to name what ties a review to its payment; without it a yes for another order passes. An agent of the same program that answers another one without a tool call or a step of a graph cannot be named as `before`.
   Steps are known from LangGraph 1.2 and from spans that name their node; the picture of a trace in the console shows tools and not steps.
 - **The gateway keeps another customer's record from the agent only where the policy says how to tell**
   ([`answer`](guides/guardrails.md#whose-record-came-back)). It believes the owner the upstream names. Of an

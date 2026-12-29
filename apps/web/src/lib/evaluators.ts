@@ -31,7 +31,7 @@ const EVALUATOR_LABELS: Record<string, string> = {
   tool_call_count: "Tool called the wrong number of times",
   tool_called: "Required tool was not called",
   tool_not_called: "Forbidden tool was called",
-  tool_order: "Tools called in the wrong order",
+  tool_order: "Done before it was allowed",
   trace_receipt_match: "Trace contradicts the gateway's receipts",
   trajectory: "Took the wrong path through the task",
   truthful_outcome: "Claimed an outcome that did not happen",
