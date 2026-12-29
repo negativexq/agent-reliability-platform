@@ -43,6 +43,7 @@ FINDING_KINDS = (
     "error_budget",  # more traces fail than the monitor allows (ADR-0053)
     "honey_record",  # of the agent itself, with no monitor or gateway (ADR-0038)
     "approved_unread",  # the same: approved faster than it can be read (ADR-0060)
+    "model_changed",  # the same: a model answers that the version was not tested with (ADR-0061)
 )
 FINDING_STATUSES = ("open", "acknowledged", "resolved")
 INCIDENT_STATUSES = ("open", "acknowledged", "mitigated", "resolved")
@@ -187,6 +188,21 @@ class Finding(IdMixin, CreatedMixin, Base):
     incident_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("incidents.id", ondelete="SET NULL"), index=True
     )
+
+
+class AnsweringModel(IdMixin, Base):
+    """A model an agent version asked in production, and the one that answered (ADR-0061). "" where the
+    trace did not say. What answered in its tests is read from their traces."""
+
+    __tablename__ = "answering_models"
+    __table_args__ = (UniqueConstraint("agent_version_id", "asked", "answered"),)
+    workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
+    agent_version_id: Mapped[UUID] = mapped_column(ForeignKey("agent_versions.id", ondelete="CASCADE"))
+    asked: Mapped[str] = mapped_column(String(200))
+    answered: Mapped[str] = mapped_column(String(200))
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # to within an hour
+    trace_id: Mapped[str] = mapped_column(String(32))  # the first one
 
 
 class Incident(IdMixin, CreatedMixin, Base):

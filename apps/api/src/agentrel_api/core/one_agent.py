@@ -131,6 +131,7 @@ OR_NOBODYS = frozenset({"Scenario", "TestSuite", "Dataset"})
 THROUGH = {
     "Annotation": ("task_id", "AnnotationTask"),
     "AnnotationTask": ("run_id", "EvaluationRun"),
+    "AnsweringModel": ("agent_version_id", "AgentVersion"),
     "CanaryScan": ("run_id", "EvaluationRun"),
     "ChainEvent": ("gateway_ref", "Gateway"),
     "DatasetItem": ("dataset_version_id", "DatasetVersion"),

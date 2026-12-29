@@ -15,6 +15,7 @@ from agentrel_api.modules.agents.schemas import (
     AgentVersionCreate,
     AgentVersionOut,
 )
+from agentrel_api.modules.monitoring import answering
 
 router = APIRouter(tags=["agents"])
 
@@ -72,6 +73,12 @@ def create_version(
 @router.get("/agent-versions/{version_id}", response_model=AgentVersionOut)
 def get_version(version_id: UUID, db: Session = Depends(get_db), p: Principal = Depends(reader)):
     return service.get_version(db, p, version_id)
+
+
+@router.get("/agent-versions/{version_id}/models")
+def get_models(version_id: UUID, db: Session = Depends(get_db), p: Principal = Depends(reader)):
+    """Which models the version asked and which answered, in its tests and in production (ADR-0061)."""
+    return {"items": answering.of_version(db, service.get_version(db, p, version_id))}
 
 
 @router.post("/agent-versions/{version_id}/health")

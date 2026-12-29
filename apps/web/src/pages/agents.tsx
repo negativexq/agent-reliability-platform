@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArchiveIcon, ArrowCounterClockwiseIcon, HandPalmIcon, PencilSimpleIcon, PlayIcon as Play, PlusIcon as Plus, RobotIcon, TrashIcon } from "@phosphor-icons/react";
 import { lazy, type ReactNode, Suspense, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import { AnsweringModels } from "../components/AnsweringModels";
 import { PastStops, StopDialog, StoppedBanner, useStops } from "../components/AgentStop";
 import { Button, confirmAction, cx, DataTable, Empty, FilterChips, Json, KV, Mono, PageHeader, Panel, Progress, Query, Select, Status, Tabs } from "../components/ui";
 import { api, post } from "../lib/api";
@@ -266,6 +267,7 @@ export function AgentDetail() {
                 ) : <Panel title="Versions">No versions yet.</Panel>}
               </div>
             )}
+            {tab === "overview" && version && <AnsweringModels versionId={version.id} />}
             {tab === "overview" && stops.data && <PastStops past={stops.data.past} />}
             {tab === "versions" && (
               <Panel pad={false}>

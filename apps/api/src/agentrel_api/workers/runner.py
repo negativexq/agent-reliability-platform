@@ -26,7 +26,7 @@ from agentrel_api.modules.gateways import health as gateway_health
 from agentrel_api.modules.identity import ending as key_ending
 from agentrel_api.modules.identity import throttle
 from agentrel_api.modules.judges import service as judges
-from agentrel_api.modules.monitoring import honey
+from agentrel_api.modules.monitoring import answering, honey
 from agentrel_api.modules.monitoring import retention as check_retention
 from agentrel_api.modules.monitoring import service as monitoring
 from agentrel_api.modules.mutations import service as mutations
@@ -79,6 +79,7 @@ HANDLERS: dict[str, Handler] = {
     "online_evaluation.trace": Handler(monitoring.handle_trace, monitoring.on_trace_exhausted),
     monitoring.COMPARE_KIND: Handler(monitoring.handle_compare),
     honey.JOB_KIND: Handler(honey.handle),
+    answering.JOB_KIND: Handler(answering.handle),
     "alert.deliver": Handler(alerts.handle_deliver, alerts.on_deliver_exhausted),
     "retention.sweep": Handler(retention.handle_sweep),
     check_retention.JOB_KIND: Handler(check_retention.handle_sweep),

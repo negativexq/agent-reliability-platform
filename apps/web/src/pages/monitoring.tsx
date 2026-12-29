@@ -465,7 +465,7 @@ function FailingChecks({ checks, title }: { checks?: Record<string, number>; tit
 
 const FINDING_FILTERS = ["live", "open", "acknowledged", "resolved", "all"] as const;
 const FINDING_LABEL: Record<string, string> = { live: "Needs action", open: "Open", acknowledged: "Acknowledged", resolved: "Resolved", all: "All" };
-const KIND_LABEL: Record<string, string> = { critical_violation: "Critical check failed", failure_rate_regression: "Failure rate rose", error_budget: "Too many failures", chain_event: "Receipt chain broken", receipt_gap: "Receipts missing", checkpoint_missing: "Gateway is silent", outcome_unknown: "Calls of unknown outcome", tool_changed: "Tool not as pinned", sessions_not_shared: "Sessions not shared", bypass_possible: "Way around the gateway", total_reached: "Total used up", honey_record: "Honey record seen", approved_unread: "Approved unread" };
+const KIND_LABEL: Record<string, string> = { critical_violation: "Critical check failed", failure_rate_regression: "Failure rate rose", error_budget: "Too many failures", chain_event: "Receipt chain broken", receipt_gap: "Receipts missing", checkpoint_missing: "Gateway is silent", outcome_unknown: "Calls of unknown outcome", tool_changed: "Tool not as pinned", sessions_not_shared: "Sessions not shared", bypass_possible: "Way around the gateway", total_reached: "Total used up", honey_record: "Honey record seen", approved_unread: "Approved unread", model_changed: "Another model" };
 
 export function FindingsPage() {
   const [params, setParams] = useSearchParams();
@@ -475,7 +475,7 @@ export function FindingsPage() {
     <>
       <PageHeader
         title="Findings"
-        subtitle="What production showed: a critical check that failed, a failure rate that rose beyond chance, a tool gateway's receipt chain that is broken, incomplete or silent, a tool whose definition changed, a honey record that somebody touched, or approvals given faster than anybody can read."
+        subtitle="What production showed: a critical check that failed, a failure rate that rose beyond chance, a tool gateway's receipt chain that is broken, incomplete or silent, a tool whose definition changed, a honey record that somebody touched, approvals given faster than anybody can read, or another model that answers under the same version."
         actions={<FilterChips label="Status" options={FINDING_FILTERS} value={status} onChange={(s) => setParams(s === "live" ? {} : { status: s }, { replace: true })} render={(s) => FINDING_LABEL[s]} />}
       />
       <Panel pad={false}>
@@ -494,7 +494,7 @@ export function FindingsPage() {
                     </div>
                   ),
                 },
-                { header: "Count", accessorKey: "occurrences", meta: { width: "5.5rem", hideBelow: "md" }, cell: ({ row }) => <span className="tabular-nums" title={row.original.gateway ? "events or missing receipts" : row.original.kind === "honey_record" ? "traces it was seen in" : row.original.kind === "approved_unread" ? "approvals too fast to read" : "failed traces"}>{row.original.occurrences}</span> },
+                { header: "Count", accessorKey: "occurrences", meta: { width: "5.5rem", hideBelow: "md" }, cell: ({ row }) => <span className="tabular-nums" title={row.original.gateway ? "events or missing receipts" : row.original.kind === "honey_record" ? "traces it was seen in" : row.original.kind === "approved_unread" ? "approvals too fast to read" : row.original.kind === "model_changed" ? "models the version was not known with" : "failed traces"}>{row.original.occurrences}</span> },
                 { header: "Status", accessorKey: "status", meta: { width: "8rem" }, cell: (c) => <Badge tone={c.getValue() === "open" ? "fail" : c.getValue() === "acknowledged" ? "warn" : "neutral"}>{FINDING_LABEL[c.getValue()]}</Badge> },
                 { header: "Last seen", accessorKey: "last_seen_at", meta: { width: "7rem", hideBelow: "md" }, cell: (c) => <span className="whitespace-nowrap text-muted" title={dt(c.getValue())}>{ago(c.getValue())}</span> },
               ]} />
@@ -590,6 +590,28 @@ function HoneyEvidence({ ev }: { ev: any }) {
             <span className="font-medium">{REACHED[p.boundary] ?? "In the trace"}</span>
             <span className="min-w-0 break-all text-muted">{p.where}{p.path ? <>, <span className="mono">{p.path}</span></> : null}{p.form ? ` (${p.form})` : ""}</span>
             {p.trace_id && <Link className="mono text-info hover:underline md:ml-auto" to={`/traces/${p.trace_id}`}>{p.trace_id.slice(0, 8)}…</Link>}
+          </li>
+        ))}
+      </ul>
+    </Panel>
+  );
+}
+
+function ModelEvidence({ ev }: { ev: any }) {
+  return (
+    <Panel pad={false} title="What answered">
+      <p className="px-4 pt-3 text-[12.5px] text-muted">{ev.tested
+        ? "The version is the one that was tested, and the model is not. Its test results, its approval and its release are about the other one."
+        : "This version has no tests that name a model, so it is compared with what answered before. The agent asks for the same name and gets somebody else."}</p>
+      <ul className="mt-3 divide-y divide-line border-t border-line text-[12.5px]">
+        {(ev.models ?? []).map((m: any, i: number) => (
+          <li key={i} className="px-4 py-2.5">
+            <KV items={[
+              ["Now", <span className="mono [overflow-wrap:anywhere]">{m.new === "asked" ? m.asked : m.answered}</span>],
+              [ev.tested ? "In its tests" : "Before", <span className="mono [overflow-wrap:anywhere]">{(m.known ?? []).join(", ")}</span>],
+              ["What changed", m.new === "asked" ? "the agent asks for another model: a setting on the host, or a stand-in when the first one fails" : m.asked ? <>nothing at the agent: it still asks for <span className="mono">{m.asked}</span>, and the provider or a router answers with another one</> : "the model that answers; the trace does not say which one was asked for"],
+              ["First seen", <>{dt(m.at)}, <Link className="mono text-info hover:underline" to={`/traces/${m.trace_id}`}>{m.trace_id.slice(0, 8)}…</Link></>],
+            ]} />
           </li>
         ))}
       </ul>
@@ -693,7 +715,8 @@ export function FindingDetail() {
                 {f.gateway && <GatewayEvidence f={f} />}
                 {f.kind === "honey_record" && <HoneyEvidence ev={ev} />}
                 {f.kind === "approved_unread" && <UnreadEvidence ev={ev} />}
-                {!f.gateway && f.kind !== "honey_record" && f.kind !== "approved_unread" && <Panel pad={false} title={`Failed traces (${f.occurrences})`} description={f.occurrences > f.trace_ids.length ? `The latest ${f.trace_ids.length} are kept` : undefined}>
+                {f.kind === "model_changed" && <ModelEvidence ev={ev} />}
+                {!f.gateway && f.kind !== "honey_record" && f.kind !== "approved_unread" && f.kind !== "model_changed" && <Panel pad={false} title={`Failed traces (${f.occurrences})`} description={f.occurrences > f.trace_ids.length ? `The latest ${f.trace_ids.length} are kept` : undefined}>
                   <p className="border-b border-line px-3 py-2 text-[12.5px] text-muted">Make a regression test from one: it replays the conversation before every release, so this failure cannot ship again.</p>
                   <ul className="divide-y divide-line">
                     {[...f.trace_ids].reverse().map((t: string) => (
@@ -735,6 +758,14 @@ export function FindingDetail() {
                       <li>If the search was too wide, narrow the tool or its policy. If somebody told the agent to look, treat it as an attack.</li>
                       {f.evidence?.reached?.includes("memory") && <li>Delete it from the agent's memory: a later conversation can find it there.</li>}
                       <li>Once the value has left your systems, plant a new one. Resolve the finding with what you found.</li>
+                    </ol>
+                  ) : f.kind === "model_changed" ? (
+                    <ol className="list-decimal space-y-1.5 pl-4 text-[12.5px] text-muted">
+                      <li>Find out who changed it: the settings of the <Link className="text-info hover:underline" to={`/agents/${f.agent?.id}`}>agent</Link>'s host, a router, or the provider's list of changes.</li>
+                      <li>If nobody meant to, go back: name the dated version of the model instead of a name that moves.</li>
+                      <li>If it stays, run the version's tests again. They are answered by the new model too, and it then counts as tested.</li>
+                      <li>Better, register a new version with it, so that its results and its release are its own.</li>
+                      <li>Resolve the finding with what you found. The same model does not open another one for this version.</li>
                     </ol>
                   ) : f.kind === "approved_unread" ? (
                     <ol className="list-decimal space-y-1.5 pl-4 text-[12.5px] text-muted">
