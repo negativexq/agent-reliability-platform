@@ -538,6 +538,7 @@ def category_detail(db: Session, workspace_id: UUID, category: str) -> dict[str,
                     {"id": c["id"], "steps": [st["user"] for st in c["steps"]]}
                     for c in sv.definition.get("conversations") or []
                 ],
+                "start": sv.definition.get("start") or "together",
                 "simulation": bool(sv.definition.get("simulation")),
                 "fixture": sv.definition.get("fixture") or {},
                 "faults": sv.definition.get("faults") or [],

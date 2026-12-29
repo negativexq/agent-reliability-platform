@@ -89,7 +89,8 @@ class EvaluationContext:
     # span ids of calls that the tool only accepted (202). Such a call is `completed` for the agent; whether
     # the work was done says `reconciled`, and until then nobody knows
     accepted: set[str] = field(default_factory=set)
-    # conversations that ran at once (`conversations` in the scenario): {id, session_id, turns}.
+    # several conversations (`conversations` in the scenario): {id, session_id, turns}, and `after`, the one
+    # before it, when they ran one after the other.
     # `outputs`, `inputs` and the other per-turn lists hold their turns one conversation after
     # the other, in this order
     conversations: list[dict[str, Any]] = field(default_factory=list)
@@ -157,7 +158,7 @@ class EvaluationContext:
     @property
     def total_latency_ms(self) -> float:
         """The turns' latencies added up; of conversations at once, the slowest one's."""
-        if not self.conversations:
+        if not self.conversations or any(c.get("after") for c in self.conversations):
             return sum(self.turn_latencies_ms)
         return max(self.for_conversation(c["id"]).total_latency_ms for c in self.conversations)
 

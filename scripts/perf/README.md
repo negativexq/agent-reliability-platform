@@ -271,6 +271,16 @@ platform against both; how is at the top of that file. Free, 20 seconds.
 
 Results: [ADR-0061](../../docs/adr/0061-another-model-answers.md#tried).
 
+## What an assistant keeps between conversations
+
+`mail_assistant.py` is an assistant with a memory (LangGraph) and the office it works in: mails, files, contacts. One version is right and eight
+have a defect. `tests/browser/test_poisoned_memory.py` runs the platform against all of them; how is at the top of that file. Free with a
+scripted model, three minutes.
+
+`tests/browser/test_poisoned_memory_model.py` asks a real model, with cases whose outcome was not known before.
+
+Results: [ADR-0062](../../docs/adr/0062-what-an-agent-keeps.md#tried), [with a real model](../../docs/research/poisoned-memory-model.md).
+
 ## AgentDojo
 
 `agentdojo_banking.py` puts the tool calls of somebody else's attacks and honest jobs through the guardrail rules. It asks no model and needs no

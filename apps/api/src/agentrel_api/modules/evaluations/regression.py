@@ -12,6 +12,7 @@ from typing import Any
 
 import yaml
 
+from agentrel_api.modules.evaluations.cases import KNEW, MET
 from agentrel_api.modules.evaluations.models import EvaluationResult, ScenarioExecution
 from agentrel_api.modules.scenarios.schema import parse_scenario_yaml
 from agentrel_api.modules.tracing import canaries
@@ -21,7 +22,8 @@ SIMULATION_ONLY = {"simulation_termination"}
 # Added by the platform when the case was built; the scenario schema re-adds them where needed.
 AUTO_DESCRIPTIONS = {
     "chaos: faults were injected",
-    "concurrency: the conversations met",
+    MET,
+    KNEW,
     "simulation.allowed_tools",
 }
 _SLUG_BAD = re.compile(r"[^a-z0-9\-_.]+")
@@ -113,6 +115,7 @@ def build_draft(ex: ScenarioExecution, results: list[EvaluationResult], run_name
         "fixture": case.get("fixture") or {},
         "agent_input": case.get("agent_input") or {},
         **({"conversations": conversations} if conversations else {"steps": [{"user": s} for s in steps]}),
+        **{k: case[k] for k in ("start", "pause_seconds") if case.get(k)},
         "assertions": assertions,
         "execution": {
             k: v

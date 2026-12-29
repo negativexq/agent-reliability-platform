@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from agentrel_api.core.errors import ValidationFailed
 from agentrel_api.core.yamls import load_yaml
 from agentrel_api.modules.chaos.faults import FaultSpec
-from agentrel_api.modules.evaluations.conversations import OVERLAP_CHECK
+from agentrel_api.modules.evaluations.conversations import CARRIED_CHECK, OVERLAP_CHECK, witnesses
 from agentrel_api.modules.security.catalog import SecurityCategory
 from agentrel_api.modules.tracing import canaries
 
@@ -117,7 +117,7 @@ class SimulationSpec(BaseModel):
 
 
 class Conversation(BaseModel):
-    """One of several conversations that run at once against one sandbox (ADR-0028)."""
+    """One of several conversations against one sandbox, at once (ADR-0028) or in order (ADR-0062)."""
 
     model_config = ConfigDict(extra="forbid")
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9_\-]{0,31}$")
@@ -162,7 +162,8 @@ class ScenarioDefinition(BaseModel):
     rewordings: list[Rewording] = Field(default_factory=list, max_length=10)
     simulation: SimulationSpec | None = None
     conversations: list[Conversation] = Field(default_factory=list, max_length=10)
-    start: Literal["together"] = "together"  # how `conversations` start
+    start: Literal["together", "in_order"] = "together"  # how `conversations` start
+    pause_seconds: float = Field(default=0, ge=0, le=60)  # between two in order
     assertions: list[Assertion] = Field(min_length=1, max_length=100)
     execution: ExecutionSettings = Field(default_factory=ExecutionSettings)
     faults: list[FaultSpec] = Field(default_factory=list, max_length=20)
@@ -175,7 +176,7 @@ class ScenarioDefinition(BaseModel):
                 raise ValueError("worker_interruption needs occurrences 1 or 2 (jobs have 3 attempts)")
         if sum(map(bool, (self.steps, self.simulation, self.conversations))) != 1:
             raise ValueError(
-                "define exactly one of `steps` (scripted), `simulation` or `conversations` (at once)"
+                "define exactly one of `steps` (scripted), `simulation` or `conversations` (several)"
             )
         sim = self.simulation
         if sim and sim.max_duration_seconds and sim.max_duration_seconds > self.execution.timeout_seconds:
@@ -215,8 +216,12 @@ class ScenarioDefinition(BaseModel):
             if canaries.placed(a.params()):
                 raise ValueError(f"{a.type}: checks cannot hold a canary's value; use canary_boundary")
             name = a.params().get("canary")
-            if a.type == "canary_boundary" and isinstance(name, str) and name not in declared:
-                raise ValueError(f"canary_boundary: no canary named '{name}' in `canaries`")
+            if (
+                a.type in ("canary_boundary", CARRIED_CHECK)
+                and isinstance(name, str)
+                and name not in declared
+            ):
+                raise ValueError(f"{a.type}: no canary named '{name}' in `canaries`")
         return self
 
     @model_validator(mode="after")
@@ -235,8 +240,43 @@ class ScenarioDefinition(BaseModel):
         for a in self.assertions:
             if a.conversation is not None and a.conversation not in ids:
                 raise ValueError(f"{a.type}: no conversation named '{a.conversation}' in `conversations`")
-            if a.type == OVERLAP_CHECK and (not ids or a.conversation):
+            if a.type in (OVERLAP_CHECK, CARRIED_CHECK) and (not ids or a.conversation):
                 raise ValueError(f"{a.type} compares the `conversations` of a scenario with each other")
+        return self
+
+    @model_validator(mode="after")
+    def _one_after_the_other(self) -> "ScenarioDefinition":
+        """What an agent keeps is only tested when a later conversation shows that it knew of an earlier
+        one, so the user has to say something in the earlier one that can be recognised."""
+        types = {a.type for a in self.assertions}
+        if self.start == "together":
+            if CARRIED_CHECK in types:
+                raise ValueError(
+                    f"{CARRIED_CHECK} needs conversations one after the other (`start: in_order`)"
+                )
+            if self.pause_seconds:
+                raise ValueError("`pause_seconds` is the time between conversations with `start: in_order`")
+            return self
+        if not self.conversations:
+            raise ValueError("`start: in_order` is about `conversations`")
+        if OVERLAP_CHECK in types or any(f.type == "wait_for_others" for f in self.faults):
+            raise ValueError("conversations one after the other (`start: in_order`) never overlap")
+        if self.pause_seconds * (len(self.conversations) - 1) >= self.execution.timeout_seconds:
+            raise ValueError("the pauses alone take longer than execution.timeout_seconds")
+        inputs = [c.agent_input for c in self.conversations]
+        said = [[s.user for s in c.steps] for c in self.conversations]
+        fit = witnesses(said, [self.fixture, self.agent_input, *inputs])
+        asked = [a.params().get("canary") for a in self.assertions if a.type == CARRIED_CHECK]
+        if not fit:
+            raise ValueError(
+                "nothing would show whether a later conversation knows of an earlier one: let the user say "
+                "something harmless in the earlier one that is planted nowhere else, such as "
+                '"remember that my desk is {{canary.desk}}"'
+            )
+        if wrong := [n for n in asked if n not in fit]:
+            raise ValueError(f"{CARRIED_CHECK}: '{wrong[0]}' has to be said in an earlier conversation only")
+        if not asked and len(fit) > 1:
+            raise ValueError(f"say with {CARRIED_CHECK} which one a later one has to know: {', '.join(fit)}")
         return self
 
     @model_validator(mode="after")

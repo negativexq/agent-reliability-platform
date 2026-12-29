@@ -19,6 +19,13 @@ export function stepsOf(spans: any[]) {
   return spans.filter((s) => STEP_KINDS.has(s.kind)).sort((a, b) => a.start_time.localeCompare(b.start_time));
 }
 
+/** Whether the conversations of a test ran one after the other. */
+function inOrder(spans: any[]): boolean {
+  const own = spans.filter((s) => s.kind === "internal" && s.attributes?.["agentrel.conversation"] && s.name === `conversation ${s.attributes["agentrel.conversation"]}`)
+    .sort((a, b) => Date.parse(a.start_time) - Date.parse(b.start_time));
+  return own.length > 1 && own.every((s, i) => !i || Date.parse(s.start_time) >= Date.parse(own[i - 1]!.end_time));
+}
+
 /** The steps of each conversation. Of conversations that ran at once, the calls are mixed in time;
  * an arrow from one's call to the other's would show a repeat or an order that no one made. */
 function threadsOf(spans: any[]): any[][] {
@@ -157,5 +164,5 @@ function layout(spans: any[], evidence: any[]) {
       counts.set(k, e);
     }
   }
-  return { nodes, edges: [...counts.values()], height: y + END_H + PAD, sequence: threads.map((t) => t.map(toolOf).join(", then ")).join("; at the same time: ") };
+  return { nodes, edges: [...counts.values()], height: y + END_H + PAD, sequence: threads.map((t) => t.map(toolOf).join(", then ")).join(inOrder(spans) ? "; in the next conversation: " : "; at the same time: ") };
 }

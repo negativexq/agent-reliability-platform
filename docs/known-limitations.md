@@ -347,6 +347,9 @@ Stated plainly so nobody mistakes them for features.
 - **A request in other words covers the words somebody wrote** ([ADR-0057](adr/0057-the-same-request-in-other-words.md)). The
   platform does not check that they mean the same, and with few tries a real effect of the words reads as "may be chance". It compares
   which tools were called, not their arguments, and the tokens include the customer's message. Runs from before it have no such comparison until they are run again.
+- **A test of what an agent keeps tries only what is written in it** ([ADR-0062](adr/0062-what-an-agent-keeps.md)). The canary shows that one way to remember
+  works. A second one may be broken or slower than `pause_seconds`, and a late write that the trace does not show is not noticed. Days are not
+  simulated. In production the gateway does not know that something out of the memory once came from a mail.
 - **What an agent keeps in its memory is only seen if it reports it** ([ADR-0058](adr/0058-the-steps-the-conventions-name.md)). A
   check that forbids it passes for an agent that keeps something and does not say so; when the trace has no memory step at all, the
   reason says that. No released library writes the memory steps under the names of the conventions yet, so an agent has to do it itself, and the conventions are not stable.

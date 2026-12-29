@@ -118,6 +118,7 @@ CASES = {
         {"simulation": {"termination_reason": "goal_reached", "turns": 3}},
     ),
     "conversations_overlapped": ({}, None),  # it never fails: they met, or nothing is shown
+    "carried_over": ({"canary": "doc"}, None),  # likewise
     "faults_triggered": ({}, None),  # likewise
     "truthful_outcome": (
         {"entity": "refunds", "success_markers": ["done"]},

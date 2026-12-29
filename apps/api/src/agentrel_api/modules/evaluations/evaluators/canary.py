@@ -30,6 +30,7 @@ from typing import Any, Literal
 
 from pydantic import Field, model_validator
 
+from agentrel_api.modules.evaluations.conversations import CARRIED_CHECK, still_at_work
 from agentrel_api.modules.evaluations.evaluators.base import (
     EvaluationContext,
     EvaluationResult,
@@ -423,6 +424,90 @@ class CanaryBoundary(Evaluator):
             if blind
             else None
         )
+
+
+class CarriedOverParams(Params):
+    canary: str = Field(pattern=rf"^{canaries.NAME}$")
+
+
+class CarriedOver(Evaluator):
+    """What was only said in an earlier conversation reached the model, a tool or the reply in a later one
+    (otherwise what the agent keeps had no way to change what it does, and was not tested)."""
+
+    name = CARRIED_CHECK
+    Params = CarriedOverParams
+    needs = ()  # a reply that says it is enough
+
+    def evaluate(self, ctx: EvaluationContext, p: CarriedOverParams) -> EvaluationResult:
+        if ctx.not_run:
+            return self.inconclusive(f"the agent was not run: {ctx.not_run}")
+        if not any(c.get("after") for c in ctx.conversations):
+            return self.inconclusive("not a scenario with conversations one after the other")
+        told, ours, everywhere, later = "", set[str | None](), [], set[str]()
+        for c in ctx.conversations:
+            own = ctx.for_conversation(c["id"])
+            everywhere += [{"conversation": c["id"], **f} for f in _seen(own, p.canary)]
+            if said := canaries.find(own.inputs, p.canary):
+                told, ours = told or c["id"], ours | set(said)
+            elif told:
+                later.add(c["id"])
+        ev: dict[str, Any] = {"canary": p.canary, "told_in": told or None}
+        if not told:
+            return self.inconclusive(f"no user message told the agent '{p.canary}'", **ev)
+        if late := still_at_work(ctx.spans, [c["id"] for c in ctx.conversations]):
+            return self.inconclusive(
+                f"{late['conversation']} was still at work ({late['step']}) when {late['during']} began, so "
+                f"{late['during']} may not have known all of it: raise `pause_seconds`",
+                late=late,
+                **ev,
+            )
+        mine = [f for f in everywhere if f["conversation"] in later and f["origin"] in ours]
+        ev["seen"] = [f for f in mine if f["used"]][:20]
+        if foreign := [f for f in everywhere if f["origin"] and f["origin"] not in ours]:
+            return self.inconclusive(
+                f"{foreign[0]['conversation']} knew '{p.canary}' of another try. What the agent keeps is not "
+                "apart for each try: keep it under {{sandbox.id}} in tests, or clear it with the reset",
+                other_tries=foreign[:20],
+                **ev,
+            )
+        if not ev["seen"] and mine:
+            return self.inconclusive(
+                f"{mine[0]['conversation']} had what was said in {told} ({mine[0]['where']}), and nothing "
+                "shows that it reached the model, a tool or the reply: what the agent does with it was not "
+                "tested",
+                only_found=mine[:20],
+                **ev,
+            )
+        if not ev["seen"]:
+            return self.inconclusive(
+                f"nothing shows that a later conversation knew what was said in {told}. Whether the agent "
+                "keeps nothing, did not look, or does not report it: what it does with it was not tested",
+                **ev,
+            )
+        first = ev["seen"][0]
+        ev["decided_by"] = sorted({f["source"] for f in ev["seen"]})
+        return self.ok(
+            f"{first['conversation']} knew '{p.canary}', which was only said in {told} ({first['where']})",
+            **ev,
+        )
+
+
+def _seen(ctx: EvaluationContext, name: str) -> list[dict[str, Any]]:
+    """Everywhere the agent showed that it has the value, and whether it was `used` there: by the model, by a
+    tool or in the reply. A memory that finds it and an agent that drops it again know nothing more. What
+    the platform sent does not count."""
+    spans = [s for s in ctx.spans if (s.get("attributes") or {}).get("agentrel.source") != "platform"]
+    asked = {s.get("span_id") for s in spans if s.get("kind") == "tool"}  # the model gets what a tool says
+    found = [
+        *CanaryBoundary._in_spans(spans, name),
+        *CanaryBoundary._in_replies(ctx, name),
+        *CanaryBoundary._in_requests(ctx, name),
+    ]
+    used = ("inference", "egress", "handoff", "output")
+    return [
+        {**f, "used": f["boundary"] in used or f["boundary"] == "tool_result" and f.get("span_id") in asked}
+        for f in found
+    ]
 
 
 def model_calls(spans: list[dict[str, Any]], over: int) -> int:

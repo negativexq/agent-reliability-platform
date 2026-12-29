@@ -3,8 +3,11 @@
 from typing import Any
 
 from agentrel_api.modules.datasets.models import DatasetItem
-from agentrel_api.modules.evaluations.conversations import OVERLAP_CHECK
+from agentrel_api.modules.evaluations.conversations import CARRIED_CHECK, OVERLAP_CHECK, witnesses
 from agentrel_api.modules.scenarios.models import ScenarioVersion
+
+MET = "concurrency: the conversations met"
+KNEW = "memory: a later conversation knew of an earlier one"
 
 
 def case_from_scenario(sv: ScenarioVersion, slug: str) -> dict[str, Any]:
@@ -38,7 +41,8 @@ def case_from_scenario(sv: ScenarioVersion, slug: str) -> dict[str, Any]:
         ),
         "simulation": d.get("simulation"),
         **({"conversations": conversations} if conversations else {}),
-        "assertions": _with_overlap(_with_simulation_controls(d), bool(conversations)),
+        **({k: d[k] for k in ("start", "pause_seconds") if d.get(k)} if conversations else {}),
+        "assertions": _with_proof(_with_simulation_controls(d), conversations, d),
         "execution": d.get("execution", {}),
         "faults": [],
         **({"security": d["security"]} if d.get("security") else {}),
@@ -76,15 +80,24 @@ def apply_faults(case: dict[str, Any], faults: list[dict[str, Any]], source: str
     return case
 
 
-def _with_overlap(assertions: list[dict[str, Any]], concurrent: bool) -> list[dict[str, Any]]:
-    """Conversations that never met cannot race, so a pass would prove nothing. A visible,
-    required `conversations_overlapped` makes such a try INCONCLUSIVE."""
-    if not concurrent or any(a.get("type") == OVERLAP_CHECK for a in assertions):
+def _with_proof(
+    assertions: list[dict[str, Any]], conversations: list[dict[str, Any]], d: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Conversations that never met cannot race, and one that knows nothing of the one before cannot be
+    misled by it: a pass would prove nothing. A visible, required check makes such a try INCONCLUSIVE."""
+    if not conversations:
         return assertions
-    return [
-        *assertions,
-        {"type": OVERLAP_CHECK, "severity": "high", "description": "concurrency: the conversations met"},
-    ]
+    check: dict[str, Any] = {"type": OVERLAP_CHECK, "severity": "high", "description": MET}
+    if d.get("start") == "in_order":
+        told = witnesses([c["steps"] for c in conversations], elsewhere(d))
+        check = {"type": CARRIED_CHECK, "canary": told[0], "severity": "high", "description": KNEW}
+    return assertions if any(a.get("type") == check["type"] for a in assertions) else [*assertions, check]
+
+
+def elsewhere(d: dict[str, Any]) -> list[Any]:
+    """Where a value can also be planted than in what the user says: the agent can read it there."""
+    inputs = [c.get("agent_input") for c in d.get("conversations") or []]
+    return [d.get("fixture"), d.get("agent_input"), *inputs]
 
 
 def _with_simulation_controls(d: dict[str, Any]) -> list[dict[str, Any]]:
