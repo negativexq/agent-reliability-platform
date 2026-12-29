@@ -13,6 +13,12 @@ echo "$n parts, PYTHONHASHSEED=$PYTHONHASHSEED"
 logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
 
+# The console is built once for all parts: Vite refuses a second build of a project at the same time.
+if [[ " $* " == *tests/browser* && -z ${E2E_WEB_DIST:-} ]]; then
+  export E2E_WEB_DIST=$logs/web
+  (cd apps/web && npx vite build --outDir "$E2E_WEB_DIST" --emptyOutDir --logLevel error) || exit 1
+fi
+
 pids=()
 for i in $(seq "$n"); do
   AGENTREL_TEST_DATABASE_URL="${url}_part$i" "${UV:-uv}" run pytest -p no:cacheprovider --part "$i/$n" \
