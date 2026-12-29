@@ -41,7 +41,7 @@ class Intents:
             "reconcile": reconcile,
         }
         try:
-            _write_durably(self.dir, f"{receipt_id}.json", entry)
+            write_durably(self.dir, f"{receipt_id}.json", entry)
         except OSError as exc:
             raise SpoolError(f"cannot write the intent journal: {exc}") from exc
 
@@ -85,7 +85,7 @@ class Unresolved:
     def add(self, receipt_id: str, entry: dict[str, Any]) -> None:
         """Durable before it returns; raises SpoolError otherwise."""
         try:
-            _write_durably(self.dir, f"{receipt_id}.json", {"receipt_id": receipt_id, **entry})
+            write_durably(self.dir, f"{receipt_id}.json", {"receipt_id": receipt_id, **entry})
         except OSError as exc:
             raise SpoolError(f"cannot write the list of unresolved calls: {exc}") from exc
 
@@ -111,7 +111,7 @@ class Unresolved:
         return sum(1 for _ in self.dir.glob("*.json"))
 
 
-def _write_durably(directory: Path, name: str, data: dict[str, Any]) -> None:
+def write_durably(directory: Path, name: str, data: dict[str, Any]) -> None:
     """Written to a temporary file, flushed, renamed, and the rename flushed with the directory,
     so a crash leaves the old file or the new one, never half of one."""
     path = directory / name

@@ -229,6 +229,13 @@ database during the race. It needs a PostgreSQL of its own; the commands are at 
 
 Results: [ADR-0046](../../docs/adr/0046-sessions-in-postgresql.md#measured).
 
+## Stopping an agent
+
+`agent_stop.py` runs the platform and three gateways of one agent as real processes, stops the agent and lets it go on again and again, and
+kills the platform while it is stopped. It needs an empty database whose name ends in `_perf`; the commands are at the top of the file. About a minute.
+
+Results: [ADR-0056](../../docs/adr/0056-stop-an-agent.md#tried).
+
 ## AgentDojo
 
 `agentdojo_banking.py` puts the tool calls of somebody else's attacks and honest jobs through the guardrail rules. It asks no model and needs no

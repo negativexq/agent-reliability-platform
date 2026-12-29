@@ -27,6 +27,7 @@ from starlette.routing import Route
 from agentrel_gateway.mcp_client import TOOLS_TTL_S
 from agentrel_gateway.mcp_server import Endpoint
 from agentrel_gateway.service import ToolGateway
+from agentrel_gateway.stopped import ASK_S
 
 log = logging.getLogger("agentrel_gateway")
 SIGNER_RETRY_S = 5
@@ -55,6 +56,7 @@ def create_app(gw: ToolGateway, *, background: bool = True) -> FastAPI:
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         tasks: list[asyncio.Task[Any]] = []
         if background:
+            await gw.ask_stop()  # the agent may have been stopped while the gateway was away
             await gw.checkpoint()  # the chain's tip as the gateway starts
             tasks.append(asyncio.create_task(_every(gw.config.checkpoint_s, gw.checkpoint)))
             # calls of unknown outcome: looked up now (a restart is when they appear), then
@@ -71,9 +73,12 @@ def create_app(gw: ToolGateway, *, background: bool = True) -> FastAPI:
                 tasks.append(asyncio.create_task(_every(TOOLS_TTL_S / 2, gw.watch_tools)))
             if gw.config.platform is not None:
                 tasks.append(asyncio.create_task(_every(gw.config.platform.interval_s, gw.ship)))
-        yield
-        for t in tasks:
-            t.cancel()
+                tasks.append(asyncio.create_task(_every(ASK_S, gw.watch_stop)))
+        try:
+            yield
+        finally:
+            for t in tasks:
+                t.cancel()
         if background and gw.config.platform is not None:
             with contextlib.suppress(Exception):
                 await gw.ship()

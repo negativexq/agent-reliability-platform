@@ -30,6 +30,7 @@ from agentrel_api.modules.deployments.router import router as deployments_router
 from agentrel_api.modules.evaluations.router import router as evaluations_router
 from agentrel_api.modules.experiments.router import router as experiments_router
 from agentrel_api.modules.gateways.router import router as gateways_router
+from agentrel_api.modules.gateways.stops import router as stops_router
 from agentrel_api.modules.identity.access import router as access_router
 from agentrel_api.modules.identity.router import router as identity_router
 from agentrel_api.modules.judges.router import router as judges_router
@@ -151,6 +152,7 @@ def create_app() -> FastAPI:
         approvals_router,
         deployments_router,
         gateways_router,
+        stops_router,
         model_proxy_router,
         monitoring_router,
         alerts_router,

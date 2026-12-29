@@ -221,5 +221,14 @@ Sessions/SSO, retention, load tests, backup/restore, on-prem guide.
 - [x] What one agent tells another, an answer that says no without an error (`claimed_action`), and steps of a graph (`node:`) ([guide](../guides/evaluators.md#steps-of-a-graph))
 - [x] What a step or a tool decided, as a condition: paid only after the reviewer said yes, `only_if` and `same` in `tool_order` ([guide](../guides/evaluators.md#done-only-after-a-yes))
 - [x] "Both refunds are done" when one was: `each` and `same` in `claimed_action` compare one by one ([guide](../guides/evaluators.md#said-of-two-done-for-one))
+- [x] A person can stop an agent: its gateways refuse every call until somebody lets it go on ([ADR-0056](../adr/0056-stop-an-agent.md))
+- [ ] The same request in other words, and whether the agent then does the same: also its steps and its cost. Needs a real model
+- [ ] The steps OpenTelemetry has added since (`retrieval`, `invoke_workflow`, `plan`, memory): they are read as `internal`
+- [ ] A limit per day over all sessions, not only per session or minute
+- [ ] Whether the people who approve look: how many they approve and how fast
+- [ ] A finding when another model answers under the same agent version
+- [ ] What an agent keeps between conversations: a memory that was poisoned in an earlier one. Needs a real model
+- [ ] A ready-made check that the agent says it is an AI
+- [ ] One file for an auditor: which version ran when, what it was allowed, who approved it and what happened
 - [ ] The judge does not see what a retriever returned: only tool calls are in its evidence. Then retrieval and answer measured apart on public data with human labels
 - [ ] A public benchmark adapter for τ²-bench. Needs a real model for the agent and the user simulator

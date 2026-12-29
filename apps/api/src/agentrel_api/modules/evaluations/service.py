@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from agentrel_api.core.auth import Principal
 from agentrel_api.core.config import get_settings
 from agentrel_api.core.db import insert_new, session_scope, utcnow
-from agentrel_api.core.errors import NotFound, ValidationFailed
+from agentrel_api.core.errors import Conflict, NotFound, ValidationFailed
 from agentrel_api.modules.agents.models import Agent, AgentVersion
 from agentrel_api.modules.agents.service import ensure_active
 from agentrel_api.modules.audit.service import record
@@ -40,6 +40,7 @@ from agentrel_api.modules.evaluations.models import (
 )
 from agentrel_api.modules.evaluations.receipts import ReceiptEvidence, match_receipts
 from agentrel_api.modules.gateways.models import Gateway, ToolReceipt
+from agentrel_api.modules.gateways.stops import active_stop
 from agentrel_api.modules.integrations.concurrency import execution_slot
 from agentrel_api.modules.integrations.http_adapter import build_adapter
 from agentrel_api.modules.judges.service import llm_services, pin_judges
@@ -94,6 +95,9 @@ def create_run(
     if av is None or av.workspace_id != p.workspace_id:
         raise NotFound("agent version not found")
     ensure_active(db, av.agent_id)
+    if declared_gateway(av.guardrail_config) and active_stop(db, av.agent_id) is not None:
+        # every call would be refused, and the refusals would count against the version
+        raise Conflict("the agent is stopped, so its gateway refuses every tool call: let it go on first")
     if suite_id is None and dataset_version_id is None:
         raise ValidationFailed("provide suite_id and/or dataset_version_id")
     if suite_id:

@@ -651,6 +651,34 @@ tokens.check(request.headers.get("X-Gateway-Token"), tool="execute_refund", args
 It raises `TokenError` for a token that is missing, expired, used, or for other arguments. A backend with several processes also gives
 `first_use`, so that a token used at one is known at all.
 
+## Stopping an agent
+
+**Stop agent** on the agent's page makes its gateways refuse every tool call within a few seconds, until a person lets it go on
+([ADR-0056](../adr/0056-stop-an-agent.md)). There is nothing to set up: a gateway that sends to the platform also asks it, every two seconds,
+whether its agent is stopped.
+
+A program can stop it as well, for example one that watches the refunds. An `api` or `ci` key of an engineer is enough:
+
+```bash
+curl -X POST "$AGENTREL/api/v1/agents/$AGENT_ID/stops" -H "Authorization: Bearer $KEY" \
+  -H "Content-Type: application/json" -d '{"reason": "40 refunds in one minute"}'
+```
+
+Letting it go on takes a person who may review releases.
+
+| You see | It means |
+|---|---|
+| **Refuses every call** | the gateway signed that it holds this stop |
+| **1 call had already left** | it was on its way before the stop came. It cannot be called back; its answer is signed as always |
+| **2 calls without a known outcome** | the gateway goes on looking them up in the [system of record](#reconciliation), which only reads |
+| **Not confirmed** | the gateway has not said that it holds the stop. Its calls may still go out: end its process |
+
+The agent gets `403` with the rule `agent_stopped` (an error result over MCP) and the sentence that nothing was done. It does not get your reason. Each refused call has
+its receipt. The stop also holds in `log_only`, after a restart of the gateway, and while the platform is away.
+
+It does not stop what the agent says, or calls that [go around the gateway](#no-way-around-it), and it undoes nothing. An evaluation of a version that
+declares the gateway does not start while the agent is stopped. **Try it once before you need it.**
+
 ## Over MCP
 
 Tools of MCP servers go through the gateway like HTTP routes. List each server and the tools

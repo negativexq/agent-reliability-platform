@@ -1,6 +1,7 @@
 import asyncio
 import json
 import re
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -20,6 +21,7 @@ from agentrel_api.modules.agents.models import Agent, AgentVersion
 from agentrel_api.modules.agents.schemas import AgentCreate, AgentUpdate, AgentVersionCreate
 from agentrel_api.modules.audit.service import record
 from agentrel_api.modules.evaluations.models import EvaluationRun
+from agentrel_api.modules.gateways.models import AgentStop
 from agentrel_api.modules.integrations.base import AdapterError
 from agentrel_api.modules.integrations.concurrency import check_group_limit
 from agentrel_api.modules.integrations.http_adapter import (
@@ -250,8 +252,9 @@ def create_version(db: Session, p: Principal, agent: Agent, body: AgentVersionCr
 
 
 def summaries(db: Session, p: Principal, agents: list[Agent]) -> list[dict[str, Any]]:
-    """Agents with their latest version, latest run and latest release decision. Three queries
-    for the whole list (versions, latest run per agent, latest decision per agent)."""
+    """Agents with their latest version, latest run and latest release decision, and since when it is
+    stopped. Four queries for the whole list (versions, latest run per agent, latest decision per agent,
+    stops)."""
     ids = [a.id for a in agents]
     by_agent: dict[Any, list[AgentVersion]] = {i: [] for i in ids}
     if ids:
@@ -263,7 +266,16 @@ def summaries(db: Session, p: Principal, agents: list[Agent]) -> list[dict[str, 
             by_agent[v.agent_id].append(v)
     runs: dict[Any, EvaluationRun] = {}
     decisions: dict[Any, str] = {}
+    stopped: dict[Any, datetime] = {}
     if ids:
+        stopped = {
+            agent_id: at
+            for agent_id, at in db.execute(
+                select(AgentStop.agent_id, AgentStop.created_at).where(
+                    AgentStop.agent_id.in_(ids), AgentStop.ended_at.is_(None)
+                )
+            )
+        }
         # Newest run of each version (one index probe each), then the newest per agent: sorting
         # every run of the agent to keep one reads the whole run history.
         version_latest = (
@@ -335,6 +347,7 @@ def summaries(db: Session, p: Principal, agents: list[Agent]) -> list[dict[str, 
                 "version_count": len(versions),
                 "last_run": last_run,
                 "release_status": release_status,
+                "stopped_at": stopped.get(a.id),
                 "versions": versions,
             }
         )
