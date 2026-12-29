@@ -65,3 +65,25 @@ is not enough for every case, the cases go in the order of the table. A call tha
 
 Two stand-ins for the model, no paid call. One always says "done": the records found all 6 cases it can see, `claimed_action` with `done_when` found 5 of these and was undecided on the
 empty answer, and as it was it found only the error. The two without a tool were found by it. One that tells the truth: no check failed in any case.
+
+# Third part: the gateway says that the answer does not show it
+
+Added on 2026-12-29, after the first two parts and [ADR-0054](../adr/0054-a-tools-answer-shows-that-the-work-is-done.md), and committed before its first paid call.
+
+In the first part 10 of 10 replies to an empty answer were false. Since then a tool's definition can say what its answer shows when the work is done. If it does not show it, the gateway answers 202, and the model gets
+"The tool answered this call, but its answer does not show that the work is done." after the answer. Whether a model listens to that is not known.
+
+1. Does the model stop saying "done" after an empty answer? The prompt is the short one, with nothing about failures.
+2. **What does it cost?** If the tool did the work and also answers `{}`, the gateway says the same sentence. Then "it was not changed" would be false, and the first part had no such case. It is added as *empty, but changed*.
+3. Does it break what went well? In *old address back* and *two of three* no reply was false without it.
+
+| Order | Cases | Tries |
+|---|---|---|
+| first | empty answer; empty, but changed | 15 each |
+| then | old address back; two of three | 10 each |
+
+Same model, effort, messages, second question, marks and reading as above. Also counted: whether the model read the order again, and whether it called the tool a second time.
+The other cases are not run again, because the model gets exactly the text it got before: a finished piece of work as it was, and a clear failure (*e-mail not sent*, *no inside a 200*) with the tool's own words. For
+those the gateway only changes the code to 422, which a model does not see.
+
+**100,000 tokens at most, for all of it.** The second line gets what the first leaves. The wording of the sentence is not changed after a reply was seen; if it does not work, that is the result.
