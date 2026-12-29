@@ -1841,6 +1841,10 @@ each of a thousand was seen by none. Now the policy names totals per hour, day o
 have happened. Tried with an office agent that really runs: its answer to an out-of-office reply was answered, each time in a new conversation. With limits per session it sent 915 mails in 8 seconds and went on, with a total of 50 it sent 50. Killing the
 gateways 127 times let nothing more through. The console shows how much is used, and a total that stopped calls opens a finding. 19 of 19 planted faults were caught, four only after tests were added. Migration 0061.
 
+**Can what was approved have been read?** ([ADR-0060](docs/adr/0060-can-it-have-been-read.md), [guide](docs/guides/approvals.md#can-it-have-been-read)). A rule can ask for a person, and the person can click. With each decision the platform now keeps how long somebody had for it
+at most and how many words were new to them, and says when that is too short. Nobody is watched while they read. Tried with real clicks on an office agent's letters: 15 of 15 approved, the customer list among them, all marked; somebody who took nine seconds for each had none. The trial also showed that the
+dialog hid the end of a long letter, so what is asked now comes first and in full. Per person only for an admin, a finding per agent without names. 18 of 18 planted faults were caught, nine only after tests were added. Migration 0062.
+
 ## Next recommended step
 
 Phase 6 is done. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Tool gateway (ADR-0021) stages 1 to 5 are done, with invariant tests over the receipt rules; its freeze ended on 2026-12-22. Identity (ADR-0034): stage 1, the verified user, stage 2, the chain of delegation, stage 3, the policy as Cedar, and stage 4, risk across a session, are done. A Presidio adapter (names, addresses) stays in the backlog. Agent contract v0 (ADR-0022) covers two tools of the demo agent (`execute_refund`, `cancel_order`), with policy and contract-aware trace mutation. Next for it: an agent whose planner is an LLM (trip desk), where the phrases must be understood rather than parsed.

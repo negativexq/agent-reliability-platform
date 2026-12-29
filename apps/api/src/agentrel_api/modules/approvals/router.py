@@ -27,6 +27,7 @@ from agentrel_api.core.db import get_db
 from agentrel_api.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from agentrel_api.core.pagination import page
 from agentrel_api.modules.agents.models import Agent
+from agentrel_api.modules.approvals import pace
 from agentrel_api.modules.approvals.models import ApprovalRequest
 from agentrel_api.modules.audit.service import record
 
@@ -107,6 +108,7 @@ def out(db: Session, a: ApprovalRequest) -> dict[str, Any]:
         "decided_by": a.decided_by,
         "decided_at": a.decided_at,
         "decision_comment": a.decision_comment,
+        "pace": pace.out(a),  # None: not decided, or decided before this was written down
         "consumed_at": a.consumed_at,
         "consumed_ref": a.consumed_ref,
     }
@@ -120,7 +122,9 @@ def create(body: ApprovalCreate, db: Session = Depends(get_db), p: Principal = D
         if agent is None:
             raise ValidationFailed(f"unknown agent {body.agent!r}")
         agent_id = agent.id
+    now = _now()
     a = ApprovalRequest(
+        created_at=now,
         workspace_id=p.workspace_id,
         agent_id=agent_id,
         action=body.action,
@@ -132,7 +136,7 @@ def create(body: ApprovalCreate, db: Session = Depends(get_db), p: Principal = D
         reason=body.reason,
         state="REQUESTED",
         requested_by=p.email,
-        expires_at=_now() + timedelta(seconds=body.ttl_seconds),
+        expires_at=now + timedelta(seconds=body.ttl_seconds),
     )
     db.add(a)
     db.flush()
@@ -173,6 +177,17 @@ def list_(
     return {"items": [out(db, a) for a in rows], "counts": counts, "next_cursor": next_cursor}
 
 
+@router.get("/approvals/pace")
+def pace_(
+    days: int = Query(default=30, ge=1, le=365),
+    db: Session = Depends(get_db),
+    p: Principal = Depends(reader),
+):
+    """Whether what is approved can have been read (ADR-0060): per action for everyone who may read, per
+    person for an admin; anybody else sees their own row."""
+    return pace.summary(db, p.workspace_id, _now(), days, None if p.has_role("admin") else p.email)
+
+
 @router.get("/approvals/{approval_id}")
 def get(approval_id: UUID, db: Session = Depends(get_db), p: Principal = Depends(reader)):
     return out(db, _get(db, p, approval_id))
@@ -197,10 +212,15 @@ def decide(
     except ApprovalError as exc:
         db.commit()  # keep a lazily recorded expiry
         raise Conflict(str(exc), {"code": exc.code, "state": a.state}) from exc
-    a.state, a.decided_by, a.decided_at, a.decision_comment = target, p.email, _now(), body.comment or None
+    pace.lock_person(db, a.workspace_id, p.email)
+    at = _now()
+    pace.note(db, a, p.email, at)
+    a.state, a.decided_by, a.decided_at, a.decision_comment = target, p.email, at, body.comment or None
     record(
         db, p, f"approval.{target.lower()}", "approval_request", a.id, data={"comment": body.comment[:500]}
     )
+    db.flush()
+    pace.tell(db, a)
     db.commit()
     return out(db, a)
 

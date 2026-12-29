@@ -106,3 +106,11 @@ export function versionLabel(v: any): string {
 
 /** A size in bytes, for reading: 840 B, 12.4 KB, 1.2 MB. */
 export const bytes = (n: number) => (n < 1000 ? `${n} B` : n < 1e6 ? `${(n / 1e3).toFixed(1)} KB` : `${(n / 1e6).toFixed(1)} MB`);
+
+/** 2.4 -> "2.4 s", 95 -> "1.6 min", 7300 -> "2 h". */
+export function span(s: number | null | undefined): string {
+  if (s == null) return "—";
+  if (s < 60) return `${s < 10 ? +s.toFixed(1) : Math.round(s)} s`;
+  if (s < 3600) return `${+(s / 60).toFixed(1)} min`;
+  return s < 86400 ? `${+(s / 3600).toFixed(1)} h` : `${+(s / 86400).toFixed(1)} d`;
+}

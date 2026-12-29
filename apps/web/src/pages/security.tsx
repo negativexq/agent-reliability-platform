@@ -1,16 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ShieldWarningIcon as ShieldAlert } from "@phosphor-icons/react";
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import {
   Badge, Button, cx, DataTable, Dialog, ErrorState, Json, KV, Label, Mono, PageHeader, Panel, Query, Select, Stat, Status,
   FilterChips, Tabs, Textarea, confirmAction,
 Slot, LoadMore,
 } from "../components/ui";
+import { ApprovalPace } from "../components/ApprovalPace";
 import { FrameworkBadge, SecurityCategorySheet } from "../components/SecurityCategory";
 import { api, post } from "../lib/api";
 import { usePaged } from "../lib/paging";
-import { ago, dt, short } from "../lib/format";
+import { ago, dt, short, span } from "../lib/format";
 import { CodeEditor } from "../components/CodeEditor";
 import { useTab } from "../lib/useTab";
 
@@ -328,16 +329,26 @@ const APPROVAL_EMPTY: Record<string, string> = {
 };
 
 export function ApprovalsPage() {
+  const [tab, setTab] = useTab(["requests", "pace"]);
+  return (
+    <>
+      <PageHeader
+        title="Business Approvals"
+        subtitle="Risky agent actions, such as a mail to somebody outside, a deletion or a large refund, that need a person to approve them first. Each approval covers one exact action, can be used once, and expires."
+      />
+      <Tabs value={tab} onChange={setTab} tabs={[{ id: "requests", label: "Requests" }, { id: "pace", label: "How they are decided" }]} />
+      <div className="mt-4">{tab === "pace" ? <ApprovalPace /> : <ApprovalRequests />}</div>
+    </>
+  );
+}
+
+function ApprovalRequests() {
   const [state, setState] = useState("REQUESTED");
   const [open, setOpen] = useState<any>(null);
   const q = usePaged(["approvals", state], `/approvals${state ? `?state=${state}` : ""}`, { refetchInterval: () => 10000 });
   const counts = q.data?.first?.counts ?? {};
   return (
     <>
-      <PageHeader
-        title="Business Approvals"
-        subtitle="Risky agent actions, such as large refunds, that need a person to approve them first. Each approval covers one exact action, can be used once, and expires."
-      />
       <div className="mb-4"><FilterChips label="Approval state" options={["REQUESTED", "APPROVED", "CONSUMED", "REJECTED", "EXPIRED", "CANCELLED", ""]} value={state} onChange={setState} render={(s) => <>{s ? s.toLowerCase() : "all"}{s && counts[s] != null ? <span className="ml-1 tabular-nums opacity-60">{counts[s]}</span> : null}</>} /></div>
       <Panel pad={false} className="mt-4">
         <Query q={q}>
@@ -387,6 +398,24 @@ function ApprovalState({ v }: { v: string }) {
   return <Badge tone={tone}>{v}</Badge>;
 }
 
+/** What a person says yes or no to, first and in full: text wraps, so that nothing of it is out of sight. */
+function Asked({ params, reason }: { params: Record<string, unknown>; reason: string }) {
+  return (
+    <dl aria-label="What is asked" className="mb-4 space-y-2.5 rounded-lg border border-line bg-subtle/40 px-3.5 py-3">
+      {Object.entries(params).map(([k, v]) => (
+        <div key={k}>
+          <dt className="mono text-[11.5px] text-muted">{k}</dt>
+          <dd className="mt-0.5 text-[13.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{typeof v === "object" && v !== null ? JSON.stringify(v, null, 2) : v === "" ? <span className="text-faint">empty</span> : String(v)}</dd>
+        </div>
+      ))}
+      <div className={cx(Object.keys(params).length > 0 && "border-t border-line pt-2.5")}>
+        <dt className="text-[11.5px] text-muted">Why a person is asked</dt>
+        <dd className="mt-0.5 text-[13px] whitespace-pre-wrap [overflow-wrap:anywhere]">{reason || <span className="text-faint">the agent gave no reason</span>}</dd>
+      </div>
+    </dl>
+  );
+}
+
 function ApprovalDialog({ a, onClose }: { a: any; onClose: () => void }) {
   const qc = useQueryClient();
   const [comment, setComment] = useState("");
@@ -399,18 +428,18 @@ function ApprovalDialog({ a, onClose }: { a: any; onClose: () => void }) {
   const own = !!me.data && me.data.email === a.requested_by;
   return (
     <Dialog open onClose={onClose} title={`Approval · ${a.action}`} wide>
+      <Asked params={a.params} reason={a.reason} />
       <KV items={[
         ["State", <ApprovalState v={a.state} />],
         ["Actor / tenant", <span className="mono">{a.actor} · {a.tenant}</span>],
         ["Execution", <Mono>{a.execution}</Mono>],
         ["Binding digest", <Mono copy={a.binding_digest}>{a.binding_digest.slice(0, 23)}…</Mono>],
-        ["Reason", a.reason || "—"],
         ["Requested", `${a.requested_by} · ${dt(a.created_at)}`],
         ["Expires", dt(a.expires_at)],
         ["Decided", a.decided_by ? `${a.decided_by} · ${dt(a.decided_at)}${a.decision_comment ? ` — ${a.decision_comment}` : ""}` : "—"],
+        ...(a.pace ? [["Time for it", <span>at most {span(a.pace.had_s)}{a.pace.unread && <span className="text-warn">; reading what was new in it takes about {span(a.pace.reading_s)}</span>}</span>] as [string, ReactNode]] : []),
         ["Consumed", a.consumed_at ? `${dt(a.consumed_at)} · ${a.consumed_ref ?? ""}` : "—"],
       ]} />
-      <div className="mt-3"><Label>Bound parameters</Label><Json value={a.params} maxHeight={160} /></div>
       {pending && (
         <div className="mt-4">
           {own ? (
