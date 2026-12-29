@@ -84,6 +84,7 @@ from agentrel_gateway.remembered import (
     Turn,
 )
 from agentrel_gateway.spool import Record, Spool, SpoolError
+from agentrel_gateway.stopped import ANSWER_S, StopOrder
 from agentrel_gateway.subject import Subject, SubjectRefused, Verifier
 
 if TYPE_CHECKING:
@@ -299,6 +300,20 @@ class Outcome:
         return a
 
 
+def _refusal(
+    outcome: str, rule: str | None, reason: str, approval_request: dict[str, Any] | None = None
+) -> Outcome:
+    return Outcome(
+        refusal={
+            "code": "guardrail",
+            "outcome": outcome,
+            "rule": rule,
+            "reason": reason,
+            "approval_request": approval_request,
+        }
+    )
+
+
 def result_json(result: types.CallToolResult) -> dict[str, Any]:
     return result.model_dump(mode="json", by_alias=True, exclude_none=True)
 
@@ -339,6 +354,11 @@ SAY_RECORD = {  # what the gateway found when it looked by itself
     "not_committed": "The system of record was read after this call: it shows that the work was not done.",
     "undecided": f"{SAY_NOT_SHOWN} The system of record was read after this call, and does not show it yet.",
 }
+AGENT_STOPPED = "agent_stopped"  # the rule in the receipt of a call that was refused for it (ADR-0056)
+SAY_STOPPED = (  # for the model as well: it says what is true of this call, and not why somebody did it
+    "a person stopped this agent. This call was not made. No tool call goes out until a person lets the "
+    "agent go on, so trying again does not help"
+)
 NO_SIGNER = "receipts cannot be signed right now"
 # calls looked up at the same time: with 8 they were done no sooner, and other calls waited longer
 LOOKUPS = 4
@@ -389,6 +409,10 @@ def _load_observer(ref: str | None) -> Callable[..., None] | None:
         return None
     module, _, name = ref.partition(":")
     return getattr(importlib.import_module(module), name)  # type: ignore[no-any-return]
+
+
+class _StoppedMeanwhile(Exception):
+    """The agent was stopped after its call was allowed and before it left."""
 
 
 class ToolGateway:
@@ -497,6 +521,9 @@ class ToolGateway:
         # boundary, so another credential sending it starts its own session
         self.sessions: dict[tuple[str, str], Session] = {}
         self.clock = time.monotonic
+        self.stop = StopOrder(config.path(config.spool_dir))
+        self.under_way: set[str] = set()  # calls that left, until their receipt is signed
+        self.told_stop: dict[str, Any] | None = None  # what the last checkpoint said about the stop
         self.told: dict[str, list[str]] = {}  # the changed tools the last checkpoint named
         self.rejected = 0  # envelopes the platform refused (logged, dropped from the spool)
 
@@ -1360,7 +1387,7 @@ class ToolGateway:
         async with self.lock:
             if self.broken or not await self._sign_waiting():
                 return False
-            changed = self.changed_tools()
+            changed, stopped = self.changed_tools(), self._stop_held()
             try:
                 envelope = await self._signature(
                     partial(
@@ -1368,6 +1395,7 @@ class ToolGateway:
                         tools_changed=changed,
                         sessions_in=place,
                         boundary=boundary,
+                        stopped=stopped,
                     )
                 )
             except SignerUnavailable as exc:
@@ -1381,7 +1409,7 @@ class ToolGateway:
             except SpoolError as exc:
                 self._stop(exc)
                 return False
-            self.told = changed
+            self.told, self.told_stop = changed, stopped
         try:
             await self.spool.flushed(offset)
         except SpoolError as exc:
@@ -1432,6 +1460,35 @@ class ToolGateway:
             why = f"the server no longer describes the tool as pinned ({', '.join(parts)})"
         return Decision("tool", "BLOCK", rule=rule, reason=why[:900], target=tool), error
 
+    # ------------------------------------------------------------------ the agent is stopped (ADR-0056)
+
+    def _stop_held(self) -> dict[str, Any] | None:
+        if self.stop.now is None:
+            return None
+        return {
+            "stop_id": str(self.stop.now.id),
+            "under_way": len(self.under_way),
+            "open": self.unresolved.count(),
+        }
+
+    async def ask_stop(self) -> None:
+        if self.config.platform is None:
+            return
+        async with httpx.AsyncClient(
+            base_url=self.config.platform.url,
+            timeout=ANSWER_S,
+            transport=self.platform_transport,
+            verify=_trusted(),
+        ) as c:
+            await self.stop.ask(c, str(self.platform_key))
+
+    async def watch_stop(self) -> None:
+        """Asks, and says in a checkpoint when something changed: the stop, or what is left of the calls
+        that had gone out before it."""
+        await self.ask_stop()
+        if self._stop_held() != self.told_stop:
+            await self.checkpoint()
+
     # ------------------------------------------------------------------ a tool call
 
     async def call(self, tool: str, arguments: dict[str, Any], headers: Mapping[str, str]) -> Answer:
@@ -1473,11 +1530,15 @@ class ToolGateway:
         refusal: SubjectRefused | None = None
         asked: ExecutionContext | None = None  # what the call was decided with
         seen: list[str] = []  # what the session had seen before it
-        try:
-            subject = await self._subject(cred, headers, meta, path)
-        except SubjectRefused as exc:
-            refusal = exc
-        repinned = await self._as_pinned(mcp[0], tool, headers) if mcp else None
+        # kept: its user is not looked at, so it is not decided anew if the agent goes on meanwhile
+        halted = self.stop.now is not None
+        repinned = None
+        if not halted:
+            try:
+                subject = await self._subject(cred, headers, meta, path)
+            except SubjectRefused as exc:
+                refusal = exc
+            repinned = await self._as_pinned(mcp[0], tool, headers) if mcp else None
 
         rule_of = self.engine.policy.tools.get(tool)
         # where the facts are that this call may not take from the session as they are
@@ -1515,9 +1576,14 @@ class ToolGateway:
                         session.decided_with[once] = dict(fresh)
             return d
 
+        def held() -> Decision:
+            return Decision("tool", "BLOCK", rule=AGENT_STOPPED, reason=SAY_STOPPED, target=tool)
+
         def judge() -> Decision:
             nonlocal asked, seen
             seen = sorted(session.guard.taint)
+            if self.stop.now is not None:
+                return held()
             try:
                 if refusal is not None:
                     raise refusal
@@ -1546,8 +1612,11 @@ class ToolGateway:
         before: bool | None = False  # whether an earlier try of this very call was carried out
         checked = False
         try:
-            await self._seen_by_others(cred, session, subject)
-            decision = await decide()
+            if halted:
+                decision = held()
+            else:
+                await self._seen_by_others(cred, session, subject)
+                decision = await decide()
             while spec and decision.missing:
                 path_of = next((p for p in self.config.facts if _under(p, decision.missing)), None)
                 if path_of is None or path_of in read:
@@ -1578,7 +1647,8 @@ class ToolGateway:
                 approval = await self._approval(spec.approval, arguments, headers)
                 if approval is not None:
                     decision = await decide()
-            if not enforce and spec is not None and decision.outcome != "ALLOW":  # log_only lets it out
+            let_out = not enforce and spec is not None and decision.rule != AGENT_STOPPED
+            if let_out and decision.outcome != "ALLOW":  # log_only lets it out
                 async with self._turn(cred, session) as turn:
                     await self._keep(turn, session, tool)
         except SessionBusy as exc:
@@ -1636,12 +1706,14 @@ class ToolGateway:
             receipt["facts_read"] = list(read.values())
         if has_rule:  # left out otherwise: a platform from before stage 4 refuses it
             receipt["session_taint"] = seen
-        refused = outcome != "ALLOW" and (enforce or spec is None)
+        # a stop is no rule of the policy, which log_only only takes notes of
+        refused = outcome != "ALLOW" and (enforce or spec is None or rule == AGENT_STOPPED)
         entry: dict[str, Any] | None = None  # the call, if what became of it is to be looked up
         token = decision.token
         if (
             token is None
             and not enforce
+            and not refused
             and self.token_key
             and self.engine.policy.tools.get(tool)
             and (self.engine.policy.tools[tool].critical)
@@ -1653,15 +1725,7 @@ class ToolGateway:
         if refused and repinned is not None and repinned[1] is not None and rule == repinned[0].rule:
             done = Outcome(error=repinned[1])
         elif refused:
-            done = Outcome(
-                refusal={
-                    "code": "guardrail",
-                    "outcome": outcome,
-                    "rule": rule,
-                    "reason": reason,
-                    "approval_request": decision.approval_request,
-                }
-            )
+            done = _refusal(outcome, rule, reason, decision.approval_request)
         else:
             try:
                 # on disk before the call can have an effect; in a thread, so the loop goes on
@@ -1680,6 +1744,9 @@ class ToolGateway:
             sent_at = time.time()
             began = time.monotonic()
             try:
+                if self.stop.now is not None:  # the last look before it leaves
+                    raise _StoppedMeanwhile
+                self.under_way.add(str(rid))
                 if route is not None:
                     done = await self._call_route(
                         route, tool, arguments, headers, token, receipt, session, rid
@@ -1709,6 +1776,15 @@ class ToolGateway:
                     session.carried_out[once] = session.carried_out.get(once, False) or not accepted
                 if outcome == "ALLOW" and asked is not None:
                     done = self._held_back(tool, asked, done, receipt)
+            except _StoppedMeanwhile:
+                accepted = False
+                receipt |= {
+                    "decision": "BLOCK",
+                    "reason": f"{AGENT_STOPPED}: {SAY_STOPPED}",
+                    "approval_id": None,
+                    "token_nonce": None,
+                }
+                refused, done = True, _refusal("BLOCK", AGENT_STOPPED, SAY_STOPPED)
             except Exception as exc:  # noqa: BLE001 - whatever it was, the call may have gone out
                 accepted = False
                 lookup = lookup and self._with_the_answers(tool, lookup, None)
@@ -1751,6 +1827,7 @@ class ToolGateway:
             return Outcome(error=(503, "gateway_stopped", STOPPED))
         finally:  # without a signature nothing is looked up until it is signed
             self._in_call.discard(str(rid))
+            self.under_way.discard(str(rid))
         done.decision = receipt["decision"]
         return done
 
@@ -2062,6 +2139,7 @@ class ToolGateway:
             "unsigned": len(self.unsigned),
             "rejected": self.rejected,
             "tools_changed": self.changed_tools(),
+            "agent_stopped": self.stop.now.at.isoformat() if self.stop.now else None,
         }
 
 

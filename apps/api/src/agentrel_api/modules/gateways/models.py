@@ -54,6 +54,25 @@ class Gateway(IdMixin, CreatedMixin, Base):
     # whether the agent can go around it, by the last try: `receipts.BoundaryResult`. NULL: never tried
     # (ADR-0045)
     boundary: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # the stop of its agent it holds, by the last checkpoint: `receipts.StopHeld` (ADR-0056)
+    stopped: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+
+
+class AgentStop(IdMixin, CreatedMixin, Base):
+    """A person stopped an agent: its gateways refuse every call until `ended_at` (ADR-0056)."""
+
+    __tablename__ = "agent_stops"
+    __table_args__ = (
+        Index("ix_agent_stops_agent_id", "agent_id", "created_at"),
+        Index("uq_agent_stops_active", "agent_id", unique=True, postgresql_where=text("ended_at IS NULL")),
+    )
+    workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
+    agent_id: Mapped[UUID] = mapped_column(ForeignKey("agents.id", ondelete="CASCADE"))
+    reason: Mapped[str] = mapped_column(String(500))
+    stopped_by: Mapped[str] = mapped_column(String(320))
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ended_by: Mapped[str | None] = mapped_column(String(320))
+    ended_reason: Mapped[str | None] = mapped_column(String(500))
 
 
 class GatewayKey(IdMixin, CreatedMixin, Base):

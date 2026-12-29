@@ -120,6 +120,7 @@ class AgentSummary(AgentOut):
     version_count: int = 0
     last_run: dict[str, Any] | None = None
     release_status: str | None = None
+    stopped_at: datetime | None = None  # a person stopped it, and it has not been let go on (ADR-0056)
 
 
 class AgentDetail(AgentSummary):

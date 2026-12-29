@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArchiveIcon, ArrowCounterClockwiseIcon, PencilSimpleIcon, PlayIcon as Play, PlusIcon as Plus, RobotIcon, TrashIcon } from "@phosphor-icons/react";
+import { ArchiveIcon, ArrowCounterClockwiseIcon, HandPalmIcon, PencilSimpleIcon, PlayIcon as Play, PlusIcon as Plus, RobotIcon, TrashIcon } from "@phosphor-icons/react";
 import { lazy, type ReactNode, Suspense, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import { PastStops, StopDialog, StoppedBanner, useStops } from "../components/AgentStop";
 import { Button, confirmAction, cx, DataTable, Empty, FilterChips, Json, KV, Mono, PageHeader, Panel, Progress, Query, Select, Status, Tabs } from "../components/ui";
 import { api, post } from "../lib/api";
 import { ago, dt, pct, short, versionLabel } from "../lib/format";
@@ -79,7 +80,7 @@ export function AgentsPage() {
               empty={show === "archived" ? "No archived agents." : "No agents match this risk level."}
               rowHref={(a: any) => `/agents/${a.id}`}
               columns={[
-                { header: "Agent", accessorKey: "name", cell: ({ row }) => <div className="min-w-0"><div className="truncate font-medium" title={row.original.name}>{row.original.name}</div><div className="truncate text-[11.5px] text-faint"><span className="mono">{row.original.slug}</span>{row.original.team && <span className="xl:hidden"> · {row.original.team}</span>} · {row.original.agent_type} · {row.original.framework}</div></div> },
+                { header: "Agent", accessorKey: "name", cell: ({ row }) => <div className="min-w-0"><div className="truncate font-medium" title={row.original.name}>{row.original.name}</div><div className="truncate text-[11.5px] text-faint">{row.original.stopped_at && <span className="font-medium text-fail" title={`Stopped ${dt(row.original.stopped_at)}`}><HandPalmIcon size={11} weight="fill" className="inline align-[-1px]" aria-hidden /> Stopped · </span>}<span className="mono">{row.original.slug}</span>{row.original.team && <span className="xl:hidden"> · {row.original.team}</span>} · {row.original.agent_type} · {row.original.framework}</div></div> },
                 { header: "Risk", accessorKey: "risk_level", meta: { width: "8rem" }, cell: (c) => <Status value={c.getValue()} slot="md" /> },
                 { header: "Team", accessorKey: "team", meta: { width: "11rem", hideBelow: "xl" }, cell: (c) => <span className="block truncate" title={c.getValue()}>{c.getValue()}</span> },
                 { header: "Versions", accessorKey: "version_count", meta: { width: "5.5rem", hideBelow: "xl" } },
@@ -162,10 +163,13 @@ export function AgentDetail() {
   const [versionId, setVersionId] = useState<string>("");
   const [newVersion, setNewVersion] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const stops = useStops(id);
   const q = useQuery({ queryKey: ["agent", id], queryFn: () => api(`/agents/${id}`) });
   const me = useQuery({ queryKey: ["me"], queryFn: () => api("/me"), staleTime: 60_000 });
   const isAdmin = (me.data as any)?.role === "admin";
   const lowRole = (me.data as any)?.role === "viewer";
+  const canLetGoOn = isAdmin || (me.data as any)?.role === "reviewer";
   const qc = useQueryClient();
   const nav = useNavigate();
   const done = () => { qc.invalidateQueries({ queryKey: ["agents"] }); qc.invalidateQueries({ queryKey: ["agent", id] }); qc.invalidateQueries({ queryKey: ["agents-lite"] }); };
@@ -196,6 +200,9 @@ export function AgentDetail() {
                       {a.versions.map((v: any) => <option key={v.id} value={v.id}>{versionLabel(v)}</option>)}
                     </Select>
                   )}
+                  {!!me.data && !lowRole && !!stops.data?.gateways.length && !stops.data.active && (
+                    <Button variant="danger" onClick={() => setStopping(true)}><HandPalmIcon size={13} /> Stop agent</Button>
+                  )}
                   {isAdmin && !a.archived_at && (
                     <Button variant="ghost" onClick={() => removeAgent(a)} disabled={archive.isPending || remove.isPending}>
                       {a.versions.length ? <><ArchiveIcon size={13} /> Archive</> : <><TrashIcon size={13} /> Delete</>}
@@ -209,6 +216,8 @@ export function AgentDetail() {
                 </>
               }
             />
+            {stops.data && <StoppedBanner agent={a} stops={stops.data} canLetGoOn={canLetGoOn} onLetGoOn={() => setStopping(true)} />}
+            {stopping && <StopDialog agent={a} stop={stops.data?.active ?? null} onClose={() => setStopping(false)} />}
             {a.archived_at && (
               <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-warn/30 bg-warn/8 px-4 py-2.5 text-[13px]" role="status">
                 <ArchiveIcon size={15} className="text-warn" />
@@ -257,6 +266,7 @@ export function AgentDetail() {
                 ) : <Panel title="Versions">No versions yet.</Panel>}
               </div>
             )}
+            {tab === "overview" && stops.data && <PastStops past={stops.data.past} />}
             {tab === "versions" && (
               <Panel pad={false}>
                 <DataTable

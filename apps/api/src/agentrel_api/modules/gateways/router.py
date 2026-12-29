@@ -167,6 +167,7 @@ def _chain(db: Session, g: Gateway) -> dict[str, Any]:
         "checkpoint_received_at": g.checkpoint_received_at,
         "last_received_at": g.last_received_at,
         "tools_changed": g.tools_changed,
+        "stopped": g.stopped,
         "sessions_in": g.sessions_in,
         "boundary": g.boundary,
         "gaps": health.gaps(db, g),
@@ -636,6 +637,7 @@ def _store_checkpoint(db: Session, g: Gateway, opened: rc.Opened, envelope: dict
             before, g.boundary = g.boundary or {}, m.boundary.model_dump(mode="json")
             if any(before.get(k) != g.boundary[k] for k in ("tools", "addresses")):
                 health.queue_checkpoint_news(db, g)
+        g.stopped = m.stopped.model_dump(mode="json") if m.stopped else None
         if first or g.sessions_in != m.sessions_in:
             g.sessions_in = m.sessions_in
             db.flush()

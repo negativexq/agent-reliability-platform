@@ -15,6 +15,7 @@ from agentrel_api.modules.evaluations.models import (
 )
 from agentrel_api.modules.experiments.models import Experiment
 from agentrel_api.modules.gateways.models import (
+    AgentStop,
     ChainEvent,
     Gateway,
     GatewayCheckpoint,
@@ -63,6 +64,7 @@ from agentrel_api.workers.models import Job
 __all__ = [
     "Base",
     "CanaryScan",
+    "AgentStop",
     "ChainEvent",
     "Gateway",
     "GatewayCheckpoint",

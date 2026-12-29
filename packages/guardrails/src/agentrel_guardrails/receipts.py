@@ -320,6 +320,14 @@ class BoundaryResult(_Strict):
         return {t for t, w in self.tools.items() if w.closed}
 
 
+class StopHeld(_Strict):
+    """The stop of the agent that the gateway holds (ADR-0056)."""
+
+    stop_id: UUID
+    under_way: int = Field(ge=0)  # calls that had left, and whose receipt was not signed yet
+    open: int = Field(ge=0)  # calls whose outcome is still being looked up
+
+
 class Checkpoint(_Strict):
     """The chain's tip at a moment, signed even when there was no traffic."""
 
@@ -346,6 +354,8 @@ class Checkpoint(_Strict):
     sessions_in: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")] | None = None
     # in the checkpoint after a try, and left out of the others
     boundary: BoundaryResult | None = None
+    # while its agent is stopped, and left out otherwise
+    stopped: StopHeld | None = None
 
     def model_post_init(self, _: Any) -> None:
         if (self.seq == 0) != (self.digest is None):
@@ -610,6 +620,7 @@ class ReceiptChain:
         tools_changed: dict[str, list[str]] | None = None,
         sessions_in: str | None = None,
         boundary: dict[str, Any] | None = None,
+        stopped: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "v": 1,
@@ -625,5 +636,7 @@ class ReceiptChain:
             payload["sessions_in"] = sessions_in
         if boundary:
             payload["boundary"] = {"at": _iso(datetime.now(UTC)), **boundary}
+        if stopped:
+            payload["stopped"] = stopped
         validate_payload(CHECKPOINT_TYPE, payload)
         return sign(CHECKPOINT_TYPE, _serialize(payload), self.key_id, self.key)

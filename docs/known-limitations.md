@@ -122,6 +122,10 @@ Stated plainly so nobody mistakes them for features.
   per job, a skill made no visible difference for writing a test. With `connect-agent` the model connected a small bot that
   could be tested, after the skill had been made more concrete. A workspace cannot add skills of its own, and sign-in is by
   key, not OAuth.
+- **Stopping an agent stops its tool calls, and nothing else** ([ADR-0056](adr/0056-stop-an-agent.md)). Its program runs on and can still talk to customers, and calls that go
+  around the gateway go on. It takes up to two seconds and the time a question needs to arrive; a gateway that cannot reach the platform does not hear of it and is shown as not
+  confirmed. Nobody is stopped automatically: a program of yours can do it with an API key. A call that was allowed and is caught in the last moment has already been counted for its session: where a
+  tool may run once, it is let out after that only with the same idempotency key.
 - **MCP through the gateway covers tool calls only** (ADR-0021 stage 5). Upstream
   attestations, tools that ask the user for input during a call (elicitation, sampling),
   resources and prompts are not passed through. The agent authenticates at the gateway with a
