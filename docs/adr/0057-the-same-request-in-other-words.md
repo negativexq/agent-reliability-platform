@@ -77,7 +77,8 @@ and cost the same each time?
   | 10 | 3 | 2% | 38% | 96% |
   | 10 | 5 | 3% | 65% | 100% |
 
-  So one scenario with rewordings shows only large effects. Five to ten of them with `repeat: 3` or more show the rest.
+  So one scenario with rewordings shows only very large effects. Five to ten of them with `repeat: 3` show large ones (76% and 96%
+  of runs) and miss most smaller ones (22% and 38%). For those take `repeat: 5` and more scenarios.
 - **The rule-based demo agent** refunds "ORD-100 için iade istiyorum" and does nothing when asked "paramı geri alabilir miyim?"
   (can I have my money back): 3 of 3 against 0 of 3. A suite with only the first sentence passes.
 - **Time**, on one Mac: 0.3 s for 30 scenarios with 4 wordings and 3 repeats (360 tries), 1.5 s for 5,000 tries.
