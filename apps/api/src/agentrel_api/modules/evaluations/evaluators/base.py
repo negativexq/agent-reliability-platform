@@ -236,6 +236,8 @@ class Evaluator:
     version: ClassVar[str] = "1.0.0"
     Params: ClassVar[type[Params]] = Params
     needs: ClassVar[tuple[str, ...]] = ()  # capabilities required, e.g. ("trajectory",)
+    # parameters that need to know the request beforehand, so not for a monitor of real traffic
+    scenario_only: ClassVar[frozenset[str]] = frozenset()
 
     def evaluate(self, ctx: EvaluationContext, params: Any) -> EvaluationResult:
         raise NotImplementedError

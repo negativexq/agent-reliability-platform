@@ -319,6 +319,7 @@ def describe() -> list[dict[str, Any]]:
             "trust": evidence_trust(cls.name, "PASS"),
             "kind": "semantic" if getattr(cls, "semantic", False) else "deterministic",
             "online": cls.name in ONLINE_EVALUATORS,
+            "scenario_only": sorted(cls.scenario_only),
             "doc": _first_sentence(cls.__doc__),
             "params_schema": cls.Params.model_json_schema(),
         }

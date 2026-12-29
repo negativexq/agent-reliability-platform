@@ -1795,7 +1795,7 @@ that pushed the page sideways, and the monitor list cut the names off.
 **What agents say to each other, and the steps of a graph** ([guide](docs/guides/evaluators.md#steps-of-a-graph)). Eight faults were planted in traces of several agents and graphs. Four were
 missed or misread: a sub-agent that tells its caller "refund completed" after its tool failed, a tool that answers `ok: false` without an error, a graph step that ran and was reported as missing, and a
 graph that goes round six times. `claimed_action` takes `agent` and `done_when`, and `required_event`, `forbidden_event` and `tool_order` know steps (`node:review`). Real LangGraph graphs showed one
-more: a review that waits for a person is written down as "ok". It is now undecided. Still open: "both refunds are done" when one was. 17 of 17 planted faults in the code were caught.
+more: a review that waits for a person is written down as "ok". It is now undecided. 17 of 17 planted faults in the code were caught.
 
 **When does a model say "done", and it was not?** ([report](docs/research/claims-model.md)). Eleven requests, 120 conversations with a real model. When a tool changed nothing and answered `{}`, the
 model told 10 of 10 customers that it was done; in the other 100 conversations no reply was false. Two sentences in the prompt: 0 of 10. It showed that nowhere did we say what "done"
@@ -1815,6 +1815,10 @@ the ids with those on the Docker engine, names the versions that cannot be deplo
 ties a review to its own order. The last answer counts, reviewers at the same time do not replace each other, and an answer without the field is undecided. In 20 runs of real LangGraph graphs the order alone passed all; 10 paid after a no,
 9 of them now fail and one is undecided, and no right run is accused. LangGraph showed that a decision in a single field loses its name in the trace: it is asked for as `answer`. Two gaps in the same contract were closed on
 the way: a payment whose answer was lost read as "did not happen", and the text `"true"` as "not true". 39 of 39 planted faults were caught. Each answer is read once: a trace of 5,000 steps with `same` takes 38 ms.
+
+**"Both have been refunded" is compared one by one** ([guide](docs/guides/evaluators.md#said-of-two-done-for-one)). `claimed_action` was content with one completed call, whatever the reply said of. With `each` (what was asked for) and `same`
+(the field that says which one a call is for) every name in the reply is compared with its own call. Where the names stand is written in the phrase, `{order_id} and {order_id} have been refunded`, so no list of words is needed to read a sentence. 30 recorded answers
+of a real model, all true, pass; with one order turned into "not cancelled" all 70 cases fail and name it. 44 of 44 planted faults were caught. The first version took 20 seconds on a trace of 5,000 calls and could be held up by a long reply; now each call and each reply is read once, 0.3 s at most.
 
 ## Next recommended step
 

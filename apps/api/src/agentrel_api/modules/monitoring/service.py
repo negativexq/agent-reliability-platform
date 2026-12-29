@@ -179,6 +179,11 @@ def validate_assertions(raw: list[dict[str, Any]]) -> list[dict[str, Any]]:
             err = exc.errors()[0]
             where = ".".join(str(x) for x in err["loc"])
             raise ValueError(f"check {i + 1} ({a.type}): {where + ': ' if where else ''}{said(err)}") from exc
+        if known := sorted(EVALUATORS[a.type].scenario_only & a.params().keys()):
+            raise ValueError(
+                f"check {i + 1} ({a.type}): {', '.join(known)}: only in a scenario, where you know what "
+                "is asked for"
+            )
         out.append(a.model_dump(exclude_none=True, exclude_defaults=False))
     return out
 
