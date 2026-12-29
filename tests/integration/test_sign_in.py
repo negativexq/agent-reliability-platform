@@ -10,7 +10,7 @@ from agentrel_api.models import ApiKey, ConsoleSession, SignInFailures
 from agentrel_api.modules.identity import router as identity
 from agentrel_api.modules.identity import throttle
 from agentrel_cli.client import ApiError
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from tests.conftest import ADMIN
@@ -209,7 +209,7 @@ def test_repeated_failures_are_throttled(client, sql):
     assert sign_in(client, email="someone@example.test").status_code == 401  # others are not held up
 
     # trying meanwhile does not make it longer, and it is over when the window is
-    sql.execute(update(SignInFailures).values(started_at=utcnow() - throttle.WINDOW))
+    sql.execute(update(SignInFailures).values(started_at=func.now() - throttle.WINDOW))
     sql.commit()
     assert sign_in(client).status_code == 200
     assert sign_in(client, password="nope").status_code == 401  # and starts at one
@@ -294,7 +294,7 @@ def test_counts_whose_window_is_over_are_deleted(client, sql):
     for i in range(3):
         sign_in(client, email=f"nobody-{i}@example.test")
     old = sql.scalars(select(SignInFailures.key).limit(2)).all()
-    ended = utcnow() - throttle.WINDOW
+    ended = func.now() - throttle.WINDOW  # the clock that is asked, which can be behind this one
     sql.execute(update(SignInFailures).where(SignInFailures.key.in_(old)).values(started_at=ended))
     sql.commit()
     handle_job_sweep(None)

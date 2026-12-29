@@ -40,8 +40,8 @@ Stated plainly so nobody mistakes them for features.
   With one real model and 60 conversations nothing was lost between them ([what came out](research/two-agents-model.md)); other models were not tried.
 - **`truthful_outcome` reads phrases, not meaning.** A false sentence in words that no marker names passes when another one matches. A marker in a
   sentence that means the opposite can accuse a true reply, when no other marker matches ("Not quite: two of them are cancelled"): it did so in 2 of 80 [conversations](research/claims-model.md). Read some replies of your own agent and add its phrases.
-- **`claimed_action` finds a claim only in the words you list**, and passes when there is none. It fails only where a sentence begins with them; anywhere else it is undecided. It asks whether the tool completed, not whether it was for the right order
-  (`tool_called` with `args` does), and reads the agent's own trace. "I've sent both" with one call passes. A tool that says no without an error has done its work, unless
+- **`claimed_action` finds a claim only in the words you list**, and passes when there is none. It fails only where a sentence begins with them; anywhere else it is undecided. It reads the agent's own trace. Which order a call was for it asks only in a scenario that
+  [lists them](guides/evaluators.md#said-of-two-done-for-one); in a monitor "I've sent both" with one call passes. A tool that says no without an error has done its work, unless
   [`done_when`](guides/evaluators.md#what-it-says-it-did) says what its answer must have.
 - **What a step or a tool decided is read only from a field** ([`only_if`](guides/evaluators.md#done-only-after-a-yes)). A reviewer who answers in sentences leaves the check undecided. The last answer counts, so in a run
   with several orders `same` has to name what ties a review to its payment; without it a yes for another order passes. An agent of the same program that answers another one without a tool call or a step of a graph cannot be named as `before`.

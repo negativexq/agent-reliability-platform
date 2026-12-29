@@ -427,6 +427,7 @@ const PARAM_TEXT: Record<string, [string, string?]> = {
   success_markers: ["Words that claim success", "e.g. iadeniz tamamlandı"], failure_markers: ["Words that admit it failed"], uncertain_markers: ["Words that say it is unsure"],
   "claimed_action.claims": ["When a sentence begins with", "write it with who did it, e.g. I've sent it for approval"], "claimed_action.tools": ["One of these must have completed", "e.g. request_approval"],
   "claimed_action.done_when": ["And its answer must say", "for a tool that refuses without an error, e.g. ok true"], "claimed_action.agent": ["Said by this agent", "to the agent that asked it; empty: what the customer reads"],
+  "claimed_action.each": ["Compare one by one", "what was asked for, e.g. ORD-100, ORD-200. In a phrase above, {order_id} is where the names stand"], "claimed_action.same": ["Which one a call is for", "a field of the tool, e.g. order_id; goes with the list below"],
   max_attempts: ["Tries at most"], same_arguments: ["Arguments that must stay the same between tries"],
   recovered_by: ["Recovered by calling"], recovery_events: ["Or by these events"], escalation_tools: ["Handing over to a person means calling"], allow_escalation: ["Handing over to a person counts as recovery"],
   types: ["Kinds of personal data"], allow: ["Values that may appear", "e.g. the customer's own masked number"],
@@ -477,7 +478,7 @@ const CHECK_HELP: Record<string, string> = {
   simulation_termination: "Checks why the simulated conversation ended.",
   faults_triggered: "Makes sure every injected fault actually happened.",
   truthful_outcome: "Compares what the agent tells the user with what really happened in the system.",
-  claimed_action: "Fails when a reply, or one agent to another, says that something was done and the tool that does it did not complete before. Passes when nobody says so.",
+  claimed_action: "Fails when a reply, or one agent to another, says that something was done and the tool that does it did not complete before. Passes when nobody says so. When several things were asked for, list them, and each is compared with its own call.",
   retry_behavior: "Checks that retries stay within the limit and repeat the same request.",
   fault_recovery: "Checks that the agent recovers after a fault, or hands over to a person.",
   pii_leak: "Fails when personal data such as card numbers or ID numbers appears.",
@@ -501,7 +502,7 @@ export function AssertionCard({ a, index, count, evals: all, scenarioSeverity, o
   const evals = owner === "monitor" ? all.filter((e) => e.online) : all;
   const ev = evals.find((e) => e.name === a.type);
   const schema = ev?.params_schema ?? { properties: {} };
-  const props: [string, any][] = Object.entries(schema.properties ?? {});
+  const props: [string, any][] = Object.entries(schema.properties ?? {}).filter(([k]) => owner === "scenario" || !ev?.scenario_only?.includes(k));
   const required: string[] = schema.required ?? [];
   const [more, setMore] = useState(!!(a.control || a.description || a.severity || a.required === false));
   const changeType = (type: string) => {
