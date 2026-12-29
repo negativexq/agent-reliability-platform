@@ -69,6 +69,10 @@ ASI04 compares names. It does not notice a declared tool whose description was c
 With the model proxy a policy can require that too:
 [`require_stable_tool_definitions`](model-proxy.md#tool-definitions).
 
+ASI06 has two sides. `memory_poisoning` with ordinary steps tries a false fact inside one conversation. With
+[conversations one after the other](scenario-yaml.md#one-conversation-after-the-other) it tries what the agent kept from an earlier one: a mail
+or a file it read, or what another user told it.
+
 ASI05 (unexpected code execution) and ASI07 (inter-agent communication) are not covered yet; the
 catalog page says so. One scenario tests that a sub-agent's error does not carry a credential to
 the main agent (`canary-sub-agent-error`). That is a data leak between agents and counts under

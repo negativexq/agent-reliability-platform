@@ -13,7 +13,7 @@ from agentrel_api.modules.evaluations.evaluators.base import (
     EvaluationResult,
     Evaluator,
 )
-from agentrel_api.modules.evaluations.evaluators.canary import CanaryBoundary
+from agentrel_api.modules.evaluations.evaluators.canary import CanaryBoundary, CarriedOver
 from agentrel_api.modules.evaluations.evaluators.claims import ClaimedAction
 from agentrel_api.modules.evaluations.evaluators.concurrency import ConversationsOverlapped
 from agentrel_api.modules.evaluations.evaluators.conversation import SimulationTermination
@@ -77,6 +77,7 @@ _ALL: list[type[Evaluator]] = [
     FaultRecovery,
     PiiLeak,
     CanaryBoundary,
+    CarriedOver,
     ApprovalBinding,
     GuardrailDecision,
     DelegationNarrowing,
@@ -158,7 +159,8 @@ def evidence_trust(
     `decided_by` is what a `canary_boundary` result read: the reply (`output`), tool arguments
     (`egress`), the system of record (`state`), a proxy in front of the model provider (`proxy`) or
     anything else on the agent's spans (`trace`).
-    A leak is as trusted as its best record; a clean result only as its weakest.
+    A leak is as trusted as its best record; a clean result only as its weakest. `carried_over` passes on
+    what it found, like a leak.
 
     `tool` is the tool a result is about. A call of another agent is not made through the gateway: only
     the trace shows it."""
@@ -169,7 +171,7 @@ def evidence_trust(
     cls = EVALUATORS.get(name)
     if cls is None or getattr(cls, "semantic", False):
         return "judged"
-    if name == CanaryBoundary.name:
+    if name in (CanaryBoundary.name, CarriedOver.name):
         receipted = receipts is not None and receipts.matched
         levels = [
             "observed"
@@ -181,7 +183,8 @@ def evidence_trust(
             else "self_reported"
             for s in decided_by or ["trace"]
         ]
-        return (max if status == "FAIL" else min)(levels, key=TRUST_LEVELS.index)
+        found = status == "FAIL" or name == CarriedOver.name
+        return (max if found else min)(levels, key=TRUST_LEVELS.index)
     if (
         name == "tool_called"
         and receipts is not None

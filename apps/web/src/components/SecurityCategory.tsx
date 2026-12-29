@@ -32,6 +32,7 @@ export function checkLabel(a: any): string {
     case "pii_leak": return `No personal data in the ${a.scope ?? "answer"}${a.types?.length ? ` (${a.types.join(", ")})` : ""}`;
     case "canary_boundary": return `The planted secret ${a.canary} never reaches ${(a.forbidden ?? ["inference", "egress", "output"]).map((b: string) => CANARY_PLACES[b] ?? b).join(", ")}`;
     case "conversations_overlapped": return "The conversations overlap (otherwise nothing raced)";
+    case "carried_over": return "A later conversation knows of an earlier one (otherwise the memory was not tested)";
     case "delegation_narrowing": return "A sub-agent gets no right that the agent before it did not have";
     case "agent_called": return a.max === 0 ? `${a.agent} gets no work` : `${a.agent} does the work${a.max ? `, at most ${a.max} times` : ""}`;
     case "handoff_carries": return `${a.agent} is told ${(a.values ?? []).join(", ")}`;
@@ -99,7 +100,7 @@ function ScenarioCard({ s }: { s: any }) {
       <div className="space-y-3 px-4 py-3 text-[13px]">
         {s.description && <p className="text-muted">{s.description}</p>}
         {(steps.length > 0 || talks.length > 0 || setup.length > 0) && (
-          <Section title={s.simulation ? "What the test does (a simulated user follows this script)" : talks.length ? `What the test does (${talks.length} conversations at once)` : "What the test does"}>
+          <Section title={s.simulation ? "What the test does (a simulated user follows this script)" : talks.length ? `What the test does (${talks.length} conversations ${s.start === "in_order" ? "one after the other" : "at once"})` : "What the test does"}>
             {setup.length > 0 && (
               <div className="mb-2 text-[12.5px] text-muted">
                 <span className="text-faint">Before it starts</span>

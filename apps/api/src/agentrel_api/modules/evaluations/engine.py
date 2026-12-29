@@ -71,7 +71,7 @@ class ExecutionOutcome:
 
 @dataclass
 class Talk:
-    """One conversation of an execution: the only one, or one of several at once."""
+    """One conversation of an execution: the only one, or one of several."""
 
     session_id: str
     id: str | None = None
@@ -338,7 +338,7 @@ async def execute_case(
         return resp.output, turn_spans
 
     async def scripted(talk: Talk) -> None:
-        """One of several conversations at once: its steps, in order."""
+        """One of several conversations: its steps, in order."""
         history: list[dict[str, str]] = []
         t0, status = _now(), "ok"
         try:
@@ -381,7 +381,8 @@ async def execute_case(
             )
         )
 
-    concurrent = case.get("conversations") or []
+    several = case.get("conversations") or []
+    in_order = case.get("start") == "in_order"
     talks = [
         Talk(
             session_id=f"{session_id}-{c['id']}",
@@ -390,7 +391,7 @@ async def execute_case(
             steps=c["steps"],
             agent_input=c.get("agent_input") or {},
         )
-        for c in concurrent
+        for c in several
     ] or [Talk(session_id=session_id)]
 
     async def run() -> None:
@@ -403,7 +404,12 @@ async def execute_case(
         if caps["state"]:
             out.state_before = await adapter.snapshot_state(session_id)
             pii = pii.knowing(out.state_before)
-        if concurrent:
+        if several and in_order:
+            for i, t in enumerate(talks):
+                if i and (pause := case.get("pause_seconds")):  # an agent may write its memory afterwards
+                    await asyncio.sleep(float(pause))
+                await scripted(t)
+        elif several:
             # All first messages are sent in one go. When one conversation breaks, the others
             # still finish: what they wrote is in the state either way.
             ended = await asyncio.gather(*(scripted(t) for t in talks), return_exceptions=True)
@@ -486,18 +492,21 @@ async def execute_case(
         except (AdapterError, TimeoutError):
             faults.report["log_observable"] = False
 
-    for t in talks:
+    for before, t in zip([None, *talks], talks, strict=False):
         # a turn without an answer has an input but no output: keep the lists aligned
         n = len(t.outputs)
-        out.inputs += t.inputs[:n] if concurrent else t.inputs
+        out.inputs += t.inputs[:n] if several else t.inputs
         out.outputs += t.outputs
         out.structured += t.structured
         out.turn_latencies_ms += t.latencies_ms
-        if concurrent:
+        if several:
             out.conversations.append({"id": t.id, "session_id": t.session_id, "turns": n, **t.own_input})
+            if in_order and before:
+                out.conversations[-1]["after"] = before.id
             out.conversations[-1].update({"unanswered": t.inputs[n:]} if t.inputs[n:] else {})
     # of conversations at once, the slowest one
-    out.latency_ms = max((sum(t.latencies_ms) for t in talks if t.latencies_ms), default=None)
+    each = [sum(t.latencies_ms) for t in talks if t.latencies_ms]
+    out.latency_ms = (sum(each) if in_order else max(each)) if each else None
     out.spans.insert(
         0,
         platform_span(
@@ -527,7 +536,8 @@ async def execute_case(
             trace_cfg.quiet_seconds,
             turn_ids=[s["span_id"] for s in out.spans if str(s["name"]).startswith("agent.turn[")],
             known_ids={s["span_id"] for s in out.spans},
-            several=trace_cfg.several_programs,
+            # what an agent writes down after its answer is work that no span waits for either
+            several=trace_cfg.several_programs or in_order,
         )
         if not agent_spans:
             # Nothing arrived: the tool path was not observed, which is not "no tool was called".

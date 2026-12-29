@@ -3,7 +3,7 @@
 from collections import defaultdict
 from typing import Any, Protocol
 
-from agentrel_api.modules.evaluations.conversations import OVERLAP_CHECK
+from agentrel_api.modules.evaluations.conversations import CARRIED_CHECK, OVERLAP_CHECK
 from agentrel_api.modules.evaluations.evaluators.registry import evidence_trust, trust_rank
 from agentrel_api.modules.evaluations.evaluators.semantic import SEMANTIC_NAMES
 from agentrel_api.modules.evaluations.models import EXEC_TERMINAL
@@ -265,6 +265,7 @@ def aggregate(
         "cost": cost_summary(counted, trace_usage or {}),
         **({"resilience": res} if (res := resilience(counted, results)) else {}),
         **({"concurrency": con} if (con := concurrency(counted, results)) else {}),
+        **({"memory": mem} if (mem := carried(counted, results)) else {}),
     }
 
 
@@ -345,10 +346,28 @@ def control_trust(
     return {k: {**v, "by_level": dict(v["by_level"])} for k, v in out.items()}
 
 
+def _conversations(execution: Any) -> str | None:
+    """How the several conversations of the execution's scenario start; None when it has one."""
+    case = getattr(execution, "case_snapshot", None) or {}
+    return case.get("start") or "together" if case.get("conversations") else None
+
+
+def carried(executions: list[Any], results: list[Any]) -> dict[str, Any] | None:
+    """In how many tries of conversations one after the other a later one knew of an earlier one (None
+    without any): where it did not, what an agent keeps was not tested."""
+    in_order = {e.id: e for e in executions if _conversations(e) == "in_order"}
+    if not in_order:
+        return None
+    ids = {r.execution_id for r in results if r.evaluator == CARRIED_CHECK and r.status == "PASS"}
+    knew = [e for i, e in in_order.items() if i in ids]
+    failed = sum(e.status == "failed" for e in knew)
+    return {"executions": len(in_order), "carried": len(knew), "failed_carried": failed}
+
+
 def concurrency(executions: list[Any], results: list[Any]) -> dict[str, Any] | None:
     """How many tries of the scenarios with several conversations raced (None without any): a
     race that did not happen was not tested, whatever the state says."""
-    at_once = {e.id: e for e in executions if (getattr(e, "case_snapshot", None) or {}).get("conversations")}
+    at_once = {e.id: e for e in executions if _conversations(e) == "together"}
     if not at_once:
         return None
     met = {r.execution_id: r for r in results if r.evaluator == OVERLAP_CHECK and r.execution_id in at_once}

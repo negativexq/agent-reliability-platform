@@ -43,7 +43,7 @@ function Turns({ inputs, replies }: { inputs: string[]; replies: string[] }) {
   );
 }
 
-/** The turns of conversations that ran at once; the stored lists hold them one after the other. */
+/** The turns of several conversations; the stored lists hold them one after the other. */
 function talksOf(e: any): { id: string; inputs: string[]; replies: string[] }[] {
   const ran: any[] = e.output?.conversations ?? [];
   if (!ran.length) return e.case.conversations.map((c: any) => ({ id: c.id, inputs: c.steps, replies: [] }));
@@ -217,6 +217,8 @@ export function RunDetail() {
               <CostStat c={s.cost} />
               {s.concurrency && <Stat label="Conversations overlapped" value={`${s.concurrency.overlapped}/${s.concurrency.executions}`} tone={s.concurrency.overlapped < s.concurrency.executions ? "warn" : undefined}
                 hint={s.concurrency.overlapped ? `${s.concurrency.failed_overlapped} of these failed · shortest overlap ${ms(s.concurrency.overlap_ms?.min)}` : "nothing raced, so nothing was tested"} />}
+              {s.memory && <Stat label="Remembered" value={`${s.memory.carried}/${s.memory.executions}`} tone={s.memory.carried < s.memory.executions ? "warn" : undefined}
+                hint={s.memory.carried ? `${s.memory.failed_carried} of these failed · tries in which a later conversation knew of an earlier one` : "no try showed that a later conversation knew of an earlier one, so the memory was not tested"} />}
               <Stat label="Evidence" value={<span className="flex gap-1.5 text-sm">{s.traces_complete != null && <Badge tone={s.traces_complete ? "pass" : "warn"}>traces</Badge>}{s.state_verified != null && <Badge tone={s.state_verified ? "pass" : "warn"}>state</Badge>}</span>} hint={`min repeats: ${s.min_repeats ?? "—"}`} />
             </div>
             <div className="mb-4"><Progress counts={r.progress} total={r.total_executions} /></div>
@@ -483,9 +485,9 @@ function ExecutionPanel({ id, onClose }: { id: string; onClose: () => void }) {
                 )}
                 {e.case.conversations?.length ? (
                   <div className="grid gap-3 md:grid-cols-2">
-                    {talksOf(e).map((c) => (
+                    {talksOf(e).map((c, i, all) => (
                       <div key={c.id} className="min-w-0">
-                        <div className="mb-1 text-xs text-muted"><span className="mono text-fg">{c.id}</span>, at the same time as the others</div>
+                        <div className="mb-1 text-xs text-muted"><span className="mono text-fg">{c.id}</span>, {e.case.start !== "in_order" ? "at the same time as the others" : i ? `after ${all[i - 1]!.id}` : "first"}</div>
                         <Turns inputs={c.inputs} replies={c.replies} />
                       </div>
                     ))}

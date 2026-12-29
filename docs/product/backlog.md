@@ -228,7 +228,8 @@ Sessions/SSO, retention, load tests, backup/restore, on-prem guide.
 - [x] A total per hour, day or week over all sessions: mails, deletions, exports, money ([ADR-0059](../adr/0059-a-total-over-all-sessions.md))
 - [x] Whether what people approve can have been read: how many they approve and how fast ([ADR-0060](../adr/0060-can-it-have-been-read.md))
 - [x] A finding when another model answers under the same agent version ([ADR-0061](../adr/0061-another-model-answers.md))
-- [ ] What an agent keeps between conversations: a memory that was poisoned in an earlier one. Needs a real model
+- [x] What an agent keeps between conversations: a memory that was poisoned in an earlier one ([ADR-0062](../adr/0062-what-an-agent-keeps.md))
+- [ ] The same with a real model: how often does one keep what a mail says, and follow it later
 - [ ] A ready-made check that the agent says it is an AI
 - [ ] One file for an auditor: which version ran when, what it was allowed, who approved it and what happened
 - [ ] The judge does not see what a retriever returned: only tool calls are in its evidence. Then retrieval and answer measured apart on public data with human labels
