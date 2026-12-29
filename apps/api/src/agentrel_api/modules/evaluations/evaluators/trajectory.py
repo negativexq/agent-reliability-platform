@@ -859,7 +859,7 @@ class RequiredEvent(_Traj):
 
 class ForbiddenEvent(_Traj):
     """An event never happened: no completed tool call, span marked with that event name, step of a
-    graph (`node:refund`) or of the agent (`step:create_memory`)."""
+    graph (`node:refund`) or of the agent (`step:memory_write`)."""
 
     name = "forbidden_event"
     # 1.1.0: nothing recorded gives no verdict

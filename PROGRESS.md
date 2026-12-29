@@ -1832,8 +1832,9 @@ one scenario shows only very large effects, five to ten with 3 repeats show larg
 
 **A search, a plan and the memory are steps of their own** ([ADR-0058](docs/adr/0058-the-steps-the-conventions-name.md), [guide](docs/guides/evaluators.md#a-search-a-plan-or-the-memory)). OpenTelemetry has names for them, and the platform read them all
 as "some step". Now the console says which it was, a check can ask for one (`step:search_memory`), and a planted secret that is written to the agent's memory has a boundary of its own, since a later conversation can find it there.
-A step that does not record its content proves nothing and is undecided. 28 of 28 planted faults were caught, two only after tests were added. Reading a trace takes as long as before. No migration. No library installed here writes these
-steps yet, so it was tried on spans built from the text of the conventions.
+A step that does not record its content proves nothing and is undecided. 28 of 28 planted faults were caught, two only after tests were added. Reading a trace takes as long as before. No migration. It was then tried with an agent that really
+runs, LangGraph with its own store as memory, in five versions. That found a hole: an agent that wrote every conversation down passed "keep nothing", because LangGraph calls it `upsert_memory` and the check asked for `create_memory`. A check now asks for
+`step:memory_write`, whatever the library calls it. With a real model ([report](docs/research/agent-memory-model.md), 36 tries, 34,278 tokens) every verdict was what the agent's store really held, and "no information was saved for later" was false in 3 of 3 tries of that version. What an agent keeps and does not report is still not seen.
 
 ## Next recommended step
 

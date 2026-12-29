@@ -65,8 +65,11 @@ _GENAI_STEPS = {
     "invoke_workflow": "workflow",
     **dict.fromkeys(MEMORY_OPERATIONS, "memory"),
 }
-# What a check can ask for as `step:<name>`: one operation, or every step of a kind.
-STEP_NAMES = tuple(sorted({*_GENAI_STEPS, *_GENAI_STEPS.values()}))
+# Which way the content went, whatever the operation was called: a library whose `put` does not know whether
+# there was a record before says `upsert_memory` for every one it keeps.
+_MEMORY_WAYS = {"memory_read": "read", "memory_write": "write"}
+# What a check can ask for as `step:<name>`: one operation, every step of a kind, or one way of the memory.
+STEP_NAMES = tuple(sorted({*_GENAI_STEPS, *_GENAI_STEPS.values(), *_MEMORY_WAYS}))
 
 # Vercel AI SDK `ai.operationId` values: the generation call is the agent run (it loops over
 # model and tool calls), `do*` are the provider calls, `ai.toolCall` a tool execution.
@@ -161,11 +164,13 @@ def is_memory(span: dict[str, Any]) -> bool:
 
 def step_kind(name: str) -> str:
     """The kind behind one of `STEP_NAMES`."""
-    return _GENAI_STEPS.get(name, name)
+    return "memory" if name in _MEMORY_WAYS else _GENAI_STEPS.get(name, name)
 
 
 def is_step(span: dict[str, Any], name: str) -> bool:
     """`name`: one of `STEP_NAMES`."""
+    if way := _MEMORY_WAYS.get(name):
+        return memory_access(span) == way
     return span.get("kind") == name or operation(span.get("attributes") or {}) == name
 
 

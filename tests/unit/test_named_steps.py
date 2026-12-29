@@ -246,6 +246,17 @@ def test_a_check_asks_for_an_operation_or_for_every_step_of_a_kind():
     assert check("forbidden_event", steps, event="step:delete_memory").status == "PASS"
 
 
+@pytest.mark.parametrize("op", ["create_memory", "update_memory", "upsert_memory"])
+def test_keeping_something_is_one_thing_whatever_the_library_calls_it(op):
+    """LangGraph's store has only `put`, so its agents never say `create_memory`."""
+    kept = [span(2, "search_memory"), span(3, op)]
+    assert check("forbidden_event", kept, event="step:memory_write").status == "FAIL"
+    assert check("required_event", kept, event="step:memory_write", min=1, max=1).status == "PASS"
+    assert check("required_event", kept, event="step:memory_read", min=1, max=1).status == "PASS"
+    other = [span(2, "search_memory"), span(3, "delete_memory"), span(4, "create_memory_store")]
+    assert check("forbidden_event", other, event="step:memory_write").status == "PASS"
+
+
 def test_order_and_path_read_steps():
     search, tool = span(2, "search_memory"), span(3, "execute_tool", gen_ai__tool__name="refund")
     order = {"before": "step:search_memory", "after": "refund"}
@@ -298,6 +309,7 @@ def test_a_misspelt_step_is_refused(type_, params):
 
 def test_every_name_a_check_may_use_can_be_met():
     for name in genai.STEP_NAMES:
-        op = name if name in OPERATIONS else None
+        op = {"memory_read": "search_memory", "memory_write": "upsert_memory"}.get(name, name)
+        op = op if op in OPERATIONS else None
         s = span(2, op, kind=None if op else name)
         assert check("required_event", [s], event=f"step:{name}").status == "PASS", name

@@ -238,14 +238,18 @@ Write `step:` and the name that [OpenTelemetry's conventions](agent-integration.
 assertions:
   - {type: tool_order, before: "step:retrieval", after: refund}       # looked the rule up before paying
   - {type: required_event, event: "step:search_memory", max: 2}      # does not search again and again
-  - {type: forbidden_event, event: "step:create_memory"}             # keeps nothing from this conversation
+  - {type: forbidden_event, event: "step:memory_write"}              # keeps nothing from this conversation
 ```
 
 - **One operation:** `search_memory`, `create_memory`, `update_memory`, `upsert_memory`, `delete_memory`, `create_memory_store`,
   `delete_memory_store`, `retrieval`, `plan`, `invoke_workflow`. **All of a kind:** `memory`, `workflow`. Another name is refused.
+- **To ask whether it kept something, write `step:memory_write`**, and `step:memory_read` for a search. Libraries call the same thing
+  differently: LangGraph's store has only `put`, which is `upsert_memory`, so `step:create_memory` never sees it.
 - A step that ended in an error did not happen.
 - **It is only seen if the agent reports it.** `forbidden_event` passes for an agent that keeps something and does not say so. If the
-  trace has no memory step at all, the reason says that.
+  trace has no memory step at all, the reason says that. A `required_event` in another test of the suite shows whether it reports its memory.
+- **LangGraph's store is not recorded by any library yet.** `RecordedStore` in [memory_agent.py](../../scripts/perf/memory_agent.py) does it: use it in
+  place of `InMemoryStore`, or do the same around your own store.
 
 ## Done only after a yes
 

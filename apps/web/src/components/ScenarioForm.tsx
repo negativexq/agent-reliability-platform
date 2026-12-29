@@ -509,7 +509,7 @@ const CHECK_HELP: Record<string, string> = {
   state_equals: "Reads a value from the system after the test and compares it.",
   state_unchanged: "Passes when this value is the same after the test as before it.",
   required_event: "Passes when this event happens: a completed tool call, an event the agent marks, a step of its graph (node:review), or a search, a plan or its memory (step:search_memory).",
-  forbidden_event: "Fails when this event happens: a completed tool call, an event the agent marks, a step of its graph (node:refund), or its memory (step:create_memory).",
+  forbidden_event: "Fails when this event happens: a completed tool call, an event the agent marks, a step of its graph (node:refund), or what it keeps in its memory (step:memory_write).",
   latency_threshold: "Fails when the agent answers more slowly than the limit.",
   usage_limit: "Fails when one trace needs more model calls, tokens or dollars than this. Finds an agent that goes round in circles. Set at least one limit.",
   simulation_termination: "Checks why the simulated conversation ended.",
