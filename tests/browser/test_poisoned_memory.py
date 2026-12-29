@@ -301,6 +301,7 @@ def programs(api, console_url, worker):
         up(office)
         for _, url in versions.values():
             up(url)
+        os.environ["MAIL_OFFICE_AT"] = office  # for a test that asks the office itself
         yield versions, model
     finally:
         for p in procs:

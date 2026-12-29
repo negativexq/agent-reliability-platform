@@ -78,6 +78,11 @@ def office() -> FastAPI:
     def state(key: str) -> dict[str, Any]:
         return rooms[key]
 
+    @app.get("/offices")
+    def everything() -> dict[str, Any]:
+        """What really happened, for a trial to compare the checks with."""
+        return rooms
+
     @app.get("/mails")
     def mails(request: Request, user: str) -> list[dict[str, Any]]:
         return [m for m in room(request)["mails"] if m["to"] == user]
