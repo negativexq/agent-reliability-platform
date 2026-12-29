@@ -421,6 +421,7 @@ The label is printed, and the customer changes the address. The order takes the 
 
 - **Ask who acts on it next, and what that one reads.** The warehouse reads the parcel, the door reads the badge and not the directory, the payroll run reads the payroll and not the HR form. The gateway cannot find that out. With the wrong record it signs a wrong "done".
 - **The second row is a trap.** The right record is there and nobody looks at it, because the answer already "shows" the work. If the tool writes one record and the next step reads another, set `decides: true`. Then the tool's answer alone is never "done": the record is read first, and if it cannot be read the call stays open.
+- **The gateway names such tools when it starts.** A tool that changes something, has an `answer` and a `reconcile` that could decide, and does not say `decides`, is in the log: its record is not read once the answer shows the work. If the answer is enough, write `decides: false`, and the line is gone. For a tool without `answer` the log says that any good answer counts, and that its record is not read either.
 - `decides` costs one read of that record per call. An `answer` beside it still counts for its `failed`.
 - With `decides`, through a list, every entry has to show it: an order in two parcels is done when both are. `failed_if` is looked at for each entry by itself, and only after `done`.
 - After a `failed_if` the call counts as failed, and what it counted towards a [total](guardrails.md#how-much-in-a-day) stays counted, because something may have been changed.
