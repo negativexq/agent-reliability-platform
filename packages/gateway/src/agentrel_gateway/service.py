@@ -67,6 +67,7 @@ from agentrel_gateway.config import (
     ApprovalLookup,
     ConfigError,
     GatewayConfig,
+    LookupStatus,
     McpTool,
     Reconcile,
     Route,
@@ -113,8 +114,9 @@ META_RECEIPT = "agentrel/receipt"  # on the answer to the agent
 META_DECISION = "agentrel/decision"
 
 
-# what a lookup says of a call; `undecided`: it could be read, and does not say it yet
-Found = Literal["committed", "not_committed", "undecided"]
+# what a lookup says of a call; `undecided`: it could be read, and does not say it yet; `ruled_out`: not
+# done, and it cannot be any more, while the call may have changed something else (ADR-0063)
+Found = Literal["committed", "not_committed", "ruled_out", "undecided"]
 
 
 def _unknown(receipt: dict[str, Any], why: str, started: float) -> None:
@@ -342,6 +344,7 @@ def _result_payload(result: types.CallToolResult) -> Any:
 STOPPED = "receipts cannot be written"
 ALREADY_DONE = "already done, and not again now: an earlier call with this idempotency key was carried out"
 ACCEPTED = "the tool accepted the call and has not said that it is done: the system of record is asked"
+RECORD_DECIDES = "the tool answered, and only the system of record says whether the work is done"
 NOT_SHOWN = "the tool's answer does not show that the work is done"
 NOT_DONE = "the tool's answer says that it did not do it"
 # What the agent is told beside the tool's answer, for its model to read. A code alone does not reach a model,
@@ -354,6 +357,8 @@ SAY_NOT_SHOWN = "The tool answered this call, but its answer does not show that 
 SAY_RECORD = {  # what the gateway found when it looked by itself
     "committed": "The system of record was read after this call: it shows that the work is done.",
     "not_committed": "The system of record was read after this call: it shows that the work was not done.",
+    "ruled_out": "The system of record was read after this call: the work was not done, and the record "
+    "rules it out now. The call may have changed something else. Making it again does not help.",
     "undecided": f"{SAY_NOT_SHOWN} The system of record was read after this call, and does not show it yet.",
 }
 AGENT_STOPPED = "agent_stopped"  # the rule in the receipt of a call that was refused for it (ADR-0056)
@@ -588,7 +593,8 @@ class ToolGateway:
             changes = t.acts() or (t.labels is None and isinstance(spec, Route) and spec.method != "GET")
             compared = {c.fact for c in t.conditions() if c.fact}
             old = sorted(f for f in compared if not any(_under(p, f) for p in settled))
-            if spec is not None and changes and spec.answer is None:
+            by_record = spec is not None and spec.reconcile is not None and spec.reconcile.decides
+            if spec is not None and changes and spec.answer is None and not by_record:
                 by_any_answer.append(name)
             if spec is not None and changes and old:
                 log.warning(
@@ -1095,6 +1101,8 @@ class ToolGateway:
         if found is None or found[0] == "undecided":
             nothing = {"status": None, "result_digest": None, "attestation": None}
             return otherwise, {"tool": spec.reconcile.tool, **nothing}
+        if found[0] == "ruled_out":  # not the work, and something else perhaps: that is no "no"
+            return None, found[1]
         return found[0] == "committed", found[1]
 
     # ------------------------------------------------------------------ receipts
@@ -1217,7 +1225,7 @@ class ToolGateway:
             async def work() -> None:
                 for entry in left:  # shared: each of the workers takes the next one
                     outcome = await self._reconcile_one(entry) if self._due(entry) else None
-                    out[outcome or "undecided"] += 1
+                    out["not_committed" if outcome == "ruled_out" else outcome or "undecided"] += 1
 
             done = await asyncio.gather(*(work() for _ in range(LOOKUPS)), return_exceptions=True)
         for failed in done:
@@ -1259,11 +1267,11 @@ class ToolGateway:
         done.open = False
         if done.answer is not None:
             done.answer.status = status if outcome == "committed" else 422
-        elif done.result is not None and outcome == "not_committed":
+        elif done.result is not None and outcome != "committed":
             done.result = done.result.model_copy(update={"is_error": True})
         if once and outcome == "committed":
             session.carried_out[once] = True
-        elif once and not session.carried_out.get(once):
+        elif once and outcome == "not_committed" and not session.carried_out.get(once):
             session.carried_out.pop(once, None)  # not carried out: it may be tried again
 
     async def _reconcile_one(self, entry: dict[str, Any], within: float | None = None) -> Found | None:
@@ -1281,12 +1289,13 @@ class ToolGateway:
             "context": entry["context"],
             "tool": entry["tool"],
             "reconciles": call,
-            "outcome": outcome,
+            "outcome": "not_committed" if outcome == "ruled_out" else outcome,
             "lookup": lookup,
         }
         await self._sign(body, None, rid)
         await asyncio.to_thread(self.unresolved.remove, call)
-        if outcome == "not_committed":  # after the entry is gone, or a crash could give it back twice
+        # after the entry is gone, or a crash could give it back twice. What may have changed something counts
+        if outcome == "not_committed":
             await self._give_back(entry.get("counted"), call)
         # one that was looked up at once is a call like any other, and no sign of trouble
         log.log(logging.WARNING if within is None else logging.INFO, "call %s reconciled: %s", call, outcome)
@@ -1367,11 +1376,13 @@ class ToolGateway:
         if spec.status is None:
             # an accepted call is there from the start. The configuration had a `status` when it was made
             return "undecided" if entry.get("accepted") else "committed"
-        said, asked = _values(data, spec.status.field.split(".")), entry.get("asked") or {}
-        if any(_is(s, d, asked) for s in said for d in spec.status.done):
+        says = [_says_of(e, spec.status, entry.get("asked") or {}) for e in _entries(data, spec.status)]
+        # a lookup by the call's key gives this call's work, and one entry that did it is enough. A record
+        # that decides is a state, like an answer: two parcels are done when both are
+        if (all if spec.decides else any)(s == "done" for s in says) and says:
             return "committed"
-        if said and all(any(_is(s, f, asked) for f in spec.status.failed) for s in said):
-            return "not_committed"
+        if says and all(s in ("failed", "ruled_out") for s in says):
+            return "ruled_out" if "ruled_out" in says else "not_committed"
         log.info("call %s is not decided yet: by its %s", entry["receipt_id"], spec.status.field)
         return "undecided"
 
@@ -1928,6 +1939,8 @@ class ToolGateway:
                 if accepted and spec is not None and (follows or spec.answer is not None):
                     up["unknown"] = True  # with a status beside it: answered, and what became of it is open
                     why = ACCEPTED if follows else NOT_SHOWN
+                    if up["status"] != 202 and spec.reconcile is not None and spec.reconcile.decides:
+                        why = RECORD_DECIDES
                     receipt["reason"] = "; ".join(filter(None, [receipt["reason"], why]))[:1000]
                 elif says == "failed":
                     up["tool_error"], went_well = True, False
@@ -2099,14 +2112,16 @@ class ToolGateway:
         self, tool: str, spec: Route | McpTool | None, done: Outcome, status: int, arguments: dict[str, Any]
     ) -> Literal["done", "failed", "open"]:
         """What a good answer says about the work. Without the tool's `answer` only HTTP 202 is known to say
-        that it is not done yet."""
+        that it is not done yet. With a record that decides, no answer is a yes; one that says "failed" is a
+        no as before."""
         reconcile, shows = (spec.reconcile, spec.answer) if spec else (None, None)
+        yes: Literal["done", "open"] = "open" if reconcile is not None and reconcile.decides else "done"
         if status != 202:
             if shows is None:
-                return "done"
+                return yes
             said = _values(_payload(done), shows.field.split("."))
             if said and all(any(_is(s, d, arguments) for d in shows.done) for s in said):
-                return "done"
+                return yes
             if said and all(any(_is(s, f, arguments) for f in shows.failed) for s in said):
                 return "failed"
             return "open"
@@ -2374,6 +2389,40 @@ def _values(data: Any, keys: list[str]) -> list[Any]:
         # a configuration names states as text; some APIs answer with `done: true` or a number
         return [json.dumps(data) if isinstance(data, bool | int) else data]
     return _values(data.get(keys[0]), keys[1:]) if isinstance(data, dict) else [None]
+
+
+def _entries(data: Any, status: LookupStatus) -> list[tuple[list[Any], list[Any]]]:
+    """(what `field` says, what `failed_if` says) of each entry of a lookup's answer. They belong together up
+    to where their paths part: with several parcels the label of one says nothing about another's address."""
+    field = status.field.split(".")
+    if status.failed_if is None:
+        return [([v], []) for v in _values(data, field)]
+    other = status.failed_if.field.split(".")
+    shared = len(os.path.commonprefix([field, other]))
+    found = _parts(data, field[:shared])
+    return [(_values(e, field[shared:]), _values(e, other[shared:])) for e in found]
+
+
+def _parts(data: Any, keys: list[str]) -> list[Any]:
+    """Every entry at a path, through lists."""
+    if isinstance(data, list):
+        return [v for x in data for v in _parts(x, keys)]
+    if not keys:
+        return [data]
+    return _parts(data.get(keys[0]), keys[1:]) if isinstance(data, dict) else [None]
+
+
+def _says_of(
+    entry: tuple[list[Any], list[Any]], status: LookupStatus, asked: dict[str, Any]
+) -> Literal["done", "failed", "ruled_out", "open"]:
+    said, beside = entry
+    if said and all(any(_is(s, d, asked) for d in status.done) for s in said):
+        return "done"
+    if said and all(any(_is(s, f, asked) for f in status.failed) for s in said):
+        return "failed"
+    if status.failed_if and any(_is(s, o, asked) for s in beside for o in status.failed_if.one_of):
+        return "ruled_out"
+    return "open"
 
 
 def _is(said: Any, wanted: str, arguments: dict[str, Any]) -> bool:

@@ -5,13 +5,13 @@ export function UnknownOutcome({ reconciled, accepted = false, className = "" }:
   if (reconciled === "committed")
     return <span className={`text-pass ${className}`} title={`${seen} Afterwards the system of record showed the call took effect (signed reconcile receipt).`}>took effect (reconciled)</span>;
   if (reconciled === "not_committed")
-    return <span className={`text-muted ${className}`} title={`${seen} Afterwards the system of record showed the call did not take effect (signed reconcile receipt).`}>no effect (reconciled)</span>;
+    return <span className={`text-muted ${className}`} title={`${seen} Afterwards the system of record showed that the work was not done (signed reconcile receipt). If the tool had answered, it may have changed something else.`}>not done (reconciled)</span>;
   if (accepted)
     return <span className={`text-warn ${className}`} title={`${seen} The gateway asks the system of record until it says that the work is done or has failed, when its route has a reconcile lookup with a status; otherwise check by hand.`}>answered, not shown to be done</span>;
   return <span className={`text-warn ${className}`} title="The gateway sent this call upstream and never saw an answer (the tool timed out, or the gateway stopped and signed the receipt when it started again): whether the call took effect is not known yet. The gateway looks it up in the system of record when its route has a reconcile lookup; otherwise check by hand.">outcome unknown</span>;
 }
 
-const OUTCOME_TEXT: Record<string, string> = { committed: "took effect", not_committed: "no effect" };
+const OUTCOME_TEXT: Record<string, string> = { committed: "took effect", not_committed: "not done" };
 
 /** A reconcile receipt itself: the outcome it names for an earlier call. */
 export function ReconcileOutcome({ outcome }: { outcome?: string }) {

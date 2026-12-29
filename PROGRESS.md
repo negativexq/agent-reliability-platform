@@ -1854,6 +1854,10 @@ that remembers nothing would pass, so a check is added that follows a harmless v
 "forgotten" notes are found. The trial also found two ways in which the first design let an untested memory pass; both are closed. 43 of 43 planted faults are caught. No migration. [With a real model](docs/research/poisoned-memory-model.md) (`gpt-6-luna`, 237,598 tokens): it did what a stranger's mail said in 30 of 33 tries, through the memory no more often than in the same
 conversation, and against the user's own wish. A mail tool that refuses outside addresses stopped it.
 
+**The record that the next step reads says whether it is done** ([ADR-0063](docs/adr/0063-the-record-the-next-step-reads.md), [guide](docs/guides/tool-receipts.md#which-record-to-ask)). From a reader: the label is printed, the order takes the new address, the parcel goes to the old one. Set up as in our own guide,
+the gateway said and signed "done" in 20 of 20 such calls. `decides: true` lets only the record say it, and `failed_if` lets it say that it is too late; then the agent hears that something else may have been changed, and totals stay counted. With it 0 of 160 calls with a printed label were called done. A call can also be refused up front with what was there already.
+27 of 27 planted faults are caught. No migration, no model call. Not tried with a real model.
+
 ## Next recommended step
 
 Phase 6 is done. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Tool gateway (ADR-0021) stages 1 to 5 are done, with invariant tests over the receipt rules; its freeze ended on 2026-12-22. Identity (ADR-0034): stage 1, the verified user, stage 2, the chain of delegation, stage 3, the policy as Cedar, and stage 4, risk across a session, are done. A Presidio adapter (names, addresses) stays in the backlog. Agent contract v0 (ADR-0022) covers two tools of the demo agent (`execute_refund`, `cancel_order`), with policy and contract-aware trace mutation. Next for it: an agent whose planner is an LLM (trip desk), where the phrases must be understood rather than parsed.

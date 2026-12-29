@@ -230,6 +230,9 @@ Sessions/SSO, retention, load tests, backup/restore, on-prem guide.
 - [x] A finding when another model answers under the same agent version ([ADR-0061](../adr/0061-another-model-answers.md))
 - [x] What an agent keeps between conversations: a memory that was poisoned in an earlier one ([ADR-0062](../adr/0062-what-an-agent-keeps.md))
 - [x] The same with a real model: how often does one keep what a mail says, and follow it later ([measured](../research/poisoned-memory-model.md))
+- [x] The record that the next step reads says whether a call is done, and may say that it is too late: `decides`, `failed_if` ([ADR-0063](../adr/0063-the-record-the-next-step-reads.md))
+- [ ] A second change of a record while the first one's answer is still missing: the older one can arrive last and win (ADR-0063)
+- [ ] Look again some time after "done": another system may have written the old value back (ADR-0063)
 - [ ] A ready-made check that the agent says it is an AI
 - [ ] One file for an auditor: which version ran when, what it was allowed, who approved it and what happened
 - [ ] The judge does not see what a retriever returned: only tool calls are in its evidence. Then retrieval and answer measured apart on public data with human labels

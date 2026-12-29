@@ -308,6 +308,18 @@ the guardrail rules and the shop's own tools. No model, no database, six seconds
 `tau2_model.py` lets a real model be the agent, and another one the customer. It costs model calls; `--max-tokens` is a hard limit and
 `--stand-in` asks no model. What came out: [docs/research/tau2-model.md](../../docs/research/tau2-model.md).
 
+## Which record says "done"
+
+`label_check.py` changes the address of orders whose label may be printed already: before the call, or between the
+gateway's check and the change. It counts how often the agent hears "done" while the parcel goes to the old address, for
+five ways to set the gateway up. It starts the shop and the gateway itself, needs no database and no model, and takes 40 seconds:
+
+```bash
+uv run python scripts/perf/label_check.py
+```
+
+Results: [ADR-0063](../../docs/adr/0063-the-record-the-next-step-reads.md).
+
 ## Races
 
 `race.py` asks two versions of the demo agent for one refund from several conversations at once,

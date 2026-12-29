@@ -128,6 +128,14 @@ HEADER = "header:"
 PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")  # an argument: in a route's path, or as a value
 
 
+class FailedIf(_Strict):
+    """Another field of the same record that rules the work out: a label that is printed, a file that is
+    closed. It is read after `done`, so a label with the right address on it is no failure."""
+
+    field: str = Field(min_length=1)
+    one_of: list[str] = Field(min_length=1)
+
+
 class LookupStatus(_Strict):
     """Where a lookup's answer says how far the call has come. What is in neither list is not decided yet, so
     a state the operator forgot does not become a yes or a no."""
@@ -135,16 +143,21 @@ class LookupStatus(_Strict):
     field: str = Field(min_length=1)  # `refund.status`; through a list, `refunds.status`, of each entry
     done: list[str] = Field(min_length=1)  # `{address}`: the value the call gave for that argument
     failed: list[str] = []
+    failed_if: FailedIf | None = None
 
     @property
     def asked(self) -> set[str]:
         """The call's arguments that the record is compared with."""
-        return {m[1] for value in (*self.done, *self.failed) if (m := PLACEHOLDER.fullmatch(value))}
+        ruled_out = self.failed_if.one_of if self.failed_if else ()
+        named = (*self.done, *self.failed, *ruled_out)
+        return {m[1] for value in named if (m := PLACEHOLDER.fullmatch(value))}
 
     @model_validator(mode="after")
     def _one_meaning(self) -> "LookupStatus":
         if both := set(self.done) & set(self.failed):
             raise ValueError(f"status: {sorted(both)} cannot be done and failed")
+        if self.failed_if and self.failed_if.field == self.field:
+            raise ValueError("status: `failed_if` is for another field; what this one says goes in `failed`")
         return self
 
 
@@ -196,6 +209,9 @@ class Reconcile(_Strict):
     # With it, a call answered with 202 is looked up until the status is a final one
     status: LookupStatus | None = None
     status_code: LookupCodes | None = None  # instead of `found` and `status`
+    # the record says whether the work is done, and no answer of the tool can (ADR-0063): it is read before
+    # the agent hears anything. For a tool that writes one record while the next step reads another
+    decides: bool = False
 
     @property
     def follows(self) -> bool:
@@ -212,6 +228,8 @@ class Reconcile(_Strict):
             raise ValueError(f"reconcile: {sorted(both)} is in `args` and in `args_from_answer`")
         if self.args_from_answer and not self.follows:
             raise ValueError("reconcile: `args_from_answer` needs `status`: only accepted work has an answer")
+        if self.decides and not self.follows:
+            raise ValueError("reconcile: `decides` needs `status`, or a record that is there would mean done")
         if not all(w.removeprefix(HEADER).strip(". ") for w in self.args_from_answer.values()):
             raise ValueError("reconcile: `args_from_answer` names a field or `header:<name>`")
         return self
@@ -251,6 +269,8 @@ class Route(_Strict):
             raise ValueError("empty_status is for GET routes: a change that finds nothing did not happen")
         if self.answer is not None and self.method == "GET":
             raise ValueError("answer is for tools that change something: a GET route has no work to do")
+        if self.reconcile is not None and self.reconcile.decides and self.method == "GET":
+            raise ValueError("reconcile: `decides` is for tools that change something, not for a GET route")
         return self
 
 

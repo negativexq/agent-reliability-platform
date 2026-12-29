@@ -1,9 +1,12 @@
 """A receipt the gateway signed after a crash, for a call it had sent upstream, reads as an
 outcome unknown on the gateway's page, not as an ordinary allowed call; once reconciled, as
-what the system of record said became of it."""
+what the system of record said became of it. `AGENTREL_SHOTS` names a folder for screenshots."""
 
+import os
+from pathlib import Path
 from uuid import UUID
 
+import pytest
 from agentrel_guardrails import receipts as rc
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from playwright.sync_api import expect
@@ -64,20 +67,28 @@ def test_a_record_the_gateway_kept_says_which_rule_kept_it(admin_page, client, a
     expect(row.get_by_title(why)).to_have_text("answer_ownership")
 
 
-def test_a_reconciled_call_shows_what_became_of_it(admin_page, client, api):
+@pytest.mark.parametrize(
+    ("answered", "outcome", "shown"),
+    [
+        (None, "committed", "took effect"),
+        # the order was changed and the parcel was not, so "no effect" would not be true (ADR-0063)
+        (200, "not_committed", "not done"),
+    ],
+)
+def test_a_reconciled_call_shows_what_became_of_it(admin_page, client, api, answered, outcome, shown):
     _agent(api)
     key = Ed25519PrivateKey.generate()
     reg = api.post("/gateways", {"name": "gw-pay", "agent": "pay-agent", "keys": [_key_in(key)]})
     chain = rc.ReceiptChain("gw-pay", "gw-pay/1", key)
     rid = UUID("11111111-2222-4333-8444-555555555555")
-    unknown = {"status": None, "result_digest": None, "attestation": None, "unknown": True}
+    unknown = {"status": answered, "result_digest": None, "attestation": None, "unknown": True}
     call = chain.call(_call(upstream=unknown), receipt_id=rid)
     decided = chain.reconcile(
         {
             "context": {"trace_id": "a" * 32},
             "tool": "execute_refund",
             "reconciles": str(rid),
-            "outcome": "committed",
+            "outcome": outcome,
             "lookup": {"tool": "find_refund", "status": 200},
         }
     )
@@ -87,10 +98,13 @@ def test_a_reconciled_call_shows_what_became_of_it(admin_page, client, api):
     page = admin_page
     page.goto(f"/gateways/{reg['id']}")
     rows = page.get_by_role("row")
-    expect(rows.filter(has_text="reconcile · execute_refund")).to_contain_text("took effect")
+    expect(rows.filter(has_text="reconcile · execute_refund")).to_contain_text(shown)
     the_call = rows.filter(has_text="execute_refund").filter(has_text="ALLOW")
-    expect(the_call).to_contain_text("took effect (reconciled)")
+    expect(the_call).to_contain_text(f"{shown} (reconciled)")
     expect(the_call).not_to_contain_text("outcome unknown")
+    expect(rows.filter(has_text="no effect")).to_have_count(0)
+    if folder := os.environ.get("AGENTREL_SHOTS"):
+        page.screenshot(path=Path(folder) / f"reconciled-{outcome}.png", full_page=True)
 
 
 def test_a_crash_and_the_restart_after_it_say_so(admin_page, client, api):

@@ -1,6 +1,6 @@
 # ADR-0054: A tool's answer shows that the work is done
 
-**Status:** accepted, built 2026-12-29 · **Date:** 2026-12-29 · **Extends:** ADR-0021, ADR-0051 · **Extended by:** [ADR-0055](0055-the-gateway-looks-before-it-answers.md)
+**Status:** accepted, built 2026-12-29 · **Date:** 2026-12-29 · **Extends:** ADR-0021, ADR-0051 · **Extended by:** [ADR-0055](0055-the-gateway-looks-before-it-answers.md), [ADR-0063](0063-the-record-the-next-step-reads.md)
 
 ## Context
 
