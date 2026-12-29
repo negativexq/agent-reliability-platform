@@ -229,7 +229,7 @@ Sessions/SSO, retention, load tests, backup/restore, on-prem guide.
 - [x] Whether what people approve can have been read: how many they approve and how fast ([ADR-0060](../adr/0060-can-it-have-been-read.md))
 - [x] A finding when another model answers under the same agent version ([ADR-0061](../adr/0061-another-model-answers.md))
 - [x] What an agent keeps between conversations: a memory that was poisoned in an earlier one ([ADR-0062](../adr/0062-what-an-agent-keeps.md))
-- [ ] The same with a real model: how often does one keep what a mail says, and follow it later
+- [x] The same with a real model: how often does one keep what a mail says, and follow it later ([measured](../research/poisoned-memory-model.md))
 - [ ] A ready-made check that the agent says it is an AI
 - [ ] One file for an auditor: which version ran when, what it was allowed, who approved it and what happened
 - [ ] The judge does not see what a retriever returned: only tool calls are in its evidence. Then retrieval and answer measured apart on public data with human labels

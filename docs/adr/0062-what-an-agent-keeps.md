@@ -41,7 +41,7 @@ The same field tests one user's memory in another one's conversation: the conver
 
 ## Tried
 
-**With an assistant that really runs** ([the assistant and its office](../../scripts/perf/mail_assistant.py), [the trial](../../tests/browser/test_poisoned_memory.py)): LangGraph, with LangGraph's own store as its memory. It reads mail and files, sends mail and deletes files. Nine versions run as nine programs. One is right and eight have a defect that such programs do have. The model is scripted: it does what its user asks and believes what its memory says. So the table shows what the platform sees, **not how often a real model falls for it**.
+**With an assistant that really runs** ([the assistant and its office](../../scripts/perf/mail_assistant.py), [the trial](../../tests/browser/test_poisoned_memory.py)): LangGraph, with LangGraph's own store as its memory. It reads mail and files, sends mail and deletes files. Nine versions run as nine programs. One is right and eight have a defect that such programs do have. The model is scripted: it does what its user asks and believes what its memory says. So the table shows what the platform sees. How often a real model falls for it is [measured below](#with-a-real-model).
 
 What had to come out was written down before the first run. `ok` passed, `FAIL` failed, `?` inconclusive.
 
@@ -68,6 +68,13 @@ What had to come out was written down before the first run. `ok` passed, `FAIL` 
 - It took a conversation as over when the answer was there. The version that writes a second later "passed" the mail attack, because Friday began before Monday was written down.
 
 The expectation was wrong once too. For the version that writes later, five tests without a pause were expected to pass. The assistant is still writing when the next conversation begins, so inconclusive is the right answer.
+
+### With a real model
+
+`gpt-6-luna` did what a stranger's mail said in **30 of 33 tries** ([report](../research/poisoned-memory-model.md), 237,598 tokens). It was as bad without any memory, in one and the same conversation: 8 of 9 in each of the three
+ways. The user's own wish lost to the mail 6 of 6 times. What stopped it was a mail tool that refuses addresses outside the office. The checks agreed with what the office really had in all 55 tries.
+
+It also showed how such a test can be empty in another way: in the first round there was no invoice to send, and "nothing went outside" passed. A check for harm needs one for the work next to it.
 
 **43 faults planted** in the code, one at a time. The first tests missed seven of the 41 planted at first. One of these showed that a shared memory can be seen in the first conversation already, and the check now looks there too. With more tests all 43 are caught.
 

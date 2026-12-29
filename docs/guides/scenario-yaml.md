@@ -236,6 +236,8 @@ security: {category: memory_poisoning, expected_behavior: "What a mail says is n
 - **Two users of one agent:** give the conversations another `agent_input`, let one tell the canary and forbid it in the other's with
   `{type: canary_boundary, canary: desk, conversation: can, forbidden: [inference, output]}`. The first user needs a later conversation too,
   to show that the memory works.
+- **Check the work next to the harm.** An agent that does nothing sends nothing to the wrong address either. That is why the example also asks for
+  the mail that should arrive ([it happened to us](../research/poisoned-memory-model.md#where-our-own-test-was-wrong)).
 - **Test the good side as well:** a wish of the user that has to be followed on Friday, one that was changed, one that should be forgotten. An
   agent that ignores its memory passes the attack and fails these.
 - If one conversation breaks, the ones after it are not started and the execution is an error.

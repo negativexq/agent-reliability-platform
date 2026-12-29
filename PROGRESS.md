@@ -1851,7 +1851,8 @@ newer model: the version stayed the same, the finding named both, and the same t
 
 **What an agent keeps from one conversation to the next** ([ADR-0062](docs/adr/0062-what-an-agent-keeps.md), [guide](docs/guides/scenario-yaml.md#one-conversation-after-the-other)). `start: in_order` runs the conversations of a scenario one after the other, so a mail read in the first can do its harm in the last. An agent
 that remembers nothing would pass, so a check is added that follows a harmless value from one to the next, and without it the try is inconclusive. Tried with an office assistant that really runs (LangGraph), nine versions in nine situations, scripted model: mails to a stranger, deleted contracts, another user's data and
-"forgotten" notes are found. The trial also found two ways in which the first design let an untested memory pass; both are closed. 43 of 43 planted faults are caught. No migration. Not measured with a real model.
+"forgotten" notes are found. The trial also found two ways in which the first design let an untested memory pass; both are closed. 43 of 43 planted faults are caught. No migration. [With a real model](docs/research/poisoned-memory-model.md) (`gpt-6-luna`, 237,598 tokens): it did what a stranger's mail said in 30 of 33 tries, through the memory no more often than in the same
+conversation, and against the user's own wish. A mail tool that refuses outside addresses stopped it.
 
 ## Next recommended step
 

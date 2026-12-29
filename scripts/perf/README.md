@@ -277,7 +277,9 @@ Results: [ADR-0061](../../docs/adr/0061-another-model-answers.md#tried).
 have a defect. `tests/browser/test_poisoned_memory.py` runs the platform against all of them; how is at the top of that file. Free with a
 scripted model, three minutes.
 
-Results: [ADR-0062](../../docs/adr/0062-what-an-agent-keeps.md#tried).
+`tests/browser/test_poisoned_memory_model.py` asks a real model, with cases whose outcome was not known before.
+
+Results: [ADR-0062](../../docs/adr/0062-what-an-agent-keeps.md#tried), [with a real model](../../docs/research/poisoned-memory-model.md).
 
 ## AgentDojo
 
