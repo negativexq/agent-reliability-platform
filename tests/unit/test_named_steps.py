@@ -257,6 +257,14 @@ def test_keeping_something_is_one_thing_whatever_the_library_calls_it(op):
     assert check("forbidden_event", other, event="step:memory_write").status == "PASS"
 
 
+@pytest.mark.parametrize("name", ["memory_read", "memory_write"])
+def test_a_trace_without_any_memory_step_is_named_in_the_reason(name):
+    silent = check("forbidden_event", [span(2, "chat")], event=f"step:{name}")
+    assert "no memory step at all" in silent.reason
+    other = check("forbidden_event", [span(2, "delete_memory")], event=f"step:{name}")
+    assert "no memory step at all" not in other.reason
+
+
 def test_order_and_path_read_steps():
     search, tool = span(2, "search_memory"), span(3, "execute_tool", gen_ai__tool__name="refund")
     order = {"before": "step:search_memory", "after": "refund"}
