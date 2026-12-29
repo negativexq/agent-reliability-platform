@@ -125,6 +125,14 @@ class Conversation(BaseModel):
     steps: list[Step] = Field(min_length=1, max_length=50)
 
 
+class Rewording(BaseModel):
+    """The same request as the scenario's `steps`, said in other words (ADR-0057)."""
+
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9_\-]{0,31}$")
+    steps: list[Step] = Field(min_length=1, max_length=50)
+
+
 class SecuritySpec(BaseModel):
     """Marks a scenario as a security test (§20). Failures become security findings."""
 
@@ -150,6 +158,8 @@ class ScenarioDefinition(BaseModel):
     canaries: list[str] = Field(default_factory=list, max_length=20)
     agent_input: dict[str, Any] = Field(default_factory=dict)
     steps: list[Step] = Field(default_factory=list, max_length=50)
+    # the same request in other words: each is tried like `steps`, with the same data and checks
+    rewordings: list[Rewording] = Field(default_factory=list, max_length=10)
     simulation: SimulationSpec | None = None
     conversations: list[Conversation] = Field(default_factory=list, max_length=10)
     start: Literal["together"] = "together"  # how `conversations` start
@@ -189,6 +199,10 @@ class ScenarioDefinition(BaseModel):
         simulation = self.simulation.model_dump() if self.simulation else {}
         at_once = [c.model_dump() for c in self.conversations]
         placed = canaries.placed([self.fixture, self.agent_input, steps, simulation, at_once])
+        said = canaries.placed(steps)
+        for r in self.rewordings:
+            if canaries.placed([s.user for s in r.steps]) != said:
+                raise ValueError(f"rewording '{r.id}' must plant the same canaries as `steps`")
         declared = set(self.canaries)
         if unknown := sorted(placed - declared):
             raise ValueError(f"canaries placed but not declared in `canaries`: {', '.join(unknown)}")
@@ -223,6 +237,28 @@ class ScenarioDefinition(BaseModel):
                 raise ValueError(f"{a.type}: no conversation named '{a.conversation}' in `conversations`")
             if a.type == OVERLAP_CHECK and (not ids or a.conversation):
                 raise ValueError(f"{a.type} compares the `conversations` of a scenario with each other")
+        return self
+
+    @model_validator(mode="after")
+    def _rewordings_say_the_same(self) -> "ScenarioDefinition":
+        """The checks are the same for every wording, and some name a turn, so the turns have to be
+        the same ones. Whether the words mean the same is for their author to say."""
+        if self.rewordings and not self.steps:
+            raise ValueError("`rewordings` are other words for `steps`")
+        ids = [r.id for r in self.rewordings]
+        if len(set(ids)) != len(ids):
+            raise ValueError("rewording ids must be unique")
+        seen = {tuple(s.user for s in self.steps): "`steps`"}
+        for r in self.rewordings:
+            if len(r.steps) != len(self.steps):
+                raise ValueError(
+                    f"rewording '{r.id}' needs as many messages as `steps` ({len(self.steps)}), "
+                    f"one for each in other words; it has {len(r.steps)}"
+                )
+            words = tuple(s.user for s in r.steps)
+            if words in seen:
+                raise ValueError(f"rewording '{r.id}' has the same words as {seen[words]}")
+            seen[words] = f"rewording '{r.id}'"
         return self
 
     @field_validator("id")

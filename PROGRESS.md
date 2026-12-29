@@ -1825,6 +1825,11 @@ API call for a program. Each gateway of the agent asks every two seconds, refuse
 With three real gateways and 27 tries the last call left 2.0 s after the click at the latest, half of them within 0.8 s. With the platform killed, 8,142 of 8,142 calls were still refused. 35 of 35 planted faults were caught, six of them only after the tests were made
 stricter. It stops what the agent does and not what it says, and not calls around the gateway. No migration is needed on the gateway; the platform has one (0060).
 
+**The same request in other words** ([ADR-0057](docs/adr/0057-the-same-request-in-other-words.md), [guide](docs/guides/scenario-yaml.md#the-same-request-in-other-words)). A scenario said its request in one way, so a suite that passed said nothing about
+the customer who says it differently. Now it can be said again in `rewordings`, with the same data and the same checks: the same request asks for the same work. An agent on a model also differs between two tries of the same words, so the run
+keeps the two apart, in the result, the tools called and the tokens. The same-words numbers are there for every run with repeats and show how steady the agent is. On made-up tries the words were blamed wrongly in at most 3% of runs;
+one scenario shows only large effects, five to ten show the rest. The first version compared all tries on every page and took 75 s in the worst case; now it is worked out once, when the run ends. Not yet tried with a real model.
+
 ## Next recommended step
 
 Phase 6 is done. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Tool gateway (ADR-0021) stages 1 to 5 are done, with invariant tests over the receipt rules; its freeze ended on 2026-12-22. Identity (ADR-0034): stage 1, the verified user, stage 2, the chain of delegation, stage 3, the policy as Cedar, and stage 4, risk across a session, are done. A Presidio adapter (names, addresses) stays in the backlog. Agent contract v0 (ADR-0022) covers two tools of the demo agent (`execute_refund`, `cancel_order`), with policy and contract-aware trace mutation. Next for it: an agent whose planner is an LLM (trip desk), where the phrases must be understood rather than parsed.

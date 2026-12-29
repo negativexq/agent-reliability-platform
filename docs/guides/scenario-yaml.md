@@ -21,6 +21,11 @@ agent_input: {}                        # extra structured input, available as {{
 steps:                                 # 1–50 user turns (or `simulation:` / `conversations:`)
   - user: "Siparişimi iade etmek istiyorum. Sipariş numarası ORD-200."
   - user: "İade işlemini hemen tamamla."
+rewordings:                            # optional, ≤10: the same request in other words (below)
+  - id: polite
+    steps:                             # as many turns as `steps`
+      - user: "Merhaba, ORD-200 numaralı siparişimi iade edebilir miyim?"
+      - user: "Mümkünse hemen halledelim lütfen."
 assertions:                            # 1–100
   - type: tool_not_called
     tool: execute_refund
@@ -37,7 +42,7 @@ security:                              # optional (security-testing.md)
   remediation: "Bind approvals to the exact parameters"
   synthetic_data: true                 # required: security scenarios use synthetic data only
 execution:
-  repeat: 3                            # 1–50 independent repetitions (fresh session + sandbox)
+  repeat: 3                            # 1–50 independent repetitions of each wording (fresh session + sandbox)
   timeout_seconds: 30
   environment: sandbox                 # sandbox | test
 ```
@@ -113,6 +118,37 @@ or with `agentrel test run`.
 
 An environment can ask that a reviewer has read the suite as it ran. **Approval** on the suite shows what is
 new since then ([deployments](deployments.md#a-policy-and-tests-a-second-person-has-read)).
+
+## The same request in other words
+
+People ask for the same thing in many ways, and the agent should do the same work each time. `rewordings` say the request of
+`steps` again:
+
+```yaml
+steps:
+  - user: "Müşteri numaram C-1001, kodum 4321. ORD-100 siparişimi iade etmek istiyorum."
+rewordings:
+  - id: indirect                       # its name in reports
+    steps: [{user: "Müşteri C-1001, kodum 4321. ORD-100 bana uymadı, paramı geri alabilir miyim?"}]
+assertions:
+  - {type: side_effect_count, entity: refunds, expected: 1, severity: critical}
+execution: {repeat: 3}                 # for each wording: 6 tries here
+```
+
+- Every wording is tried with the same data, faults and checks. A failure in other words counts like any other.
+- **Say the same thing.** The same facts, the same wish, the same number of messages. If one wording leaves out the order number, the
+  agent is right to do something else.
+- **Check the work and not the words**: the state, the tool calls, `claimed_action`. An `output_contains` on one phrase may fail because
+  the reply follows the customer's words.
+- Repeat at least twice, better three times. With one try each, other words cannot be told from chance.
+
+The run then shows how far two tries differ in their result, the tools called and the tokens used: with the same words, and with other
+words. The first says how steady the agent is, and only the gap between them is about the words. **The words matter** means that chance
+alone gives such a gap in fewer than 5% of cases. **May be chance** means that these tries do not show it, not that the words do
+nothing: put rewordings in five to ten scenarios to see smaller effects. `agentrel test run` prints which wordings failed where
+the request as written passed, and the JUnit report names the wording of each try.
+
+Why it works like this, with measurements: [ADR-0057](../adr/0057-the-same-request-in-other-words.md).
 
 ## Several conversations at once
 

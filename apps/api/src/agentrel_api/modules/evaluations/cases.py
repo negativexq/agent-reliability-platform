@@ -27,6 +27,15 @@ def case_from_scenario(sv: ScenarioVersion, slug: str) -> dict[str, Any]:
         **({"canaries": d["canaries"]} if d.get("canaries") else {}),
         "agent_input": d.get("agent_input", {}),
         "steps": [s["user"] for s in d.get("steps", [])],
+        **(
+            {
+                "rewordings": [
+                    {"id": r["id"], "steps": [s["user"] for s in r["steps"]]} for r in d["rewordings"]
+                ]
+            }
+            if d.get("rewordings")
+            else {}
+        ),
         "simulation": d.get("simulation"),
         **({"conversations": conversations} if conversations else {}),
         "assertions": _with_overlap(_with_simulation_controls(d), bool(conversations)),
@@ -41,6 +50,16 @@ def case_from_scenario(sv: ScenarioVersion, slug: str) -> dict[str, Any]:
         },
     }
     return apply_faults(case, d.get("faults") or [], "scenario")
+
+
+def in_each_wording(case: dict[str, Any]) -> list[dict[str, Any]]:
+    """The case as written, then once for each of its rewordings. They differ in what the user says
+    and in nothing else, and each names its own `wording`; the case as written names none."""
+    written = {k: v for k, v in case.items() if k != "rewordings"}
+    return [
+        written,
+        *({**written, "steps": r["steps"], "wording": r["id"]} for r in case.get("rewordings") or []),
+    ]
 
 
 def apply_faults(case: dict[str, Any], faults: list[dict[str, Any]], source: str) -> dict[str, Any]:

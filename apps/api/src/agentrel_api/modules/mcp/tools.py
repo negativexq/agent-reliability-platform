@@ -1015,6 +1015,8 @@ async def get_run(ctx: Context, run_id: RunId, groups: Groups = 8) -> str:
             "task_success": short(summary.get("task_success")),
             "task_success_by_scenario": short(summary.get("task_success_by_scenario")),
             "pass_k": short(summary.get("pass_k")),
+            # how far two tries differ, 0 to 1, with the same words and with the scenarios' rewordings
+            "variation": short(summary.get("variation")),
             "critical_failures": r.get("critical_failures"),
             "error": clip(r.get("error"), 500),
             "created_at": r.get("created_at"),
@@ -1954,14 +1956,15 @@ async def start_evaluation_run(
     version: Annotated[str, Field(description="A registered version of it, such as 1.2.0.")],
     suite: Annotated[str, Field(description="The test suite's slug (get_suite shows them).")],
     repeat: Annotated[
-        int | None, Field(description="Runs per scenario, 1 to 50. Omit it for what each scenario says.")
+        int | None,
+        Field(description="Runs per scenario and wording, 1 to 50. Omit it for the scenario's own."),
     ] = None,
     environment: Annotated[
         str | None, Field(description="Run against the version's deployment in this environment.")
     ] = None,
 ) -> str:
     """Start an evaluation run of an agent version on a test suite. It calls the agent, and its
-    model, once per scenario and repeat, so it can cost money. It is queued: follow it with
+    model, once per scenario, wording and repeat, so it can cost money. It is queued: follow it with
     get_run. Needs the engineer role."""
     p = platform(ctx)
     a = await agent_by_slug(p, agent)

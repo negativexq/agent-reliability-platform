@@ -148,7 +148,7 @@ function ScenarioTable({ rows, onClick }: { rows: any[]; onClick: (r: any) => vo
       { header: "Tags", accessorKey: "tags", meta: { width: "11rem" }, cell: (c) => <span className="flex flex-wrap gap-1">{(c.getValue() as string[]).map((t) => <Badge key={t}>{t}</Badge>)}</span> },
       { header: "Steps", accessorKey: "step_count", meta: { width: "4.5rem" }, cell: (c) => (c.getValue() === 0 ? <span className="text-muted" title="A simulated user plays the conversation">sim</span> : c.row.original.conversation_count ? <span title={`${c.getValue()} messages in ${c.row.original.conversation_count} conversations at once`}>{c.getValue() as number} <span className="text-muted">/ {c.row.original.conversation_count}</span></span> : c.getValue()) },
       { header: "Assertions", accessorKey: "assertion_count", meta: { width: "6.5rem" } },
-      { header: "Repeat", accessorKey: "repeat", meta: { width: "5rem" } },
+      { header: "Repeat", accessorKey: "repeat", meta: { width: "5rem" }, cell: (c) => (c.row.original.wording_count > 1 ? <span title={`${c.getValue()} for each of ${c.row.original.wording_count} wordings`}>{c.getValue()} × {c.row.original.wording_count}</span> : c.getValue()) },
       { header: "Version", accessorKey: "latest_version", meta: { width: "5.5rem" }, cell: (c) => <span className="mono">v{c.getValue()}</span> },
     ]} />
   );
