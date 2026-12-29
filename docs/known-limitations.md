@@ -101,10 +101,15 @@ Stated plainly so nobody mistakes them for features.
   With it a real model no longer says "done" ([0 of 11](research/claims-model.md#when-the-gateway-says-so), 10 of 10 without), but 13 of 20 customers ended with "I can't confirm it".
 - **The gateway finds out by itself only if the tool also has a `reconcile`** ([ADR-0055](adr/0055-the-gateway-looks-before-it-answers.md)). Then it reads the system of record before it answers. With it 5 of 30 customers
   [still heard "I can't confirm it"](research/claims-model.md#when-the-gateway-looks-first), all of them where nothing had been done: a record that does not show the work may only be slow, so the gateway does not call that a no.
+  If the record has a field that says it is too late, name it in `failed_if`, and it is a no.
   A 202 and a lost answer are not looked up at once. A record that never shows what was asked for stays open and is asked for about once an hour, without an end.
+- **The gateway knows only the record it is shown** ([ADR-0063](adr/0063-the-record-the-next-step-reads.md)). If a tool writes the order and the warehouse reads the parcel, a gateway that looks at the order signs a wrong "done": 20 of 20 when the label was printed already. Name the record that
+  the next step reads, and set `decides: true`, or an answer that shows the order is believed without a look. Nothing warns of the wrong record. When it is noticed too late, the order stays changed, and a person has to put it right.
+- **"Done" is said of the moment in which the gateway looked.** What is written afterwards is noticed only by a second look, once, where `look_again_s` is set ([ADR-0064](adr/0064-does-it-stay-so.md)). It prevents nothing, and it cannot tell a mistake from a change on purpose. While an earlier call that
+  wants another value in the same record is open, "done" is not said for certain. Each gateway knows only the calls it sent itself, also when several share their sessions: a change through another copy is a needless alarm. A backend that refuses a write older than the last one is what prevents it.
 - **Work that a tool only accepted (202) is followed only if its `reconcile` names the final states**
   ([ADR-0051](adr/0051-work-that-is-done-later.md)). It is looked up by the call's own arguments or by the number in
-  the tool's answer, and not through the tasks of MCP. With the number only, a call whose answer was lost cannot be looked up. A final state is final: a refund taken back days later is not seen.
+  the tool's answer, and not through the tasks of MCP. With the number only, a call whose answer was lost cannot be looked up. A refund taken back days later is seen only with `look_again_s`.
 - **The authorities an upstream's certificate is checked against are read once**, at the first call. A
   changed `SSL_CERT_FILE` counts after a restart of the gateway.
 - **A fact is not found under an id with a `/` in it**, such as `2026/1001`. Every call that needs it is refused, and the reason names the

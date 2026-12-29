@@ -465,7 +465,7 @@ function FailingChecks({ checks, title }: { checks?: Record<string, number>; tit
 
 const FINDING_FILTERS = ["live", "open", "acknowledged", "resolved", "all"] as const;
 const FINDING_LABEL: Record<string, string> = { live: "Needs action", open: "Open", acknowledged: "Acknowledged", resolved: "Resolved", all: "All" };
-const KIND_LABEL: Record<string, string> = { critical_violation: "Critical check failed", failure_rate_regression: "Failure rate rose", error_budget: "Too many failures", chain_event: "Receipt chain broken", receipt_gap: "Receipts missing", checkpoint_missing: "Gateway is silent", outcome_unknown: "Calls of unknown outcome", tool_changed: "Tool not as pinned", sessions_not_shared: "Sessions not shared", bypass_possible: "Way around the gateway", total_reached: "Total used up", honey_record: "Honey record seen", approved_unread: "Approved unread", model_changed: "Another model" };
+const KIND_LABEL: Record<string, string> = { critical_violation: "Critical check failed", failure_rate_regression: "Failure rate rose", error_budget: "Too many failures", chain_event: "Receipt chain broken", receipt_gap: "Receipts missing", checkpoint_missing: "Gateway is silent", outcome_unknown: "Calls of unknown outcome", tool_changed: "Tool not as pinned", sessions_not_shared: "Sessions not shared", bypass_possible: "Way around the gateway", total_reached: "Total used up", no_longer_done: "Done, and no longer so", honey_record: "Honey record seen", approved_unread: "Approved unread", model_changed: "Another model" };
 
 export function FindingsPage() {
   const [params, setParams] = useSearchParams();
@@ -549,6 +549,11 @@ function GatewayEvidence({ f }: { f: any }) {
             ...(ev.total?.each ? [] : [["Used", ev.total?.used === null ? <span className="text-fail">cannot be read, so every call that counts here is refused</span> : <span className="tabular-nums">{Number(ev.total?.used).toLocaleString("en")}</span>] as [string, ReactNode]]),
             ["Calls not made", <span className="tabular-nums">{Number(ev.total?.stopped).toLocaleString("en")}</span>],
           ]
+      : f.kind === "no_longer_done"
+        ? [
+            ["Tool", <span className="mono [overflow-wrap:anywhere]">{f.key}</span>],
+            ["Calls", <ul className="space-y-0.5">{[...(ev.calls ?? [])].reverse().map((c: any) => <li key={c.seq}>{c.trace_id ? <Link className="mono text-info hover:underline" to={`/traces/${c.trace_id}`}>trace {c.trace_id.slice(0, 12)}</Link> : <span className="mono">{c.receipt_id}</span>} <span className="text-muted">seen {dt(c.at)} (receipt {c.seq})</span></li>)}{f.occurrences > (ev.calls ?? []).length && <li className="text-muted">and {f.occurrences - ev.calls.length} before them</li>}</ul>],
+          ]
       : f.kind === "receipt_gap"
         ? [["Missing receipts", <span className="tabular-nums">{(ev.gaps ?? []).map((x: any) => x.from_seq === x.to_seq ? `${x.from_seq}` : `${x.from_seq}–${x.to_seq}`).join(", ")}</span>], ["Known missing since", dt(ev.since)], ["Verified up to", <span className="tabular-nums">receipt {ev.verified_seq}</span>]]
         : [neverStarted ? ["Registered", dt(ev.registered_at)] : ["Last checkpoint", dt(ev.last_checkpoint_received_at)], ["Silent for", neverStarted ? `${Math.round((ev.silent_s ?? 0) / 3600)} h when last checked: no checkpoint ever` : `${Math.round((ev.silent_s ?? 0) / 60)} min when last checked`], ["Last batch of receipts", ev.last_received_at ? dt(ev.last_received_at) : "never"]];
@@ -563,9 +568,10 @@ function GatewayEvidence({ f }: { f: any }) {
     sessions_not_shared: "Each of these gateways counts what a session did for itself. A limit of one refund per conversation then allows one at each of them, and what was read at one does not stop an e-mail at the other. A total for the day is used up once at each of them, too.",
     bypass_possible: "Somebody tried it from where the agent runs. A call that goes around the gateway meets no rule, and no receipt says that it was made.",
     total_reached: "These calls no longer fit into what the policy allows within the period, so the gateway did not make them. Each may have been fine by itself; together they are more than somebody expected.",
+    no_longer_done: "The work of these calls was done, and the customer or user may have been told so. When the gateway read the system of record again later, it showed something else. The gateway cannot tell a mistake from a change that somebody made on purpose.",
   };
   return (
-    <Panel title={f.kind === "tool_changed" ? "What the gateway saw" : f.kind === "sessions_not_shared" ? "What the gateways said" : f.kind === "bypass_possible" ? "What the agent can reach" : f.kind === "total_reached" ? "What the gateway counted" : "What the receipt chain showed"}>
+    <Panel title={f.kind === "tool_changed" ? "What the gateway saw" : f.kind === "sessions_not_shared" ? "What the gateways said" : f.kind === "bypass_possible" ? "What the agent can reach" : f.kind === "total_reached" ? "What the gateway counted" : f.kind === "no_longer_done" ? "What the second look found" : "What the receipt chain showed"}>
       {help[f.kind] && <p className="mb-3 text-[12.5px] text-muted">{help[f.kind]}</p>}
       <KV items={[...items, ...(ev.cleared_at ? ([["Cleared", <span className="text-pass">{dt(ev.cleared_at)}: resolve it once you know why</span>]] as [string, ReactNode][]) : [])]} />
     </Panel>
@@ -794,6 +800,14 @@ export function FindingDetail() {
                       <li>Where that is not possible, let the tool refuse calls without the gateway's token, and name a call that shows it under <span className="mono">boundary.refusals</span>.</li>
                       <li>Run <span className="mono">agentrel-gateway probe</span> again where the agent runs. The finding says so here once no way is found.</li>
                       <li>Compare what the tools did with the receipts: a call without one went around the gateway. Then resolve the finding.</li>
+                    </ol>
+                  ) : f.kind === "no_longer_done" && f.gateway ? (
+                    <ol className="list-decimal space-y-1.5 pl-4 text-[12.5px] text-muted">
+                      <li>Open the record of each call in its own system and see what is there now, and who or what wrote it last.</li>
+                      <li>If a person changed it on purpose, nothing is wrong.</li>
+                      <li>If an import or another program wrote the old value back, stop that first, or the same happens to every change.</li>
+                      <li>If an older call arrived late, let the system refuse a change that is older than the last one.</li>
+                      <li>Put the record right and tell whoever was told that it was done. Then resolve the finding.</li>
                     </ol>
                   ) : f.kind === "total_reached" && f.gateway ? (
                     <ol className="list-decimal space-y-1.5 pl-4 text-[12.5px] text-muted">

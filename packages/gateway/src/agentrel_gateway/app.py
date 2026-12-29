@@ -64,6 +64,7 @@ def create_app(gw: ToolGateway, *, background: bool = True) -> FastAPI:
             if gw.unresolved.count():
                 tasks.append(asyncio.create_task(gw.reconcile()))
             tasks.append(asyncio.create_task(_every(gw.config.reconcile_s, gw.reconcile)))
+            tasks.append(asyncio.create_task(_every(gw.config.reconcile_s, gw.look_again)))
             tasks.append(asyncio.create_task(_every(gw.config.checkpoint_s, gw.store.sweep)))
             if gw.config.signing.vault is not None:
                 tasks.append(asyncio.create_task(_every(SIGNER_RETRY_S, gw.ask_signer_again)))

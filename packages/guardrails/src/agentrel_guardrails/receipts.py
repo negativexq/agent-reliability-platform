@@ -264,13 +264,14 @@ class ReconcileReceipt(_Chained):
     """What became of a call whose answer the gateway never saw, or whose tool only accepted it
     (`upstream.unknown`), as the system of record told the gateway afterwards. `reconciles` is that
     call's receipt id; `context` and `tool` are copied from it, so the platform finds it with the
-    trace."""
+    trace. `no_longer`: the work had been done, and at a second look the record did not show it any more
+    (ADR-0064). It does not take back what was said of the call: that was true then."""
 
     kind: Literal["reconcile"]
     context: CallContext
     tool: Annotated[str, Field(min_length=1, max_length=128)]
     reconciles: UUID
-    outcome: Literal["committed", "not_committed"]
+    outcome: Literal["committed", "not_committed", "no_longer"]
     lookup: Lookup
 
 

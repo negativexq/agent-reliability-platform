@@ -338,7 +338,7 @@ execute_refund:
   thought of, however long ago the call was. The gateway asks again, the older the call the less often (after a tenth
   of its age, at most an hour), and in the end the platform asks a person (`outcome_unknown`). Without `status`, a record that is there means done.
 - The reconcile receipt is a receipt in the chain: `reconciles` (the call's receipt id), the
-  call's `tool` and `context`, `outcome`, and `lookup` (its tool, status, result digest and,
+  call's `tool` and `context`, `outcome` (`committed`, `not_committed`, or `no_longer` after a [second look](#does-it-stay-so)), and `lookup` (its tool, status, result digest and,
   if the upstream signs its answers, attestation over the reconcile receipt's id). It is not a
   call: closing receipts do not count it.
 - `/health` reports how many calls are `unresolved`.
@@ -378,31 +378,119 @@ This is the gateway's configuration. The policy's [`answer`](guardrails.md#whose
 - Without a `reconcile`, a person is asked about an open call after a day.
 - If the answer has nothing that shows it, let the tool return what it changed. Without `answer` every good answer but a 202 counts as done; the gateway's log names such tools when it starts.
 
-**Better: let the gateway find out.** "I can't confirm it" is true and helps nobody. With a `reconcile` that has a `status`, the gateway reads the system of record once before the agent gets the answer:
+**Better: let the gateway find out.** "I can't confirm it" is true and helps nobody. With a `reconcile` that has a `status`, the gateway reads the system of record once before the agent gets the answer. **Choose the record that the next step reads.** For an address that is
+the parcel, not the order: the warehouse prints what the parcel says ([why](#which-record-to-ask)).
 
 ```yaml
   change_address:
     # …
-    answer: {field: order.address, done: ["{address}"]}
     reconcile:
-      tool: lookup_order
+      tool: lookup_shipment
       args: {order_id: order_id}
       found: id
-      status: {field: address, done: ["{address}"]}     # is it the address this call asked for?
+      status:
+        field: address
+        done: ["{address}"]                                     # is it the address this call asked for?
+        failed_if: {field: label_printed, one_of: ["true"]}     # if not, and this: it is too late
+      decides: true                                             # only this record says "done"
 ```
 
 | The record shows | What the agent gets |
 |---|---|
 | done | the tool's answer and its own status, with the note "it shows that the work is done" |
 | failed | an error, as above |
+| not done, and `failed_if` | an error, with the note that the call may have changed something else and that making it again does not help |
 | neither | 202, with the note that the record does not show it yet. It is looked up again later |
 
 - The look takes only what is left of the tool's `timeout_s`. If the record cannot be read in that time, the call stays open, and the note does not speak of a look.
-- An answer that shows the work costs nothing extra. Neither does a 202: the tool says itself that it takes longer.
+- Without `decides`, an answer that shows the work costs nothing extra. Neither does a 202: the tool says itself that it takes longer.
 - `"{address}"` works in `done` and `failed`. Its value is kept on disk until the call is decided, so it cannot be a `secret_args` argument.
 - A record that shows the wanted state says "done" whoever wrote it. To know about *this* call, look it up by its idempotency key.
 
-Why it is so: [ADR-0054](../adr/0054-a-tools-answer-shows-that-the-work-is-done.md) and [ADR-0055](../adr/0055-the-gateway-looks-before-it-answers.md).
+Why it is so: [ADR-0054](../adr/0054-a-tools-answer-shows-that-the-work-is-done.md), [ADR-0055](../adr/0055-the-gateway-looks-before-it-answers.md) and [ADR-0063](../adr/0063-the-record-the-next-step-reads.md).
+
+#### Which record to ask
+
+The label is printed, and the customer changes the address. The order takes the new one, the parcel goes to the old one. Of 20 such calls, so many were reported as done:
+
+| Set up as | Tool answers `{}` | Tool answers with the order |
+|---|---|---|
+| `answer: order.address`, looks at the order | 20 | 20 |
+| `answer: order.address`, looks at the parcel | 0 | **20** |
+| looks at the parcel, `decides: true` | 0 | 0 |
+
+- **Ask who acts on it next, and what that one reads.** The warehouse reads the parcel, the door reads the badge and not the directory, the payroll run reads the payroll and not the HR form. The gateway cannot find that out. With the wrong record it signs a wrong "done".
+- **The second row is a trap.** The right record is there and nobody looks at it, because the answer already "shows" the work. If the tool writes one record and the next step reads another, set `decides: true`. Then the tool's answer alone is never "done": the record is read first, and if it cannot be read the call stays open.
+- `decides` costs one read of that record per call. An `answer` beside it still counts for its `failed`.
+- With `decides`, through a list, every entry has to show it: an order in two parcels is done when both are. `failed_if` is looked at for each entry by itself, and only after `done`.
+- After a `failed_if` the call counts as failed, and what it counted towards a [total](guardrails.md#how-much-in-a-day) stays counted, because something may have been changed.
+
+**Better still, do not let it out.** What is too late can be refused before anything is changed, with a [fact that is read again](#running-the-gateway) and a constraint. The observer turns the parcel into a list that has the order as long as it can be changed:
+
+```python
+def observe(tool, args, result, session):
+    if tool == "lookup_shipment":
+        still = [args["order_id"]] if result.get("label_printed") is False else []
+        session.facts.setdefault("shipments", {})[args["order_id"]] = {"open_for": still}
+```
+
+```yaml
+# gateway.yaml
+observer: my_shop.hooks:observe
+facts:
+  "shipments.{order_id}.open_for": {tool: lookup_shipment, refresh: before_change}
+# policy.yaml
+tools:
+  lookup_shipment: {labels: [reads_private]}
+  change_address:
+    labels: [changes_state]
+    constraints:
+      - {arg: order_id, op: in, fact: "shipments.{order_id}.open_for", message: the label is printed}
+```
+
+If the parcel cannot be read, the call is refused too. **Keep `decides` as well:** a label printed between the gateway's look and the tool's writing gets through, in 40 of 40 tries that were made so.
+
+#### Does it stay so?
+
+"Done" is true when the gateway looks. An older call can arrive later, and an import at night can write the old value back.
+
+**An older call that is still open.** The customer wants address X, the answer is lost, and the customer now wants Y. As long as nobody knows what became of X, the call for Y is answered with 202 and this note, although the record shows Y:
+
+> The work is done now. Another call that asked for something else in the same record has had no answer yet, and can still arrive and replace it. So it is not certain that it stays like this.
+
+Nothing to set up. It counts for every tool with a `status` that is looked up at the same place, so also for `cancel` and `ship` of one order. After `settle_s` the record decides, and one of the two calls is signed as done.
+
+**A second look.** Say when the record is read once more:
+
+```yaml
+reconcile:
+  tool: lookup_employee
+  args: {employee_id: employee_id}
+  found: id
+  status: {field: iban, done: ["{iban}"]}
+  decides: true
+  look_again_s: 86400        # a day later: after the import of the night, before the salaries
+```
+
+- If the work is not there any more, the gateway signs `no_longer`, and the platform opens the finding [`no_longer_done`](#in-production). The call itself stays done: that was true.
+- If a later call through this gateway changed the same place, there is no look and no alarm.
+- **Choose the time by the next step.** After whatever usually overwrites it, and before what cannot be undone: the salary run, the truck.
+- **Name in `done` every state that follows, too:** `[shipped, delivered]`. With `[shipped]` alone, each parcel that arrives is an alarm.
+- What somebody changes by hand in the back office is an alarm as well, and so is a change through another copy of the gateway. For records where that is common, leave it out.
+- The value it looks for stays on disk until then, in `<spool_dir>/again`. `/health` counts them as `second_looks`.
+- Update the platform before you set this: an older one refuses the receipt.
+
+**What prevents it is the backend.** A change names the version it saw, and the backend refuses it when there is a newer one:
+
+```http
+PUT /employees/E-7/iban
+If-Match: "7"
+
+412 Precondition Failed
+```
+
+Then an old call that arrives late changes nothing, whoever sent it. In a count of 133 orders of events the gateway alone said and signed "done" in 27 while the parcel went elsewhere and nobody heard of it; with both rules in none
+([what was tried](../adr/0064-does-it-stay-so.md#tried)). They notice it. Only the backend can stop it.
 
 ### Work that is done later
 
@@ -467,7 +555,7 @@ What was tried, and why it is built so: [ADR-0051](../adr/0051-work-that-is-done
 
 ### What the platform does with it
 
-The platform shows the outcome beside the call: *took effect (reconciled)* or *no effect
+The platform shows the outcome beside the call: *took effect (reconciled)* or *not done
 (reconciled)* on the gateway's receipts (the API adds `reconciled` to the call) and in an
 execution's receipt table, which reads it when the page is opened. Two reconcile receipts for
 one call that disagree fail `trace_receipt_match` (`reconciliations_differ`). The checks take a
@@ -970,6 +1058,7 @@ like a monitor's:
 | `tool_changed` | high | an MCP server describes a tool otherwise than it was [pinned](#over-mcp). The gateway refuses the tool; the finding clears when it is as pinned again |
 | `bypass_possible` | high | the last [try](#no-way-around-it) found a way around the gateway: a tool whose upstream the agent can connect to and which takes calls without the token, or an address it must not reach. It clears when a later try finds none |
 | `total_reached` | high | calls were refused, or left to a person, because a [total](guardrails.md#how-much-in-a-day) of the policy is used up or cannot be read. One for each total. It clears when none was refused within the period, or the gateway was restarted |
+| `no_longer_done` | high | a call was done, and at the [second look](#does-it-stay-so) the record did not show it any more. One for each tool, and each call is counted once. It does not clear by itself: a person says whether it was meant |
 | `sessions_not_shared` | high | two running copies of a gateway do not name the same shared folder in their checkpoints, so a limit per session holds once per copy ([why](../adr/0041-several-gateways-one-session.md)). Also two gateways of one agent that were registered apart, once a session's calls went through both in the last day or when both have a total of the same name. It clears when they name the same folder, or when only one is left running |
 
 The job `gateway.sweep` checks every gateway every five minutes, at once when a chain event is

@@ -43,7 +43,7 @@ from agentrel_api.modules.gateways.models import (
     ToolReceipt,
     UpstreamKey,
 )
-from agentrel_api.modules.gateways.reconcile import reconciliations
+from agentrel_api.modules.gateways.reconcile import no_longer, reconciliations
 from agentrel_api.modules.identity.models import ApiKey
 from agentrel_api.modules.monitoring import service as monitoring
 
@@ -423,6 +423,7 @@ def list_receipts(
     rows = rows[:limit]
     unknown = [str(x.receipt_id) for x in rows if x.kind == "call" and _outcome_unknown(x.payload)]
     decided = reconciliations(db, [g.id], unknown)
+    undone = no_longer(db, g.id, [str(x.receipt_id) for x in rows if x.kind == "call"])
     return {
         "items": [
             {
@@ -445,6 +446,8 @@ def list_receipts(
                 "envelope": x.envelope,
                 # a call of unknown outcome: what the system of record said became of it
                 "reconciled": _reconciled_out(decided.get(str(x.receipt_id))),
+                # a call that was done: the receipt of the second look that no longer found it so
+                "no_longer": undone.get(str(x.receipt_id)),
             }
             for x in rows
         ],
@@ -701,6 +704,7 @@ def ingest(
     results: list[dict[str, Any]] = []
     traces: dict[str, int] = {}  # trace id: newest seq accepted for it in this batch
     unknown = 0  # calls of unknown outcome accepted in this batch
+    undone = False  # a second look found that work is not there any more
     for i, envelope in enumerate(body.envelopes):
         out: dict[str, Any] = {"index": i}
         try:
@@ -727,6 +731,8 @@ def ingest(
                         and out["status"] == "accepted"
                     ):
                         unknown += 1
+                    if isinstance(m, rc.ReconcileReceipt) and m.outcome == "no_longer":
+                        undone = True
                     if m.context.trace_id:
                         traces[m.context.trace_id] = max(m.seq, traces.get(m.context.trace_id, 0))
         except rc.ReceiptError as exc:
@@ -755,7 +761,7 @@ def ingest(
                 traces[tid] = max(top, traces.get(tid, 0))
     chain = _chain(db, g)
     events = _event_count(db, g)
-    health.queue_after_ingest(db, g, events if events > events_before else 0, chain["gaps"], unknown)
+    health.queue_after_ingest(db, g, events if events > events_before else 0, chain["gaps"], unknown, undone)
     # traces already checked before their receipts arrived are checked again
     monitoring.recheck_after_receipts(db, g.workspace_id, traces, chain=g.verified_seq, source=g.name)
     db.commit()

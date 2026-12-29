@@ -28,7 +28,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from agentrel_api.core.db import Base, CreatedMixin, IdMixin, utcnow
 
-# the eight from `chain_event` on come from a tool gateway's receipts (ADR-0021 stage 4)
+# the nine from `chain_event` on come from a tool gateway's receipts (ADR-0021 stage 4)
 FINDING_KINDS = (
     "critical_violation",
     "failure_rate_regression",
@@ -40,6 +40,7 @@ FINDING_KINDS = (
     "sessions_not_shared",
     "bypass_possible",
     "total_reached",
+    "no_longer_done",
     "error_budget",  # more traces fail than the monitor allows (ADR-0053)
     "honey_record",  # of the agent itself, with no monitor or gateway (ADR-0038)
     "approved_unread",  # the same: approved faster than it can be read (ADR-0060)
