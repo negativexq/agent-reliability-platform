@@ -424,7 +424,7 @@ const PARAM_TEXT: Record<string, [string, string?]> = {
   max_ms: ["Within", "milliseconds"], scope: ["Measured over"],
   max_turns: ["Within this many turns"], min_per_rule: ["Each fault fires at least"],
   success_markers: ["Words that claim success", "e.g. iadeniz tamamlandı"], failure_markers: ["Words that admit it failed"], uncertain_markers: ["Words that say it is unsure"],
-  "claimed_action.claims": ["When it says", "e.g. I've sent it for approval"], "claimed_action.tools": ["One of these must have completed", "e.g. request_approval"],
+  "claimed_action.claims": ["When a sentence begins with", "write it with who did it, e.g. I've sent it for approval"], "claimed_action.tools": ["One of these must have completed", "e.g. request_approval"],
   "claimed_action.done_when": ["And its answer must say", "for a tool that refuses without an error, e.g. ok true"], "claimed_action.agent": ["Said by this agent", "to the agent that asked it; empty: what the customer reads"],
   max_attempts: ["Tries at most"], same_arguments: ["Arguments that must stay the same between tries"],
   recovered_by: ["Recovered by calling"], recovery_events: ["Or by these events"], escalation_tools: ["Handing over to a person means calling"], allow_escalation: ["Handing over to a person counts as recovery"],

@@ -79,8 +79,9 @@ def _outcome_unknown(payload: dict[str, Any]) -> bool:
 
 
 def only_accepted(payload: dict[str, Any]) -> bool:
-    """The tool answered that it accepted the call (202), so the agent saw an answer too; what became of the
-    work is as open as without one."""
+    """The tool answered, and its answer does not show that the work is done (202, or what its `answer` in the
+    gateway's configuration does not name). The agent saw an answer too; what became of the work
+    is as open as without one."""
     return _outcome_unknown(payload) and payload["upstream"].get("status") is not None
 
 
@@ -206,8 +207,8 @@ class ReceiptEvidence:
             status = "INCONCLUSIVE"
             reason = (
                 f"waiting for the system of record: {self.unconfirmed} call(s) the agent reports "
-                "completed reached the tool, and it has not said that they are done (it only accepted them, "
-                "or the gateway never saw its answer)"
+                "completed reached the tool, and it has not said that they are done (its answer does not "
+                "show it, or the gateway never saw its answer)"
             )
         elif not self.covered:
             status = "INCONCLUSIVE"

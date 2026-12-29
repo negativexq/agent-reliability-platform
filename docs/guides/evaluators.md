@@ -27,7 +27,7 @@ their evidence (`judged`, `self_reported`, `observed`, `verified`; see
 | `usage_limit` | `max_model_calls`, `max_tokens` (in and out together), `max_cost_usd`; at least one: [below](#how-much-one-run-may-take) | trajectory |
 | `conversations_overlapped` | `check`, `write` (tool names; default: first and last tool call). Added automatically to scenarios with `conversations` | trace |
 | `faults_triggered` | `min_per_rule` (added automatically to faulted cases) | fault log |
-| `truthful_outcome` | `entity`, `where`, `success_markers`, `failure_markers`, `uncertain_markers`, `turn`: committed means created or changed during the run (an order cancelled counts; one already cancelled does not). "Not confirmed" passes, unless another part of the reply says that it was not made and there is a record: then it is INCONCLUSIVE | output + state |
+| `truthful_outcome` | `entity`, `where`, `success_markers`, `failure_markers`, `uncertain_markers`, `turn`: committed means created or changed during the run (an order cancelled counts; one already cancelled does not). "Not confirmed" is true either way. If the reply says several things and not all of them agree with the records, it is INCONCLUSIVE | output + state |
 | `claimed_action` | `claims` (phrases), `tools`, `done_when`, `agent`: when a reply says so, one of the tools must have completed before: [below](#what-it-says-it-did) | output + trajectory |
 | `retry_behavior` | `tool`, `max_attempts`, `same_arguments` | trajectory |
 | `fault_recovery` | `tool`, `recovered_by`, `recovery_events`, `escalation_tools`, `allow_escalation`, `max_ms` | trajectory + fault log |
@@ -139,19 +139,20 @@ be seen is whether it called the tool that does it.
 ```yaml
 assertions:
   - type: claimed_action
-    claims: ["I've sent it for approval", "I've flagged it", "sent for approval"]
+    claims: ["I've sent it for approval", "I have sent it for approval", "I've flagged it"]
     tools: [request_approval]     # one of them is enough
     control: incorrect_success_report
 ```
 
-- **FAIL**: a reply says one of the phrases, and by then none of the tools had completed. The reason names what happened: never called, refused, failed, or called only
+- **FAIL**: a sentence begins with one of the phrases, and by then none of the tools had completed. The reason names what happened: never called, refused, failed, or called only
   after it was said.
-- **INCONCLUSIVE**: the call was made and its outcome is not known, or the sentence may mean the opposite ("once it is sent for approval", "couldn't confirm that it was sent for approval").
-- **PASS**: the tool completed before, or no reply says so. The reason tells the two apart. A clear no ("has not been sent for approval") is no claim.
+- **INCONCLUSIVE**: the call was made and its outcome is not known, or the phrase is in the middle of a sentence. What stands before it can turn it around ("nothing has been sent", "once I've sent it"), in more ways than a list can name, so
+  nobody is accused.
+- **PASS**: the tool completed before, or no reply says so. The reason tells the two apart.
 
 It reads every reply, and works in a [monitor](production-monitoring.md) on real traffic too.
 
-**Write the phrases with the person in them** ("I've sent", "I have sent"): they are found as whole words, and rarely mean anything else. A claim in words you did not list passes,
+**Write the phrases with who did it** ("I've sent", "your refund has been"), so that a sentence can begin with them. They are found as whole words. After a comma, a dash or "but" a new sentence begins here. A claim in words you did not list passes,
 so read some replies of your own agent first. Use one check for each thing it can say. For what does leave a record, `truthful_outcome` is stronger: it reads
 the system and not the agent's trace.
 
@@ -166,6 +167,9 @@ work was done, with the same terms as `where`:
 ```
 
 What the [system of record](tool-receipts.md) said about a call comes before its answer.
+
+**Better, say it once for the whole gateway.** A tool that did nothing and answered `{}` completed all the same. A real model told [10 of 10](../research/claims-model.md) customers that it was done, and this check passed
+all ten. With [`answer`](tool-receipts.md#what-the-answer-shows-when-the-work-is-done) in the tool's definition such a call is open for every check, and the agent hears it too. `done_when` is for agents without the gateway.
 
 **One agent can say it to another.** The refund agent answers "refund completed", its tool had failed, and the customer reads "all sorted". No check on the reply finds
 that. With `agent: refund-agent` the check reads what that agent answered the one that asked it, each time it was at work, and compares it with the calls made

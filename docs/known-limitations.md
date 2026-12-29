@@ -38,8 +38,9 @@ Stated plainly so nobody mistakes them for features.
   one only under the same `X-Session-Id` and at gateways that share their sessions. A second program that sends an id of its own is past `session_risk`; the gateway warns
   in its log when the token shows who handed the work over. Agents of real frameworks were tried together (LangGraph with the OpenAI Agents SDK, two programs) with a scripted model.
   With one real model and 60 conversations nothing was lost between them ([what came out](research/two-agents-model.md)); other models were not tried.
-- **`truthful_outcome` reads phrases, not meaning.** A false sentence in words that no marker names passes when another one matches. Read some replies of your own agent and add its phrases.
-- **`claimed_action` finds a claim only in the words you list**, and passes when there is none. It asks whether the tool completed, not whether it was for the right order
+- **`truthful_outcome` reads phrases, not meaning.** A false sentence in words that no marker names passes when another one matches. A marker in a
+  sentence that means the opposite can accuse a true reply, when no other marker matches ("Not quite: two of them are cancelled"): it did so in 2 of 80 [conversations](research/claims-model.md). Read some replies of your own agent and add its phrases.
+- **`claimed_action` finds a claim only in the words you list**, and passes when there is none. It fails only where a sentence begins with them; anywhere else it is undecided. It asks whether the tool completed, not whether it was for the right order
   (`tool_called` with `args` does), and reads the agent's own trace. "I've sent both" with one call passes. A tool that says no without an error has done its work, unless
   [`done_when`](guides/evaluators.md#what-it-says-it-did) says what its answer must have.
 - **What a step of a graph decided is not read**, only that it ran ([`node:`](guides/evaluators.md#steps-of-a-graph)). "The reviewer rejected it and it was paid" has no check of its own.
@@ -94,6 +95,9 @@ Stated plainly so nobody mistakes them for features.
 - **Without a `reconcile` lookup a retry can be refused as if nothing had been done**, when the answer to the first try was lost. The
   gateway then knows of the first try only from its answer, and says at most that it may have been carried out. With a lookup the
   agent hears `already_done`.
+- **A tool that answers without doing the work is noticed only if its `answer` is configured** ([ADR-0054](adr/0054-a-tools-answer-shows-that-the-work-is-done.md)). Without it
+  every good answer but a 202 counts as done, also `{}`. The gateway's log names the tools that have none when it starts. A tool whose answer shows nothing has to be changed first.
+  Whether a real model stops saying "done" with it is not measured.
 - **Work that a tool only accepted (202) is followed only if its `reconcile` names the final states**
   ([ADR-0051](adr/0051-work-that-is-done-later.md)). It is looked up by the call's own arguments or by the number in
   the tool's answer, and not through the tasks of MCP. With the number only, a call whose answer was lost cannot be looked up. A final state is final: a refund taken back days later is not seen.

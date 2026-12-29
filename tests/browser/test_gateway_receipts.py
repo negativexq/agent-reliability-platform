@@ -43,7 +43,7 @@ def test_a_call_the_tool_only_accepted_says_so(admin_page, client, api):
     page = admin_page
     page.goto(f"/gateways/{reg['id']}")
     row = page.get_by_role("row").filter(has_text="execute_refund")
-    expect(row).to_contain_text("accepted, not done yet")
+    expect(row).to_contain_text("answered, not shown to be done")
     expect(row).not_to_contain_text("outcome unknown")
 
 

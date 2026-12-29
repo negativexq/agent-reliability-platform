@@ -123,6 +123,12 @@ LABEL_ENVIRONMENT = "org.agentrel.environment"
 RESTART = ["--restart", "unless-stopped"]
 KEEPS_ENDING = 3  # a new container that was started this often again does not work
 PROBE_TOKEN = "AGENTREL_PROBE_TOKEN"  # noqa: S105 - the name of the variable
+# how `docker <kind> ls` writes everything it has, by what `_inspect` is asked for
+LISTED = {
+    "container": ("--all", "--format", "{{.Names}}"),
+    "network": ("--format", "{{.Name}}"),
+    "image": ("--all", "--no-trunc", "--format", "{{.ID}}"),
+}
 SAFE_ID = re.compile(r"^[0-9a-f-]{36}$")
 SAFE_ENV = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 SAFE_VERSION = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.\-+_]{0,63}$")  # the agent version pattern
@@ -263,11 +269,14 @@ class DockerLocalAdapter:
             raise DeployError(f"docker {args[0]} timed out") from exc
 
     def _inspect(self, kind: str, ref: str) -> dict[str, Any] | None:
+        """What the engine knows about it; None when the engine says that there is none."""
         res = self._docker([kind, "inspect", "--format", "{{json .}}", ref])
         if res.returncode != 0:
-            if re.search(r"no such|not found", res.stderr, re.IGNORECASE):
+            # why it failed is only in the words of an error, and "no such file" can also mean that no engine
+            # was reached. The engine's own list says whether there is one
+            listed = self._docker([kind, "ls", *LISTED[kind]])
+            if listed.returncode == 0 and ref not in re.split(r"[,\s]+", listed.stdout):
                 return None
-            # it did not say that there is none: whoever asks must not take it for that
             raise DeployError(f"the Docker engine did not answer: {res.stderr.strip()[:300]}")
         try:
             return json.loads(res.stdout)

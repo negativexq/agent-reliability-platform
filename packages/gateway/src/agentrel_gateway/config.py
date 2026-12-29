@@ -154,12 +154,19 @@ class LookupCodes(_Strict):
 
 
 class AnswerStatus(_Strict):
-    """Where the call's own answer says that the work is done, for a tool that says "accepted" in other words
-    than HTTP 202: a payment API with 200 and `pending`, or an MCP tool, which has no status codes. Every
-    other answer is looked up, so a state the operator forgot is not taken for a yes."""
+    """What a tool's own answer shows when the work is done (ADR-0054). That a tool answered does not say that
+    it did anything. Every answer that shows neither is open, so a state the operator forgot, an empty answer
+    or a renamed field is not taken for a yes."""
 
     field: str = Field(min_length=1)  # `refund.status`; through a list, of every entry
-    done: list[str] = Field(min_length=1)
+    done: list[str] = Field(min_length=1)  # `{address}`: the value the call gave for that argument
+    failed: list[str] = []
+
+    @model_validator(mode="after")
+    def _one_meaning(self) -> "AnswerStatus":
+        if both := set(self.done) & set(self.failed):
+            raise ValueError(f"answer: {sorted(both)} cannot be done and failed")
+        return self
 
 
 class Reconcile(_Strict):
@@ -184,7 +191,6 @@ class Reconcile(_Strict):
     # With it, a call answered with 202 is looked up until the status is a final one
     status: LookupStatus | None = None
     status_code: LookupCodes | None = None  # instead of `found` and `status`
-    answer: AnswerStatus | None = None
 
     @property
     def follows(self) -> bool:
@@ -195,8 +201,6 @@ class Reconcile(_Strict):
     def _final_states(self) -> "Reconcile":
         if (self.found == "") is (self.status_code is None) or (self.status and self.status_code):
             raise ValueError("reconcile: give `found`, with or without `status`, or `status_code`")
-        if self.answer is not None and not self.follows:
-            raise ValueError("reconcile: `answer` needs `status`, or a record that is there would mean done")
         if not self.args and not self.args_from_answer:
             raise ValueError("reconcile: say with `args` or `args_from_answer` what the lookup asks for")
         if both := set(self.args) & set(self.args_from_answer):
@@ -230,6 +234,7 @@ class Route(_Strict):
     # the upstream refuses calls without this gateway's capability token (the operator's declaration)
     enforced: bool = False
     approval: ApprovalLookup | None = None
+    answer: AnswerStatus | None = None
     reconcile: Reconcile | None = None
     # what this lookup answers when there is nothing to find. The operator knows that, the agent
     # does not get to say it: signed into the receipt, or a wrong path would look like an answer
@@ -239,6 +244,8 @@ class Route(_Strict):
     def _only_a_lookup_finds_nothing(self) -> "Route":
         if self.empty_status and self.method != "GET":
             raise ValueError("empty_status is for GET routes: a change that finds nothing did not happen")
+        if self.answer is not None and self.method == "GET":
+            raise ValueError("answer is for tools that change something: a GET route has no work to do")
         return self
 
 
@@ -274,6 +281,7 @@ class McpTool(_Strict):
     secret_args: list[str] = []
     enforced: bool = False  # the server refuses calls without this gateway's capability token
     approval: ApprovalLookup | None = None
+    answer: AnswerStatus | None = None
     reconcile: Reconcile | None = None
 
 
@@ -428,6 +436,11 @@ class GatewayConfig(_Strict):
         for name, spec in every.items():
             if spec.reconcile is None:
                 continue
+            if spec.answer is not None and not spec.reconcile.follows:
+                raise ValueError(
+                    f"tool {name!r}: with `answer`, reconcile needs `status`, or a record that is there "
+                    "would mean done"
+                )
             if spec.reconcile.tool not in every or spec.reconcile.tool == name:
                 raise ValueError(
                     f"tool {name!r}: reconcile lookup {spec.reconcile.tool!r} is not another tool"

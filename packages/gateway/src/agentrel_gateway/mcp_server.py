@@ -44,6 +44,8 @@ RESERVED_META = "io.modelcontextprotocol/"
 ONLY_ACCEPTED = (
     "The tool accepted this call (HTTP 202). It has not said that the work is done, and it can still fail."
 )
+# an empty answer reads like a success too: 10 of 10 (docs/research/claims-model.md, ADR-0054)
+NOT_SHOWN = "The tool answered this call, but its answer does not show that the work is done."
 
 
 def _text(message: str) -> list[types.ContentBlock]:
@@ -57,7 +59,8 @@ def to_result(out: Outcome) -> types.CallToolResult:
         # the server's protocol stamps (its serverInfo, ...) are about the hop behind the gateway:
         # the agent gets the gateway's own
         kept = {k: v for k, v in (out.result.meta or {}).items() if not k.startswith(RESERVED_META)}
-        return out.result.model_copy(update={"meta": {**kept, **(meta or {})} or None})
+        content = [*out.result.content, *(_text(NOT_SHOWN) if out.open else [])]
+        return out.result.model_copy(update={"content": content, "meta": {**kept, **(meta or {})} or None})
     if out.refusal is not None:
         r = out.refusal
         why = f"{r['outcome']} by the tool gateway" + (f" ({r['rule']})" if r.get("rule") else "")
@@ -84,7 +87,7 @@ def to_result(out: Outcome) -> types.CallToolResult:
         structured = parsed if isinstance(parsed, dict) else None
     except ValueError:
         pass
-    said = _text(body) + (_text(ONLY_ACCEPTED) if a.status == 202 else [])
+    said = _text(body) + (_text(NOT_SHOWN if out.open else ONLY_ACCEPTED) if a.status == 202 else [])
     return types.CallToolResult(
         content=said, structured_content=structured, is_error=a.status >= 400, _meta=meta
     )

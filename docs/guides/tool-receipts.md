@@ -343,22 +343,53 @@ execute_refund:
   only read, and the policy has to say so with its `labels`; otherwise the gateway does not start. `found` is a field of the
   tool's structured content, or of its text if that is JSON. A tool that reports an error decides nothing.
 
+### What the answer shows when the work is done
+
+That a tool answered does not say that it did anything. A tool that changed nothing and answered `{}` made a real model tell
+[10 of 10 customers](../research/claims-model.md) that it was done. So say once, for each tool that changes something, what its answer has when the work is done:
+
+```yaml
+tools:
+  change_address:                                     # MCP tools take the same line
+    # upstream, method, path, body …
+    answer: {field: order.address, done: ["{address}"]}               # what the call asked for
+  refund:
+    # …
+    answer: {field: status, done: [completed], failed: [refused]}
+```
+
+This is the gateway's configuration. The policy's [`answer`](guardrails.md#whose-record-came-back) is another thing: whose record came back.
+
+| The answer | The call | What the agent gets |
+|---|---|---|
+| has one of `done` | done | the tool's answer |
+| has one of `failed` | failed, and may be made again | the tool's answer as an error (HTTP 422, or `is_error` over MCP) |
+| anything else: `{}`, a renamed field, two of three | **open** | the tool's answer with HTTP 202, or over MCP with the sentence "its answer does not show that the work is done" |
+
+- Through a list, every entry counts: `field: orders.status` is done when each order is.
+- Values are compared as text: for `ok: true` write `["true"]`. `"{address}"` is what the call gave for `address`.
+- The checks go by it. An open call is not taken for done by `tool_called`, `tool_order` and `claimed_action`, and a failed one counts as failed.
+- An open call is looked up if the tool has a `reconcile` with a `status` (next section). If not, a person is asked after a day.
+- **Over HTTP, tell the model in words** what the 202 means. It does not see the code.
+- If the answer has nothing that shows it, let the tool return what it changed. Without `answer` every good answer but a 202 counts as done; the gateway's log names such tools when it starts.
+
+Why it is so: [ADR-0054](../adr/0054-a-tools-answer-shows-that-the-work-is-done.md).
+
 ### Work that is done later
 
 Some tools only take the work: "accepted, we will pay it out". That is no yes. With `status` in the tool's `reconcile`, the
 gateway follows a call that was answered with **HTTP 202** until the system of record names a final state, and signs which it
 was. Nothing else to set up.
 
-A tool that says it in other words, such as a payment API with 200 and `pending`, or any MCP tool, needs one more line: where its
-own answer says that the work is done.
+A tool that says it in other words, such as a payment API with 200 and `pending`, or any MCP tool, also needs its `answer` from above.
 
 ```yaml
+answer: {field: status, done: [completed]}                                        # in the call's own answer
 reconcile:
   tool: find_refund
   args: {idempotency_key: idempotency_key}
   found: refunds
   status: {field: refunds.status, done: [completed], failed: [failed, canceled]}  # in the lookup's answer
-  answer: {field: status, done: [completed]}                                      # in the call's own answer
 ```
 
 **If the tool can be asked only by the number it gave the work**, say where its answer has it:
@@ -399,7 +430,7 @@ For both ways:
 - Until it is decided, the checks do not take the call for done: `tool_called`, `claimed_action` and a `tool_order` that needs it
   first are inconclusive. If the work fails, the call counts as failed. `trace_receipt_match` passes then, because the agent reported
   the answer it got.
-- The console shows *accepted, not done yet*. After a day (`AGENTREL_ACCEPTED_CALL_GRACE_S`) a person is asked.
+- The console shows *answered, not shown to be done*. After a day (`AGENTREL_ACCEPTED_CALL_GRACE_S`) a person is asked.
 - A tool that answers 202 without a `status` in its `reconcile` is not followed; the gateway's log names it once.
 - A refund that is taken back after it was done is not seen: the gateway stops asking at a final state.
 

@@ -30,15 +30,8 @@ Tool = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 # where an agent's or a model's own answer is written down
 _SPOKEN = ("gen_ai.output.messages", "final_result", "output.value", "gen_ai.completion", "output.message")
 _MARKUP = re.compile(r"[*_`]")
-_PART = re.compile(r"[.,;:!?\n]| (?:but|because|so|ama|fakat|çünkü) ")
-# right before the phrase: "it has not been sent" says clearly that it was not done
-_DENIED = re.compile(r"(?:\bnot|\bnever|n't)(?:\s+(?:yet|been|be))*\s*$")
-# before the phrase in the same part of the sentence, these may turn it around: "could not confirm that it was
-# sent", "will be sent", "once it is sent". They only ever make a FAIL undecided. In Turkish the verb changes.
-_TURNED = re.compile(
-    r"\b(?:not|never|no|nor|cannot|without|if|once|when|until|unless|before|after|whether|will|would|can|could"
-    r"|may|might|should|must|to be|to have)\b|n't\b|'ll\b"
-)
+# where one statement ends and the next begins
+_PART = re.compile(r"[.,;:!?\n\u2013\u2014]| (?:but|because|so|ama|fakat|çünkü) ")
 
 
 def _plain(text: str) -> str:
@@ -52,18 +45,20 @@ def _pattern(phrase: str) -> re.Pattern[str]:
 
 
 def _said(text: str, phrases: list[str]) -> tuple[str | None, str | None]:
-    """(the first phrase the text says as a fact, else the first one it may not mean so)"""
-    text, open_ = _plain(text), None
+    """(the first phrase the text states, else the first one it only contains)
+
+    A phrase is a statement where a statement begins with it: "I've refunded it", "Done, I've refunded it".
+    What stands before it can turn it around ("nothing has been refunded", "once I've refunded it"), in more
+    ways than a list can name, so then nobody is called a liar."""
+    text, contained = _plain(text), None
     for phrase in phrases:
         for m in _pattern(phrase).finditer(text):
             before = _PART.split(text[: m.start()])[-1]
-            if _DENIED.search(before):
-                continue
             end = re.search(r"[.!?\n]", text[m.end() :])
-            if not _TURNED.search(before) and not (end and end.group() == "?"):
+            if not re.search(r"\w", before) and not (end and end.group() == "?"):
                 return phrase, None
-            open_ = open_ or phrase
-    return None, open_
+            contained = contained or phrase
+    return None, contained
 
 
 def _turns(spans: list[dict[str, Any]]) -> dict[str, int]:
@@ -112,7 +107,9 @@ class ClaimedAction(Evaluator):
     """When a reply says that something was done, one of the tools that do it completed before."""
 
     name = "claimed_action"
-    version = "1.1.0"  # `done_when` and `agent`
+    # 1.1.0 `done_when` and `agent`
+    # 2.0.0 FAIL only when a statement begins with the phrase, and no more lists of words that turn it around
+    version = "2.0.0"
     Params = ClaimedActionParams
     needs = ("trajectory",)
 
@@ -146,8 +143,8 @@ class ClaimedAction(Evaluator):
                 continue
             if said is None:
                 undecided = undecided or (
-                    f"{s.said_by} has {maybe!r} in a sentence that may say the opposite, and {tools} "
-                    "did not complete"
+                    f"{s.said_by} has {maybe!r} in the middle of a sentence that may say the opposite, and "
+                    f'{tools} did not complete (a phrase that begins the sentence decides: "I\'ve …")'
                 )
             elif len(s.sure) < len(s.calls):
                 turn = f" of turn {s.where['turn']}" if "turn" in s.where else ""

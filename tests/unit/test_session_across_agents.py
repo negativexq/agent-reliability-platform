@@ -170,11 +170,13 @@ async def test_a_hand_over_without_the_session_is_said_once(team, caplog):
     await look(gw, "team-11")
     chain = {"X-Subject-Token": token(act={"sub": MAILER, "act": {"sub": ACTOR}})}
     with caplog.at_level(logging.WARNING, "agentrel_gateway"):
+        caplog.clear()  # what it says when it starts is about its tools
         await send(gw, "team-11", **chain)
         assert not caplog.records  # the same session: nothing to say
         assert await refused(gw, "team-13", "get_refund_policy") is None
         await send(gw, "team-13", **chain)  # the first one did call here, and there is nothing to pass on
         gw, _ = team(open_to_all)
+        caplog.clear()
         await send(gw, "team-11", **chain)  # nor after a restart
         assert not caplog.records
         for _ in range(2):

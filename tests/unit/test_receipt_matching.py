@@ -560,11 +560,11 @@ def test_work_the_tool_only_accepted_waits_and_a_failure_later_is_no_contradicti
     spans, receipts = two_calls()
     receipts[1]["payload"].update(receipt_id="r-2", upstream={"status": 202, "unknown": True})
     ev = match_receipts(TRACE, spans, {}, receipts)
-    assert ev.result().status == "INCONCLUSIVE" and "only accepted" in ev.result().reason
+    assert ev.result().status == "INCONCLUSIVE" and "does not show it" in ev.result().reason
     assert {r["tool"]: r["accepted"] for r in ev.rows} == {"lookup_order": False, "execute_refund": True}
     assert ev.accepted == {"2" * 16} and ev.result().evidence["accepted"] == ["2" * 16]
     r = refund_called(spans, ev.reconciled, ev.accepted)
-    assert r.status == "INCONCLUSIVE" and "accepted" in r.reason
+    assert r.status == "INCONCLUSIVE" and "whether the work was done" in r.reason
     done = match_receipts(TRACE, spans, {}, [*receipts, reconcile(4, "r-2", "committed")])
     assert done.result().status == "PASS"
     assert refund_called(spans, done.reconciled, done.accepted).status == "PASS"
@@ -606,7 +606,7 @@ def test_every_check_reads_what_became_of_a_call_the_agent_reports_completed():
         needs = {"trajectory": True}
         return EvaluationContext(TRACE, ["Your refund has been paid."], spans, needs, reconciled=said)
 
-    claim = ClaimedActionParams(claims=["has been paid"], tools=["execute_refund"])
+    claim = ClaimedActionParams(claims=["your refund has been paid"], tools=["execute_refund"])
     order = OrderParams(before="lookup_order", after="execute_refund")
     for outcome, status in ((None, "PASS"), ("committed", "PASS"), ("not_committed", "FAIL")):
         assert ClaimedAction().evaluate(ctx(outcome), claim).status == status, outcome
@@ -647,7 +647,7 @@ def test_until_it_is_decided_no_check_takes_accepted_work_for_done():
             accepted=set(accepted),
         )
 
-    claim = ClaimedActionParams(claims=["has been paid"], tools=["execute_refund"])
+    claim = ClaimedActionParams(claims=["your refund has been paid"], tools=["execute_refund"])
     called = ToolCalledParams(tool="execute_refund")
     mail = OrderParams(before="execute_refund", after="send_mail")
     for outcome, verdicts in (

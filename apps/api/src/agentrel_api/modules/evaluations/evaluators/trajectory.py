@@ -153,7 +153,7 @@ class ToolCalled(_Traj):
         settled = [c for c in matching if not (c.open and c.status == "completed")]
         if matching and not settled:
             return self.inconclusive(
-                f"{p.tool} was accepted, and whether it was done is not known yet",
+                f"{p.tool} was answered, and whether the work was done is not known yet",
                 span_id=matching[0].span_id,
                 trace_id=ctx.trace_id,
             )
@@ -433,8 +433,8 @@ class ToolOrder(_Traj):
                 )
         if accepted:
             return self.inconclusive(
-                f"the tool had only accepted {p.before} by then: whether it was done before {p.after} "
-                "is not known",
+                f"the answer to {p.before} did not show that the work was done: whether it was before "
+                f"{p.after} is not known",
                 trace_id=ctx.trace_id,
                 span_id=accepted,
             )

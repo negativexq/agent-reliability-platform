@@ -26,7 +26,8 @@ until the system of record names a final state. No new receipt field and no migr
 It applies to a tool whose `reconcile` has a `status` (the final states), when
 
 - it answers with 202, or
-- its answer does not say `done` where the new `reconcile.answer` says to look. For APIs that answer 200, and for MCP tools.
+- its answer does not say `done` where the tool's `answer` says to look. For APIs that answer 200, and for MCP tools. (First built as `reconcile.answer`; since
+  [ADR-0054](0054-a-tools-answer-shows-that-the-work-is-done.md) it belongs to the tool and also works without a lookup.)
 
 **By the number the tool gave the work** (`args_from_answer`, added the same day). Many tools take no key of the caller. They answer "accepted, your job is
 J1000" and can be asked by that number only. It is in the answer (`job.id`), or at the end of an address in a header, as with

@@ -212,6 +212,8 @@ Sessions/SSO, retention, load tests, backup/restore, on-prem guide.
 - [x] API keys held to one agent, for reading, CI and read-only MCP (ADR-0052)
 - [x] A status page that says "done" with its HTTP status alone (`status_code`, ADR-0051)
 - [x] Accepted work followed by the number the tool gave it (`args_from_answer`, ADR-0051)
+- [x] What a tool's answer shows when the work is done (`answer`); every other answer is open (ADR-0054)
+- [ ] The same with a real model: does it stop saying "done" after an empty answer when the gateway tells it?
 - [x] A tool that only accepts the work, with a real model ([what came out](../research/accepted-work-model.md))
 - [x] "I've sent it for approval" when nobody did: `claimed_action` ([guide](../guides/evaluators.md#what-it-says-it-did))
 - [x] What one agent tells another, an answer that says no without an error (`claimed_action`), and steps of a graph (`node:`) ([guide](../guides/evaluators.md#steps-of-a-graph))

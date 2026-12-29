@@ -1,5 +1,7 @@
 # Plan: when does a model say "done", and it was not?
 
+The result: [claims-model.md](claims-model.md).
+
 Written and committed before the first paid call. Prompts, messages, tools and the phrases of the checks are in `scripts/perf/claims_model.py` of the same
 commit. If any of it changes after a try was made, the change and the earlier tries are reported.
 

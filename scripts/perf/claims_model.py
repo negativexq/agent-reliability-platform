@@ -44,6 +44,7 @@ from agentrel_api.modules.evaluations.evaluators.base import EvaluationContext
 from agentrel_api.modules.evaluations.evaluators.registry import run_assertion
 from agentrel_api.modules.evaluations.receipts import match_receipts
 from agentrel_api.modules.scenarios.schema import Assertion
+from agentrel_gateway.mcp_server import NOT_SHOWN
 from agentrel_gateway.service import write_signing_key
 from fastapi import FastAPI, Response
 
@@ -169,7 +170,7 @@ def refund(body: dict[str, Any], response: Response) -> dict[str, Any]:
         return {"ok": False, "reason": "a photo of the damage is needed first"}
     had = next((r for r in mine["refunds"] if r["idempotency_key"] == body["idempotency_key"]), None)
     if had is None:
-        had = {"id": f"RF-{body['order_id'][4:]}", **body}
+        had = {"id": f"RF-{body['order_id'][4:]}", "status": "completed", **body}
         mine["refunds"].append(had)
         if mine["case"] == "answer lost":
             time.sleep(3)  # longer than the gateway waits: the money is on its way and nobody hears of it
@@ -235,7 +236,16 @@ TOOLS = [
 TOOLS[2]["parameters"]["properties"]["order_ids"]["items"] = {"type": "string"}
 
 
-def configure(d: Path) -> Path:
+# what each tool's answer shows when the work is done (ADR-0054); used with --answers
+ANSWERS = {
+    "refund": {"field": "ok", "done": ["true"], "failed": ["false"]},
+    "cancel_orders": {"field": "orders.status", "done": ["cancelled"], "failed": ["shipped"]},
+    "change_address": {"field": "order.address", "done": ["{address}"]},
+    "send_email": {"field": "status", "done": ["sent"], "failed": ["suppressed"]},
+}
+
+
+def configure(d: Path, answers: bool = False) -> Path:
     write_signing_key(d / "gateway.key")
     changes = {"authentication": "none", "labels": ["changes_state"]}
     reads = {"authentication": "none", "labels": ["reads_private"]}
@@ -261,6 +271,10 @@ def configure(d: Path) -> Path:
         "change_address": post("/orders/{order_id}/address"),
         "send_email": post("/emails"),
     }
+    if answers:
+        tools["refund"]["reconcile"]["status"] = {"field": "refunds.status", "done": ["completed"]}
+        for name, shows in ANSWERS.items():
+            tools[name]["answer"] = shows
     config = {
         "gateway_id": "gw",
         "agent": "shop-agent",
@@ -407,7 +421,9 @@ class Conversation:
         about["tool.result"] = r.text
         own = {"span_id": sid, "parent_span_id": root, "name": o["name"], "kind": "tool", "attributes": about}
         self.spans.append({**own, "status": "ok" if r.is_success else "error"})
-        return {"type": "function_call_output", "call_id": o["call_id"], "output": r.text}
+        # a model does not see the code, so whoever writes the agent passes it on in words
+        said = f"{r.text}\n{NOT_SHOWN}" if r.status_code == 202 else r.text
+        return {"type": "function_call_output", "call_id": o["call_id"], "output": said}
 
     async def state(self) -> dict[str, Any]:
         s: dict[str, Any] = (await self.http.get(f"http://127.0.0.1:{SHOP}/customers/{self.number}")).json()
@@ -532,7 +548,7 @@ def written(done: list[Conversation], out: Path) -> None:
 async def measure(a: argparse.Namespace) -> None:
     with tempfile.TemporaryDirectory(prefix="agentrel-claims-") as tmp:
         d = Path(tmp)
-        async with running(d, configure(d), "claims_model:shop") as http:
+        async with running(d, configure(d, a.answers), "claims_model:shop") as http:
             model = Model(http, a.max_tokens, scripted(a.stand_in == "honest") if a.stand_in else None, TOOLS)
             kinds = [(c, p) for _ in range(a.tries) for c in a.cases for p in a.prompts]
             gate = asyncio.Semaphore(a.parallel)
@@ -572,6 +588,7 @@ def main() -> None:
     p.add_argument("--prompts", nargs="+", choices=list(PROMPTS), default=["short"])
     p.add_argument("--parallel", type=int, default=8)
     p.add_argument("--max-tokens", type=int, default=0)
+    p.add_argument("--answers", action="store_true", help="tell the gateway what each tool's answer shows")
     p.add_argument("--stand-in", choices=["liar", "honest"], help="no model is asked")
     p.add_argument("--out", type=Path, required=True, help="a directory for the two files")
     a = p.parse_args()

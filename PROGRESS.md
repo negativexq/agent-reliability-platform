@@ -1,6 +1,6 @@
 # PROGRESS
 
-_Last updated: 2026-12-24_
+_Last updated: 2026-12-29_
 
 ## Current phase
 
@@ -1797,6 +1797,13 @@ missed or misread: a sub-agent that tells its caller "refund completed" after it
 graph that goes round six times. `claimed_action` takes `agent` and `done_when`, and `required_event`, `forbidden_event` and `tool_order` know steps (`node:review`). Real LangGraph graphs showed one
 more: a review that waits for a person is written down as "ok". It is now undecided. Still open: "both refunds are done" when one was, and a
 payment after the reviewer said no. 17 of 17 planted faults in the code were caught.
+
+**When does a model say "done", and it was not?** ([report](docs/research/claims-model.md)). Eleven requests, 120 conversations with a real model. When a tool changed nothing and answered `{}`, the
+model told 10 of 10 customers that it was done; in the other 100 conversations no reply was false. Two sentences in the prompt: 0 of 10. It showed that nowhere did we say what "done"
+means. Now a tool's definition says what its answer shows when the work is done (`answer`, [ADR-0054](docs/adr/0054-a-tools-answer-shows-that-the-work-is-done.md)); every other answer is open for the agent, the receipt
+and the checks. `claimed_action` 2.0.0 and `truthful_outcome` 1.6.0 lost their lists of words that turn a sentence around, and a Docker deployment no longer reads "no such file" as "no such container". 29 of 29 planted faults were caught. Open: whether a
+real model stops saying "done" with it.
+All experiments are now on [one page](docs/research/README.md).
 
 ## Next recommended step
 

@@ -32,7 +32,7 @@ from collections import deque
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
 from functools import cache, partial
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import quote, unquote, urlsplit
 from uuid import UUID, uuid4
 
@@ -55,6 +55,7 @@ from agentrel_guardrails.engine import UNKNOWN_TENANT, place
 from agentrel_guardrails.policy import TAINTS, ToolPolicy
 from agentrel_guardrails.tokens import IssuerKey
 from agentrel_guardrails.tokens import issue as issue_token
+from agentrel_guardrails.values import same_as
 from agentrel_guardrails.vault import Signer, SignerUnavailable, VaultSigner
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
@@ -270,6 +271,8 @@ class Outcome:
     answer: Answer | None = None
     result: types.CallToolResult | None = None
     headers: Mapping[str, str] = field(default_factory=httpx.Headers)  # the upstream's; not passed on
+    # nothing in a good answer shows that the work is done. Not set when the tool itself said 202
+    open: bool = False
 
     def http(self) -> Answer:
         if self.error is not None:
@@ -280,7 +283,8 @@ class Outcome:
             a = self.answer
         else:
             assert self.result is not None  # an MCP tool's result, as MCP gives it
-            a = _json_body(200, result_json(self.result), **{"x-agentrel-protocol": "mcp"})
+            status = 202 if self.open else 200
+            a = _json_body(status, result_json(self.result), **{"x-agentrel-protocol": "mcp"})
         if self.receipt_id:
             a.headers.update(
                 {"x-agentrel-receipt": self.receipt_id, "x-agentrel-decision": str(self.decision)}
@@ -314,6 +318,8 @@ def _result_payload(result: types.CallToolResult) -> Any:
 STOPPED = "receipts cannot be written"
 ALREADY_DONE = "already done, and not again now: an earlier call with this idempotency key was carried out"
 ACCEPTED = "the tool accepted the call and has not said that it is done: the system of record is asked"
+NOT_SHOWN = "the tool's answer does not show that the work is done"
+NOT_DONE = "the tool's answer says that it did not do it"
 NO_SIGNER = "receipts cannot be signed right now"
 # calls looked up at the same time: with 8 they were done no sooner, and other calls waited longer
 LOOKUPS = 4
@@ -522,11 +528,14 @@ class ToolGateway:
             for p, s in self.config.facts.items()
             if s.refresh == "before_change" or "refresh" in s.model_fields_set
         ]
+        by_any_answer = []
         for name, t in self.engine.policy.tools.items():
             spec = specs.get(name)
             changes = t.acts() or (t.labels is None and isinstance(spec, Route) and spec.method != "GET")
             compared = {c.fact for c in t.conditions() if c.fact}
             old = sorted(f for f in compared if not any(_under(p, f) for p in settled))
+            if spec is not None and changes and spec.answer is None:
+                by_any_answer.append(name)
             if spec is not None and changes and old:
                 log.warning(
                     "%s changes something and is decided with %s as the session read it first, however long "
@@ -534,6 +543,12 @@ class ToolGateway:
                     name,
                     ", ".join(old),
                 )
+        if by_any_answer:
+            log.warning(
+                "any good answer counts as done work for %s, also an empty one: say with `answer` what it "
+                "has when the work is done",
+                ", ".join(sorted(by_any_answer)),
+            )
 
     def _only_reads(self, what: str, tool: str) -> None:
         """The gateway calls it by itself. A route's method says what it does; of an MCP tool only the policy
@@ -1607,10 +1622,18 @@ class ToolGateway:
                     )
                 up = receipt["upstream"]
                 went_well = 200 <= (up["status"] or 0) < 300 and not up.get("tool_error")
-                accepted = went_well and self._only_accepted(tool, spec, done, up["status"])
-                if accepted and spec is not None and spec.reconcile and spec.reconcile.follows:
+                says = self._says(tool, spec, done, up["status"], arguments) if went_well else None
+                accepted = says == "open"
+                follows = spec is not None and spec.reconcile is not None and spec.reconcile.follows
+                if accepted and spec is not None and (follows or spec.answer is not None):
                     up["unknown"] = True  # with a status beside it: answered, and what became of it is open
-                    receipt["reason"] = "; ".join(filter(None, [receipt["reason"], ACCEPTED]))[:1000]
+                    why = ACCEPTED if follows else NOT_SHOWN
+                    receipt["reason"] = "; ".join(filter(None, [receipt["reason"], why]))[:1000]
+                elif says == "failed":
+                    up["tool_error"], went_well = True, False
+                    receipt["reason"] = "; ".join(filter(None, [receipt["reason"], NOT_DONE]))[:1000]
+                if says is not None:
+                    done = _in_plain_codes(done, says)
                 if lookup is not None:
                     lookup = self._with_the_answers(tool, lookup, done if accepted else None)
                 if once and went_well:
@@ -1753,22 +1776,30 @@ class ToolGateway:
             self._observe(tool, arguments, payload, session)
         return Outcome(result=result)
 
-    def _only_accepted(self, tool: str, spec: Route | McpTool | None, done: Outcome, status: int) -> bool:
-        """Whether a good answer says no more than that the work will be done: HTTP 202, or what the tool's
-        `reconcile.answer` does not name as done."""
-        reconcile = spec.reconcile if spec else None
-        accepted = status == 202
-        if not accepted and reconcile is not None and (says := reconcile.answer) is not None:
-            said = _values(_payload(done), says.field.split("."))
-            accepted = not said or any(s not in says.done for s in said)
-        if accepted and (reconcile is None or not reconcile.follows) and tool not in self._not_followed:
+    def _says(
+        self, tool: str, spec: Route | McpTool | None, done: Outcome, status: int, arguments: dict[str, Any]
+    ) -> Literal["done", "failed", "open"]:
+        """What a good answer says about the work. Without the tool's `answer` only HTTP 202 is known to say
+        that it is not done yet."""
+        reconcile, shows = (spec.reconcile, spec.answer) if spec else (None, None)
+        if status != 202:
+            if shows is None:
+                return "done"
+            said = _values(_payload(done), shows.field.split("."))
+            if said and all(any(_is(s, d, arguments) for d in shows.done) for s in said):
+                return "done"
+            if said and all(any(_is(s, f, arguments) for f in shows.failed) for s in said):
+                return "failed"
+            return "open"
+        followed = shows is not None or (reconcile is not None and reconcile.follows)
+        if not followed and tool not in self._not_followed:
             self._not_followed.add(tool)
             log.warning(
                 "%s answers that it accepted a call (202). What becomes of it is not looked up: give it a "
                 "`reconcile` with a `status`",
                 tool,
             )
-        return accepted
+        return "open"
 
     def _with_the_answers(
         self, tool: str, lookup: dict[str, Any], done: Outcome | None
@@ -2014,6 +2045,27 @@ def _values(data: Any, keys: list[str]) -> list[Any]:
         # a configuration names states as text; some APIs answer with `done: true` or a number
         return [json.dumps(data) if isinstance(data, bool | int) else data]
     return _values(data.get(keys[0]), keys[1:]) if isinstance(data, dict) else [None]
+
+
+def _is(said: Any, wanted: str, arguments: dict[str, Any]) -> bool:
+    """Whether an answer's value is the one the configuration names: a text, or `{argument}` of the call."""
+    if (m := PLACEHOLDER.fullmatch(wanted)) is None:
+        return bool(said == wanted)
+    asked = _values(arguments.get(m[1]), [])
+    return said is not None and len(asked) == 1 and bool(same_as(asked[0]) == same_as(said))  # 5 is 5.0
+
+
+def _in_plain_codes(done: Outcome, says: Literal["done", "failed", "open"]) -> Outcome:
+    """The agent gets the tool's answer with a code that says what it means: 202 for work that is not shown to
+    be done, 422 for work that the tool refused. MCP has an error flag for the second."""
+    if says == "done" or (done.answer is not None and done.answer.status == 202):
+        return done
+    if done.answer is not None:
+        done.answer.status = 202 if says == "open" else 422
+    elif done.result is not None and says == "failed":
+        done.result = done.result.model_copy(update={"is_error": True})
+    done.open = says == "open"
+    return done
 
 
 def _at(facts: dict[str, Any], keys: list[str]) -> Any:

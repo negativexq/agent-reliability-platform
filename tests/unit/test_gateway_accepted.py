@@ -69,7 +69,7 @@ async def accepted(env, sid: str, answer: httpx.Response | None = None, tools=No
 
 def says_done(*done: str, field: str = "status") -> dict:
     tools = with_status()
-    tools["execute_refund"]["reconcile"]["answer"] = {"field": field, "done": list(done)}
+    tools["execute_refund"]["answer"] = {"field": field, "done": list(done)}
     return tools
 
 
@@ -282,7 +282,8 @@ async def test_a_stop_before_the_receipt_does_not_forget_that_it_was_accepted(en
 @run
 async def test_the_answer_can_say_it_in_its_own_words(env, answer, open_):  # noqa: F811
     gw, _, a = await accepted(env, "acc-5", answer, says_done("completed"))
-    assert a.status == answer.status_code
+    assert a.status == (202 if open_ else answer.status_code)  # whatever the tool called it (ADR-0054)
+    assert a.body == answer.content and last(gw)["upstream"]["status"] == answer.status_code
     assert bool(last(gw)["upstream"].get("unknown")) is open_
     assert gw.health()["unresolved"] == (1 if open_ else 0)
 
@@ -329,14 +330,14 @@ async def test_an_mcp_tool_says_it_in_its_result(env, done, open_):  # noqa: F81
             "args": {"idempotency_key": "query"},
             "found": "refunds",
             "status": {"field": "refunds.status", "done": ["completed"]},
-            "answer": {"field": "documents.id", "done": done},
-        }
+        },
+        "answer": {"field": "documents.id", "done": done},
     }
     gw, _ = make(env, mcp_servers=servers)
     await start(gw, "acc-9", look=False)
     bank = Bank(gw, later())
     a = await call(gw, "acc-9", "search_knowledge_base", {"query": "iade kosullari"})
-    assert a.status == 200, a.body
+    assert a.status == (202 if open_ else 200), a.body
     up = last(gw)["upstream"]
     assert (up["status"], bool(up.get("unknown"))) == (200, open_), a.body
     if open_:
@@ -347,7 +348,7 @@ async def test_an_mcp_tool_says_it_in_its_result(env, done, open_):  # noqa: F81
 def test_an_answer_needs_the_final_states_of_the_lookup(env):  # noqa: F811
     tools = says_done("completed")
     del tools["execute_refund"]["reconcile"]["status"]
-    with pytest.raises((ConfigError, ValueError), match="`answer` needs `status`"):
+    with pytest.raises((ConfigError, ValueError), match="with `answer`, reconcile needs `status`"):
         make(env, tools=tools)
     with pytest.raises((ConfigError, ValueError), match="done"):
         make(env, tools=says_done())

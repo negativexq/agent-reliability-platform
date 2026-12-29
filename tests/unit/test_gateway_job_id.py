@@ -145,11 +145,10 @@ async def test_an_mcp_tool_gives_the_number_in_its_result(env):  # noqa: F811
         "args_from_answer": {"id": "task"},
         "found": "task",
         "status": {"field": "state", "done": ["paid"]},
-        "answer": {"field": "state", "done": ["paid"]},
     }
-    gw, server = payouts(env, lookup=lookup)
+    gw, server = payouts(env, lookup=lookup, answer={"field": "state", "done": ["paid"]})
     server.answer = Later.serve.__get__(server)
-    assert (await gw.call("pay_out", PAY, headers("pay"))).status == 200
+    assert (await gw.call("pay_out", PAY, headers("pay"))).status == 202
     assert last(gw)["upstream"]["unknown"] is True
     assert (await gw.reconcile())["committed"] == 1 and server.finds == [{"id": "7"}]
 
