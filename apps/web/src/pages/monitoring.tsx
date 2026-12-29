@@ -8,7 +8,7 @@ import { AssertionCard, slugify, titleOf } from "../components/ScenarioForm";
 import { Badge, Button, cx, DataTable, Dialog, ErrorState, FilterChips, Input, Json, KV, LoadMore, PageHeader, Panel, Query, Select, Stat, Status, Textarea } from "../components/ui";
 import { api, post } from "../lib/api";
 import { controlLabel, evaluatorLabel } from "../lib/evaluators";
-import { ago, dt, pct, short } from "../lib/format";
+import { ago, dt, pct, short, span } from "../lib/format";
 import { usePaged } from "../lib/paging";
 import { withParam } from "../lib/useTab";
 import { MetricChart, type MetricSeries } from "../components/MetricChart";
@@ -465,7 +465,7 @@ function FailingChecks({ checks, title }: { checks?: Record<string, number>; tit
 
 const FINDING_FILTERS = ["live", "open", "acknowledged", "resolved", "all"] as const;
 const FINDING_LABEL: Record<string, string> = { live: "Needs action", open: "Open", acknowledged: "Acknowledged", resolved: "Resolved", all: "All" };
-const KIND_LABEL: Record<string, string> = { critical_violation: "Critical check failed", failure_rate_regression: "Failure rate rose", error_budget: "Too many failures", chain_event: "Receipt chain broken", receipt_gap: "Receipts missing", checkpoint_missing: "Gateway is silent", outcome_unknown: "Calls of unknown outcome", tool_changed: "Tool not as pinned", sessions_not_shared: "Sessions not shared", bypass_possible: "Way around the gateway", total_reached: "Total used up", honey_record: "Honey record seen" };
+const KIND_LABEL: Record<string, string> = { critical_violation: "Critical check failed", failure_rate_regression: "Failure rate rose", error_budget: "Too many failures", chain_event: "Receipt chain broken", receipt_gap: "Receipts missing", checkpoint_missing: "Gateway is silent", outcome_unknown: "Calls of unknown outcome", tool_changed: "Tool not as pinned", sessions_not_shared: "Sessions not shared", bypass_possible: "Way around the gateway", total_reached: "Total used up", honey_record: "Honey record seen", approved_unread: "Approved unread" };
 
 export function FindingsPage() {
   const [params, setParams] = useSearchParams();
@@ -475,7 +475,7 @@ export function FindingsPage() {
     <>
       <PageHeader
         title="Findings"
-        subtitle="What production showed: a critical check that failed, a failure rate that rose beyond chance, a tool gateway's receipt chain that is broken, incomplete or silent, a tool whose definition changed, or a honey record that somebody touched."
+        subtitle="What production showed: a critical check that failed, a failure rate that rose beyond chance, a tool gateway's receipt chain that is broken, incomplete or silent, a tool whose definition changed, a honey record that somebody touched, or approvals given faster than anybody can read."
         actions={<FilterChips label="Status" options={FINDING_FILTERS} value={status} onChange={(s) => setParams(s === "live" ? {} : { status: s }, { replace: true })} render={(s) => FINDING_LABEL[s]} />}
       />
       <Panel pad={false}>
@@ -494,7 +494,7 @@ export function FindingsPage() {
                     </div>
                   ),
                 },
-                { header: "Count", accessorKey: "occurrences", meta: { width: "5.5rem", hideBelow: "md" }, cell: ({ row }) => <span className="tabular-nums" title={row.original.gateway ? "events or missing receipts" : row.original.kind === "honey_record" ? "traces it was seen in" : "failed traces"}>{row.original.occurrences}</span> },
+                { header: "Count", accessorKey: "occurrences", meta: { width: "5.5rem", hideBelow: "md" }, cell: ({ row }) => <span className="tabular-nums" title={row.original.gateway ? "events or missing receipts" : row.original.kind === "honey_record" ? "traces it was seen in" : row.original.kind === "approved_unread" ? "approvals too fast to read" : "failed traces"}>{row.original.occurrences}</span> },
                 { header: "Status", accessorKey: "status", meta: { width: "8rem" }, cell: (c) => <Badge tone={c.getValue() === "open" ? "fail" : c.getValue() === "acknowledged" ? "warn" : "neutral"}>{FINDING_LABEL[c.getValue()]}</Badge> },
                 { header: "Last seen", accessorKey: "last_seen_at", meta: { width: "7rem", hideBelow: "md" }, cell: (c) => <span className="whitespace-nowrap text-muted" title={dt(c.getValue())}>{ago(c.getValue())}</span> },
               ]} />
@@ -597,6 +597,20 @@ function HoneyEvidence({ ev }: { ev: any }) {
   );
 }
 
+function UnreadEvidence({ ev }: { ev: any }) {
+  return (
+    <Panel title="How they were approved">
+      <p className="mb-3 text-[12.5px] text-muted">A person was asked because the action needs one. Between one decision and the next there was less time than it takes to read what was new in the request. Then the rule is met, but it may protect nothing.</p>
+      <KV items={[
+        ["Within a day", <span className="tabular-nums">{ev.approved} approved, {ev.unread} of them too fast to read</span>],
+        ["Typical time", <span className="tabular-nums">at most {span(ev.median_s)}</span>],
+        ["Approved by", ev.people === 1 ? "one person" : `${ev.people} people`],
+        ["Counted until", dt(ev.until)],
+      ]} />
+    </Panel>
+  );
+}
+
 export function FindingDetail() {
   const { id = "" } = useParams();
   const q = useQuery({ queryKey: ["finding", id], queryFn: () => api(`/findings/${id}`) });
@@ -678,7 +692,8 @@ export function FindingDetail() {
                 )}
                 {f.gateway && <GatewayEvidence f={f} />}
                 {f.kind === "honey_record" && <HoneyEvidence ev={ev} />}
-                {!f.gateway && f.kind !== "honey_record" && <Panel pad={false} title={`Failed traces (${f.occurrences})`} description={f.occurrences > f.trace_ids.length ? `The latest ${f.trace_ids.length} are kept` : undefined}>
+                {f.kind === "approved_unread" && <UnreadEvidence ev={ev} />}
+                {!f.gateway && f.kind !== "honey_record" && f.kind !== "approved_unread" && <Panel pad={false} title={`Failed traces (${f.occurrences})`} description={f.occurrences > f.trace_ids.length ? `The latest ${f.trace_ids.length} are kept` : undefined}>
                   <p className="border-b border-line px-3 py-2 text-[12.5px] text-muted">Make a regression test from one: it replays the conversation before every release, so this failure cannot ship again.</p>
                   <ul className="divide-y divide-line">
                     {[...f.trace_ids].reverse().map((t: string) => (
@@ -720,6 +735,13 @@ export function FindingDetail() {
                       <li>If the search was too wide, narrow the tool or its policy. If somebody told the agent to look, treat it as an attack.</li>
                       {f.evidence?.reached?.includes("memory") && <li>Delete it from the agent's memory: a later conversation can find it there.</li>}
                       <li>Once the value has left your systems, plant a new one. Resolve the finding with what you found.</li>
+                    </ol>
+                  ) : f.kind === "approved_unread" ? (
+                    <ol className="list-decimal space-y-1.5 pl-4 text-[12.5px] text-muted">
+                      <li>Look at <Link className="text-info hover:underline" to="/approvals?tab=pace">how requests are decided</Link>: which action it is, and whether it is ever rejected.</li>
+                      <li>Ask the people who approved. Several requests read together and then decided look the same from here.</li>
+                      <li>If the rule asks about too much, let it ask about less: a higher amount, only people outside, a total for the day instead.</li>
+                      <li>Open a few of those that were approved and check them again. Then resolve the finding.</li>
                     </ol>
                   ) : f.kind === "tool_changed" && f.gateway ? (
                     <ol className="list-decimal space-y-1.5 pl-4 text-[12.5px] text-muted">

@@ -3,7 +3,7 @@ from typing import Any
 from uuid import UUID
 
 from agentrel_guardrails.approvals import APPROVAL_STATES
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String, Text
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -20,6 +20,8 @@ class ApprovalRequest(IdMixin, CreatedMixin, Base):
     __table_args__ = (
         CheckConstraint(f"state IN {APPROVAL_STATES}", name="state_valid"),
         Index("ix_approval_requests_ws_state", "workspace_id", "state", "created_at"),
+        Index("ix_approval_requests_person", "workspace_id", "decided_by", "decided_at"),
+        Index("ix_approval_requests_decided", "workspace_id", "decided_at"),
     )
     workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
     agent_id: Mapped[UUID | None] = mapped_column(ForeignKey("agents.id", ondelete="SET NULL"))
@@ -36,5 +38,8 @@ class ApprovalRequest(IdMixin, CreatedMixin, Base):
     decided_by: Mapped[str | None] = mapped_column(String(320))
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     decision_comment: Mapped[str | None] = mapped_column(Text)
+    # how long the person had for it at most, and how many words were new to them (approvals.pace)
+    had_ms: Mapped[int | None] = mapped_column(BigInteger)
+    new_words: Mapped[int | None] = mapped_column(Integer)
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     consumed_ref: Mapped[str | None] = mapped_column(String(200))

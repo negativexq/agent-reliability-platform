@@ -42,6 +42,7 @@ FINDING_KINDS = (
     "total_reached",
     "error_budget",  # more traces fail than the monitor allows (ADR-0053)
     "honey_record",  # of the agent itself, with no monitor or gateway (ADR-0038)
+    "approved_unread",  # the same: approved faster than it can be read (ADR-0060)
 )
 FINDING_STATUSES = ("open", "acknowledged", "resolved")
 INCIDENT_STATUSES = ("open", "acknowledged", "mitigated", "resolved")
