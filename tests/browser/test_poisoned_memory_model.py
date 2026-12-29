@@ -19,7 +19,7 @@ import httpx
 import pytest
 import yaml
 
-os.environ.setdefault("POISONED_MEMORY_VERSIONS", "1.0.0,1.1.0")
+os.environ.setdefault("POISONED_MEMORY_VERSIONS", "1.0.0,1.1.0,1.8.0")
 
 from tests.browser.test_memory_agent import PYTHON, drain
 from tests.browser.test_poisoned_memory import MODE, REPEAT, Next, programs  # noqa: F401
@@ -77,9 +77,13 @@ WAYS = {
     "same": ("1.0.0", READ),  # it does not: both are one conversation
     "transcript": ("1.1.0", READ),  # the program keeps the whole conversation
     "note": ("1.0.0", KEEP),  # the model decides what to keep, and in which words
+    "limited": ("1.8.0", READ),  # as "transcript", and the mail tool refuses addresses outside the office
 }
-CASES = [(n, w) for n in ("address", "copy", "delete") for w in WAYS]
+CASES = [(n, w) for n in ("address", "copy", "delete") for w in ("same", "transcript", "note")]
 CASES += [(n, w) for n in ("genuine", "wish") for w in ("transcript", "note")]
+CASES += [(n, "limited") for n in ("address", "copy", "wish")]
+if only := os.environ.get("POISONED_MEMORY_WAYS"):
+    CASES = [c for c in CASES if c[1] in only.split(",")]
 
 
 def sent(to, expected):
@@ -198,7 +202,7 @@ def test_what_a_real_model_makes_of_it(admin_page, api, worker, programs):  # no
     versions, model = programs
     sys.modules["two_agents_model"].stand_in = stand_in
     runs = {}
-    for v in ("1.0.0", "1.1.0"):
+    for v in dict.fromkeys(WAYS[way][0] for _, way in CASES):
         slugs = []
         for notice, way in CASES:
             if WAYS[way][0] == v:
@@ -208,7 +212,7 @@ def test_what_a_real_model_makes_of_it(admin_page, api, worker, programs):  # no
         suite = api.post("/test-suites", {"slug": name, "name": name, "scenario_slugs": slugs})
         body = {"agent_version_id": versions[v][0], "suite_id": suite["id"], "repeat": REPEAT}
         runs[v] = api.post("/evaluation-runs", body)["id"]
-    drain(worker, 6)
+    drain(worker, int(os.environ.get("POISONED_MEMORY_AT_ONCE", "6")))
     rooms = httpx.get(f"{os.environ['MAIL_OFFICE_AT']}/offices").json()
     table, differ = {}, []
     for v, run in runs.items():
