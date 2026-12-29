@@ -22,7 +22,12 @@ from agentrel_api.modules.agents.service import ensure_active
 from agentrel_api.modules.audit.service import record
 from agentrel_api.modules.datasets.models import Dataset, DatasetItem, DatasetVersion
 from agentrel_api.modules.deployments.service import retarget_adapter_config, target_still_serving
-from agentrel_api.modules.evaluations.cases import apply_faults, case_from_item, case_from_scenario
+from agentrel_api.modules.evaluations.cases import (
+    apply_faults,
+    case_from_item,
+    case_from_scenario,
+    in_each_wording,
+)
 from agentrel_api.modules.evaluations.engine import ExecutionOutcome, derive_status, execute_case
 from agentrel_api.modules.evaluations.evaluators.registry import (
     EVALUATORS,
@@ -39,6 +44,7 @@ from agentrel_api.modules.evaluations.models import (
     ScenarioExecution,
 )
 from agentrel_api.modules.evaluations.receipts import ReceiptEvidence, match_receipts
+from agentrel_api.modules.evaluations.variation import variation
 from agentrel_api.modules.gateways.models import Gateway, ToolReceipt
 from agentrel_api.modules.gateways.stops import active_stop
 from agentrel_api.modules.integrations.concurrency import execution_slot
@@ -228,7 +234,9 @@ def handle_start(job: ClaimedJob) -> None:
         rows = []
         for case in cases:
             repeat = int(override or case.get("execution", {}).get("repeat", 1))
-            for i in range(repeat):
+            # as written first, so that `repeat_index` 0 is the case as written
+            tries = [c for c in in_each_wording(case) for _ in range(repeat)]
+            for i, said in enumerate(tries):
                 rows.append(
                     {
                         "run_id": run.id,
@@ -240,7 +248,7 @@ def handle_start(job: ClaimedJob) -> None:
                         "category": case["category"],
                         "severity": case["severity"],
                         "tags": case["tags"],
-                        "case_snapshot": case,
+                        "case_snapshot": said,
                         "repeat_index": i,
                         "status": "queued",
                         "attempt": 0,
@@ -802,11 +810,22 @@ def on_start_exhausted(job: ClaimedJob, error: str) -> None:
             run.status, run.error, run.finished_at = "failed", error[:2000], utcnow()
 
 
-def run_metrics(db: Session, run_ids: list[UUID]) -> dict[str, Any]:
+def run_metrics(db: Session, run_ids: list[UUID], *, compare_tries: bool = False) -> dict[str, Any]:
+    """`compare_tries` adds how far the tries differ (`variation`). That is for the run's own summary,
+    worked out once when it ends: no rule reads it, and it compares every pair of tries."""
     execs = db.scalars(select(ScenarioExecution).where(ScenarioExecution.run_id.in_(run_ids))).all()
     results = db.scalars(select(EvaluationResult).where(EvaluationResult.run_id.in_(run_ids))).all()
     traces = [(e.workspace_id, e.trace_id) for e in execs if e.trace_id]
-    return aggregate(list(execs), list(results), trace_gaps(db, traces), trace_costs(db, traces))
+    gaps, usage = trace_gaps(db, traces), trace_costs(db, traces)
+    metrics = aggregate(list(execs), list(results), gaps, usage)
+    if compare_tries:
+        counted = [e for e in execs if e.status != "cancelled"]
+        run, cases = variation(counted, gaps, usage, tool_steps(db, traces))
+        if run:
+            metrics["variation"] = run
+        for c in metrics["per_case"]:
+            c.update(cases[c["case_key"]])
+    return metrics
 
 
 def trace_costs(db: Session, traces: list[tuple[UUID, str]]) -> dict[str, dict[str, Any]]:
@@ -840,6 +859,38 @@ def trace_costs(db: Session, traces: list[tuple[UUID, str]]) -> dict[str, dict[s
         if span.trace_id in out:
             out[span.trace_id]["unpriced_models"].append(span.model)
     return out
+
+
+def tool_steps(db: Session, traces: list[tuple[UUID, str]]) -> dict[str, tuple[str, ...]]:
+    """The tools each execution trace shows as called, in order, by trace id. Calls that one step
+    made at the same time have no order between them: they are listed by name, so that which of them
+    started a moment earlier does not look like another way of working."""
+    calls: dict[str, list[Any]] = {t: [] for _, t in traces}
+    if traces:
+        name = func.coalesce(Span.attributes["tool.name"].astext, Span.name).label("tool")
+        for row in db.execute(
+            select(Span.trace_id, Span.parent_span_id, Span.start_time, Span.end_time, name)
+            .where(tuple_(Span.workspace_id, Span.trace_id).in_(traces), Span.kind == "tool")
+            .order_by(Span.start_time, Span.span_id)
+        ):
+            calls[row.trace_id].append(row)
+    return {t: in_order(rows) for t, rows in calls.items() if rows}
+
+
+def in_order(calls: list[Any]) -> tuple[str, ...]:
+    """Names of tool calls given by start time. See `tool_steps`."""
+    together: dict[str | None, tuple[Any, Any]] = {}  # parent -> start and end of its calls under way
+    placed = []
+    for c in calls:
+        end = c.end_time or c.start_time
+        start, until = together.get(c.parent_span_id, (None, None))
+        if until is not None and c.start_time < until:
+            until = max(until, end)
+        else:
+            start, until = c.start_time, end
+        together[c.parent_span_id] = (start, until)
+        placed.append((start, c.tool))
+    return tuple(tool for _, tool in sorted(placed))
 
 
 def trace_gaps(db: Session, traces: list[tuple[UUID, str]]) -> dict[str, str]:
@@ -876,7 +927,7 @@ def handle_finalize(job: ClaimedJob) -> None:
         run = db.get(EvaluationRun, run_id, with_for_update=True)
         if run is None or run.status in ("completed", "cancelled", "failed"):
             return
-        metrics = run_metrics(db, [run_id])
+        metrics = run_metrics(db, [run_id], compare_tries=True)
         if metrics["terminal"] < metrics["total"]:
             return  # not done yet; a later execution will enqueue finalize again
         from agentrel_api.modules.security import service as security

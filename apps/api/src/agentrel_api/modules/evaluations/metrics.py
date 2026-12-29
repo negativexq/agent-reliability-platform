@@ -194,7 +194,12 @@ def aggregate(
             schema_total += 1
             schema_pass += r.status == "PASS"
 
-    repeats = [c["conclusive"] for c in per_case.values()]  # one without a verdict repeats nothing
+    # One without a verdict repeats nothing, and neither does one with other words
+    verdicts_of: dict[tuple[str, str | None], int] = defaultdict(int)
+    for e in counted:
+        wording = (getattr(e, "case_snapshot", None) or {}).get("wording")
+        verdicts_of[e.case_key, wording] += e.status in ("passed", "failed")
+    repeats = list(verdicts_of.values())
     verdicts = [(c["conclusive_passed"], c["conclusive"]) for c in per_case.values()]
     most = max((n for _, n in verdicts), default=0)
     return {

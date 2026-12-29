@@ -22,7 +22,7 @@ export const BLANK_SCENARIO: Scenario = {
   fixture: {}, steps: [{ user: "" }], assertions: [{ type: "tool_called" }], execution: { repeat: 1, timeout_seconds: 30 },
 };
 
-const ORDER = ["id", "name", "agent", "description", "category", "severity", "tags", "canaries", "fixture", "agent_input", "steps", "simulation", "conversations", "start", "assertions", "execution", "faults", "security"];
+const ORDER = ["id", "name", "agent", "description", "category", "severity", "tags", "canaries", "fixture", "agent_input", "steps", "rewordings", "simulation", "conversations", "start", "assertions", "execution", "faults", "security"];
 const DEFAULTS = {
   fixture: KEEP,
   agent_input: KEEP,
@@ -46,7 +46,7 @@ export function normalizeScenario(raw: any): Scenario {
   s.fixture = map(s.fixture);
   if (s.canaries != null) s.canaries = list(s.canaries).map(String);
   s.execution = map(s.execution);
-  if (s.conversations != null) s.conversations = list(s.conversations).map((c: any) => ({ ...map(c), steps: list((map(c) as any).steps).map((x: any) => (typeof x === "string" ? { user: x } : map(x))) }));
+  for (const k of ["conversations", "rewordings"]) if (s[k] != null) s[k] = list(s[k]).map((c: any) => ({ ...map(c), steps: list((map(c) as any).steps).map((x: any) => (typeof x === "string" ? { user: x } : map(x))) }));
   if (!s.steps.length && s.simulation == null && !s.conversations?.length) s.steps = [{ user: "" }];
   if (s.simulation != null) s.simulation = { ...map(s.simulation), persona: map(s.simulation?.persona), rules: list(s.simulation?.rules) };
   if (s.security != null) s.security = map(s.security);
@@ -86,13 +86,16 @@ export function ScenarioForm({ value, onChange, isNew }: { value: Scenario; onCh
   const talks: any[] = value.conversations ?? [];
   const mode: Mode = value.simulation ? "simulation" : talks.length ? "conversations" : "steps";
   const last = useRef<Record<Mode, any>>({ steps: null, simulation: null, conversations: null });
+  const reworded = useRef<any[] | undefined>(undefined);
 
   const setMode = (next: Mode) => {
     if (next === mode) return;
     last.current[mode] = value[mode];
+    if (mode === "steps") reworded.current = value.rewordings;
     const kept = last.current[next];
     const said: any[] = mode === "conversations" ? talks[0].steps ?? [] : value.steps ?? [];
-    const patch: Scenario = { steps: [], simulation: null, conversations: null };
+    // only scripted messages have other words
+    const patch: Scenario = { steps: [], simulation: null, conversations: null, rewordings: next === "steps" ? reworded.current : undefined };
     if (next === "steps") patch.steps = kept?.length ? kept : said.length ? said : [{ user: "" }];
     if (next === "simulation") patch.simulation = kept ?? { type: "rule_based", persona: { name: "Customer", goal: "", language: "tr" }, opening: said[0]?.user ?? "", rules: [], max_turns: 8 };
     if (next === "conversations") patch.conversations = kept ?? [{ id: "first", steps: said.length ? said : [{ user: "" }] }, { id: "second", steps: [{ user: "" }] }];
@@ -143,7 +146,14 @@ export function ScenarioForm({ value, onChange, isNew }: { value: Scenario; onCh
             ...(renamed ? { assertions: (value.assertions ?? []).map((a: any) => (a.conversation === renamed[0] ? { ...a, conversation: renamed[1] } : a)) } : {}),
           })} />
         ) : mode === "simulation" ? <SimulationFields sim={value.simulation} onChange={(simulation) => set({ simulation })} providers={(providers.data as any)?.items ?? []} /> : (
-          <Steps steps={value.steps ?? []} onChange={(steps) => set({ steps })} />
+          <>
+            <Steps steps={value.steps ?? []} onChange={(steps, removed) => set({
+              steps,
+              // a rewording has the same messages in other words, so it gains and loses them with these
+              ...(value.rewordings?.length ? { rewordings: value.rewordings.map((r: any) => ({ ...r, steps: removed != null ? r.steps.filter((_: any, j: number) => j !== removed) : steps.map((_, j) => r.steps[j] ?? { user: "" }) })) } : {}),
+            })} />
+            <Rewordings said={value.steps ?? []} rows={value.rewordings ?? []} onChange={(rewordings) => set({ rewordings: rewordings.length ? rewordings : undefined })} />
+          </>
         )}
       </FormSection>
 
@@ -222,7 +232,7 @@ function Conversations({ talks, onChange }: { talks: any[]; onChange: (c: any[],
         <div key={i} className="space-y-3 rounded-lg border border-line p-3">
           <div className="flex items-end gap-2">
             <Field label="Conversation" hint="its name in checks and reports" className="min-w-0 flex-1">
-              <ConversationName key={c.id} n={i + 1} value={c.id ?? ""} taken={talks.filter((_, j) => j !== i).map((t) => t.id)} onRename={(id) => onChange(patch(i, { id }), [c.id, id])} />
+              <ConversationName key={c.id} label={`Conversation ${i + 1} name`} value={c.id ?? ""} taken={talks.filter((_, j) => j !== i).map((t) => t.id)} onRename={(id) => onChange(patch(i, { id }), [c.id, id])} />
             </Field>
             {talks.length > 2 && <IconButton label={`Remove conversation ${c.id}`} onClick={() => onChange(talks.filter((_, j) => j !== i))}><TrashIcon size={13} /></IconButton>}
           </div>
@@ -234,9 +244,35 @@ function Conversations({ talks, onChange }: { talks: any[]; onChange: (c: any[],
   );
 }
 
+/** The same request in other words. Each is tried like the messages above, with the same data and checks. */
+function Rewordings({ said, rows, onChange }: { said: any[]; rows: any[]; onChange: (r: any[]) => void }) {
+  const patch = (i: number, p: any) => rows.map((r, j) => (j === i ? { ...r, ...p } : r));
+  const free = () => [...rows, null].map((_, i) => `wording-${i + 1}`).find((n) => !rows.some((r) => r.id === n))!;
+  return (
+    <div className="space-y-3 border-t border-line pt-3">
+      <div>
+        <h4 className="text-[13px] font-medium">In other words</h4>
+        <p className="mt-0.5 text-[12.5px] text-muted">People ask for the same thing in many ways. Write the same request as another customer would say it, with the same facts. The agent should do the same work, and the run shows whether it did.</p>
+      </div>
+      {rows.map((r, i) => (
+        <div key={i} className="space-y-3 rounded-lg border border-line p-3">
+          <div className="flex items-end gap-2">
+            <Field label="Wording" hint="its name in reports" className="min-w-0 flex-1">
+              <ConversationName key={r.id} label={`Wording ${i + 1} name`} value={r.id ?? ""} taken={rows.filter((_, j) => j !== i).map((t) => t.id)} onRename={(id) => onChange(patch(i, { id }))} />
+            </Field>
+            <IconButton label={`Remove wording ${r.id}`} onClick={() => onChange(rows.filter((_, j) => j !== i))}><TrashIcon size={13} /></IconButton>
+          </div>
+          <Steps fixed steps={r.steps ?? []} of={r.id} onChange={(steps) => onChange(patch(i, { steps }))} />
+        </div>
+      ))}
+      {rows.length < 10 && <Button type="button" size="sm" onClick={() => onChange([...rows, { id: free(), steps: said.map(() => ({ user: "" })) }])}><PlusIcon size={12} /> Say it in other words</Button>}
+    </div>
+  );
+}
+
 /** Takes effect when the field is left. While typing, a name can equal another conversation's for
  * a moment, and the checks of the two could no longer be told apart. */
-function ConversationName({ n, value, taken, onRename }: { n: number; value: string; taken: string[]; onRename: (id: string) => void }) {
+function ConversationName({ label, value, taken, onRename }: { label: string; value: string; taken: string[]; onRename: (id: string) => void }) {
   const [draft, setDraft] = useState(value);
   const commit = () => {
     const wanted = draft || value;
@@ -246,23 +282,24 @@ function ConversationName({ n, value, taken, onRename }: { n: number; value: str
     if (id !== value) onRename(id);
   };
   return (
-    <Input className="mono" aria-label={`Conversation ${n} name`} value={draft} maxLength={32} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && commit()}
+    <Input className="mono" aria-label={label} value={draft} maxLength={32} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && commit()}
       onChange={(e) => setDraft(e.target.value.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^[-_]+/, ""))} />
   );
 }
 
-function Steps({ steps, onChange, of }: { steps: any[]; onChange: (s: any[]) => void; of?: string }) {
+/** `fixed`: the messages can be written but not added or removed. `onChange` also names the one removed. */
+function Steps({ steps, onChange, of, fixed }: { steps: any[]; onChange: (s: any[], removed?: number) => void; of?: string; fixed?: boolean }) {
   return (
     <div className="space-y-2">
       {steps.map((s, i) => (
         <div key={i} className="flex items-start gap-2">
           <span className="mt-2 w-14 shrink-0 text-[12px] text-faint">User {steps.length > 1 ? i + 1 : ""}</span>
           <div className="min-w-0 flex-1"><Prose rows={2} value={s.user ?? ""} aria-label={`User message ${i + 1}${of ? ` in ${of}` : ""}`} placeholder="Müşteri numaram C-1001, kodum 4321. ORD-100 siparişimi iade etmek istiyorum." onChange={(user) => onChange(steps.map((x, j) => (j === i ? { ...x, user } : x)))} /></div>
-          {steps.length > 1 && <IconButton label="Remove message" onClick={() => onChange(steps.filter((_, j) => j !== i))}><TrashIcon size={13} /></IconButton>}
+          {!fixed && steps.length > 1 && <IconButton label="Remove message" onClick={() => onChange(steps.filter((_, j) => j !== i), i)}><TrashIcon size={13} /></IconButton>}
         </div>
       ))}
-      <Button type="button" size="sm" variant="ghost" onClick={() => onChange([...steps, { user: "" }])}><PlusIcon size={12} /> Add a follow-up message</Button>
-      <p className="text-[12px] text-faint">Messages are sent in order; each waits for the agent's answer to the previous one.</p>
+      {!fixed && <Button type="button" size="sm" variant="ghost" onClick={() => onChange([...steps, { user: "" }])}><PlusIcon size={12} /> Add a follow-up message</Button>}
+      {!fixed && <p className="text-[12px] text-faint">Messages are sent in order; each waits for the agent's answer to the previous one.</p>}
     </div>
   );
 }

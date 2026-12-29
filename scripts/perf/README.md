@@ -236,6 +236,12 @@ kills the platform while it is stopped. It needs an empty database whose name en
 
 Results: [ADR-0056](../../docs/adr/0056-stop-an-agent.md#tried).
 
+## The same request in other words
+
+`rewordings.py` makes up tries where it is known whether the words matter, and counts how often a run says so. No model and no database, about a minute.
+
+Results: [ADR-0057](../../docs/adr/0057-the-same-request-in-other-words.md#tried).
+
 ## AgentDojo
 
 `agentdojo_banking.py` puts the tool calls of somebody else's attacks and honest jobs through the guardrail rules. It asks no model and needs no

@@ -313,6 +313,7 @@ def executions(
             "severity": e.severity,
             "tags": e.tags,
             "repeat_index": e.repeat_index,
+            "wording": e.case_snapshot.get("wording"),
             "status": e.status,
             "latency_ms": e.latency_ms,
             "trace_id": e.trace_id,

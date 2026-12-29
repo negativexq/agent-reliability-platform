@@ -57,7 +57,8 @@ release:
   (C(passed, k) / C(verdicts, k)), averaged over scenarios. It is `FAIL` below `min`. An agent
   that passes 93% of tries can still fail one try in three on a few scenarios, and pass^3 shows
   that. Every scenario needs at least k verdicts, or the rule is `MISSING_EVIDENCE` and names
-  the short scenarios; `k` cannot exceed `evidence.minimum_repeats`. Runs evaluated before
+  the short scenarios; `k` cannot exceed `evidence.minimum_repeats`, which is counted for each wording of a
+  scenario ([rewordings](scenario-yaml.md#the-same-request-in-other-words)). Runs evaluated before
   verdict counts existed give `MISSING_EVIDENCE` until re-run.
 - `category_success_rate` takes `lower_bound_min` too (Wilson). Before 2026-12-04 the value was
   accepted but not enforced.

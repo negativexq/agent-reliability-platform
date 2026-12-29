@@ -590,10 +590,13 @@ def run_suite(db: Session, run_id: UUID) -> dict[str, Any] | None:
     if not rows:
         return None
     asked = ScenarioExecution.case_snapshot["execution"]["repeat"].as_integer()
+    wording = ScenarioExecution.case_snapshot["wording"].astext
+    # each wording is asked to be tried that often
     ran = (
         select(ScenarioExecution.case_key)
+        .distinct()
         .where(ScenarioExecution.run_id == run_id, ScenarioExecution.scenario_version_id.is_not(None))
-        .group_by(ScenarioExecution.case_key)
+        .group_by(ScenarioExecution.case_key, wording)
         .having(func.count() < func.coalesce(func.max(asked), 1))
     )
     less = db.scalar(select(func.count()).select_from(ran.subquery())) or 0

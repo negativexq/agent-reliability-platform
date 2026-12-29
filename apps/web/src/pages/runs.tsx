@@ -20,6 +20,7 @@ import { RescoreButton } from "../components/RescoreDialog";
 import { ago, bytes, diffState, dt, ms, pct, short } from "../lib/format";
 import { ExecutionFaults, faultText, MutationDialog, ResiliencePanel } from "./chaos";
 import { JudgeEvidence } from "./judges";
+import { VariationPanel, WordingResults } from "../components/Variation";
 import { useTab, withParam } from "../lib/useTab";
 
 const ACTIVE = new Set(["queued", "running", "cancelling"]);
@@ -207,7 +208,7 @@ export function RunDetail() {
                 tone={cancelled ? undefined : ts.rate === 1 ? "pass" : ts.rate != null && ts.rate < 0.95 ? "fail" : undefined} />
               {kAll && !cancelled && (
                 <Stat label={`Passes all ${kAll.k} tries`} value={pct(kAll.value)}
-                  hint={`pass^${kAll.k} over ${kAll.scenarios} scenarios · ` + passK.filter((p) => p.k < kAll.k).map((p) => `pass^${p.k} ${pct(p.value, 0)}`).join(" · ")}
+                  hint={[`pass^${kAll.k} over ${kAll.scenarios} scenarios`, ...passK.filter((p) => p.k < kAll.k).slice(0, 3).map((p) => `pass^${p.k} ${pct(p.value, 0)}`)].join(" · ")}
                   tone={kAll.value === 1 ? "pass" : kAll.value < 0.9 ? "fail" : undefined} />
               )}
               <Stat label="Critical failures" value={s.critical_failures ?? "—"} tone={s.critical_failures ? "fail" : s.critical_failures === 0 ? "pass" : undefined} hint="cannot be averaged away" />
@@ -219,6 +220,7 @@ export function RunDetail() {
               <Stat label="Evidence" value={<span className="flex gap-1.5 text-sm">{s.traces_complete != null && <Badge tone={s.traces_complete ? "pass" : "warn"}>traces</Badge>}{s.state_verified != null && <Badge tone={s.state_verified ? "pass" : "warn"}>state</Badge>}</span>} hint={`min repeats: ${s.min_repeats ?? "—"}`} />
             </div>
             <div className="mb-4"><Progress counts={r.progress} total={r.total_executions} /></div>
+            {s.variation && <VariationPanel v={s.variation} />}
             {s.resilience && <ResiliencePanel r={s.resilience} />}
             {Object.keys(s.semantic ?? {}).length > 0 && (
               <Panel title="Semantic quality (LLM judges)" className="mb-4">
@@ -260,7 +262,7 @@ export function RunDetail() {
                         selected={(e: any) => e.id === selected}
                         onRowClick={(e: any) => setParams((p) => withParam(p, "execution", e.id))}
                         columns={[
-                          { header: "Scenario", accessorKey: "case_name", cell: ({ row }) => <div className="min-w-0"><div className="line-clamp-2 whitespace-normal [overflow-wrap:anywhere]" title={row.original.case_name}>{row.original.case_name}</div><div className="mono truncate text-faint">{row.original.case_key}#{row.original.repeat_index}</div></div> },
+                          { header: "Scenario", accessorKey: "case_name", cell: ({ row }) => <div className="min-w-0"><div className="line-clamp-2 whitespace-normal [overflow-wrap:anywhere]" title={row.original.case_name}>{row.original.case_name}</div><div className="mono truncate text-faint">{row.original.case_key}#{row.original.repeat_index}{row.original.wording && ` · ${row.original.wording}`}</div></div> },
                           { header: "Severity", meta: { width: "7rem" }, accessorKey: "severity", cell: (c) => <Status value={c.getValue()} slot="md" /> },
                           { header: "Status", meta: { width: "8rem" }, accessorKey: "status", cell: (c) => <Status value={c.getValue()} slot="lg" /> },
                           { header: "Failures", id: "f", cell: ({ row }) => {
@@ -285,7 +287,7 @@ export function RunDetail() {
             {tab === "cases" && (
               <Panel pad={false}>
                 <DataTable<any> data={s.per_case ?? []} empty={active ? "Available when the run finishes" : "No data"} columns={[
-                  { header: "Scenario", accessorKey: "name", cell: ({ row }) => <div className="min-w-0"><div className="truncate" title={row.original.name}>{row.original.name}</div><div className="truncate text-[11.5px] text-faint"><span className="mono">{row.original.case_key}</span>{row.original.category ? ` · ${row.original.category}` : ""}</div></div> },
+                  { header: "Scenario", accessorKey: "name", cell: ({ row }) => <div className="min-w-0"><div className="truncate" title={row.original.name}>{row.original.name}</div><div className="truncate text-[11.5px] text-faint"><span className="mono">{row.original.case_key}</span>{row.original.category ? ` · ${row.original.category}` : ""}</div><WordingResults rows={row.original.wordings} v={row.original.variation} /></div> },
                   { header: "Severity", accessorKey: "severity", meta: { width: "8rem" }, cell: (c) => <Status value={c.getValue()} slot="md" /> },
                   { header: "Samples", accessorKey: "n", meta: { width: "6rem" }, cell: ({ row }) => <span className="tabular-nums" title={row.original.conclusive != null ? `${row.original.conclusive} with a verdict` : undefined}>{row.original.n}</span> },
                   { header: "Observed pass rate", accessorKey: "rate", meta: { width: "10.5rem" }, cell: (c) => <span className={cx("tabular-nums", c.getValue() === 1 ? "text-pass" : "text-fail")}>{pct(c.getValue())}</span> },
@@ -453,7 +455,7 @@ function ExecutionPanel({ id, onClose }: { id: string; onClose: () => void }) {
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <div className="font-medium">{e.case_name}</div>
-                  <div className="mono text-faint">{e.case_key}#{e.repeat_index} · attempt {e.attempt}</div>
+                  <div className="mono text-faint">{e.case_key}#{e.repeat_index}{e.case.wording && ` · ${e.case.wording}`} · attempt {e.attempt}</div>
                 </div>
                 <div className="flex items-center gap-2">
                   <Status value={e.status} />

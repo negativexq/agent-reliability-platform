@@ -255,6 +255,27 @@ def _xml(text: object) -> str:
     return _NOT_XML.sub("\ufffd", str(text))
 
 
+def _try_name(e: dict[str, Any]) -> str:
+    wording = f" ({e['wording']})" if e.get("wording") else ""
+    return f"{e['case_key']}#{e['repeat_index']}{wording}"
+
+
+def _in_other_words(run: dict[str, Any]) -> list[str]:
+    """How the run went with the other words for its scenarios' requests (ADR-0057)."""
+    said = (((run.get("summary") or {}).get("variation")) or {}).get("rewordings")
+    if not said:
+        return []
+    a, b = said["as_written"], said["in_other_words"]
+    lines = [
+        f"  the same request in other words: {b['passed']} of {b['conclusive']} passed "
+        f"(as written: {a['passed']} of {a['conclusive']})"
+    ]
+    return lines + [
+        f"      passed as written, not as {m['wording']}: {m['case_key']} {m['passed']} of {m['conclusive']}"
+        for m in said["only_in_other_words"]
+    ]
+
+
 def junit_xml(run: dict[str, Any], executions: list[dict[str, Any]]) -> str:
     suite = ElementTree.Element(
         "testsuite",
@@ -268,7 +289,7 @@ def junit_xml(run: dict[str, Any], executions: list[dict[str, Any]]) -> str:
             suite,
             "testcase",
             classname=_xml(e["category"]),
-            name=_xml(f"{e['case_key']}#{e['repeat_index']}"),
+            name=_xml(_try_name(e)),
             time=f"{(e.get('latency_ms') or 0) / 1000:.3f}",
         )
         if e["status"] == "failed":
@@ -384,8 +405,9 @@ def test_run(
     ]
     for e in execs:
         if e["status"] != "passed":
-            human.append(f"  {e['status'].upper():12} {e['case_key']}#{e['repeat_index']}")
+            human.append(f"  {e['status'].upper():12} {_try_name(e)}")
             human += [f"      {f}" for f in e["failures"][:3]]
+    human += _in_other_words(run)
     out({"run": run, "executions": execs}, "\n".join(human))
     if run["status"] != "completed" or p.get("error"):
         raise typer.Exit(EXIT_ERROR)
