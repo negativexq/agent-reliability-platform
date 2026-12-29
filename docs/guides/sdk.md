@@ -53,7 +53,8 @@ register the same token on the platform as a secret reference.
 
 ## Tracing
 
-- `trace.span(name, kind, **attrs)`: generic span (`llm`, `retrieval`, `internal`, …); `.set(**attrs)`.
+- `trace.span(name, kind, **attrs)`: generic span (`llm`, `retrieval`, `memory`, `plan`, `internal`, …); `.set(**attrs)`.
+  For `memory` give `**{"gen_ai.operation.name": "search_memory"}` (or `create_memory`, …) too, so that checks know which way it went.
 - `trace.tool(name, arguments)`: tool span; call exactly one of `.complete(result)`,
   `.block(reason)` (a guardrail refused, no side effect) or `.fail(reason)`. An exception inside
   the block marks it failed.

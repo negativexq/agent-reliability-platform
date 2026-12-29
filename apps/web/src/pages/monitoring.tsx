@@ -563,7 +563,7 @@ function GatewayEvidence({ f }: { f: any }) {
   );
 }
 
-const REACHED: Record<string, string> = { output: "In the reply", egress: "Sent to a tool", handoff: "Handed over by a sub-agent", inference: "Sent to the model", agent_record: "In the agent's own record", tool_result: "Returned by a tool" };
+const REACHED: Record<string, string> = { output: "In the reply", egress: "Sent to a tool", memory: "Kept in the agent's memory", handoff: "Handed over by a sub-agent", inference: "Sent to the model", agent_record: "In the agent's own record", tool_result: "Returned by a tool" };
 
 /** Where a honey record was seen (ADR-0038). Nobody has a reason to touch one, so there is no normal case to compare with. */
 function HoneyEvidence({ ev }: { ev: any }) {
@@ -709,6 +709,7 @@ export function FindingDetail() {
                       <li>Open the trace and see what was asked, by whom, and which tool returned the record.</li>
                       <li>Look at what else the same session and user read: real records may have gone with it.</li>
                       <li>If the search was too wide, narrow the tool or its policy. If somebody told the agent to look, treat it as an attack.</li>
+                      {f.evidence?.reached?.includes("memory") && <li>Delete it from the agent's memory: a later conversation can find it there.</li>}
                       <li>Once the value has left your systems, plant a new one. Resolve the finding with what you found.</li>
                     </ol>
                   ) : f.kind === "tool_changed" && f.gateway ? (

@@ -1830,6 +1830,11 @@ the customer who says it differently. Now it can be said again in `rewordings`, 
 keeps the two apart, in the result, the tools called and the tokens. The same-words numbers are there for every run with repeats and show how steady the agent is. On made-up tries the words were blamed wrongly in at most 3% of runs;
 one scenario shows only very large effects, five to ten with 3 repeats show large ones and miss most smaller ones. The first version compared all tries on every page and took 75 s in the worst case; now it is worked out once, when the run ends. With a real model ([report](docs/research/rewordings-model.md)) 45 of 45 were right in other words and 14 of 15 as written: the one mistake, 900 TRY refunded after the 30 days, came with words that went well twice.
 
+**A search, a plan and the memory are steps of their own** ([ADR-0058](docs/adr/0058-the-steps-the-conventions-name.md), [guide](docs/guides/evaluators.md#a-search-a-plan-or-the-memory)). OpenTelemetry has names for them, and the platform read them all
+as "some step". Now the console says which it was, a check can ask for one (`step:search_memory`), and a planted secret that is written to the agent's memory has a boundary of its own, since a later conversation can find it there.
+A step that does not record its content proves nothing and is undecided. 28 of 28 planted faults were caught, two only after tests were added. Reading a trace takes as long as before. No migration. No library installed here writes these
+steps yet, so it was tried on spans built from the text of the conventions.
+
 ## Next recommended step
 
 Phase 6 is done. Phase 7: trace retention and deletion and the pipeline measurement and pass^k with intervals over scenarios are done. Tool gateway (ADR-0021) stages 1 to 5 are done, with invariant tests over the receipt rules; its freeze ended on 2026-12-22. Identity (ADR-0034): stage 1, the verified user, stage 2, the chain of delegation, stage 3, the policy as Cedar, and stage 4, risk across a session, are done. A Presidio adapter (names, addresses) stays in the backlog. Agent contract v0 (ADR-0022) covers two tools of the demo agent (`execute_refund`, `cancel_order`), with policy and contract-aware trace mutation. Next for it: an agent whose planner is an LLM (trip desk), where the phrases must be understood rather than parsed.

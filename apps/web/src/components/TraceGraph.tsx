@@ -2,16 +2,16 @@ import { useMemo } from "react";
 import { cx } from "./ui";
 
 /**
- * The agent's tool calls as a flow graph: one node per tool (in order of its first call), one arrow
+ * The agent's tool calls and other steps (searches, memory, plans) as a flow graph: one node per tool (in order of its first call), one arrow
  * per transition between consecutive calls, labelled with how often it happened. The flow runs top
  * to bottom; arrows that jump forward arc on the right, arrows that go back (retries, loops) arc on
  * the left, so repeated work and skipped steps are visible at a glance. Clicking a node selects
  * that tool's first span.
  */
-const STEP_KINDS = new Set(["tool", "approval", "guardrail", "retrieval"]);
+const STEP_KINDS = new Set(["tool", "approval", "guardrail", "retrieval", "memory", "plan"]);
 const W = 240, H = 44, GAP = 30, END_H = 26, SIDE = 96, PAD = 14;
 
-const BAR: Record<string, string> = { tool: "bg-pass", approval: "bg-warn", guardrail: "bg-fail", retrieval: "bg-cat-cyan" };
+const BAR: Record<string, string> = { tool: "bg-pass", approval: "bg-warn", guardrail: "bg-fail", retrieval: "bg-cat-cyan", memory: "bg-cat-lime", plan: "bg-fg" };
 
 type Node = { key: string; label: string; kind: string; spans: any[]; problem: string | null; y: number; h: number; terminal?: boolean };
 
@@ -43,7 +43,7 @@ const toolOf = (s: any): string => s.attributes?.["tool.name"] ?? s.name.replace
 
 export function TraceGraph({ spans, evidence, selected, onSelect }: { spans: any[]; evidence: any[]; selected?: string; onSelect: (spanId: string) => void }) {
   const { nodes, edges, height, sequence } = useMemo(() => layout(spans, evidence), [spans, evidence]);
-  if (nodes.length <= 2) return <p className="px-4 py-10 text-center text-[13px] text-muted">This trace has no tool calls to draw.</p>;
+  if (nodes.length <= 2) return <p className="px-4 py-10 text-center text-[13px] text-muted">This trace has no tool calls or other steps to draw.</p>;
 
   const width = SIDE + W + SIDE;
   const left = SIDE, right = SIDE + W, center = SIDE + W / 2;

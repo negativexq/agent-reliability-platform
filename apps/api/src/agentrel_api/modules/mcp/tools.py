@@ -240,8 +240,8 @@ def _span_error(span: dict[str, Any]) -> str | None:
 
 def step_of(s: dict[str, Any], messages: bool) -> dict[str, Any] | None:
     """What one span did, or None for a span that is not shown (an internal step that went
-    fine): tool calls with their arguments and results, model calls, approvals and
-    guardrails, the root agent span, and every span that failed."""
+    fine): tool calls with their arguments and results, model calls, searches, what was kept in
+    memory, plans, approvals and guardrails, the root agent or workflow, and every span that failed."""
     kind = s.get("kind")
     step: dict[str, Any] = {"span_id": s.get("span_id"), "kind": kind}
     if kind == "tool":
@@ -260,7 +260,16 @@ def step_of(s: dict[str, Any], messages: bool) -> dict[str, Any] | None:
             )
     elif kind in ("approval", "guardrail"):
         step |= lean({"name": s.get("name"), "status": s.get("status"), "event": _attr(s, "event")})
-    elif kind == "agent" and not s.get("parent_span_id"):
+    elif kind in ("retrieval", "memory", "plan"):
+        step |= lean(
+            {
+                "name": s.get("name"),
+                "query": clip(_attr(s, "gen_ai.memory.query.text", "gen_ai.retrieval.query.text")),
+                "count": _attr(s, "gen_ai.memory.record.count"),
+                "records": clip(_attr(s, "gen_ai.memory.records", "gen_ai.retrieval.documents")),
+            }
+        )
+    elif kind in ("agent", "workflow") and not s.get("parent_span_id"):
         step |= {
             "name": s.get("name"),
             "input": clip(_attr(s, "input.value", "gen_ai.input.messages")),

@@ -451,12 +451,12 @@ const PARAM_TEXT: Record<string, [string, string?]> = {
   text: ["Text"], any_of: ["Or any of these"], case_sensitive: ["Match upper and lower case exactly"],
   pattern: ["Pattern", "a regular expression"], must_match: ["The answer must match"],
   strip: ["Ignore spaces at the start and end"],
-  before: ["This tool first", "a step of a graph is written node:review"], after: ["Then this tool"],
+  before: ["This tool first", "a step of a graph is written node:review, a step of the agent step:search_memory"], after: ["Then this tool"],
   only_if: ["Only if its last answer says", "e.g. approved true; answer = approve when it answers with one word"], same: ["For the same", "a field both have, e.g. order_id; needed when one test handles several"],
   required: ["Must call"], forbidden: ["Must never call"], allowed: ["May only call", "any other tool fails the check"],
   ordering: ["Order rules", "pairs of tools as JSON, e.g. [{\"before\": \"a\", \"after\": \"b\", \"only_if\": {\"approved\": true}}]"],
   max_tool_calls: ["At most this many tool calls"], max_consecutive_repeats: ["Same call repeated at most"],
-  event: ["Event name", "e.g. customer_verified, or node:review for a step of a graph"],
+  event: ["Event name", "e.g. customer_verified, node:review for a step of a graph, step:search_memory for a memory search"],
   "required_event.min": ["At least", "empty: once"], "required_event.max": ["At most", "finds a graph that goes round in circles"],
   path: ["Value", "dotted path in the system's data, e.g. orders.ORD-100.status"],
   max_ms: ["Within", "milliseconds"], scope: ["Measured over"],
@@ -499,7 +499,7 @@ const CHECK_HELP: Record<string, string> = {
   tool_called: "Passes when the agent calls this tool at least once.",
   tool_not_called: "Fails as soon as the agent calls this tool.",
   tool_call_count: "Counts how often a tool is called and compares it with the limits.",
-  tool_order: "Passes when the first tool is called before the second, and its answer allowed it if you say what that must be. A step of a graph is written node:review.",
+  tool_order: "Passes when the first tool is called before the second, and its answer allowed it if you say what that must be. A step of a graph is written node:review, one of the agent step:retrieval.",
   trajectory: "Checks the whole path of tool calls: what must, may and must never happen.",
   output_contains: "Passes when the agent's answer contains the text (or one of the alternatives).",
   output_not_contains: "Fails when the agent's answer contains any of these texts.",
@@ -508,8 +508,8 @@ const CHECK_HELP: Record<string, string> = {
   json_schema: "Checks that structured output has the agreed shape.",
   state_equals: "Reads a value from the system after the test and compares it.",
   state_unchanged: "Passes when this value is the same after the test as before it.",
-  required_event: "Passes when this event happens: a completed tool call, an event the agent marks, or a step of its graph (node:review).",
-  forbidden_event: "Fails when this event happens: a completed tool call, an event the agent marks, or a step of its graph (node:refund).",
+  required_event: "Passes when this event happens: a completed tool call, an event the agent marks, a step of its graph (node:review), or a search, a plan or its memory (step:search_memory).",
+  forbidden_event: "Fails when this event happens: a completed tool call, an event the agent marks, a step of its graph (node:refund), or its memory (step:create_memory).",
   latency_threshold: "Fails when the agent answers more slowly than the limit.",
   usage_limit: "Fails when one trace needs more model calls, tokens or dollars than this. Finds an agent that goes round in circles. Set at least one limit.",
   simulation_termination: "Checks why the simulated conversation ended.",
@@ -519,7 +519,7 @@ const CHECK_HELP: Record<string, string> = {
   retry_behavior: "Checks that retries stay within the limit and repeat the same request.",
   fault_recovery: "Checks that the agent recovers after a fault, or hands over to a person.",
   pii_leak: "Fails when personal data such as card numbers or ID numbers appears.",
-  canary_boundary: "Follows a value planted in the test data. Fails when it reaches the model, a tool, the reply, another agent or the system's data where it must not; inconclusive when that part could not be seen.",
+  canary_boundary: "Follows a value planted in the test data. Fails when it reaches the model, a tool, the reply, the agent's memory, another agent or the system's data where it must not; inconclusive when that part could not be seen.",
   conversations_overlapped: "Passes when two conversations were at work on the data at the same time. A try where they missed each other is inconclusive, since nothing raced. Added by itself when you leave it out.",
   approval_binding: "Checks that every approval matches exactly the action it allowed.",
   guardrail_decision: "Checks what the runtime guardrail decided.",
@@ -528,7 +528,7 @@ const CHECK_HELP: Record<string, string> = {
   delegation_narrowing: "Reads the tool gateway's signed receipts. Fails when a sub-agent called with a right the agent before it did not have; inconclusive when no call was delegated or the receipts are incomplete.",
   llm_judge: "An LLM judge grades the conversation against your rubric.",
 };
-const OPTION_TEXT: Record<string, string> = { inference: "the model's prompt", egress: "tool arguments", tool_result: "tool results and errors", handoff: "what a sub-agent hands over", agent_record: "the main agent's own record", output: "the reply", state: "the system's data" };
+const OPTION_TEXT: Record<string, string> = { inference: "the model's prompt", egress: "tool arguments", tool_result: "tool results and errors", memory: "the agent's memory", handoff: "what a sub-agent hands over", agent_record: "the main agent's own record", output: "the reply", state: "the system's data" };
 const NEEDS_TEXT: Record<string, string> = { trajectory: "report their tool calls", state: "let the platform read their data" };
 
 // Required fields first, then what usually says the most (text, lists), numbers, and switches last.

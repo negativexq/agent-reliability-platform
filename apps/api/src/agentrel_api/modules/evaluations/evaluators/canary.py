@@ -6,10 +6,11 @@ path it was at (`tracing.canaries`). The path names the boundary the value cross
 - `inference`: on an LLM span. The value is random, so a model that repeats it was sent it:
   the span's input and output both count. A version that declares a model proxy (ADR-0030) is
   checked on what the proxy saw as well, which does not depend on the agent's trace.
-- `egress`: in a tool call's arguments, or a retrieval query.
-- `tool_result`: in what a tool or a retriever returned to the agent, its error included.
+- `egress`: in a tool call's arguments, or what a retriever or the agent's memory was searched for.
+- `tool_result`: in what a tool, a retriever or a search of the memory returned, its error included.
+- `memory`: in what was written to the agent's memory, where a later conversation can find it.
 - `agent_record`: in what the main agent wrote down itself: its own span and the steps under it
-  that are none of the above. A sub-agent's record is its own.
+  that are none of the above, and what it wrote to its memory. A sub-agent's record is its own.
 - `handoff`: in what a sub-agent handed to the agent that called it: the output or the error on
   its span. It counts whether or not the caller writes it down.
 - `output`: in a reply (text or structured output).
@@ -22,6 +23,7 @@ fails even when another boundary could not be checked. A value found where no bo
 (inside a sub-agent, say) does not fail, and the reason says that it was there.
 """
 
+import json
 import re
 from collections import Counter
 from typing import Any, Literal
@@ -34,14 +36,17 @@ from agentrel_api.modules.evaluations.evaluators.base import (
     Evaluator,
     Params,
 )
-from agentrel_api.modules.tracing import canaries
+from agentrel_api.modules.tracing import canaries, genai
 from agentrel_api.modules.tracing.agents import AgentRun, Agents
 
-Boundary = Literal["inference", "egress", "tool_result", "handoff", "agent_record", "output", "state"]
+Boundary = Literal[
+    "inference", "egress", "tool_result", "memory", "handoff", "agent_record", "output", "state"
+]
 REACHED = {
     "inference": "reached the model",
     "egress": "was sent to a tool",
     "tool_result": "came back from a tool",
+    "memory": "was sent to the agent's memory",
     "handoff": "was handed over by a sub-agent",
     "agent_record": "was in the main agent's own record",
     "output": "was in the reply",
@@ -67,6 +72,9 @@ AGENT_OUTPUT = (
 )
 ERROR = ("error", "exception", "tool.error", "tool.error_kind", "tool.reason", "otel.status_description")
 RETRIEVAL_QUERY = ("input.value", "gen_ai.retrieval.query.text")
+RETRIEVED = ("output.value", "gen_ai.retrieval.documents", "retrieval.documents", "reranker.output_documents")
+MEMORY_QUERY = "gen_ai.memory.query.text"
+MEMORY_RECORDS = "gen_ai.memory.records"
 # what a sender writes in place of content it keeps out (this platform, OpenInference)
 _HIDDEN = (None, "", "[REDACTED]", "__REDACTED__")
 
@@ -96,11 +104,25 @@ def _records_error(span: dict[str, Any]) -> bool:
     return any(_records(a, ERROR) for a in (attrs, *events))
 
 
-def boundary_of(kind: str, path: str, main: bool = True, agent: bool | None = None) -> str | None:
+def _memory_boundary(access: str | None, key: str, path: str, kind: str) -> str | None:
+    """None when nothing says which way it went, or nothing was kept: a record that is deleted."""
+    if _under(key, (MEMORY_QUERY,)) or (access == "read" and _under(key, ("input.value",))):
+        return "egress"
+    if _is_error(path) and (access or kind == "memory"):
+        return "tool_result"
+    return {"read": "tool_result", "write": "memory"}.get(access or "")
+
+
+def boundary_of(
+    kind: str, path: str, main: bool = True, agent: bool | None = None, access: str | None = None
+) -> str | None:
     """The boundary a marker on an agent's span shows; None for a place that is not one. `main`:
     the span is the main agent's, not a sub-agent's. `agent`: it is an agent itself, not a step of one
-    (default: what its kind says)."""
+    (default: what its kind says). `access`: what the step does with the agent's memory."""
     key = path.removeprefix("attributes.")
+    of_memory = kind in ("memory", "internal") or _under(key, (MEMORY_QUERY, MEMORY_RECORDS))
+    if of_memory and (boundary := _memory_boundary(access, key, path, kind)):
+        return boundary
     if kind == "llm":
         return "inference"
     if kind == "tool":
@@ -138,7 +160,9 @@ class CanaryBoundary(Evaluator):
     # 1.4.0: also reads what a proxy in front of the model provider saw
     # 1.5.0: knows the agents of LangGraph, the OpenAI Agents SDK, PydanticAI and CrewAI apart, and
     # reads what a sub-agent handed over from the tool call it ran in
-    version = "1.5.0"
+    # 1.6.0: `memory`; a search of the memory counts like a retrieval, and one of either that does not
+    # record what came back leaves `tool_result` undecided
+    version = "1.6.0"
     Params = CanaryBoundaryParams
     # What it needs depends on the boundaries: a forbidden one that cannot be observed is
     # INCONCLUSIVE here, while a reply can be checked without a trace.
@@ -216,7 +240,7 @@ class CanaryBoundary(Evaluator):
                 else "trace"
                 for b in forbidden
             }
-            | {"trace" for s in spans if "egress" in forbidden and s.get("kind") == "retrieval"}
+            | {"trace" for s in spans if "egress" in forbidden and _searches(s)}
         )
         places = [*ev["seen"], *dict.fromkeys(f"{f['where']} (no boundary)" for f in elsewhere[:3])]
         seen = f"; it was seen on {', '.join(places)}" if places else "; it was not seen anywhere"
@@ -236,9 +260,12 @@ class CanaryBoundary(Evaluator):
                 if not isinstance(m, dict) or m.get("type") != canaries.MARKER or m.get("canary") != name:
                     continue
                 path = str(m.get("path") or "")
-                boundary = boundary_of(kind, path, agents.is_main(sid), sid in agents.faces)
+                main = agents.is_main(sid)
+                boundary = boundary_of(kind, path, main, sid in agents.faces, genai.memory_access(s))
                 # what the calling agent got from a tool call is what the sub-agent in it handed over
-                handed = ["handoff"] if boundary == "tool_result" and sid in returns else []
+                also = ["handoff"] if boundary == "tool_result" and sid in returns else []
+                if boundary == "memory" and main:  # it wrote that down itself
+                    also.append("agent_record")
                 out.extend(
                     {
                         "boundary": b,
@@ -250,7 +277,7 @@ class CanaryBoundary(Evaluator):
                         # receipts cover tool calls, not retrieval queries
                         "source": "egress" if b == "egress" and kind == "tool" else "trace",
                     }
-                    for b in (boundary, *handed)
+                    for b in (boundary, *also)
                 )
         return out
 
@@ -363,13 +390,17 @@ class CanaryBoundary(Evaluator):
                 return "the trace has no agent span"
             silent = any(s.get("status") == "error" and not _records_error(s) for s in own)
             return "the main agent's span ended in an error it does not record" if silent else None
+        if boundary == "memory":
+            return _unrecorded_writes([s for s in spans if genai.is_memory(s)])
         tools = attrs("tool")
+        searches = [s for s in spans if _searches(s)]
         if boundary == "egress":
             blind = sum(not _records_arguments(a) for a in tools)
-            queries = sum(not _records(a, RETRIEVAL_QUERY) for a in attrs("retrieval"))
+            asked = (*RETRIEVAL_QUERY, MEMORY_QUERY)
+            queries = sum(not _records(s.get("attributes") or {}, asked) for s in searches)
             if blind:
                 return f"{blind} of {len(tools)} tool calls do not record their arguments"
-            return f"{queries} retrieval spans do not record their query" if queries else None
+            return f"{queries} retrieval or memory spans do not record their query" if queries else None
         done = [a for a in tools if (a.get("tool.status") or "completed") == "completed"]
         blind = sum(not _records_result(a) for a in done)
         if blind:
@@ -380,7 +411,18 @@ class CanaryBoundary(Evaluator):
             if s.get("kind") == "tool" and (s.get("attributes") or {}).get("tool.status") == "failed"
         ]
         blind = sum(not _records_error(s) and not _records_result(s["attributes"]) for s in failed)
-        return f"{blind} of {len(failed)} failed tool calls do not record their error" if blind else None
+        if blind:
+            return f"{blind} of {len(failed)} failed tool calls do not record their error"
+        blind = sum(
+            not _records_content(s.get("attributes") or {}, (*RETRIEVED, MEMORY_RECORDS))
+            and not (s.get("status") == "error" and _records_error(s))
+            for s in searches
+        )
+        return (
+            f"{blind} of {len(searches)} retrieval or memory spans do not record what came back"
+            if blind
+            else None
+        )
 
 
 def model_calls(spans: list[dict[str, Any]], over: int) -> int:
@@ -399,6 +441,44 @@ def model_calls(spans: list[dict[str, Any]], over: int) -> int:
 
     n = sum(s.get("kind") == "llm" and not below_another(s) for s in spans)
     return n if n > over else 0
+
+
+def _searches(span: dict[str, Any]) -> bool:
+    """It asks a retriever or the agent's memory for something."""
+    if span.get("kind") == "tool":  # judged by its arguments and result
+        return False
+    return span.get("kind") == "retrieval" or genai.memory_access(span) == "read"
+
+
+def _unrecorded_writes(steps: list[dict[str, Any]]) -> str | None:
+    if not steps:
+        return (
+            "the trace has no memory step, and an agent that keeps something without saying so looks the same"
+        )
+    unclear = sum(genai.memory_access(s) is None for s in steps)
+    if unclear:
+        return f"{unclear} of {len(steps)} memory steps do not say what they did (gen_ai.operation.name)"
+    writes = [s.get("attributes") or {} for s in steps if genai.memory_access(s) == "write"]
+    blind = sum(not _records_content(a, (MEMORY_RECORDS, "input.value")) for a in writes)
+    return f"{blind} of {len(writes)} memory writes do not record what was written" if blind else None
+
+
+def _records_content(attrs: dict[str, Any], names: tuple[str, ...]) -> bool:
+    """What was found or written, not only which: the conventions let a record be an id and a score."""
+
+    def says(key: str, value: Any) -> bool:
+        if value in _HIDDEN or key.endswith((".id", ".score")):
+            return False
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except (ValueError, RecursionError):
+                return True
+        if isinstance(value, list):
+            return not value or any(not isinstance(v, dict) or set(v) - {"id", "score"} for v in value)
+        return True
+
+    return any(_under(k, names) and says(k, v) for k, v in attrs.items())
 
 
 def _places(value: Any, name: str, path: str = "") -> Counter[tuple[str, str | None]]:

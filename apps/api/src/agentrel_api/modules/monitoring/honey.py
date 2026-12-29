@@ -33,7 +33,7 @@ JOB_KIND = "honey_record.seen"
 KIND = "honey_record"
 MAX_PLACES = 20
 # how far it got, the worst first: what the title says
-ORDER = ("output", "egress", "handoff", "inference", "agent_record", "tool_result")
+ORDER = ("output", "egress", "memory", "handoff", "inference", "agent_record", "tool_result")
 _MARKS = "agentrel.redactions"
 Record = tuple[str, str]  # name, id
 

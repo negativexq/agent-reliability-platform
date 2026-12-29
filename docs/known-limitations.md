@@ -339,6 +339,9 @@ Stated plainly so nobody mistakes them for features.
 - **A request in other words covers the words somebody wrote** ([ADR-0057](adr/0057-the-same-request-in-other-words.md)). The
   platform does not check that they mean the same, and with few tries a real effect of the words reads as "may be chance". It compares
   which tools were called, not their arguments, and the tokens include the customer's message. Runs from before it have no such comparison until they are run again.
+- **What an agent keeps in its memory is only seen if it reports it** ([ADR-0058](adr/0058-the-steps-the-conventions-name.md)). A
+  check that forbids it passes for an agent that keeps something and does not say so; when the trace has no memory step at all, the
+  reason says that. No library tried here writes the memory, plan or workflow steps of the conventions yet, and the conventions are not stable.
 
 ## Release engineering (Phase 5)
 

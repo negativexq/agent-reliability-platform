@@ -8,7 +8,19 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from agentrel_api.core.db import Base, CreatedMixin, IdMixin
 
-SPAN_KINDS = ("agent", "llm", "tool", "retrieval", "approval", "guardrail", "backend", "internal")
+SPAN_KINDS = (
+    "agent",
+    "llm",
+    "tool",
+    "retrieval",
+    "memory",
+    "plan",
+    "workflow",
+    "approval",
+    "guardrail",
+    "backend",
+    "internal",
+)
 
 
 class Trace(IdMixin, CreatedMixin, Base):
