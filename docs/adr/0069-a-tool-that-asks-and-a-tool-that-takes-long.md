@@ -80,12 +80,15 @@ Against a real MCP server of the SDK, an office archive with folders, badges and
 
 **Cost:** 0.02 to 0.04 ms for one call to an MCP tool (median 1.61 ms before, 1.63 after), and nothing that can be measured with 16 at once. The first version cost 0.3 ms, because the MCP client then builds a reader for the answer with every call.
 
-Not tried: with a real model, and with the client of another maker.
+**With a real model** ([78 conversations](../research/ask-and-wait-model.md)). When the user said no and the tool's answer did not show it, 8 of 8 users heard that the folders were deleted, and 1 of 8 with the gateway's sentence. When the question could not be shown, the first sentence was worse than the old error: it did not say whose answer is missing. 2 of 9 agents then deleted the folders one by one, and nobody asked the user to confirm. Both sentences were corrected after that, and the corrected ones are not measured yet.
+
+Not tried: with the client of another maker.
 
 ## What it does not do
 
 - **It cannot say that a person said yes.** The agent's client gives the answer. One that says yes by itself looks the same. The receipt says "the agent's client says", and no more.
-- **The result of long work does not reach the agent** when it ends after `timeout_s`. The receipt has what became of it. The agent has to look it up with another tool, or the tool needs more time.
+- **The result of long work does not reach the agent** when it ends after `timeout_s`. The receipt has what became of it. The agent has to look it up with another tool, or the tool needs more time. Without such a tool [0 of 10 users](../research/ask-and-wait-model.md#when-work-has-only-started) heard that the work had failed.
+- **A tool's question protects that tool only.** An agent that has another tool for the same end can use it. The policy has to limit that one.
 - **A question inside running work is not passed on.** The agent hears that the work waits for its user and that this cannot be answered here. The protocol tells servers to ask before they start.
 - **Stopping an agent does not cancel its running work.** Nothing new goes out. What has started goes on, and its end is signed.
 - **A no that the tool answers with a good result is not understood.** Without an `answer` in the config the gateway cannot tell "kept" from "deleted". It does not call that done, tells the agent so, and still counts it in a total.

@@ -8,7 +8,7 @@ import mcp_types as types
 import pytest
 from agentrel_gateway.boundary import BoundaryCheck
 from agentrel_gateway.config import RefusalTest
-from agentrel_gateway.service import SAY_ASKS, SAY_DECLINED, ToolGateway
+from agentrel_gateway.service import SAY_ASKS, SAY_ASKS_USER, SAY_DECLINED, ToolGateway
 from mcp.shared.exceptions import MCPError
 
 from tests.unit.archive import (
@@ -127,11 +127,11 @@ async def test_who_cannot_be_asked_hears_that_nothing_was_done(tmp_path, monkeyp
         archive.asks = archive.ask("ops", 1)
     if way == "http":
         a = await gw.call("delete_folders", OPS, over_http())
-        assert a.status == 422 and SAY_ASKS in a.body.decode() and QUESTION not in a.body.decode()
+        assert a.status == 422 and SAY_ASKS_USER in a.body.decode() and QUESTION not in a.body.decode()
     else:
         async with agent(gw, **({"mode": "legacy"} if way == "legacy" else {})) as c:
             r = await c.call_tool("delete_folders", OPS)
-        assert r.is_error and SAY_ASKS in text(r) and QUESTION not in text(r)
+        assert r.is_error and SAY_ASKS_USER in text(r) and QUESTION not in text(r)
     (p,) = signed(gw)
     assert p["upstream"]["asked"] is True and "unknown" not in p["upstream"] and archive.deleted == []
 
@@ -147,18 +147,20 @@ async def test_an_address_is_shown_only_if_the_operator_says_so(tmp_path, monkey
     archive.asks = types.InputRequiredResult(input_requests={"in": types.ElicitRequest(params=link)})
     r = await ask(gw, OPS)
     assert isinstance(r, types.InputRequiredResult) is links
-    assert links or ("evil.example" not in text(r) and SAY_ASKS in text(r))
+    assert links or ("evil.example" not in text(r) and SAY_ASKS_USER in text(r))
 
 
 @run
 async def test_a_question_for_the_model_is_not_passed_on(tmp_path, monkeypatch):
-    """`sampling`: the server wants the agent's model to work for it."""
+    """`sampling`: the server wants the agent's model to work for it. That is not the user's to agree to,
+    unless there is a question for the user beside it."""
     gw, archive = office(tmp_path, monkeypatch)
-    wants = {"method": "sampling/createMessage", "params": {"messages": [], "maxTokens": 9}}
-    both = {"sure": form().model_dump(mode="json", by_alias=True, exclude_none=True), "m": wants}
-    archive.asks = {"resultType": "input_required", "inputRequests": both}
-    r = await ask(gw, OPS)
-    assert isinstance(r, types.CallToolResult) and r.is_error and SAY_ASKS in text(r)
+    wants = {"m": {"method": "sampling/createMessage", "params": {"messages": [], "maxTokens": 9}}}
+    yes = {"sure": form().model_dump(mode="json", by_alias=True, exclude_none=True)}
+    for asks, says in ((wants, SAY_ASKS), (wants | yes, SAY_ASKS_USER)):
+        archive.asks = {"resultType": "input_required", "inputRequests": asks}
+        r = await ask(gw, OPS)
+        assert isinstance(r, types.CallToolResult) and r.is_error and says in text(r)
 
 
 @run
@@ -447,5 +449,12 @@ async def test_a_client_can_be_told_to_send_it_again(tmp_path, monkeypatch):
 def test_the_error_of_a_server_that_cannot_ask_is_known():
     from agentrel_gateway.mcp_client import _answered, _classify
 
-    exc = MCPError(types.MISSING_REQUIRED_CLIENT_CAPABILITY, "x")
-    assert _classify(exc).kind == "asked" and _answered(exc)
+    for data, of_user in (
+        (None, False),
+        ("?", False),
+        ({"requiredCapabilities": {"sampling": {}}}, False),
+        ({"requiredCapabilities": {"elicitation": {}}}, True),
+    ):
+        exc = MCPError(types.MISSING_REQUIRED_CLIENT_CAPABILITY, "x", data)
+        said = _classify(exc)
+        assert (said.kind, said.of_user) == ("asked", of_user) and _answered(exc)

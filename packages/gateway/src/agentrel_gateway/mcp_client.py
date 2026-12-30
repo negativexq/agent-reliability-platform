@@ -67,11 +67,11 @@ POLL_S = (0.2, 2.0, 3600.0)
 class UpstreamError(Exception):
     """A call that got no result: `kind` is timeout, unreachable, auth, protocol, too_large, or asked (the
     tool wants something from the caller first). `unknown`: it was sent, and nothing the server said tells
-    what became of it."""
+    what became of it. `of_user`: what an `asked` one wants is an answer of the user."""
 
-    def __init__(self, kind: str, message: str, unknown: bool = False) -> None:
+    def __init__(self, kind: str, message: str, unknown: bool = False, of_user: bool = False) -> None:
         super().__init__(message)
-        self.kind, self.message, self.unknown = kind, message, unknown
+        self.kind, self.message, self.unknown, self.of_user = kind, message, unknown, of_user
 
 
 @dataclass(frozen=True)
@@ -160,6 +160,15 @@ _ANSWER: TypeAdapter[Any] = TypeAdapter(
 )
 
 
+def _needs_the_user(data: Any) -> bool:
+    """Whether the server that cannot ask says that it is the user it would ask."""
+    try:
+        needs = types.MissingRequiredClientCapabilityErrorData.model_validate(data)
+    except ValidationError:
+        return False
+    return needs.required_capabilities.elicitation is not None
+
+
 def _asked_for(question: types.InputRequiredResult) -> set[str]:
     """What a question wants of the caller: `form` and `url`, or the method of anything else."""
     return {
@@ -244,7 +253,8 @@ def _classify(exc: BaseException) -> UpstreamError:
             return UpstreamError("timeout", "the MCP server did not answer in time")
         return UpstreamError("unreachable", "the connection to the MCP server was lost")
     if isinstance(exc, MCPError) and exc.code == MISSING_REQUIRED_CLIENT_CAPABILITY:
-        return UpstreamError("asked", "the server needs something of the caller that it does not offer")
+        needs = "the server needs something of the caller that it does not offer"
+        return UpstreamError("asked", needs, of_user=_needs_the_user(exc.error.data))
     if isinstance(exc, MCPError):
         return UpstreamError("protocol", f"MCP error {exc.code}: {exc}"[:300])
     if isinstance(exc, OAuthFlowError):
@@ -459,7 +469,8 @@ class McpUpstream:
             if isinstance(answer, types.InputRequiredResult):
                 wants = _asked_for(answer)
                 if offer is None or offer.kinds is None or not wants <= offer.kinds:
-                    raise UpstreamError("asked", f"it asks for: {', '.join(sorted(wants)) or 'another try'}")
+                    what = f"it asks for: {', '.join(sorted(wants)) or 'another try'}"
+                    raise UpstreamError("asked", what, of_user=bool(wants & {"form", "url"}))
             if isinstance(answer, Started) and offer is None:
                 raise UpstreamError("asked", "it wants to answer later")
             return answer

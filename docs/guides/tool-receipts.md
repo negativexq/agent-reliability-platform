@@ -949,7 +949,9 @@ Keep in mind:
 - **A question with an address to open** is not passed on, because the server chooses the address. If you trust it, set `question_links: true` for that server.
 - **Say how the tool answers a no**, or the gateway cannot tell it from a yes: `answer: {field: status, done: [deleted], failed: [kept]}`.
 
-An agent that calls over HTTP or with an older MCP version cannot be asked. It hears that nothing was done.
+- **The question protects this tool only.** If the agent can also delete one folder at a time, it can go around the question, and [some do](../research/ask-and-wait-model.md#when-nobody-can-be-asked). Limit the other tool with a `rate_limit` or an `approval`.
+
+An agent that calls over HTTP or with an older MCP version cannot be asked. It hears that nothing was done and that the user has not agreed yet.
 
 #### A tool that starts long work
 

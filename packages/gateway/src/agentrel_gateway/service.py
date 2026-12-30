@@ -411,13 +411,16 @@ SAY_ACCEPTED = (
 SAY_NOT_SHOWN = "The tool answered this call, but its answer does not show that the work is done."
 SAY_STARTED = "The tool has started this work. It is not done yet, and it can still fail."
 SAY_WAITS = f"{SAY_STARTED} It waits for an answer from its user, and that cannot be given here."
-SAY_ASKS = (
-    "Nothing was done. The tool first wants something of its caller, such as an answer from its user, and "
-    "that cannot be given here."
+# Whose answer is missing has to be in it. Told of "something of its caller", 2 of 9 agents did the same with
+# another tool, and only 1 told its user that a confirmation is missing (docs/research/ask-and-wait-model.md)
+SAY_ASKS_USER = (
+    "Nothing was done. The tool does this only after it has asked the user, and its question cannot be shown "
+    "here. The user has not agreed to it yet."
 )
-SAY_DECLINED = (
-    "The user did not agree to what the tool asked, and the tool's answer does not show whether it did "
-    "anything."
+SAY_ASKS = "Nothing was done. The tool first wants something of its caller that cannot be given here."
+SAY_DECLINED = (  # of the gateway, not of the answer: that one can say "kept", and the model can read it
+    "The user did not agree to what the tool asked. This gateway cannot tell from the tool's answer whether "
+    "anything was done."
 )
 # What the gateway found when it looked by itself. It names the lookup: a model that has read two records
 # takes "the system of record" for the wrong one, and tells the user what that one said before (ADR-0066)
@@ -2703,7 +2706,7 @@ class ToolGateway:
                 receipt["upstream"] |= {"status": 200, "latency_ms": _ms(started), "asked": True}
                 receipt["reason"] = "; ".join(filter(None, [receipt["reason"], ASKED_NOBODY]))[:1000]
                 log.warning("%s asked for something that cannot be passed on: %s", tool, exc.message)
-                return Outcome(error=(status, code, SAY_ASKS))
+                return Outcome(error=(status, code, SAY_ASKS_USER if exc.of_user else SAY_ASKS))
             if exc.unknown:  # sent, and no answer that says what became of it: the call may have run
                 _unknown(receipt, f"{why}: {exc.message}", started)
             else:
