@@ -19,11 +19,12 @@ import os
 import time
 from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from agentrel_gateway.spool import SpoolError
 
 log = logging.getLogger("agentrel_gateway")
+ROOM = 1024 * 1024
 
 
 class Intents:
@@ -181,6 +182,19 @@ class SecondLooks:
 
     def due(self, now: float) -> list[dict[str, Any]]:
         return [e for e in self.held.values() if e["due"] <= now]
+
+
+def can_write(directory: Path) -> None:
+    """Raises OSError unless a file of some size can be written here now. After a full disk: with room for a
+    single line the gateway would take one call and stop again."""
+    tmp = directory / f"{uuid4()}.tmp"
+    try:
+        with tmp.open("wb") as f:
+            f.write(bytes(ROOM))
+            f.flush()
+            os.fsync(f.fileno())
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def write_durably(directory: Path, name: str, data: dict[str, Any]) -> None:

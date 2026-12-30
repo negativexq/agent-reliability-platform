@@ -174,6 +174,10 @@ Stated plainly so nobody mistakes them for features.
   seen and its user, and forgets the facts: the gateway or the agent reads them again. With the database every tool call depends
   on it: while it is away, none is made. It was killed and restarted under load; a failover to a replica was not tried, and with
   an asynchronous one the last commits can be missing.
+- **How many calls a gateway takes at once is limited for each tool server and in all, not for each agent**
+  ([ADR-0072](adr/0072-a-gateway-that-runs-for-long.md)). One agent can fill a server's room for another. A call refused for it has no receipt: the metrics and the log
+  show it. What waits for the disk or a signature is in memory: a gateway killed in that moment signs those calls as of unknown outcome. A failed flush still needs a restart.
+  The probes for Kubernetes and the settings for Prometheus were written from the documentation, and not tried with either.
 - **A gateway key in a vault is tried with OpenBao only** ([ADR-0042](adr/0042-signing-keys-that-stay-in-a-vault.md)), one node
   of it. HashiCorp Vault has the same two calls and was not tried. Whether the key can be given out is checked at the start
   only. While the vault is away no calls are made, and a stop in that time leaves the calls that were under way as of unknown outcome. Vault and OpenBao are supported, a cloud KMS and PKCS#11 are not. The vault's answer time limits how many calls one

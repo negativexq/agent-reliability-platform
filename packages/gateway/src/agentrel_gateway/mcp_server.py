@@ -25,7 +25,6 @@ import mcp_types as types
 from mcp.server.lowlevel import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
-from mcp.shared.exceptions import MCPError
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
@@ -36,7 +35,6 @@ from agentrel_gateway.mcp_client import Offer, UpstreamError
 from agentrel_gateway.service import (
     META_DECISION,
     META_RECEIPT,
-    STOPPED,
     Outcome,
     ToolGateway,
     result_json,
@@ -128,8 +126,6 @@ def build(gw: ToolGateway) -> Server[Any]:
         headers = dict(ctx.request.headers) if ctx.request is not None else {}
         meta, offer = dict(params.meta or {}), _offer(ctx, params)
         out = await gw.invoke(params.name, dict(params.arguments or {}), headers, meta, offer)
-        if out.error is not None and out.error[1] == "gateway_stopped":
-            raise MCPError(types.INTERNAL_ERROR, STOPPED)
         return to_result(out)
 
     return Server("agentrel-gateway", version="0.1.0", on_list_tools=list_tools, on_call_tool=call_tool)
@@ -150,11 +146,6 @@ class Endpoint:
                 status_code=401,
                 headers={"WWW-Authenticate": 'Bearer realm="agentrel-gateway"'},
             )(scope, receive, send)
-            return
-        if self.gw.broken:
-            await JSONResponse({"error": {"code": "gateway_stopped", "message": STOPPED}}, status_code=503)(
-                scope, receive, send
-            )
             return
         manager = StreamableHTTPSessionManager(
             app=self.server,

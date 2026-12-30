@@ -277,6 +277,19 @@ What it buys is in [ADR-0046](../adr/0046-sessions-in-postgresql.md#measured). T
 A tool that answered with 300 MB made a gateway's memory grow from 92 to 104 MB, and the call ended after 0.04 s
 (`max_response_bytes`, 5 MB). With the limit out of the way it grew to 1,236 MB. One try each.
 
+### Many calls at once
+
+One gateway process over HTTP on one Mac with 8 cores, 2026-12-31. A tool that hangs, and another one beside it:
+
+| | Without a limit | With `max_calls` (200 a tool server) |
+|---|---|---|
+| 1,000 calls to the tool that hangs: the other tool, p50 (p95) | 29 ms (93) | 2.9 ms (4.5) |
+| memory, open files | 172 MB, 2,028 | 137 MB, 229 |
+
+1,600 calls to a fast tool in the same moment, single runs: without a limit all were answered, p95 6.0 s. With 500, 908 were answered (p95 4.8 s) and 692 refused (p50 0.7 s, p95 1.8 s).
+With 200, 1,029 were answered (p95 4.8 s) and 571 refused. So a limit bounds the wait and does not make a process faster. Reasons:
+[ADR-0072](../adr/0072-a-gateway-that-runs-for-long.md).
+
 ## One busy key beside a person
 
 40 clients that read with one key without a pause made another person's pages take 510 ms (p50) instead of 15 ms. With four requests at

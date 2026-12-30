@@ -77,8 +77,9 @@ from agentrel_gateway.config import (
     resolve,
 )
 from agentrel_gateway.earlier import EarlierCalls
-from agentrel_gateway.intents import Intents, SecondLooks, Unresolved
+from agentrel_gateway.intents import Intents, SecondLooks, Unresolved, can_write
 from agentrel_gateway.mcp_client import McpUpstream, Offer, Started, TaskNow, UpstreamError
+from agentrel_gateway.metrics import OTHER, Metrics
 from agentrel_gateway.pins import for_config as pinned_definitions
 from agentrel_gateway.proof import ProofChecker
 from agentrel_gateway.remembered import (
@@ -89,6 +90,7 @@ from agentrel_gateway.remembered import (
     Store,
     Turn,
 )
+from agentrel_gateway.room import OWN, Room
 from agentrel_gateway.spool import Record, Spool, SpoolError
 from agentrel_gateway.stopped import ANSWER_S, StopOrder
 from agentrel_gateway.subject import Subject, SubjectRefused, Verifier
@@ -306,6 +308,15 @@ def _error(status: int, code: str, message: str) -> Answer:
     return _json_body(status, {"error": {"code": code, "message": message}})
 
 
+def _not_with(token: str | None, headers: Mapping[str, str], what: str) -> Answer | None:
+    if token is None:
+        return _error(404, "not_found", f"this gateway has no `{what}`")
+    scheme, _, given = headers.get("authorization", "").partition(" ")
+    if scheme.lower() != "bearer" or not hmac.compare_digest(given.strip().encode(), token.encode()):
+        return _error(401, "unauthenticated", f"unknown token for `{what}`")
+    return None
+
+
 @dataclass
 class Outcome:
     """What became of one call, before it is put into HTTP or MCP terms. Exactly one of
@@ -342,6 +353,8 @@ class Outcome:
             )
         if self.note:
             a.headers["x-agentrel-note"] = self.note
+        if self.error is not None and self.error[1] == "too_many_calls":
+            a.headers["retry-after"] = "1"
         return a
 
 
@@ -386,7 +399,7 @@ def _result_payload(result: types.CallToolResult) -> Any:
     return None
 
 
-STOPPED = "receipts cannot be written"
+STOPPED = "receipts cannot be written right now: this call was not made"
 ALREADY_DONE = "already done, and not again now: an earlier call with this idempotency key was carried out"
 ACCEPTED = "the tool accepted the call and has not said that it is done: the system of record is asked"
 RECORD_DECIDES = "the tool answered, and only the system of record says whether the work is done"
@@ -486,16 +499,19 @@ SAY_STOPPED = (  # for the model as well: it says what is true of this call, and
     "a person stopped this agent. This call was not made. No tool call goes out until a person lets the "
     "agent go on, so trying again does not help"
 )
+NOT_WRITTEN = "it could not be written before"
 NO_SIGNER = "receipts cannot be signed right now"
 # calls looked up at the same time: with 8 they were done no sooner, and other calls waited longer
 LOOKUPS = 4
+STATE_S = 2.0  # how old an answer about the shared sessions may be
 AGAIN_RETRY_S = 60.0  # a second look that could not be made
 COPIES_S = 2.0  # how long an agent waits for what the other copies know, after its tool has answered
 LOOKED_AT_LATE_S = 86_400.0  # a second look can be late: the record was away, or the gateway
-SENT_UNSIGNED = (
-    "the call was sent, and its receipt cannot be signed right now: look up what became of it, "
+_SENT = (
+    "the call was sent, and its receipt cannot be {} right now: look up what became of it, "
     "or try again later with the same idempotency key"
 )
+SENT_UNSIGNED, SENT_UNWRITTEN = _SENT.format("signed"), _SENT.format("written")
 
 
 class NoSignature(SpoolError):
@@ -504,12 +520,13 @@ class NoSignature(SpoolError):
 
 @dataclass
 class Unsigned:
-    """A call that was decided, and mostly made, while its receipt could not be signed."""
+    """A call that was decided, and mostly made, while its receipt could not be signed or written."""
 
     body: dict[str, Any]
     session: Session
     receipt_id: UUID
     since: float
+    why: str
 
 
 def _digest_of_body(content: bytes) -> str:
@@ -613,6 +630,13 @@ class ToolGateway:
         self.probe_token = resolve(config.boundary.token) if config.boundary else None
         if self.probe_token is not None and self.probe_token in self.credentials:
             raise ConfigError("boundary.token is an agent's credential: the agent could say what it likes")
+        self.metrics = Metrics()
+        self.metrics_token = resolve(config.metrics.token) if config.metrics else None
+        if self.metrics_token is not None and self.metrics_token in self.credentials:
+            raise ConfigError("metrics.token is an agent's credential")
+        each = {name: u.max_calls for name, u in config.upstreams.items()}
+        each |= {self._server_name(name): m.max_calls for name, m in config.mcp_servers.items()}
+        self.room = Room(config.max_calls, each)
         self.intents = Intents(config.path(config.spool_dir))
         self.unresolved = Unresolved(config.path(config.spool_dir))
         self.again = SecondLooks(config.path(config.spool_dir))
@@ -674,15 +698,18 @@ class ToolGateway:
             self.again.remove(left["receipt_id"])  # shown to be done, and not signed: it is looked up anew
         self._start()
         self.lock = asyncio.Lock()
-        self.broken: str | None = None
+        self.broken: str | None = None  # why nothing can be written. It is tried again (`write_again`)
         self.no_signer: str | None = None  # why the last receipt or checkpoint could not be signed
-        # signed before anything else when there is a signature again. Their intents are on disk meanwhile.
+        # signed before anything else when that is possible again. Their intents are on disk meanwhile.
         # Bounded: no new call is taken, so only those under way when it began can come in
         self.unsigned: deque[Unsigned] = deque()
+        self.unlisted: dict[str, dict[str, Any]] = {}  # those of them still to be listed as unresolved
         # one session per agent credential and session id: an id the agent picks is not a
         # boundary, so another credential sending it starts its own session
         self.sessions: dict[tuple[str, str], Session] = {}
         self.clock = time.monotonic
+        self._asking = asyncio.Lock()
+        self._there = (-STATE_S, True)  # when the shared sessions were asked for, and whether they were there
         self.stop = StopOrder(config.path(config.spool_dir))
         self.under_way: set[str] = set()  # calls that left, until their receipt is signed
         self.told_stop: dict[str, Any] | None = None  # what the last checkpoint said about the stop
@@ -842,6 +869,14 @@ class ToolGateway:
             return route
         return self.mcp_tools[tool][1] if tool in self.mcp_tools else None
 
+    def _server(self, tool: str) -> str:
+        if (route := self.config.tools.get(tool)) is not None:
+            return route.upstream
+        return self._server_name(self.mcp_tools[tool][0].name) if tool in self.mcp_tools else OWN
+
+    def _server_name(self, mcp: str) -> str:
+        return f"{mcp} (mcp)" if mcp in self.config.upstreams else mcp
+
     def _timeout(self, tool: str) -> float:
         """How long the agent has to expect to wait for this tool."""
         if (route := self.config.tools.get(tool)) is not None:
@@ -904,7 +939,7 @@ class ToolGateway:
                     session.user, session.known = past.user or session.user, session.known and past.known
                 before = copy.deepcopy((session.guard, session.user))
                 yield turn
-        except StateUnavailable:
+        except (StateUnavailable, SpoolError):
             if before is not None:
                 session.guard, session.user = before
             raise
@@ -2007,10 +2042,11 @@ class ToolGateway:
     ) -> str:
         """Signs and spools one receipt, flushed to disk before it returns. Raises SpoolError
         (and stops the gateway) if it cannot, and NoSignature if only the key's service is away: a call
-        then waits in `unsigned`. The flush is shared with the calls signed around it and runs off the
-        event loop."""
+        then waits in `unsigned`, but for one that is written already and could not be flushed. The flush is
+        shared with the calls signed around it and runs off the event loop."""
         async with self.lock:
             if self.broken:
+                self._wait(body, session, receipt_id, NOT_WRITTEN)
                 raise SpoolError(self.broken)
             if self.unsigned:  # those come first, or a close would not count them
                 self._wait(body, session, receipt_id)
@@ -2045,6 +2081,7 @@ class ToolGateway:
             except SpoolError as exc:
                 self.chain.seq, self.chain.prev = saved
                 self._stop(exc)
+                self._wait(body, session, rid, NOT_WRITTEN)
                 raise
             if session is not None:
                 session.calls += 1
@@ -2056,18 +2093,31 @@ class ToolGateway:
             raise
         return str(rid)
 
-    def _wait(self, body: dict[str, Any], session: Session | None, receipt_id: UUID | None) -> None:
+    def _wait(
+        self,
+        body: dict[str, Any],
+        session: Session | None,
+        receipt_id: UUID | None,
+        why: str = "there was no signature before",
+    ) -> None:
         """Only a call: a close is asked for again, and a reconciliation is looked up again."""
         if session is not None and receipt_id is not None:
-            self.unsigned.append(Unsigned(body, session, receipt_id, time.time()))
+            self.unsigned.append(Unsigned(body, session, receipt_id, time.time(), why))
 
     async def _sign_waiting(self) -> bool:
         """Signs the calls that had to wait, in their order; under the lock. False: not all of them."""
         while self.unsigned:
             w = self.unsigned[0]
-            late = f"signed {time.time() - w.since:.0f} s after the call: there was no signature before"
+            late = f"signed {time.time() - w.since:.0f} s after the call: {w.why}"
             reason = f"{w.body['reason'][: 999 - len(late) - 2]}; {late}" if w.body["reason"] else late
             head = (self.chain.seq, self.chain.prev)
+            if (entry := self.unlisted.get(str(w.receipt_id))) is not None:  # before its receipt, as always
+                try:
+                    await asyncio.to_thread(self.unresolved.add, str(w.receipt_id), entry)
+                except SpoolError as exc:
+                    self._stop(exc)
+                    return False
+                del self.unlisted[str(w.receipt_id)]
             try:
                 envelope = await self._signature(
                     partial(self.chain.call, {**w.body, "reason": reason}, receipt_id=w.receipt_id)
@@ -2112,14 +2162,38 @@ class ToolGateway:
     def _stop(self, exc: SpoolError) -> None:
         if not self.broken:
             self.broken = str(exc)
-            log.error("a receipt cannot be signed or written, refusing all calls: %s", exc)
+            log.error("what a call needs on disk cannot be written, refusing all calls: %s", exc)
+
+    @property
+    def needs_restart(self) -> bool:
+        """A flush failed: nobody knows what is on the disk, and only a start reads it again. Everything else
+        that stops the gateway can pass."""
+        return self.spool.failed is not None
+
+    async def write_again(self) -> None:
+        """Takes calls again once there is room on the disk, or files can be opened again. Nothing was lost
+        meanwhile: what could not be written was refused, or waits in `unsigned`."""
+        if self.broken and not self.needs_restart:
+            await self.checkpoint()
+
+    async def _can_write(self) -> bool:
+        """Not only the spool: the gateway would take one call, and stop again at what that one needs."""
+        try:
+            for folder in (self.intents.dir, self.unresolved.dir, self.remembered.dir):
+                await asyncio.to_thread(can_write, folder)
+        except OSError as exc:
+            log.info("the disk still cannot be written: %s", exc)
+            return False
+        return True
 
     async def checkpoint(self, boundary: dict[str, Any] | None = None) -> bool:
         """Whether one was signed and is on disk."""
         place = await self.store.place()  # before the lock: a database can take a while to say nothing
         totals = await self._totals_now()
         async with self.lock:
-            if self.broken or not await self._sign_waiting():
+            if self.needs_restart or self.broken and not await self._can_write():
+                return False
+            if not await self._sign_waiting():
                 return False
             changed, stopped = self.changed_tools(), self._stop_held()
             try:
@@ -2152,6 +2226,10 @@ class ToolGateway:
         except SpoolError as exc:
             self._stop(exc)
             return False
+        # a call that was under way can have joined those that wait; then it is the next round's
+        if self.broken and not self.unsigned and not self.unlisted:
+            log.warning("the disk can be written again, and calls are taken again. Before: %s", self.broken)
+            self.broken = None
         return True
 
     async def ask_signer_again(self) -> None:
@@ -2242,6 +2320,24 @@ class ToolGateway:
     ) -> Outcome:
         """One call, from the agent's headers (and an MCP call's `_meta`) to a signed receipt. `offer`: what
         the agent's client can take beside a result, and its answer to an earlier question."""
+        began, server = time.monotonic(), self._server(tool)
+        if (why := self.room.full(server)) is not None:
+            out = Outcome(error=(503, "too_many_calls", why))
+        else:
+            with self.room.taken(server):
+                out = await self._invoke(tool, arguments, headers, meta, offer)
+        known = server != OWN or tool == earlier.TOOL
+        self.metrics.called(tool if known else OTHER, out, time.monotonic() - began)
+        return out
+
+    async def _invoke(
+        self,
+        tool: str,
+        arguments: dict[str, Any],
+        headers: Mapping[str, str],
+        meta: Mapping[str, Any] | None,
+        offer: Offer | None,
+    ) -> Outcome:
         offer = offer or Offer()
         headers = {k.lower(): v for k, v in headers.items()}
         path = f"/tools/{tool}" if meta is None else "/mcp"
@@ -2261,7 +2357,10 @@ class ToolGateway:
             rc.args_digest({k: v for k, v in arguments.items() if k not in secret_args})
         except rc.ReceiptError as exc:  # NaN, a broken character: nothing a receipt could state
             return Outcome(error=(400, "invalid_arguments", str(exc)))
-        session = self._session(cred, sid)
+        try:
+            session = self._session(cred, sid)
+        except StateUnavailable as exc:
+            return Outcome(error=(503, "sessions_unavailable", str(exc)))
         route = self.config.tools.get(tool)
         mcp = self.mcp_tools.get(tool)
         spec: Route | McpTool | None = route or (mcp[1] if mcp else None)
@@ -2448,6 +2547,7 @@ class ToolGateway:
             return Outcome(error=(503, "sessions_unavailable", str(exc)))
         except SpoolError as exc:
             self._stop(exc)
+            await self._give_back(counted.entry() if counted else None, str(rid))
             return Outcome(error=(503, "gateway_stopped", STOPPED))
         compares = (decision.rule or "").partition(":")[0] in ("business_constraint", "escalate", "approval")
         refused_now = decision.outcome != "ALLOW"
@@ -2540,11 +2640,10 @@ class ToolGateway:
                 lookup = self._reconcile_entry(tool, arguments, headers)
                 await asyncio.to_thread(self.intents.open, rid, receipt, lookup, adds_to)
             except SpoolError as exc:
-                self.broken = str(exc)
-                log.error("a call cannot be put on disk, refusing all calls: %s", exc)
-                return Outcome(error=(503, "gateway_stopped", STOPPED))
-            if self.broken:  # stopped while the intent was written: the call does not go out
+                self._stop(exc)
+            if self.broken:  # now, or while the intent was written: the call does not go out
                 self.intents.done(rid)
+                await self._give_back(adds_to, str(rid))
                 return Outcome(error=(503, "gateway_stopped", STOPPED))
             if self.no_signer:
                 self.intents.done(rid)
@@ -2565,15 +2664,16 @@ class ToolGateway:
                 if self.stop.now is not None:  # the last look before it leaves
                     raise _StoppedMeanwhile
                 self.under_way.add(str(rid))
-                if route is not None:
-                    done = await self._call_route(
-                        route, tool, arguments, headers, token, receipt, session, rid
-                    )
-                else:
-                    assert mcp is not None
-                    done = await self._call_mcp(
-                        mcp[0], tool, arguments, headers, token, context, receipt, session, rid, offer
-                    )
+                with self.metrics.tool(tool):
+                    if route is not None:
+                        done = await self._call_route(
+                            route, tool, arguments, headers, token, receipt, session, rid
+                        )
+                    else:
+                        assert mcp is not None
+                        done = await self._call_mcp(
+                            mcp[0], tool, arguments, headers, token, context, receipt, session, rid, offer
+                        )
                 up = receipt["upstream"]
                 went_well = 200 <= (up["status"] or 0) < 300 and not (up.get("tool_error") or up.get("asked"))
                 running = done.task is not None
@@ -2654,10 +2754,9 @@ class ToolGateway:
                 }
                 try:
                     await asyncio.to_thread(self.unresolved.add, str(rid), entry)
-                except SpoolError as exc:
-                    self.broken = str(exc)
-                    log.error("cannot list a call of unknown outcome, refusing all calls: %s", exc)
-                    return Outcome(error=(503, "gateway_stopped", STOPPED))
+                except SpoolError as exc:  # then its receipt cannot be signed yet either
+                    self._stop(exc)
+                    self.unlisted[str(rid)] = entry
             if up.get("unknown"):
                 self.earlier.keep(str(rid), receipt, entry, sent_at)
         try:
@@ -2682,10 +2781,12 @@ class ToolGateway:
                 else:  # what became of it is in this very answer
                     self.earlier.mine.pop(str(rid), None)
         except NoSignature:
-            return Outcome(error=(503, "signer_unavailable", NO_SIGNER if refused else SENT_UNSIGNED))
+            return Outcome(error=(503, "signer_unavailable", SENT_UNSIGNED if _left(receipt) else NO_SIGNER))
         except SpoolError:
-            return Outcome(error=(503, "gateway_stopped", STOPPED))
+            return Outcome(error=(503, "gateway_stopped", SENT_UNWRITTEN if _left(receipt) else STOPPED))
         finally:  # without a signature nothing is looked up until it is signed
+            if not any(w.receipt_id == rid for w in self.unsigned):
+                self.unlisted.pop(str(rid), None)  # nobody waits for it: its agent has gone, or it is signed
             self._in_call.discard(str(rid))
             self.under_way.discard(str(rid))
         done.decision = receipt["decision"]
@@ -3050,7 +3151,10 @@ class ToolGateway:
         cred = self._credential(headers)
         if cred is None:
             return _error(401, "unauthenticated", "unknown agent credential")
-        session = self._session(cred, sid)
+        try:
+            session = self._session(cred, sid)
+        except StateUnavailable as exc:
+            return _error(503, "sessions_unavailable", str(exc))
         context = self._context(headers, session)
         try:
             rid = await self._sign(
@@ -3059,20 +3163,17 @@ class ToolGateway:
         except NoSignature:
             return _error(503, "signer_unavailable", NO_SIGNER)
         except SpoolError:
-            return _error(503, "gateway_stopped", STOPPED)
+            return _error(503, "gateway_stopped", "receipts cannot be written right now: close it later")
         return _json_body(200, {"receipt_id": rid, "calls": session.calls})
 
     # ------------------------------------------------------------------ the way around it (ADR-0045)
 
     def unknown_probe(self, headers: Mapping[str, str]) -> Answer | None:
-        if self.probe_token is None:
-            return _error(404, "not_found", "this gateway has no `boundary`")
-        scheme, _, given = headers.get("authorization", "").partition(" ")
-        if scheme.lower() != "bearer" or not hmac.compare_digest(
-            given.strip().encode(), self.probe_token.encode()
-        ):
-            return _error(401, "unauthenticated", "unknown probe token")
-        return None
+        return _not_with(self.probe_token, headers, "boundary")
+
+    def unknown_reader(self, headers: Mapping[str, str]) -> Answer | None:
+        """The refusal of a request for the metrics."""
+        return _not_with(self.metrics_token, headers, "metrics")
 
     async def begin_probe(self) -> Answer:
         assert self.boundary is not None
@@ -3123,9 +3224,27 @@ class ToolGateway:
                 self.spool.ack(offset)
             sent += len(records)
 
+    async def state(self) -> str:
+        """Whether a call would be taken now: "ok", or why not. A gateway that has no room for one more is
+        ready: sent elsewhere, its calls would fill the next one."""
+        said = str(self.health()["status"])
+        if said == "ok" and not await self._sessions_there():
+            return "sessions_unavailable"
+        return said
+
+    async def _sessions_there(self) -> bool:
+        """Asked at most every `STATE_S`, however often somebody wants to know."""
+        async with self._asking:
+            at, there = self._there
+            if time.monotonic() - at >= STATE_S:
+                there = await self.store.there()
+                self._there = (time.monotonic(), there)
+            return there
+
     def health(self) -> dict[str, Any]:
         return {
             "status": "stopped" if self.broken else "no_signer" if self.no_signer else "ok",
+            "needs_restart": self.needs_restart,
             "gateway_id": self.config.gateway_id,
             "mode": self.config.mode,
             "seq": self.chain.seq,
@@ -3146,6 +3265,12 @@ def _trusted() -> ssl.SSLContext:
 
 
 _NOTHING: Any = object()
+
+
+def _left(receipt: Mapping[str, Any]) -> bool:
+    """Whether the call was sent to its tool. What the gateway answers itself has a status of its own."""
+    up = receipt["upstream"]
+    return receipt["tool"] != earlier.TOOL and (up["status"] is not None or bool(up.get("unknown")))
 
 
 def _did_nothing(upstream: Mapping[str, Any], says: str | None) -> bool:
