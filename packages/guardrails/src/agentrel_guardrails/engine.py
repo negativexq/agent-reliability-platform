@@ -23,11 +23,16 @@ from agentrel_guardrails import injection, pii
 from agentrel_guardrails.approvals import ApprovalError, binding_digest, check_consumable, effective_status
 from agentrel_guardrails.policy import (
     ENTRY,
+    MOST_RECORDS,
+    RULES_OF,
     TAINTS,
     Constraint,
     Counted,
     GuardrailPolicy,
+    OwnershipRule,
+    TenantRule,
     ToolPolicy,
+    names_in,
     policy_digest,
 )
 from agentrel_guardrails.tokens import IssuerKey, args_digest, issue
@@ -98,6 +103,9 @@ class Decision:
     session_taint: list[str] | None = None
     # the fact of the policy that nobody has observed, when that is why: `orders.{order_id}.currency`
     missing: str | None = None
+    # what that fact is looked up by, when it is not the call's arguments: `{"id": "ORD-1"}` for the rule of
+    # an object, whose record the call may name in a list
+    missing_by: dict[str, str] | None = None
     # the call is allowed but for the totals, and `ExecutionContext.totals` did not say what they are
     wants_totals: bool = False
     # what an allowed call adds to each total. Whoever lets it out has to write it down before it goes
@@ -603,6 +611,72 @@ class GuardrailEngine:
         request["binding_digest"] = binding_digest(**request)
         return request
 
+    def _check_whose(
+        self, tool: str, t: ToolPolicy, args: dict[str, Any], ctx: ExecutionContext
+    ) -> Decision | None:
+        """The refusal, unless every record that the call names is known to be the caller's: by the tool's own
+        rules, and by those of the objects it touches."""
+        refused = partial(self._d, "tool", "BLOCK", target=tool)
+        named: dict[str, list[str]] = {}
+        bound = self.policy.bound(tool)
+        if self.policy.objects:
+            if why := self.policy.not_said(tool, names_in(args)):
+                return refused(rule="touches", reason=f"{why}: nobody can say whose it is")
+            named = {b.arg: b.ids(args) for b in bound}
+            if len({i for ids in named.values() for i in ids}) > MOST_RECORDS:
+                return refused(rule="touches", reason=f"one call may name {MOST_RECORDS} records at most")
+        for kind in RULES_OF:
+            check = self._check_tenant if kind == "tenant" else self._check_owner
+            own: TenantRule | OwnershipRule | None = getattr(t, kind)
+            if own is not None and (d := check(own, args, ctx, refused)) is not None:
+                return d
+            for b in (b for b in bound if b.kind == kind):
+                if not (ids := named[b.arg]):
+                    rule = "tenant_boundary" if kind == "tenant" else "authorization"
+                    return refused(rule=rule, reason=f"{b.arg} does not say which {b.object} it is")
+                for i, one in enumerate(ids):
+                    if (d := check(b.rule, {"id": one}, ctx, refused)) is None:
+                        continue
+                    if len(ids) > 1:  # which one, or the agent could only try them one by one
+                        d.reason = f"{b.arg}, number {i + 1} of {len(ids)}: {d.reason}"
+                    if d.missing is not None:
+                        d.missing_by = {"id": one}
+                    return d
+        return None
+
+    @staticmethod
+    def _check_tenant(
+        rule: TenantRule | OwnershipRule, by: dict[str, Any], ctx: ExecutionContext, refused: Any
+    ) -> Decision | None:
+        seen, owner = resolve(ctx.facts, rule.fact, by)
+        ok = seen and owner is not None and ctx.tenant not in ("", UNKNOWN_TENANT)
+        if ok and str(owner) == ctx.tenant:
+            return None
+        bad = _no_id(rule.fact, by)
+        why = bad or "tenant of the resource or of the caller is not established"
+        d: Decision = refused(
+            rule="tenant_boundary",
+            reason="resource belongs to another tenant" if ok else why,
+            missing=None if seen or bad else rule.fact,
+        )
+        return d
+
+    @staticmethod
+    def _check_owner(
+        rule: TenantRule | OwnershipRule, by: dict[str, Any], ctx: ExecutionContext, refused: Any
+    ) -> Decision | None:
+        assert isinstance(rule, OwnershipRule)
+        seen, owner = resolve(ctx.facts, rule.fact, by)
+        who = ctx.principal.get(rule.principal)
+        if seen and owner is not None and who is not None and str(owner) == str(who):
+            return None
+        bad = _no_id(rule.fact, by)
+        why = "resource does not belong to the authenticated principal"
+        if not seen or owner is None:
+            why = bad or "ownership is not established from the system of record"
+        d: Decision = refused(rule="authorization", reason=why, missing=None if seen or bad else rule.fact)
+        return d
+
     def _check_tool(
         self, tool: str, args: dict[str, Any], ctx: ExecutionContext, state: SessionState | None
     ) -> Decision:
@@ -646,42 +720,8 @@ class GuardrailEngine:
                     target=tool,
                     reason=f"{err.json_path}: {err.message}"[:300],
                 )
-        if t.tenant is not None:
-            seen_tenant, owner_tenant = resolve(ctx.facts, t.tenant.fact, args)
-            ok = seen_tenant and owner_tenant is not None and ctx.tenant not in ("", UNKNOWN_TENANT)
-            bad = _no_id(t.tenant.fact, args)
-            if not ok or str(owner_tenant) != ctx.tenant:
-                return self._d(
-                    "tool",
-                    "BLOCK",
-                    rule="tenant_boundary",
-                    target=tool,
-                    reason="resource belongs to another tenant"
-                    if ok
-                    else bad or "tenant of the resource or of the caller is not established",
-                    missing=None if seen_tenant or bad else t.tenant.fact,
-                )
-        if t.ownership is not None:
-            ok, owner = resolve(ctx.facts, t.ownership.fact, args)
-            who = ctx.principal.get(t.ownership.principal)
-            if not ok or owner is None:
-                bad = _no_id(t.ownership.fact, args)
-                return self._d(
-                    "tool",
-                    "BLOCK",
-                    rule="authorization",
-                    target=tool,
-                    reason=bad or "ownership is not established from the system of record",
-                    missing=None if ok or bad else t.ownership.fact,
-                )
-            if who is None or str(owner) != str(who):
-                return self._d(
-                    "tool",
-                    "BLOCK",
-                    rule="authorization",
-                    target=tool,
-                    reason="resource does not belong to the authenticated principal",
-                )
+        if (not_theirs := self._check_whose(tool, t, args, ctx)) is not None:
+            return not_theirs
         for cons in t.constraints:
             holds, why, fact = self._check(cons, args, ctx, left_out=True)
             if not holds:

@@ -258,6 +258,9 @@ def engine(session_rule: bool = True, answer_rule: bool = True) -> GuardrailEngi
         if not session_rule:
             policy = policy.model_copy(update={"session_risk": None})
         if not answer_rule:
+            # with `objects` a lookup without `answer` would be asked before the call instead: the defect is a
+            # policy in which each tool has its own rules, and nobody wrote one for the lookups
+            policy = policy.without_objects()
             tools = {k: t.model_copy(update={"answer": None}) for k, t in policy.tools.items()}
             policy = policy.model_copy(update={"tools": tools})
         _engines[kind] = GuardrailEngine(policy, token_key=raw.encode() if len(raw) >= 16 else None)

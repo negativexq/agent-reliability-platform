@@ -137,9 +137,10 @@ def test_what_could_never_be_told_is_refused_when_the_policy_is_loaded(rule, why
 
 
 def test_a_policy_without_such_a_condition_keeps_its_digest():
-    """Approvals, receipts and releases name a policy by it. Taken from commit d1d570f."""
+    """Approvals, receipts and releases name a policy by it. Taken from commit d1d570f, when the demo's policy
+    had its rules about the order at each tool. Written that way, it is still that policy (ADR-0073)."""
     demo = Path(__file__).parents[2] / "examples/customer-service/src/cs_demo/guardrails.yaml"
-    assert digest(load_policy(demo.read_text())) == DEMO_DIGEST
+    assert digest(load_policy(demo.read_text()).without_objects()) == DEMO_DIGEST
     one = {"arg": "a", "op": "eq", "value": False}
     assert Constraint(**one).model_dump(exclude_defaults=True) == one
     of_fact = [{**NOT_PRINTED, "value": v} for v in (False, True, 0, "")]

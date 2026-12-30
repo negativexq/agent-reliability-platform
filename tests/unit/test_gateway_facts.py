@@ -180,9 +180,9 @@ def test_the_engine_names_the_fact_and_only_when_nobody_observed_it():
         c = ExecutionContext(session="s", facts=facts, **who)
         return engine.check_tool("execute_refund", refund(amount), c, SessionState())
 
-    assert ask({}).missing == "orders.{order_id}.tenant_id"
+    assert ask({}).missing == "orders.{id}.tenant_id"  # as the object says it (ADR-0073)
     partly = {k: v for k, v in order.items() if k != "customer_id"}
-    assert ask({"orders": {"ORD-100": partly}}).missing == "orders.{order_id}.customer_id"
+    assert ask({"orders": {"ORD-100": partly}}).missing == "orders.{id}.customer_id"
     partly = {k: v for k, v in order.items() if k != "refundable_amount"}
     assert ask({"orders": {"ORD-100": partly}}).missing == "orders.{order_id}.refundable_amount"
     assert ask({"orders": {"ORD-100": order}}).missing == "refund_policy.approval_threshold"

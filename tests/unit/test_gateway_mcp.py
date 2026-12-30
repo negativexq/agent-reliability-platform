@@ -108,7 +108,8 @@ def make(env, policy_tools: dict | None = None, wire: Wire | None = None, **over
     }
     if policy_tools:
         policy = yaml.safe_load((CONFIG.parent / "../src/cs_demo/guardrails.yaml").read_text())
-        policy["tools"].update({k: {"labels": [], **v} for k, v in policy_tools.items()})
+        # a tool that takes an order's number under its name has to say so itself (ADR-0073)
+        policy["tools"].update({k: {"labels": [], "touches": {}, **v} for k, v in policy_tools.items()})
         (env["dir"] / "policy.yaml").write_text(yaml.safe_dump(policy))
         overrides["policy"] = str(env["dir"] / "policy.yaml")
     wire = wire or Wire()

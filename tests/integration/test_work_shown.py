@@ -70,6 +70,25 @@ def test_the_tools_without_a_rule_are_kept_as_the_last_checkpoint_says_it(prod):
     assert shown() == (None, NONE)
 
 
+def test_the_tools_that_lack_a_rule_others_have_are_kept_too(prod):
+    """ADR-0073. A gateway from before it, which is back after an update, is not one that found nothing."""
+    api, page = prod["api"], f"/gateways/{prod['reg']['id']}"
+
+    def shown():
+        return api.get(page)["chain"]["nobody_asks"]
+
+    assert shown() is None
+    one = {"tool": "change_address", "arg": "order_id", "rules": ["tenant", "ownership"]}
+    named = {"lacking": [one, {**one, "arg": "to_id", "rules": ["ownership"]}], "not_known": ["share_file"]}
+    _says(prod, NONE, nobody_asks=named)
+    assert shown() == named
+    none = {"lacking": [], "not_known": []}
+    _says(prod, nobody_asks=none)
+    assert shown() == none
+    _says(prod, NONE)
+    assert shown() is None
+
+
 def test_a_release_can_ask_for_it(prod, worker, copy):
     """Off, the rule is not there. On, a tool without proof fails it, and what nobody said is missing."""
     api = prod["api"]
@@ -128,7 +147,9 @@ def test_what_the_demo_gateway_itself_says(api, worker, router):
         await router.gateway.ship()
 
     asyncio.run(report())
-    said = api.get(f"/gateways/{reg['id']}")["chain"]["work_not_shown"]
+    chain = api.get(f"/gateways/{reg['id']}")["chain"]
+    said = chain["work_not_shown"]
+    assert chain["nobody_asks"] == {"lacking": [], "not_known": []}
     assert "lookup_order" not in said["tools"] and "cancel_order" in said["tools"]
     out = _simulate(api, run)[1]
     assert out["status"] == "FAIL" and out["evidence"]["said_by"] == ["cs-gateway"]

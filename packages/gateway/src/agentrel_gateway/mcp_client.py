@@ -429,6 +429,12 @@ class McpUpstream:
             return True
         return False if any(a.read_only_hint for a in said) else None
 
+    def takes(self, tool: str) -> dict[str, Any] | None:
+        """The schema of the tool's arguments, by its pin or by the last list. None: it was not asked yet."""
+        if self.pins is not None:
+            return next((d.get("inputSchema") for t, d in self.pins.items() if t == tool), None)
+        return next((t.input_schema for t in self._tools or () if t.name == tool), None)
+
     async def tools(self, headers: Mapping[str, str]) -> list[types.Tool]:
         """The configured tools as the server describes them, under the names the agent uses. Listed at
         most `TOOLS_TTL_S` ago; with pins, `changed` is as old as that."""

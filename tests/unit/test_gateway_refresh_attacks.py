@@ -169,6 +169,7 @@ async def test_an_mcp_tool_that_reports_an_error_has_not_done_it(env, monkeypatc
         "labels": ["changes_state"],
         "idempotency": {"key_arg": "query"},
         "ownership": {"fact": "orders.{order_id}.customer_id"},
+        "touches": {"order": "order_id"},
     }
     gw, _ = make(env, {"search_knowledge_base": rule}, facts=FRESH)
     await start(gw, "att-9")

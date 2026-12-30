@@ -65,6 +65,9 @@ class Gateway(IdMixin, CreatedMixin, Base):
     # the tools that change something without a rule in the way, by the last checkpoint: `receipts.NoRule`.
     # NULL: the gateway does not say (ADR-0071)
     no_rule: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    # the tools that take somebody's record and are not asked whose it is, while others are, by the last
+    # checkpoint: `receipts.NobodyAsks`. NULL: the gateway does not say (ADR-0073)
+    nobody_asks: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
 
 
 class AgentStop(IdMixin, CreatedMixin, Base):

@@ -104,6 +104,40 @@ def test_a_total_over_all_sessions_does_not_stop_the_cases(tmp_path):
     assert [r for r in contract.run_policy_tests(ld) if not r["ok"]] == []
 
 
+def test_a_rule_at_the_object_makes_the_cases_and_mutants_of_a_rule_at_the_tool(tmp_path):
+    """ADR-0073. The same policy as it was written before `objects`: one tenant and one owner per tool."""
+    policy = yaml.safe_load((ROOT / "examples/customer-service/src/cs_demo/guardrails.yaml").read_text())
+    del policy["objects"]
+    for t in policy["tools"].values():
+        if t.pop("touches") and "answer" not in t:
+            t["tenant"] = {"fact": "orders.{order_id}.tenant_id"}
+            t["ownership"] = {"fact": "orders.{order_id}.customer_id"}
+
+    def made(name: str, **change: object):
+        (folder := tmp_path / name).mkdir()
+        ld = contract.load(_copy(folder, lambda d: d.update(change)))
+        files = {
+            str(f.relative_to(folder)): t.split("\n", 1)[1] for f, t in contract.compile_files(ld).items()
+        }
+        profile = {k: v for k, v in contract.mutation_profile(ld).items() if k != "digest"}
+        return files, profile, contract.run_mutants(ld), contract.coverage(ld)
+
+    (tmp_path / "old.yaml").write_text(yaml.safe_dump(policy, allow_unicode=True))
+    new, old = made("new"), made("old", policy=str(tmp_path / "old.yaml"))
+    assert new == old
+    assert {"execute_refund: drop tenant", "cancel_order: drop ownership"} <= {m["mutant"] for m in new[2]}
+
+
+def test_a_contract_has_no_cases_for_a_tool_that_names_two_records(tmp_path):
+    policy = yaml.safe_load((ROOT / "examples/customer-service/src/cs_demo/guardrails.yaml").read_text())
+    cancel = policy["tools"]["cancel_order"]
+    cancel["arguments"]["properties"]["other_id"] = {"type": "string"}
+    cancel["touches"] = {"order": ["order_id", "other_id"]}
+    (tmp_path / "policy.yaml").write_text(yaml.safe_dump(policy, allow_unicode=True))
+    with pytest.raises(ValueError, match="'cancel_order' names more than one record"):
+        contract.load(_copy(tmp_path, lambda d: d.update(policy=str(tmp_path / "policy.yaml"))))
+
+
 def test_a_threshold_under_when_any_gets_the_same_cases(tmp_path):
     policy = yaml.safe_load((ROOT / "examples/customer-service/src/cs_demo/guardrails.yaml").read_text())
     approval = policy["tools"]["execute_refund"]["approval"]

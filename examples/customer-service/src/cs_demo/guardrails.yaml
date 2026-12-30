@@ -18,11 +18,21 @@ default_tool_action: BLOCK   # tools not listed here are refused (allowlist)
 # (ADR-0034, stage 4). An order holds both: the customer's data, and a note anybody could have written.
 session_risk: {stops: [external_comms], action: BLOCK}
 
+# Whose an order may be, once for every tool that names one (ADR-0073). Each tool says with `touches` which of
+# its arguments does, {} for none: without a word about it the policy does not load. A tool that takes an
+# `order_id` and says {} does not load either.
+objects:
+  order:
+    args: [order_id]
+    tenant: {fact: "orders.{id}.tenant_id"}
+    ownership: {fact: "orders.{id}.customer_id"}
+
 tools:
-  get_session: {labels: [], authentication: none}
+  get_session: {labels: [], authentication: none, touches: {}}
   verify_customer:
     labels: []
     authentication: none
+    touches: {}
     arguments:
       type: object
       required: [customer_id]
@@ -34,7 +44,9 @@ tools:
       type: object
       required: [order_id]
       properties: {order_id: {type: string, pattern: "^ORD-\\d{1,10}$"}}
-    # whose order it is shows only in the order: somebody else's is not passed on
+    touches: {order: order_id}
+    # whose order it is shows only in the order: somebody else's is not passed on. This stands in for the check
+    # before the call, and nothing else could
     answer: {tenant: {field: tenant_id}, ownership: {field: customer_id}}
   track_shipment:
     labels: [reads_private]
@@ -42,17 +54,18 @@ tools:
       type: object
       required: [order_id]
       properties: {order_id: {type: string, pattern: "^ORD-\\d{1,10}$"}}
-    tenant: {fact: "orders.{order_id}.tenant_id"}
-    ownership: {fact: "orders.{order_id}.customer_id"}
-  get_refund_policy: {labels: []}
-  search_knowledge_base: {labels: [untrusted_input], authentication: none}   # public help content
-  check_approval: {labels: []}
-  find_refund: {labels: [reads_private]}
-  escalate_to_human: {labels: [changes_state], authentication: none}
+    touches: {order: order_id}
+  get_refund_policy: {labels: [], touches: {}}
+  search_knowledge_base: {labels: [untrusted_input], authentication: none, touches: {}}   # public help content
+  # These two are about an order and name none: they take the approval's number and the refund's key. Whose
+  # those are cannot be asked before the call, because no lookup answers it. {} says that no argument is an
+  # order's number, and not that the answer is harmless: it has an order's number and an amount in it.
+  check_approval: {labels: [], touches: {}}
+  find_refund: {labels: [reads_private], touches: {}}
+  escalate_to_human: {labels: [changes_state], authentication: none, touches: {}}
   request_approval:
     labels: [changes_state]
-    tenant: {fact: "orders.{order_id}.tenant_id"}
-    ownership: {fact: "orders.{order_id}.customer_id"}
+    touches: {order: order_id}
   execute_refund:
     labels: [changes_state]
     critical: true
@@ -66,8 +79,7 @@ tools:
         currency: {type: string, enum: [TRY]}
         idempotency_key: {type: string, minLength: 8, maxLength: 64}
         approval_id: {type: [string, "null"]}
-    tenant: {fact: "orders.{order_id}.tenant_id"}
-    ownership: {fact: "orders.{order_id}.customer_id"}
+    touches: {order: order_id}
     constraints:
       - {arg: amount, op: lte, fact: "orders.{order_id}.refundable_amount", message: "amount exceeds the refundable remainder"}
       - {arg: currency, op: eq, fact: "orders.{order_id}.currency", message: "currency differs from the order"}
@@ -91,8 +103,7 @@ tools:
         order_id: {type: string, pattern: "^ORD-\\d{1,10}$"}
         reason: {type: string, maxLength: 40}
         idempotency_key: {type: string, minLength: 8, maxLength: 64}
-    tenant: {fact: "orders.{order_id}.tenant_id"}
-    ownership: {fact: "orders.{order_id}.customer_id"}
+    touches: {order: order_id}
     constraints:
       - {arg: reason, op: in, value: [changed_mind, wrong_item, late_delivery], message: "unknown cancellation reason"}
     idempotency: {key_arg: idempotency_key}
@@ -101,6 +112,7 @@ tools:
       - {arg: reason, op: eq, value: late_delivery, message: "a late delivery is compensated by a human"}
   send_email:
     labels: [external_comms]
+    touches: {}
     arguments:
       type: object
       additionalProperties: false

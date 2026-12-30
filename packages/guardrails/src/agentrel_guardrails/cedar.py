@@ -27,7 +27,14 @@ from agentrel_guardrails.engine import (
     approval_status,
     resolve,
 )
-from agentrel_guardrails.policy import TAINTS, Constraint, GuardrailPolicy, ToolPolicy, policy_digest
+from agentrel_guardrails.policy import (
+    TAINTS,
+    Constraint,
+    GuardrailPolicy,
+    ToolPolicy,
+    names_in,
+    policy_digest,
+)
 from agentrel_guardrails.tokens import args_digest
 from agentrel_guardrails.values import number, same_as
 
@@ -174,6 +181,22 @@ def _escalates(conditions: list[tuple[str, str]]) -> str:
 # -------------------------------------------------------------------------- policy
 
 
+def _whose(name: str, policy: GuardrailPolicy) -> list[tuple[str, str, str | None]]:
+    """The rules about whose record it is, of the tool and of the objects it touches: which one, its fact, and
+    the key of the principal."""
+    t = policy.tools[name]
+    out: list[tuple[str, str, str | None]] = []
+    if t.tenant is not None:
+        out.append(("tenant", t.tenant.fact, None))
+    if t.ownership is not None:
+        out.append(("ownership", t.ownership.fact, t.ownership.principal))
+    for b in policy.bound(name):
+        if "." in b.arg:
+            raise CedarError(f"tools.{name}.touches: Cedar cannot look into the entries of a list ({b.arg})")
+        out.append((b.kind, b.fact, getattr(b.rule, "principal", None)))
+    return sorted(out, key=lambda r: r[0] != "tenant")  # in the order of the engine
+
+
 def _tool(name: str, t: ToolPolicy, policy: GuardrailPolicy) -> list[str]:
     where = f"tools.{name}"
     base: list[tuple[str, str]] = []
@@ -186,21 +209,22 @@ def _tool(name: str, t: ToolPolicy, policy: GuardrailPolicy) -> list[str]:
         base.append(("authentication", "context.authenticated"))
     if t.arguments:
         base.append(("the arguments fit the tool's JSON schema", "context.arguments_valid"))
-    if t.tenant is not None:
-        f = t.tenant.fact
-        unknown = f'context.tenant != "" && context.tenant != "{UNKNOWN_TENANT}"'
-        base.append(
-            (
-                "tenant boundary",
-                f"{unknown} && {_has('context.facts', f)} && "
-                f"{_get('context.facts', f)}.text == context.tenant",
+    if policy.objects:
+        base.append(("the arguments that name an object are those the policy knows", "context.objects_said"))
+    for kind, f, who in _whose(name, policy):
+        if who is None:
+            unknown = f'context.tenant != "" && context.tenant != "{UNKNOWN_TENANT}"'
+            base.append(
+                (
+                    "tenant boundary",
+                    f"{unknown} && {_has('context.facts', f)} && "
+                    f"{_get('context.facts', f)}.text == context.tenant",
+                )
             )
-        )
-    if t.ownership is not None:
-        f, who = t.ownership.fact, t.ownership.principal
+            continue
         base.append(
             (
-                "ownership",
+                kind,
                 f"{_has('context.principal', who)} && {_has('context.facts', f)} && "
                 f"{_get('context.facts', f)}.text == {_get('context.principal', who)}",
             )
@@ -308,6 +332,8 @@ HEADER = """\
 //   tenant           String
 //   principal        who the call is for, e.g. customer_id
 //   arguments_valid  Bool: the arguments fit the tool's JSON schema
+//   objects_said     Bool, only when the policy has `objects`: each argument that names one is in `touches`,
+//                    and there is an id in it
 //   args             name -> value (text; a number as plain digits, "5" for 5.0), number (decimal)
 //   facts            path as written in the policy -> text, value, number, list
 //   session          saw, calls (in the rate limit's window), key (none | new | retry | reused)
@@ -411,7 +437,8 @@ def request(
     rules = t.conditions()
     names = {c.arg for c in rules if c.arg is not None} | set(t.approval.bind if t.approval else [])
     paths = {c.fact for c in rules if c.fact is not None}
-    paths |= {r.fact for r in (t.tenant, t.ownership) if r is not None}
+    known = tool in engine.policy.tools
+    paths |= {f for _, f, _ in _whose(tool, engine.policy)} if known else set()
     facts = {}
     for path in sorted(paths):
         ok, v = resolve(ctx.facts, path, args)
@@ -427,6 +454,9 @@ def request(
         "approval": "none",
         "totals": _totals(engine, tool, args, ctx, state),
     }
+    if engine.policy.objects:
+        named = known and all(b.ids(args) for b in engine.policy.bound(tool))
+        context["objects_said"] = named and engine.policy.not_said(tool, names_in(args)) is None
     if ctx.scopes is not None:
         context["scopes"] = sorted(ctx.scopes)
     risky = False
