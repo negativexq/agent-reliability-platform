@@ -1,0 +1,86 @@
+# ADR-0067: The gateway reads the first record too
+
+**Status:** accepted, built 2026-12-30 · **Date:** 2026-12-30 · **Changes:** [ADR-0066](0066-half-done.md), its option "Read the first record too"
+
+## Context
+
+A canteen is booked for 12 people and somebody asks for 20. The tool answers "20 people" and writes nothing. The gateway reads the kitchen's plan, which is closed, and does not read the booking. So it says that the work is half done, because the tool said so. It is not: nothing was changed.
+
+ADR-0066 knew that and left it: reading the booking as well would be one more lookup *"for what the tool has said already"*. Then it was [measured](../research/half-done-again.md):
+
+- 13 of 20 users first heard that the booking has 20, and **6 of 20** still believed it at the end.
+- Those six are exactly the ones whose agent did not read the booking again. **All 50 agents that read the first record again ended with a true answer.**
+
+So the reading is worth it, and it should not depend on whether the model thinks of it. What the tool has said is no proof of what it has done. That is the rule the gateway already has for "done" ([ADR-0063](0063-the-record-the-next-step-reads.md)), and now it holds for "half done" too.
+
+## Decision
+
+A tool can have a `first_record`: the record that it writes itself, beside the one that decides.
+
+```yaml
+change_people:
+  answer: {field: booking.people, done: ["{people}"]}
+  reconcile:                       # the kitchen: the next step reads it
+    tool: lookup_kitchen
+    decides: true
+    # …
+  first_record:                    # the booking: this tool writes it
+    tool: lookup_booking
+    args: {booking_id: booking_id}
+    found: id
+    status: {field: people, done: ["{people}"]}
+```
+
+**It is read only when the record that decides says that the work was not done.** Work that is done, or not decided yet, costs nothing more.
+
+| The first record, read after the call | Half done? | What the agent hears |
+|---|---|---|
+| shows what the call asked for | **yes**, whatever the tool said, also without an `answer` | "lookup_booking shows what the call asked for, and lookup_kitchen does not. So it is half done, and a person has to put that right." |
+| does not show it | **no** | "The tool's own answer says that the change was made, but lookup_booking was read after the call and does not show it." |
+| could not be read | as before: only if the tool said that it made the change | "Only the tool's own answer says that the change was made: lookup_booking could not be read. As far as is known it is half done, and a person has to put that right." |
+
+If the tool did not say that it changed something, the sentence does not say so either.
+
+**The sentence says what the record shows, and not who wrote it.** The booking may have had 20 before the call. Then the booking and the kitchen do not agree all the same.
+
+**"Not half done" is not signed at once.** A record can be a moment behind. The agent hears what is there now, and the call is kept on disk until `settle_s` has passed since it was sent. Then both records are read once more and the receipt is signed, once. A restart does not lose it. Nothing else waits: the agent gets the same error and the same sentence about trying again, and a total gets back at once what it got back before.
+
+- At that last look the first record has the change: half done, and a person hears of it.
+- By then the record that decides shows the work as well: the agent tried again, or a person put it right. That says nothing about this call, so it is not half done.
+- It cannot be read then: what the tool said counts, as in the table. It may have been behind before.
+
+**While the agent waits,** the look takes only what is left of the tool's `timeout_s`. If that is not enough, the record counts as not read.
+
+**A lost answer** is looked up in the background, and the first record with it. So the receipt and the finding are right, although the agent could hear nothing. With `args_from_answer` there is then nothing to ask by, and it counts as not read.
+
+**The receipt** has the second reading as evidence, only when there was one: `first_record` with the tool, the status, the digest of the answer, and `shows` (`true`, `false`, or `null` if it could not be read). The outcome stays `not_committed`. Checks, traces, totals and releases read the call as before.
+
+An older platform refuses a field that it does not know, and a refused receipt is not sent again. **Update the platform before the gateways.**
+
+**Refused when the gateway starts:** `first_record` without `decides: true`, a lookup that does not only read, one that is the tool itself, arguments that the lookup does not take, and secret arguments, as for `reconcile`. Also a `first_record` that asks for the same as `reconcile`, even through a tool with another name: one record read twice is not two.
+
+**Without `first_record` nothing changes.**
+
+## What else could have been done
+
+- **Tell the model to look again.** 50 of 75 did so by themselves. A sentence in the prompt [helps often and is no guarantee](../research/fact-refresh.md#does-the-model-look-again-by-itself).
+- **Say nothing until the record has settled.** The agent would wait up to a minute, and a person with it.
+- **Take a record without the field for "not changed".** Then one wrong name in the configuration would hide every half done call. It counts as not read, and the log names the field. A field that is there and empty is "not changed".
+- **Sign "not half done" at once and correct it later.** Two receipts that contradict each other, and a finding that comes after somebody has read the first.
+- **Let `reconcile` have a list of records.** One of them decides and the other never does. In a list that would be easy to get wrong.
+
+## Tried
+
+Without a model, over HTTP and MCP: the three results, each with a tool that says that it made the change, one that does not, and one that is not asked; a record that is behind; a restart while it waits; a gateway that is killed before the answer; a lost answer; a retry that works while the first call still waits; a tool that takes 1.2 of its 2 seconds, and a first record that would take five. For a shop's orders and parcels, and for an office where an account is removed and the badges still open the doors. On the platform: a finding in the first case and none in the second, with the same result in every check.
+
+27 faults were planted, one at a time, and all are caught now. The first round let four through: two showed that a piece of code was not needed, and it was taken out; for one a test was added, and for one a test that had proved nothing was put right.
+
+**With a real model: not yet.** The [plan](../research/first-record-plan.md) is written. Whether fewer users hear the false 20 is therefore not known.
+
+## What it does not do
+
+- **Without a `first_record` the gateway still believes the tool.** It does not name the tools that have none.
+- **It puts neither record right.** A person does, and resolves the finding.
+- **It does not say who changed the first record.** If it had the value before, or somebody else wrote it, the call reads as half done as well. For the person who has to put it right that is the same work.
+- **If both records are read wrongly, it is wrong.** The gateway cannot know that `lookup_booking` reads a copy that is an hour behind. `settle_s` has to be longer than that.
+- **If the record that decides cannot be read**, nothing is said about the first one either: the call stays open.

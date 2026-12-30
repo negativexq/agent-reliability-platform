@@ -410,6 +410,7 @@ the parcel, not the order: the warehouse prints what the parcel says ([why](#whi
 | failed | an error, as above |
 | not done, and `failed_if` | an error, with the note that the call may have changed something else and that making it again does not help. Then the `message` |
 | not done, and the `answer` says changed (with `decides`) | an error, with the note that it is [half done](#half-done) and that a person has to put it right. Then the `message` |
+| not done, and there is a [`first_record`](#half-done) | the same error, and the note goes by what that record shows |
 | neither | 202, with the note that the record does not show it yet. It is looked up again later |
 
 - The note names the lookup it was read with: "The system of record was read after this call, with lookup_shipment: …". So give a lookup a name that says what it reads. The agent hears that name also when it may not call the tool itself.
@@ -446,7 +447,36 @@ The booking says 20 people, the kitchen cooks for 12. When the tool's `answer` s
 - the reconcile receipt has `half_done: true` beside `not_committed`,
 - the platform opens the finding [`half_done`](#in-production) with the calls and what to do.
 
-Nothing is taken back by itself. Checks and releases read the call as not done, as before. Without an `answer`, or after an answer that was lost, the gateway cannot know, and says only that something else may have changed. Update the platform before the gateways: an older one refuses a receipt with `half_done`, and a refused receipt is not sent again ([ADR-0066](../adr/0066-half-done.md)).
+Nothing is taken back by itself. Checks and releases read the call as not done, as before. Update the platform before the gateways: an older one refuses a receipt with `half_done` or `first_record`, and a refused receipt is not sent again ([ADR-0066](../adr/0066-half-done.md)).
+
+**So far that is the tool's word.** A tool that answers "20 people" and writes nothing looks half done too, and [6 of 20 users](../research/half-done-again.md) believed the 20 to the end. Let the gateway read the record that the tool itself writes:
+
+```yaml
+  change_people:
+    # …
+    answer: {field: booking.people, done: ["{people}"]}
+    reconcile: {tool: lookup_kitchen, decides: true, …}         # the next step reads it, and it decides
+    first_record:                                               # this tool writes it
+      tool: lookup_booking
+      args: {booking_id: booking_id}
+      found: id
+      status: {field: people, done: ["{people}"]}
+```
+
+| `lookup_booking` | It is | The agent hears |
+|---|---|---|
+| shows the 20 | half done, also if the tool did not say so or has no `answer` | that the booking has it and the kitchen does not, and that a person has to put that right |
+| does not show it | not done, and no finding | what the tool said, and that the booking does not show it |
+| cannot be read | half done if the tool said that it made the change | that only the tool says so |
+
+- It is read only when the record that decides says that the work was not done. Work that is done costs no extra read.
+- It needs `reconcile` with `decides: true`, and it must ask for something else than `reconcile` does. The same record under another name is refused at the start.
+- The look takes only what is left of the tool's `timeout_s`. After an answer that was lost it is made in the background.
+- **A record that is behind:** "does not show it" is signed only when `settle_s` has passed since the call and a second look says the same. Until then `/health` counts the call as `unresolved`. The agent does not wait for that.
+- A record without the `field` counts as not read, and the log names it. Look there after the first such call: a wrong name is found that way.
+- The reconcile receipt has the reading under `first_record`: tool, status, digest, and `shows`.
+
+Without a `first_record`, and without an `answer` or after one that was lost, the gateway cannot know, and says only that something else may have changed ([ADR-0067](../adr/0067-the-first-record.md)).
 
 **Better still, do not let it out.** What is too late can be refused before anything is changed, with a [fact that is read again](#running-the-gateway) and a constraint [about that fact alone](guardrails.md#policy). The observer only passes on what the parcel says:
 
@@ -1097,7 +1127,7 @@ like a monitor's:
 | `bypass_possible` | high | the last [try](#no-way-around-it) found a way around the gateway: a tool whose upstream the agent can connect to and which takes calls without the token, or an address it must not reach. It clears when a later try finds none |
 | `total_reached` | high | calls were refused, or left to a person, because a [total](guardrails.md#how-much-in-a-day) of the policy is used up or cannot be read. One for each total. It clears when none was refused within the period, or the gateway was restarted |
 | `no_longer_done` | high | a call was done, and at the [second look](#does-it-stay-so) the record did not show it any more. One for each tool, and each call is counted once. It does not clear by itself: a person says whether it was meant |
-| `half_done` | high | the tool said that it made the change, and the record that decides says that the work is [not done](#half-done). One for each tool, and each call is counted once. It does not clear by itself: a person puts it right |
+| `half_done` | high | the change is in the record that the tool writes, or where that is not read the tool said that it made it, and the record that decides says that the work is [not done](#half-done). One for each tool, and each call is counted once. It does not clear by itself: a person puts it right |
 | `sessions_not_shared` | high | two running copies of a gateway do not name the same shared folder in their checkpoints, so a limit per session holds once per copy ([why](../adr/0041-several-gateways-one-session.md)). Also two gateways of one agent that were registered apart, once a session's calls went through both in the last day or when both have a total of the same name. It clears when they name the same folder, or when only one is left running |
 
 The job `gateway.sweep` checks every gateway every five minutes, at once when a chain event is
