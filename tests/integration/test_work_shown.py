@@ -19,8 +19,9 @@ evidence: {require_work_shown: ASKED}
 """
 
 
-def _says(at, said):
-    out = at["gw"].post("/tool-receipts", {"envelopes": [at["chain"].checkpoint(work_not_shown=said)]})
+def _says(at, said=None, **more):
+    envelope = at["chain"].checkpoint(work_not_shown=said, **more)
+    out = at["gw"].post("/tool-receipts", {"envelopes": [envelope]})
     assert [x["status"] for x in out["results"]] == ["accepted"], out
 
 
@@ -48,6 +49,25 @@ def test_the_page_tells_none_from_not_said(prod):
     assert shown() == NONE
     _says(prod, None)  # the older version is back: what the newer one said is no longer known
     assert shown() is None
+
+
+def test_the_tools_without_a_rule_are_kept_as_the_last_checkpoint_says_it(prod):
+    """ADR-0071. Named, none and not said are three things here too, and neither list is the other's."""
+    api, page = prod["api"], f"/gateways/{prod['reg']['id']}"
+
+    def shown():
+        chain = api.get(page)["chain"]
+        return chain["no_rule"], chain["work_not_shown"]
+
+    assert shown() == (None, None)
+    named = {"tools": ["remove_person"], "not_labelled": [], "said_to_read": ["share_file"]}
+    _says(prod, NONE, no_rule=named)
+    assert shown() == (named, NONE)
+    none = dict.fromkeys(named, [])
+    _says(prod, no_rule=none)
+    assert shown() == (none, None)
+    _says(prod, NONE)  # a gateway from before it is back
+    assert shown() == (None, NONE)
 
 
 def test_a_release_can_ask_for_it(prod, worker, copy):

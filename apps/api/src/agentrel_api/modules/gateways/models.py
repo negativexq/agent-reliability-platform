@@ -62,6 +62,9 @@ class Gateway(IdMixin, CreatedMixin, Base):
     # the tools for which any good answer counts as done, by the last checkpoint: `receipts.WorkNotShown`,
     # with empty lists when there are none. NULL: the gateway does not say (ADR-0065)
     work_not_shown: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    # the tools that change something without a rule in the way, by the last checkpoint: `receipts.NoRule`.
+    # NULL: the gateway does not say (ADR-0071)
+    no_rule: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
 
 
 class AgentStop(IdMixin, CreatedMixin, Base):

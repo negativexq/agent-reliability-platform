@@ -70,6 +70,20 @@ function WorkNotShown({ w, started }: { w: any; started: boolean }) {
   );
 }
 
+/** The tools that change something and that the agent may call as it likes (ADR-0071). It says what is set up, not whether a rule is a good one. */
+function NoRule({ w, started }: { w: any; started: boolean }) {
+  if (!w) return <span className="text-muted">{started ? "it does not say: a gateway from before this check" : "not known yet: the gateway has not started sending"}</span>;
+  const names = (list: string[]) => <span className="mono [overflow-wrap:anywhere]">{list.join(", ")}</span>;
+  return (
+    <div className="space-y-0.5">
+      {w.tools.length > 0 && <div className="text-warn">no rule about what they do or how often, and no approval: {names(w.tools)}</div>}
+      {w.said_to_read.length > 0 && <div className="text-warn">the policy says that they change nothing, their server says that they do: {names(w.said_to_read)}</div>}
+      {w.not_labelled.length > 0 && <div className="text-muted">no rule either, and the policy does not say whether these change something: {names(w.not_labelled)}</div>}
+      {w.tools.length + w.not_labelled.length + w.said_to_read.length === 0 && <span className="text-pass">every tool that changes something has a rule</span>}
+    </div>
+  );
+}
+
 export function GatewaysPage() {
   const q = useQuery({ queryKey: ["gateways"], queryFn: () => api("/gateways") });
   const isAdmin = useIsAdmin();
@@ -234,6 +248,7 @@ export function GatewayDetail() {
                     ...(c.stopped ? [["Agent stopped", <span className="text-fail">it refuses every call{c.stopped.under_way ? `; ${c.stopped.under_way} had already left` : ""}{c.stopped.open ? `; ${c.stopped.open} without a known outcome` : ""}</span>] as [string, ReactNode]] : []),
                     ...(g.copy_of || c.sessions_in ? [["Shares sessions", c.sessions_in ? <span>yes, folder <span className="mono" title={c.sessions_in}>{c.sessions_in.slice(0, 8)}</span></span> : <span className="text-warn">it does not say so: set <span className="mono">shared_dir</span></span>] as [string, ReactNode]] : []),
                     ["Way around it", <Boundary b={c.boundary} />],
+                    ["Free to act", <NoRule w={c.no_rule} started={!!c.checkpoint_received_at} />],
                     ["Done work", <WorkNotShown w={c.work_not_shown} started={!!c.checkpoint_received_at} />],
                     ...(c.gaps.length ? [["Missing", <span className="tabular-nums">{c.gaps.map((x: any) => x.from_seq === x.to_seq ? `${x.from_seq}` : `${x.from_seq}–${x.to_seq}`).join(", ")}</span>] as [string, ReactNode]] : []),
                   ]} />

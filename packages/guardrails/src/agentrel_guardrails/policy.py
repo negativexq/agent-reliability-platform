@@ -270,6 +270,12 @@ class ToolPolicy(_Strict):
         """Whether the tool changes something or sends something out, as far as the policy says."""
         return self.critical or bool({"changes_state", "external_comms"} & set(self.labels or []))
 
+    def looks_at_the_call(self) -> bool:
+        """Whether a rule goes by what a call does or by how often it is made, or asks a person. Who may call,
+        what form the arguments have and that a call is not made twice do not stop one that is wrong."""
+        rules = (self.ownership, self.tenant, self.rate_limit, self.approval)
+        return bool(self.constraints or self.escalate_when) or any(r is not None for r in rules)
+
     @model_validator(mode="after")
     def _all_or_one(self) -> "ToolPolicy":
         """The two are easy to take for each other. With `some`, one good entry would let all others through;
@@ -405,6 +411,10 @@ class GuardrailPolicy(_Strict):
         if lacking := [label for label in (*TAINTS, *self.session_risk.stops) if label not in used]:
             raise ValueError(f"`session_risk` can never apply: no tool has the label {', '.join(lacking)}")
         return self
+
+    def has_a_rule(self, tool: str) -> bool:
+        """As `looks_at_the_call`, with the totals. `session_risk` goes by what the session has read."""
+        return self.tools[tool].looks_at_the_call() or any(tool in t.of for t in self.totals.values())
 
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 

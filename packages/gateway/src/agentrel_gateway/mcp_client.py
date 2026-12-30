@@ -407,6 +407,19 @@ class McpUpstream:
             if name not in self.changed
         ]
 
+    def says_it_changes(self, tool: str) -> bool | None:
+        """What the server says about the tool, by its pin or by the last list. None: it does not say, or was
+        not asked yet. `destructiveHint` means nothing for a tool that only reads, and its default is no word
+        of the server's."""
+        if self.pins is not None:
+            listed = [types.Tool.model_validate(d) for t, d in self.pins.items() if t == tool]
+        else:
+            listed = [t for t in self._tools or () if t.name == tool]
+        said = [t.annotations for t in listed if t.annotations is not None]
+        if any(a.read_only_hint is False or (a.read_only_hint is None and a.destructive_hint) for a in said):
+            return True
+        return False if any(a.read_only_hint for a in said) else None
+
     async def tools(self, headers: Mapping[str, str]) -> list[types.Tool]:
         """The configured tools as the server describes them, under the names the agent uses. Listed at
         most `TOOLS_TTL_S` ago; with pins, `changed` is as old as that."""

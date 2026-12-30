@@ -170,6 +170,7 @@ def _chain(db: Session, g: Gateway) -> dict[str, Any]:
         "stopped": g.stopped,
         "totals": g.totals,
         "work_not_shown": g.work_not_shown,
+        "no_rule": g.no_rule,
         "sessions_in": g.sessions_in,
         "boundary": g.boundary,
         "gaps": health.gaps(db, g),
@@ -645,6 +646,7 @@ def _store_checkpoint(db: Session, g: Gateway, opened: rc.Opened, envelope: dict
         g.stopped = m.stopped.model_dump(mode="json") if m.stopped else None
         shown = m.work_not_shown
         g.work_not_shown = shown.model_dump(mode="json", exclude_none=True) if shown else None
+        g.no_rule = m.no_rule.model_dump(mode="json") if m.no_rule else None
         held, g.totals = g.totals, [t.model_dump(mode="json") for t in m.totals or ()]
         # that one is reached or no longer is; how much of it is used changes with every checkpoint
         if [t["name"] for t in held if t["stopped"]] != [t["name"] for t in g.totals if t["stopped"]]:
