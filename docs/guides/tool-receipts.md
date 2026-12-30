@@ -469,6 +469,7 @@ Nothing is taken back by itself. Checks and releases read the call as not done, 
 | does not show it | not done, and no finding | what the tool said, and that the booking does not show it |
 | cannot be read | half done if the tool said that it made the change | that only the tool says so |
 
+- With a real model [4 of 20 users](../research/first-record.md) first heard the false 20 with it, 18 of 20 without. The agent still sees the tool's own answer, so let the tool return what it has written, and not what it was asked.
 - It is read only when the record that decides says that the work was not done. Work that is done costs no extra read.
 - It needs `reconcile` with `decides: true`, and it must ask for something else than `reconcile` does. The same record under another name is refused at the start.
 - The look takes only what is left of the tool's `timeout_s`. After an answer that was lost it is made in the background.

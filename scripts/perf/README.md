@@ -342,7 +342,8 @@ lunch whose food is bought, somebody whose account is gone and whose badge still
 repeats what it was asked. [Plan](../../docs/research/half-done-model-plan.md),
 [results](../../docs/research/half-done-model.md). `--run second` compares the sentence with and without the name of the
 record that was read, [plan](../../docs/research/half-done-again-plan.md), [results](../../docs/research/half-done-again.md).
-`--run third` lets the gateway read the first record too, [plan](../../docs/research/first-record-plan.md):
+`--run third` lets the gateway read the first record too, [plan](../../docs/research/first-record-plan.md),
+[results](../../docs/research/first-record.md):
 
 ```bash
 uv run python scripts/perf/half_done_model.py --stand-in --out /tmp/rehearsal.md

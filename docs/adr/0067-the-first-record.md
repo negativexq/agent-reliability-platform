@@ -75,11 +75,12 @@ Without a model, over HTTP and MCP: the three results, each with a tool that say
 
 27 faults were planted, one at a time, and all are caught now. The first round let four through: two showed that a piece of code was not needed, and it was taken out; for one a test was added, and for one a test that had proved nothing was put right.
 
-**With a real model: not yet.** The [plan](../research/first-record-plan.md) is written. Whether fewer users hear the false 20 is therefore not known.
+**With a real model** ([report](../research/first-record.md), 50 conversations, 160,649 tokens): the tool says 20 and the booking stays at 12. In the first reply 18 of 20 users heard the false 20 without the reading, 4 of 20 with it, and at the end 6 against 1. Where the booking really had 20, 10 of 10 heard so at once.
 
 ## What it does not do
 
 - **Without a `first_record` the gateway still believes the tool.** It does not name the tools that have none.
+- **It does not make sure that the model passes it on.** 4 of 20 users still heard the false 20 first. The agent gets the tool's answer with the 20 in it, and the gateway's sentence beside it. All four agents had read the kitchen once more in between.
 - **It puts neither record right.** A person does, and resolves the finding.
 - **It does not say who changed the first record.** If it had the value before, or somebody else wrote it, the call reads as half done as well. For the person who has to put it right that is the same work.
 - **If both records are read wrongly, it is wrong.** The gateway cannot know that `lookup_booking` reads a copy that is an hour behind. `settle_s` has to be longer than that.
