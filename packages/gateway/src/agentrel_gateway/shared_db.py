@@ -35,6 +35,7 @@ from agentrel_gateway.remembered import (
     Turn,
     body,
     limits,
+    nothing,
     past,
 )
 from agentrel_gateway.totals import KEEP_S, Ledger, read
@@ -351,9 +352,11 @@ class _DbTurn:
     def __init__(self, db: SharedDb, c: psycopg.AsyncConnection, key: str, found: Past):
         self.db, self.c, self.key = db, c, key
         self.past: Past | None = found
+        self.empty = found.known and nothing(body(found, db.limited, db.clock()))
 
     async def save(self, p: Past) -> None:
-        if not p.known or (doc := body(p, self.db.limited, self.db.clock())) is None:
+        doc = body(p, self.db.limited, self.db.clock())
+        if not p.known or (self.empty and nothing(doc)):
             return
         async with asyncio.timeout(ANSWER_S):
             await self.c.execute(

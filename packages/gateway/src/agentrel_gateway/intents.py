@@ -9,8 +9,8 @@ needs (the arguments it looks up by and the headers forwarded upstream).
 
 A call signed as of unknown outcome whose route can be reconciled moves to `unresolved/`
 (`Unresolved`) until the system of record says what became of it. So does one whose answer only
-said that the work was accepted. One that is done is kept in `again/` (`SecondLooks`) if its tool asks for a
-second look.
+said that the work was accepted or started. One that is done is kept in `again/` (`SecondLooks`) if its
+tool asks for a second look.
 """
 
 import json
@@ -51,6 +51,12 @@ class Intents:
         except OSError as exc:
             raise SpoolError(f"cannot write the intent journal: {exc}") from exc
 
+    def started(self, receipt_id: UUID, task: dict[str, Any]) -> None:
+        """The tool gave a number for work that goes on: after a stop it is asked for with that. Durable
+        before it returns; raises OSError and ValueError."""
+        path = self.dir / f"{receipt_id}.json"
+        write_durably(self.dir, path.name, {**json.loads(path.read_text(encoding="utf-8")), "task": task})
+
     def done(self, receipt_id: UUID) -> None:
         """The call's receipt is in the spool, flushed. The removal is not flushed here: an
         entry a power loss brings back has its receipt id in the spool, so a restart only
@@ -73,8 +79,8 @@ class Intents:
         _sync_dir(self.dir)
 
     def pending(self) -> list[dict[str, Any]]:
-        """The entries, each `{receipt_id, receipt, sent_at, reconcile}` (an entry written by an
-        older gateway has only the first two)."""
+        """The entries, each `{receipt_id, receipt, sent_at, reconcile}`, and `task` for work that the tool
+        said it has started (an entry written by an older gateway has only the first two)."""
         return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(self.dir.glob("*.json"))]
 
 

@@ -6,9 +6,9 @@ round, because there nothing known means nothing happened yet: how often a tool 
 idempotency keys were used, that private data and outside content were seen, and which user the session is
 for. Those are kept, one small file per session under `<spool_dir>/sessions`.
 
-A file holds tool names, times, labels, idempotency keys with a digest of the arguments they were used
-with, and the user as a keyed hash; no argument and no answer. It is written before the call goes out and
-survives the process. It is not flushed to the disk, so a power loss
+A file holds tool names, times, labels, idempotency keys with a digest of the arguments they were used with,
+the open questions of tools as digests, and the user as a keyed hash; no argument and no answer. It is
+written before the call goes out and survives the process. It is not flushed to the disk, so a power loss
 can lose the last call. A file that cannot be read makes the session one whose past is not known, and the
 engine refuses what the policy limits.
 
@@ -113,6 +113,7 @@ def past(text: str) -> Past:
                 }
                 for k, c in d.get("counted", {}).items()  # not in one from before ADR-0059
             },
+            asked={str(k): str(v) for k, v in d.get("asked", {}).items()},  # nor this before ADR-0069
         )
         return Past(guard, None if d["user"] is None else str(d["user"]))
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
@@ -124,17 +125,26 @@ def _unknown(exc: Exception) -> Past:
     return Past(SessionState(taint=dict.fromkeys(TAINTS, "unknown")), known=False)
 
 
-def body(p: Past, limited: dict[str, str], now: float) -> dict[str, Any] | None:
-    """None: there is nothing that a gateway would have to remember."""
+def body(p: Past, limited: dict[str, str], now: float) -> dict[str, Any]:
     calls = {
         tool: [t for t in p.guard.calls[tool] if per == "session" or now - t < 60]
         for tool, per in limited.items()
         if tool in p.guard.calls
     }
-    if not (any(calls.values()) or p.guard.idempotency or p.guard.taint or p.user):
-        return None
-    out = {"calls": calls, "idempotency": p.guard.idempotency, "taint": p.guard.taint, "user": p.user}
-    return {**out, "counted": p.guard.counted} if p.guard.counted else out
+    more = {k: v for k, v in (("counted", p.guard.counted), ("asked", p.guard.asked)) if v}
+    return {
+        "calls": calls,
+        "idempotency": p.guard.idempotency,
+        "taint": p.guard.taint,
+        "user": p.user,
+        **more,
+    }
+
+
+def nothing(doc: Mapping[str, Any]) -> bool:
+    """Whether there is nothing in it that a gateway would have to remember. That is written down too where
+    something was before, or a question that was answered would be open again."""
+    return not any(any(v.values()) if k == "calls" else v for k, v in doc.items())
 
 
 class Remembered:
@@ -303,9 +313,9 @@ class Remembered:
         if not p.known:
             return  # what cannot be read stays as it is, or the next start would trust half of it
         now = self.clock()
-        if (doc := body(p, self.limited, now)) is None:
+        doc, path = body(p, self.limited, now), self._path(credential, sid)
+        if nothing(doc) and not path.exists():
             return
-        path = self._path(credential, sid)
         try:
             replace(path, doc)
             os.utime(path, (now, now))

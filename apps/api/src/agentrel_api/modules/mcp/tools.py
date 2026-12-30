@@ -1882,7 +1882,10 @@ def receipt_out(r: dict[str, Any]) -> dict[str, Any]:
         "mode": r.get("mode"),
         "reason": clip(body.get("reason"), 500),
         "arguments": clip(body.get("args_preview"), 800),
-        "upstream": {k: upstream[k] for k in ("status", "unknown", "empty", "tool_error") if k in upstream},
+        "upstream": {
+            k: upstream[k] for k in ("status", "unknown", "empty", "tool_error", "asked") if k in upstream
+        },
+        "answers": body.get("answers"),
         "reconciled": r.get("reconciled"),
         "trace_id": r.get("trace_id"),
     }

@@ -933,8 +933,36 @@ tool that reported an error says so in `reason`), and `result_digest` is over th
 without `_meta`. An enforced server gets the capability token in `_meta["agentrel/token"]`,
 and the agent's `traceparent` goes on to it. To a 2026-07-28 server a call is one request once
 the gateway knows its era; to an older one it is a short session per call. Not yet: upstream
-attestations over MCP, tools that ask the user for input during a call (elicitation,
-sampling), and resources and prompts.
+attestations over MCP, questions for the agent's model (sampling), and resources and prompts.
+
+#### A tool that asks its user first
+
+"Shall I delete 40 folders?" Such a tool answers with a question before it does anything (MCP 2026-07-28). There is nothing to
+configure: the gateway passes the question on if the agent's MCP client says that it can show one, and the client sends the
+answer with the same call. The receipt of the first call says `upstream.asked`, the second one names it in `answers`.
+Keep in mind:
+
+- **The answer is decided like a new call.** An approval, a fact or a stop counts as it is then, not as it was when the tool asked.
+- **It is good for this question only**: the same agent, session, tool and arguments, and once. Anything else is refused with the rule `question`.
+- **A question counts for a `rate_limit`**, and its answer does not count again. A total counts only what was done.
+- **A yes is no approval.** It comes from the agent's client. Where a person has to decide, use `approval` in the policy.
+- **A question with an address to open** is not passed on, because the server chooses the address. If you trust it, set `question_links: true` for that server.
+- **Say how the tool answers a no**, or the gateway cannot tell it from a yes: `answer: {field: status, done: [deleted], failed: [kept]}`.
+
+- **The question protects this tool only.** If the agent can also delete one folder at a time, it can go around the question, and [some do](../research/ask-and-wait-model.md#when-nobody-can-be-asked). Limit the other tool with a `rate_limit` or an `approval`.
+
+An agent that calls over HTTP or with an older MCP version cannot be asked. It hears that nothing was done and that the user has not agreed yet.
+
+#### A tool that starts long work
+
+"Started, ask me with number w-1" is the answer of a tool that follows the Tasks extension of MCP. There is nothing to
+configure here either. The gateway asks for the work as often as the server wishes, for the server's `timeout_s`. If it ends in
+time, the agent gets the result as usual. If not, the agent hears that the work has started and is not done (202 over HTTP), and
+the gateway goes on asking and signs what became of it. `answer` and `reconcile` are read when the work ends.
+Set `timeout_s` to what the agent can wait: a result that comes later does not reach it.
+
+Update the platform before the gateways: an older one refuses receipts with the new fields
+([ADR-0069](../adr/0069-a-tool-that-asks-and-a-tool-that-takes-long.md)).
 
 `--mcp-server NAME=URL` and `--mcp-issuer NAME=URL` override the file for one deployment.
 

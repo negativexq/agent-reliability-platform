@@ -186,6 +186,8 @@ class Upstream(_Strict):
     tool_error: bool = False
     # a lookup that found nothing: the route's operator says that this status (404, 410) means that
     empty: bool = False
+    # the tool answered with a question and did nothing yet (ADR-0069). The answer comes with another call
+    asked: bool = False
 
 
 class _Chained(_Strict):
@@ -244,6 +246,8 @@ class CallReceipt(_Chained):
     session_taint: Annotated[list[Short], Field(max_length=8)] | None = None
     # facts the policy needed and the session had not seen, read by the gateway for this decision
     facts_read: Annotated[list[Lookup], Field(max_length=20)] | None = None
+    # the call whose question (`upstream.asked`) this one brings the answer to
+    answers: UUID | None = None
 
 
 class CloseReceipt(_Chained):

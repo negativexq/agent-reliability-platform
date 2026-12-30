@@ -147,9 +147,11 @@ Stated plainly so nobody mistakes them for features.
   around the gateway go on. It takes up to two seconds and the time a question needs to arrive; a gateway that cannot reach the platform does not hear of it and is shown as not
   confirmed. Nobody is stopped automatically: a program of yours can do it with an API key. A call that was allowed and is caught in the last moment has already been counted for its session: where a
   tool may run once, it is let out after that only with the same idempotency key.
+- **A tool's question and long work pass through the gateway, with limits** ([ADR-0069](adr/0069-a-tool-that-asks-and-a-tool-that-takes-long.md)). Nobody can prove that a person said yes:
+  the agent's client gives the answer. The result of work that ends after `timeout_s` is signed and does not reach the agent. A question inside running work cannot be answered,
+  and stopping an agent does not cancel work that has started.
 - **MCP through the gateway covers tool calls only** (ADR-0021 stage 5). Upstream
-  attestations, tools that ask the user for input during a call (elicitation, sampling),
-  resources and prompts are not passed through. The agent authenticates at the gateway with a
+  attestations, questions for the agent's model (sampling), resources and prompts are not passed through. The agent authenticates at the gateway with a
   static credential, not OAuth. An agent whose MCP instrumentation marks its client spans as
   tool calls has each call traced twice; the receipt match counts it once, other tool checks
   (counts, order) count both. The gateway keeps its tokens in memory, so a restart takes new ones.

@@ -11,14 +11,19 @@ Both protocol eras are spoken: the first call finds out which one the server tak
 (`server/discover`, else the `initialize` handshake); later calls to a 2026-07-28 server go out
 as single requests without probing again. A call opens its own connection, so a legacy server
 sees one short session per call.
+
+A tool can also answer with a question to the user, or with the number of work that it has started
+(ADR-0069). The server is told which of these the caller can take (`Offer`), and an answer that the caller
+cannot take is an error of the kind `asked`: the tool did nothing yet, and nobody can answer it.
 """
 
 import contextlib
 import logging
 import time
 from collections.abc import AsyncIterator, Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import Annotated, Any, ClassVar, Literal, cast
 
 import anyio
 import httpx2
@@ -30,12 +35,21 @@ from mcp.client.auth.extensions.client_credentials import (
     SignedJWTParameters,
 )
 from mcp.client.client import Client
+from mcp.client.extension import ClientExtension
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from mcp.shared.exceptions import MCPError
-from mcp_types import CONNECTION_CLOSED, HEADER_MISMATCH, PARSE_ERROR, REQUEST_TIMEOUT, RequestParamsMeta
+from mcp_types import (
+    CONNECTION_CLOSED,
+    HEADER_MISMATCH,
+    INVALID_PARAMS,
+    MISSING_REQUIRED_CLIENT_CAPABILITY,
+    PARSE_ERROR,
+    REQUEST_TIMEOUT,
+    RequestParamsMeta,
+)
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
-from pydantic import ValidationError
+from pydantic import Discriminator, Tag, TypeAdapter, ValidationError
 
 from agentrel_gateway.config import McpServer, resolve
 from agentrel_gateway.pins import GONE, Definition, definition, differs
@@ -43,15 +57,124 @@ from agentrel_gateway.pins import GONE, Definition, definition, differs
 log = logging.getLogger("agentrel_gateway")
 CLIENT_INFO = types.Implementation(name="agentrel-gateway", version="0.1.0")
 TOOLS_TTL_S = 60
+TASKS = "io.modelcontextprotocol/tasks"
+OVER = ("completed", "failed", "cancelled")  # the states in which a task stays
+# between two looks at a task: at least, when the server does not say, and at most. A server that says "in a
+# year" would have its work forgotten
+POLL_S = (0.2, 2.0, 3600.0)
 
 
 class UpstreamError(Exception):
-    """A call that got no result: `kind` is timeout, unreachable, auth, protocol or too_large. `unknown`: it
-    was sent, and nothing the server said tells what became of it."""
+    """A call that got no result: `kind` is timeout, unreachable, auth, protocol, too_large, or asked (the
+    tool wants something from the caller first). `unknown`: it was sent, and nothing the server said tells
+    what became of it. `of_user`: what an `asked` one wants is an answer of the user."""
 
-    def __init__(self, kind: str, message: str, unknown: bool = False) -> None:
+    def __init__(self, kind: str, message: str, unknown: bool = False, of_user: bool = False) -> None:
         super().__init__(message)
-        self.kind, self.message, self.unknown = kind, message, unknown
+        self.kind, self.message, self.unknown, self.of_user = kind, message, unknown, of_user
+
+
+@dataclass(frozen=True)
+class Offer:
+    """What the caller of a tool can take beside a result: work that goes on after the call, and a question
+    to the user of one of these `kinds` (`form`, `url`). None: no question at all, not even "send it again".
+    With an answer to an earlier question, and the state that the tool gave with it."""
+
+    kinds: frozenset[str] | None = None
+    responses: dict[str, Any] | None = None
+    state: str | None = None
+
+
+class Started(types.Result):
+    """The server's answer for work that it has started and that goes on after the call."""
+
+    result_type: Literal["task"] = "task"
+    task_id: str
+    status: Literal["working", "input_required", "completed", "failed", "cancelled"]
+    poll_interval_ms: float | None = None
+
+    @property
+    def over(self) -> bool:
+        return self.status in OVER
+
+    @property
+    def every_s(self) -> float:
+        least, usual, most = POLL_S
+        # `least` comes first: a wish that is no number does not count
+        return usual if self.poll_interval_ms is None else min(max(least, self.poll_interval_ms / 1000), most)
+
+
+class _State(Started):
+    """What `tasks/get` says. It is a plain result, so its `resultType` is another."""
+
+    result_type: str = "complete"  # type: ignore[assignment]
+    result: dict[str, Any] | None = None
+    error: dict[str, Any] | None = None
+
+
+@dataclass(frozen=True)
+class TaskNow:
+    """How work that the server has started stands. `gone`: the server does not know it any more."""
+
+    status: Literal["working", "input_required", "completed", "failed", "cancelled", "gone"]
+    every_s: float = POLL_S[1]
+    result: types.CallToolResult | None = None  # of one that is completed
+    why: str = ""  # of one that failed, in the server's words
+
+    @property
+    def over(self) -> bool:
+        return self.status in OVER
+
+
+class _TaskParams(types.RequestParams):
+    task_id: str
+
+
+class _GetTask(types.Request[_TaskParams, Literal["tasks/get"]]):
+    method: Literal["tasks/get"] = "tasks/get"
+    params: _TaskParams
+    name_param: ClassVar[str | None] = "taskId"  # the header by which a balancer finds the server that has it
+
+
+class _Tasks(ClientExtension):
+    """Says that the caller can wait. The answer is read here (`_ANSWER`): a claim on it would make the MCP
+    client build a reader of its own for every call."""
+
+    identifier = TASKS
+
+
+def _kind(raw: Any) -> str | None:
+    said = raw.get("resultType") if isinstance(raw, Mapping) else None
+    return "complete" if said is None else str(said)
+
+
+# what an answer is, the server says in `resultType`, and not the fields that happen to be there: a question
+# that also has a `content` is no result. One of a kind that is not known here does not follow the protocol
+_ANSWER: TypeAdapter[Any] = TypeAdapter(
+    Annotated[
+        Annotated[types.CallToolResult, Tag("complete")]
+        | Annotated[types.InputRequiredResult, Tag("input_required")]
+        | Annotated[Started, Tag("task")],
+        Discriminator(_kind),
+    ]
+)
+
+
+def _needs_the_user(data: Any) -> bool:
+    """Whether the server that cannot ask says that it is the user it would ask."""
+    try:
+        needs = types.MissingRequiredClientCapabilityErrorData.model_validate(data)
+    except ValidationError:
+        return False
+    return needs.required_capabilities.elicitation is not None
+
+
+def _asked_for(question: types.InputRequiredResult) -> set[str]:
+    """What a question wants of the caller: `form` and `url`, or the method of anything else."""
+    return {
+        str(getattr(r.params, "mode", "form")) if isinstance(r, types.ElicitRequest) else r.method
+        for r in (question.input_requests or {}).values()
+    }
 
 
 class _Counted(httpx2.AsyncByteStream):
@@ -129,6 +252,9 @@ def _classify(exc: BaseException) -> UpstreamError:
         if exc.code == REQUEST_TIMEOUT:
             return UpstreamError("timeout", "the MCP server did not answer in time")
         return UpstreamError("unreachable", "the connection to the MCP server was lost")
+    if isinstance(exc, MCPError) and exc.code == MISSING_REQUIRED_CLIENT_CAPABILITY:
+        needs = "the server needs something of the caller that it does not offer"
+        return UpstreamError("asked", needs, of_user=_needs_the_user(exc.error.data))
     if isinstance(exc, MCPError):
         return UpstreamError("protocol", f"MCP error {exc.code}: {exc}"[:300])
     if isinstance(exc, OAuthFlowError):
@@ -154,6 +280,8 @@ def _answered(exc: BaseException) -> bool:
     exc = _leaf(exc)
     if isinstance(exc, MCPError):  # the client says PARSE_ERROR of an answer it cannot read
         return exc.code not in (CONNECTION_CLOSED, REQUEST_TIMEOUT, PARSE_ERROR)
+    if isinstance(exc, UpstreamError):
+        return exc.kind == "asked"
     return isinstance(exc, OAuthFlowError | httpx2.HTTPStatusError)
 
 
@@ -212,7 +340,7 @@ class McpUpstream:
         return {h: v for h in self.server.forward_headers if (v := headers.get(h.lower())) is not None}
 
     @contextlib.asynccontextmanager
-    async def _connect(self, http: _Http) -> AsyncIterator[Client]:
+    async def _connect(self, http: _Http, offer: Offer | None) -> AsyncIterator[Client]:
         pinned = self.mode not in ("auto", "legacy")
         async with (
             http,
@@ -223,6 +351,7 @@ class McpUpstream:
                 read_timeout_seconds=self.server.timeout_s,
                 client_info=CLIENT_INFO,
                 cache=None,
+                extensions=[_Tasks()] if offer is not None else None,
             ) as client,
         ):
             if self.mode == "auto":
@@ -231,9 +360,13 @@ class McpUpstream:
                     self.mode = client.protocol_version
                 else:
                     self.mode = "legacy"
+            if offer is not None and offer.kinds and self.discovered is not None and self.mode != "legacy":
+                _declare(client, offer.kinds, self.discovered)
             yield client
 
-    async def _run(self, headers: Mapping[str, str], job: Callable[[Client], Any]) -> Any:
+    async def _run(
+        self, headers: Mapping[str, str], job: Callable[[Client], Any], offer: Offer | None = None
+    ) -> Any:
         http: _Http | None = None
         try:
             with anyio.fail_after(self.server.timeout_s) as scope:
@@ -246,7 +379,7 @@ class McpUpstream:
                     timeout=httpx2.Timeout(self.server.timeout_s),
                     transport=self.transport,
                 )
-                async with self._connect(http) as client:
+                async with self._connect(http, offer) as client:
                     return await job(client)
             raise self._too_large(http)  # the only one that cancels the scope
         except BaseException as exc:  # noqa: BLE001 - every failure becomes a classified error
@@ -280,20 +413,9 @@ class McpUpstream:
         if self._tools is not None and time.monotonic() - self._tools_at < TOOLS_TTL_S:
             return self._tools
 
-        async def listing(client: Client) -> list[types.Tool]:
-            found: list[types.Tool] = []
-            cursor: str | None = None
-            for _ in range(50):
-                page = await client.list_tools(cursor=cursor)
-                found.extend(page.tools)
-                cursor = page.next_cursor
-                if not cursor:
-                    break
-            return found
-
         offered = [
             t.model_copy(update={"name": self.by_upstream[t.name]})
-            for t in await self._run(headers, listing)
+            for t in await self._run(headers, _listing)
             if t.name in self.by_upstream
         ]
         if self.pins is not None:
@@ -310,24 +432,94 @@ class McpUpstream:
     async def call(
         self, tool: str, arguments: dict[str, Any], meta: dict[str, Any], headers: Mapping[str, str]
     ) -> types.CallToolResult:
+        """A call that wants a result and can take nothing else, as when the gateway reads a record."""
+        return await self.ask(tool, arguments, meta, headers, None)  # type: ignore[return-value]
+
+    async def ask(
+        self,
+        tool: str,
+        arguments: dict[str, Any],
+        meta: dict[str, Any],
+        headers: Mapping[str, str],
+        offer: Offer | None,
+    ) -> types.CallToolResult | types.InputRequiredResult | Started:
+        """A call that can also be answered with what is in the `offer`, and with nothing else."""
         name = self.server.upstream_name(tool)
 
-        async def one_request(client: Client) -> types.CallToolResult:
+        async def one_request(client: Client) -> Any:
             # The result goes to the agent as it came: the gateway neither validates it against
             # the tool's output schema nor lists the tools to do so (the agent's client does).
             request = types.CallToolRequest(
                 params=types.CallToolRequestParams(
-                    name=name, arguments=arguments, _meta=cast(RequestParamsMeta, meta) if meta else None
+                    name=name,
+                    arguments=arguments,
+                    input_responses=offer.responses if offer else None,
+                    request_state=offer.state if offer else None,
+                    _meta=cast(RequestParamsMeta, meta) if meta else None,
                 )
             )
             try:
-                return await client.session.send_request(request, types.CallToolResult)
+                answer = await client.session.send_request(request, _ANSWER)
             except MCPError as exc:
                 if exc.code != HEADER_MISMATCH:
                     raise
-                # the tool mirrors arguments into headers: the full path lists it and sends them
-                return await client.call_tool(
-                    name, arguments, meta=cast(RequestParamsMeta, meta) if meta else None
-                )
+                # the tool mirrors arguments into headers: once it is listed the client sends them
+                await _listing(client)
+                answer = await client.session.send_request(request, _ANSWER)
+            if isinstance(answer, types.InputRequiredResult):
+                wants = _asked_for(answer)
+                if offer is None or offer.kinds is None or not wants <= offer.kinds:
+                    what = f"it asks for: {', '.join(sorted(wants)) or 'another try'}"
+                    raise UpstreamError("asked", what, of_user=bool(wants & {"form", "url"}))
+            if isinstance(answer, Started) and offer is None:
+                raise UpstreamError("asked", "it wants to answer later")
+            return answer
 
-        return await self._run(headers, one_request)  # type: ignore[no-any-return]
+        return await self._run(headers, one_request, offer)  # type: ignore[no-any-return]
+
+    async def task(self, task_id: str, headers: Mapping[str, str]) -> TaskNow:
+        """How work that this server has started stands."""
+
+        async def look(client: Client) -> TaskNow:
+            request = _GetTask(params=_TaskParams(task_id=task_id))
+            try:
+                now = await client.session.send_request(request, _State)
+            except MCPError as exc:
+                if exc.code != INVALID_PARAMS:
+                    raise
+                return TaskNow("gone")
+            if now.status == "completed":
+                result = _ANSWER.validate_python(now.result)
+                if not isinstance(result, types.CallToolResult):
+                    raise UpstreamError("protocol", "the work is completed, and its result is none")
+                return TaskNow(now.status, now.every_s, result)
+            why = (now.error or {}).get("message") if now.status == "failed" else None
+            return TaskNow(now.status, now.every_s, why=str(why or "")[:300])
+
+        return await self._run(headers, look, Offer())  # type: ignore[no-any-return]
+
+
+async def _listing(client: Client) -> list[types.Tool]:
+    found: list[types.Tool] = []
+    cursor: str | None = None
+    for _ in range(50):
+        page = await client.list_tools(cursor=cursor)
+        found.extend(page.tools)
+        cursor = page.next_cursor
+        if not cursor:
+            break
+    return found
+
+
+def _declare(client: Client, kinds: frozenset[str], server: types.DiscoverResult) -> None:
+    """Tells the server which questions can be put to the user. The MCP client knows only all or none, and
+    would say `url` for an agent that can show only a form."""
+    session, usual = client.session, client.session._build_capabilities
+    wanted = types.ElicitationCapability(
+        form=types.FormElicitationCapability() if "form" in kinds else None,
+        url=types.UrlElicitationCapability() if "url" in kinds else None,
+    )
+    session._build_capabilities = (  # type: ignore[method-assign]
+        lambda version: usual(version).model_copy(update={"elicitation": wanted})
+    )
+    session.adopt(server)

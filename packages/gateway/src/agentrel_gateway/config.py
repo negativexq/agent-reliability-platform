@@ -194,6 +194,11 @@ class AnswerStatus(_Strict):
     done: list[str] = Field(min_length=1)  # `{address}`: the value the call gave for that argument
     failed: list[str] = []
 
+    @property
+    def asked(self) -> set[str]:
+        """The call's arguments that the answer is compared with."""
+        return {m[1] for v in (*self.done, *self.failed) if (m := PLACEHOLDER.fullmatch(v))}
+
     @model_validator(mode="after")
     def _one_meaning(self) -> "AnswerStatus":
         if both := set(self.done) & set(self.failed):
@@ -396,6 +401,8 @@ class McpServer(_Strict):
     headers: dict[str, str] = {}  # values may be env:NAME, e.g. a static API key instead of OAuth
     forward_headers: list[str] = []
     timeout_s: float = Field(default=30, gt=0, le=300)
+    # a tool's question to the user may send them to an address (ADR-0069). The server chooses it
+    question_links: bool = False
     tools: dict[Name, McpTool] = Field(min_length=1)
 
     @model_validator(mode="after")

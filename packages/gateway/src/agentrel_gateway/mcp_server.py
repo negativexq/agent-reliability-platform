@@ -6,6 +6,8 @@ servers describe them or as they were pinned (pins.py). `tools/call` goes throug
 path as `POST /tools/{tool}`: the guardrail decides, the gateway calls the server in its own
 name, and a receipt is signed whatever the outcome. A refusal or a failed call is a result
 with `isError`; every result carries `_meta["agentrel/receipt"]` and `_meta["agentrel/decision"]`.
+A question of the tool goes on to an agent whose client can show it, and its answer comes back with the
+next call (ADR-0069).
 
 The agent authenticates with its gateway credential (`Authorization: Bearer`) on every
 request and names its session with `X-Session-Id` or `_meta["agentrel/session_id"]`. Trace
@@ -23,11 +25,12 @@ from mcp.server.lowlevel import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.shared.exceptions import MCPError
+from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 from starlette.types import Receive, Scope, Send
 
-from agentrel_gateway.mcp_client import UpstreamError
+from agentrel_gateway.mcp_client import Offer, UpstreamError
 from agentrel_gateway.service import (
     META_DECISION,
     META_RECEIPT,
@@ -45,9 +48,24 @@ def _text(message: str) -> list[types.ContentBlock]:
     return [types.TextContent(type="text", text=message)]
 
 
-def to_result(out: Outcome) -> types.CallToolResult:
+def _offer(ctx: Any, params: types.CallToolRequestParams) -> Offer:
+    """What the agent's client can take beside a result, as it says itself with each request, and what it
+    answers to an earlier question."""
+    if ctx.protocol_version not in MODERN_PROTOCOL_VERSIONS:
+        return Offer()
+    said = ctx.session.client_capabilities
+    can = said.elicitation if said else None
+    kinds = {k for k in ("form", "url") if can is not None and getattr(can, k) is not None}
+    if can is not None and not kinds:  # from before there were two: a form
+        kinds = {"form"}
+    return Offer(frozenset(kinds), params.input_responses, params.request_state)
+
+
+def to_result(out: Outcome) -> types.CallToolResult | types.InputRequiredResult:
     """An outcome in MCP terms: what the server answered, or an error result saying why not."""
     meta = {META_RECEIPT: out.receipt_id, META_DECISION: out.decision} if out.receipt_id else None
+    if out.question is not None:
+        return out.question.model_copy(update={"meta": meta})
     if out.result is not None:
         # the server's protocol stamps (its serverInfo, ...) are about the hop behind the gateway:
         # the agent gets the gateway's own
@@ -100,9 +118,12 @@ def build(gw: ToolGateway) -> Server[Any]:
                 log.warning("MCP server %s: tools not listed: %s", upstream.name, exc.message)
         return types.ListToolsResult(tools=offered)
 
-    async def call_tool(ctx: Any, params: types.CallToolRequestParams) -> types.CallToolResult:
+    async def call_tool(
+        ctx: Any, params: types.CallToolRequestParams
+    ) -> types.CallToolResult | types.InputRequiredResult:
         headers = dict(ctx.request.headers) if ctx.request is not None else {}
-        out = await gw.invoke(params.name, dict(params.arguments or {}), headers, dict(params.meta or {}))
+        meta, offer = dict(params.meta or {}), _offer(ctx, params)
+        out = await gw.invoke(params.name, dict(params.arguments or {}), headers, meta, offer)
         if out.error is not None and out.error[1] == "gateway_stopped":
             raise MCPError(types.INTERNAL_ERROR, STOPPED)
         return to_result(out)
