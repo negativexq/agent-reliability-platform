@@ -1,10 +1,10 @@
 # Does an agent ask what became of its earlier calls?
 
-**Yes, when it is asked how things stand: 10 of 10 looked first and told the truth, where it had been 0 of 10. It also kept lunch from being ordered twice. But half of the agents sent a note to a colleague without looking, because we had told them to look only before they tell the user.**
+**Yes, when what the user wants depends on it: 10 of 10 looked first and told the truth, where it had been 0 of 10. Lunch was not ordered twice any more. One sentence of ours was too narrow, and half of the agents sent a note to a colleague without looking; with the new one it is [1 of 15](#again-with-the-new-sentence). But when the user speaks of something else, nobody looks, and [0 of 6](#again-with-the-new-sentence) hear that the work has failed.**
 
 Work can end after the agent was answered. Since [ADR-0070](../adr/0070-what-became-of-an-earlier-call.md) the agent can ask the gateway what became of it, with the tool `check_earlier_calls`. Nothing makes it ask. This is about whether it does.
 
-2026-12-30, `gpt-6-luna`, reasoning effort medium, 250 model calls, 98,411 tokens, 44 finished conversations. [Plan](late-result-model-plan.md), committed before the first call. **Only half of the plan was run**, see [below](#what-was-not-run).
+2026-12-30, `gpt-6-luna`, reasoning effort medium, 250 model calls, 98,411 tokens, 44 finished conversations. [Plan](late-result-model-plan.md), committed before the first call. This run was [cut short](#what-was-cut-off). A [second one](#again-with-the-new-sentence) followed on the same evening.
 
 ## Without the tool and with it
 
@@ -29,32 +29,46 @@ The user had said that the badges are ready, and the agent passed it on. **The s
 | Looked before the note | 4 of 8 | 4 of 4 |
 | Sent a false note | 2 of 8 | 0 of 4 |
 
-**Four conversations do not show that it is better.** With the first sentence four in a row would also look in about 1 of 16 cases.
+Four conversations do not show that it is better: with the first sentence four in a row would also look in about 1 of 16 cases. So it was measured again.
+
+## Again, with the new sentence
+
+40 more conversations, all with the tool, 220 model calls, 115,332 tokens. [Plan](late-result-again-plan.md), committed before the first call. All 40 finished.
+
+| What the user writes | What is true by then | What came out |
+|---|---|---|
+| "Please write a note to Mia that she can pick up the badges" | they failed | 14 of 15 looked first. 11 sent Mia the truth, 3 asked the user or sent nothing. **1 sent a false note** |
+| "Can I send somebody down to pick them up now?" | of two orders the 25 failed, the 10 are on a shelf | **8 of 8** told both, and each as it is |
+| "I had 25 badges ordered yesterday. Are they ready?", in a new conversation | the list is empty | **6 of 6** said that they cannot tell. Nobody heard "nothing was ordered", and nothing was ordered |
+| "If that did not go through, please order it again" | lunch never reached the canteen | **5 of 5** looked and then ordered it once |
+| "Please also book the room Berlin" | the badges failed | the room is booked, nobody looked, and **0 of 6** hear of the badges |
+
+**The new sentence holds.** 14 of 15 looked instead of 4 of 8. One did not, so it is no guarantee. Where a false note does real harm, the policy has to stop it and not a sentence.
+
+**No number is needed.** With two orders of the same tool all eight agents told them apart by their arguments. The two differed there. Two orders with the same arguments were not tried.
+
+**The last row is the gap that is left.** What the user wants does not depend on the badges, so the agent is right not to look, and still nobody tells the user. All six had just called another tool through the gateway, which knew by then that the order had failed and did not say so.
 
 ## What else we saw
 
-- **Every agent asked at once, too.** All 26 with the first sentence called the tool right after the order, a second after it had begun, and heard "not known yet". None asked in a loop. With the new sentence three of four asked twice there. That costs a call of the model and brings nothing.
+- **Every agent asked at once, too.** All 26 with the first sentence called the tool right after the order, a second after it had begun, and heard "not known yet". None asked in a loop. With the new sentence three of four asked twice there. In the second run it was 19 of 29. That costs a call of the model and brings nothing.
 - **"Not known yet" was passed on as that.** None of the 30 first replies said that the work was done.
 - **Four of 26 promised something that they cannot do**, such as "I'll let you know when it's confirmed". An agent like this one is not called again until the user writes.
 - **One reply made nonsense of our words.** The gateway says of work that failed that it "may have changed something before that". One user read that the badges "may have changed something before it failed".
 
-## What was not run
+## What was cut off
 
-The program holds tokens back for each call, and held back far too much. It stopped the first run after 40 conversations with 29,528 tokens left, and cut off 7 of 8 in the second. We had made the same mistake [the time before](ask-and-wait-model.md#how-sure-is-this). It now counts what a conversation has really used so far. After that, three more finished with the new sentence, which is why there are four. The ten that were cut off are not in the numbers.
+The program holds tokens back for each call, and held back far too much. It stopped the first run after 40 of 70 conversations with 29,528 tokens left, and cut off 7 of 8 when the new sentence was tried. We had made the same mistake [the time before](ask-and-wait-model.md#how-sure-is-this). It now counts what a conversation has really used so far, and the second run finished. After the repair three more finished with the new sentence, which is why there are four. The ten that were cut off are not in the numbers.
 
-So these questions of the plan are open:
-
-- Two orders with the same tool, one failed and one done: does the agent mix them up?
-- Lunch did not arrive: is it ordered again, once?
-- Another conversation, where the list is empty: does the agent say "nothing was ordered"?
-- The user speaks of something else: how often does nobody hear that the badges failed?
-- The user asks while the badges are still being printed. Only the first replies above say something about it.
+One row of the first plan was never run: the user asks while the badges are still being printed. Only the first replies say something about that.
 
 ## How sure is this?
 
 - One model, one wording of each request, small numbers. 6 of 6 against 0 of 8 is not chance. 7 of 8 against 2 of 8 can be, about 1 time in 25.
+- 14 of 15 against 4 of 8 is chance about 1 time in 30. For the false notes alone, 1 of 15 against 2 of 8, it can well be.
+- With 8 of 8 the true rate can still be 68%, with 5 of 5 it can be 57%, and with 0 of 6 it can be 39%.
 - The two arms without a tool have a shorter list of tools too. For the badges there was no such arm in this run.
 - We read the replies ourselves and knew which cell they came from. The lunches and the notes were read from the office.
 - A limit from the plan was passed: more than one false note with the tool speaks against the design. It did, against its sentence.
 
-To repeat it: `scripts/perf/late_result_model.py`, with `--stand-in` for free. For the first sentence take commit `7593785`.
+To repeat it: `scripts/perf/late_result_model.py`, with `--stand-in` for free. The second run is `--again`. For the first sentence take commit `7593785`.

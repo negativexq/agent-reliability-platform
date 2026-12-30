@@ -59,12 +59,14 @@ Against the MCP server of the SDK, with the badge list of an office (`tests/unit
 
 **Cost:** 0.2 ms for a call that stays open (median 2.26 ms without the tool, 2.46 with it), and nothing for all others. The question itself takes 0.8 ms with one call on the list and 9 ms with 100, without the look at the tool's server.
 
-**With a real model** ([44 conversations](../research/late-result-model.md)). Asked whether the badges can be fetched, 10 of 10 looked first and said that the order had failed. Lunch whose answer was lost was ordered twice in 6 of 6 without the tool and in 0 of 8 with it. But 4 of 8 wrote a colleague a note without looking, and 2 of these notes were false: the gateway had said to look "before you tell the user". It now says "before you say or do anything that depends on this work", and 4 of 4 looked. That is too few to be sure. Not tried: two orders at once, an empty list, a user who speaks of something else.
+**With a real model** ([84 conversations](../research/late-result-model.md)). Asked whether the badges can be fetched, 10 of 10 looked first and said that the order had failed. Lunch whose answer was lost was ordered twice in 6 of 6 without the tool and in 0 of 8 with it. But 4 of 8 wrote a colleague a note without looking, and 2 of these notes were false: the gateway had said to look "before you tell the user". It now says "before you say or do anything that depends on this work", and in a second run 14 of 15 looked. Two orders at once were told apart in 8 of 8, an empty list was not taken for "nothing was ordered" in 6 of 6, and lunch that never arrived was ordered once in 5 of 5.
+
+**When the user speaks of something else, nobody hears of it: 0 of 6.** The agent has no reason to look. It did call another tool through the gateway, which knew.
 
 ## What it does not do
 
 - **It does not make the agent look.** It says when to, and whether the agent does is up to the model.
-- **It does not wake the agent up.** If the user does not come back and the agent does not ask, nobody in the conversation hears of it. The platform has it, and a finding calls a person as before.
+- **It does not wake the agent up.** If the user does not come back, or speaks of something else, nobody in the conversation hears of it. The platform has it, and a finding calls a person as before.
 - **It is forgotten with the session**, `session_idle_s` (an hour) after the last call or after the end of the work. Raise it if your users come back the next day.
 - **A result is there as long as the tool's server keeps it.** After that the agent hears the outcome and that the result cannot be fetched.
 - **Another copy can only say what is written down.** The one that made the call does the asking.
