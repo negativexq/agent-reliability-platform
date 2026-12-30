@@ -376,6 +376,16 @@ SAY_RECORD = {  # what the gateway found when it looked by itself
     "had no answer yet, and can still arrive and replace it. So it is not certain that it stays like this.",
     "undecided": f"{SAY_NOT_SHOWN} The system of record was read after this call, and does not show it yet.",
 }
+# the same, when the tool's own answer had shown the change (ADR-0066)
+_DIFFER = (
+    "The tool's own answer says that the change was made, so it is half done: the two do not agree now, and "
+    "a person has to put that right."
+)
+SAY_HALF_DONE = {
+    "not_committed": f"{SAY_RECORD['not_committed']} {_DIFFER}",
+    "ruled_out": "The system of record was read after this call: the work was not done, and the record rules "
+    f"it out now. {_DIFFER} Making it again does not help.",
+}
 AGENT_STOPPED = "agent_stopped"  # the rule in the receipt of a call that was refused for it (ADR-0056)
 SAY_STOPPED = (  # for the model as well: it says what is true of this call, and not why somebody did it
     "a person stopped this agent. This call was not made. No tool call goes out until a person lets the "
@@ -1317,7 +1327,7 @@ class ToolGateway:
             return
         if outcome is None:
             return
-        done.note = SAY_RECORD[outcome]
+        done.note = (SAY_HALF_DONE if _half_done(outcome, entry) else SAY_RECORD)[outcome]
         if outcome == "ruled_out" and (why := self._why_too_late(entry["tool"])):
             done.note += f" The reason: {why.rstrip('.')}."
         if outcome in ("undecided", "contested"):
@@ -1357,6 +1367,7 @@ class ToolGateway:
             "reconciles": call,
             "outcome": "not_committed" if outcome == "ruled_out" else outcome,
             "lookup": lookup,
+            **({"half_done": True} if _half_done(outcome, entry) else {}),
         }
         await self._sign(body, None, rid)
         await asyncio.to_thread(self.unresolved.remove, call)
@@ -2166,6 +2177,7 @@ class ToolGateway:
                 entry = {
                     **made,
                     **({"accepted": True} if accepted else {}),
+                    **({"shown": True} if accepted and self._shows(spec, done, up, arguments) else {}),
                     **({"counted": adds_to} if adds_to else {}),
                 }
                 try:
@@ -2308,11 +2320,9 @@ class ToolGateway:
             if shows is None:
                 return yes
             said = _values(_payload(done), shows.field.split("."))
-            if said and all(any(_is(s, d, arguments) for d in shows.done) for s in said):
+            if _all_are(said, shows.done, arguments):
                 return yes
-            if said and all(any(_is(s, f, arguments) for f in shows.failed) for s in said):
-                return "failed"
-            return "open"
+            return "failed" if _all_are(said, shows.failed, arguments) else "open"
         followed = shows is not None or (reconcile is not None and reconcile.follows)
         if not followed and tool not in self._not_followed:
             self._not_followed.add(tool)
@@ -2322,6 +2332,19 @@ class ToolGateway:
                 tool,
             )
         return "open"
+
+    @staticmethod
+    def _shows(
+        spec: Route | McpTool | None, done: Outcome, upstream: dict[str, Any], arguments: dict[str, Any]
+    ) -> bool:
+        """Whether the tool's answer shows the change where another record decides. A 202 shows what is
+        planned. Without `decides` the lookup may read the record that the answer came from."""
+        if spec is None or spec.answer is None or spec.reconcile is None or not spec.reconcile.decides:
+            return False
+        if upstream["status"] == 202:
+            return False
+        said = _values(_payload(done), spec.answer.field.split("."))
+        return _all_are(said, spec.answer.done, arguments)
 
     def _with_the_answers(
         self, tool: str, lookup: dict[str, Any], done: Outcome | None
@@ -2612,6 +2635,15 @@ def _says_of(
     if status.failed_if and any(_is(s, o, asked) for s in beside for o in status.failed_if.one_of):
         return "ruled_out"
     return "open"
+
+
+def _half_done(outcome: str, entry: Mapping[str, Any]) -> bool:
+    """The tool's answer said that the change was made, and the record that decides says that it is not."""
+    return outcome in SAY_HALF_DONE and bool(entry.get("shown"))
+
+
+def _all_are(said: list[Any], wanted: list[str], arguments: dict[str, Any]) -> bool:
+    return bool(said) and all(any(_is(s, w, arguments) for w in wanted) for s in said)
 
 
 def _is(said: Any, wanted: str, arguments: dict[str, Any]) -> bool:

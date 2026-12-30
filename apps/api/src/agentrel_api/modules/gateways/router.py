@@ -461,7 +461,7 @@ def _outcome_unknown(payload: dict[str, Any]) -> bool:
 
 
 def _reconciled_out(r: dict[str, Any] | None) -> dict[str, Any] | None:
-    return None if r is None else {k: r[k] for k in ("outcome", "seq", "attestation", "differs")}
+    return None if r is None else {k: r[k] for k in ("outcome", "half_done", "seq", "attestation", "differs")}
 
 
 # ------------------------------------------------------------------ ingest
@@ -733,7 +733,7 @@ def ingest(
                         and out["status"] == "accepted"
                     ):
                         unknown += 1
-                    if isinstance(m, rc.ReconcileReceipt) and m.outcome == "no_longer":
+                    if isinstance(m, rc.ReconcileReceipt) and (m.outcome == "no_longer" or m.half_done):
                         undone = True
                     if m.context.trace_id:
                         traces[m.context.trace_id] = max(m.seq, traces.get(m.context.trace_id, 0))

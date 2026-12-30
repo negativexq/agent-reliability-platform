@@ -487,14 +487,14 @@ def _receipts_out(db: Session, e: ScenarioExecution) -> dict[str, Any] | None:
         decided = reconciliations(db, refs, [str(x) for x in unknown if x])
     for x in late:
         if x["unknown"] and (d := decided.get(str(x["receipt_id"]))):
-            x["reconciled"] = d["outcome"]
+            x["reconciled"], x["half_done"] = d["outcome"], d["half_done"]
     rows = []
     for r in summary.get("rows", []):
         row = {**r, "custody": custody.get(r.get("key_id"))}
         if r.get("unknown") and (d := decided.get(str(r.get("receipt_id")))):
             # decided after the checks ran: they read the call as the agent reported it
             row["reconciled_late"] = r.get("reconciled") is None
-            row["reconciled"] = d["outcome"]
+            row["reconciled"], row["half_done"] = d["outcome"], d["half_done"]
         rows.append(row)
     return {**summary, "rows": rows, "late": [x for x in late if x["kind"] != "reconcile"]}
 

@@ -364,12 +364,15 @@ def match_receipts(
     # upstream signed the newest lookup
     reconciled: dict[str, list[str]] = {}
     lookup_attested: dict[str, bool] = {}
+    half_done: set[str] = set()  # and the tool's answer had shown the change (ADR-0066)
     for x in sorted((r for r in receipts if r["kind"] == "reconcile"), key=lambda r: r["seq"]):
         rid = str(x["payload"].get("reconciles"))
         if x["payload"].get("outcome") == "no_longer":
             continue  # what became of the record later does not change what the call did (ADR-0064)
         reconciled.setdefault(rid, []).append(str(x["payload"].get("outcome")))
         lookup_attested[rid] = x.get("attestation") == "verified"
+        if x["payload"].get("half_done"):
+            half_done.add(rid)
     closes = sorted((r for r in receipts if r["kind"] == "close"), key=lambda r: r["seq"])
     ev.calls = len(calls)
     if closes and not ev.copies:
@@ -501,6 +504,7 @@ def match_receipts(
             "unknown": _outcome_unknown(p),
             "accepted": only_accepted(p),
             "reconciled": outcome(p),
+            "half_done": str(p.get("receipt_id")) in half_done,
             "key_id": p.get("key_id"),
             "problem": None,
         }
@@ -578,6 +582,7 @@ def match_receipts(
                     "unknown": _outcome_unknown(p),
                     "accepted": only_accepted(p),
                     "reconciled": outcome(p),
+                    "half_done": str(p.get("receipt_id")) in half_done,
                     "key_id": p.get("key_id"),
                     "problem": "no span",
                 }

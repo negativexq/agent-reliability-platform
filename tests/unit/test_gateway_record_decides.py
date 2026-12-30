@@ -9,7 +9,7 @@ import httpx
 import pytest
 from agentrel_gateway import service
 from agentrel_gateway.config import ConfigError
-from agentrel_gateway.service import SAY_ACCEPTED, SAY_NOT_SHOWN, SAY_RECORD
+from agentrel_gateway.service import SAY_ACCEPTED, SAY_HALF_DONE, SAY_NOT_SHOWN, SAY_RECORD
 
 from tests.unit.parcels import NEW, OLD, PRINTED, SHIPMENT, ask, looks, outcomes, parcels, signed, words
 from tests.unit.test_gateway import run
@@ -69,7 +69,9 @@ async def test_which_record_says_done(tmp_path, monkeypatch, over, name, printed
     assert "only the system of record says" in call["reason"]
     assert (found["reconciles"], found["lookup"]["tool"]) == (call["receipt_id"], "lookup_shipment")
     assert found["outcome"] == ("not_committed" if printed else "committed")
-    assert words(a) == SAY_RECORD["ruled_out" if printed else "committed"]
+    half = printed and says == "order" and name.endswith("whatever the answer has")  # ADR-0066
+    assert words(a) == (SAY_HALF_DONE if half else SAY_RECORD)["ruled_out" if printed else "committed"]
+    assert found.get("half_done", False) is half
     assert a.status == (422 if printed and over == "http" else 200)
     assert over == "http" or json.loads(a.body).get("isError", False) is printed
     assert shop.calls == ["change_address", "lookup_shipment"]
@@ -153,7 +155,7 @@ async def test_a_tool_that_says_no_is_believed(tmp_path, monkeypatch):
     shop.says = {"ok": False}
     assert (await ask(gw)).status == 422 and shop.calls == ["change_address"]
     shop.says, shop.shipment["label_printed"], shop.shipment["address"] = {"ok": True}, True, OLD
-    assert words(await ask(gw)) == SAY_RECORD["ruled_out"]
+    assert words(await ask(gw)) == SAY_HALF_DONE["ruled_out"]
 
 
 @run

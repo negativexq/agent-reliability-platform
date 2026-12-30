@@ -1,9 +1,11 @@
 /** A call the gateway sent upstream without seeing an answer (it timed out, or stopped mid-call), or whose answer
  * does not show that the work is done (accepted with 202, or empty), and what the system of record later said became of it, if it has said (ADR-0021: reconcile receipts). */
-export function UnknownOutcome({ reconciled, accepted = false, className = "" }: { reconciled?: string | null; accepted?: boolean; className?: string }) {
+export function UnknownOutcome({ reconciled, halfDone = false, accepted = false, className = "" }: { reconciled?: string | null; halfDone?: boolean; accepted?: boolean; className?: string }) {
   const seen = accepted ? "The tool answered this call, and its answer does not show that the work is done." : "The gateway never saw this call's answer (it timed out or stopped mid-call).";
   if (reconciled === "committed")
     return <span className={`text-pass ${className}`} title={`${seen} Afterwards the system of record showed the call took effect (signed reconcile receipt).`}>took effect (reconciled)</span>;
+  if (reconciled === "not_committed" && halfDone)
+    return <span className={`text-warn ${className}`} title="The tool's answer says that the change was made, and the system of record that decides shows that the work was not done (signed reconcile receipt). The two do not agree now, and a person has to put that right.">half done (reconciled)</span>;
   if (reconciled === "not_committed")
     return <span className={`text-muted ${className}`} title={`${seen} Afterwards the system of record showed that the work was not done (signed reconcile receipt). If the tool had answered, it may have changed something else.`}>not done (reconciled)</span>;
   if (accepted)
@@ -14,6 +16,7 @@ export function UnknownOutcome({ reconciled, accepted = false, className = "" }:
 const OUTCOME_TEXT: Record<string, string> = { committed: "took effect", not_committed: "not done", no_longer: "no longer so" };
 
 /** A reconcile receipt itself: the outcome it names for an earlier call. */
-export function ReconcileOutcome({ outcome }: { outcome?: string }) {
+export function ReconcileOutcome({ outcome, halfDone = false }: { outcome?: string; halfDone?: boolean }) {
+  if (halfDone) return <span className="text-warn">half done</span>;
   return <span className={outcome === "committed" ? "text-pass" : outcome === "no_longer" ? "text-warn" : "text-muted"}>{OUTCOME_TEXT[outcome ?? ""] ?? outcome}</span>;
 }

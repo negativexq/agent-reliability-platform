@@ -14,7 +14,7 @@ from agentrel_api.modules.gateways.models import ToolReceipt
 def reconciliations(
     db: Session, gateway_refs: Iterable[UUID], receipt_ids: Iterable[str]
 ) -> dict[str, dict[str, Any]]:
-    """Call receipt id: `{outcome, seq, at, attestation, differs}`, from the newest reconcile
+    """Call receipt id: `{outcome, half_done, seq, at, attestation, differs}`, from the newest reconcile
     receipt for it. `differs`: two of them disagree (a correct gateway signs one, or the same
     outcome again after a power loss). A second look (`no_longer`) is not what became of the call."""
     ids = {str(r) for r in receipt_ids if r}
@@ -37,6 +37,7 @@ def reconciliations(
         before = out.get(key)
         out[key] = {
             "outcome": r.payload.get("outcome"),
+            "half_done": bool(r.payload.get("half_done")),
             "seq": r.seq,
             "at": r.at,
             "attestation": r.attestation,
