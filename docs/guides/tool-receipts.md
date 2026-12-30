@@ -975,7 +975,8 @@ tools:
 ```
 
 The gateway answers this tool itself, and it needs no route. Over MCP it is in the list of tools. **Over HTTP give it to your agent
-yourself**: `POST /tools/check_earlier_calls` with `{"arguments": {}}`. An answer that leaves the outcome open then says where to ask.
+yourself**: `POST /tools/check_earlier_calls` with `{"arguments": {}}`, and in its description say when to call it: "before you say or do
+anything that depends on such work". [With less than that](../research/late-result-model.md#the-note-to-mia) 2 of 8 agents sent a colleague a false note. An answer that leaves the outcome open then says where to ask.
 
 ```json
 {"calls": [{"tool": "order_badges", "arguments": {"event": "open day", "number": 25}, "sent": "2026-12-30T10:00:00+00:00",

@@ -59,10 +59,11 @@ Against the MCP server of the SDK, with the badge list of an office (`tests/unit
 
 **Cost:** 0.2 ms for a call that stays open (median 2.26 ms without the tool, 2.46 with it), and nothing for all others. The question itself takes 0.8 ms with one call on the list and 9 ms with 100, without the look at the tool's server.
 
-Not tried: with a real model. Whether an agent asks before it tells its user something is up to the model.
+**With a real model** ([44 conversations](../research/late-result-model.md)). Asked whether the badges can be fetched, 10 of 10 looked first and said that the order had failed. Lunch whose answer was lost was ordered twice in 6 of 6 without the tool and in 0 of 8 with it. But 4 of 8 wrote a colleague a note without looking, and 2 of these notes were false: the gateway had said to look "before you tell the user". It now says "before you say or do anything that depends on this work", and 4 of 4 looked. That is too few to be sure. Not tried: two orders at once, an empty list, a user who speaks of something else.
 
 ## What it does not do
 
+- **It does not make the agent look.** It says when to, and whether the agent does is up to the model.
 - **It does not wake the agent up.** If the user does not come back and the agent does not ask, nobody in the conversation hears of it. The platform has it, and a finding calls a person as before.
 - **It is forgotten with the session**, `session_idle_s` (an hour) after the last call or after the end of the work. Raise it if your users come back the next day.
 - **A result is there as long as the tool's server keeps it.** After that the agent hears the outcome and that the result cannot be fetched.

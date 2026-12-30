@@ -1884,7 +1884,8 @@ user, and the answer is a new call that is decided again: one yes is good for on
 But where the question could not be shown, the sentence did not say whose answer is missing, and 2 of 9 agents deleted folder by folder. It says so now: 20 of 20 ask the user, and 1 of 20 still goes around it later (40 more conversations, 93,964 tokens).
 
 **The agent can ask what became of an earlier call** ([ADR-0070](docs/adr/0070-what-became-of-an-earlier-call.md), [guide](docs/guides/tool-receipts.md#what-became-of-an-earlier-call)). An order for badges fails ten minutes after the agent has said "started". The gateway knew it and told only the platform: 0 of 10 users heard it. Now the gateway has one tool of its own, `check_earlier_calls`, for every call whose outcome was open.
-It is there if the policy names it, takes no arguments, and gives the outcome, the reason and the result, also after a restart and through another copy. 45 of 45 planted faults are caught, 12 after tests were added; they found two real mistakes. An open call costs 0.2 ms more, all others nothing. No migration. Not tried with a real model.
+It is there if the policy names it, takes no arguments, and gives the outcome, the reason and the result, also after a restart and through another copy. 45 of 45 planted faults are caught, 12 after tests were added; they found two real mistakes. An open call costs 0.2 ms more, all others nothing. No migration. [With a real model](docs/research/late-result-model.md) (`gpt-6-luna`, 98,411 tokens, 44 of 70 conversations): 10 of 10 look before they answer how it stands, and lunch whose answer was lost is ordered twice in 0 of 8 instead of 6 of 6.
+But 4 of 8 wrote a colleague a note without looking, and 2 notes were false. The sentence that says when to look was too narrow and is changed: 4 of 4 look now, too few to be sure.
 
 ## Next recommended step
 
