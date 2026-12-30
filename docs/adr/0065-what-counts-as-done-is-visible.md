@@ -85,7 +85,7 @@ Not tried: with a real shipping system, and with a policy that somebody else wro
 - **It compares a fact with a fixed value.** Not two facts with each other, and no dates: a date is a text. The observer can write a number or a yes or no.
 - **The observer is still needed.** The gateway does not know where in an answer a fact is. It is two lines now and decides nothing.
 - **A label printed between the look and the writing gets through.** Only the shop itself can close that. With `decides` nobody is told "done".
-- **That two records differ now is hardly ever passed on.** The order has the new address and the parcel the old one. The gateway says that something else may have changed, and 5 of 28 users heard of it.
+- **That two records differ now is hardly ever passed on.** The order has the new address and the parcel the old one. The gateway says that something else may have changed, and 5 of 28 users heard of it. Since [ADR-0066](0066-half-done.md) it says so for certain where the tool's `answer` shows it, and a person gets a finding.
 - **The reason for "too late" is only as good as the one who writes it.** Without a `message` the agent hears that the record rules the work out, and not why. The gateway's log does not name such a rule. An older gateway does not start with a `message` in its configuration.
 - **The log and the page name what is set up, not whether it is right.** A record that decides and is the wrong one is in neither list.
 - An older gateway, platform or CLI does not load a policy with such a condition: `arg` is missing for it. Update them first.

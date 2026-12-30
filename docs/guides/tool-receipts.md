@@ -389,6 +389,7 @@ the parcel, not the order: the warehouse prints what the parcel says ([why](#whi
 ```yaml
   change_address:
     # …
+    answer: {field: order.address, done: ["{address}"]}         # what the tool says it changed
     reconcile:
       tool: lookup_shipment
       args: {order_id: order_id}
@@ -408,6 +409,7 @@ the parcel, not the order: the warehouse prints what the parcel says ([why](#whi
 | done | the tool's answer and its own status, with the note "it shows that the work is done" |
 | failed | an error, as above |
 | not done, and `failed_if` | an error, with the note that the call may have changed something else and that making it again does not help. Then the `message` |
+| not done, and the `answer` says changed (with `decides`) | an error, with the note that it is [half done](#half-done) and that a person has to put it right. Then the `message` |
 | neither | 202, with the note that the record does not show it yet. It is looked up again later |
 
 - The look takes only what is left of the tool's `timeout_s`. If the record cannot be read in that time, the call stays open, and the note does not speak of a look.
@@ -431,9 +433,19 @@ The label is printed, and the customer changes the address. The order takes the 
 - **Ask who acts on it next, and what that one reads.** The warehouse reads the parcel, the door reads the badge and not the directory, the payroll run reads the payroll and not the HR form. The gateway cannot find that out. With the wrong record it signs a wrong "done".
 - **The second row is a trap.** The right record is there and nobody looks at it, because the answer already "shows" the work. If the tool writes one record and the next step reads another, set `decides: true`. Then the tool's answer alone is never "done": the record is read first, and if it cannot be read the call stays open.
 - **The gateway names such tools when it starts.** A tool that changes something, has an `answer` and a `reconcile` that could decide, and does not say `decides`, is in the log: its record is not read once the answer shows the work. If the answer is enough, write `decides: false`, and the line is gone. For a tool without `answer` the log says that any good answer counts, and that its record is not read either.
-- `decides` costs one read of that record per call. An `answer` beside it still counts for its `failed`.
+- `decides` costs one read of that record per call. An `answer` beside it is still worth writing: its `failed` counts, and its `done` tells work that is [half done](#half-done) from work that changed nothing.
 - With `decides`, through a list, every entry has to show it: an order in two parcels is done when both are. `failed_if` is looked at for each entry by itself, and only after `done`.
 - After a `failed_if` the call counts as failed, and what it counted towards a [total](guardrails.md#how-much-in-a-day) stays counted, because something may have been changed.
+
+#### Half done
+
+The booking says 20 people, the kitchen cooks for 12. When the tool's `answer` says that the change was made, and the record that `decides` says that the work is not done, the gateway knows that both were said:
+
+- the agent hears that it is half done and that a person has to put it right,
+- the reconcile receipt has `half_done: true` beside `not_committed`,
+- the platform opens the finding [`half_done`](#in-production) with the calls and what to do.
+
+Nothing is taken back by itself. Checks and releases read the call as not done, as before. Without an `answer`, or after an answer that was lost, the gateway cannot know, and says only that something else may have changed. Update the platform before the gateways: an older one refuses a receipt with `half_done`, and a refused receipt is not sent again ([ADR-0066](../adr/0066-half-done.md)).
 
 **Better still, do not let it out.** What is too late can be refused before anything is changed, with a [fact that is read again](#running-the-gateway) and a constraint [about that fact alone](guardrails.md#policy). The observer only passes on what the parcel says:
 
@@ -1084,6 +1096,7 @@ like a monitor's:
 | `bypass_possible` | high | the last [try](#no-way-around-it) found a way around the gateway: a tool whose upstream the agent can connect to and which takes calls without the token, or an address it must not reach. It clears when a later try finds none |
 | `total_reached` | high | calls were refused, or left to a person, because a [total](guardrails.md#how-much-in-a-day) of the policy is used up or cannot be read. One for each total. It clears when none was refused within the period, or the gateway was restarted |
 | `no_longer_done` | high | a call was done, and at the [second look](#does-it-stay-so) the record did not show it any more. One for each tool, and each call is counted once. It does not clear by itself: a person says whether it was meant |
+| `half_done` | high | the tool said that it made the change, and the record that decides says that the work is [not done](#half-done). One for each tool, and each call is counted once. It does not clear by itself: a person puts it right |
 | `sessions_not_shared` | high | two running copies of a gateway do not name the same shared folder in their checkpoints, so a limit per session holds once per copy ([why](../adr/0041-several-gateways-one-session.md)). Also two gateways of one agent that were registered apart, once a session's calls went through both in the last day or when both have a total of the same name. It clears when they name the same folder, or when only one is left running |
 
 The job `gateway.sweep` checks every gateway every five minutes, at once when a chain event is

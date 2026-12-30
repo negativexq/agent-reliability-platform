@@ -41,6 +41,8 @@ Together: the true reason 2 of 30 (2–21%) against 28 of 28 (88–100%), wrong 
 **That two records differ now is not said.** With the reason no customer of the shop heard that the order shows the new address, and in the canteen 5 of 13 heard that the booking says 20. Two were told that the booking is still at 12, which is false. The gateway says "the call may have changed something else", and the model passes over it. For
 the user the answer is right. For the shop an order is left that says something else than its parcel, and a person has to find it: the receipts name the call, `not_committed`.
 
+Since this run the gateway says that such work is half done where the tool's answer shows it, and the person gets a finding ([ADR-0066](../adr/0066-half-done.md)). Whether a model passes that on has not been measured.
+
 The better way is still not to let such a call out: a [rule about the record](fact-alone-model.md) refuses it before anything is changed. This is for the ones that become too late in the last moment.
 
 ## How sure is this?
