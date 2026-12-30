@@ -78,6 +78,8 @@ class SessionState:
     counted: dict[str, dict[str, Any]] = field(default_factory=dict)
     # questions of tools that nobody has answered yet: the call's receipt id -> digest of what it was
     asked: dict[str, str] = field(default_factory=dict)
+    # calls whose outcome was open when the agent was answered, and what became of them: receipt id -> note
+    later: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 @dataclass

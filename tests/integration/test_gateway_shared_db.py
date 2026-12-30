@@ -19,6 +19,8 @@ from agentrel_gateway.shared_db import SharedDb
 from agentrel_guardrails import SessionState, load_policy
 from agentrel_guardrails import receipts as rc
 
+import tests.unit.archive as archive
+import tests.unit.test_gateway_earlier_calls as work
 import tests.unit.test_gateway_proof as dpop
 from tests.conftest import DB_OK, TEST_DB
 from tests.unit.office import ask, last_receipt, office
@@ -62,6 +64,28 @@ def pair(env, monkeypatch):  # noqa: F811
 
 def db(agent: str = "pay", idle: float = 3600, url: str = URL) -> SharedDb:
     return SharedDb(url, agent, load_policy(POLICY), idle)
+
+
+@run
+async def test_a_copy_on_another_machine_says_what_became_of_the_work(tmp_path, monkeypatch):
+    """ADR-0070: started at the first gateway, ended there, and the agent asks at the second."""
+    monkeypatch.setenv("CS_USER_KEY", "a-key-for-both-gateways")
+    monkeypatch.setenv("CS_SHARED_DB", URL)
+    both = {"shared_db": "env:CS_SHARED_DB", "user_key": "env:CS_USER_KEY"}
+    one, store = work.shop(tmp_path / "1", monkeypatch, **both)
+    two, _ = archive.office(tmp_path / "2", monkeypatch, store, work.ASKS, **both)
+    try:
+        await work.start(one)
+        assert [c["outcome"] for c in await work.asks(two)] == ["not known yet"]
+        store.work["w-1"] = [archive.ended(work.READY)]
+        assert await work.later(one) == ["committed"]
+        (c,) = await work.asks(two)
+        assert c["outcome"] == "done" and c["result"] == work.READY and c["arguments"] == work.FLOOR
+        assert await work.asks(two, name="b") == [] and one.earlier.mine == {}
+        assert [c["outcome"] for c in await work.asks(one)] == ["done"]
+    finally:
+        await one.shared_db.close()
+        await two.shared_db.close()
 
 
 async def pay(d: SharedDb, sid: str, **kw) -> bool:

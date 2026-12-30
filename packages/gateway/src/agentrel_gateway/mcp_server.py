@@ -2,7 +2,8 @@
 eras (2026-07-28 single requests and the older `initialize` sessions), JSON answers.
 
 `tools/list` offers the configured tools of the MCP servers behind the gateway, as those
-servers describe them or as they were pinned (pins.py). `tools/call` goes through the same
+servers describe them or as they were pinned (pins.py), and the gateway's own (earlier.py) if the policy
+names it. `tools/call` goes through the same
 path as `POST /tools/{tool}`: the guardrail decides, the gateway calls the server in its own
 name, and a receipt is signed whatever the outcome. A refusal or a failed call is a result
 with `isError`; every result carries `_meta["agentrel/receipt"]` and `_meta["agentrel/decision"]`.
@@ -30,6 +31,7 @@ from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 from starlette.types import Receive, Scope, Send
 
+from agentrel_gateway import earlier
 from agentrel_gateway.mcp_client import Offer, UpstreamError
 from agentrel_gateway.service import (
     META_DECISION,
@@ -116,6 +118,8 @@ def build(gw: ToolGateway) -> Server[Any]:
             except UpstreamError as exc:
                 # one server down leaves the others' tools on offer
                 log.warning("MCP server %s: tools not listed: %s", upstream.name, exc.message)
+        if gw.earlier.offered:
+            offered.append(earlier.tool())
         return types.ListToolsResult(tools=offered)
 
     async def call_tool(
