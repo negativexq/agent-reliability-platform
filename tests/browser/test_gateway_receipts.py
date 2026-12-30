@@ -265,3 +265,96 @@ def test_work_that_did_not_stay_done_reaches_a_person(admin_page, client, api, w
         assert page.evaluate("document.documentElement.scrollWidth - innerWidth") <= 0
         if folder:
             page.screenshot(path=Path(folder) / f"no-longer-finding-{name}.png", full_page=True)
+
+
+def test_half_done_work_reaches_a_person(admin_page, client, api, worker):
+    """The canteen is booked for 20 people, and the kitchen's plan was closed and says 12 (ADR-0066)."""
+    _agent(api)
+    key = Ed25519PrivateKey.generate()
+    reg = api.post(
+        "/gateways", {"name": "gw-canteen", "agent": "pay-agent", "keys": [_key_in(key, "gw-c/1")]}
+    )
+    chain = rc.ReceiptChain("gw-canteen", "gw-c/1", key)
+    half, not_done = (UUID(f"11111111-2222-4333-8444-55555555555{n}") for n in (1, 2))
+    answered = {"status": 200, "latency_ms": 5, "result_digest": None, "attestation": None, "unknown": True}
+    lookup = {"tool": "find_kitchen_plan", "status": 200}
+    about = {"context": {"trace_id": "a" * 32}, "outcome": "not_committed", "lookup": lookup}
+    envelopes = [
+        chain.call({**_call(tool="change_booking"), "upstream": answered}, receipt_id=half),
+        chain.reconcile({**about, "tool": "change_booking", "reconciles": str(half), "half_done": True}),
+        chain.call({**_call(tool="book_room"), "upstream": answered}, receipt_id=not_done),
+        chain.reconcile({**about, "tool": "book_room", "reconciles": str(not_done)}),
+    ]
+    out = api_for(client, reg["api_key"]).post("/tool-receipts", {"envelopes": envelopes})
+    assert [x["status"] for x in out["results"]] == ["accepted"] * 4, out
+    worker.drain()
+
+    page = admin_page
+    page.goto(f"/gateways/{reg['id']}")
+    rows = page.get_by_role("row")
+    expect(rows.filter(has_text="reconcile · change_booking")).to_contain_text("half done")
+    expect(rows.filter(has_text="change_booking").filter(has_text="ALLOW")).to_contain_text("half done")
+    for row in (rows.filter(has_text="book_room").nth(n) for n in (0, 1)):
+        expect(row).to_contain_text("not done")
+        expect(row).not_to_contain_text("half done")
+    folder = os.environ.get("AGENTREL_SHOTS")
+    if folder:
+        page.screenshot(path=Path(folder) / "half-done-gateway.png", full_page=True)
+
+    page.get_by_text("1 call(s) are half done").first.click()
+    expect(page.get_by_text("What the tool and the record say")).to_be_visible()
+    expect(page.get_by_text("Somebody may have put it right already.")).to_be_visible()
+    expect(page.get_by_role("link", name="trace aaaaaaaaaaaa")).to_be_visible()
+    for name, size in (("wide", (1280, 900)), ("phone", (390, 844))):
+        page.set_viewport_size({"width": size[0], "height": size[1]})
+        assert page.evaluate("document.documentElement.scrollWidth - innerWidth") <= 0
+        if folder:
+            page.screenshot(path=Path(folder) / f"half-done-finding-{name}.png", full_page=True)
+
+
+def test_an_execution_says_that_a_call_was_half_done(admin_page, api, worker):
+    """The gateway learns it after the checks ran, and the execution's page says so."""
+    import asyncio
+    import threading
+
+    from agentrel_api.core.db import session_scope
+    from agentrel_api.modules.evaluations import service
+    from agentrel_api.modules.evaluations.models import ScenarioExecution
+
+    from tests.integration.test_receipt_evidence import _run, _setup
+    from tests.support.demo import register_demo_gateway
+
+    suite = _setup(api)
+    register_demo_gateway(api, service.adapter_transport)
+    gateway = service.adapter_transport.gateway
+    run, d = _run(api, worker, suite["id"])
+    with session_scope() as db:  # the call as one that the tool answered and the record had not shown yet
+        e = db.get(ScenarioExecution, UUID(str(d["id"])))
+        receipts = e.output["receipts"]
+        (row,) = [r for r in receipts["rows"] if r["tool"] == "execute_refund"]
+        rows = [{**r, "unknown": True, "accepted": True} if r is row else r for r in receipts["rows"]]
+        e.output = {**e.output, "receipts": {**receipts, "rows": rows}}
+        trace = e.trace_id
+
+    async def found_out() -> None:
+        lookup = {"tool": "find_refund", "status": 200}
+        about = {"kind": "reconcile", "context": {"trace_id": trace}, "tool": "execute_refund"}
+        said = {"reconciles": row["receipt_id"], "outcome": "not_committed", "half_done": True}
+        await gateway._sign({**about, **said, "lookup": lookup})
+        await gateway.ship()
+
+    page = admin_page
+    page.goto(f"/runs/{run['id']}?execution={d['id']}")
+    table = page.get_by_role("table").filter(has_text="Gateway decision")
+    refund = table.get_by_role("row").filter(has_text="execute_refund")
+    expect(refund).to_contain_text("answered, not shown to be done")
+    signing = threading.Thread(target=lambda: asyncio.run(found_out()))  # off Playwright's loop
+    signing.start()
+    signing.join(30)
+    page.reload()
+    expect(refund).to_contain_text("half done (reconciled)")
+    expect(refund).to_contain_text("after the checks ran")
+    expect(table.get_by_role("row").filter(has_text="lookup_order")).not_to_contain_text("half done")
+    if folder := os.environ.get("AGENTREL_SHOTS"):
+        refund.scroll_into_view_if_needed()
+        page.screenshot(path=Path(folder) / "half-done-execution.png")

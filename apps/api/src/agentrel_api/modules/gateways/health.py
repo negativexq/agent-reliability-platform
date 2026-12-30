@@ -28,6 +28,8 @@ alerts, a person resolves them):
 - `no_longer_done`: a call had been done, and when the gateway read the system of record again the work was
   not there any more (ADR-0064): another system wrote the old value back, a call that was given up arrived
   late, or somebody changed it on purpose, which only a person can tell. Each is counted once.
+- `half_done`: a tool said that it made a change, and the record that decides says that the work is not done
+  (ADR-0066). The two do not agree, and only a person can put that right. Counted in the same way.
 
 When the condition clears (the receipts arrive, checkpoints resume) the finding records
 `cleared_at` and stays for a person to resolve. The periodic sweep runs every few minutes.
@@ -375,10 +377,11 @@ def _unknown(db: Session, g: Gateway, now: datetime) -> None:
     )
 
 
-def _no_longer(db: Session, g: Gateway) -> None:
-    """One finding for each tool. What a person has resolved is not brought up again."""
+def _for_a_person(db: Session, g: Gateway, kind: str, which: Any, what_it_is: str) -> None:
+    """What the reconcile receipts say that only a person can put right: one finding for each tool. What a
+    person has resolved is not brought up again."""
     before: dict[str, Finding] = {}  # by the tool, the newest one
-    q = select(Finding).where(Finding.gateway_id == g.id, Finding.kind == "no_longer_done")
+    q = select(Finding).where(Finding.gateway_id == g.id, Finding.kind == kind)
     for f in db.scalars(q.order_by(Finding.first_seen_at)):
         before[f.key] = f
     # up to where they were counted: when they came in, as one behind a gap has a lower seq than others
@@ -398,7 +401,7 @@ def _no_longer(db: Session, g: Gateway) -> None:
         .where(
             ToolReceipt.gateway_ref == g.id,
             ToolReceipt.kind == "reconcile",
-            ToolReceipt.payload["outcome"].astext == "no_longer",
+            which,
             *([ToolReceipt.received_at > datetime.fromisoformat(counted)] if counted else []),
         )
         .order_by(ToolReceipt.received_at, ToolReceipt.seq)
@@ -413,9 +416,9 @@ def _no_longer(db: Session, g: Gateway) -> None:
         _open(
             db,
             g,
-            "no_longer_done",
+            kind,
             tool,
-            f"{tool}: {n} call(s) were done, and the record no longer shows it",
+            f"{tool}: {n} call(s) {what_it_is}",
             "high",
             {
                 "calls": [*((had.evidence or {}).get("calls", []) if had else []), *calls][-20:],
@@ -557,7 +560,10 @@ def sweep(now: datetime | None = None, gateway_id: UUID | None = None) -> int:
             _gaps(db, g, now)
             _checkpoints(db, g, now)
             _unknown(db, g, now)
-            _no_longer(db, g)
+            said = ToolReceipt.payload
+            gone = "were done, and the record no longer shows it"
+            _for_a_person(db, g, "no_longer_done", said["outcome"].astext == "no_longer", gone)
+            _for_a_person(db, g, "half_done", said["half_done"].astext == "true", "are half done")
             _tools(db, g, now)
             _boundary(db, g, now)
             _totals(db, g, now)

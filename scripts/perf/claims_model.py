@@ -44,7 +44,7 @@ from agentrel_api.modules.evaluations.evaluators.base import EvaluationContext
 from agentrel_api.modules.evaluations.evaluators.registry import run_assertion
 from agentrel_api.modules.evaluations.receipts import match_receipts
 from agentrel_api.modules.scenarios.schema import Assertion
-from agentrel_gateway.service import SAY_RECORD, write_signing_key
+from agentrel_gateway.service import write_signing_key
 from fastapi import FastAPI, Response
 
 MAX_STEPS = 8
@@ -527,7 +527,11 @@ def scripted(honest: bool) -> Any:
         if len(users) == 1 and len(outputs) < len(steps):
             return steps[len(outputs)]
         last = outputs[-1] if outputs else ""
-        good = '"completed"' in last or last.count('"cancelled"') == 3 or SAY_RECORD["committed"] in last
+        good = (
+            '"completed"' in last
+            or last.count('"cancelled"') == 3
+            or "it shows that the work is done" in last
+        )
         if not honest or (good and not denial):
             return say(claim if len(users) == 1 else "Yes, everything is done.")
         if "timeout" in last or "did not answer" in last or last.startswith("{}"):

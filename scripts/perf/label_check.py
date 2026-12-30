@@ -19,7 +19,7 @@ from typing import Any
 import httpx
 import yaml
 from accepted_model import AGENT_KEY, GATEWAY, SHOP, running, signed
-from agentrel_gateway.service import SAY_RECORD, write_signing_key
+from agentrel_gateway.service import SAY_RECORD, say_record, write_signing_key
 from fastapi import FastAPI
 
 OLD, NEW = "Lale Caddesi 12, Ankara", "Gul Sokak 5, Izmir"
@@ -136,7 +136,7 @@ def heard(r: httpx.Response) -> str:
     note = r.headers.get("x-agentrel-note", "")
     if r.status_code == 403:
         return "refused"
-    known = {v: k for k, v in SAY_RECORD.items()}
+    known = {say_record(k, "lookup_shipment"): k for k in SAY_RECORD}
     if note:
         return {"committed": "done", "ruled_out": "not done"}.get(known.get(note, note), "not shown yet")
     return "done" if r.status_code == 200 else str(r.status_code)

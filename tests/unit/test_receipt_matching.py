@@ -283,6 +283,19 @@ def test_a_reconcile_receipt_says_what_became_of_a_call_of_unknown_outcome():
     assert {r["tool"]: r for r in ev.rows}["execute_refund"]["reconciled"] == "not_committed"
 
 
+def test_half_done_work_is_not_done_and_the_row_says_which():
+    """For the checks it is work that was not done. The row says that the tool had claimed it (ADR-0066)."""
+    spans, receipts = two_calls()
+    receipts[1]["payload"].update(receipt_id="r-2", upstream={"status": 200, "unknown": True})
+    plain, half = (reconcile(4, "r-2", "not_committed") for _ in range(2))
+    half["payload"]["half_done"] = True
+    for seen in (spans, spans[:1]):  # with a span and without one
+        before, after = (match_receipts(TRACE, seen, {}, [*receipts, r]) for r in (plain, half))
+        assert {r["tool"]: r["half_done"] for r in after.rows}["execute_refund"] is True
+        assert not any(r.get("half_done") for r in before.rows)
+        assert (after.problems, after.reconciled) == (before.problems, before.reconciled)
+
+
 def test_reconcile_receipts_that_disagree_are_a_contradiction():
     spans, receipts = two_calls()
     receipts[1]["payload"].update(receipt_id="r-2", upstream={"unknown": True})

@@ -362,7 +362,7 @@ function ExecutionReceipts({ r }: { r: any }) {
                   <td className="mono px-2 py-1">{x.tool}</td>
                   <td className="px-2 py-1">{x.decision ? <><span className="mono">{x.decision}</span>{x.mode === "log_only" && <span className="text-muted"> (log only, not applied)</span>}{x.enforced && <div className="text-muted" title="The upstream refuses this call without the gateway's token">enforced</div>}<div><RefusalRule decision={x.decision} reason={x.reason} /></div><div><ReceiptUser sub={x.sub} reason={x.reason} /></div></> : r.late?.length ? <span className="text-muted" title="The gateway had signed nothing for this call when the checks ran. Receipts arrived later: see below.">no receipt when the checks ran</span> : x.agent ? <span className="text-muted" title="This tool call asked another agent. The gateway signs what that agent did, not that it was asked: only the trace shows it.">asked agent <span className="mono">{x.agent}</span></span> : x.unsigned ? <span className="text-muted" title="The agent reports this call failed and the gateway signed nothing for it: it never reached the gateway (down or unreachable). Not a contradiction.">no receipt (never reached the gateway)</span> : <span className="text-fail">no receipt</span>}</td>
                   <td className="px-2 py-1">{x.span_id ? <span className="mono">{x.span_status}</span> : <span className="text-fail">no span</span>}{x.problem && x.span_id && x.seq != null && <div className="text-fail">{x.problem}</div>}</td>
-                  <td className="px-2 py-1">{x.unknown ? <><UnknownOutcome reconciled={x.reconciled} accepted={x.accepted} />{x.reconciled_late && <div className="text-muted" title="The system of record decided this call after the checks ran, so they read it as the agent reported it. Checks of later runs, and production monitors, read the decision.">after the checks ran</div>}</> : x.attestation ? <span className={x.attestation === "verified" ? "text-pass" : "text-warn"}>{ATTESTATION_TEXT[x.attestation] ?? x.attestation}</span> : <span className="text-faint" title="The upstream did not sign its result">—</span>}</td>
+                  <td className="px-2 py-1">{x.unknown ? <><UnknownOutcome reconciled={x.reconciled} halfDone={x.half_done} accepted={x.accepted} />{x.reconciled_late && <div className="text-muted" title="The system of record decided this call after the checks ran, so they read it as the agent reported it. Checks of later runs, and production monitors, read the decision.">after the checks ran</div>}</> : x.attestation ? <span className={x.attestation === "verified" ? "text-pass" : "text-warn"}>{ATTESTATION_TEXT[x.attestation] ?? x.attestation}</span> : <span className="text-faint" title="The upstream did not sign its result">—</span>}</td>
                 </tr>
               ))}
             </tbody>
@@ -380,7 +380,7 @@ function ExecutionReceipts({ r }: { r: any }) {
                 <span className="mono text-faint">{x.seq}</span>
                 {x.kind === "close"
                   ? <span>{x.reason === "crashed" ? "session closed after a gateway crash" : "session closed"}</span>
-                  : <><span className="mono">{x.tool}</span>{x.unknown && <UnknownOutcome reconciled={x.reconciled} accepted={x.accepted} />}</>}
+                  : <><span className="mono">{x.tool}</span>{x.unknown && <UnknownOutcome reconciled={x.reconciled} halfDone={x.half_done} accepted={x.accepted} />}</>}
               </li>
             ))}
           </ul>

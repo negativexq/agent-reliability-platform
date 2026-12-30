@@ -25,7 +25,7 @@ from typing import Any
 import httpx
 import yaml
 from agentrel_gateway import ToolGateway, load_config
-from agentrel_gateway.service import SAY_RECORD, write_signing_key
+from agentrel_gateway.service import SAY_RECORD, say_record, write_signing_key
 from agentrel_guardrails import receipts as rc
 
 DAY = 86_400
@@ -151,7 +151,7 @@ async def play(order: tuple[str, ...], late: bool, second_look: bool) -> Counter
                 shop.label = shop.listed
         assert y is not None
         note = " ".join(y.result().headers.get("x-agentrel-note", "").split())
-        heard = next((k for k, v in SAY_RECORD.items() if v == note), str(y.result().status))
+        heard = next((k for k in SAY_RECORD if say_record(k, "lookup") == note), str(y.result().status))
         await goes_by(61)
         await goes_by(DAY + 1)
         public = {"shop-gw/1": gw.chain.key.public_key()}

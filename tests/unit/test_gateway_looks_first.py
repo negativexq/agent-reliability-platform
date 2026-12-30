@@ -8,7 +8,7 @@ import httpx
 import pytest
 from agentrel_gateway import service
 from agentrel_gateway.config import ConfigError
-from agentrel_gateway.service import SAY_ACCEPTED, SAY_NOT_SHOWN, SAY_RECORD, NoSignature, Outcome
+from agentrel_gateway.service import SAY_ACCEPTED, SAY_NOT_SHOWN, SAY_RECORD, NoSignature, Outcome, say_record
 
 from tests.unit.test_gateway import call, chain_ok, receipts, run
 from tests.unit.test_gateway_accepted import NOTHING, Bank, later, says_done
@@ -57,7 +57,7 @@ def reconciled(gw) -> list[dict]:
 @run
 async def test_the_agent_hears_what_the_record_shows(env, status, code, outcome, carried_out):  # noqa: F811
     gw, bank, a = await paid(env, f"first-{outcome}-{len(status)}", status)
-    assert (a.status, a.headers["x-agentrel-note"]) == (code, SAY_RECORD[outcome])
+    assert (a.status, a.headers["x-agentrel-note"]) == (code, say_record(outcome, "find_refund"))
     assert a.body == EMPTY.content and bank.asked == ["idem-0001"]  # one look, the tool's own words stay
     assert next(iter(gw.sessions.values())).carried_out == carried_out
     # the call is signed as it was answered, and what became of it after it, as when it is found out later
@@ -80,7 +80,10 @@ async def test_a_record_that_is_not_there_is_no_no(env):  # noqa: F811
     gw, bank = await ready(env, "first-none", tools=tools(settle_s=0))
     bank.visible = False
     a = await call(gw, "first-none", "execute_refund", refund())
-    assert (a.status, a.headers["x-agentrel-note"]) == (202, SAY_RECORD["undecided"]) and not reconciled(gw)
+    assert (a.status, a.headers["x-agentrel-note"]) == (
+        202,
+        say_record("undecided", "find_refund"),
+    ) and not reconciled(gw)
 
 
 @run
@@ -139,9 +142,9 @@ async def test_a_record_that_cannot_be_read_says_nothing(env, seen):  # noqa: F8
 @pytest.mark.parametrize(
     ("page", "code", "note"),
     [
-        (200, 200, SAY_RECORD["committed"]),
-        (422, 422, SAY_RECORD["not_committed"]),
-        (202, 202, SAY_RECORD["undecided"]),
+        (200, 200, say_record("committed", "find_refund")),
+        (422, 422, say_record("not_committed", "find_refund")),
+        (202, 202, say_record("undecided", "find_refund")),
         (429, 202, SAY_NOT_SHOWN),  # about the question, not about the work
         (503, 202, SAY_NOT_SHOWN),
     ],
@@ -305,7 +308,7 @@ async def test_over_mcp_the_model_reads_it(env, status, outcome):  # noqa: F811
     gw, _ = await ready(env, "first-mcp", status)
     async with agent(gw, "first-mcp") as client:
         got = await client.call_tool("execute_refund", refund())
-    assert [json.loads(got.content[0].text), got.content[1].text] == [{}, SAY_RECORD[outcome]]
+    assert [json.loads(got.content[0].text), got.content[1].text] == [{}, say_record(outcome, "find_refund")]
     assert bool(got.is_error) is (outcome == "not_committed")
     assert last(gw)["kind"] == ("call" if outcome == "undecided" else "reconcile")
 

@@ -8,9 +8,8 @@ from typing import Any
 
 import httpx
 import pytest
-from agentrel_gateway.service import SAY_RECORD
 
-from tests.unit.parcels import OLD, ask, done, looks, outcomes, parcels, words
+from tests.unit.parcels import OLD, ask, done, heard, looks, outcomes, parcels
 from tests.unit.test_gateway import run
 
 X, Y = "Papatya Yolu 1, Bursa", "Menekse Sokak 9, Adana"
@@ -19,7 +18,7 @@ DECIDES = {"change_address": {"reconcile": looks()}}
 
 async def to(gw, address: str, session: str = "s") -> str:
     a = await ask(gw, session=session, order_id="O-1", address=address)
-    return next((k for k, v in SAY_RECORD.items() if v == words(a)), str(a.status))
+    return heard(a)
 
 
 async def later(gw) -> None:
@@ -101,9 +100,9 @@ async def test_two_agents_refund_and_one_is_paid(tmp_path, monkeypatch, by):
 
     shop.use = use
     calls = [ask(gw, session=k, order_id="O-1", address="100 TRY", key=k) for k in ("k-1", "k-2")]
-    heard = [words(a) for a in await asyncio.gather(*calls)]
+    said = [heard(a, "lookup_order") for a in await asyncio.gather(*calls)]
     assert len(paid) == 1
-    assert heard.count(SAY_RECORD["committed"]) == (2 if by == "order" else 1)
+    assert said.count("committed") == (2 if by == "order" else 1)
 
 
 @run
@@ -120,9 +119,9 @@ async def test_two_people_at_the_same_moment(tmp_path, monkeypatch):
         return out
 
     shop.use = together
-    heard = dict(zip((X, Y), await asyncio.gather(to(gw, X, "s1"), to(gw, Y, "s2")), strict=True))
+    said = dict(zip((X, Y), await asyncio.gather(to(gw, X, "s1"), to(gw, Y, "s2")), strict=True))
     stayed = shop.shipment["address"]
-    assert heard.pop(stayed) == "contested" and list(heard.values()) == ["undecided"]
+    assert said.pop(stayed) == "contested" and list(said.values()) == ["undecided"]
     real = time.time
     monkeypatch.setattr(time, "time", lambda: real() + 61)
     await later(gw)

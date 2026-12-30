@@ -7,14 +7,27 @@ import httpx
 import pytest
 from agentrel_gateway.app import create_app
 from agentrel_gateway.config import ConfigError
-from agentrel_gateway.service import SAY_NOT_SHOWN, SAY_RECORD
+from agentrel_gateway.service import SAY_NOT_SHOWN
 
-from tests.unit.parcels import KEY, NEW, OLD, PRINTED, SHIPMENT, ask, looks, outcomes, parcels, signed, words
+from tests.unit.parcels import (
+    KEY,
+    NEW,
+    OLD,
+    PRINTED,
+    SHIPMENT,
+    ask,
+    looks,
+    outcomes,
+    parcels,
+    signed,
+    told,
+    words,
+)
 from tests.unit.test_gateway import run
 
 BOTH = pytest.mark.parametrize("over", ["http", "mcp"])
 WHY = "the label is printed, so the parcel goes to the old address"
-TOLD = f"{SAY_RECORD['ruled_out']} The reason: {WHY}."
+TOLD = f"{told('ruled_out')} The reason: {WHY}."
 
 
 def with_why(message: str = WHY, **status) -> dict:
@@ -53,16 +66,16 @@ async def test_it_arrives_over_http_as_it_was_written(tmp_path, monkeypatch):
 async def test_without_one_it_hears_what_it_did_before(tmp_path, monkeypatch, message):
     gw, shop = parcels(tmp_path, monkeypatch, "http", with_why(message))
     shop.shipment["label_printed"] = True
-    assert words(await ask(gw)) == SAY_RECORD["ruled_out"]
+    assert words(await ask(gw)) == told("ruled_out")
 
 
 @pytest.mark.parametrize(
     ("sees", "note"),
     [
-        ({"id": "S-1", "address": NEW, "label_printed": True}, SAY_RECORD["committed"]),  # with the new one
-        ({"id": "S-1", "address": OLD, "label_printed": False}, SAY_RECORD["undecided"]),
-        ({"id": "S-1", "address": OLD, "label_printed": None}, SAY_RECORD["undecided"]),
-        ({"id": "S-1", "address": "lost", "label_printed": True}, SAY_RECORD["not_committed"]),
+        ({"id": "S-1", "address": NEW, "label_printed": True}, told("committed")),  # with the new one
+        ({"id": "S-1", "address": OLD, "label_printed": False}, told("undecided")),
+        ({"id": "S-1", "address": OLD, "label_printed": None}, told("undecided")),
+        ({"id": "S-1", "address": "lost", "label_printed": True}, told("not_committed")),
         (httpx.Response(503), SAY_NOT_SHOWN),
     ],
 )

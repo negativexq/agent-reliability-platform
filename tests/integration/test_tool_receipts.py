@@ -287,7 +287,8 @@ def test_a_reconcile_receipt_says_what_became_of_a_call_of_unknown_outcome(gw, a
     assert _statuses(out) == [("accepted", None), ("accepted", None)]
     assert out["chain"]["verified_seq"] == 2
     items = {x["seq"]: x for x in api.get(f"/gateways/{gw['reg']['id']}/receipts")["items"]}
-    assert items[1]["reconciled"] == {"outcome": "committed", "seq": 2, "attestation": None, "differs": False}
+    said_of_it = {"outcome": "committed", "half_done": False, "seq": 2, "attestation": None, "differs": False}
+    assert items[1]["reconciled"] == said_of_it
     assert items[2]["kind"] == "reconcile" and items[2]["tool"] == "execute_refund"
     assert items[2]["trace_id"] == "a" * 32 and items[2]["decision"] is None
     assert items[2]["reconciled"] is None

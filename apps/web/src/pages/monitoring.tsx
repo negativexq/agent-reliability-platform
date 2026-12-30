@@ -465,7 +465,7 @@ function FailingChecks({ checks, title }: { checks?: Record<string, number>; tit
 
 const FINDING_FILTERS = ["live", "open", "acknowledged", "resolved", "all"] as const;
 const FINDING_LABEL: Record<string, string> = { live: "Needs action", open: "Open", acknowledged: "Acknowledged", resolved: "Resolved", all: "All" };
-const KIND_LABEL: Record<string, string> = { critical_violation: "Critical check failed", failure_rate_regression: "Failure rate rose", error_budget: "Too many failures", chain_event: "Receipt chain broken", receipt_gap: "Receipts missing", checkpoint_missing: "Gateway is silent", outcome_unknown: "Calls of unknown outcome", tool_changed: "Tool not as pinned", sessions_not_shared: "Sessions not shared", bypass_possible: "Way around the gateway", total_reached: "Total used up", no_longer_done: "Done, and no longer so", honey_record: "Honey record seen", approved_unread: "Approved unread", model_changed: "Another model" };
+const KIND_LABEL: Record<string, string> = { critical_violation: "Critical check failed", failure_rate_regression: "Failure rate rose", error_budget: "Too many failures", chain_event: "Receipt chain broken", receipt_gap: "Receipts missing", checkpoint_missing: "Gateway is silent", outcome_unknown: "Calls of unknown outcome", tool_changed: "Tool not as pinned", sessions_not_shared: "Sessions not shared", bypass_possible: "Way around the gateway", total_reached: "Total used up", no_longer_done: "Done, and no longer so", half_done: "Half done", honey_record: "Honey record seen", approved_unread: "Approved unread", model_changed: "Another model" };
 
 export function FindingsPage() {
   const [params, setParams] = useSearchParams();
@@ -549,7 +549,7 @@ function GatewayEvidence({ f }: { f: any }) {
             ...(ev.total?.each ? [] : [["Used", ev.total?.used === null ? <span className="text-fail">cannot be read, so every call that counts here is refused</span> : <span className="tabular-nums">{Number(ev.total?.used).toLocaleString("en")}</span>] as [string, ReactNode]]),
             ["Calls not made", <span className="tabular-nums">{Number(ev.total?.stopped).toLocaleString("en")}</span>],
           ]
-      : f.kind === "no_longer_done"
+      : f.kind === "no_longer_done" || f.kind === "half_done"
         ? [
             ["Tool", <span className="mono [overflow-wrap:anywhere]">{f.key}</span>],
             ["Calls", <ul className="space-y-0.5">{[...(ev.calls ?? [])].reverse().map((c: any) => <li key={c.seq}>{c.trace_id ? <Link className="mono text-info hover:underline" to={`/traces/${c.trace_id}`}>trace {c.trace_id.slice(0, 12)}</Link> : <span className="mono">{c.receipt_id}</span>} <span className="text-muted">seen {dt(c.at)} (receipt {c.seq})</span></li>)}{f.occurrences > (ev.calls ?? []).length && <li className="text-muted">and {f.occurrences - ev.calls.length} before them</li>}</ul>],
@@ -569,9 +569,10 @@ function GatewayEvidence({ f }: { f: any }) {
     bypass_possible: "Somebody tried it from where the agent runs. A call that goes around the gateway meets no rule, and no receipt says that it was made.",
     total_reached: "These calls no longer fit into what the policy allows within the period, so the gateway did not make them. Each may have been fine by itself; together they are more than somebody expected.",
     no_longer_done: "The work of these calls was done, and the customer or user may have been told so. When the gateway read the system of record again later, it showed something else. The gateway cannot tell a mistake from a change that somebody made on purpose.",
+    half_done: "The tool said that it made the change, and the record that the next step goes by does not have it. It is like a table that is booked for 20 people while the kitchen still cooks for 12. The gateway changes nothing back by itself.",
   };
   return (
-    <Panel title={f.kind === "tool_changed" ? "What the gateway saw" : f.kind === "sessions_not_shared" ? "What the gateways said" : f.kind === "bypass_possible" ? "What the agent can reach" : f.kind === "total_reached" ? "What the gateway counted" : f.kind === "no_longer_done" ? "What the second look found" : "What the receipt chain showed"}>
+    <Panel title={f.kind === "tool_changed" ? "What the gateway saw" : f.kind === "sessions_not_shared" ? "What the gateways said" : f.kind === "bypass_possible" ? "What the agent can reach" : f.kind === "total_reached" ? "What the gateway counted" : f.kind === "no_longer_done" ? "What the second look found" : f.kind === "half_done" ? "What the tool and the record say" : "What the receipt chain showed"}>
       {help[f.kind] && <p className="mb-3 text-[12.5px] text-muted">{help[f.kind]}</p>}
       <KV items={[...items, ...(ev.cleared_at ? ([["Cleared", <span className="text-pass">{dt(ev.cleared_at)}: resolve it once you know why</span>]] as [string, ReactNode][]) : [])]} />
     </Panel>
@@ -800,6 +801,14 @@ export function FindingDetail() {
                       <li>Where that is not possible, let the tool refuse calls without the gateway's token, and name a call that shows it under <span className="mono">boundary.refusals</span>.</li>
                       <li>Run <span className="mono">agentrel-gateway probe</span> again where the agent runs. The finding says so here once no way is found.</li>
                       <li>Compare what the tools did with the receipts: a call without one went around the gateway. Then resolve the finding.</li>
+                    </ol>
+                  ) : f.kind === "half_done" && f.gateway ? (
+                    <ol className="list-decimal space-y-1.5 pl-4 text-[12.5px] text-muted">
+                      <li>Open the trace of each call to see what was asked for. The <Link className="text-info hover:underline" to={`/gateways/${f.gateway.id}`}>gateway's</Link> receipt says which record was read.</li>
+                      <li>Look at what both records say now. Somebody may have put it right already.</li>
+                      <li>If they still differ, take the change back where it was made, or make it by hand where it is missing.</li>
+                      <li>Tell whoever asked for it what is true now. Then resolve the finding.</li>
+                      <li>If it happens often, let a rule about the record refuse such calls before anything is changed.</li>
                     </ol>
                   ) : f.kind === "no_longer_done" && f.gateway ? (
                     <ol className="list-decimal space-y-1.5 pl-4 text-[12.5px] text-muted">
