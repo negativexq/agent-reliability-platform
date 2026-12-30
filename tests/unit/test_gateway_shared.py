@@ -138,7 +138,7 @@ def _count(folder: str, start, results, locked: bool, i: int) -> None:
     async def go() -> None:
         r = Remembered(folder, load_policy(POLICY), 3600, shared=True)
         if not locked:
-            r._lock = lambda *a: nullcontext()  # type: ignore[method-assign]
+            r.locked = lambda *a: nullcontext()  # type: ignore[method-assign]
         start.wait()
         for n in range(60):
             async with r.turn("cred", f"s-{i}-{n}") as turn:  # each in a session of its own

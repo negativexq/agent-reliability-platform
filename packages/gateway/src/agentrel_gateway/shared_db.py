@@ -1,5 +1,5 @@
-"""What the gateways of one agent share, in PostgreSQL (ADR-0046): their sessions, the used proofs, and what
-the policy's totals count (ADR-0059).
+"""What the gateways of one agent share, in PostgreSQL (ADR-0046): their sessions, the used proofs, what the
+policy's totals count (ADR-0059), and which changes are under way (ADR-0068).
 
 The folder of ADR-0041 needs a disk that every gateway can write and that locks files. This is the same state
 for gateways on different machines. One transaction reads a session, holds it while the call is decided, and
@@ -20,11 +20,13 @@ import secrets
 import time
 from collections.abc import AsyncIterator, Callable, Iterable, Mapping
 from decimal import Decimal
+from typing import Any, Literal
 
 import psycopg
 from agentrel_guardrails import GuardrailPolicy
 from psycopg.pq import TransactionStatus
 
+from agentrel_gateway.changes import Change, hidden
 from agentrel_gateway.remembered import (
     LOCK_WAIT_S,
     Past,
@@ -54,6 +56,11 @@ CREATE TABLE IF NOT EXISTS agentrel_gateway_totals (
     agent text NOT NULL, key text NOT NULL, body text NOT NULL,
     at timestamptz NOT NULL DEFAULT clock_timestamp(), PRIMARY KEY (agent, key)
 ) WITH (fillfactor = 70);
+CREATE TABLE IF NOT EXISTS agentrel_gateway_changes (
+    agent text NOT NULL, call text NOT NULL, place text NOT NULL, wants text NOT NULL,
+    sent timestamptz NOT NULL, ends timestamptz NOT NULL, done boolean NOT NULL, PRIMARY KEY (agent, call)
+);
+CREATE INDEX IF NOT EXISTS agentrel_gateway_changes_place ON agentrel_gateway_changes (agent, place);
 """
 # one statement: it makes the row or waits for the one who holds it, and then sees what that one wrote
 TAKE = """
@@ -67,6 +74,16 @@ INSERT INTO agentrel_gateway_totals AS t (agent, key, body) VALUES (%s, %s, '')
 ON CONFLICT (agent, key) DO UPDATE SET at = clock_timestamp()
 RETURNING body, extract(epoch FROM at)::float8
 """
+PUT_CHANGE = """
+INSERT INTO agentrel_gateway_changes (agent, call, place, wants, sent, ends, done)
+VALUES (%(agent)s, %(call)s, %(place)s, %(wants)s, clock_timestamp() - make_interval(secs => %(ago)s),
+    clock_timestamp() + make_interval(secs => %(left)s), {done})
+ON CONFLICT (agent, call) DO UPDATE SET ends = excluded.ends, done = excluded.done
+"""
+OTHERS = """
+SELECT done FROM agentrel_gateway_changes WHERE agent = %(agent)s AND place = %(place)s
+    AND call <> %(call)s AND ends > clock_timestamp()
+"""
 
 
 class SharedDb:
@@ -77,10 +94,14 @@ class SharedDb:
         policy: GuardrailPolicy,
         idle_s: float,
         clock: Callable[[], float] = time.time,
+        changes: bool = False,
     ):
+        """`changes`: a tool has a record that says which changes are open."""
         self.url, self.agent, self.idle_s, self.clock = url, agent, idle_s, clock
         self.limited = limits(policy)
-        self.needs = "agentrel_gateway_totals" if policy.totals else "agentrel_gateway_stores"
+        self.needs = ["agentrel_gateway_stores"]
+        self.needs += ["agentrel_gateway_totals"] if policy.totals else []
+        self.needs += ["agentrel_gateway_changes"] if changes else []
         self.free: list[psycopg.AsyncConnection] = []
         self.slots = asyncio.Semaphore(CONNECTIONS)
         self.store: str | None = None
@@ -104,11 +125,18 @@ class SharedDb:
 
     async def _named(self, c: psycopg.AsyncConnection) -> str:
         """The id of what this agent's gateways share here: those that name the same one do share it."""
-        found = await (await c.execute("SELECT to_regclass(%s)", (self.needs,))).fetchone()
-        if found == (None,):  # an account that may not create tables finds them made
-            async with c.transaction():
-                await c.execute("SELECT pg_advisory_xact_lock(hashtext('agentrel_gateway'))")
-                await c.execute(SETUP)
+        absent = "SELECT t FROM unnest(%s::text[]) t WHERE to_regclass(t) IS NULL"
+        missing = [t for (t,) in await (await c.execute(absent, (self.needs,))).fetchall()]
+        if missing:  # an account that may not create tables finds them made
+            try:
+                async with c.transaction():
+                    await c.execute("SELECT pg_advisory_xact_lock(hashtext('agentrel_gateway'))")
+                    await c.execute(SETUP)
+            except psycopg.errors.InsufficientPrivilege:
+                log.error(
+                    "no call is let through: %s is missing, and has to be made by hand", ", ".join(missing)
+                )
+                raise
         await c.execute(
             "INSERT INTO agentrel_gateway_stores (agent, id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
             (self.agent, secrets.token_hex(16)),
@@ -212,7 +240,12 @@ class SharedDb:
                     "DELETE FROM agentrel_gateway_proofs WHERE agent = %s AND ends < clock_timestamp()",
                     (self.agent,),
                 )
-                if self.needs == "agentrel_gateway_totals":
+                if "agentrel_gateway_changes" in self.needs:
+                    await c.execute(
+                        "DELETE FROM agentrel_gateway_changes WHERE agent = %s AND ends < clock_timestamp()",
+                        (self.agent,),
+                    )
+                if "agentrel_gateway_totals" in self.needs:
                     await c.execute(
                         "DELETE FROM agentrel_gateway_totals WHERE (agent, key) IN (SELECT agent, key"
                         " FROM agentrel_gateway_totals WHERE agent = %s"
@@ -266,6 +299,52 @@ class SharedDb:
         except psycopg.Error as exc:
             log.error("the shared database did not answer: %s", exc)
             raise OSError("the shared database did not answer") from exc
+
+
+class InDb:
+    """The changes of `changes.Changes`. Times are told as how long ago or how long from now, so that they are
+    all by the clock of the database."""
+
+    def __init__(self, db: SharedDb, key: bytes):
+        self.db, self.key = db, key
+
+    async def _ask(self, text: str, c: Change, until: float = 0) -> tuple[Any, ...] | None:
+        now = time.time()
+        given = {
+            "agent": self.db.agent,
+            "call": c.call,
+            "place": hidden(self.key, c.place),
+            "wants": hidden(self.key, c.wants),
+            "ago": now - c.sent_at,
+            "left": until - now,
+        }
+        try:
+            async with self.db._connection() as conn, asyncio.timeout(ANSWER_S):
+                done = await conn.execute(text, given)
+                return await done.fetchone() if done.description else None
+        except (psycopg.Error, OSError) as exc:
+            log.error("the shared database did not answer: %s", exc)
+            raise StateUnavailable("which changes are open cannot be read or written right now") from exc
+
+    async def open(self, c: Change, until: float) -> None:
+        await self._ask(PUT_CHANGE.format(done="false"), c, until)
+
+    async def contested(self, c: Change) -> bool:
+        return await self._ask(f"{OTHERS} AND NOT done AND wants <> %(wants)s LIMIT 1", c) is not None
+
+    async def close(self, c: Change) -> None:
+        await self._ask("DELETE FROM agentrel_gateway_changes WHERE agent = %(agent)s AND call = %(call)s", c)
+
+    async def done(self, c: Change, until: float) -> None:
+        await self._ask(PUT_CHANGE.format(done="true"), c, until)
+
+    async def later(self, c: Change) -> Literal["open", "done"] | None:
+        after = "AND sent > clock_timestamp() - make_interval(secs => %(ago)s) ORDER BY done DESC LIMIT 1"
+        row = await self._ask(f"{OTHERS} {after}", c)
+        return None if row is None else "done" if row[0] else "open"
+
+    async def sweep(self) -> None:
+        pass  # with the sessions
 
 
 class _DbTurn:

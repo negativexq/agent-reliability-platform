@@ -643,7 +643,8 @@ def _store_checkpoint(db: Session, g: Gateway, opened: rc.Opened, envelope: dict
             if any(before.get(k) != g.boundary[k] for k in ("tools", "addresses")):
                 health.queue_checkpoint_news(db, g)
         g.stopped = m.stopped.model_dump(mode="json") if m.stopped else None
-        g.work_not_shown = m.work_not_shown.model_dump(mode="json") if m.work_not_shown else None
+        shown = m.work_not_shown
+        g.work_not_shown = shown.model_dump(mode="json", exclude_none=True) if shown else None
         held, g.totals = g.totals, [t.model_dump(mode="json") for t in m.totals or ()]
         # that one is reached or no longer is; how much of it is used changes with every checkpoint
         if [t["name"] for t in held if t["stopped"]] != [t["name"] for t in g.totals if t["stopped"]]:

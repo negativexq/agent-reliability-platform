@@ -8,6 +8,9 @@ the gateway has stopped waiting for X (`settle_s`). For each order: what the age
 signed, and where the parcel goes.
 
     uv run python scripts/perf/change_orders.py [--no-second-look]
+
+With `--copies` X goes through one copy of the gateway and Y through another one (ADR-0068): `apart`, each for
+itself; `folder`, with a `shared_dir`; or the URL of an empty PostgreSQL database, where it makes its tables.
 """
 
 import argparse
@@ -45,6 +48,7 @@ WORLDS = {  # what happens besides
     "the old system writes back": ["import"],
     "X arrives, and the old system": ["X lands", "import"],
 }
+TABLES = ("sessions", "proofs", "stores", "totals", "changes")
 moved = [0.0]
 real = time.time
 time.time = lambda: real() + moved[0]
@@ -83,7 +87,15 @@ class Shop(httpx.AsyncBaseTransport):
         return httpx.Response(200, json={})
 
 
-def gateway(folder: Path, shop: Shop, second_look: bool) -> ToolGateway:
+def database(url: str, text: str) -> None:
+    import psycopg
+
+    with psycopg.connect(url, autocommit=True) as c:
+        c.execute(text)
+
+
+def gateway(folder: Path, shop: Shop, second_look: bool, **more: Any) -> ToolGateway:
+    folder.mkdir(exist_ok=True)
     write_signing_key(folder / "key")
     tools = {"lookup": ["reads_private"], "change": ["changes_state"]}
     rules = {t: {"authentication": "none", "labels": labels} for t, labels in tools.items()}
@@ -106,26 +118,39 @@ def gateway(folder: Path, shop: Shop, second_look: bool) -> ToolGateway:
             "lookup": {"upstream": "shop", "path": "/lookup", "query": {"order": "order"}},
             "change": {"upstream": "shop", "path": "/change", **change},
         },
+        **more,
     }
     (folder / "gateway.yaml").write_text(yaml.safe_dump(config))
     return ToolGateway(load_config(folder / "gateway.yaml"), upstream_transport=shop)
 
 
-async def play(order: tuple[str, ...], late: bool, second_look: bool) -> Counter[str]:
+async def play(order: tuple[str, ...], late: bool, second_look: bool, copies: str = "") -> Counter[str]:
     shop = Shop()
     with tempfile.TemporaryDirectory() as folder:
-        gw = gateway(Path(folder), shop, second_look)
+        shared: dict[str, Any] = {"user_key": "env:USERS"} if copies else {}
+        if copies == "folder":
+            shared["shared_dir"] = str(Path(folder) / "both")
+        elif "://" in copies:
+            shared["shared_db"] = "env:SHARED"
+        gw = gateway(Path(folder) / "one", shop, second_look, **shared)
+        other = gateway(Path(folder) / "two", shop, second_look, **shared) if copies else gw
+        both = [gw, other] if copies else [gw]
 
         def ask(address: str) -> asyncio.Task[Any]:
             headers = {"Authorization": f"Bearer {KEY}", "X-Session-Id": "s"}
-            return asyncio.create_task(gw.call("change", {"order": "O-1", "address": address}, headers))
+            at = gw if address == "X" else other
+            return asyncio.create_task(at.call("change", {"order": "O-1", "address": address}, headers))
 
         async def goes_by(seconds: float) -> None:
             moved[0] += seconds
-            gw._looked.clear()
-            await gw.reconcile()
-            if second_look:
-                await gw.look_again()
+            if "://" in copies:  # its clock goes on too
+                times = "UPDATE agentrel_gateway_changes SET sent = sent - {0}, ends = ends - {0}"
+                database(copies, times.format(f"make_interval(secs => {seconds})"))
+            for g in both:
+                g._looked.clear()
+                await g.reconcile()
+                if second_look:
+                    await g.look_again()
 
         y = None
         for event in order:
@@ -154,8 +179,15 @@ async def play(order: tuple[str, ...], late: bool, second_look: bool) -> Counter
         heard = next((k for k in SAY_RECORD if say_record(k, "lookup") == note), str(y.result().status))
         await goes_by(61)
         await goes_by(DAY + 1)
-        public = {"shop-gw/1": gw.chain.key.public_key()}
-        said = [rc.open_envelope(r.envelope, public).payload for r in gw.spool.pending(100)[0]]
+        said = []
+        for g in both:
+            public = {"shop-gw/1": g.chain.key.public_key()}
+            said += [rc.open_envelope(r.envelope, public).payload for r in g.spool.pending(100)[0]]
+        if "://" in copies:
+            assert gw.shared_db is not None and other.shared_db is not None
+            await gw.shared_db.close()
+            await other.shared_db.close()
+            database(copies, "TRUNCATE " + ", ".join(f"agentrel_gateway_{t}" for t in TABLES))
     calls = {
         p["receipt_id"]: p["args_preview"]["address"]
         for p in said
@@ -186,15 +218,21 @@ async def main() -> None:
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--no-second-look", action="store_true")
-    second_look = not parser.parse_args().no_second_look
-    os.environ["AGENT"] = KEY
+    parser.add_argument("--copies", default="", metavar="apart|folder|URL")
+    args = parser.parse_args()
+    second_look = not args.no_second_look
+    os.environ |= {"AGENT": KEY, "USERS": "a-key-for-both-gateways", "SHARED": args.copies}
+    if "://" in args.copies:
+        from agentrel_gateway.shared_db import SETUP
+
+        database(args.copies, SETUP)
     logging.disable(logging.ERROR)
     total: dict[bool, Counter[str]] = {}
     for late in (False, True):
         total[late] = Counter()
         for more in WORLDS.values():
             for order in orders(more):
-                total[late].update(await play(order, late, second_look))
+                total[late].update(await play(order, late, second_look, args.copies))
     print(f"{'the rest comes':32}{'at once':>12}{'later':>12}")
     for what in total[False]:
         print(f"{what:32}{total[False][what]:>12}{total[True][what]:>12}")

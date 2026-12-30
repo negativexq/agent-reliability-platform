@@ -14,6 +14,8 @@ FOUND_ONLY = {k: v for k, v in SHIPMENT.items() if k != "status"}
 BY_CODE = {"tool": "lookup_shipment", "args": {"order_id": "order_id"}, "status_code": {"done": [200]}}
 QUIET = {"remove_person": {"answer": {"field": "removed", "done": ["true"]}}}  # so that it is not in a line
 
+NONE = {"tools": [], "not_labelled": [], "first_not_said": []}
+
 both = pytest.mark.parametrize("over", ["http", "mcp"])
 
 
@@ -111,12 +113,12 @@ def told(gw):
 def test_every_checkpoint_names_the_tools_until_they_are_put_right(tmp_path, monkeypatch, over):
     """Also when there is none left: an empty list says something, a list that is not there does not."""
     first, _ = parcels(tmp_path, monkeypatch, over, {"change_address": {"reconcile": SHIPMENT}})
-    assert told(first) == {"tools": ["change_address", "remove_person"], "not_labelled": []}
+    assert told(first) == {**NONE, "tools": ["change_address", "remove_person"]}
     assert told(first)["tools"]  # not only in the first one
     decided, _ = parcels(tmp_path, monkeypatch, over, {"change_address": {"reconcile": looks()}})
     assert told(decided)["tools"] == ["remove_person"]
     both_right, _ = parcels(tmp_path, monkeypatch, over, {"change_address": {"reconcile": looks()}, **QUIET})
-    assert told(both_right) == {"tools": [], "not_labelled": []}
+    assert told(both_right) == {**NONE, "first_not_said": ["change_address"]}
 
 
 def test_a_tool_whose_answer_shows_it_is_not_named_whatever_its_record_does(tmp_path, monkeypatch):
@@ -132,9 +134,50 @@ def test_an_mcp_tool_without_labels_is_not_known_to_change_something(tmp_path, m
     has to know."""
     none = {t: {"labels": None} for t in ("change_address", "remove_person", "lookup_badges")}
     over_mcp, _ = parcels(tmp_path / "mcp", monkeypatch, "mcp", {"change_address": ORDER}, none)
-    assert told(over_mcp) == {"tools": [], "not_labelled": ["lookup_badges", "remove_person"]}
+    assert told(over_mcp) == {**NONE, "not_labelled": ["lookup_badges", "remove_person"]}
     over_http, _ = parcels(tmp_path / "http", monkeypatch, "http", {"change_address": ORDER}, none)
-    assert told(over_http) == {"tools": ["remove_person"], "not_labelled": []}
+    assert told(over_http) == {**NONE, "tools": ["remove_person"]}
+
+
+ELSEWHERE = {**LOOK_AT_ORDER, "status": {"field": "address", "done": ["{address}"]}}
+
+
+@both
+@pytest.mark.parametrize(
+    ("change", "named"),
+    [
+        ({"reconcile": looks()}, True),
+        ({**ORDER, "reconcile": looks()}, True),  # its own word is all there is
+        ({"reconcile": {**looks(), "status": {**SHIPMENT["status"], "failed": ["lost"]}}}, True),
+        ({"reconcile": {**SHIPMENT, "decides": True}}, False),  # it never says no: open, and not half done
+        ({"reconcile": looks(), "first_record": ELSEWHERE}, False),
+        ({"reconcile": looks(), "first_record": "same"}, False),  # somebody has thought of it
+        ({**ORDER, "reconcile": SHIPMENT}, False),  # no record decides: the other line is about that
+        (ORDER, False),
+    ],
+)
+def test_the_tools_of_which_nobody_said_what_they_write_themselves(
+    tmp_path, monkeypatch, caplog, over, change, named
+):
+    gw, _ = parcels(tmp_path, monkeypatch, over, {"change_address": change, **QUIET})
+    assert told(gw)["first_not_said"] == (["change_address"] if named else [])
+    line = [m for r in caplog.records if "`first_record: same`" in (m := r.getMessage())]
+    assert len(line) == named and all("the work of change_address was" in m for m in line)
+
+
+def test_a_status_page_that_can_say_no(tmp_path, monkeypatch):
+    for codes, named in (({"done": [200]}, []), ({"done": [200], "failed": [409]}, ["change_address"])):
+        page = {"reconcile": {**BY_CODE, "status_code": codes, "decides": True}}
+        gw, _ = parcels(tmp_path, monkeypatch, "http", {"change_address": page, **QUIET})
+        assert told(gw)["first_not_said"] == named
+
+
+def test_a_tool_that_only_reads_writes_nothing(tmp_path, monkeypatch):
+    """An MCP tool may have a `reconcile` that decides, whatever its labels say. A route may not."""
+    look = {"tool": "lookup_directory", "args": {"person": "person"}, "found": "person", "decides": True}
+    look["status"] = {"field": "active", "done": ["false"], "failed": ["true"]}
+    gw, _ = parcels(tmp_path, monkeypatch, "mcp", {"lookup_badges": {"reconcile": look}, **QUIET})
+    assert told(gw)["first_not_said"] == []
 
 
 def test_a_gateway_from_before_it_says_nothing(tmp_path, monkeypatch):

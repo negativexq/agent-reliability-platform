@@ -65,6 +65,7 @@ function WorkNotShown({ w, started }: { w: any; started: boolean }) {
       {w.tools.length > 0 && <div className="text-warn">any good answer counts as done, also an empty one: {names(w.tools)}</div>}
       {w.not_labelled.length > 0 && <div className="text-muted">the policy does not say whether these change something: {names(w.not_labelled)}</div>}
       {w.tools.length + w.not_labelled.length === 0 && <span className="text-pass">shown for every tool that changes something</span>}
+      {w.first_not_said?.length > 0 && <div className="text-muted">if the work is not done, only the tool&apos;s own word says whether it is half done: {names(w.first_not_said)}</div>}
     </div>
   );
 }

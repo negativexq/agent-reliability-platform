@@ -181,7 +181,9 @@ So **do not restart the gateway on `no_signer`**: it would lose no call, but sig
 `stopped` means that its disk cannot be written, and does need a restart. More:
 [ADR-0042](../adr/0042-signing-keys-that-stay-in-a-vault.md).
 
-**More than one gateway process.** Without this, each counts a session's calls for itself and a limit of one
+### More than one gateway process
+
+Without this, each counts a session's calls for itself and a limit of one
 becomes two. Give each its own `gateway_id`, signing key and `spool_dir`, and all of them:
 
 ```yaml
@@ -197,6 +199,9 @@ all of them. Agent versions keep
 declaring the first one's name. Balance on `X-Session-Id`, so that a session stays at one gateway: the limits hold
 anyway, but a trace whose calls are in two chains cannot be decided
 ([ADR-0041](../adr/0041-several-gateways-one-session.md)).
+
+**Copies also know each other's changes.** Two copies change one bank account at nearly the same time, and the answer to one of the two is lost. The other copy does not say "done" for certain, because the lost change can still arrive. And a change that another copy made later is no alarm for a [second look](#does-it-stay-so). It is on for every tool with a `status` under `reconcile`, and costs up to 3 ms for each such change
+([ADR-0068](../adr/0068-copies-know-each-others-changes.md)). Update all copies: an older one does not announce its changes.
 
 ### Sessions in PostgreSQL
 
@@ -223,9 +228,16 @@ CREATE TABLE agentrel_gateway_totals (            -- needed when the policy has 
     agent text NOT NULL, key text NOT NULL, body text NOT NULL,
     at timestamptz NOT NULL DEFAULT clock_timestamp(), PRIMARY KEY (agent, key)
 ) WITH (fillfactor = 70);
+CREATE TABLE agentrel_gateway_changes (           -- needed when a tool has `reconcile.status`
+    agent text NOT NULL, call text NOT NULL, place text NOT NULL, wants text NOT NULL,
+    sent timestamptz NOT NULL, ends timestamptz NOT NULL, done boolean NOT NULL, PRIMARY KEY (agent, call)
+);
+CREATE INDEX agentrel_gateway_changes_place ON agentrel_gateway_changes (agent, place);
 GRANT SELECT, INSERT, UPDATE, DELETE ON agentrel_gateway_sessions, agentrel_gateway_proofs,
-    agentrel_gateway_stores, agentrel_gateway_totals TO gateway;
+    agentrel_gateway_stores, agentrel_gateway_totals, agentrel_gateway_changes TO gateway;
 ```
+
+`agentrel_gateway_changes` is new with [ADR-0068](../adr/0068-copies-know-each-others-changes.md): make it before you update the gateways. Without it every call is refused, and the log names the missing table.
 
 The tables hold counters and hashes, no arguments and no answers. While the database is away calls are refused with 503
 `sessions_unavailable`, and the gateway goes on by itself when it is back. Connect directly or through a pooler in session mode, not in
@@ -481,6 +493,23 @@ Nothing is taken back by itself. Checks and releases read the call as not done, 
 
 Without a `first_record`, and without an `answer` or after one that was lost, the gateway cannot know, and says only that something else may have changed ([ADR-0067](../adr/0067-the-first-record.md)).
 
+**Does the tool itself write the record that decides?** Many do: `move_meeting` writes the meeting, and everybody looks there. Then nothing can be half done. Say so:
+
+```yaml
+  move_meeting:
+    answer: {field: starts, done: ["{starts}"]}
+    reconcile:
+      tool: lookup_meeting
+      decides: true
+      status: {field: starts, done: ["{starts}"], failed_if: {field: cancelled, one_of: ["true"]}}
+      # …
+    first_record: same
+```
+
+Without it a tool that says "moved" of a cancelled meeting looks half done, and a person is called for nothing. With it the agent hears that the record does not show what the tool says, without the tool's own answer, and there is no finding. It costs no extra read.
+
+**Which tools have neither?** The gateway names them at its start, and on its page in the console under *Done work*: "only the tool's own word says whether it is half done". Only those are named whose record can say no, with `failed`, `failed_if` or the `failed` codes: otherwise a call that the record does not show stays open, and is never half done. That is no error and stops no release. Update the platform before the gateways: an older one refuses a checkpoint with this list.
+
 **Better still, do not let it out.** What is too late can be refused before anything is changed, with a [fact that is read again](#running-the-gateway) and a constraint [about that fact alone](guardrails.md#policy). The observer only passes on what the parcel says:
 
 ```python
@@ -529,10 +558,10 @@ reconcile:
 ```
 
 - If the work is not there any more, the gateway signs `no_longer`, and the platform opens the finding [`no_longer_done`](#in-production). The call itself stays done: that was true.
-- If a later call through this gateway changed the same place, there is no look and no alarm.
+- If a later call through this gateway, or through a copy that [shares its sessions](#more-than-one-gateway-process), changed the same place, there is no look and no alarm.
 - **Choose the time by the next step.** After whatever usually overwrites it, and before what cannot be undone: the salary run, the truck.
 - **Name in `done` every state that follows, too:** `[shipped, delivered]`. With `[shipped]` alone, each parcel that arrives is an alarm.
-- What somebody changes by hand in the back office is an alarm as well, and so is a change through another copy of the gateway. For records where that is common, leave it out.
+- What somebody changes by hand in the back office is an alarm as well, and so is a change through a gateway that does not share its sessions with this one. For records where that is common, leave it out.
 - The value it looks for stays on disk until then, in `<spool_dir>/again`. `/health` counts them as `second_looks`.
 - Update the platform before you set this: an older one refuses the receipt.
 

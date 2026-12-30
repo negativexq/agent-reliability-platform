@@ -76,7 +76,7 @@ So both are needed: the first rule for what comes at once, the second for what c
 | The same, looked up at the campaign's list | not shown | open |
 | The meeting is moved, and the room, booked in another system, is not. Looked up at the meeting | **done** | **nothing** |
 | The same, looked up at the room | not shown | open |
-| Two gateways change one account at the same time | **done** at the second | a person hears of it |
+| Two gateways that share nothing change one account at the same time | **done** at the second | a person hears of it |
 | The backend answers 412 to a change that names an older version | done now, and not certain, or the 412 | nobody overwrites what they have not seen |
 
 **63 new tests** over HTTP and MCP, four of them with the platform and its database and one in the browser. **39 faults planted in the code, one at a time, all caught.** Three were missed at first and got a test. The tests themselves found two faults: after a crash a call was in both lists, and a receipt that had waited behind a gap opened its finding only minutes later.
@@ -92,5 +92,5 @@ Not tried: with a real model, and with real systems behind it.
 - **It reads the record that is named.** A second look at the wrong one says "still so" for ever: the profile and the meeting above. An access token that is good by itself until it ends is in no record at all.
 - **It does not know which state follows which.** Name in `done` every state in which the work has been done, also the later ones, or a delivered parcel is no longer "shipped".
 - **It cannot tell a mistake from a purpose.** What a person changes in the back office is an alarm too. For records that people often change by hand, leave `look_again_s` out, or make it short.
-- **Each gateway knows its own calls**, also when several share their sessions (`shared_dir`, `shared_db`). What another copy sent does not stop a "done", and a change that another copy made is an alarm. Within one conversation this does not come up as long as a session stays at one copy, which the guide asks for. Sharing it needs another table and another folder, and waits until somebody runs into it.
+- **Each gateway knows its own calls.** What another one sent does not stop a "done", and a change that another one made is an alarm. Copies that share their sessions (`shared_dir`, `shared_db`) know each other's changes since [ADR-0068](0068-copies-know-each-others-changes.md).
 - **Lookups without `status`, or by a number from the tool's answer after that was lost, name no place.** The first rule does not work there.

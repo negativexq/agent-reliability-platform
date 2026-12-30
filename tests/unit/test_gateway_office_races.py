@@ -45,7 +45,9 @@ class Desk:
     """A gateway in front of the office. `looks`: tool -> where it is looked up, by what, and what has to be
     there."""
 
-    def __init__(self, folder: Any, monkeypatch: Any, office: Office, looks: dict[str, Any], again=DAY):
+    def __init__(
+        self, folder: Any, monkeypatch: Any, office: Any, looks: dict[str, Any], again=DAY, **config: Any
+    ):
         self.now, self.looks = 0.0, looks
         real = time.time
         monkeypatch.setattr(time, "time", lambda: real() + self.now)
@@ -60,7 +62,8 @@ class Desk:
                 record, by, field, done = looks[name]
                 status = {"field": field, "done": [done] if isinstance(done, str) else done}
                 look = {"tool": record, "args": {by: by}, "found": by, "status": status, "decides": True}
-                route |= {"method": "POST", "body": "arguments", "reconcile": {**look, "look_again_s": again}}
+                look |= {"look_again_s": again} if again else {}
+                route |= {"method": "POST", "body": "arguments", "reconcile": look}
             else:
                 route |= {"query": {by: by for _, by, *_ in looks.values()}}
             tools[name] = route
@@ -76,6 +79,7 @@ class Desk:
             "spool_dir": "spool",
             "upstreams": {"office": {"url": "http://office", "timeout_s": 2}},
             "tools": tools,
+            **config,
         }
         (folder / "gateway.yaml").write_text(yaml.safe_dump(config))
         self.gw = ToolGateway(load_config(folder / "gateway.yaml"), upstream_transport=office)
@@ -234,8 +238,8 @@ async def test_the_meeting_moved_and_the_room_did_not(tmp_path, monkeypatch, rec
 
 @run
 async def test_two_gateways_do_not_know_of_each_other(tmp_path, monkeypatch):
-    """Each has its own list of what is open, also with a `shared_dir`. The second look of the one that was
-    replaced still finds it."""
+    """They share nothing. Copies that do are in `test_gateway_copies_open_changes.py`. The second look of the
+    one that was replaced still finds it."""
     staff = {"id": "E-7", "iban": "TR-old"}
     office = Office(employee=lambda id: staff, change_iban=lambda id, iban: staff.update(iban=iban))
     looks = {"change_iban": ("employee", "id", "iban", "{iban}")}
@@ -251,8 +255,8 @@ async def test_two_gateways_do_not_know_of_each_other(tmp_path, monkeypatch):
 
 @run
 async def test_changed_again_through_another_gateway(tmp_path, monkeypatch):
-    """She wants TR-1 today and TR-2 tomorrow, in another conversation that another copy serves. A needless
-    question to a person: the first copy does not know why it is different."""
+    """She wants TR-1 today and TR-2 tomorrow, in another conversation that another gateway serves, and they
+    share nothing. A needless question to a person: the first one does not know why it is different."""
     staff = {"id": "E-7", "iban": "TR-old"}
     office = Office(employee=lambda id: staff, change_iban=lambda id, iban: staff.update(iban=iban))
     looks = {"change_iban": ("employee", "id", "iban", "{iban}")}

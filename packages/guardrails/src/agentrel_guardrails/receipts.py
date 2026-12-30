@@ -370,6 +370,9 @@ class WorkNotShown(_Strict):
     # they have neither, too, and the policy does not say whether they change something: MCP tools without
     # `labels`. Of a route its method says it
     not_labelled: _ToolNames
+    # another record decides about their work, and nobody has said which one they write themselves: whether a
+    # call that was not done is half done is only their own word then (ADR-0067). None: an older gateway
+    first_not_said: _ToolNames | None = None
 
 
 class Checkpoint(_Strict):

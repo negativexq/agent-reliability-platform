@@ -39,9 +39,11 @@ def test_the_page_tells_none_from_not_said(prod):
     assert shown() is None  # it has not started
     _says(prod, None)
     assert shown() is None  # a gateway from before it
-    named = {"tools": ["execute_refund"], "not_labelled": ["search"]}
+    named = {"tools": ["execute_refund"], "not_labelled": ["search"]}  # and one from before `first_not_said`
     _says(prod, named)
     assert shown() == named
+    _says(prod, {**named, "first_not_said": ["book_room"]})
+    assert shown() == {**named, "first_not_said": ["book_room"]}
     _says(prod, NONE)
     assert shown() == NONE
     _says(prod, None)  # the older version is back: what the newer one said is no longer known
