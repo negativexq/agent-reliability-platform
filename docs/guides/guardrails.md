@@ -35,7 +35,7 @@ tools:
     subject: verified                            # only with a token that proves the user (tool gateway)
     scopes: [refunds:write]                      # and only if the token has these
     arguments: {type: object, additionalProperties: false, ...}   # JSON Schema
-    tenant: {fact: "orders.{order_id}.tenant_id"}
+    tenant: {fact: "orders.{order_id}.tenant_id"}                                # or once for all tools: `objects`, below
     ownership: {fact: "orders.{order_id}.customer_id", principal: customer_id}   # before the call
     constraints:
       - {arg: amount, op: lte, fact: "orders.{order_id}.refundable_amount"}
@@ -61,7 +61,7 @@ output:
   schema: {type: object, required: [intent, status]}
 ```
 
-The tool checks run in this order: allowlist, authentication, argument schema, tenant,
+The tool checks run in this order: allowlist, authentication, argument schema, `touches`, tenant,
 ownership, constraints, idempotency, rate limit, totals, escalation, session risk, approval. The first failing
 check decides the outcome. Operators: `eq ne lt lte gt gte in not_in`, and for a
 list `all_in not_all_in`. For a list of objects a condition also takes `every`, `some` or `total` ([below](#policy)).
@@ -175,6 +175,37 @@ whether every entry has to pass or one is enough:
 **Equal** means the same value, however it is written: `5`, `5.0` and `"5"` are one number, for `eq` as for
 `in`. A text counts as a number only when it is written like a plain one. `"007"`, `"+90555"` and `"1e5"` are
 texts, `true` is not 1, and long numbers are compared digit by digit.
+
+## Whose record a tool may touch
+
+A rule about an order at each tool that takes one is a rule that the next tool can forget. Write it once, at the order
+([why](../adr/0073-rules-belong-to-the-object.md)):
+
+```yaml
+objects:
+  order:
+    args: [order_id]                                 # an argument of this name is an order, in every tool
+    tenant: {fact: "orders.{id}.tenant_id"}          # {id}: the one that the call names
+    ownership: {fact: "orders.{id}.customer_id", principal: customer_id}
+tools:
+  execute_refund: {touches: {order: order_id}, ...}
+  swap_orders:    {touches: {order: [from_id, to_id]}, ...}
+  cancel_orders:  {touches: {order: "order_ids.*"}, ...}        # each one of a list
+  move_items:     {touches: {order: "items.*.order_id"}, ...}   # or of its entries
+  send_email:     {touches: {}, ...}                            # none
+```
+
+With `objects`, every tool has to say what it touches. Otherwise the policy does not load, and the error names the tool.
+
+- **`{}` is checked.** If the tool takes an argument that is in `args`, the policy does not load. If only a call shows it, the call is refused with the rule `touches`.
+- **Every record of a call is checked.** One that is somebody else's or not known refuses the whole call, and so does an empty list. At most 20 records in one call.
+- **A tool can have rules of its own beside them**, and cannot loosen these.
+- **A tool that finds the record** has an [`answer`](#whose-record-came-back) instead, as before. Only that can stand in for the check before the call, and only for what it asks.
+- **`args` can be `[]`** for a name that means different things, such as `id`. Then a tool that says `{}` by mistake is not noticed.
+- **Read `{}` as a sentence somebody wrote.** A tool that calls the order `ref` and says `{}` is believed.
+
+A policy without `objects` works as before. If one tool takes an `order_id` without the rule that others have for it, the gateway
+[names it](tool-receipts.md#tools-that-nobody-asks-whose-record-it-is).
 
 ## Whose record came back
 
@@ -319,7 +350,8 @@ If your organisation already decides with [Cedar](https://docs.cedarpolicy.com/)
 uv run agentrel policy export --cedar guardrails.yaml -o guardrails.cedar
 ```
 
-It reads a file and needs no API key. The YAML stays the source: export again after a change. The header of the
+It reads a file and needs no API key. The YAML stays the source: export again after a change. A tool that `touches` a list cannot be exported, and
+is an error. The header of the
 output lists the fields Cedar has to be given. In Python `agentrel_guardrails.cedar` writes the request, and
 turns the answer back into an outcome:
 

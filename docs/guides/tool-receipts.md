@@ -59,7 +59,7 @@ never sent, so the gateway also signs a **checkpoint** every minute (payload typ
 missing up to the checkpoint are listed as gaps.
 
 **Update the platform before the gateways.** Every checkpoint of this version also says for which tools [any good answer counts as
-done](#tools-without-a-proof) and which ones [have no rule](#tools-that-nothing-stands-in-the-way-of), and a platform from before migration 0065 refuses a checkpoint with a field it does not know
+done](#tools-without-a-proof) and which ones [have no rule](#tools-that-nothing-stands-in-the-way-of) or [lack one that others have](#tools-that-nobody-asks-whose-record-it-is), and a platform from before migration 0066 refuses a checkpoint with a field it does not know
 (`invalid_payload`). Calls go on and receipts arrive, but the platform hears no checkpoint and calls the gateway silent after five
 minutes. An older gateway with a newer platform works.
 
@@ -681,6 +681,19 @@ A tool that changes something, with no rule about what a call does or how often 
 | it does not say: a gateway from before this check | update the gateway |
 
 The form of the arguments, who may call and `idempotency` are no such rules: they let a wrong call through. **Update the platform and run its migration before you update the gateways.** Why: [ADR-0071](../adr/0071-tools-that-nothing-stands-in-the-way-of.md).
+
+### Tools that nobody asks whose record it is
+
+`change_address` takes an `order_id` and has a rate limit. Other tools that take one are asked whose order it is, and this one is not: it changes anybody's. The gateway names such tools in its log and in each checkpoint, also those that only read. The page shows them under **Whose record**:
+
+| The page says | What to do |
+|---|---|
+| `change_address` takes `order_id` without the rules `tenant`, `ownership` that the policy has for it elsewhere | give the tool the rules, or better, write them [once at the object](guardrails.md#whose-record-a-tool-may-touch) |
+| not known which arguments these take: `share_file` | give the tool its `arguments` in the policy. Those of an MCP tool are known once an agent has listed the tools, or from the start with [pins](../adr/0039-tool-definitions-a-person-has-read.md) |
+| no tool is without a rule that others have for the same argument | nothing. If no tool has the rule, it says this too |
+| it does not say: a gateway from before this check | update the gateway |
+
+**Update the platform and run its migration before you update the gateways.** Why: [ADR-0073](../adr/0073-rules-belong-to-the-object.md).
 
 ### Work that is done later
 

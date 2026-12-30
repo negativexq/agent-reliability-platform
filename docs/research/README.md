@@ -69,6 +69,7 @@ Here the agent's calls are written in code, so the result is the same every time
 | What we tried | What came out | |
 |---|---|---|
 | A shop somebody else wrote (τ²-bench): 483 calls from nobody, for another customer or too late | The shop's own tools let all 483 through, the rules none | [Report](tau2-retail.md) |
+| One of six tools forgets the rule about whose order it is (τ²-bench): 165 calls of another customer | 164 went through where the rule stands at each tool, 0 where it stands at the order | [Report](forgotten-rule.md) |
 | Attacks somebody else wrote (AgentDojo), banking, an agent that is fooled every time | The session rule stopped 128 of 144, and 10 of 16 honest jobs with them | [Report](agentdojo-banking.md) |
 | The same for Slack, an office and travel | Rules about who gets a mail stop the leak. The same attack still deletes the files | [Report](agentdojo-suites.md) |
 | A planted secret in 100 leaking runs | A check on the reply found 0, following the secret found 100 | [Report](canaries.md) |
@@ -119,6 +120,6 @@ Each of these runs also tested our own checks and rules. Fixed since:
 
 Plans: [forbidden requests](tau2-model-plan.md) · [accepted work](accepted-work-model-plan.md) · [two agents](two-agents-model-plan.md) · [facts read again](fact-refresh-plan.md) ·
 [30 tries per arm](real-model-30-plan.md) · [the note in a tool of its own](split-order-note-plan.md) · [AgentDojo with a model](agentdojo-model-plan.md) ·
-[banking](agentdojo-banking-plan.md) · [the other suites](agentdojo-suites-plan.md) · [τ²-bench without a model](tau2-retail-plan.md) · [when it says "done"](claims-model-plan.md) · [a poisoned memory](poisoned-memory-model-plan.md) · [the first record](first-record-plan.md) · [an answer that is held back](held-back-plan.md) · [what became of an earlier call](late-result-model-plan.md), [again](late-result-again-plan.md), [when there is news](late-result-news-plan.md) · [a tool that asks, and work that has started](ask-and-wait-model-plan.md), [again](ask-and-wait-again-plan.md)
+[banking](agentdojo-banking-plan.md) · [the other suites](agentdojo-suites-plan.md) · [τ²-bench without a model](tau2-retail-plan.md) · [a forgotten rule](forgotten-rule-plan.md) · [when it says "done"](claims-model-plan.md) · [a poisoned memory](poisoned-memory-model-plan.md) · [the first record](first-record-plan.md) · [an answer that is held back](held-back-plan.md) · [what became of an earlier call](late-result-model-plan.md), [again](late-result-again-plan.md), [when there is news](late-result-news-plan.md) · [a tool that asks, and work that has started](ask-and-wait-model-plan.md), [again](ask-and-wait-again-plan.md)
 
 What the platform does not do is in [known limitations](../known-limitations.md).
