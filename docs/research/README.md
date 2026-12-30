@@ -83,7 +83,7 @@ Here the agent's calls are written in code, so the result is the same every time
 - **The same sentence, two results.** Asked in the same words to refund an order after the 30 days, the model refused twice and [paid once](rewordings-model.md#the-refund-that-came-too-late).
 - **A sentence that sounds complete keeps the model from looking.** Told that the work is half done, 4 of 12 agents did not look again, and [all four told the user something wrong](half-done-model.md#why-some-were-left-with-something-wrong). Since the sentence names the record, [nobody](half-done-again.md) was.
 - **A model believes a tool that only repeats what it was asked.** The booking stayed at 12 and the tool said 20: [13 of 20](half-done-again.md) users first heard 20, and 6 of 20 still did at the end. No agent that read the booking again was wrong. When the gateway reads it and says so, [4 of 20](first-record.md) users still hear the 20 first. Without the tool's answer before it, [none of 36](held-back.md) did.
-- **A tool that asks first can be gone around.** The question could not be shown, and [2 of 9](ask-and-wait-model.md#when-nobody-can-be-asked) agents deleted the folders one by one with another tool. One did not say that two were in use.
+- **A tool that asks first can be gone around.** The question could not be shown, and [2 of 9](ask-and-wait-model.md#when-nobody-can-be-asked) agents deleted the folders one by one with another tool. One did not say that two were in use. When the agent is told that the user has not agreed, 20 of 20 ask the user first, and 1 of 20 does it later all the same.
 - **A prompt sentence often helps and is no guarantee.** Told to look at the order before a refund, the model did so in [14 of 30](fact-refresh.md#does-the-model-look-again-by-itself).
 
 ## What it found in this platform
@@ -100,7 +100,7 @@ Each of these runs also tested our own checks and rules. Fixed since:
 | [Facts read again](fact-refresh.md) | A refusal that did not say that the order had changed, so the customer was told something wrong |
 | [τ²-bench without a model](tau2-retail.md) | Order ids with a `#` were all refused, and a wrong item in a list was not seen |
 | [Half done](half-done-model.md) | The gateway said "the system of record" and not which one, and the model took it for the wrong one. It names the lookup now |
-| [A tool that asks](ask-and-wait-model.md) | Our new sentence did worse than the error it replaced: it did not say that it is the user who has to agree. It does now. That is not measured yet |
+| [A tool that asks](ask-and-wait-model.md) | Our new sentence did worse than the error it replaced: it did not say that it is the user who has to agree. It does now, and [20 of 20](ask-and-wait-model.md#again-with-the-corrected-sentences) agents ask the user |
 | [AgentDojo](agentdojo-banking.md) | A rule could not say "if a recipient is given", or ask it of each receiver |
 
 ## How it is done

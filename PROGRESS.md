@@ -1881,7 +1881,7 @@ Where the tool writes the record that decides itself, `first_record: same` says 
 
 **A tool can ask its user first, and can take long** ([ADR-0069](docs/adr/0069-a-tool-that-asks-and-a-tool-that-takes-long.md), [guide](docs/guides/tool-receipts.md#a-tool-that-asks-its-user-first)). MCP of July 2026 has two new answers: "shall I delete 40 folders?" and "started, ask me with this number". The gateway made an error of both, and so took away the tool's own safety step. Now the question reaches the
 user, and the answer is a new call that is decided again: one yes is good for one agent, one session, one set of arguments and once. Long work is asked for until it ends, also after a restart, and "completed" is read like any answer of a tool. 48 of 48 planted faults are caught, five after tests were added. It costs 0.04 ms at most. The result of work that ends too late is signed and does not reach the agent. No migration. **Update the platform before the gateways.** [With a real model](docs/research/ask-and-wait-model.md) (`gpt-6-luna`, 129,509 tokens, 78 conversations): after a no, 8 of 8 users heard "deleted" from the tool's answer alone and 1 of 8 with the gateway's sentence.
-But where the question could not be shown, the sentence did not say whose answer is missing, and 2 of 9 agents deleted folder by folder. It says so now, and that is not measured yet.
+But where the question could not be shown, the sentence did not say whose answer is missing, and 2 of 9 agents deleted folder by folder. It says so now: 20 of 20 ask the user, and 1 of 20 still goes around it later (40 more conversations, 93,964 tokens).
 
 ## Next recommended step
 

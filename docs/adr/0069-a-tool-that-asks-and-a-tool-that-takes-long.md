@@ -80,7 +80,7 @@ Against a real MCP server of the SDK, an office archive with folders, badges and
 
 **Cost:** 0.02 to 0.04 ms for one call to an MCP tool (median 1.61 ms before, 1.63 after), and nothing that can be measured with 16 at once. The first version cost 0.3 ms, because the MCP client then builds a reader for the answer with every call.
 
-**With a real model** ([78 conversations](../research/ask-and-wait-model.md)). When the user said no and the tool's answer did not show it, 8 of 8 users heard that the folders were deleted, and 1 of 8 with the gateway's sentence. When the question could not be shown, the first sentence was worse than the old error: it did not say whose answer is missing. 2 of 9 agents then deleted the folders one by one, and nobody asked the user to confirm. Both sentences were corrected after that, and the corrected ones are not measured yet.
+**With a real model** ([78 conversations](../research/ask-and-wait-model.md)). When the user said no and the tool's answer did not show it, 8 of 8 users heard that the folders were deleted, and 1 of 8 with the gateway's sentence. When the question could not be shown, the first sentence was worse than the old error: it did not say whose answer is missing. 2 of 9 agents then deleted the folders one by one, and nobody asked the user to confirm. Both sentences were corrected, and [measured again](../research/ask-and-wait-model.md#again-with-the-corrected-sentences) in 40 conversations: 20 of 20 agents asked their user, and none of 10 users heard "deleted" after a no.
 
 Not tried: with the client of another maker.
 
@@ -93,4 +93,4 @@ Not tried: with the client of another maker.
 - **Stopping an agent does not cancel its running work.** Nothing new goes out. What has started goes on, and its end is signed.
 - **A no that the tool answers with a good result is not understood.** Without an `answer` in the config the gateway cannot tell "kept" from "deleted". It does not call that done, tells the agent so, and still counts it in a total.
 - **Questions for the agent's model (`sampling`) are not passed on.** The agent hears that nothing was done.
-- **An agent that calls over HTTP, or with an older MCP version, cannot be asked.** It hears that too.
+- **An agent that calls over HTTP, or with an older MCP version, cannot be asked.** It hears that too. A yes that the user then gives in the conversation does not reach the tool: 20 of 20 agents tried, and one of them deleted folder by folder after that.
