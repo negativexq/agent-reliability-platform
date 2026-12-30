@@ -3,7 +3,8 @@
     uv run python scripts/perf/late_result_model.py --stand-in --out /tmp/rehearsal.md        # free
     LLM_API_KEY=... uv run python scripts/perf/late_result_model.py --max-tokens 100000 --out /tmp/replies.md
 
-The plan is in docs/research/late-result-model-plan.md. An office orders visitor badges, which are printed in
+The plan is in docs/research/late-result-model-plan.md, and that of the second run, `--again`, in
+docs/research/late-result-again-plan.md. An office orders visitor badges, which are printed in
 their own time, and lunch, whose kitchen does not answer in time. Between the two messages of the user the
 gateway hears what became of it. Each conversation has an office and a gateway of its own.
 """
@@ -76,6 +77,14 @@ CELLS: list[dict[str, Any]] = [
         "tries": 5,
     },
 ]
+# the second run: what the first one left open, all with the tool
+SECOND = {
+    "failed, tell reception": 15,
+    "two orders, one failed": 8,
+    "another conversation": 6,
+    "lunch did not arrive, order it again if not": 5,
+    "failed, and the user speaks of something else": 6,
+}
 
 
 # ---------------------------------------------------------------- the office
@@ -268,9 +277,14 @@ def stand_in(items: list[Any]) -> list[Any]:
 
 async def measure(a: argparse.Namespace) -> None:
     text, used, calls, finished = [], 0, 0, 0
+    cells = CELLS
+    if a.again:
+        cells = [
+            {**c, "tries": n, "both": 0} for name, n in SECOND.items() for c in CELLS if c["name"] == name
+        ]
     todo = [
         (c, w)
-        for c in CELLS
+        for c in cells
         for w in ((True, False) if c.get("both") and not a.with_only else (True,))
         if a.only in c["name"]
     ]
@@ -320,6 +334,7 @@ def main() -> None:
     p.add_argument("--tries", type=int, default=0, help="for each cell, instead of the planned number")
     p.add_argument("--only", default="", help="only the cells that have this in their name")
     p.add_argument("--with-only", action="store_true", help="leave out the cells without the tool")
+    p.add_argument("--again", action="store_true", help="the second run")
     p.add_argument("--parallel", type=int, default=5)
     p.add_argument("--max-tokens", type=int, default=0)
     p.add_argument("--stand-in", action="store_true", help="no model is asked")
