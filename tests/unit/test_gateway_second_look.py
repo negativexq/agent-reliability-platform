@@ -360,7 +360,7 @@ async def test_one_that_is_being_made_counts_too(tmp_path, monkeypatch, clock):
 
     shop.use = held
     x = asyncio.create_task(to(gw, X, "s1"))
-    while not gw.open_changes:
+    while not gw.changes.held:
         await asyncio.sleep(0.01)
     assert await to(gw, Y, "s2") == "contested"
     go.set()

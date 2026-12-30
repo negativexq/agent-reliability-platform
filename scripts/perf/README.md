@@ -356,6 +356,13 @@ how often a call is told or signed as done while the parcel goes elsewhere. No d
 
 ```bash
 uv run python scripts/perf/change_orders.py [--no-second-look]
+uv run python scripts/perf/change_orders.py --copies folder   # two copies; or apart, or the URL of an empty database
+```
+
+`open_changes.py` measures what it costs that copies tell each other of their changes (ADR-0068), in half a minute:
+
+```bash
+uv run python scripts/perf/open_changes.py --database postgresql://…/an_empty_database
 ```
 
 The numbers from before are those of commit `9d4ecd6`, with its `packages/` on `PYTHONPATH` and `--no-second-look`.

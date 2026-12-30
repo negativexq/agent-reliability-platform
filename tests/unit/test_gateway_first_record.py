@@ -281,7 +281,7 @@ async def test_it_waits_over_a_restart(tmp_path, monkeypatch):
     await ask(gw)
     again = started_again(tmp_path, shop)
     await again.reconcile()
-    assert results(again) == [] and again.open_changes == {}
+    assert results(again) == [] and again.changes.held == {}
     shop.order["address"] = NEW
     await asyncio.sleep(0.5)
     await again.reconcile()

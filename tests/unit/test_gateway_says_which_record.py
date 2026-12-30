@@ -63,5 +63,5 @@ def test_every_sentence_that_speaks_of_the_reading_names_it_and_fits_in_a_header
     for half_done, sentences in ((False, SAY_RECORD), (True, SAY_HALF_DONE)):
         for outcome in sentences:
             said = say_record(outcome, longest, half_done)
-            assert ("was read" in said) == (longest in said) == (outcome != "contested")
+            assert ("was read" in said) == (longest in said) == (outcome not in ("contested", "unsure"))
             assert said.isascii() and "\n" not in said and "{" not in said

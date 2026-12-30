@@ -268,6 +268,9 @@ Measured on 2026-12-24 over HTTP: three gateway processes and the demo backend o
 | a shared folder | 6.5 ms (9.3) | 43 ms (84) |
 | PostgreSQL (`shared_db`) | 8.2 ms (11.2) | 50 ms (95) |
 
+A change whose record is looked up costs more since the copies tell each other of their changes: 0.9 ms with a folder and 3 ms with PostgreSQL
+([ADR-0068](../adr/0068-copies-know-each-others-changes.md#tried), 2026-12-30, without HTTP).
+
 What it buys is in [ADR-0046](../adr/0046-sessions-in-postgresql.md#measured). The numbers are in
 `scripts/perf/results/shared-sessions.json`.
 

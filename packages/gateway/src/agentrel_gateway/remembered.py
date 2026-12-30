@@ -158,7 +158,7 @@ class Remembered:
         self.idle_s, self.clock = idle_s, clock
         self.limited = limits(policy)
         for p in self.dir.iterdir():
-            with self._lock(p.name), contextlib.suppress(FileNotFoundError):
+            with self.locked(p.name), contextlib.suppress(FileNotFoundError):
                 if (p.suffix == ".tmp" and not shared) or self._idle(p):
                     p.unlink()
         self._sweep_totals()
@@ -166,7 +166,7 @@ class Remembered:
     def _name_folder(self) -> None:
         """Gives the folder an id, once, whichever gateway comes first. Gateways that name the same one do
         share it, which two that each have *a* shared folder may not."""
-        with self._lock("id"):
+        with self.locked("id"):
             if self.folder() is None:
                 tmp = self.dir.parent / "id.tmp"
                 tmp.write_text(secrets.token_hex(16))
@@ -214,7 +214,7 @@ class Remembered:
     def keep_ledger(self, key: str, ledger: Ledger) -> None:
         path = self.totals / f"{key}.json"
         try:
-            _replace(path, ledger.body())
+            replace(path, ledger.body())
         except OSError as exc:
             raise SpoolError(f"cannot write what was done in total: {exc}") from exc
 
@@ -229,7 +229,7 @@ class Remembered:
             return False
 
         if found := [p for p in self.totals.glob("*.json") if old(p)]:
-            with self._lock("totals"):  # or one that is written to at this moment would be lost
+            with self.locked("totals"):  # or one that is written to at this moment would be lost
                 for p in found:
                     if old(p):
                         p.unlink(missing_ok=True)
@@ -238,7 +238,7 @@ class Remembered:
         self._sweep_totals()
 
     def held(self, credential: str, sid: str) -> contextlib.AbstractContextManager[None]:
-        return self._lock(self._path(credential, sid).name)
+        return self.locked(self._path(credential, sid).name)
 
     @contextlib.asynccontextmanager
     async def turn(self, credential: str, sid: str) -> AsyncIterator[Turn]:
@@ -248,7 +248,7 @@ class Remembered:
             yield _FileTurn(self, credential, sid, found, held)
 
     @contextlib.contextmanager
-    def _lock(self, name: str) -> Iterator[None]:
+    def locked(self, name: str) -> Iterator[None]:
         if self.locks is None:
             yield
             return
@@ -307,7 +307,7 @@ class Remembered:
             return
         path = self._path(credential, sid)
         try:
-            _replace(path, doc)
+            replace(path, doc)
             os.utime(path, (now, now))
         except OSError as exc:
             raise SpoolError(f"cannot write what a session did: {exc}") from exc
@@ -340,7 +340,7 @@ class _FileTurn:
         self.files.save(*self.of, p)
 
     async def totals(self, keys: Mapping[str, str]) -> tuple[float, dict[str, Ledger | None]]:
-        self.held.enter_context(self.files._lock("totals"))  # one for all: always taken after a session's
+        self.held.enter_context(self.files.locked("totals"))  # one for all: always taken after a session's
         return self.files.clock(), {k: self.files.ledger(k, per) for k, per in keys.items()}
 
     async def keep_totals(self, ledgers: Mapping[str, Ledger]) -> None:
@@ -348,7 +348,7 @@ class _FileTurn:
             self.files.keep_ledger(key, ledger)
 
 
-def _replace(path: Path, doc: dict[str, Any]) -> None:
+def replace(path: Path, doc: dict[str, Any]) -> None:
     """Written whole, and put in the place of the old one."""
     tmp = path.with_suffix(f".{os.getpid()}.tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)

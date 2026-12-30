@@ -629,6 +629,14 @@ class GatewayConfig(_Strict):
         """Whether other gateways use the same sessions."""
         return self.shared_dir is not None or self.shared_db is not None
 
+    @property
+    def looked_up(self) -> list[Reconcile]:
+        """How the calls of the tools are looked up, for each tool that says it."""
+        tools: list[Route | McpTool] = [*self.tools.values()]
+        for server in self.mcp_servers.values():
+            tools += server.tools.values()
+        return [t.reconcile for t in tools if t.reconcile is not None]
+
     def path(self, value: str) -> Path:
         p = Path(value)
         return p if p.is_absolute() else self.base_dir / p
