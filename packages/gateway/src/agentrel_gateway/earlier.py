@@ -48,6 +48,13 @@ NEWS = (
     "Not about this call: it is known now what became of an earlier one of this conversation, and you have "
     f"not heard it yet. Call `{TOOL}` before you answer."
 )
+# the same, while the policy would refuse the call: an agent that is sent to it hears "no", and asks again
+_NOT_NOW = f"The policy does not allow `{TOOL}` right now, so you cannot ask."
+POINT_NOT_NOW = f"What becomes of this work is not known. {_NOT_NOW}"
+NEWS_NOT_NOW = (
+    "Not about this call: it is known now what became of an earlier one of this conversation, and you have "
+    f"not heard it yet. {_NOT_NOW} Do not say that the earlier work is done."
+)
 KEPT = 100  # of one session
 LOOK_S = 5.0  # how long the agent waits for a fresh look at what is still open, and again for the results
 ASKED_AGAIN_S = 1.0  # an agent that asks in a loop does not make the gateway do so
@@ -158,7 +165,7 @@ class EarlierCalls:
             if "owner" in e and "settling" not in e:  # of a settling one the agent was told already
                 self._mine(e["receipt_id"], e, asked=True)
 
-    async def left_open(self, call: str, tool: str, done: "Outcome") -> None:
+    async def left_open(self, call: str, tool: str, done: "Outcome", may_ask: bool) -> None:
         """The agent is about to hear that the outcome is open: where it can ask later is told with it."""
         if not self.offered:
             if tool not in self.named:
@@ -174,11 +181,12 @@ class EarlierCalls:
         await self._write(call)
         if not open_:
             return
+        point = POINT if may_ask else POINT_NOT_NOW
         if done.error is not None:
             status, code, message = done.error
-            done.error = (status, code, f"{message.rstrip('.')}. {POINT}")
+            done.error = (status, code, f"{message.rstrip('.')}. {point}")
         else:
-            done.note = f"{done.note} {POINT}" if done.note else POINT
+            done.note = f"{done.note} {point}" if done.note else point
 
     async def became(self, entry: Mapping[str, Any], state: State, says: str) -> None:
         """What is known now of the call with this entry, also if the agent has heard something else of it.
@@ -224,10 +232,15 @@ class EarlierCalls:
 
     # ------------------------------------------------------------------ the agent asks
 
-    def remind(self, cred: Any, session: "Session", done: "Outcome") -> None:
+    def has_news(self, cred: Any, session: "Session") -> bool:
+        """Whether something is known of an earlier call that the agent has not heard."""
+        return self.offered and any(not n["heard"] for n in self._notes(cred, session).values())
+
+    @staticmethod
+    def remind(done: "Outcome", may_ask: bool) -> None:
         """`done`: what the agent is about to get for another call."""
-        if self.offered and any(not n["heard"] for n in self._notes(cred, session).values()):
-            done.note = f"{done.note} {NEWS}" if done.note else NEWS
+        news = NEWS if may_ask else NEWS_NOT_NOW
+        done.note = f"{done.note} {news}" if done.note else news
 
     async def answer(
         self,
@@ -348,8 +361,9 @@ class EarlierCalls:
         self, note: Mapping[str, Any], asked: ExecutionContext, headers: Mapping[str, str]
     ) -> types.CallToolResult | str | None:
         """What the work brought, or why it failed, in the words of its server, which keeps it. Only what fits
-        the outcome: a result that says "done" beside a record that says "not done" is not passed on."""
-        from agentrel_gateway.service import Outcome
+        the outcome: a result that says "done" beside a record that says "not done" is not passed on. Where
+        nobody knows, and nothing in the config reads what the tool answers, the agent's model can."""
+        from agentrel_gateway.service import Outcome, _any_answer_is_a_yes
 
         gw = self.gw
         if (at := gw.mcp_tools.get(note["tool"])) is None:
@@ -360,12 +374,13 @@ class EarlierCalls:
             log.warning("the result of %s was not fetched: %s", note["tool"], exc.message)
             return None
         failed = note["state"] != "done"
+        for_the_model = note["state"] == "unknown" and _any_answer_is_a_yes(gw._spec(note["tool"]))
         if now.result is None:
             if not failed or not now.why:
                 return None
             words = types.TextContent(type="text", text=now.why)
             done = Outcome(result=types.CallToolResult(content=[words], is_error=True))
-        elif bool(now.result.is_error) is failed:
+        elif bool(now.result.is_error) is failed or for_the_model:
             done = Outcome(result=now.result)
         else:
             return None

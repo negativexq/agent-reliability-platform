@@ -84,6 +84,15 @@ class Offer:
     responses: dict[str, Any] | None = None
     state: str | None = None
 
+    @property
+    def actions(self) -> set[str]:
+        """What the agent's client says that its user did with the question."""
+        return {str(getattr(r, "action", "")) for r in (self.responses or {}).values()} - {""}
+
+    @property
+    def said_no(self) -> bool:
+        return bool(self.actions - {"accept"})
+
 
 class Started(types.Result):
     """The server's answer for work that it has started and that goes on after the call."""
