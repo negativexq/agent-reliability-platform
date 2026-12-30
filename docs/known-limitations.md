@@ -99,6 +99,7 @@ Stated plainly so nobody mistakes them for features.
 - **Without a `reconcile` lookup a retry can be refused as if nothing had been done**, when the answer to the first try was lost. The
   gateway then knows of the first try only from its answer, and says at most that it may have been carried out. With a lookup the
   agent hears `already_done`.
+- **The page names the tools without any rule, not those with a poor one** ([ADR-0071](adr/0071-tools-that-nothing-stands-in-the-way-of.md)). A very high limit takes a tool off the list. How much one call deletes is not seen, and a tool that the agent reaches without the gateway is not on it.
 - **A tool that answers without doing the work is noticed only if its `answer` is configured** ([ADR-0054](adr/0054-a-tools-answer-shows-that-the-work-is-done.md)). Without it
   every good answer but a 202 counts as done, also `{}`. The gateway names the tools that have none, in its log and on its page, and a release policy can refuse them with `require_work_shown` ([ADR-0065](adr/0065-what-counts-as-done-is-visible.md)). For a gateway from before that nothing is known. The list says that a proof is configured, not that it is the right one. A tool whose answer shows nothing has to be changed first.
   With it a real model no longer says "done" ([0 of 11](research/claims-model.md#when-the-gateway-says-so), 10 of 10 without), but 13 of 20 customers ended with "I can't confirm it".

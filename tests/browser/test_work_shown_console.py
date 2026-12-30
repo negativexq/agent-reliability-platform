@@ -25,7 +25,7 @@ def test_the_gateways_page_names_them_and_tells_none_from_not_said(admin_page, g
     page.goto(f"/gateways/{gateway['id']}")
     expect(page.get_by_text("the gateway has not started sending").last).to_be_visible()
     says(None)
-    expect(page.get_by_text("it does not say: a gateway from before this check")).to_be_visible()
+    expect(page.get_by_text("it does not say: a gateway from before this check")).to_have_count(2)
     says({"tools": ["cancel_meeting", "remove_person"], "not_labelled": ["share_file"]})
     named = page.get_by_text("any good answer counts as done, also an empty one")
     expect(named).to_contain_text("cancel_meeting, remove_person")
@@ -48,6 +48,42 @@ def test_the_gateways_page_names_them_and_tells_none_from_not_said(admin_page, g
     expect(page.get_by_text("shown for every tool that changes something")).to_be_visible()
     expect(named).to_have_count(0)
     shot(page, "work-shown")
+
+
+def test_the_tools_without_a_rule_have_a_line_of_their_own(admin_page, gateway):  # noqa: F811
+    """ADR-0071."""
+    page = admin_page
+
+    def says(**said):
+        no_rule = {**dict.fromkeys(("tools", "not_labelled", "said_to_read"), []), **said}
+        envelope = gateway["chain"].checkpoint(work_not_shown=NONE, no_rule=no_rule if said else None)
+        out = gateway["send"].post("/tool-receipts", {"envelopes": [envelope]})
+        assert out["results"][0]["status"] == "accepted"
+        page.reload()
+
+    page.goto(f"/gateways/{gateway['id']}")
+    fine = page.get_by_text("every tool that changes something has a rule")
+    says()
+    expect(page.get_by_text("it does not say: a gateway from before this check")).to_be_visible()
+    expect(fine).to_have_count(0)
+    many = [f"remove_member_of_the_building_{i}" for i in range(12)]
+    says(tools=many, not_labelled=["share_file"], said_to_read=["archive_folder"])
+    expect(page.get_by_text("no rule about what they do or how often")).to_contain_text(", ".join(many))
+    expect(page.get_by_text("their server says that they do")).to_contain_text("archive_folder")
+    expect(page.get_by_text("no rule either")).to_contain_text("share_file")
+    expect(fine).to_have_count(0)
+    shot(page, "no-rule")
+    page.set_viewport_size(PHONE)
+    assert fits(page)
+    shot(page, "no-rule-phone")
+    page.set_viewport_size(DESK)
+    for one in ({"not_labelled": ["share_file"]}, {"said_to_read": ["share_file"]}):
+        says(**one)
+        expect(page.get_by_text("share_file")).to_be_visible()
+        expect(fine).to_have_count(0)
+    says(tools=[])
+    expect(fine).to_be_visible()
+    shot(page, "no-rule-none")
 
 
 def test_a_release_policy_asks_for_it(admin_page, prod, worker):  # noqa: F811

@@ -379,6 +379,19 @@ class WorkNotShown(_Strict):
     first_not_said: _ToolNames | None = None
 
 
+class NoRule(_Strict):
+    """The tools that change something and that the agent may call as it likes: they have no rule about what
+    a call does or how often it is made, and no approval (ADR-0071)."""
+
+    tools: _ToolNames
+    # MCP tools that have no such rule either, and of which the policy does not say whether they change
+    # something. Their server does not say that they do
+    not_labelled: _ToolNames
+    # by the policy's `labels` they change nothing, and by their MCP server they do. Here also with a rule:
+    # whatever goes by the label is wrong for them
+    said_to_read: _ToolNames
+
+
 class Checkpoint(_Strict):
     """The chain's tip at a moment, signed even when there was no traffic."""
 
@@ -412,6 +425,7 @@ class Checkpoint(_Strict):
     # in every checkpoint, with empty lists too: left out means a gateway from before it, which does not
     # say. A platform from before it refuses the field, so the platform is updated first
     work_not_shown: WorkNotShown | None = None
+    no_rule: NoRule | None = None  # the same goes for it
 
     def model_post_init(self, _: Any) -> None:
         if (self.seq == 0) != (self.digest is None):
@@ -679,6 +693,7 @@ class ReceiptChain:
         stopped: dict[str, Any] | None = None,
         totals: list[dict[str, Any]] | None = None,
         work_not_shown: dict[str, list[str]] | None = None,
+        no_rule: dict[str, list[str]] | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "v": 1,
@@ -700,5 +715,7 @@ class ReceiptChain:
             payload["totals"] = totals
         if work_not_shown is not None:
             payload["work_not_shown"] = work_not_shown
+        if no_rule is not None:
+            payload["no_rule"] = no_rule
         validate_payload(CHECKPOINT_TYPE, payload)
         return sign(CHECKPOINT_TYPE, _serialize(payload), self.key_id, self.key)

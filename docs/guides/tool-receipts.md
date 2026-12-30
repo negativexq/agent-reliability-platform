@@ -59,7 +59,7 @@ never sent, so the gateway also signs a **checkpoint** every minute (payload typ
 missing up to the checkpoint are listed as gaps.
 
 **Update the platform before the gateways.** Every checkpoint of this version also says for which tools [any good answer counts as
-done](#tools-without-a-proof), and a platform from before migration 0064 refuses a checkpoint with a field it does not know
+done](#tools-without-a-proof) and which ones [have no rule](#tools-that-nothing-stands-in-the-way-of), and a platform from before migration 0065 refuses a checkpoint with a field it does not know
 (`invalid_payload`). Calls go on and receipts arrive, but the platform hears no checkpoint and calls the gateway silent after five
 minutes. An older gateway with a newer platform works.
 
@@ -591,6 +591,20 @@ A tool that changes something and has neither an `answer` nor a record with `dec
 A tool leaves the list with the first checkpoint after the gateway was started with its `answer` or `decides`. That a proof is there does not say that it is [the right one](#which-record-to-ask).
 
 A release policy can ask for it with `evidence.require_work_shown: true` (off by default). The rule `work_shown` then fails the release if the gateway that the version declares, or a running copy of it, has such a tool. It is `MISSING_EVIDENCE` if the version declares no gateway, if the gateway or a running copy has not reported, or if the policy leaves the labels of a tool open. Why: [ADR-0065](../adr/0065-what-counts-as-done-is-visible.md).
+
+### Tools that nothing stands in the way of
+
+A tool that changes something, with no rule about what a call does or how often it is made and no approval, can be called by the agent as it likes. The gateway names such tools in its log when it starts and in each checkpoint. Its page in the console shows them under **Free to act**:
+
+| The page says | What to do |
+|---|---|
+| no rule about what they do or how often, and no approval: `remove_person` | give the tool [`approval`, `constraints` or a `rate_limit`](guardrails.md), or leave it, if that is meant |
+| the policy says that they change nothing, their server says that they do: `archive_folder` | look at what the tool does, and put its `labels` right. Until then facts are not read again for it, and nobody hears that its work is not shown |
+| no rule either, and the policy does not say whether these change something: `share_file` | give the MCP tool its `labels` |
+| every tool that changes something has a rule | nothing. It does not say that the rules are good ones |
+| it does not say: a gateway from before this check | update the gateway |
+
+The form of the arguments, who may call and `idempotency` are no such rules: they let a wrong call through. **Update the platform and run its migration before you update the gateways.** Why: [ADR-0071](../adr/0071-tools-that-nothing-stands-in-the-way-of.md).
 
 ### Work that is done later
 

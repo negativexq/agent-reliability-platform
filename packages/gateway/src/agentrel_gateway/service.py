@@ -602,6 +602,12 @@ class ToolGateway:
             for name, server in config.mcp_servers.items()
             for tool, opts in server.tools.items()
         }
+        if free := self.no_rule()["tools"]:
+            log.warning(
+                "the agent may call %s as it likes: they have no rule about what a call does or how often it "
+                "is made, and no approval. The policy can have `approval`, `constraints` or `rate_limit`",
+                ", ".join(free),
+            )
         self.observer = _load_observer(config.observer)
         self.boundary = BoundaryCheck(self, config.boundary) if config.boundary else None
         self.probe_token = resolve(config.boundary.token) if config.boundary else None
@@ -801,6 +807,25 @@ class ToolGateway:
                 "step goes by another record, say `decides: true` (or `false`, if the answer is enough)",
                 ", ".join(sorted(by_its_answer)),
             )
+
+    def no_rule(self) -> dict[str, list[str]]:
+        """`receipts.NoRule`. A route's method says what it does, of an MCP tool its labels and its server do.
+        That a server says its tool only reads is not taken for an answer: it is the one to be watched."""
+        free, not_labelled, said_to_read = [], [], []
+        for name, t in sorted(self.engine.policy.tools.items()):
+            if (spec := self._spec(name)) is None:
+                continue
+            by_server = None if isinstance(spec, Route) else self.mcp_tools[name][0].says_it_changes(name)
+            if t.labels is not None and not t.acts() and by_server:
+                said_to_read.append(name)
+            if self.engine.policy.has_a_rule(name):
+                continue
+            by_method = spec.method != "GET" if isinstance(spec, Route) else None
+            if t.acts() or t.labels is None and (by_method or by_server):
+                free.append(name)
+            elif t.labels is None and by_method is None:
+                not_labelled.append(name)
+        return {"tools": free, "not_labelled": not_labelled, "said_to_read": said_to_read}
 
     def _only_reads(self, what: str, tool: str) -> None:
         """The gateway calls it by itself. A route's method says what it does; of an MCP tool only the policy
@@ -2100,6 +2125,7 @@ class ToolGateway:
                         stopped=stopped,
                         totals=totals,
                         work_not_shown=self.work_not_shown,
+                        no_rule=self.no_rule(),
                     )
                 )
             except SignerUnavailable as exc:
