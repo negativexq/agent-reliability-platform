@@ -61,6 +61,8 @@ class ExecutionContext:
     # what was done within the period of each total, for whoever this call counts for; a total that is not in
     # it cannot be read. None: nobody has looked yet (`Decision.wants_totals`)
     totals: Mapping[str, Decimal] | None = None
+    # the call brings the answer to a question of the tool, and was counted when the question came
+    answers: bool = False
 
 
 @dataclass
@@ -74,6 +76,8 @@ class SessionState:
     # tool:key -> what its first try added to the totals: {"until": when it leaves the period, "tries": [...],
     # "in": ...}. A retry is the same work and adds nothing, while `tries` has one that may have done it
     counted: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # questions of tools that nobody has answered yet: the call's receipt id -> digest of what it was
+    asked: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -719,7 +723,8 @@ class GuardrailEngine:
                     reason="idempotency key reused with different arguments",
                 )
             retry = seen == digest
-        if t.rate_limit is not None and not retry:
+        counted = retry or ctx.answers
+        if t.rate_limit is not None and not counted:
             now = time.time()
             calls = state.calls.get(tool, [])
             window = [c for c in calls if t.rate_limit.per == "session" or now - c < 60]
@@ -822,7 +827,7 @@ class GuardrailEngine:
         token = None
         if t.critical and self.token_key is not None:
             token = issue(self.token_key, tool=tool, args=args, session=ctx.session, approval_id=approval_id)
-        if not retry:
+        if not counted:
             state.calls.setdefault(tool, []).append(time.time())
         if t.idempotency is not None:
             state.idempotency[f"{tool}:{args[t.idempotency.key_arg]}"] = digest

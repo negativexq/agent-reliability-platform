@@ -377,7 +377,8 @@ Checked against MCP 2026-07-28 and the MCP SDK for Python 2.3.
   validate results against the tool's output schema (the agent's client does), so it does
   not list tools per call.
 - **Not in this stage:** attestations over MCP (no agreed place in a result yet), tools that
-  ask the user for input during a call (elicitation, sampling), OAuth for the agent's own
+  ask the user for input during a call (elicitation: since
+  [ADR-0069](0069-a-tool-that-asks-and-a-tool-that-takes-long.md); sampling), OAuth for the agent's own
   credential at the gateway, and resources and prompts.
 
 ### As built: reconciliation (2026-12-08)

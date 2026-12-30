@@ -350,7 +350,7 @@ async def test_an_error_of_an_mcp_tool(env, monkeypatch, how, mode):  # noqa: F8
     monkeypatch.setenv("CS_HELPDESK_CLIENT_SECRET", over_mcp.SECRET)
     gw, _ = over_mcp.make(env, {"get_refund_policy": {**READS, "answer": OWNER}}, mode=mode)
     await signed_in(gw, "ans-14")
-    monkeypatch.setattr(McpUpstream, "call", fails)
+    monkeypatch.setattr(McpUpstream, "ask", fails)
     async with over_mcp.agent(gw, "ans-14") as c:
         r = await c.call_tool("get_refund_policy", {})
     signed = receipts(gw)[-1].payload

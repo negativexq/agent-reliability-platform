@@ -178,7 +178,7 @@ async def test_an_mcp_tool_that_reports_an_error_has_not_done_it(env, monkeypatc
     async def says_no(*_):
         return failed
 
-    monkeypatch.setattr(upstream, "call", says_no)
+    monkeypatch.setattr(upstream, "ask", says_no)
     args = {"query": "idem-0001", "order_id": "ORD-100"}
     await call(gw, "att-9", "search_knowledge_base", args)
     assert last(gw)["decision"] == "ALLOW" and last(gw)["upstream"]["tool_error"] is True

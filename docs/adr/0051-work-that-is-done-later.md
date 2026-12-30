@@ -119,6 +119,6 @@ On the way five faults were found and fixed:
 - A status page that says "done" only with its status code (202 until then, or a redirect to the result) is read with `status_code`. The operator names the codes. Those
   that say nothing about the work (401, 404, 429, 5xx) cannot be named. The page's text is then not read, and a large result does not have to fit.
 - A repeated call to a tool that is asked by its number hears "may have been carried out", also once the work is done: before its answer there is no number to ask by.
-- [Tasks of MCP](https://modelcontextprotocol.io/extensions/tasks) are not followed. A tool that says its state in its result is.
+- [Tasks of MCP](https://modelcontextprotocol.io/extensions/tasks) were not followed. They are since [ADR-0069](0069-a-tool-that-asks-and-a-tool-that-takes-long.md).
 - An evaluation run waits 10 seconds for the outcome, like for every receipt. Work that takes longer leaves its result inconclusive.
 - `claimed_action` passes once the work is done, also when the agent said so too early: nobody knows the moment it was done.
