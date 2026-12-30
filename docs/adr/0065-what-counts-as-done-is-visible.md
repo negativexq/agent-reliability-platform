@@ -76,13 +76,16 @@ amount. The Cedar export decides as the engine does for every operator with ever
 heard "done", but 4 of 10 never heard why. The gateway knew which field it was and did not say so. Since then `failed_if` takes a `message`, as a constraint does, and the agent gets it after the gateway's own sentence. It is written by whoever sets the gateway up, because a field's name is not a reason. The receipt stays as it was. 8 faults planted in that code are all
 caught, one of them after a test was added.
 
-Not tried: the `message` of `failed_if` with a real model, with a real shipping system, and with a policy that somebody else wrote.
+**The same model with that `message`** ([report](../research/too-late-model.md), 58 conversations, a shop and a canteen): 28 of 28 users heard the reason in the first reply, 2 of 30 without it. 9 of 30 ended with something wrong without it, and none with it.
+
+Not tried: with a real shipping system, and with a policy that somebody else wrote.
 
 ## What it does not do
 
 - **It compares a fact with a fixed value.** Not two facts with each other, and no dates: a date is a text. The observer can write a number or a yes or no.
 - **The observer is still needed.** The gateway does not know where in an answer a fact is. It is two lines now and decides nothing.
 - **A label printed between the look and the writing gets through.** Only the shop itself can close that. With `decides` nobody is told "done".
+- **That two records differ now is hardly ever passed on.** The order has the new address and the parcel the old one. The gateway says that something else may have changed, and 5 of 28 users heard of it.
 - **The reason for "too late" is only as good as the one who writes it.** Without a `message` the agent hears that the record rules the work out, and not why. The gateway's log does not name such a rule. An older gateway does not start with a `message` in its configuration.
 - **The log and the page name what is set up, not whether it is right.** A record that decides and is the wrong one is in neither list.
 - An older gateway, platform or CLI does not load a policy with such a condition: `arg` is missing for it. Update them first.

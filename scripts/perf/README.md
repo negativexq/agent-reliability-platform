@@ -331,7 +331,7 @@ uv run python scripts/perf/fact_alone_model.py --stand-in --out /tmp/rehearsal.m
 
 `too_late_model.py` asks the model for a change that becomes too late in the last moment, with and without the reason in
 the gateway's answer: a parcel whose label is printed, and a lunch whose food is bought.
-[Plan](../../docs/research/too-late-model-plan.md):
+[Plan](../../docs/research/too-late-model-plan.md), [results](../../docs/research/too-late-model.md):
 
 ```bash
 uv run python scripts/perf/too_late_model.py --stand-in --out /tmp/rehearsal.md

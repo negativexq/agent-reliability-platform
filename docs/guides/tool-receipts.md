@@ -412,7 +412,7 @@ the parcel, not the order: the warehouse prints what the parcel says ([why](#whi
 
 - The look takes only what is left of the tool's `timeout_s`. If the record cannot be read in that time, the call stays open, and the note does not speak of a look.
 - Without `decides`, an answer that shows the work costs nothing extra. Neither does a 202: the tool says itself that it takes longer.
-- **Write the `message`.** The gateway sees the field and not what it means. Without a reason a real model [gave 4 of 10 customers one of its own](../research/fact-alone-model.md#what-our-gateway-did-not-say). It goes out in an HTTP header, so it is one line of plain ASCII, at most 300 characters; anything else is refused at the start. A model says it in the customer's language by itself.
+- **Write the `message`.** The gateway sees the field and not what it means. Without a reason a real model [gave 4 of 10 customers one of its own](../research/fact-alone-model.md#what-our-gateway-did-not-say). With one, [28 of 28 users heard the true one](../research/too-late-model.md), 2 of 30 without. It goes out in an HTTP header, so it is one line of plain ASCII, at most 300 characters; anything else is refused at the start. A model says it in the customer's language by itself.
 - `"{address}"` works in `done` and `failed`. Its value is kept on disk until the call is decided, so it cannot be a `secret_args` argument.
 - A record that shows the wanted state says "done" whoever wrote it. To know about *this* call, look it up by its idempotency key.
 
