@@ -95,9 +95,9 @@ gateway:
 5. signs the receipt and writes it to the local spool, flushed to disk, before answering.
    Concurrent calls share one flush, done off the event loop, and only flushed receipts are
    sent to the platform. If the spool cannot be written or flushed, the gateway stops taking calls (503) and `/health` says `stopped`:
-   no call happens without a receipt. A call that goes upstream is first written to the
+   no call happens without a receipt. When there is room again [it goes on by itself](#running-it-for-long). A call that goes upstream is first written to the
    **intent journal** (`<spool_dir>/intents`, flushed to disk; if it cannot be written the
-   call is refused with 503 and the gateway stops). A gateway killed after the upstream
+   call is refused with 503, and so are the next ones until it can be written again). A gateway killed after the upstream
    answered and before it signed finds the call there when it starts again and signs a receipt
    for it with `upstream.unknown: true`: the call happened, its result is not on record. The
    console marks such a receipt *outcome unknown* on the gateway's page and in an execution's
@@ -178,7 +178,7 @@ the public key to register. When the vault is away, `/health` answers 503 with `
 itself within seconds of the vault being back. A call that was under way is answered with 503
 `signer_unavailable`, and signed later with what really came of it (`unsigned` in `/health` counts those that wait).
 So **do not restart the gateway on `no_signer`**: it would lose no call, but sign those as of unknown outcome.
-`stopped` means that its disk cannot be written, and does need a restart. More:
+`stopped` means that its disk cannot be written. That passes by itself too, unless `/live` answers 503 ([which is which](#running-it-for-long)). More:
 [ADR-0042](../adr/0042-signing-keys-that-stay-in-a-vault.md).
 
 ### More than one gateway process
@@ -240,7 +240,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON agentrel_gateway_sessions, agentrel_gate
 `agentrel_gateway_changes` is new with [ADR-0068](../adr/0068-copies-know-each-others-changes.md): make it before you update the gateways. Without it every call is refused, and the log names the missing table.
 
 The tables hold counters and hashes, no answers, and arguments only of [calls that were left open](#what-became-of-an-earlier-call). While the database is away calls are refused with 503
-`sessions_unavailable`, and the gateway goes on by itself when it is back. Connect directly or through a pooler in session mode, not in
+`sessions_unavailable`, `/ready` answers 503, and the gateway goes on by itself when it is back. Connect directly or through a pooler in session mode, not in
 transaction mode.
 
 **A fact the agent did not look up.** The policy decides with facts, and refuses when nobody has read them.
@@ -312,6 +312,82 @@ used, what the session has seen (`session_risk`) and whose session it is are kep
 read does not count as empty: what the policy limits is refused in that session (`session_state`). The files
 hold no answers, and arguments only of [calls that were left open](#what-became-of-an-earlier-call). They are written before the call goes out but not flushed, so a power loss,
 unlike a stop, can lose the last call. Keep `spool_dir` on a volume.
+
+### Running it for long
+
+**Whether to send it calls, and whether to restart it** are two questions ([why](../adr/0072-a-gateway-that-runs-for-long.md)):
+
+| | 200 | 503 |
+|---|---|---|
+| `GET /ready`, for a load balancer | calls are taken | `stopped`: the disk cannot be written. `no_signer`: the vault is away. `sessions_unavailable`: the shared folder or database is away. All three pass by themselves |
+| `GET /live`, for whoever restarts it | leave it alone, whatever `/ready` says | `needs_restart`: receipts could not be flushed, and only a start can read what is on the disk |
+
+`GET /health` says the same as `/ready`, with details. All three can be read without a credential. After a full disk the gateway tries again every second. It signs what was under way first, and
+then takes calls again. Leave at least a few megabytes free: it writes 1 MB into each of its folders to see if there is room.
+
+**How many calls at once.** One more is refused with 503 `too_many_calls` and `Retry-After: 1`. It was not made, counts in no limit and has no receipt:
+
+```yaml
+max_calls: 500                      # all tools together
+upstreams:
+  backend: {url: http://localhost:8101, max_calls: 200}   # the default, also for an MCP server
+```
+
+A tool that hangs keeps its calls until `timeout_s` is over. With a limit of its own it does not take the room of the others. Set it to what the tool's own service can take.
+Each call needs up to three open files. The gateway asks for more by itself, and warns at the start if the system does not allow enough (`ulimit -n`, `LimitNOFILE` in systemd).
+
+**Metrics and logs.**
+
+```yaml
+metrics: {token: env:GATEWAY_METRICS_TOKEN}   # turns on GET /metrics. Not an agent's credential
+logs: json                                    # one object for each line; the default is text
+```
+
+```yaml
+# prometheus.yml
+scrape_configs:
+  - job_name: agentrel-gateway
+    authorization: {credentials_file: /etc/prometheus/gateway-token}
+    static_configs: [{targets: ["gateway:8300"]}]
+```
+
+| Metric | What it is good for |
+|---|---|
+| `agentrel_gateway_calls_total{gen_ai_tool_name, outcome, error_type}` | `outcome` is `ok`, `open` (not known yet), `refused`, `needs_approval`, `question`, `tool_error` or `error`. With `error`, `error_type` says which: `too_many_calls`, `upstream_timeout`, `sessions_unavailable`, … |
+| `agentrel_gateway_call_duration_seconds`, `agentrel_gateway_tool_duration_seconds` | how long the agent waited, and how much of that was the tool |
+| `agentrel_gateway_calls_under_way{server}`, `agentrel_gateway_calls_max{server}` | how near a tool server is to its limit |
+| `agentrel_gateway_ready`, `agentrel_gateway_needs_restart` | what `/ready` and `/live` say |
+| `agentrel_gateway_backlog_bytes`, `agentrel_gateway_receipts_unsigned` | receipts that the platform does not have, and calls that wait for a signature |
+| `agentrel_gateway_unresolved_calls`, `agentrel_gateway_tools_changed`, `agentrel_gateway_agent_stopped` | what a person should look at |
+| `process_open_fds`, `process_max_fds` | open files, and how many there can be |
+
+Four alerts to begin with. The numbers in them are ours, so change them to yours:
+
+```yaml
+groups:
+  - name: agentrel-gateway
+    rules:
+      - {alert: GatewayTakesNoCalls, expr: agentrel_gateway_ready == 0, for: 1m}
+      - {alert: GatewayNeedsRestart, expr: agentrel_gateway_needs_restart == 1}
+      - {alert: ToolServerFull, expr: 'sum by (instance) (rate(agentrel_gateway_calls_total{error_type="too_many_calls"}[5m])) > 0', for: 5m}
+      - {alert: ReceiptsPileUp, expr: 'delta(agentrel_gateway_backlog_bytes[30m]) > 10e6'}
+```
+
+**On Kubernetes.** Written from its documentation and **not tried on a cluster**. Each copy needs its own `gateway_id`, key and disk ([more than one](#more-than-one-gateway-process)), so make each a StatefulSet of one:
+
+```yaml
+spec:
+  terminationGracePeriodSeconds: 60          # longer than your longest `timeout_s`, plus the sleep
+  containers:
+    - name: gateway
+      command: [agentrel-gateway, serve, --config, /config/gateway.yaml, --host, 0.0.0.0, --port, "8300"]
+      lifecycle: {preStop: {exec: {command: [sleep, "5"]}}}   # until no new calls are sent here
+      readinessProbe: {httpGet: {path: /ready, port: 8300}, periodSeconds: 5, timeoutSeconds: 3}
+      livenessProbe: {httpGet: {path: /live, port: 8300}, periodSeconds: 10, failureThreshold: 3}
+      volumeMounts: [{name: spool, mountPath: /state}]        # `spool_dir`: a disk that outlives the pod
+```
+
+When it is told to stop (SIGTERM) the gateway takes no new connection and finishes the calls under way. Killed before that, it signs them at its next start as of unknown outcome.
 
 ## Reconciliation
 

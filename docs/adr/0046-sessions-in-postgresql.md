@@ -63,7 +63,7 @@ same machine, so read the last column as a comparison and not as what a gateway 
 - **A failover was not tried.** With asynchronous replicas the new primary can lack the last commits, and then a session can get
   a second turn. Use a synchronous replica if that matters.
 - **A pooler in transaction mode does not work** (PgBouncer): the gateway sets its limits per connection.
-- Each gateway opens up to ten connections.
+- Each gateway opens up to ten connections, and since [ADR-0072](0072-a-gateway-that-runs-for-long.md) one more to see if the database is there.
 - What one gateway knows alone stays there: its chain, its spool, its calls of unknown outcome, and facts about the customer. A machine
   that is lost loses the receipts it had not sent. Balance on `X-Session-Id` as before.
 - Use a database of its own, or at least an account of its own. The gateway makes three tables, or finds them made
