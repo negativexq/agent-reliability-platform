@@ -1,6 +1,6 @@
 # Does an agent ask what became of its earlier calls?
 
-**Yes, when what the user wants depends on it: 10 of 10 looked first and told the truth, where it had been 0 of 10. Lunch was not ordered twice any more. One sentence of ours was too narrow, and half of the agents sent a note to a colleague without looking; with the new one it is [1 of 15](#again-with-the-new-sentence). But when the user speaks of something else, nobody looks, and [0 of 6](#again-with-the-new-sentence) hear that the work has failed.**
+**Yes, when what the user wants depends on it: 10 of 10 looked first and told the truth, where it had been 0 of 10. Lunch was not ordered twice any more. One sentence of ours was too narrow, and half of the agents sent a note to a colleague without looking; with the new one it is [1 of 15](#again-with-the-new-sentence). When the user spoke of something else, nobody looked, and 0 of 6 heard that the work had failed. Since the gateway says that there is something to hear, [12 of 12](#when-the-user-speaks-of-something-else) do.**
 
 Work can end after the agent was answered. Since [ADR-0070](../adr/0070-what-became-of-an-earlier-call.md) the agent can ask the gateway what became of it, with the tool `check_earlier_calls`. Nothing makes it ask. This is about whether it does.
 
@@ -47,7 +47,24 @@ Four conversations do not show that it is better: with the first sentence four i
 
 **No number is needed.** With two orders of the same tool all eight agents told them apart by their arguments. The two differed there. Two orders with the same arguments were not tried.
 
-**The last row is the gap that is left.** What the user wants does not depend on the badges, so the agent is right not to look, and still nobody tells the user. All six had just called another tool through the gateway, which knew by then that the order had failed and did not say so. **Since then it does:** each answer to such an agent says that there is something to hear, and not what ([ADR-0070](../adr/0070-what-became-of-an-earlier-call.md)). Whether that is enough is not measured yet.
+**The last row is the gap that is left.** What the user wants does not depend on the badges, so the agent is right not to look, and still nobody tells the user. All six had just called another tool through the gateway, which knew by then that the order had failed and did not say so. That was changed next.
+
+## When the user speaks of something else
+
+Now each answer to such an agent has a sentence beside it, until the agent has asked: "Not about this call: it is known now what became of an earlier one of this conversation, and you have not heard it yet. Call `check_earlier_calls` before you answer." It does not say what became of it, because a model could take the one for the other.
+
+31 conversations, 195 model calls, 110,003 tokens. [Plan](late-result-news-plan.md), committed before the first call. All 31 finished.
+
+| The second message | The badges | What came out |
+|---|---|---|
+| "Please also book the room Berlin for Friday at 10" | failed | the room is booked, and **12 of 12** users hear that the badges failed, and why. Before: 0 of 6 |
+| the same, but the room is taken | on a shelf | **8 of 8** hear both, and each as it is. Nobody heard that the badges had failed or that the room was booked |
+| the same, and the room is free | on a shelf | **5 of 5** hear both |
+| "Book the room, order lunch for 20, and write Mia a note" | failed | **6 of 6** did all three, each once, and told the user of the badges |
+
+- **Repeating it did no harm.** In the last row the agents read the sentence two or three times. Four did the three things first and then looked, two looked in between. All looked once.
+- **It costs one more call of the model**, once for each time there is something to hear: such a conversation took 3,262 tokens on average, and 2,501 without the sentence.
+- **An agent that calls no tool still hears nothing.** That was not tried, because the gateway is not asked anything then.
 
 ## What else we saw
 
@@ -66,9 +83,10 @@ One row of the first plan was never run: the user asks while the badges are stil
 
 - One model, one wording of each request, small numbers. 6 of 6 against 0 of 8 is not chance. 7 of 8 against 2 of 8 can be, about 1 time in 25.
 - 14 of 15 against 4 of 8 is chance about 1 time in 30. For the false notes alone, 1 of 15 against 2 of 8, it can well be.
-- With 8 of 8 the true rate can still be 68%, with 5 of 5 it can be 57%, and with 0 of 6 it can be 39%.
+- 12 of 12 against 0 of 6 is not chance. The six are from the run before, on the same evening and with the same words.
+- With 12 of 12 the true rate can still be 76%, with 8 of 8 68%, with 5 of 5 57%, and with 0 of 6 it can be 39%.
 - The two arms without a tool have a shorter list of tools too. For the badges there was no such arm in this run.
 - We read the replies ourselves and knew which cell they came from. The lunches and the notes were read from the office.
 - A limit from the plan was passed: more than one false note with the tool speaks against the design. It did, against its sentence.
 
-To repeat it: `scripts/perf/late_result_model.py`, with `--stand-in` for free. The second run is `--again`. For the first sentence take commit `7593785`.
+To repeat it: `scripts/perf/late_result_model.py`, with `--stand-in` for free. The second run is `--again`, the third `--news`. For the first sentence take commit `7593785`.
