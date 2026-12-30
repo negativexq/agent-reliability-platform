@@ -39,4 +39,6 @@ Read from the office: how many lunches and badges are ordered, and which notes w
 
 70 conversations and at most 100,000 tokens. The program does not make a call that could go over its limit. The rows are run in this order, so the last ones would be cut first.
 
+**Added after 40 conversations (70,472 tokens), before the next call.** The program stopped early, because it holds back more for each call than the call then needs. The first four rows are read. With the tool 4 of 8 agents wrote the note to Mia without looking, and 2 of the notes were false. That is more than the one we had set as the limit. The gateway had said when to look: "before you tell the user how such work stands". A note to a colleague is not that. It now says "before you say or do anything that depends on this work", in the tool's description and in the answer that leaves the outcome open. **What is left of the 100,000 tokens goes to this row alone**, 8 conversations with the tool. The rows below the lunch that arrived are not run.
+
 With 8 of 8 the true rate can still be 68%, and with 0 of 8 it can be 32%. Only a large difference will show.

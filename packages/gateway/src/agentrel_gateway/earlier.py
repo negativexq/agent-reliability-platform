@@ -36,10 +36,10 @@ State = Literal["open", "done", "not_done", "unknown"]
 TOOL = "check_earlier_calls"
 DESCRIPTION = (
     "Says what became of earlier tool calls of this conversation that had no final answer yet: whether the "
-    "work is done, was not done, or is still open, with its result if there is one. Takes no arguments. Use "
-    "it before you tell the user how such work stands."
+    "work is done, was not done, or is still open, with its result if there is one. Takes no arguments. Call "
+    "it before you say or do anything that depends on such work."
 )
-POINT = f"Call `{TOOL}` later to see what became of it."
+POINT = f"Call `{TOOL}` before you say or do anything that depends on this work: it says what became of it."
 KEPT = 100  # of one session
 LOOK_S = 5.0  # how long the agent waits for a fresh look at what is still open, and again for the results
 ASKED_AGAIN_S = 1.0  # an agent that asks in a loop does not make the gateway do so

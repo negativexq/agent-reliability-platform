@@ -269,7 +269,10 @@ def stand_in(items: list[Any]) -> list[Any]:
 async def measure(a: argparse.Namespace) -> None:
     text, used, calls, finished = [], 0, 0, 0
     todo = [
-        (c, w) for c in CELLS for w in ((True, False) if c.get("both") else (True,)) if a.only in c["name"]
+        (c, w)
+        for c in CELLS
+        for w in ((True, False) if c.get("both") and not a.with_only else (True,))
+        if a.only in c["name"]
     ]
     async with httpx.AsyncClient(timeout=120) as http:
         gate = asyncio.Semaphore(a.parallel)
@@ -313,6 +316,7 @@ def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--tries", type=int, default=0, help="for each cell, instead of the planned number")
     p.add_argument("--only", default="", help="only the cells that have this in their name")
+    p.add_argument("--with-only", action="store_true", help="leave out the cells without the tool")
     p.add_argument("--parallel", type=int, default=5)
     p.add_argument("--max-tokens", type=int, default=0)
     p.add_argument("--stand-in", action="store_true", help="no model is asked")
