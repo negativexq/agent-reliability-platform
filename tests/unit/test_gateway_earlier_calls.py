@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 import yaml
 from agentrel_gateway import earlier
-from agentrel_gateway.earlier import POINT, SAY_NOBODY, SAY_NONE, SAY_STILL, TOOL
+from agentrel_gateway.earlier import NEWS, POINT, SAY_NOBODY, SAY_NONE, SAY_STILL, TOOL
 from agentrel_gateway.service import SAY_STARTED
 
 from tests.unit.archive import SLOW, again, agent, ended, office, over_http, signed, task, text
@@ -184,10 +184,12 @@ async def test_nobody_could_be_asked_from_the_start(tmp_path, monkeypatch):
     async def call(ctx: Any, p: Any) -> Any:
         await asyncio.sleep(0.5)
 
-    archive.call = call  # type: ignore
+    real, archive.call = archive.call, call  # type: ignore
     gw = again(tmp_path, archive)
     r = await start(gw)
     assert r.is_error and POINT not in text(r) and (await asks(gw))[0]["says"] == SAY_NOBODY
+    archive.call = real  # type: ignore
+    assert NEWS not in await other(again(tmp_path, archive))  # it was told so with its answer
 
 
 @run
@@ -195,9 +197,10 @@ async def test_work_that_waits_for_its_user(tmp_path, monkeypatch):
     gw, archive = shop(tmp_path, monkeypatch)
     await start(gw)
     archive.work["w-1"] = [task("input_required", 60_000, inputRequests={})]
-    a_minute_later(gw)
-    await asks(gw)
+    await later(gw)
+    assert NEWS not in await other(gw)  # it is not over
     gw = again(tmp_path, archive)  # it asks again, as after every start, and says the same
+    assert NEWS not in await other(gw)
     assert [c["says"] for c in await asks(gw)] == [earlier.SAY_STILL_WAITS]
 
 
@@ -216,6 +219,41 @@ async def test_the_first_record_can_wait_and_the_agent_does_not(tmp_path, monkey
     (c,) = await asks(gw)
     assert c["outcome"] == "not done" and signed(gw, "reconcile") == []
     assert (await asks(again(tmp_path, archive)))[0] == c
+
+
+@pytest.mark.parametrize("restart", [False, True])
+@pytest.mark.parametrize("told", ["later", "at once"])
+@pytest.mark.parametrize("left", ["none", 2])
+@run
+async def test_a_first_record_that_was_behind(tmp_path, monkeypatch, left, told, restart):
+    """The agent heard "not done, and nothing else was changed". A minute later the record that the tool
+    writes shows the change: it is half done, and that is something to hear. If nothing changed, it is not."""
+    first = {"tool": "lookup_folders", "args": {"team": "team"}, "found": "folders"}
+    first["status"] = {"field": "folders.left", "done": ["none"]}  # type: ignore
+    look = {"reconcile": {**RECORD, "decides": True, "settle_s": 60}, "first_record": first}
+    gw, archive = shop(tmp_path, monkeypatch, tools={"list_badges": look})
+    archive.list = {"id": "L-7", "state": "broken"}
+    if told == "at once":
+        archive.starts, archive.work["w-1"] = None, [ended(READY)]
+    await start(gw, {**FLOOR, "team": "hr"})
+    archive.work["w-1"] = [ended(READY)]
+    a_minute_later(gw)
+    assert [c["outcome"] for c in await asks(gw)] == ([] if told == "at once" else ["not done"])
+    archive.folders["hr"] = left  # type: ignore
+    (e,) = gw.unresolved.all()
+    gw.unresolved.add(e.pop("receipt_id"), {**e, "settling": {**e["settling"], "until": time.time() - 1}})
+    if restart:
+        gw = again(tmp_path, archive)
+    await gw.reconcile()
+    (became,) = signed(gw, "reconcile")
+    assert became.get("half_done", False) is (left == "none")
+    assert (NEWS in await other(gw)) is (left == "none")
+    found = await asks(gw)
+    if left == "none":
+        assert found[0]["outcome"] == "not done" and "half done" in found[0]["says"]
+        assert NEWS not in await other(gw)
+    else:
+        assert not any("half done" in c["says"] for c in found)
 
 
 @run
@@ -361,6 +399,191 @@ async def test_a_gateway_that_only_takes_notes_answers_too(tmp_path, monkeypatch
     assert all(p["enforced"] for p in signed(gw)[1:])  # there is no way around the gateway to it
 
 
+# ------------------------------------------------------------------ the user speaks of something else
+
+
+async def other(gw, tool: str = "lookup_folders", **kw: Any) -> str:
+    async with agent(gw, **kw) as c:
+        return text(await c.call_tool(tool, {"team": "hr"}))
+
+
+@run
+async def test_an_answer_to_another_call_says_that_there_is_something_to_hear(tmp_path, monkeypatch):
+    """Until the agent has asked, however often: the answer that said it can have been lost."""
+    gw, archive = shop(tmp_path, monkeypatch)
+    await start(gw)
+    assert NEWS not in await other(gw)  # it is open, and the agent was told so
+    archive.work["w-1"] = [FAILED]
+    await later(gw)
+    for _ in range(2):
+        said = await other(gw)
+        assert said.endswith(NEWS) and "badges" not in said  # not what became of it
+    for elsewhere in ({"name": "b"}, {"session": "s-2"}):
+        assert NEWS not in await other(gw, **elsewhere)
+    http = await gw.call("lookup_folders", {"team": "hr"}, over_http())
+    assert http.headers["x-agentrel-note"] == NEWS and NEWS not in http.body.decode()
+    assert (await asks(gw))[0]["outcome"] == "not done"
+    assert NEWS not in await other(gw) and NEWS not in await other(again(tmp_path, archive))
+
+
+@run
+async def test_a_refused_call_and_one_that_failed_say_it_too(tmp_path, monkeypatch):
+    gw, archive = shop(
+        tmp_path, monkeypatch, {"lookup_folders": {"rate_limit": {"max": 1, "per": "session"}}}
+    )
+    await start(gw)
+    archive.work["w-1"] = [FAILED]
+    await later(gw)
+    assert (await other(gw)).endswith(NEWS)
+    assert "rate_limit" in (said := await other(gw)) and said.endswith(NEWS)
+    assert "Nothing was done" in (said := await deletes_all(gw)) and said.endswith(NEWS)
+
+
+async def deletes_all(gw) -> str:
+    async with agent(gw) as c:  # its client cannot show a question
+        return text(await c.call_tool("delete_folders", {"team": "ops"}))
+
+
+@run
+async def test_a_stopped_agent_is_not_sent_to_ask(tmp_path, monkeypatch):
+    gw, archive = shop(tmp_path, monkeypatch)
+    await start(gw)
+    archive.work["w-1"] = [FAILED]
+    await later(gw)
+    gw.stop.now = object()  # type: ignore
+    assert "agent_stopped" in (said := await other(gw)) and NEWS not in said
+
+
+@run
+async def test_an_agent_that_may_not_ask_now_is_not_sent_back_by_that_answer(tmp_path, monkeypatch):
+    gw, archive = shop(tmp_path, monkeypatch, {TOOL: {"rate_limit": {"max": 1, "per": "session"}}})
+    await start(gw)
+    await asks(gw)
+    archive.work["w-1"] = [FAILED]
+    await later(gw)
+    async with agent(gw) as c:
+        said = text(await c.call_tool(TOOL, {}))
+    assert "rate_limit" in said and NEWS not in said
+
+
+@run
+async def test_what_ended_without_a_word_was_heard_too(tmp_path, monkeypatch):
+    gw, archive = shop(tmp_path, monkeypatch)
+    await start(gw)
+    archive.work["w-1"] = ["cancelled"]
+    await later(gw)
+    assert NEWS in await other(gw)
+    assert "result" not in (await asks(gw))[0]
+    assert NEWS not in await other(again(tmp_path, archive))
+
+
+@run
+async def test_what_the_gateway_says_of_the_call_itself_is_not_lost(tmp_path, monkeypatch):
+    gw, archive = shop(tmp_path, monkeypatch)
+    await start(gw, {"floor": "1"})
+    archive.work["w-1"] = [FAILED]
+    await later(gw)
+    archive.work["w-1"] = ["working"]
+    assert text(await start(gw, {"floor": "2"})) == f"{SAY_STARTED} {POINT} {NEWS}"
+
+
+@pytest.mark.parametrize("away", [False, True])
+@run
+async def test_what_changes_while_the_agent_is_told_is_not_heard(tmp_path, monkeypatch, away):
+    """It is told what was known when it asked. What came meanwhile is still to be heard, also if it could not
+    be written down."""
+    from agentrel_gateway.remembered import StateUnavailable
+
+    gw, archive = shop(tmp_path, monkeypatch)
+    await start(gw)
+    (e,) = gw.unresolved.all()
+    archive.work["w-1"] = [ended({"error": "no paper"}, error=True)]
+    await later(gw)
+    at, turn = gw.mcp_tools["list_badges"][0], gw.store.turn
+    real = at.task
+
+    def gone(*_: Any) -> Any:
+        raise StateUnavailable("away")
+
+    async def fetch(*a: Any) -> Any:  # its result
+        gw.store.turn = gone if away else turn  # type: ignore
+        await gw.earlier.became(e, "not_done", "It is half done.")
+        gw.store.turn = turn  # type: ignore
+        return await real(*a)
+
+    at.task = fetch  # type: ignore
+    assert "half done" not in (await asks(gw))[0]["says"]
+    at.task = real  # type: ignore
+    assert NEWS in await other(gw)
+    assert (await asks(gw))[0]["says"] == "It is half done." and NEWS not in await other(gw)
+
+
+@pytest.mark.parametrize("before", [False, True])
+@run
+async def test_without_the_tool_nobody_is_sent_to_it(tmp_path, monkeypatch, before):
+    """Also if the policy had it when the work began."""
+    gw, archive = shop(tmp_path, monkeypatch) if before else office(tmp_path, monkeypatch)
+    archive.starts, archive.work["w-1"] = SLOW, ["working"]
+    await start(gw)
+    archive.work["w-1"] = [FAILED]
+    await later(gw)
+    if before:
+        gw, _ = office(tmp_path, monkeypatch, archive)
+    assert NEWS not in await other(gw)
+
+
+@run
+async def test_what_ended_while_the_agent_was_asking_is_said_with_the_next_answer(tmp_path, monkeypatch):
+    """Two orders. One is over and heard of, and then the other ends."""
+    gw, archive = shop(tmp_path, monkeypatch)
+    await start(gw, {"floor": "1"})
+    await start(gw, {"floor": "2"})
+    one, two = gw.unresolved.all()
+    archive.work["w-1"] = [FAILED]
+    await gw._reconcile_one(one)
+    assert sorted(c["outcome"] for c in await asks(gw)) == ["not done", "not known yet"]
+    assert NEWS not in await other(gw)
+    await gw._reconcile_one(two)
+    assert (await other(gw)).endswith(NEWS)
+
+
+@pytest.mark.parametrize("asked_at", [0, 1])
+@run
+async def test_copies_know_what_the_agent_has_heard(tmp_path, monkeypatch, asked_at):
+    monkeypatch.setenv("ARCHIVE_USER", "a-key-for-the-users-of-the-archive-0123")
+    both = {"shared_dir": str(tmp_path / "shared"), "user_key": "env:ARCHIVE_USER"}
+    one, archive = shop(tmp_path / "1", monkeypatch, **both)
+    two, _ = office(tmp_path / "2", monkeypatch, archive, ASKS, **both)
+    await start(one)
+    archive.work["w-1"] = [ended(READY)]
+    await later(one)
+    assert NEWS in await other(one) and NEWS in await other(two)
+    await asks((one, two)[asked_at])
+    assert NEWS not in await other(one) and NEWS not in await other(two)
+
+
+@run
+async def test_it_was_heard_before_it_could_be_written_down(tmp_path, monkeypatch):
+    """The shared store was away when the work ended, and is back when the agent asks."""
+    from agentrel_gateway.remembered import StateUnavailable
+
+    gw, archive = shop(tmp_path, monkeypatch)
+    await start(gw)
+    archive.work["w-1"] = [ended(READY)]
+    real = gw.store.turn
+
+    def away(*_: Any) -> Any:
+        raise StateUnavailable("away")
+
+    gw.store.turn = away  # type: ignore
+    await later(gw)
+    gw.store.turn = real  # type: ignore
+    assert (await other(gw)).endswith(NEWS)
+    assert (await asks(gw))[0]["outcome"] == "done" and NEWS not in await other(gw)
+    await gw.reconcile()
+    assert gw.earlier.mine == {} and NEWS not in await other(again(tmp_path, archive))
+
+
 # ------------------------------------------------------------------ restarts, copies, a session that was idle
 
 
@@ -401,6 +624,8 @@ async def test_a_gateway_that_was_killed_in_the_middle_of_the_call(tmp_path, mon
     archive.call = real  # type: ignore
     archive.list = {"id": "L-7", "state": "ready"}
     gw = again(tmp_path, archive)
+    if not record:  # its agent got no answer at all
+        assert NEWS in await other(gw)
     (c,) = await asks(gw)
     assert c["outcome"] == ("done" if record else "not known") and c["arguments"] == FLOOR
 

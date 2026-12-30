@@ -66,19 +66,20 @@ def _offer(ctx: Any, params: types.CallToolRequestParams) -> Offer:
 def to_result(out: Outcome) -> types.CallToolResult | types.InputRequiredResult:
     """An outcome in MCP terms: what the server answered, or an error result saying why not."""
     meta = {META_RECEIPT: out.receipt_id, META_DECISION: out.decision} if out.receipt_id else None
+    note = _text(out.note) if out.note else []
     if out.question is not None:
         return out.question.model_copy(update={"meta": meta})
     if out.result is not None:
         # the server's protocol stamps (its serverInfo, ...) are about the hop behind the gateway:
         # the agent gets the gateway's own
         kept = {k: v for k, v in (out.result.meta or {}).items() if not k.startswith(RESERVED_META)}
-        content = [*out.result.content, *(_text(out.note) if out.note else [])]
+        content = [*out.result.content, *note]
         return out.result.model_copy(update={"content": content, "meta": {**kept, **(meta or {})} or None})
     if out.refusal is not None:
         r = out.refusal
         why = f"{r['outcome']} by the tool gateway" + (f" ({r['rule']})" if r.get("rule") else "")
         return types.CallToolResult(
-            content=_text(f"{why}: {r.get('reason', '')}"),
+            content=[*_text(f"{why}: {r.get('reason', '')}"), *note],
             structured_content={"error": r},
             is_error=True,
             _meta=meta,
@@ -86,7 +87,7 @@ def to_result(out: Outcome) -> types.CallToolResult | types.InputRequiredResult:
     if out.error is not None:
         status, code, message = out.error
         return types.CallToolResult(
-            content=_text(f"{code}: {message}"),
+            content=[*_text(f"{code}: {message}"), *note],
             structured_content={"error": {"code": code, "message": message, "status": status}},
             is_error=True,
             _meta=meta,
@@ -100,9 +101,8 @@ def to_result(out: Outcome) -> types.CallToolResult | types.InputRequiredResult:
         structured = parsed if isinstance(parsed, dict) else None
     except ValueError:
         pass
-    said = _text(body) + (_text(out.note) if out.note else [])
     return types.CallToolResult(
-        content=said, structured_content=structured, is_error=a.status >= 400, _meta=meta
+        content=[*_text(body), *note], structured_content=structured, is_error=a.status >= 400, _meta=meta
     )
 
 

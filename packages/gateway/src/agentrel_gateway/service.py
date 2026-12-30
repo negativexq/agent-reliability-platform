@@ -1355,7 +1355,7 @@ class ToolGateway:
                         },
                     )
                 else:
-                    self.earlier.keep(str(rid), body, None, entry.get("sent_at"))
+                    self.earlier.keep(str(rid), body, None, entry.get("sent_at"), heard=False)
                 said = "outcome unknown: the gateway stopped after sending the call upstream"
                 body = {
                     **body,
@@ -1511,7 +1511,7 @@ class ToolGateway:
         """What became of a call is known, and its agent has gone on without it."""
         says = earlier.SAY_WORK[looked.found] if "task" in entry else self._in_words(entry, looked)
         state: earlier.State = "done" if looked.found == "committed" else "not_done"
-        await self.earlier.became(entry["receipt_id"], state, says)
+        await self.earlier.became(entry, state, says)
 
     async def _reconcile_one(self, entry: dict[str, Any], within: float | None = None) -> Looked | None:
         """Looks one call up and signs what became of it, if that is decided. `within`: seconds for the
@@ -1537,7 +1537,7 @@ class ToolGateway:
             return None
         outcome, lookup, rid = looked
         if outcome == "undecided":
-            await self.earlier.became(call, "open", earlier.still(entry))  # it can wait for its user by now
+            await self.earlier.became(entry, "open", earlier.still(entry))  # it can wait for its user by now
             return Looked("undecided")
         if outcome == "committed" and (why := await self._contested(call, entry)):
             return Looked(why)
@@ -1650,6 +1650,8 @@ class ToolGateway:
             _, lookup, rid = now
         half_done = _half_done(outcome, entry, first)
         await self._sign(_reconciled(entry, outcome, lookup, half_done, first), None, rid)
+        if half_done:  # the agent was told that it is not
+            await self._tell_later(entry, Looked(outcome, first, half_done))
         await asyncio.to_thread(self.unresolved.remove, call)
         self._waiting.discard(call)
         log.info("call %s reconciled: %s%s", call, outcome, ", half done" if half_done else "")
@@ -1919,7 +1921,7 @@ class ToolGateway:
             rest = self._with_the_answers(tool, entry, done)
         if rest is None:
             log.warning("nobody can say what became of call %s: a person has to look", call)
-            await self.earlier.became(call, "unknown", earlier.SAY_NOBODY)
+            await self.earlier.became(entry, "unknown", earlier.SAY_NOBODY)
             await asyncio.to_thread(self.unresolved.remove, call)
             return None
         if done is not None and self._shows(spec, done, {"status": 200}, task["asked"]):
@@ -2661,6 +2663,8 @@ class ToolGateway:
             self._in_call.discard(str(rid))
             self.under_way.discard(str(rid))
         done.decision = receipt["decision"]
+        if not own and rule != AGENT_STOPPED:  # it cannot ask then
+            self.earlier.remind(cred, session, done)
         return done
 
     async def _call_route(

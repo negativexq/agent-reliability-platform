@@ -126,7 +126,8 @@ def _note(d: Mapping[str, Any]) -> dict[str, Any]:
     if d["state"] not in ("open", "done", "not_done", "unknown"):
         raise ValueError("a call is noted with a state that is none")
     texts = {k: str(d[k]) for k in ("tool", "state", "says")}
-    return {**texts, "args": dict(d["args"]), "at": float(d["at"]), "task": d["task"] and str(d["task"])}
+    task = None if d["task"] is None else str(d["task"])
+    return {**texts, "args": dict(d["args"]), "at": float(d["at"]), "task": task, "heard": bool(d["heard"])}
 
 
 def _unknown(exc: Exception) -> Past:

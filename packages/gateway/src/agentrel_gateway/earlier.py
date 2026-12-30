@@ -6,6 +6,10 @@ agent calls it without arguments and hears of all such calls of its session, so 
 model could forget or make up. It is there if the policy names it, like every tool, and its calls are decided
 and signed like every call.
 
+The gateway cannot speak first. But as long as the agent has not heard how such a call ended, each answer that
+it gets for another call says that there is something to hear. It says no more than that, or a model could
+take the one for the other.
+
 What is kept of a call lies with the session (`SessionState.later`), so that any copy of the gateway can
 answer. What this process has not written there yet, or what it is still asking for, is in `mine`.
 """
@@ -40,6 +44,10 @@ DESCRIPTION = (
     "it before you say or do anything that depends on such work."
 )
 POINT = f"Call `{TOOL}` before you say or do anything that depends on this work: it says what became of it."
+NEWS = (
+    "Not about this call: it is known now what became of an earlier one of this conversation, and you have "
+    f"not heard it yet. Call `{TOOL}` before you answer."
+)
 KEPT = 100  # of one session
 LOOK_S = 5.0  # how long the agent waits for a fresh look at what is still open, and again for the results
 ASKED_AGAIN_S = 1.0  # an agent that asks in a loop does not make the gateway do so
@@ -123,11 +131,14 @@ class EarlierCalls:
         receipt: Mapping[str, Any],
         entry: Mapping[str, Any] | None,
         sent_at: float | None = None,
+        heard: bool = True,
     ) -> None:
-        """The outcome of a call is open. `entry`: how it is asked for, or None if nobody can be."""
+        """The outcome of a call is open. `entry`: how it is asked for, or None if nobody can be. `heard`:
+        the agent is told so with its answer."""
         if self.offered:
             whose = {**self.whose(receipt), "tool": receipt["tool"], "context": receipt["context"]}
             self._mine(call, {"sent_at": sent_at, **whose, **(entry or {})}, asked=entry is not None)
+            self.mine[call].note["heard"] = heard
 
     def _mine(self, call: str, entry: Mapping[str, Any], asked: bool) -> None:
         note = {
@@ -137,6 +148,7 @@ class EarlierCalls:
             "state": "open" if asked else "unknown",
             "says": still(entry) if asked else SAY_NOBODY,
             "task": (entry.get("task") or {}).get("id"),
+            "heard": True,  # that it is open. Not when it has ended, until the agent has asked
         }
         self.mine[call] = Mine(entry["owner"], entry["context"]["session_id"], note)
 
@@ -168,13 +180,19 @@ class EarlierCalls:
         else:
             done.note = f"{done.note} {POINT}" if done.note else POINT
 
-    async def became(self, call: str, state: State, says: str) -> None:
-        """What is known now. Not of a call whose agent still waits: that one hears it with its answer."""
-        if (mine := self.mine.get(call)) is None or call in self.gw._in_call:
+    async def became(self, entry: Mapping[str, Any], state: State, says: str) -> None:
+        """What is known now of the call with this entry, also if the agent has heard something else of it.
+        Not of a call whose agent still waits: that one hears it with its answer."""
+        call = entry["receipt_id"]
+        if call in self.gw._in_call:
+            return
+        if call not in self.mine and self.offered and "owner" in entry:
+            self._mine(call, entry, asked=True)
+        if (mine := self.mine.get(call)) is None:
             return
         if (mine.note["state"], mine.note["says"]) == (state, says):
             return  # nothing happened in the session, so it goes on being idle
-        mine.note = {**mine.note, "state": state, "says": says}
+        mine.note = {**mine.note, "state": state, "says": says, "heard": state == "open"}
         await self._write(call)
 
     async def _write(self, call: str) -> None:
@@ -206,6 +224,11 @@ class EarlierCalls:
 
     # ------------------------------------------------------------------ the agent asks
 
+    def remind(self, cred: Any, session: "Session", done: "Outcome") -> None:
+        """`done`: what the agent is about to get for another call."""
+        if self.offered and any(not n["heard"] for n in self._notes(cred, session).values()):
+            done.note = f"{done.note} {NEWS}" if done.note else NEWS
+
     async def answer(
         self,
         cred: Any,
@@ -221,7 +244,9 @@ class EarlierCalls:
         began = time.monotonic()
         here = {c for c, n in self._notes(cred, session).items() if n["state"] == "open"}
         await self._each(self._look, [c for c in here if c in self.mine])
-        notes = sorted(self._notes(cred, session).values(), key=lambda n: float(n["at"]))
+        listed = self._notes(cred, session)
+        notes = sorted(listed.values(), key=lambda n: float(n["at"]))
+        new = {c: n for c, n in listed.items() if not n["heard"]}
         found: dict[int, types.CallToolResult | str] = {}
 
         async def fetch(i: int) -> None:
@@ -231,11 +256,16 @@ class EarlierCalls:
         await self._each(fetch, [i for i, n in enumerate(notes) if n["task"] and n["state"] != "open"])
         found = dict(found)  # as it is now: a late one is not in the answer
         brings = {notes[i]["tool"] for i in found}
-        if brings:  # before the agent has it, as with a call that goes out
+        if brings or new:  # before the agent has it, as with a call that goes out
             async with self.gw._turn(cred, session) as turn:
                 for name in brings:
                     self.gw.engine.saw(name, session.guard)
+                later = session.guard.later
+                later |= {c: {**n, "heard": True} for c, n in new.items() if later.get(c) == n}
                 await turn.save(session.past())
+            for c, n in new.items():  # what could not be written there yet
+                if (mine := self.mine.get(c)) is not None and mine.note == n:
+                    mine.note = {**n, "heard": True}
         calls, more = [], []
         for i, n in enumerate(notes):
             item = {
