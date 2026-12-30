@@ -329,6 +329,14 @@ hold, while a rule about the record stops the call, and writes down what the cus
 uv run python scripts/perf/fact_alone_model.py --stand-in --out /tmp/rehearsal.md
 ```
 
+`too_late_model.py` asks the model for a change that becomes too late in the last moment, with and without the reason in
+the gateway's answer: a parcel whose label is printed, and a lunch whose food is bought.
+[Plan](../../docs/research/too-late-model-plan.md):
+
+```bash
+uv run python scripts/perf/too_late_model.py --stand-in --out /tmp/rehearsal.md
+```
+
 `change_orders.py` plays two changes of one record in all 133 orders in which things can happen around them, and counts
 how often a call is told or signed as done while the parcel goes elsewhere. No database, no model, 15 seconds:
 
