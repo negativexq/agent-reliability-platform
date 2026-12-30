@@ -150,7 +150,8 @@ Stated plainly so nobody mistakes them for features.
   tool may run once, it is let out after that only with the same idempotency key.
 - **A tool's question and long work pass through the gateway, with limits** ([ADR-0069](adr/0069-a-tool-that-asks-and-a-tool-that-takes-long.md)). Nobody can prove that a person said yes:
   the agent's client gives the answer. The result of work that ends after `timeout_s` reaches the agent only if it asks, with a tool that the policy has to name
-  ([ADR-0070](adr/0070-what-became-of-an-earlier-call.md)). Every answer says that there is something to hear until it has asked, but an agent that calls no tool hears nothing. A question inside running work cannot be answered,
+  ([ADR-0070](adr/0070-what-became-of-an-earlier-call.md)). Every answer says that there is something to hear until it has asked, but an agent that calls no tool hears nothing,
+  and one that the policy does not let ask, as with a `rate_limit` that is used up, hears only that. After a no the end of the work is not taken for done: a `reconcile` is asked, and without one, or an `answer`, the outcome stays unknown. A question inside running work cannot be answered,
   and stopping an agent does not cancel work that has started.
 - **MCP through the gateway covers tool calls only** (ADR-0021 stage 5). Upstream
   attestations, questions for the agent's model (sampling), resources and prompts are not passed through. The agent authenticates at the gateway with a

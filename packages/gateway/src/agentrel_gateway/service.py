@@ -1595,7 +1595,7 @@ class ToolGateway:
         """Until when a record can still be behind what the call did to it."""
         spec = self._spec(str(entry.get("tool")))
         assert spec is not None and spec.reconcile is not None  # it was just looked up with it
-        return float(entry.get("sent_at") or 0) + spec.reconcile.settle_s
+        return float(entry.get("ended_at") or entry.get("sent_at") or 0) + spec.reconcile.settle_s
 
     async def _read_first(self, entry: dict[str, Any], within: float | None = None) -> FirstRead | None:
         """Whether the record that the tool itself writes has what the call asked for. `within`: seconds, and
@@ -1835,7 +1835,7 @@ class ToolGateway:
         if spec is None:
             log.warning("cannot reconcile call %s: its tool has no reconcile lookup", entry["receipt_id"])
             return None
-        if not all(_names_one(entry["args"].get(p)) for p in (*spec.args, *spec.args_from_answer)):
+        if not _can_be_asked(spec, entry["args"]):
             # a route leaves such a query out, and would then find what others did
             log.warning("cannot reconcile call %s: it had no value to look it up by", entry["receipt_id"])
             return None
@@ -1937,16 +1937,24 @@ class ToolGateway:
             return "ruled_out", lookup, uuid4()  # it had begun, so it may have changed something
         if not now.over and now.status != "gone":
             return "undecided", lookup, uuid4()
-        if done is not None:
+        # the work began after the user's no, and its good end can be that of a yes or of a no
+        unclear = bool(task.get("said_no")) and _any_answer_is_a_yes(spec)
+        if done is not None and not unclear:
             says = self._says(tool, spec, done, 200, task["asked"])
             if says != "open":
                 return "committed" if says == "done" else "not_committed", lookup, uuid4()
-        rest = None
-        if spec.reconcile is not None and spec.reconcile.follows and "args" in entry:
+        rest, look = None, spec.reconcile
+        if look is not None and (look.follows or unclear) and "args" in entry:
             rest = self._with_the_answers(tool, entry, done)
+        if rest is not None and unclear:
+            # the tool has not said that it would do it. So that the record does not have it is an answer,
+            # and it has its time for that from the end of the work
+            rest = {k: v for k, v in rest.items() if k != "accepted"} | {"ended_at": time.time()}
+            rest = rest if _can_be_asked(look, rest["args"]) else None
         if rest is None:
             log.warning("nobody can say what became of call %s: a person has to look", call)
-            await self.earlier.became(entry, "unknown", earlier.SAY_NOBODY)
+            says_so = SAY_DECLINED if unclear and done is not None else earlier.SAY_NOBODY
+            await self.earlier.became(entry, "unknown", says_so)
             await asyncio.to_thread(self.unresolved.remove, call)
             return None
         if done is not None and self._shows(spec, done, {"status": 200}, task["asked"]):
@@ -1967,8 +1975,7 @@ class ToolGateway:
             if entry.get("accepted"):  # the tool took it: that there is no trace of it is for a person
                 return "undecided"
             # not there yet, perhaps: the upstream may still be working on it
-            settled = time.time() - float(entry.get("sent_at") or 0) >= spec.settle_s
-            return "not_committed" if settled else "undecided"
+            return "not_committed" if time.time() >= self._settles(entry) else "undecided"
         if spec.status is None:
             # an accepted call is there from the start. The configuration had a `status` when it was made
             return "undecided" if entry.get("accepted") else "committed"
@@ -2370,16 +2377,9 @@ class ToolGateway:
                 return repinned[0]
             if replies and not belongs:
                 return Decision("tool", "BLOCK", rule="question", reason=NO_QUESTION, target=tool)
-            # a verified user counts for the calls that carry the token, not for the session
-            mine = subject.principal if subject else {}
-            asked = ExecutionContext(
-                session=sid,
-                tenant=session.tenant or (subject.tenant if subject else None) or UNKNOWN_TENANT,
-                authenticated=session.authenticated or bool(mine),
-                principal={**session.principal, **mine},
-                facts=facts_now(),
+            asked = replace(
+                _asks_as(session, subject, facts_now()),
                 approval=approval,
-                scopes=frozenset(subject.scope) if subject else None,
                 totals=done_so_far,
                 answers=replies,
             )
@@ -2500,10 +2500,9 @@ class ToolGateway:
         said_no = False
         if belongs:  # said of a refused one too: the two are one call to the agent
             receipt["answers"] = about
-            actions = {str(getattr(r, "action", "")) for r in (offer.responses or {}).values()} - {""}
-            said_no = bool(actions - {"accept"})
-            if actions:
-                said = f"the agent's client says of the tool's question: {_and(actions)}"
+            said_no = offer.said_no
+            if offer.actions:
+                said = f"the agent's client says of the tool's question: {_and(offer.actions)}"
                 receipt["reason"] = "; ".join(filter(None, [receipt["reason"], said]))[:1000]
         # a stop is no rule of the policy, which log_only only takes notes of
         refused = outcome != "ALLOW" and (enforce or not reachable or rule == AGENT_STOPPED)
@@ -2580,7 +2579,7 @@ class ToolGateway:
                 running = done.task is not None
                 says = self._says(tool, spec, done, up["status"], arguments) if went_well else None
                 says = "open" if running else says
-                if says == "done" and said_no and spec is not None and spec.answer is None:
+                if says == "done" and said_no and _any_answer_is_a_yes(spec):
                     # a tool can answer a no like a yes, and nothing here tells the two apart
                     says, went_well, done.note = None, False, SAY_DECLINED
                 if says == "done" and lookup is not None:
@@ -2678,7 +2677,8 @@ class ToolGateway:
                 )
             if receipt["upstream"].get("unknown"):
                 if entry is None or (self.unresolved.has(str(rid)) and str(rid) not in self._waiting):
-                    await self.earlier.left_open(str(rid), tool, done)
+                    may = self.earlier.offered and await self._may_ask_later(cred, session, subject)
+                    await self.earlier.left_open(str(rid), tool, done, may)
                 else:  # what became of it is in this very answer
                     self.earlier.mine.pop(str(rid), None)
         except NoSignature:
@@ -2689,9 +2689,30 @@ class ToolGateway:
             self._in_call.discard(str(rid))
             self.under_way.discard(str(rid))
         done.decision = receipt["decision"]
-        if not own and rule != AGENT_STOPPED:  # it cannot ask then
-            self.earlier.remind(cred, session, done)
+        # a stopped agent can do nothing now, and has just been told so
+        if not own and rule != AGENT_STOPPED and self.earlier.has_news(cred, session):
+            self.earlier.remind(done, await self._may_ask_later(cred, session, subject))
         return done
+
+    async def _may_ask_later(self, cred: Any, session: Session, subject: Subject | None) -> bool:
+        """Whether the gateway would answer this agent now if it asked what became of its earlier calls. The
+        policy decides that as it would decide the call, with a copy of what the session did: nothing is
+        counted and nothing is signed. What cannot be read now is no reason to say no."""
+        if self.config.mode != "enforce":
+            return True  # what the policy says is only written down
+        guard = copy.deepcopy(replace(session.guard, later={})) if session.known else None
+        ctx = _asks_as(session, subject, session.facts)
+        d = self.engine.check_tool(earlier.TOOL, {}, ctx, guard)
+        if d.wants_totals:
+            where = self._where(earlier.TOOL, ctx.principal)
+            try:
+                async with self._turn(cred, session) as turn:
+                    now, ledgers = await turn.totals(dict(where.values()))
+            except (SessionBusy, StateUnavailable, SpoolError):
+                return True
+            used = {n: v.used(now) for n, (k, _) in where.items() if (v := ledgers[k])}
+            d = self.engine.check_tool(earlier.TOOL, {}, replace(ctx, totals=used), guard)
+        return d.outcome == "ALLOW"
 
     async def _call_route(
         self,
@@ -2775,7 +2796,7 @@ class ToolGateway:
         try:
             answer = await upstream.ask(tool, arguments, meta, headers, offer)
             if isinstance(answer, Started):
-                task = self._task(upstream, tool, arguments, headers, answer)
+                task = self._task(upstream, tool, arguments, headers, answer, offer.said_no)
                 try:  # before anything else: a gateway that stops now can still ask for it
                     await asyncio.to_thread(self.intents.started, rid, task)
                 except (OSError, ValueError) as exc:
@@ -2832,9 +2853,10 @@ class ToolGateway:
         arguments: Mapping[str, Any],
         headers: Mapping[str, str],
         started: Started,
+        said_no: bool,
     ) -> dict[str, Any]:
         """What is kept of work that goes on: its number, the headers that its server gets from the agent's
-        call, and the arguments that its result is compared with."""
+        call, the arguments that its result is compared with, and whether it began after the user's no."""
         shows = upstream.server.tools[tool].answer
         wanted = (shows.asked if shows else set()) - set(self._secret_args(tool))
         forwarded = {h.lower(): v for h, v in upstream.forwarded(headers).items()}
@@ -2843,6 +2865,7 @@ class ToolGateway:
             "every_s": started.every_s,
             "headers": forwarded,
             "asked": {a: arguments.get(a) for a in sorted(wanted)},
+            **({"said_no": True} if said_no else {}),
         }
 
     async def _now_asked(
@@ -3151,6 +3174,33 @@ def _ms(started: float) -> int:
 def _names_one(value: Any) -> bool:
     """Whether a lookup by this value asks for one thing. The agent chose it."""
     return isinstance(value, str | int | float) and not isinstance(value, bool) and str(value).strip() != ""
+
+
+def _asks_as(session: Session, subject: Subject | None, facts: dict[str, Any]) -> ExecutionContext:
+    """Who asks, for the policy. A verified user counts for the calls that carry the token, not for the
+    session."""
+    mine = subject.principal if subject else {}
+    return ExecutionContext(
+        session=session.id,
+        tenant=session.tenant or (subject.tenant if subject else None) or UNKNOWN_TENANT,
+        authenticated=session.authenticated or bool(mine),
+        principal={**session.principal, **mine},
+        facts=facts,
+        scopes=frozenset(subject.scope) if subject else None,
+    )
+
+
+def _can_be_asked(look: Reconcile | FirstRecord | None, args: Mapping[str, Any]) -> bool:
+    return look is not None and all(_names_one(args.get(p)) for p in (*look.args, *look.args_from_answer))
+
+
+def _any_answer_is_a_yes(spec: Route | McpTool | None) -> bool:
+    """Whether the config has nothing that tells a yes from a no: no `answer`, and no record that decides."""
+    return (
+        spec is not None
+        and spec.answer is None
+        and not (spec.reconcile is not None and spec.reconcile.decides)
+    )
 
 
 def _payload(done: Outcome) -> Any:

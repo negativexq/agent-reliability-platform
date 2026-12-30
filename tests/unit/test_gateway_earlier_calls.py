@@ -9,11 +9,21 @@ from typing import Any
 import pytest
 import yaml
 from agentrel_gateway import earlier
-from agentrel_gateway.earlier import NEWS, POINT, SAY_NOBODY, SAY_NONE, SAY_STILL, TOOL
+from agentrel_gateway.earlier import (
+    NEWS,
+    NEWS_NOT_NOW,
+    POINT,
+    POINT_NOT_NOW,
+    SAY_NOBODY,
+    SAY_NONE,
+    SAY_STILL,
+    TOOL,
+)
 from agentrel_gateway.service import SAY_STARTED
 
 from tests.unit.archive import SLOW, again, agent, ended, office, over_http, signed, task, text
 from tests.unit.test_gateway import run
+from tests.unit.test_gateway_subject import ACTOR, subject_config, token
 from tests.unit.test_gateway_tasks import DECIDES, FLOOR, READY, RECORD, later
 
 ASKS = {TOOL: {}}
@@ -464,6 +474,127 @@ async def test_an_agent_that_may_not_ask_now_is_not_sent_back_by_that_answer(tmp
     async with agent(gw) as c:
         said = text(await c.call_tool(TOOL, {}))
     assert "rate_limit" in said and NEWS not in said
+
+
+ONCE = {"rate_limit": {"max": 1, "per": "session"}}
+LOOKS = {"of": {TOOL: "calls"}, "per": "day", "max": 1}
+
+
+@pytest.mark.parametrize(
+    ("why", "rules", "more"),
+    [
+        ("rate_limit", {TOOL: ONCE}, {}),
+        ("rate_limit", {TOOL: {"rate_limit": {"max": 1, "per": "minute"}}}, {}),
+        ("total:looks", {}, {"totals": {"looks": LOOKS}}),
+        ("a person has to approve", {}, {"totals": {"looks": {**LOOKS, "action": "REQUIRE_APPROVAL"}}}),
+    ],
+)
+@run
+async def test_it_is_not_sent_to_a_tool_that_would_refuse_it(tmp_path, monkeypatch, why, rules, more):
+    """It would ask, hear "no", and be sent there again by the next answer. It still hears that there is
+    something, or it would tell its user that the work is done."""
+    gw, archive = shop(tmp_path, monkeypatch, rules, **more)
+    first = text(await start(gw))
+    assert POINT in first and POINT_NOT_NOW not in first
+    await asks(gw)
+    archive.work["w-1"] = [FAILED]
+    await later(gw)
+    signed_before, calls = len(signed(gw)), len(archive.offered)
+    for _ in range(3):
+        said = await other(gw)
+        assert said.endswith(NEWS_NOT_NOW) and NEWS not in said
+    http = await gw.call("lookup_folders", {"team": "hr"}, over_http())
+    assert http.headers["x-agentrel-note"] == NEWS_NOT_NOW
+    assert len(signed(gw)) == signed_before + 4 and len(archive.offered) == calls + 4  # nobody was asked
+    async with agent(gw) as c:
+        assert why in text(await c.call_tool(TOOL, {}))  # and it is true
+    archive.work["w-1"] = ["working"]
+    again_started = text(await start(gw))
+    assert POINT_NOT_NOW in again_started and POINT not in again_started
+    if why == "rate_limit" and rules[TOOL]["rate_limit"]["per"] == "minute":
+        real = time.time
+        monkeypatch.setattr(time, "time", lambda: real() + 61)
+        assert (await other(gw)).endswith(NEWS)  # it can ask again
+
+
+@run
+async def test_to_look_whether_it_may_ask_uses_nothing_up(tmp_path, monkeypatch):
+    """One question a session, and ten answers that say that there is something to hear."""
+    gw, archive = shop(tmp_path, monkeypatch, {TOOL: ONCE})
+    await start(gw)
+    archive.work["w-1"] = [FAILED]
+    await later(gw)
+    for _ in range(10):
+        assert (await other(gw)).endswith(NEWS)
+    assert (await asks(gw))[0]["outcome"] == "not done"
+    assert NEWS not in (said := await other(gw)) and NEWS_NOT_NOW not in said
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        {"approval": {"action": "ask", "bind": ["why"]}},
+        {"authentication": "required"},
+        {"idempotency": {"key_arg": "key"}},
+        {"arguments": {"type": "object", "required": ["why"]}},
+    ],
+)
+@run
+async def test_whatever_the_rule_is(tmp_path, monkeypatch, rule):
+    gw, archive = shop(tmp_path, monkeypatch, {TOOL: rule})
+    assert POINT_NOT_NOW in text(await start(gw))
+    archive.work["w-1"] = [FAILED]
+    await later(gw)
+    assert (await other(gw)).endswith(NEWS_NOT_NOW)
+    async with agent(gw) as c:
+        assert (await c.call_tool(TOOL, {})).is_error
+
+
+@run
+async def test_a_gateway_that_only_takes_notes_sends_it_there(tmp_path, monkeypatch):
+    """What the policy says is written down there, and the call is answered."""
+    gw, archive = shop(tmp_path, monkeypatch, {TOOL: ONCE}, mode="log_only")
+    await start(gw)
+    await asks(gw)
+    archive.work["w-1"] = [FAILED]
+    await later(gw)
+    assert (await other(gw)).endswith(NEWS) and (await asks(gw))[0]["outcome"] == "not done"
+
+
+@run
+async def test_it_may_ask_for_a_verified_user(tmp_path, monkeypatch):
+    """The user's token comes with this call, and comes with the question too."""
+    more = {
+        "subject": subject_config({"dir": tmp_path})["subject"],
+        "agents": [{"token": "env:ARCHIVE_A", "credential_id": "a", "actor": ACTOR}],
+    }
+    gw, _ = shop(tmp_path, monkeypatch, {TOOL: {"subject": "verified"}}, **more)
+    for headers, point in (({}, POINT_NOT_NOW), ({"X-Subject-Token": token("ayse")}, POINT)):
+        a = await gw.call("list_badges", FLOOR, {**over_http(), **headers})
+        assert a.headers["x-agentrel-note"].endswith(point)
+
+
+@run
+async def test_nobody_knows_how_often_it_has_asked(tmp_path, monkeypatch):
+    """The session cannot be read, so a limit cannot be kept, and the call would be refused."""
+    gw, archive = shop(tmp_path, monkeypatch, {TOOL: ONCE})
+    await start(gw)
+    (kept,) = (tmp_path / "spool" / "sessions").glob("*.json")
+    kept.write_text("{")
+    gw = again(tmp_path, archive)
+    assert POINT_NOT_NOW in text(await start(gw))
+    async with agent(gw) as c:
+        assert "session_state" in text(await c.call_tool(TOOL, {}))
+
+
+@run
+async def test_another_copy_knows_that_the_limit_is_used_up(tmp_path, monkeypatch):
+    gw, archive = shop(tmp_path, monkeypatch, {TOOL: ONCE})
+    await start(gw)
+    await asks(gw)
+    archive.work["w-1"] = [FAILED]
+    await later(gw)
+    assert (await other(again(tmp_path, archive))).endswith(NEWS_NOT_NOW)
 
 
 @run

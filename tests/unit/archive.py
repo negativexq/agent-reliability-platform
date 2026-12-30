@@ -48,6 +48,8 @@ class Archive:
         self.rounds = 1  # how often it asks before it deletes
         self.asks: Any = None  # instead of its question
         self.careless = False  # it does not ask a client that cannot, and deletes
+        self.slow = False  # what it answers to the user's answer is work, and `end` is how that ends
+        self.end: Any = None
         self.offered: list[dict[str, Any]] = []  # what each call said that its client can do
         self.states: list[str | None] = []  # the state that came back with each answer
         # work: its number -> what `tasks/get` says, one after the other, and the last one for good
@@ -62,7 +64,8 @@ class Archive:
         self.offered.append(can.model_dump(exclude_none=True) if can else {})
         args = p.arguments or {}
         if p.name == "lookup_folders":
-            return said({"folders": {"team": args["team"], "left": self.folders[args["team"]]}})
+            gone = [t for t in self.deleted if t == args["team"]]
+            return said({"folders": {"team": args["team"], "left": self.folders[args["team"]]}, "gone": gone})
         if p.name == "lookup_list":
             return said({"list": dict(self.list)})
         if p.name == "list_badges":
@@ -72,7 +75,11 @@ class Archive:
                 "taskId": "w-1",
                 **(starts if isinstance(starts, dict) else task(starts)),
             }
-        return self.delete(p, can)
+        answer = self.delete(p, can)
+        if self.slow and p.request_state is not None and isinstance(answer, types.CallToolResult):
+            self.end = ended(answer.structured_content or {})
+            return {"resultType": "task", "taskId": "w-1", **SLOW}
+        return answer
 
     def delete(self, p: types.CallToolRequestParams, can: Any) -> Any:
         team = (p.arguments or {})["team"]

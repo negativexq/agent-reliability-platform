@@ -56,6 +56,13 @@ def body(a: Any) -> str:
     return a.body.decode()
 
 
+def later(monkeypatch, seconds: float) -> None:
+    """The clock goes on. A test that waits for `settle_s` itself fails on a slow machine, where that is over
+    before the call is."""
+    now = time.time
+    monkeypatch.setattr(time, "time", lambda: now() + seconds)
+
+
 def started_again(folder, shop) -> ToolGateway:
     config = load_config(folder / "gateway.yaml")
     return ToolGateway(config, upstream_transport=Http(shop), mcp_transport=over_mcp(shop))
@@ -311,7 +318,7 @@ async def test_the_agent_does_not_wait_longer_than_the_tool_may_take(tmp_path, m
 @pytest.mark.parametrize("late", [True, False])
 @run
 async def test_a_record_that_does_not_show_it_is_read_once_more(tmp_path, monkeypatch, over, late):
-    gw, shop = parcels(tmp_path, monkeypatch, over, setting(settle_s=0.5))
+    gw, shop = parcels(tmp_path, monkeypatch, over, setting(settle_s=60))
     shop.says, shop.shipment, shop.writes = says(), dict(TOO_LATE), False
     a = await ask(gw)
     assert words(a) == f"{RULED_OUT} {NOT_SHOWN} Making it again does not help."
@@ -321,7 +328,7 @@ async def test_a_record_that_does_not_show_it_is_read_once_more(tmp_path, monkey
     seen = list(shop.calls)
     assert (await gw.reconcile())["not_committed"] == 0 and shop.calls == seen  # not before its time
     assert results(gw) == [] and gw.health()["unresolved"] == 1
-    await asyncio.sleep(0.5)
+    later(monkeypatch, 61)
     assert (await gw.reconcile())["not_committed"] == 1
     assert results(gw) == [("not_committed", late, late)]
     await gw.reconcile()
@@ -331,14 +338,14 @@ async def test_a_record_that_does_not_show_it_is_read_once_more(tmp_path, monkey
 
 @run
 async def test_it_waits_over_a_restart(tmp_path, monkeypatch):
-    gw, shop = parcels(tmp_path, monkeypatch, "http", setting(settle_s=0.5))
+    gw, shop = parcels(tmp_path, monkeypatch, "http", setting(settle_s=60))
     shop.says, shop.shipment, shop.writes = says(), dict(TOO_LATE), False
     await ask(gw)
     again = started_again(tmp_path, shop)
     await again.reconcile()
     assert results(again) == [] and again.changes.held == {}
     shop.order["address"] = NEW
-    await asyncio.sleep(0.5)
+    later(monkeypatch, 61)
     await again.reconcile()
     assert results(again) == [("not_committed", True, True)]
 
@@ -347,11 +354,11 @@ async def test_it_waits_over_a_restart(tmp_path, monkeypatch):
 async def test_the_last_look_cannot_read_it(tmp_path, monkeypatch):
     """It may have been behind before. What is left is what the tool said."""
     for claimed in (True, False):
-        gw, shop = parcels(tmp_path / str(claimed), monkeypatch, "http", setting(settle_s=0.1))
+        gw, shop = parcels(tmp_path / str(claimed), monkeypatch, "http", setting(settle_s=60))
         shop.says, shop.shipment, shop.writes = says() if claimed else {}, dict(TOO_LATE), False
         await ask(gw)
         shop.first_sees = httpx.Response(503)
-        await asyncio.sleep(0.1)
+        later(monkeypatch, 61)
         await gw.reconcile()
         assert results(gw) == [("not_committed", claimed, None)]
 
@@ -361,14 +368,14 @@ async def test_the_agent_tries_again_meanwhile_and_it_works(tmp_path, monkeypatc
     """The parcel was lost and is found. The first call is not half done because the second one did it, and
     waiting for its receipt keeps nothing from the second one: it may be made, also under a total of one."""
     status = {**SHIPMENT["status"], "failed": ["lost"]}
-    gw, shop = parcels(tmp_path, monkeypatch, "http", setting(settle_s=0.3, status=status), total=True)
+    gw, shop = parcels(tmp_path, monkeypatch, "http", setting(settle_s=60, status=status), total=True)
     shop.says, shop.sees, shop.writes = says(), {"id": "S-1", "address": "lost"}, False
     first = await ask(gw)
     assert first.status == 422 and results(gw) == []
     shop.sees, shop.writes = None, True
     second = await ask(gw)
     assert second.status == 200 and "it shows that the work is done" in words(second)
-    await asyncio.sleep(0.3)
+    later(monkeypatch, 61)
     await gw.reconcile()
     assert sorted(results(gw)) == [("committed", False, "-"), ("not_committed", False, False)]
     # and the first one is not given back a second time: the second one has used up the total
@@ -393,12 +400,12 @@ async def test_a_round_that_began_before_does_not_decide_it_a_second_time(tmp_pa
 async def test_what_the_upstream_signed_for_another_receipt_is_not_passed_on(tmp_path, monkeypatch):
     """The shipment signs its answers, each over the id of the receipt that it is for. When it cannot be read
     at the end, the first reading is what there is, without a signature that would not fit."""
-    gw, shop = parcels(tmp_path, monkeypatch, "http", setting(settle_s=0.1))
+    gw, shop = parcels(tmp_path, monkeypatch, "http", setting(settle_s=60))
     by = {ATTESTATION_HEADER: "keyid=shop/1, sig=c2ln"}
     shop.says, shop.writes, shop.sees = says(), False, httpx.Response(200, json=TOO_LATE, headers=by)
     await ask(gw)
     shop.sees = httpx.Response(503)
-    await asyncio.sleep(0.1)
+    later(monkeypatch, 61)
     await gw.reconcile()
     (p,) = [p for p in signed(gw) if p.get("kind") == "reconcile"]
     assert (p["lookup"]["status"], p["lookup"]["attestation"]) == (200, None)
@@ -411,12 +418,12 @@ async def test_what_the_upstream_signed_for_another_receipt_is_not_passed_on(tmp
 @pytest.mark.parametrize("writes", [True, False])
 @run
 async def test_a_lost_answer(tmp_path, monkeypatch, over, writes):
-    gw, shop = parcels(tmp_path, monkeypatch, over, setting(settle_s=0.2))
+    gw, shop = parcels(tmp_path, monkeypatch, over, setting(settle_s=60))
     shop.shipment, shop.writes = dict(TOO_LATE), writes
     shop.says = (lambda: asyncio.sleep(5)) if over == "mcp" else httpx.ReadTimeout("slow")
     assert (await ask(gw)).status in (502, 504)
     assert "lookup_order" not in shop.calls
-    await asyncio.sleep(0.2)
+    later(monkeypatch, 61)
     await gw.reconcile()
     assert results(gw) == [("not_committed", writes, writes)]
 
