@@ -85,6 +85,11 @@ def only_accepted(payload: dict[str, Any]) -> bool:
     return _outcome_unknown(payload) and payload["upstream"].get("status") is not None
 
 
+def _asked(payload: dict[str, Any]) -> bool:
+    """The tool answered with a question and did nothing yet (ADR-0069)."""
+    return bool((payload.get("upstream") or {}).get("asked"))
+
+
 def _decision_problem(span_status: str, payload: dict[str, Any]) -> str | None:
     decision, mode = payload.get("decision"), payload.get("mode")
     if span_status == "blocked" and (decision == "ALLOW" or mode != "enforce"):
@@ -104,6 +109,8 @@ def _outcome_problem(span_status: str, payload: dict[str, Any]) -> str | None:
     upstream = payload.get("upstream") or {}
     if upstream.get("tool_error"):
         return "the agent reports the call completed; the tool reported an error"
+    if upstream.get("asked"):
+        return "the agent reports the call completed; the tool asked a question and got no answer to it"
     status = upstream.get("status")
     if status is None:
         return "the agent reports the call completed; the tool never answered the gateway"
@@ -310,6 +317,47 @@ def _mcp_client_spans(spans: list[dict[str, Any]]) -> dict[str, list[str]]:
     return out
 
 
+def _answer_of(
+    r: dict[str, Any],
+    answers: dict[str, list[dict[str, Any]]],
+    used: set[tuple[str | None, int]],
+    sid: str,
+    call_id: Any,
+    span_of: dict[str, str],
+) -> dict[str, Any] | None:
+    """The receipt of the call that brought the answer to the question in `r`, unless the agent has traced
+    that one as a tool call of its own."""
+    if not _asked(r["payload"]):
+        return None
+    for c in answers.get(str(r["payload"].get("receipt_id")), ()):
+        ctx = c["payload"].get("context") or {}
+        whose = {span_of.get(str(ctx.get(k))) for k in ("tool_call_id", "span_id")} - {None}
+        if _key(c) not in used and (
+            not whose or sid in whose or str(ctx.get("tool_call_id")) == str(call_id)
+        ):
+            return c
+    return None
+
+
+def _round(r: dict[str, Any]) -> dict[str, Any]:
+    p = r["payload"]
+    return {
+        "tool": p.get("tool"),
+        "seq": r["seq"],
+        "receipt_id": str(p.get("receipt_id") or ""),
+        "decision": p.get("decision"),
+        "mode": p.get("mode"),
+        "enforced": bool(p.get("enforced")),
+        "reason": p.get("reason"),
+        "sub": p.get("sub"),
+        "attestation": r.get("attestation"),
+        "unknown": False,
+        "key_id": p.get("key_id"),
+        "asked": True,
+        "problem": None,
+    }
+
+
 def _key(r: dict[str, Any]) -> tuple[str | None, int]:
     return r.get("gateway"), r["seq"]
 
@@ -434,10 +482,21 @@ def match_receipts(
 
     mcp_children = _mcp_client_spans(spans)
     folded = {child for children in mcp_children.values() for child in children}
+    # a question of the tool and the call that brings its answer are one call to the agent
+    answers: dict[str, list[dict[str, Any]]] = {}
+    for c in calls:
+        if c["payload"].get("answers"):
+            answers.setdefault(str(c["payload"]["answers"]), []).append(c)
     tool_spans = sorted(
         (s for s in spans if s.get("kind") == "tool" and str(s.get("span_id")) not in folded),
         key=lambda s: str(s.get("start_time") or ""),
     )
+    span_of: dict[str, str] = {}  # what a receipt can name of a tool span -> the span
+    for s in tool_spans:
+        sid = str(s.get("span_id"))
+        span_of |= dict.fromkeys((sid, *mcp_children.get(sid, ())), sid)
+        if named_so := (s.get("attributes") or {}).get("gen_ai.tool.call.id"):
+            span_of.setdefault(str(named_so), sid)
     agents = Agents(spans)
     ran_in = {r.tool: r for r in agents.subs if r.tool}
     known = {str(c["payload"].get("tool")) for c in calls} | ev.enforced_tools | (signed or set())
@@ -489,6 +548,10 @@ def match_receipts(
             continue
         used.add(_key(r))
         p = r["payload"]
+        while (nxt := _answer_of(r, answers, used, sid, call_id, span_of)) is not None:
+            ev.rows.append({**_round(r), "span_id": sid, "span_status": status})
+            used.add(_key(nxt))
+            r, p = nxt, nxt["payload"]
         row = {
             "span_id": sid,
             "tool": p.get("tool"),
@@ -507,6 +570,7 @@ def match_receipts(
             "half_done": str(p.get("receipt_id")) in half_done,
             "key_id": p.get("key_id"),
             "problem": None,
+            **({"asked": True} if _asked(p) else {}),
         }
         found: list[tuple[str, str]] = []
         if p.get("tool") != tool:
@@ -565,6 +629,9 @@ def match_receipts(
     for r in calls:
         if _key(r) not in used:
             p = r["payload"]
+            if _asked(p) and str(p.get("receipt_id")) in answers:
+                ev.rows.append({**_round(r), "span_id": None})  # the one that brings the answer is looked at
+                continue
             if _outcome_unknown(p) and not reconciled.get(str(p.get("receipt_id"))):
                 ev.awaiting_reconcile += 1
             ev.rows.append(
@@ -585,6 +652,7 @@ def match_receipts(
                     "half_done": str(p.get("receipt_id")) in half_done,
                     "key_id": p.get("key_id"),
                     "problem": "no span",
+                    **({"asked": True} if _asked(p) else {}),
                 }
             )
             problem(

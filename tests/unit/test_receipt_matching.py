@@ -819,3 +819,105 @@ def test_a_tool_of_the_gateway_is_no_agent_whatever_ran_in_it():
     alone[-1]["parent_span_id"] = "a" * 16
     ev = match_receipts(TRACE, alone, {}, receipts, verified_seq=4)
     assert [p["tool"] for p in ev.problems] == ["ask_refunds"]
+
+
+# ------------------------------------------------------------------ a tool that asks first (ADR-0069)
+
+FOLDERS = {"team": "ops"}
+
+
+def asking(seq, span_id, answers=None, asked=True, args=FOLDERS, decision="ALLOW", **kw):
+    r = call(seq, span_id, "delete_folders", args, decision=decision, **kw)
+    r["payload"] |= {
+        "receipt_id": f"r-{seq}",
+        "upstream": {"status": 200, **({"asked": True} if asked else {})},
+    }
+    if answers:
+        r["payload"]["answers"] = f"r-{answers}"
+    return r
+
+
+def test_a_question_and_its_answer_are_one_call_of_the_agent():
+    """Two questions and the answer to the second: three calls at the gateway, one in the trace."""
+    spans = [span("1" * 16, "delete_folders", FOLDERS)]
+    receipts = [asking(1, "1" * 16), asking(2, "1" * 16, 1), asking(3, "1" * 16, 2, asked=False), close(4, 3)]
+    ev = match_receipts(TRACE, spans, {}, receipts)
+    assert ev.result().status == "PASS" and ev.matched and ev.calls_seen()["complete"]
+    assert [(r["seq"], r.get("asked", False), r["span_id"]) for r in ev.rows] == [
+        (1, True, "1" * 16),
+        (2, True, "1" * 16),
+        (3, False, "1" * 16),
+    ]
+
+
+def test_nor_when_each_round_has_a_span_of_its_own_under_the_tools_span():
+    parent, one, two = (
+        span("1" * 16, "delete_folders", FOLDERS, call_id=False),
+        *(
+            {**span(i * 16, "x", {}, call_id=False), "kind": "client", "parent_span_id": "1" * 16}
+            for i in "23"
+        ),
+    )
+    for s in (one, two):
+        s["name"], s["attributes"] = "tools/call delete_folders", {"mcp.method.name": "tools/call"}
+    receipts = [asking(1, "2" * 16), asking(2, "3" * 16, 1, asked=False), close(3, 2)]
+    ev = match_receipts(TRACE, [parent, one, two], {}, receipts)
+    assert ev.problems == [] and ev.result().status == "PASS"
+
+
+def test_an_agent_that_says_done_while_the_tool_still_asks():
+    """Nobody answered, and nothing was done."""
+    spans = [span("1" * 16, "delete_folders", FOLDERS)]
+    ev = match_receipts(TRACE, spans, {}, [asking(1, "1" * 16), close(2, 1)])
+    assert [p["kind"] for p in ev.problems] == ["outcome_differs"] and ev.result().status == "FAIL"
+    assert (
+        match_receipts(
+            TRACE,
+            [span("1" * 16, "delete_folders", FOLDERS, "failed")],
+            {},
+            [asking(1, "1" * 16), close(2, 1)],
+        ).problems
+        == []
+    )
+
+
+def test_the_answer_that_was_refused_is_what_counts():
+    spans = [span("1" * 16, "delete_folders", FOLDERS)]
+    late = asking(2, "1" * 16, 1, asked=False, decision="BLOCK")
+    ev = match_receipts(TRACE, spans, {}, [asking(1, "1" * 16), late, close(3, 2)])
+    assert [p["kind"] for p in ev.problems] == ["decision_differs"]
+
+
+def test_an_agent_that_traces_the_answer_as_a_call_of_its_own():
+    """Then each span has its receipt, and the first one is not completed."""
+    spans = [span("1" * 16, "delete_folders", FOLDERS, "failed"), span("2" * 16, "delete_folders", FOLDERS)]
+    receipts = [asking(1, "1" * 16), asking(2, "2" * 16, 1, asked=False), close(3, 2)]
+    ev = match_receipts(TRACE, spans, {}, receipts)
+    assert ev.problems == [] and [r["seq"] for r in ev.rows] == [1, 2]
+
+
+def test_a_hidden_call_is_found_once_and_with_the_one_that_did_it():
+    receipts = [asking(1, "9" * 16), asking(2, "9" * 16, 1, asked=False), close(3, 2)]
+    ev = match_receipts(TRACE, [], {}, receipts)
+    assert [(p["kind"], p["seq"]) for p in ev.problems] == [("receipt_without_span", 2)]
+
+
+def test_nor_is_the_answer_taken_from_a_call_whose_client_span_it_names():
+    """The gateway sees the span of the request, and that one lies under the second tool span."""
+    tools = [
+        span("1" * 16, "delete_folders", FOLDERS, "failed", call_id=False),
+        span("2" * 16, "delete_folders", FOLDERS, call_id=False),
+    ]
+    sent = [
+        {
+            **span(s * 16, "x", {}, call_id=False),
+            "kind": "client",
+            "parent_span_id": parent * 16,
+            "name": "tools/call delete_folders",
+            "attributes": {"mcp.method.name": "tools/call"},
+        }
+        for s, parent in (("3", "1"), ("4", "2"))
+    ]
+    receipts = [asking(1, "3" * 16), asking(2, "4" * 16, 1, asked=False), close(3, 2)]
+    ev = match_receipts(TRACE, [*tools, *sent], {}, receipts)
+    assert ev.problems == [] and [(r["seq"], r["span_id"]) for r in ev.rows] == [(1, "1" * 16), (2, "2" * 16)]

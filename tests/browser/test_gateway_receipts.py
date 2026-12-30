@@ -358,3 +358,59 @@ def test_an_execution_says_that_a_call_was_half_done(admin_page, api, worker):
     if folder := os.environ.get("AGENTREL_SHOTS"):
         refund.scroll_into_view_if_needed()
         page.screenshot(path=Path(folder) / "half-done-execution.png")
+
+
+def test_a_question_and_its_answer_read_as_what_they_are(admin_page, client, api):
+    """An archive that asks before it deletes (ADR-0069): two calls with ALLOW, and only the second did it."""
+    _agent(api)
+    key = Ed25519PrivateKey.generate()
+    reg = api.post("/gateways", {"name": "gw-office", "agent": "pay-agent", "keys": [_key_in(key)]})
+    chain = rc.ReceiptChain("gw-office", "gw-pay/1", key)
+    asked = chain.call(_call(tool="delete_folders", upstream={"status": 200, "asked": True}))
+    first = rc.open_envelope(asked, {"gw-pay/1": key.public_key()}).payload["receipt_id"]
+    done = chain.call(_call(tool="delete_folders", answers=first))
+    out = api_for(client, reg["api_key"]).post("/tool-receipts", {"envelopes": [asked, done]})
+    assert [x["status"] for x in out["results"]] == ["accepted", "accepted"]
+
+    page = admin_page
+    page.goto(f"/gateways/{reg['id']}")
+    rows = page.get_by_role("row").filter(has_text="delete_folders")
+    expect(rows).to_have_count(2)
+    newer, older = rows.first, rows.last
+    expect(older).to_contain_text("asked first, nothing done yet")
+    expect(older).not_to_contain_text("answers a question")
+    expect(newer).to_contain_text("answers a question")
+    expect(newer.get_by_title(f"receipt {first}")).to_be_visible()
+    if folder := os.environ.get("AGENTREL_SHOTS"):
+        older.scroll_into_view_if_needed()
+        page.screenshot(path=Path(folder) / "asked-gateway.png")
+
+
+def test_an_execution_shows_the_question_beside_the_call_that_did_it(admin_page, api, worker):
+    from agentrel_api.core.db import session_scope
+    from agentrel_api.modules.evaluations import service
+    from agentrel_api.modules.evaluations.models import ScenarioExecution
+
+    from tests.integration.test_receipt_evidence import _run, _setup
+    from tests.support.demo import register_demo_gateway
+
+    suite = _setup(api)
+    register_demo_gateway(api, service.adapter_transport)
+    run, d = _run(api, worker, suite["id"])
+    with session_scope() as db:  # as `match_receipts` writes the rounds of one call
+        e = db.get(ScenarioExecution, UUID(str(d["id"])))
+        receipts = e.output["receipts"]
+        (row,) = [r for r in receipts["rows"] if r["tool"] == "execute_refund"]
+        rows = [*receipts["rows"], {**row, "asked": True, "seq": 0, "attestation": None}]
+        e.output = {**e.output, "receipts": {**receipts, "rows": rows}}
+
+    page = admin_page
+    page.goto(f"/runs/{run['id']}?execution={d['id']}")
+    table = page.get_by_role("table").filter(has_text="Gateway decision")
+    refund = table.get_by_role("row").filter(has_text="execute_refund")
+    expect(refund).to_have_count(2)
+    expect(refund.first).to_contain_text("asked first, nothing done yet")
+    expect(refund.last).not_to_contain_text("asked first")
+    if folder := os.environ.get("AGENTREL_SHOTS"):
+        refund.first.scroll_into_view_if_needed()
+        page.screenshot(path=Path(folder) / "asked-execution.png")
