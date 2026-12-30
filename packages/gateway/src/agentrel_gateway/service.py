@@ -179,6 +179,9 @@ _UPSTREAM_ERRORS = {
 _WITH_ITS_TEXT = {code: said for _, code, said in (_UPSTREAM_ERRORS["auth"], _UPSTREAM_ERRORS["protocol"])}
 TEXT_HELD = "its own text is not passed on, it is not established whose record it is about"
 
+# instead of an answer that the tool's own record contradicts (ADR-0067)
+CONTRADICTED = "the tool's own answer is not passed on: the record that it writes does not show what it says"
+
 
 class TooLarge(httpx.HTTPError):
     """The upstream answered with more than `max_response_bytes`: only its status is known."""
@@ -1415,6 +1418,8 @@ class ToolGateway:
             done.answer.status = status if outcome == "committed" else 422
         elif done.result is not None and outcome != "committed":
             done.result = done.result.model_copy(update={"is_error": True})
+        if said and looked.first is not None and looked.first.shows is False:
+            _take_back(done)
         if once and outcome == "committed":
             session.carried_out[once] = True
         elif once and outcome == "not_committed" and not session.carried_out.get(once):
@@ -2888,6 +2893,17 @@ def _in_plain_codes(done: Outcome, says: Literal["done", "failed", "open"]) -> O
     if says == "open":
         done.open, done.note = True, SAY_NOT_SHOWN
     return done
+
+
+def _take_back(done: Outcome) -> None:
+    """The record that the tool itself writes does not show what its answer says, so the answer is not passed
+    on. With both before it a model went by the answer (docs/research/first-record.md). The note says which
+    record was read, and the receipt has the digest of what the tool said."""
+    if done.answer is not None:
+        done.answer = _error(done.answer.status, "not_done", CONTRADICTED)
+    elif done.result is not None:
+        text = types.TextContent(type="text", text=CONTRADICTED)
+        done.result = types.CallToolResult(content=[text], is_error=True)
 
 
 def _at(facts: dict[str, Any], keys: list[str]) -> Any:

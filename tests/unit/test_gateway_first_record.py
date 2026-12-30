@@ -9,9 +9,10 @@ import httpx
 import pytest
 from agentrel_gateway import ToolGateway, load_config
 from agentrel_gateway.config import ConfigError
-from agentrel_gateway.service import ATTESTATION_HEADER, SAY_FIRST, FirstRead, say_record
+from agentrel_gateway.mcp_server import to_result
+from agentrel_gateway.service import ATTESTATION_HEADER, CONTRADICTED, SAY_FIRST, FirstRead, say_record
 
-from tests.unit.parcels import NEW, OLD, SHIPMENT, Http, ask, looks, over_mcp, parcels, signed, words
+from tests.unit.parcels import KEY, NEW, OLD, SHIPMENT, Http, ask, looks, over_mcp, parcels, signed, words
 from tests.unit.test_gateway import run
 
 BOTH = pytest.mark.parametrize("over", ["http", "mcp"])
@@ -49,6 +50,10 @@ def results(gw: ToolGateway) -> list[tuple[str, bool, Any]]:
         (p["outcome"], bool(p.get("half_done")), (p.get("first_record") or {"shows": "-"})["shows"])
         for p in found
     ]
+
+
+def body(a: Any) -> str:
+    return a.body.decode()
 
 
 def started_again(folder, shop) -> ToolGateway:
@@ -93,6 +98,10 @@ async def test_what_the_first_record_says_counts(tmp_path, monkeypatch, over, to
     assert words(a) == f"{RULED_OUT} {said if claimed else not_said} Making it again does not help."
     assert a.status == (422 if over == "http" else 200)
     shows = {"changed": True, "not changed": False, "down": None}[record]
+    # what the record contradicts is not passed on, and everything else is, as the tool said it
+    passed_on = CONTRADICTED not in body(a) and (NEW in body(a) or tool == "says nothing")
+    assert passed_on is not (claimed and record == "not changed")
+    assert NEW not in body(a) or passed_on
     assert results(gw) == [("not_committed", claimed if shows is None else shows, shows)]
 
     (p,) = [p for p in signed(gw) if p.get("kind") == "reconcile"]
@@ -153,6 +162,27 @@ async def test_without_the_setting_nothing_is_read_and_nothing_is_signed_about_i
     assert "so it is half done" in words(await ask(gw)) and "lookup_order" not in shop.calls
     assert results(gw) == [("not_committed", True, "-")]
     assert not any("first_record" in p for p in signed(gw))
+
+
+@BOTH
+@run
+async def test_an_agent_on_mcp_gets_only_what_the_record_shows(tmp_path, monkeypatch, over):
+    """Through the gateway's own MCP server, as an agent's model sees it. Nothing of the answer is left,
+    and nothing in its structured part either."""
+    gw, shop = parcels(tmp_path, monkeypatch, over, setting(settle_s=60))
+    shop.says, shop.shipment, shop.writes = says(), dict(TOO_LATE), False
+    out = await gw.invoke(
+        "change_address",
+        {"order_id": "O-1", "address": NEW},
+        {"authorization": f"Bearer {KEY}", "x-session-id": "s"},
+    )
+    got = to_result(out)
+    texts = [c.text for c in got.content]
+    assert got.is_error and NEW not in str(got)
+    assert CONTRADICTED in texts[0] and texts[1].startswith(READ) and len(texts) == 2
+    # what the tool said can still be proved
+    (call,) = [p for p in signed(gw) if p.get("kind") == "call"]
+    assert call["upstream"]["result_digest"].startswith("sha256:")
 
 
 # ------------------------------------------------------------------ what counts as read
