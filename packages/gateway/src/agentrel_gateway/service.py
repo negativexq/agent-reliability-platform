@@ -646,7 +646,7 @@ class ToolGateway:
                 by_any_answer.append(name)
                 if record is not None and not said:
                     unread.append(name)
-            elif record is not None and record.follows and not said:
+            elif record is not None and not said:
                 by_its_answer.append(name)
         self.work_not_shown = {"tools": sorted(by_any_answer), "not_labelled": sorted(not_labelled)}
         if by_any_answer:
@@ -1133,7 +1133,7 @@ class ToolGateway:
             "approval": [*rule.approval.when, *rule.approval.when_any] if rule.approval else [],
         }.get(kind, [])
         out = set()
-        for f in {c.fact for c in compared if c.fact in had and arg in ("", c.arg)}:
+        for f in {c.fact for c in compared if c.fact in had and arg in ("", c.about)}:
             new = _at(now, place(f, args) or [])
             if new is not _NOTHING and new != had[f]:
                 out |= {s.tool for path, s in self.config.facts.items() if _under(path, f)}

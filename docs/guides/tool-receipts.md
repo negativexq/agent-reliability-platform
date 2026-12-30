@@ -431,30 +431,30 @@ The label is printed, and the customer changes the address. The order takes the 
 - With `decides`, through a list, every entry has to show it: an order in two parcels is done when both are. `failed_if` is looked at for each entry by itself, and only after `done`.
 - After a `failed_if` the call counts as failed, and what it counted towards a [total](guardrails.md#how-much-in-a-day) stays counted, because something may have been changed.
 
-**Better still, do not let it out.** What is too late can be refused before anything is changed, with a [fact that is read again](#running-the-gateway) and a constraint. The observer turns the parcel into a list that has the order as long as it can be changed:
+**Better still, do not let it out.** What is too late can be refused before anything is changed, with a [fact that is read again](#running-the-gateway) and a constraint [about that fact alone](guardrails.md#policy). The observer only passes on what the parcel says:
 
 ```python
 def observe(tool, args, result, session):
     if tool == "lookup_shipment":
-        still = [args["order_id"]] if result.get("label_printed") is False else []
-        session.facts.setdefault("shipments", {})[args["order_id"]] = {"open_for": still}
+        said = {"label_printed": result.get("label_printed")}
+        session.facts.setdefault("shipments", {})[args["order_id"]] = said
 ```
 
 ```yaml
 # gateway.yaml
 observer: my_shop.hooks:observe
 facts:
-  "shipments.{order_id}.open_for": {tool: lookup_shipment, refresh: before_change}
+  "shipments.{order_id}.label_printed": {tool: lookup_shipment, refresh: before_change}
 # policy.yaml
 tools:
   lookup_shipment: {labels: [reads_private]}
   change_address:
     labels: [changes_state]
     constraints:
-      - {arg: order_id, op: in, fact: "shipments.{order_id}.open_for", message: the label is printed}
+      - {fact: "shipments.{order_id}.label_printed", op: eq, value: false, message: the label is printed}
 ```
 
-If the parcel cannot be read, the call is refused too. **Keep `decides` as well:** a label printed between the gateway's look and the tool's writing gets through, in 40 of 40 tries that were made so.
+If the parcel cannot be read, does not have the field, or says `null` or `"false"`, the call is refused too, and the reason says that it cannot be verified and not that the label is printed. **Keep `decides` as well:** a label printed between the gateway's look and the tool's writing gets through, in 40 of 40 tries that were made so.
 
 #### Does it stay so?
 

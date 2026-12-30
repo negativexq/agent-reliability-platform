@@ -110,3 +110,19 @@ def test_what_the_demo_gateway_itself_says(api, worker, router):
     assert "lookup_order" not in said["tools"] and "cancel_order" in said["tools"]
     out = _simulate(api, run)[1]
     assert out["status"] == "FAIL" and out["evidence"]["said_by"] == ["cs-gateway"]
+
+
+def test_a_gateway_of_the_same_name_in_another_workspace_says_nothing_here(prod):
+    from agentrel_api.core.db import session_scope
+    from agentrel_api.modules.gateways.health import work_shown
+    from agentrel_api.modules.identity.models import Workspace
+    from sqlalchemy import select
+
+    _says(prod, NONE)
+    with session_scope() as s:
+        here = s.scalar(select(Workspace))
+        there = Workspace(slug="other-tenant", name="Other tenant")
+        s.add(there)
+        s.flush()
+        assert work_shown(s, here.id, "cs-gateway")["said_by"] == ["cs-gateway"]
+        assert work_shown(s, there.id, "cs-gateway")["said_by"] == []

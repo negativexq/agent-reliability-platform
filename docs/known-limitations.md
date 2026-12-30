@@ -18,12 +18,15 @@ Stated plainly so nobody mistakes them for features.
 - **Agent contracts are v0** (ADR-0022). Two tools of one demo agent are contracted
   (`execute_refund`, `cancel_order`), both on orders. The world is written in the demo
   backend's fixture format, and the phrases are templates the deterministic demo planner
-  parses. Adversarial, fault and LLM cases stay hand-written. The policy cannot put a
-  condition on a fact alone, such as "only an order that has not shipped". The policy
+  parses. Adversarial, fault and LLM cases stay hand-written. A condition
+  about a fact alone gets a case only for a field of the record, and not in an `approval` (ADR-0065). The policy
   mutants and contract trace mutation on the demo leave no survivor.
 - **The tool gateway** (ADR-0021; frozen from 2026-12-09 to 2026-12-22). Not done: attestation over MCP. The receipt rules have invariant tests over
   generated executions (`test_receipt_invariants.py`), from a seeded generator rather than a
   property-testing library, so they do not shrink a failure to its smallest case.
+- **A condition about a fact alone is as good as its observer** (ADR-0065). It compares what the observer has written with a fixed
+  value, and not two facts with each other. Dates are texts and cannot be compared with `lt`: let the observer write a number or a yes
+  or no. What changes between the gateway's look and the tool's writing gets through, as with every fact.
 - **A user is only verified with a token** ([ADR-0034](adr/0034-who-a-tool-call-is-for.md)). Without one a
   receipt repeats what the agent said and says `verified: false`. An agent can leave the token out unless
   the policy asks for it (`subject: verified`). Without `subject.proof`, whoever holds a token and the

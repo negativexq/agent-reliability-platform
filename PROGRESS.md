@@ -1380,7 +1380,7 @@ Results:
 - in trace mutation, all 16 `cancel_order` mutants that apply are killed by their own control
   except the same `__nin` limit.
 
-The format cannot put a condition on a fact alone ("only an order that has not shipped").
+The format could not put a condition on a fact alone ("only an order that has not shipped") until ADR-0065.
 That is recorded in ADR-0022.
 
 Invariant tests over the gateway's receipt rules (ADR-0021's next step) generate 3,000
@@ -1861,6 +1861,10 @@ the gateway said and signed "done" in 20 of 20 such calls. `decides: true` lets 
 **Does it stay so?** ([ADR-0064](docs/adr/0064-does-it-stay-so.md), [guide](docs/guides/tool-receipts.md#does-it-stay-so)). Two races were left after "done": an older call whose answer was lost arrives late, and another system writes the old value back. While an earlier call that wants something else in the same record is open, the agent now hears that it is not
 certain yet. With `look_again_s` the record is read once more later; if the work is gone, a receipt says so and the finding `no_longer_done` goes to a person. Played in 133 orders of events with the gateway itself: 27 went wrong unnoticed before, none now. The price: in 31 orders the agent hears less than "done" although it stayed. Tried with a bank account, a mailing list, sessions,
 an order and a meeting. 39 of 39 planted faults are caught. No migration, no model call. Copies of one gateway do not tell each other.
+
+**What counts as done is visible** ([ADR-0065](docs/adr/0065-what-counts-as-done-is-visible.md), [guide](docs/guides/tool-receipts.md#tools-without-a-proof)). Three gaps that were left. The gateway says at its start which records it will not read once the answer shows the work. The console names the tools for which any good answer counts as done, and a release
+policy can refuse them with `evidence.require_work_shown`; "none" and "not said" stay two answers. And a rule can be about a fact alone, "only while the label is not printed" (`fact`, `op`, `value` without `arg`): not known, `null` and another kind of value never let a call go, and the reason does not say "printed" when nobody said so.
+With it 40 of 40 calls with a printed label were refused before anything was changed, 40 of 40 without one were done, and of 40 printed in between none was called done. 41 faults were planted: five of them needed new tests, and three led to code that was not needed. Migration 0064. **Update the platform before the gateways.** No model call.
 
 ## Next recommended step
 

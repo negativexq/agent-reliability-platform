@@ -38,7 +38,19 @@ VALUES = [0, 5, 5.0, "5", "5.0", -3, 7.25, "007", "5e0", "", "a", "A", True, Fal
 NUMBERS = [0, 5, 5.5, -3, 100, "7", 0.0001]
 
 
+def about_a_fact(r: random.Random) -> dict:
+    """A condition without an argument. `flag` is there to be compared with true and false."""
+    op = r.choice(["eq", "eq", "ne", "in", "not_in", "lt", "gte", "all_in", "not_all_in"])
+    fact = r.choice(["o.{id}.l", "names"] if op.endswith("all_in") else [*SINGLE, "o.{id}.flag", "names"])
+    if op.endswith("in"):
+        return {"fact": fact, "op": op, "value": r.sample(VALUES, r.randint(1, 8))}
+    value = r.choice(NUMBERS if op in ("lt", "gte") else [*VALUES, True, False])
+    return {"fact": fact, "op": op, "value": value}
+
+
 def some_condition(r: random.Random, odd: bool) -> dict:
+    if r.random() < 0.15:
+        return about_a_fact(r)
     if r.random() < 0.15:  # about a list, which is always the same argument
         c = {"arg": "many", "op": r.choice(["all_in", "not_all_in"])}
         if r.random() < 0.5:
@@ -93,7 +105,9 @@ def some_policy(r: random.Random, odd: bool = False) -> dict:
             if r.random() < 0.6:
                 some = [some_condition(r, odd) for _ in range(r.randint(1, 3))]
                 t["approval"]["when_any"] = some
-                t["approval"]["bind"] = sorted({*t["approval"]["bind"], *(c["arg"] for c in some)})
+                t["approval"]["bind"] = sorted({*t["approval"]["bind"], *(c.get("arg", "id") for c in some)})
+            if any("arg" not in c for c in t["approval"]["when"]):
+                t["approval"]["bind"] = sorted({*t["approval"]["bind"], "id"})
         if r.random() < 0.4:  # a condition may leave out an argument only where no other name gets in
             t["arguments"] = closed
             for c in [
@@ -102,7 +116,8 @@ def some_policy(r: random.Random, odd: bool = False) -> dict:
                 *t.get("approval", {}).get("when", []),
                 *t.get("approval", {}).get("when_any", []),
             ]:
-                c["if_given"] = r.random() < 0.6
+                if "arg" in c:
+                    c["if_given"] = r.random() < 0.6
         tools[name] = t
     policy = {"id": "p", "tools": tools, "default_tool_action": r.choice(["BLOCK", "ESCALATE"])}
     if r.random() < 0.7:
@@ -131,6 +146,7 @@ def some_call(r: random.Random, e: GuardrailEngine, values=VALUES, lists=None):
         some = [r.sample(VALUES, r.choice([1, 1, 2, 3])), r.sample(known[0], 1) if known[0] else []]
         args["many"] = r.choice([*some, *some, [], None, "a", ["a", None], [["a"]], [{"a": 1}]])
     order = {"n": r.choice([*NUMBERS, None]), "t": r.choice(values), "l": r.choice(known)}
+    order |= {"flag": r.choice([True, False, False, None, "false", 0])}
     order |= {"tenant": r.choice(["acme", "acme", "other", None]), "owner": r.choice(["7", 7, "8"])}
     facts = {"o": {"1": order}, "limit": r.choice(NUMBERS), "names": r.choice([*known, "a"])}
     ctx = ExecutionContext(
@@ -195,7 +211,7 @@ def cases(seed: int, policies: int = 60, calls: int = 40, **kw):
 
 def test_both_engines_decide_alike():
     outcomes, rules = Counter(), set()
-    for e, text, parsed, call in cases(1, policies=250):
+    for e, text, parsed, call in cases(1, policies=300):
         d, cedar, request = both(e, parsed, *call)
         assert cedar == d.outcome, f"{d}\n{call}\n{request['context']}\n{text}"
         outcomes[d.outcome] += 1
@@ -253,6 +269,29 @@ def test_the_demo_policy_decides_alike_in_both():
     assert set(seen) == {"ALLOW", "BLOCK", "ESCALATE", "REQUIRE_APPROVAL"}
 
 
+def test_a_condition_about_a_fact_alone_is_the_same_in_both_for_every_kind_of_value():
+    """Each operator with each value the policy may have and each thing the record may say."""
+    single = [True, False, 0, 1, "1", "true", "", "x"]
+    lists = [[], [True], [True, False], ["x"], [1, "x"], [True, "x"]]
+    said = [*single, *lists, None, {"a": 1}, [None], [["x"]], "absent"]
+    decided = Counter()
+    for op in ("eq", "ne", "lt", "lte", "gt", "gte", "in", "not_in", "all_in", "not_all_in"):
+        fits = [v for v in single if op in ("eq", "ne") or cd.number(v) is not None]
+        for value in [x for x in lists if x] if op.endswith("in") else fits:
+            rule = {"fact": "o.{id}.f", "op": op, "value": value}
+            e = GuardrailEngine(
+                load_policy({"id": "p", "tools": {"t": {"authentication": "none", "constraints": [rule]}}})
+            )
+            parsed = cedarpy.PolicySet.from_str(cd.export(e.policy))
+            for known in said:
+                facts = {} if known == "absent" else {"o": {"1": {"f": known}}}
+                ctx = ExecutionContext(session="s", facts=facts)
+                d, cedar, _ = both(e, parsed, "t", {"id": "1"}, ctx, SessionState())
+                assert cedar == d.outcome, (rule, known, d)
+                decided[d.outcome] += 1
+    assert min(decided.values()) > 80, decided
+
+
 # ------------------------------------------------------------------------- a broken translation
 
 
@@ -301,6 +340,11 @@ FULL = {
                 {"arg": "c", "op": "lt", "value": 100},
                 {"arg": "i", "op": "in", "value": ["known"], "if_given": True},
                 {"arg": "to", "op": "all_in", "fact": "names"},
+                {"fact": "o.{id}.printed", "op": "eq", "value": False},
+                {"fact": "o.{id}.state", "op": "ne", "value": "sent"},
+                {"fact": "o.{id}.held", "op": "ne", "value": True},
+                {"fact": "o.{id}.weight", "op": "lte", "value": 30},
+                {"fact": "o.{id}.marks", "op": "all_in", "value": ["fragile", "gift"]},
             ],
             "rate_limit": {"max": 2},
             "idempotency": {"key_arg": "key"},
@@ -308,10 +352,12 @@ FULL = {
                 {"arg": "e", "op": "gt", "value": 50},
                 {"arg": "j", "op": "eq", "value": "h", "if_given": True},
                 {"arg": "f", "op": "eq", "value": "h"},
+                {"fact": "o.{id}.lane", "op": "in", "value": ["customs", "police"]},
             ],
             "approval": {
-                "bind": ["g", "h"],
+                "bind": ["g", "h", "id"],
                 "when": [
+                    {"fact": "o.{id}.rooms", "op": "not_all_in", "value": ["sea"]},
                     {"arg": "g", "op": "gte", "fact": "limit"},
                     {"arg": "m", "op": "ne", "value": "x", "if_given": True},
                     {"arg": "cc", "op": "not_all_in", "value": ["ann", "bob"]},
@@ -325,7 +371,8 @@ FULL = {
 def full_requests(e: GuardrailEngine) -> list[tuple[dict, str]]:
     """What the engine says to a call that is allowed, to one that needs an approval and to one that a
     person decides, and to everything one step away from each."""
-    order = {"n": 500, "tenant": "acme", "owner": "7"}
+    order = {"n": 500, "tenant": "acme", "owner": "7", "printed": False, "state": "open", "held": False}
+    order |= {"weight": 30, "marks": ["gift"], "lane": "road", "rooms": ["sea", "yard"]}
     good = {
         "id": "1",
         "a": 5,
@@ -357,6 +404,13 @@ def full_requests(e: GuardrailEngine) -> list[tuple[dict, str]]:
     contexts += [{"facts": {"o": {"1": order}, **{k: v for k, v in more.items() if k != x}}} for x in more]
     contexts += [{"facts": {"o": {"1": order}, **more, "names": x}} for x in ([], None, "ann")]
     contexts += [{"facts": {"o": {"1": {**order, "n": None}}, **more}}]
+    said = {"printed": [True, "false", 0], "state": ["sent", True, 3], "held": [True, "true", "no"]}
+    said |= {"weight": [30.0001, 31, "30", "x"], "marks": [["gift", "wet"], [], "gift", [True], ["wet"]]}
+    said |= {"lane": ["customs", True], "rooms": [["sea"], ["yard"], [], [True], [True, "sea"]]}
+    for field, values in said.items():
+        contexts += [{"facts": {"o": {"1": {**order, field: v}}, **more}} for v in (*values, None)]
+        lacking = {k: v for k, v in order.items() if k != field}
+        contexts.append({"facts": {"o": {"1": lacking}, **more}})
     for t in ("unknown", ""):
         contexts.append({"tenant": t, "facts": {"o": {"1": {**order, "tenant": t}}, **more}})
     now = datetime.now(UTC).timestamp()
@@ -384,8 +438,11 @@ def full_requests(e: GuardrailEngine) -> list[tuple[dict, str]]:
                 ctx = ExecutionContext(**{**who, **changed})
                 d = e.check_tool("t", args, ctx, copy_of(state))
                 asked = [(ctx, d)]
-                for status in ("APPROVED", "REQUESTED", "REJECTED") if d.approval_request else ():
-                    approval = {"status": status, "binding_digest": d.approval_request["binding_digest"]}
+                # also where it cannot be told whether a person has to decide: an approval does not help then
+                unsure = d.outcome == "BLOCK" and (d.rule or "").startswith("approval")
+                wanted = d.approval_request or (unsure and e.approval_request("t", args, ctx, risky=False))
+                for status in ("APPROVED", "REQUESTED", "REJECTED") if wanted else ():
+                    approval = {"status": status, "binding_digest": wanted["binding_digest"]}
                     ctx = ExecutionContext(**{**who, **changed}, approval={"id": "ap", **approval})
                     asked.append((ctx, e.check_tool("t", args, ctx, copy_of(state))))
                 for ctx, d in asked:

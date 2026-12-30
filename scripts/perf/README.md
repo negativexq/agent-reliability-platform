@@ -318,7 +318,8 @@ five ways to set the gateway up. It starts the shop and the gateway itself, need
 uv run python scripts/perf/label_check.py
 ```
 
-Results: [ADR-0063](../../docs/adr/0063-the-record-the-next-step-reads.md).
+Results: [ADR-0063](../../docs/adr/0063-the-record-the-next-step-reads.md), and with the condition about the label alone
+[ADR-0065](../../docs/adr/0065-what-counts-as-done-is-visible.md).
 
 `change_orders.py` plays two changes of one record in all 133 orders in which things can happen around them, and counts
 how often a call is told or signed as done while the parcel goes elsewhere. No database, no model, 15 seconds:
