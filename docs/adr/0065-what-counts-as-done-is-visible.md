@@ -59,9 +59,7 @@ The digest of a policy without such a condition stays what it was, so approvals,
 
 ## Tried
 
-No model was called.
-
-The shop of ADR-0063 again, with the new condition in place of the observer's list (`scripts/perf/label_check.py`, setting 5), 20 tries for each of the tool's two answers:
+Without a model first. The shop of ADR-0063 again, with the new condition in place of the observer's list (`scripts/perf/label_check.py`, setting 5), 20 tries for each of the tool's two answers:
 
 | Label | The agent hears | Order and parcel differ |
 |---|---|---|
@@ -74,12 +72,16 @@ Median per call: 9 ms with the look before and after, 4 ms for a refusal.
 **111 new tests**, the gateway's over HTTP and MCP. For the condition: the label is `true`, `false`, `null`, missing, `"false"` or `0`; the record answers 503, 404, a list or HTML, or not in time; the label is printed between two calls; and an account under a legal hold is not removed, which has no order and no
 amount. The Cedar export decides as the engine does for every operator with every kind of value on both sides. **41 faults planted in the code of all three parts, one at a time.** 32 were caught at once. Of the other nine, five got a test, three were in code that was not needed and is gone, and one changes nothing.
 
-Not tried: with a real model, with a real shipping system, and with a policy that somebody else wrote.
+**With a real model** ([report](../research/fact-alone-model.md), 80 conversations): with a printed label and no rule all 10 customers were left to believe that the parcel follows, with the rule none of 10. When the record could not be read, 20 of 20 heard that it cannot be verified, and none a reason that nobody had given. When the label was printed in between, nobody
+heard "done", but 4 of 10 never heard why: `failed_if` has no `message`.
+
+Not tried: with a real shipping system, and with a policy that somebody else wrote.
 
 ## What it does not do
 
 - **It compares a fact with a fixed value.** Not two facts with each other, and no dates: a date is a text. The observer can write a number or a yes or no.
 - **The observer is still needed.** The gateway does not know where in an answer a fact is. It is two lines now and decides nothing.
 - **A label printed between the look and the writing gets through.** Only the shop itself can close that. With `decides` nobody is told "done".
+- **When the record rules the work out afterwards, the agent is not told why.** The gateway knows which field it was. A `message` for `failed_if`, as a constraint has, is on the list.
 - **The log and the page name what is set up, not whether it is right.** A record that decides and is the wrong one is in neither list.
 - An older gateway, platform or CLI does not load a policy with such a condition: `arg` is missing for it. Update them first.

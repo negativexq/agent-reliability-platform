@@ -235,6 +235,7 @@ Sessions/SSO, retention, load tests, backup/restore, on-prem guide.
 - [x] Look again some time after "done": another system may have written the old value back (`look_again_s`, ADR-0064)
 - [x] The console and a release name the tools whose every good answer counts as done ([ADR-0065](../adr/0065-what-counts-as-done-is-visible.md))
 - [x] A rule about a fact alone, "only while the label is not printed", in constraints, escalations and approvals (ADR-0065)
+- [ ] `failed_if` says why, with a `message` as a constraint has: with a real model 4 of 10 customers never heard the reason ([measured](../research/fact-alone-model.md#what-our-gateway-did-not-say))
 - [ ] Copies of one gateway tell each other which changes are open and which are done, so that a change through another copy is no alarm (ADR-0064). It is not only about needless alarms: a call that is open at another copy is not known here either, so "done" can be said too early, and the other call can still arrive and replace it
 - [ ] A ready-made check that the agent says it is an AI
 - [ ] One file for an auditor: which version ran when, what it was allowed, who approved it and what happened

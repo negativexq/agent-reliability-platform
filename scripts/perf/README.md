@@ -323,7 +323,7 @@ Results: [ADR-0063](../../docs/adr/0063-the-record-the-next-step-reads.md), and 
 
 `fact_alone_model.py` asks a real model for the same change, and for the deletion of a folder that may be under a legal
 hold, while a rule about the record stops the call, and writes down what the customer hears. `--stand-in` costs nothing.
-[Plan](../../docs/research/fact-alone-model-plan.md):
+[Plan](../../docs/research/fact-alone-model-plan.md), [results](../../docs/research/fact-alone-model.md):
 
 ```bash
 uv run python scripts/perf/fact_alone_model.py --stand-in --out /tmp/rehearsal.md
