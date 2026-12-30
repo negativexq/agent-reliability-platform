@@ -1318,6 +1318,8 @@ class ToolGateway:
         if outcome is None:
             return
         done.note = SAY_RECORD[outcome]
+        if outcome == "ruled_out" and (why := self._why_too_late(entry["tool"])):
+            done.note += f" The reason: {why.rstrip('.')}."
         if outcome in ("undecided", "contested"):
             return
         done.open = False
@@ -1329,6 +1331,12 @@ class ToolGateway:
             session.carried_out[once] = True
         elif once and outcome == "not_committed" and not session.carried_out.get(once):
             session.carried_out.pop(once, None)  # not carried out: it may be tried again
+
+    def _why_too_late(self, tool: str) -> str:
+        """What the configuration says about the field that rules the work out."""
+        called = self._spec(tool)
+        status = called.reconcile.status if called and called.reconcile else None
+        return status.failed_if.message if status and status.failed_if else ""
 
     async def _reconcile_one(self, entry: dict[str, Any], within: float | None = None) -> Found | None:
         """Looks one call up and signs what became of it, if that is decided. `within`: seconds for the

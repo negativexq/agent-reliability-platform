@@ -41,7 +41,7 @@ When the label is printed between the look and the change, the agent gets: "the 
 - **The reason was missing, so some were given another one.** Four first replies say that the order is "already packed". It is, and nobody had said that this was why. Two looked at the parcel by themselves and gave the real reason, four more did so when they were asked, and four customers never heard it.
 - **"May have changed something else" was not enough.** Two customers were told that the order still has the old address, although the tool's own answer, just above that sentence, showed the new one. Three more replies say that the change "didn't go through", which is true of the parcel and not of the order.
 
-A `constraint` has a `message` that says why. `failed_if` has none, so the gateway knows which field stopped the work and keeps it to itself. The fix would be the same for both: whoever writes the rule says why. It is [on the list](../product/backlog.md) and not built.
+A `constraint` has a `message` that says why. `failed_if` had none, so the gateway knew which field stopped the work and kept it to itself. **It takes one now** ([how](../guides/tool-receipts.md#what-the-answer-shows-when-the-work-is-done)), built after this measurement. What a model says with it has not been measured.
 
 ## What to take along
 

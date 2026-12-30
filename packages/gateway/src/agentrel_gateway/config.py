@@ -10,7 +10,7 @@ from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 _ENV = re.compile(r"^env:([A-Z_][A-Z0-9_]*)$")
 Name = Annotated[str, Field(pattern=r"^[A-Za-z0-9._-]{1,64}$")]
@@ -134,6 +134,19 @@ class FailedIf(_Strict):
 
     field: str = Field(min_length=1)
     one_of: list[str] = Field(min_length=1)
+    # why it is too late, for the agent to pass on: the gateway sees the field, and not what it means. Without
+    # it the agent hears only that the record rules the work out, and may give a reason of its own
+    message: str = Field(default="", max_length=300)
+
+    @field_validator("message")
+    @classmethod
+    def _goes_in_a_header(cls, v: str) -> str:
+        if not (v.isascii() and v.isprintable()):
+            raise ValueError(
+                "the agent gets it in an HTTP header: one line of plain ASCII. A model says it in the "
+                "language of the conversation by itself"
+            )
+        return v.strip()
 
 
 class LookupStatus(_Strict):
