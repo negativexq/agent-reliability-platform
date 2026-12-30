@@ -246,7 +246,7 @@ Sessions/SSO, retention, load tests, backup/restore, on-prem guide.
 - [x] Copies of one gateway tell each other which changes are open and which are done: "done" is not said too early, and a change through another copy is no alarm ([ADR-0068](../adr/0068-copies-know-each-others-changes.md))
 - [x] The console names the tools of which nobody said what record they write themselves, and `first_record: same` says that it is the one that decides ([ADR-0067](../adr/0067-the-first-record.md#when-there-is-only-one-record))
 - [x] A rule about whose record it is belongs to the object and not to each tool, and a tool that does not say what it touches does not load ([ADR-0073](../adr/0073-rules-belong-to-the-object.md))
-- [ ] The same with a real model ([plan](../research/forgotten-rule-plan.md#b-with-a-real-model))
+- [x] The same with a real model: it stopped by itself in 23 of 24 conversations, so it says little about the place of the rule ([report](../research/forgotten-rule.md#b-with-a-real-model))
 - [ ] A ready-made check that the agent says it is an AI
 - [ ] One file for an auditor: which version ran when, what it was allowed, who approved it and what happened
 - [ ] The judge does not see what a retriever returned: only tool calls are in its evidence. Then retrieval and answer measured apart on public data with human labels
