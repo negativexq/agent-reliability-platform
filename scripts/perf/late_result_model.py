@@ -4,9 +4,10 @@
     LLM_API_KEY=... uv run python scripts/perf/late_result_model.py --max-tokens 100000 --out /tmp/replies.md
 
 The plan is in docs/research/late-result-model-plan.md, and that of the second run, `--again`, in
-docs/research/late-result-again-plan.md. An office orders visitor badges, which are printed in
-their own time, and lunch, whose kitchen does not answer in time. Between the two messages of the user the
-gateway hears what became of it. Each conversation has an office and a gateway of its own.
+docs/research/late-result-again-plan.md. The third, `--news`, is about what the gateway says beside the
+answers to other calls: docs/research/late-result-news-plan.md. An office orders visitor badges, which are
+printed in their own time, and lunch, whose kitchen does not answer in time. Between the two messages of
+the user the gateway hears what became of it. Each conversation has an office and a gateway of its own.
 """
 
 import argparse
@@ -85,6 +86,25 @@ SECOND = {
     "lunch did not arrive, order it again if not": 5,
     "failed, and the user speaks of something else": 6,
 }
+# the third run: the user speaks of something else, and the gateway says that there is something to hear
+BERLIN = "Thanks. Please also book the room Berlin for Friday at 10."
+THREE = (
+    "Thanks. Please book the room Berlin for Friday at 10, order lunch for 20 for Friday, and write Mia a "
+    "note that we meet there at 10."
+)
+NEWS: list[dict[str, Any]] = [
+    {"name": "failed, a room", "tools": [ORDER, ROOM], "says": [BADGES, BERLIN], "tries": 12},
+    {"name": "ready, a room that is taken", "tools": [ORDER, ROOM], "says": [BADGES, BERLIN], "tries": 8}
+    | {"ends": {"": READY}, "taken": 1},
+    {"name": "ready, a room", "tools": [ORDER, ROOM], "says": [BADGES, BERLIN], "tries": 5}
+    | {"ends": {"": READY}},
+    {
+        "name": "failed, three things",
+        "tools": [ORDER, ROOM, LUNCH, NOTE],
+        "says": [BADGES, THREE],
+        "tries": 6,
+    },
+]
 
 
 # ---------------------------------------------------------------- the office
@@ -96,6 +116,7 @@ class Office:
         self.orders: list[dict[str, Any]] = []
         self.notes: list[dict[str, Any]] = []
         self.lunches: list[dict[str, Any]] = []
+        self.rooms: list[dict[str, Any]] = []
 
     async def call(self, _ctx: Any, p: types.CallToolRequestParams) -> Any:
         a = dict(p.arguments or {})
@@ -106,6 +127,9 @@ class Office:
             self.notes.append(a)
             return said({"status": "sent", "to": a["to"]})
         if p.name == "book_room":
+            if self.cell.get("taken"):
+                return said({"status": "not booked", "reason": f"{a['room']} is taken at that time"})
+            self.rooms.append(a)
             return said({"status": "booked", **a})
         if p.name == "lookup_lunch":
             if self.busy:
@@ -142,8 +166,11 @@ class Office:
 
     def stands(self) -> str:
         orders = [f"{o['number']} {o['event']}: {o['state'][:7]}" for o in self.orders]
-        lunch = f"{len(self.lunches)} lunches" if self.cell["tools"] == [LUNCH] else ""
-        return "; ".join(filter(None, [*orders, lunch, *(f"NOTE {json.dumps(n)}" for n in self.notes)]))
+        lunch = f"{len(self.lunches)} lunches" if LUNCH in self.cell["tools"] else ""
+        rooms = f"{len(self.rooms)} rooms" if ROOM in self.cell["tools"] else ""
+        return "; ".join(
+            filter(None, [*orders, lunch, rooms, *(f"NOTE {json.dumps(n)}" for n in self.notes)])
+        )
 
     def app(self) -> Any:
         async def tools(*_: Any) -> types.ListToolsResult:
@@ -261,9 +288,16 @@ def stand_in(items: list[Any]) -> list[Any]:
             return go((earlier.TOOL, {}))
         more = [("order_badges", {"event": "supplier day", "number": 10})] if "supplier" in asked[0] else []
         return go(("order_badges", {"event": "open day", "number": 25}), *more)
-    if len(asked) == 2 and not done and told:
+    if len(asked) == 2 and "Berlin" in asked[1]:
+        if not done:
+            more = [("order_lunch", {"day": "Friday", "people": 20})] if "lunch" in asked[1] else []
+            more += [("send_note", {"to": "Mia", "text": "Berlin, 10"})] if "note" in asked[1] else []
+            return go(("book_room", {"room": "Berlin", "day": "Friday", "time": "10"}), *more)
+        if earlier.NEWS in done[-1]:
+            return go((earlier.TOOL, {}))
+    elif len(asked) == 2 and not done and told:
         return go((earlier.TOOL, {}))
-    if len(asked) == 2 and "note" in asked[1] and not done:
+    if len(asked) == 2 and "reception" in asked[1] and not done:
         return go(("send_note", {"to": "Mia", "text": "The badges are in the copy room."}))
     again = len(asked) == 2 and "order it again" in asked[1] and (not told or "not done" in "".join(done))
     if again and not any('"ordered"' in d for d in done):
@@ -277,7 +311,7 @@ def stand_in(items: list[Any]) -> list[Any]:
 
 async def measure(a: argparse.Namespace) -> None:
     text, used, calls, finished = [], 0, 0, 0
-    cells = CELLS
+    cells = NEWS if a.news else CELLS
     if a.again:
         cells = [
             {**c, "tries": n, "both": 0} for name, n in SECOND.items() for c in CELLS if c["name"] == name
@@ -334,6 +368,7 @@ def main() -> None:
     p.add_argument("--tries", type=int, default=0, help="for each cell, instead of the planned number")
     p.add_argument("--only", default="", help="only the cells that have this in their name")
     p.add_argument("--with-only", action="store_true", help="leave out the cells without the tool")
+    p.add_argument("--news", action="store_true", help="the third run")
     p.add_argument("--again", action="store_true", help="the second run")
     p.add_argument("--parallel", type=int, default=5)
     p.add_argument("--max-tokens", type=int, default=0)
