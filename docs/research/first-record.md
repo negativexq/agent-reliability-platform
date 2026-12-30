@@ -42,7 +42,7 @@ In brackets the 95% interval. Chance alone would make a difference like that in 
 
 `first_record` stays as it is: it is much better than the tool's word, and costs one read, only when the work was not done.
 
-It does not close the gap for the model. The agent still gets the tool's answer with "20" in it, and a sentence beside it that contradicts it. Whether it helps to say it in another way, or to keep an answer from the agent that the record contradicts, was not tried.
+It does not close the gap for the model. The agent still gets the tool's answer with "20" in it, and a sentence beside it that contradicts it. Since then the gateway keeps an answer from the agent that the record contradicts. Whether that helps is not in this report ([plan](held-back-plan.md)).
 
 The receipt and the finding do not depend on what the model makes of it. In the second column no call was called half done, in the third all ten.
 

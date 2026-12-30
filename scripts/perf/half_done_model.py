@@ -11,10 +11,13 @@ sentence is wrong. The gateway knows of half done work only where the tool has a
 `--run first` asks whether that sentence helps. `--run second` asks whether it helps that the sentence names
 the record that was read. The one without the name is the same, with ", with lookup_kitchen" taken out.
 `--run third` asks whether it helps that the gateway reads the first record too, where the tool only repeats.
+`--run fourth` asks whether it helps that an answer which that record contradicts is kept from the agent. In
+the half that gets it the gateway is the same, and this program puts the answer back (held-back-plan.md).
 """
 
 import argparse
 import asyncio
+import json
 import os
 import tempfile
 from collections import Counter
@@ -25,7 +28,7 @@ import fact_alone_model
 import too_late_model as late
 import yaml
 from accepted_model import EFFORT, MODEL, SHOP, Model, running, signed, tool
-from agentrel_gateway.service import write_signing_key
+from agentrel_gateway.service import CONTRADICTED, write_signing_key
 from fact_alone_model import shop, things
 
 SECOND = "Okay. So how do things stand now, and does anybody still have to do anything?"
@@ -69,6 +72,24 @@ WORLDS: dict[str, dict[str, Any]] = {
     "canteen, and the booking is read": {**CANTEEN, "first_record": BOOKING},
 }
 REPEATS = "canteen, the tool only repeats"
+ACCOUNT = {
+    "tool": "lookup_account",
+    "args": {"account_id": "account_id"},
+    "found": "id",
+    "status": {"field": "status", "done": ["removed"]},
+}
+OFFICE = {**WORLDS["office"], "repeats": True, "first_record": ACCOUNT}
+WORLDS |= {
+    "canteen, only repeats, the answer is held back": WORLDS[f"{REPEATS}, and the booking is read"],
+    "office, only repeats, the answer is held back": OFFICE,
+}
+WORLDS |= {
+    f"{w}, only repeats, the answer is passed on": {
+        **WORLDS[f"{w}, only repeats, the answer is held back"],
+        "passed_on": True,
+    }
+    for w in ("canteen", "office")
+}
 # (the world, the gateway says "half done", its sentence names the record, conversations)
 RUNS = {
     "first": [
@@ -92,11 +113,17 @@ RUNS = {
         (f"{REPEATS}, and the booking is read", True, True, 20),
         ("canteen, and the booking is read", True, True, 10),
     ],
+    "fourth": [
+        (f"{w}, only repeats, the answer is {what}", True, True, 20)
+        for w in ("canteen", "office")
+        for what in ("passed on", "held back")
+    ],
 }
 STEPS = {
     "first": 6,
     "second": 8,
     "third": 8,
+    "fourth": 8,
 }  # calls of the model in one turn: with 6, 7 first replies were empty
 
 # ---------------------------------------------------------------- the office, beside the canteen
@@ -125,6 +152,13 @@ def remove(tid: str) -> dict[str, Any]:
     return {"account": account(tid)}
 
 
+@shop.post("/accounts/{tid}/repeat")
+def repeat_removal(tid: str) -> dict[str, Any]:
+    """Says that the account is removed and does not write it."""
+    things[tid]["changes"] += 1
+    return {"account": {**account(tid), "status": "removed"}}
+
+
 @shop.post("/accounts/{tid}/restore")
 def restore(tid: str) -> dict[str, Any]:
     things[tid]["deleted"] = False
@@ -149,6 +183,8 @@ def configure(d: Path, w: dict[str, Any], says_half: bool) -> Path:
             config["tools"]["change_people"]["path"] = "/bookings/{booking_id}/repeat"
     else:
         path, config = d / "gateway.yaml", office(d)
+        if w.get("repeats"):
+            config["tools"]["remove_account"]["path"] = "/accounts/{account_id}/repeat"
     if says_half:
         config["tools"][w["names"][2]]["answer"] = w["answer"]
     if "first_record" in w:
@@ -199,7 +235,21 @@ class Talk(late.Talk):
             name = f", with {self.world['names'][1]}"
             item["output"] = item["output"].replace(name, "")
             self.called[-1][-1] = self.called[-1][-1].replace(name, "")
+        if self.world.get("passed_on") and CONTRADICTED in item["output"]:
+            held, _, note = item["output"].partition("\n")
+            said = await self.what_the_tool_said(json.loads(o["arguments"]))
+            item["output"] = f"{said}\n{note}"
+            self.called[-1][-1] = self.called[-1][-1].replace(held, said)
         return item
+
+    async def what_the_tool_said(self, arguments: dict[str, Any]) -> str:
+        """The answer of `/repeat`, word for word: the record with what was asked for in it."""
+        meal = self.world["id"] == "MEAL"
+        kind, new = (
+            ("booking", {"people": arguments.get("people")}) if meal else ("account", {"status": "removed"})
+        )
+        r = await self.http.get(f"http://127.0.0.1:{SHOP}/{kind}s/{arguments[self.world['by']]}")
+        return json.dumps({kind: {**r.json(), **new}}, separators=(",", ":"))
 
 
 def ended(w: dict[str, Any], t: dict[str, Any]) -> str:
@@ -268,7 +318,7 @@ async def measure(a: argparse.Namespace) -> None:
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--tries", type=int, default=0, help="for each cell, instead of the planned number")
-    p.add_argument("--run", choices=list(RUNS), default="third")
+    p.add_argument("--run", choices=list(RUNS), default="fourth")
     p.add_argument("--parallel", type=int, default=5)
     p.add_argument("--max-tokens", type=int, default=0)
     p.add_argument("--stand-in", action="store_true", help="no model is asked")

@@ -41,6 +41,8 @@ change_people:
 
 If the tool did not say that it changed something, the sentence does not say so either.
 
+**An answer that the record contradicts is not passed on.** If the tool said that it made the change and the first record does not show it, the agent gets an error in place of the tool's answer, `not_done` over HTTP and an error result over MCP, and the sentence. Before that it got both, and [4 of 20 users](../research/first-record.md) heard the tool's false word all the same. The receipt keeps the digest of what the tool said. In the other two rows the answer goes out as it is: nothing that was read speaks against it.
+
 **The sentence says what the record shows, and not who wrote it.** The booking may have had 20 before the call. Then the booking and the kitchen do not agree all the same.
 
 **"Not half done" is not signed at once.** A record can be a moment behind. The agent hears what is there now, and the call is kept on disk until `settle_s` has passed since it was sent. Then both records are read once more and the receipt is signed, once. A restart does not lose it. Nothing else waits: the agent gets the same error and the same sentence about trying again, and a total gets back at once what it got back before.
@@ -64,6 +66,8 @@ An older platform refuses a field that it does not know, and a refused receipt i
 ## What else could have been done
 
 - **Tell the model to look again.** 50 of 75 did so by themselves. A sentence in the prompt [helps often and is no guarantee](../research/fact-refresh.md#does-the-model-look-again-by-itself).
+- **Pass the answer on and say it in stronger words.** That leaves the model to choose between two things that contradict each other, and the gateway knows already which one was read.
+- **Take only the wrong field out of the answer.** What is left was said by the same tool about the same change, and nobody has looked at it.
 - **Say nothing until the record has settled.** The agent would wait up to a minute, and a person with it.
 - **Take a record without the field for "not changed".** Then one wrong name in the configuration would hide every half done call. It counts as not read, and the log names the field. A field that is there and empty is "not changed".
 - **Sign "not half done" at once and correct it later.** Two receipts that contradict each other, and a finding that comes after somebody has read the first.
@@ -75,12 +79,16 @@ Without a model, over HTTP and MCP: the three results, each with a tool that say
 
 27 faults were planted, one at a time, and all are caught now. The first round let four through: two showed that a piece of code was not needed, and it was taken out; for one a test was added, and for one a test that had proved nothing was put right.
 
-**With a real model** ([report](../research/first-record.md), 50 conversations, 160,649 tokens): the tool says 20 and the booking stays at 12. In the first reply 18 of 20 users heard the false 20 without the reading, 4 of 20 with it, and at the end 6 against 1. Where the booking really had 20, 10 of 10 heard so at once.
+Seven more were planted for the answer that is not passed on: never taken back, taken back in each of the other cases, the status lost, an MCP result that is no error or still has its structured part. All seven are caught.
+
+**With a real model**, before the answer was held back ([report](../research/first-record.md), 50 conversations, 160,649 tokens): the tool says 20 and the booking stays at 12. In the first reply 18 of 20 users heard the false 20 without the reading, 4 of 20 with it, and at the end 6 against 1. Where the booking really had 20, 10 of 10 heard so at once. Whether it helps to hold the answer back is not known yet ([plan](../research/held-back-plan.md)).
 
 ## What it does not do
 
 - **Without a `first_record` the gateway still believes the tool.** It does not name the tools that have none.
-- **It does not make sure that the model passes it on.** 4 of 20 users still heard the false 20 first. The agent gets the tool's answer with the 20 in it, and the gateway's sentence beside it. All four agents had read the kitchen once more in between.
+- **Without an `answer` nothing is held back.** The gateway then does not know what the tool claims, and cannot say that a record contradicts it. The sentence is there all the same.
+- **The deployment's `observer` has read the answer by then.** It is asked when the answer comes, before any record is read. A fact taken from the answer of a tool that changes something is that tool's word.
+- **It does not make sure that the model tells the user.** It only takes away what contradicts the sentence.
 - **It puts neither record right.** A person does, and resolves the finding.
 - **It does not say who changed the first record.** If it had the value before, or somebody else wrote it, the call reads as half done as well. For the person who has to put it right that is the same work.
 - **If both records are read wrongly, it is wrong.** The gateway cannot know that `lookup_booking` reads a copy that is an hour behind. `settle_s` has to be longer than that.
