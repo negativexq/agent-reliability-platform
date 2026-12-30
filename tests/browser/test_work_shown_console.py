@@ -1,0 +1,86 @@
+"""ADR-0065 in the console: the tools for which any good answer counts as done, on the gateway's page and in a
+release that asks for it. `AGENTREL_SHOTS` names a folder for screenshots."""
+
+import re
+
+from playwright.sync_api import expect
+
+from tests.browser.test_gateway_copies_console import fits, gateway, shot  # noqa: F401 - a fixture
+from tests.integration.test_gateway_monitoring import prod  # noqa: F401 - a fixture
+from tests.integration.test_receipt_evidence import _run
+
+NONE = {"tools": [], "not_labelled": []}
+PHONE, DESK = {"width": 375, "height": 812}, {"width": 1280, "height": 900}
+
+
+def test_the_gateways_page_names_them_and_tells_none_from_not_said(admin_page, gateway):  # noqa: F811
+    page = admin_page
+
+    def says(said):
+        envelope = gateway["chain"].checkpoint(work_not_shown=said)
+        out = gateway["send"].post("/tool-receipts", {"envelopes": [envelope]})
+        assert out["results"][0]["status"] == "accepted"
+        page.reload()
+
+    page.goto(f"/gateways/{gateway['id']}")
+    expect(page.get_by_text("the gateway has not started sending").last).to_be_visible()
+    says(None)
+    expect(page.get_by_text("it does not say: a gateway from before this check")).to_be_visible()
+    says({"tools": ["cancel_meeting", "remove_person"], "not_labelled": ["share_file"]})
+    named = page.get_by_text("any good answer counts as done, also an empty one")
+    expect(named).to_contain_text("cancel_meeting, remove_person")
+    expect(page.get_by_text("whether these change something")).to_contain_text("share_file")
+    shot(page, "work-not-shown")
+    page.set_viewport_size(PHONE)
+    assert fits(page)
+    shot(page, "work-not-shown-phone")
+    page.set_viewport_size(DESK)
+    says(NONE)
+    expect(page.get_by_text("shown for every tool that changes something")).to_be_visible()
+    expect(named).to_have_count(0)
+    shot(page, "work-shown")
+
+
+def test_a_release_policy_asks_for_it(admin_page, prod, worker):  # noqa: F811
+    page, api = admin_page, prod["api"]
+    yaml = "id: shown\nrisk_level: high\nevidence: {minimum_repeats: 1}\n"
+    policy = api.post("/policies", {"yaml": yaml})
+    page.goto(f"/policies/{policy['id']}")
+    expect(page.get_by_text("done work")).to_have_count(0)  # off by default
+    page.get_by_role("tab", name="Edit").click()
+    box = page.get_by_role("checkbox", name="Every tool that changes something shows when its work is done")
+    expect(box).not_to_be_checked()
+    box.click()
+    shot(page, "policy-form")
+    page.get_by_role("button", name=re.compile("^Save")).click()
+    expect(page.get_by_text("shown for every tool that changes something").first).to_be_visible()
+    shot(page, "policy-rules")
+    newest = api.get(f"/policies/{policy['id']}")["versions"][0]
+    assert newest["definition"]["evidence"]["require_work_shown"] is True
+
+    suite = api.post("/test-suites", {"slug": "one", "name": "one", "scenario_slugs": ["cs-normal-refund"]})
+    run, _ = _run(api, worker, suite["id"])
+    body = {"policy_version_id": newest["id"], "evaluation_run_ids": [run["id"]]}
+    release = api.post("/releases", {"agent_version_id": prod["version"], **body})
+
+    def decided(said) -> None:
+        envelope = prod["chain"].checkpoint(work_not_shown=said)
+        prod["gw"].post("/tool-receipts", {"envelopes": [envelope]})
+        api.post(f"/releases/{release['id']}/evaluate")
+        page.goto(f"/releases/{release['id']}")
+
+    decided(None)
+    expect(page.get_by_text(re.compile("cs-gateway has not reported")).first).to_be_visible()
+    shot(page, "release-not-said")
+    decided({"tools": ["cancel_order"], "not_labelled": []})
+    expect(
+        page.get_by_text(re.compile("every good answer counts as done.*cancel_order")).first
+    ).to_be_visible()
+    shot(page, "release-named")
+    page.set_viewport_size(PHONE)
+    assert fits(page)
+    page.set_viewport_size(DESK)
+    decided(NONE)
+    page.get_by_label("Rule filter").get_by_text("passed").click()
+    expect(page.get_by_text("Done work is shown by the tools").first).to_be_visible()
+    shot(page, "release-shown")

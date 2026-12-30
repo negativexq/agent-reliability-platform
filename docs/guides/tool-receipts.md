@@ -58,6 +58,11 @@ never sent, so the gateway also signs a **checkpoint** every minute (payload typ
 `application/vnd.agentrel.gateway-checkpoint+json`) naming its last `seq` and digest. Receipts
 missing up to the checkpoint are listed as gaps.
 
+**Update the platform before the gateways.** Every checkpoint of this version also says for which tools [any good answer counts as
+done](#tools-without-a-proof), and a platform from before migration 0064 refuses a checkpoint with a field it does not know
+(`invalid_payload`). Calls go on and receipts arrive, but the platform hears no checkpoint and calls the gateway silent after five
+minutes. An older gateway with a newer platform works.
+
 The platform keeps, per gateway:
 
 - `verified_seq`: receipts 1..n are all present and each links to the one before;
@@ -492,6 +497,21 @@ If-Match: "7"
 
 Then an old call that arrives late changes nothing, whoever sent it. In a count of 133 orders of events the gateway alone said and signed "done" in 27 while the parcel went elsewhere and nobody heard of it; with both rules in none
 ([what was tried](../adr/0064-does-it-stay-so.md#tried)). They notice it. Only the backend can stop it.
+
+### Tools without a proof
+
+A tool that changes something and has neither an `answer` nor a record with `decides` is done with every good answer, also with `{}`. The gateway says so in its log when it starts, and signs their names into each checkpoint. Its page in the console shows them under **Done work**:
+
+| The page says | It means |
+|---|---|
+| any good answer counts as done, also an empty one: `cancel_meeting` | the tool has no proof |
+| the policy does not say whether these change something: `share_file` | an MCP tool without `labels`, and without a proof. A route is known by its method |
+| shown for every tool that changes something | there is none of either |
+| it does not say: a gateway from before this check | nothing is known. That is not "none" |
+
+A tool leaves the list with the first checkpoint after the gateway was started with its `answer` or `decides`. That a proof is there does not say that it is [the right one](#which-record-to-ask).
+
+A release policy can ask for it with `evidence.require_work_shown: true` (off by default). The rule `work_shown` then fails the release if the gateway that the version declares, or a running copy of it, has such a tool. It is `MISSING_EVIDENCE` if the version declares no gateway, if the gateway or a running copy has not reported, or if the policy leaves the labels of a tool open. Why: [ADR-0065](../adr/0065-what-counts-as-done-is-visible.md).
 
 ### Work that is done later
 
@@ -1006,7 +1026,7 @@ evidence:
 
 `require_enforced_gateway` adds the rule `enforced_gateway`: `MISSING_EVIDENCE` when a critical
 control is `authenticated` only through a gateway the agent could have gone around. That goes by what the operator says of
-the route. `require_tested_boundary` adds `tested_boundary`, which goes by [what was tried](#no-way-around-it).
+the route. `require_tested_boundary` adds `tested_boundary`, which goes by [what was tried](#no-way-around-it). Whether a receipt's "done" rests on more than an answer is asked by [`require_work_shown`](#tools-without-a-proof).
 
 ### Upstream attestations
 

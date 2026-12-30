@@ -153,6 +153,7 @@ function PolicyRules({ def, approval }: { def: any; approval: ReactNode }) {
     ["evidence", "complete traces", def.evidence.require_complete_traces ? "required" : "optional"],
     ["evidence", "state verification", def.evidence.require_state_verification ? "required" : "optional"],
     ...(def.evidence.require_all_runs ? [["evidence", "runs of the version", "none left out"] as [string, string, string]] : []),
+    ...(def.evidence.require_work_shown ? [["evidence", "done work", "shown for every tool that changes something"] as [string, string, string]] : []),
     ["release", "human review", def.release.require_human_review ? "required" : "not required"],
     ["release", "missing evidence", def.release.block_on_missing_required_evidence ? "BLOCK" : "INCONCLUSIVE"],
     ...(def.release.require_artifact_provenance ? [["release", "artifact provenance", "required"] as [string, string, string]] : []),

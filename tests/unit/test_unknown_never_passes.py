@@ -436,6 +436,19 @@ RULES = {
             }
         },
     ),
+    "work_shown": (
+        {"evidence": {"require_work_shown": True}},
+        {},
+        {
+            "work_shown": {
+                "gateway": "gw",
+                "said_by": ["gw"],
+                "silent": [],
+                "tools": ["remove_person"],
+                "not_labelled": [],
+            }
+        },
+    ),
     "complete_traces": ({}, {"traces_complete": False}, {}),
     "state_verification": ({"evidence": {"require_state_verification": True}}, {"state_verified": False}, {}),
     "max_task_success_drop": (

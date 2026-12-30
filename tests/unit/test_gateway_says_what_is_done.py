@@ -1,7 +1,10 @@
 """What the gateway says at its start about the tools whose work it cannot tell apart from an answer: which
 record is not read, and for which tools any good answer is a yes (docs/adr/0065). Each over HTTP and MCP."""
 
+import asyncio
+
 import pytest
+from agentrel_guardrails import receipts as rc
 from parcels import SHIPMENT, looks, parcels
 
 ORDER = {"answer": {"field": "order.address", "done": ["{address}"]}}
@@ -90,3 +93,51 @@ def test_a_record_that_says_it_with_its_http_status(tmp_path, monkeypatch, caplo
 def test_a_route_without_labels_is_known_by_its_method(tmp_path, monkeypatch, caplog, change):
     parcels(tmp_path, monkeypatch, "http", {"change_address": change}, {"change_address": {"labels": None}})
     assert sum(map(len, lines(caplog))) == 1
+
+
+# ------------------------------------------------------------------ what the platform is told
+
+
+def told(gw):
+    """What the gateway's next checkpoint says about it, as the platform reads it."""
+    assert asyncio.run(gw.checkpoint())
+    last = [r for r in gw.spool.pending(100)[0] if r.kind == "checkpoint"][-1]
+    opened = rc.open_envelope(last.envelope, {"parcels-gw/1": gw.chain.key.public_key()})
+    assert opened.model.work_not_shown is not None
+    return opened.model.work_not_shown.model_dump()
+
+
+@both
+def test_every_checkpoint_names_the_tools_until_they_are_put_right(tmp_path, monkeypatch, over):
+    """Also when there is none left: an empty list says something, a list that is not there does not."""
+    first, _ = parcels(tmp_path, monkeypatch, over, {"change_address": {"reconcile": SHIPMENT}})
+    assert told(first) == {"tools": ["change_address", "remove_person"], "not_labelled": []}
+    assert told(first)["tools"]  # not only in the first one
+    decided, _ = parcels(tmp_path, monkeypatch, over, {"change_address": {"reconcile": looks()}})
+    assert told(decided)["tools"] == ["remove_person"]
+    both_right, _ = parcels(tmp_path, monkeypatch, over, {"change_address": {"reconcile": looks()}, **QUIET})
+    assert told(both_right) == {"tools": [], "not_labelled": []}
+
+
+def test_a_tool_whose_answer_shows_it_is_not_named_whatever_its_record_does(tmp_path, monkeypatch):
+    """The trap of the wrong record is a line in the log. In the list are those without any proof."""
+    gw, _ = parcels(
+        tmp_path, monkeypatch, "http", {"change_address": {**ORDER, "reconcile": SHIPMENT}, **QUIET}
+    )
+    assert told(gw)["tools"] == []
+
+
+def test_an_mcp_tool_without_labels_is_not_known_to_change_something(tmp_path, monkeypatch):
+    """Neither a yes nor a no. A route's method says it; and once a tool shows when its work is done, nobody
+    has to know."""
+    none = {t: {"labels": None} for t in ("change_address", "remove_person", "lookup_badges")}
+    over_mcp, _ = parcels(tmp_path / "mcp", monkeypatch, "mcp", {"change_address": ORDER}, none)
+    assert told(over_mcp) == {"tools": [], "not_labelled": ["lookup_badges", "remove_person"]}
+    over_http, _ = parcels(tmp_path / "http", monkeypatch, "http", {"change_address": ORDER}, none)
+    assert told(over_http) == {"tools": ["remove_person"], "not_labelled": []}
+
+
+def test_a_gateway_from_before_it_says_nothing(tmp_path, monkeypatch):
+    gw, _ = parcels(tmp_path, monkeypatch)
+    old = rc.open_envelope(gw.chain.checkpoint(), {"parcels-gw/1": gw.chain.key.public_key()})
+    assert old.model.work_not_shown is None and "work_not_shown" not in old.payload

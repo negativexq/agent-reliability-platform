@@ -59,6 +59,9 @@ class Gateway(IdMixin, CreatedMixin, Base):
     # the totals of its policy and how much of each is used, by the last checkpoint: [`receipts.TotalHeld`]
     # (ADR-0059)
     totals: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, server_default="[]")
+    # the tools for which any good answer counts as done, by the last checkpoint: `receipts.WorkNotShown`,
+    # with empty lists when there are none. NULL: the gateway does not say (ADR-0065)
+    work_not_shown: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
 
 
 class AgentStop(IdMixin, CreatedMixin, Base):

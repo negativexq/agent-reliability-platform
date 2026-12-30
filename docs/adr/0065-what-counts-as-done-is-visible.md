@@ -24,3 +24,12 @@ None of the three is a wrong decision of the gateway. In each, a person has set 
 
 A tool is in one line at most. Nothing about the calls changes. It is a line and not an error, because an answer can be enough: a tool that returns the row it wrote, and the next step reads that row. The same goes for `refresh: never` with facts.
 A GET route is in neither line: it has no work to do, and `answer` and `decides` are refused for it.
+
+**2. The platform is told which tools have no proof.** Every checkpoint carries `work_not_shown` with two lists: `tools`, which change something and have neither `answer` nor a record that decides, and `not_labelled`, MCP tools without a proof of which the policy does not say whether they change something.
+
+- **An empty list is sent too.** "There is none" and "nobody said" are different answers, and only the first is good news. On the platform the column is `NULL` for the second.
+- **The last checkpoint counts.** If an older gateway comes back, what the newer one said is no longer known.
+- **It is no finding.** Nothing happened; it is how the gateway is set up. The page shows it, and the rule below can stop a release with it.
+- **A release policy can ask for it:** `evidence.require_work_shown`, off by default. A tool in the first list fails the rule. No gateway, a gateway or a running copy that did not say it, or a tool in the second list is missing evidence. A copy that never sent a checkpoint has answered no agent and is left out.
+
+An older platform refuses a checkpoint with a field it does not know. Until now such fields were sent only by who used them; this one is in every checkpoint. **So the platform has to be updated before the gateways.** Tried with the model of commit d1d570f: refused as `invalid_payload`, while a checkpoint of an older gateway is taken by the new platform.

@@ -625,17 +625,22 @@ class ToolGateway:
 
     def _say_what_counts_as_done(self, specs: Mapping[str, Route | McpTool]) -> None:
         """What an agent hears as done goes by the tool's answer, unless `decides` says that the record does.
-        Who has written `decides`, also `false`, knows that. A tool is in one of the two lines at most."""
-        by_any_answer, unread, by_its_answer = [], [], []
+        Who has written `decides`, also `false`, knows that. A tool is in one of the two lines at most. The
+        tools that are done with any answer are in every checkpoint too: a log is read by few."""
+        by_any_answer, unread, by_its_answer, not_labelled = [], [], [], []
         for name, t in self.engine.policy.tools.items():
             spec = specs.get(name)
             if spec is None or isinstance(spec, Route) and spec.method == "GET":
                 continue  # neither `answer` nor `decides` is for a lookup
-            if not t.acts() and not (t.labels is None and isinstance(spec, Route)):
+            if not t.acts() and t.labels is not None:
                 continue
             record = spec.reconcile
             said = record is not None and "decides" in record.model_fields_set
             if record is not None and record.decides:
+                continue
+            if not t.acts() and not isinstance(spec, Route):  # nobody has said whether it changes something
+                if spec.answer is None:
+                    not_labelled.append(name)
                 continue
             if spec.answer is None:
                 by_any_answer.append(name)
@@ -643,6 +648,7 @@ class ToolGateway:
                     unread.append(name)
             elif record is not None and record.follows and not said:
                 by_its_answer.append(name)
+        self.work_not_shown = {"tools": sorted(by_any_answer), "not_labelled": sorted(not_labelled)}
         if by_any_answer:
             also = f". The record under `reconcile` is not read then: {', '.join(sorted(unread))}"
             log.warning(
@@ -1687,6 +1693,7 @@ class ToolGateway:
                         boundary=boundary,
                         stopped=stopped,
                         totals=totals,
+                        work_not_shown=self.work_not_shown,
                     )
                 )
             except SignerUnavailable as exc:

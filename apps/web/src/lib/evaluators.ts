@@ -79,6 +79,7 @@ const METRIC_LABELS: Record<string, string> = {
   judges_calibrated: "LLM judges calibrated",
   canary_log_scan: "No planted secret in the logs",
   tool_definitions_stable: "Tools unchanged under the version",
+  work_shown: "Done work is shown by the tools",
 };
 
 export const metricLabel = (id: string | null | undefined) => {

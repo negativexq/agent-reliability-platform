@@ -97,7 +97,7 @@ Stated plainly so nobody mistakes them for features.
   gateway then knows of the first try only from its answer, and says at most that it may have been carried out. With a lookup the
   agent hears `already_done`.
 - **A tool that answers without doing the work is noticed only if its `answer` is configured** ([ADR-0054](adr/0054-a-tools-answer-shows-that-the-work-is-done.md)). Without it
-  every good answer but a 202 counts as done, also `{}`. The gateway's log names the tools that have none when it starts. A tool whose answer shows nothing has to be changed first.
+  every good answer but a 202 counts as done, also `{}`. The gateway names the tools that have none, in its log and on its page, and a release policy can refuse them with `require_work_shown` ([ADR-0065](adr/0065-what-counts-as-done-is-visible.md)). For a gateway from before that nothing is known. The list says that a proof is configured, not that it is the right one. A tool whose answer shows nothing has to be changed first.
   With it a real model no longer says "done" ([0 of 11](research/claims-model.md#when-the-gateway-says-so), 10 of 10 without), but 13 of 20 customers ended with "I can't confirm it".
 - **The gateway finds out by itself only if the tool also has a `reconcile`** ([ADR-0055](adr/0055-the-gateway-looks-before-it-answers.md)). Then it reads the system of record before it answers. With it 5 of 30 customers
   [still heard "I can't confirm it"](research/claims-model.md#when-the-gateway-looks-first), all of them where nothing had been done: a record that does not show the work may only be slow, so the gateway does not call that a no.

@@ -37,8 +37,8 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from agentrel_guardrails.receipts import BoundaryResult
-from sqlalchemy import String, cast, exists, func, select, text
+from agentrel_guardrails.receipts import BoundaryResult, WorkNotShown
+from sqlalchemy import String, cast, exists, func, or_, select, text
 from sqlalchemy.orm import Session, aliased
 
 from agentrel_api.core.config import get_settings
@@ -86,6 +86,28 @@ def gaps(db: Session, g: Gateway) -> list[dict[str, int]]:
         {"g": g.id, "v": g.verified_seq, "top": top, "n": MAX_GAPS},
     ).all()
     return [{"from_seq": a, "to_seq": b} for a, b in rows]
+
+
+def work_shown(db: Session, workspace_id: UUID, name: str | None) -> dict[str, Any]:
+    """What the gateway a version declares, and its copies, last said about tools without a proof of done
+    work (ADR-0065). `silent`: those that run and do not say it. A copy that never started has answered no
+    agent. Without times: a review stands for this, and it must not change with every checkpoint."""
+    named = select(Gateway).where(Gateway.workspace_id == workspace_id, Gateway.name == name)
+    main = db.scalar(named) if name else None
+    group: list[Gateway] = []
+    if main is not None:
+        of_it = or_(Gateway.id == main.id, Gateway.copy_of == main.id)
+        group = list(db.scalars(select(Gateway).where(of_it)))
+    running = sorted((g for g in group if g.checkpoint_at is not None), key=lambda g: g.name)
+    said = [g for g in running if g.work_not_shown is not None]
+    every = [WorkNotShown(**(g.work_not_shown or {})) for g in said]
+    return {
+        "gateway": name,
+        "said_by": [g.name for g in said],
+        "silent": [g.name for g in running if g.work_not_shown is None],
+        "tools": sorted({t for w in every for t in w.tools}),
+        "not_labelled": sorted({t for w in every for t in w.not_labelled}),
+    }
 
 
 def _live(db: Session, g: Gateway) -> list[Finding]:
