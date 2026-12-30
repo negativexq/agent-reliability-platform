@@ -2,7 +2,8 @@
 eras (2026-07-28 single requests and the older `initialize` sessions), JSON answers.
 
 `tools/list` offers the configured tools of the MCP servers behind the gateway, as those
-servers describe them or as they were pinned (pins.py). `tools/call` goes through the same
+servers describe them or as they were pinned (pins.py), and the gateway's own (earlier.py) if the policy
+names it. `tools/call` goes through the same
 path as `POST /tools/{tool}`: the guardrail decides, the gateway calls the server in its own
 name, and a receipt is signed whatever the outcome. A refusal or a failed call is a result
 with `isError`; every result carries `_meta["agentrel/receipt"]` and `_meta["agentrel/decision"]`.
@@ -30,6 +31,7 @@ from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 from starlette.types import Receive, Scope, Send
 
+from agentrel_gateway import earlier
 from agentrel_gateway.mcp_client import Offer, UpstreamError
 from agentrel_gateway.service import (
     META_DECISION,
@@ -64,19 +66,20 @@ def _offer(ctx: Any, params: types.CallToolRequestParams) -> Offer:
 def to_result(out: Outcome) -> types.CallToolResult | types.InputRequiredResult:
     """An outcome in MCP terms: what the server answered, or an error result saying why not."""
     meta = {META_RECEIPT: out.receipt_id, META_DECISION: out.decision} if out.receipt_id else None
+    note = _text(out.note) if out.note else []
     if out.question is not None:
         return out.question.model_copy(update={"meta": meta})
     if out.result is not None:
         # the server's protocol stamps (its serverInfo, ...) are about the hop behind the gateway:
         # the agent gets the gateway's own
         kept = {k: v for k, v in (out.result.meta or {}).items() if not k.startswith(RESERVED_META)}
-        content = [*out.result.content, *(_text(out.note) if out.note else [])]
+        content = [*out.result.content, *note]
         return out.result.model_copy(update={"content": content, "meta": {**kept, **(meta or {})} or None})
     if out.refusal is not None:
         r = out.refusal
         why = f"{r['outcome']} by the tool gateway" + (f" ({r['rule']})" if r.get("rule") else "")
         return types.CallToolResult(
-            content=_text(f"{why}: {r.get('reason', '')}"),
+            content=[*_text(f"{why}: {r.get('reason', '')}"), *note],
             structured_content={"error": r},
             is_error=True,
             _meta=meta,
@@ -84,7 +87,7 @@ def to_result(out: Outcome) -> types.CallToolResult | types.InputRequiredResult:
     if out.error is not None:
         status, code, message = out.error
         return types.CallToolResult(
-            content=_text(f"{code}: {message}"),
+            content=[*_text(f"{code}: {message}"), *note],
             structured_content={"error": {"code": code, "message": message, "status": status}},
             is_error=True,
             _meta=meta,
@@ -98,9 +101,8 @@ def to_result(out: Outcome) -> types.CallToolResult | types.InputRequiredResult:
         structured = parsed if isinstance(parsed, dict) else None
     except ValueError:
         pass
-    said = _text(body) + (_text(out.note) if out.note else [])
     return types.CallToolResult(
-        content=said, structured_content=structured, is_error=a.status >= 400, _meta=meta
+        content=[*_text(body), *note], structured_content=structured, is_error=a.status >= 400, _meta=meta
     )
 
 
@@ -116,6 +118,8 @@ def build(gw: ToolGateway) -> Server[Any]:
             except UpstreamError as exc:
                 # one server down leaves the others' tools on offer
                 log.warning("MCP server %s: tools not listed: %s", upstream.name, exc.message)
+        if gw.earlier.offered:
+            offered.append(earlier.tool())
         return types.ListToolsResult(tools=offered)
 
     async def call_tool(

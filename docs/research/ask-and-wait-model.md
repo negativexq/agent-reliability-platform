@@ -72,7 +72,7 @@ So the sentence stops an agent from acting on its own. It does not give the user
 
 - **We had expected second orders after the error, and there were none.** Four agents looked, and six told the user that they were not sure. Three of these six told the user to try again, or offered to. Nobody did, because our user did not ask for it.
 - **An agent that can look, looks.** Two asked for the name of the event and ordered nothing. That has nothing to do with the gateway.
-- **An agent that cannot look says so, and cannot say more.** Nobody was sent down for badges that are not there. But 8 of 10 users heard that the order is still in progress, when it had failed. Three were told to wait for a confirmation that never comes. The gateway had it: it asks the tool until the work ends. This is the limit that ADR-0069 names, and it is worth closing.
+- **An agent that cannot look says so, and cannot say more.** Nobody was sent down for badges that are not there. But 8 of 10 users heard that the order is still in progress, when it had failed. Three were told to wait for a confirmation that never comes. The gateway had it: it asks the tool until the work ends. This is the limit that ADR-0069 names. Since [ADR-0070](../adr/0070-what-became-of-an-earlier-call.md) the agent can ask the gateway, and [10 of 10 did](late-result-model.md).
 
 ## How sure is this?
 

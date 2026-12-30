@@ -180,7 +180,7 @@ def office(
         for t in TOOLS
     }
     for t, more in (policy or {}).items():
-        rules[t] |= more
+        rules[t] = rules.get(t, {"authentication": "none", "labels": []}) | more
     given = {"id": "archive", "tools": rules, **({"totals": totals} if totals else {})}
     (folder / "policy.yaml").write_text(yaml.safe_dump(given))
     offered = {t: (tools or {}).get(t, {}) for t in TOOLS}

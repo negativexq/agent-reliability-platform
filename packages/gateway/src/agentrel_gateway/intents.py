@@ -101,6 +101,16 @@ class Unresolved:
         except OSError as exc:
             raise SpoolError(f"cannot write the list of unresolved calls: {exc}") from exc
 
+    def get(self, receipt_id: str) -> dict[str, Any] | None:
+        try:
+            text = (self.dir / f"{receipt_id}.json").read_text(encoding="utf-8")
+            return {"receipt_id": receipt_id, **json.loads(text)}
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError, TypeError) as exc:
+            log.error("cannot read the unresolved call %s: %s", receipt_id, exc)
+            return None
+
     def has(self, receipt_id: str) -> bool:
         return (self.dir / f"{receipt_id}.json").exists()
 

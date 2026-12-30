@@ -60,6 +60,7 @@ from agentrel_guardrails.values import same_as
 from agentrel_guardrails.vault import Signer, SignerUnavailable, VaultSigner
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from agentrel_gateway import earlier
 from agentrel_gateway.boundary import BoundaryCheck, closed
 from agentrel_gateway.changes import Alone, Change, Changes, InFolder
 from agentrel_gateway.config import (
@@ -75,6 +76,7 @@ from agentrel_gateway.config import (
     Route,
     resolve,
 )
+from agentrel_gateway.earlier import EarlierCalls
 from agentrel_gateway.intents import Intents, SecondLooks, Unresolved
 from agentrel_gateway.mcp_client import McpUpstream, Offer, Started, TaskNow, UpstreamError
 from agentrel_gateway.pins import for_config as pinned_definitions
@@ -655,7 +657,9 @@ class ToolGateway:
                 self.changes = InDb(self.shared_db, between)
         # calls that were refused because of a total, by this process, to be shown beside it
         self.over = {name: Ledger(t.per) for name, t in self.engine.policy.totals.items()}
+        self.earlier = EarlierCalls(self)
         self.recovered = self._recover()
+        self.earlier.recall(self.unresolved.all())
         for left in self.unresolved.all():  # sent before the gateway stopped
             if "settling" in left:  # what became of it is known, only its first record is read once more
                 continue
@@ -870,7 +874,8 @@ class ToolGateway:
                     calls, keys = {**g.calls, **now.calls}, {**g.idempotency, **now.idempotency}
                     counted = {**g.counted, **now.counted}
                     # an open question only as it is written there: one that was answered is gone
-                    session.guard = SessionState(calls, keys, {**g.taint, **now.taint}, counted, now.asked)
+                    taint = {**g.taint, **now.taint}
+                    session.guard = SessionState(calls, keys, taint, counted, now.asked, now.later)
                     session.user, session.known = past.user or session.user, session.known and past.known
                 before = copy.deepcopy((session.guard, session.user))
                 yield turn
@@ -1322,11 +1327,12 @@ class ToolGateway:
             if str(rid) not in have:
                 spec = self._spec(str(body.get("tool")))
                 lookup = entry.get("reconcile")
+                whose = self.earlier.whose(body)
                 if self.unresolved.has(str(rid)):
                     pass  # stopped between listing and signing it: what it says there is more than we know
                 elif entry.get("task") and spec is not None:  # it had started, and can be asked for
                     kept = {k: entry[k] for k in ("task", "sent_at", "counted") if entry.get(k)}
-                    made = {"tool": body["tool"], "context": body["context"], "accepted": True}
+                    made = {"tool": body["tool"], "context": body["context"], "accepted": True, **whose}
                     self.unresolved.add(str(rid), {**made, **kept, **(lookup or {})})
                 elif (
                     lookup
@@ -1343,10 +1349,13 @@ class ToolGateway:
                             "args": lookup["args"],
                             "headers": lookup.get("headers") or {},
                             "asked": lookup.get("asked") or {},
+                            **whose,
                             **({"first": lookup["first"]} if lookup.get("first") else {}),
                             **({"counted": entry["counted"]} if entry.get("counted") else {}),
                         },
                     )
+                else:
+                    self.earlier.keep(str(rid), body, None, entry.get("sent_at"), heard=False)
                 said = "outcome unknown: the gateway stopped after sending the call upstream"
                 body = {
                     **body,
@@ -1419,6 +1428,7 @@ class ToolGateway:
         if self.broken or self.no_signer or self._reconciling.locked():
             return out
         async with self._reconciling:
+            await self.earlier.flush()
             entries = await asyncio.to_thread(self.unresolved.all)
             self._looked = {e["receipt_id"]: self._looked.get(e["receipt_id"], 0.0) for e in entries}
             left = iter(entries)
@@ -1471,14 +1481,8 @@ class ToolGateway:
             return
         if looked is None:
             return
-        outcome = looked.found
-        called = self._spec(entry["tool"])
-        assert called is not None and called.reconcile is not None  # it was just looked up with it
-        look = called.reconcile
-        said = bool(entry.get("shown"))
-        done.note = say_record(outcome, look.tool, looked.half_done, looked.first, said)
-        if outcome == "ruled_out" and look.status and look.status.failed_if and look.status.failed_if.message:
-            done.note += f" The reason: {look.status.failed_if.message.rstrip('.')}."
+        outcome, said = looked.found, bool(entry.get("shown"))
+        done.note = self._in_words(entry, looked)
         if outcome in ("undecided", "contested", "unsure"):
             return
         done.open = False
@@ -1493,9 +1497,35 @@ class ToolGateway:
         elif once and outcome == "not_committed" and not session.carried_out.get(once):
             session.carried_out.pop(once, None)  # not carried out: it may be tried again
 
+    def _in_words(self, entry: Mapping[str, Any], looked: Looked) -> str:
+        """What the agent is told after the record of its call was read."""
+        called = self._spec(entry["tool"])
+        assert called is not None and called.reconcile is not None  # it was just looked up with it
+        look = called.reconcile
+        text = say_record(looked.found, look.tool, looked.half_done, looked.first, bool(entry.get("shown")))
+        if looked.found == "ruled_out" and look.status and (rule := look.status.failed_if) and rule.message:
+            text += f" The reason: {rule.message.rstrip('.')}."
+        return text
+
+    async def _tell_later(self, entry: Mapping[str, Any], looked: Looked) -> None:
+        """What became of a call is known, and its agent has gone on without it."""
+        says = earlier.SAY_WORK[looked.found] if "task" in entry else self._in_words(entry, looked)
+        state: earlier.State = "done" if looked.found == "committed" else "not_done"
+        await self.earlier.became(entry, state, says)
+
     async def _reconcile_one(self, entry: dict[str, Any], within: float | None = None) -> Looked | None:
         """Looks one call up and signs what became of it, if that is decided. `within`: seconds for the
-        lookup alone, and then TimeoutError. None: it could not be read."""
+        lookup alone, and then TimeoutError. None: it could not be read, or somebody else has done it."""
+        call = entry["receipt_id"]
+        async with self.earlier.lock(call):
+            if call not in self._in_call:  # the entry may be from before somebody else looked
+                now = await asyncio.to_thread(self.unresolved.get, call)
+                if now is None or ("settling" in now and "settling" not in entry):
+                    return None
+                entry = now
+            return await self._reconcile_now(entry, within)
+
+    async def _reconcile_now(self, entry: dict[str, Any], within: float | None) -> Looked | None:
         call = entry["receipt_id"]
         self._looked[call] = time.time()
         if "settling" in entry:
@@ -1507,6 +1537,7 @@ class ToolGateway:
             return None
         outcome, lookup, rid = looked
         if outcome == "undecided":
+            await self.earlier.became(entry, "open", earlier.still(entry))  # it can wait for its user by now
             return Looked("undecided")
         if outcome == "committed" and (why := await self._contested(call, entry)):
             return Looked(why)
@@ -1517,9 +1548,11 @@ class ToolGateway:
         behind = first if first is not None and first.shows is False and not first.same else None
         if behind and (until := self._settles(entry)) > time.time():
             await self._wait_for_first(entry, outcome, lookup, behind, until)
+            await self._tell_later(entry, Looked(outcome, first))
             return Looked(outcome, first)
         half_done = _half_done(outcome, entry, first)
         await self._sign(_reconciled(entry, outcome, lookup, half_done, first), None, rid)
+        await self._tell_later(entry, Looked(outcome, first, half_done))
         await asyncio.to_thread(self.unresolved.remove, call)
         # after the entry is gone, or a crash could give it back twice. What may have changed something counts
         if outcome == "not_committed":
@@ -1617,6 +1650,8 @@ class ToolGateway:
             _, lookup, rid = now
         half_done = _half_done(outcome, entry, first)
         await self._sign(_reconciled(entry, outcome, lookup, half_done, first), None, rid)
+        if half_done:  # the agent was told that it is not
+            await self._tell_later(entry, Looked(outcome, first, half_done))
         await asyncio.to_thread(self.unresolved.remove, call)
         self._waiting.discard(call)
         log.info("call %s reconciled: %s%s", call, outcome, ", half done" if half_done else "")
@@ -1867,7 +1902,7 @@ class ToolGateway:
         except UpstreamError as exc:
             log.warning("the work of call %s was not asked for: %s", call, exc.message)
             return None
-        task["every_s"] = now.every_s
+        task |= {"every_s": now.every_s, "status": now.status}
         lookup = {"tool": tool, "status": 200, "result_digest": None, "attestation": None}
         done = None
         if now.result is not None:
@@ -1886,6 +1921,7 @@ class ToolGateway:
             rest = self._with_the_answers(tool, entry, done)
         if rest is None:
             log.warning("nobody can say what became of call %s: a person has to look", call)
+            await self.earlier.became(entry, "unknown", earlier.SAY_NOBODY)
             await asyncio.to_thread(self.unresolved.remove, call)
             return None
         if done is not None and self._shows(spec, done, {"status": 200}, task["asked"]):
@@ -2196,6 +2232,8 @@ class ToolGateway:
         route = self.config.tools.get(tool)
         mcp = self.mcp_tools.get(tool)
         spec: Route | McpTool | None = route or (mcp[1] if mcp else None)
+        own = tool == earlier.TOOL and self.earlier.offered  # the gateway answers it itself
+        reachable = spec is not None or own
         approval = None
         subject: Subject | None = None
         refusal: SubjectRefused | None = None
@@ -2266,14 +2304,14 @@ class ToolGateway:
                 first = not self.engine.is_retry(tool, arguments, session.guard)
                 where: dict[str, tuple[str, str]] = {}
                 d = judge()
-                if d.wants_totals and spec is not None and asked is not None:
+                if d.wants_totals and reachable and asked is not None:
                     # only now: they are held until the turn ends, and other sessions wait for them
                     where = self._where(tool, asked.principal)
                     found = await turn.totals(dict(where.values()))
                     now, ledgers = found
                     done_so_far = {n: v.used(now) for n, (k, _) in where.items() if (v := ledgers[k])}
                     d = judge()
-                if d.outcome == "ALLOW" and spec is not None:
+                if d.outcome == "ALLOW" and reachable:
                     await count(turn, d.adds, where, found)
                     if replies and not once:  # one yes is for one call. With a key it is the same call
                         session.guard.asked.pop(about, None)
@@ -2362,7 +2400,7 @@ class ToolGateway:
                 approval = await self._approval(spec.approval, arguments, headers)
                 if approval is not None:
                     decision = await decide()
-            let_out = not enforce and spec is not None and decision.rule != AGENT_STOPPED
+            let_out = not enforce and reachable and decision.rule != AGENT_STOPPED
             if let_out and decision.outcome != "ALLOW":  # log_only lets it out
                 async with self._turn(cred, session) as turn:
                     adds: dict[str, Decimal] = {}
@@ -2408,7 +2446,7 @@ class ToolGateway:
         if done_before:  # no approval is asked for: there is nothing left to approve
             outcome, rule, reason = "BLOCK", "already_done", ALREADY_DONE
             decision.approval_request = None
-        if spec is None and outcome == "ALLOW":
+        if not reachable and outcome == "ALLOW":
             outcome, rule, reason = "BLOCK", "no_route", f"no upstream route for {tool!r}"
         if (rule or "").startswith("total:"):
             self.over[str(rule).partition(":")[2]].add(time.time(), Decimal(1))
@@ -2427,7 +2465,7 @@ class ToolGateway:
             "approval_id": approval.get("id") if approval and outcome == "ALLOW" else None,
             "token_nonce": None,
             "upstream": {"status": None, "latency_ms": None, "result_digest": None, "attestation": None},
-            "enforced": bool(spec and spec.enforced),
+            "enforced": own or bool(spec and spec.enforced),
         }
         if read:  # left out otherwise, as below
             receipt["facts_read"] = list(read.values())
@@ -2442,7 +2480,7 @@ class ToolGateway:
                 said = f"the agent's client says of the tool's question: {_and(actions)}"
                 receipt["reason"] = "; ".join(filter(None, [receipt["reason"], said]))[:1000]
         # a stop is no rule of the policy, which log_only only takes notes of
-        refused = outcome != "ALLOW" and (enforce or spec is None or rule == AGENT_STOPPED)
+        refused = outcome != "ALLOW" and (enforce or not reachable or rule == AGENT_STOPPED)
         entry: dict[str, Any] | None = None  # the call, if what became of it is to be looked up
         adds_to = counted.entry() if counted else None
         says: Literal["done", "failed", "open"] | None = None
@@ -2463,6 +2501,14 @@ class ToolGateway:
             done = Outcome(error=repinned[1])
         elif refused:
             done = _refusal(outcome, rule, reason, decision.approval_request)
+        elif own:
+            assert asked is not None  # it was decided
+            try:
+                done = await self.earlier.answer(cred, session, asked, headers, receipt)
+            except (SessionBusy, StateUnavailable, SpoolError) as exc:
+                if isinstance(exc, SpoolError):
+                    self._stop(exc)
+                return Outcome(error=(503, "sessions_unavailable", str(exc)))
         else:
             try:
                 # on disk before the call can have an effect; in a thread, so the loop goes on
@@ -2558,6 +2604,7 @@ class ToolGateway:
                 done = Outcome(error=(502, "gateway_error", "the call failed inside the gateway"))
             up = receipt["upstream"]
             made = {"tool": tool, "context": receipt["context"], "sent_at": sent_at, **(lookup or {})}
+            made |= self.earlier.whose(receipt)
             if up.get("unknown"):
                 leaves = self._on_its_way(str(rid), made)
                 if leaves and contested != "unsure":  # it was asked a moment ago, and was away
@@ -2586,6 +2633,8 @@ class ToolGateway:
                     self.broken = str(exc)
                     log.error("cannot list a call of unknown outcome, refusing all calls: %s", exc)
                     return Outcome(error=(503, "gateway_stopped", STOPPED))
+            if up.get("unknown"):
+                self.earlier.keep(str(rid), receipt, entry, sent_at)
         try:
             done.receipt_id = await self._sign(receipt, session, rid)
             self.intents.done(rid)
@@ -2601,6 +2650,11 @@ class ToolGateway:
                     session,
                     once,
                 )
+            if receipt["upstream"].get("unknown"):
+                if entry is None or (self.unresolved.has(str(rid)) and str(rid) not in self._waiting):
+                    await self.earlier.left_open(str(rid), tool, done)
+                else:  # what became of it is in this very answer
+                    self.earlier.mine.pop(str(rid), None)
         except NoSignature:
             return Outcome(error=(503, "signer_unavailable", NO_SIGNER if refused else SENT_UNSIGNED))
         except SpoolError:
@@ -2609,6 +2663,8 @@ class ToolGateway:
             self._in_call.discard(str(rid))
             self.under_way.discard(str(rid))
         done.decision = receipt["decision"]
+        if not own and rule != AGENT_STOPPED:  # it cannot ask then
+            self.earlier.remind(cred, session, done)
         return done
 
     async def _call_route(

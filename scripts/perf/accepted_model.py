@@ -216,14 +216,16 @@ class Model:
     ) -> None:
         self.http, self.limit, self.stand_in, self.tools = http, limit, stand_in, tools or TOOLS
         self.used = self.held = self.calls = 0
+        self.seen: dict[int, tuple[int, int]] = {}  # by conversation: its items so far, and their tokens
 
     async def ask(self, items: list[Any], prompt: str = PROMPT) -> list[Any]:
-        size = len(json.dumps(items)) + len(json.dumps(self.tools)) + len(prompt)
+        n, known = self.seen.get(id(items), (0, 0))  # a conversation goes on in the same list
+        size = len(json.dumps(items[n:])) + (0 if n else len(json.dumps(self.tools)) + len(prompt))
         if self.stand_in:
             self.calls += 1
             self.used += size // 4
             return self.stand_in(items)
-        most = size // 2 + MAX_OUTPUT  # a token is more than two characters here
+        most = known + size // 2 + MAX_OUTPUT  # a token is more than two characters here
         if self.used + self.held + most > self.limit:
             raise OverLimit
         self.held += most
@@ -250,6 +252,7 @@ class Model:
         self.calls += 1
         self.used += answer["usage"]["total_tokens"]
         output: list[Any] = answer["output"]
+        self.seen[id(items)] = len(items) + len(output), answer["usage"]["total_tokens"]
         return output
 
 

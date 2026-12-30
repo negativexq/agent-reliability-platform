@@ -1,6 +1,6 @@
 # ADR-0069: A tool that asks first, and a tool that takes long
 
-**Status:** accepted · **Date:** 2026-12-30 · **Changes:** [ADR-0051](0051-work-that-is-done-later.md), its limit "Tasks of MCP are not followed" · **Builds on:** ADR-0021 (stage 5), ADR-0034, ADR-0054, ADR-0063
+**Status:** accepted · **Date:** 2026-12-30 · **Changed by:** [ADR-0070](0070-what-became-of-an-earlier-call.md) · **Changes:** [ADR-0051](0051-work-that-is-done-later.md), its limit "Tasks of MCP are not followed" · **Builds on:** ADR-0021 (stage 5), ADR-0034, ADR-0054, ADR-0063
 
 ## Context
 
@@ -87,7 +87,7 @@ Not tried: with the client of another maker.
 ## What it does not do
 
 - **It cannot say that a person said yes.** The agent's client gives the answer. One that says yes by itself looks the same. The receipt says "the agent's client says", and no more.
-- **The result of long work does not reach the agent** when it ends after `timeout_s`. The receipt has what became of it. The agent has to look it up with another tool, or the tool needs more time. Without such a tool [0 of 10 users](../research/ask-and-wait-model.md#when-work-has-only-started) heard that the work had failed.
+- **The result of long work does not reach the agent by itself** when it ends after `timeout_s`. The receipt has what became of it. Since [ADR-0070](0070-what-became-of-an-earlier-call.md) the agent can ask the gateway, if its policy has the tool for that. Without such a tool [0 of 10 users](../research/ask-and-wait-model.md#when-work-has-only-started) heard that the work had failed.
 - **A tool's question protects that tool only.** An agent that has another tool for the same end can use it. The policy has to limit that one.
 - **A question inside running work is not passed on.** The agent hears that the work waits for its user and that this cannot be answered here. The protocol tells servers to ask before they start.
 - **Stopping an agent does not cancel its running work.** Nothing new goes out. What has started goes on, and its end is signed.

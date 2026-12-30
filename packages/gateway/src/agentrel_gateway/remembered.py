@@ -7,7 +7,8 @@ idempotency keys were used, that private data and outside content were seen, and
 for. Those are kept, one small file per session under `<spool_dir>/sessions`.
 
 A file holds tool names, times, labels, idempotency keys with a digest of the arguments they were used with,
-the open questions of tools as digests, and the user as a keyed hash; no argument and no answer. It is
+the open questions of tools as digests, and the user as a keyed hash; no answer. Of a call whose outcome was
+open when the agent was answered it also has the arguments, as they are in its receipt (ADR-0070). It is
 written before the call goes out and survives the process. It is not flushed to the disk, so a power loss
 can lose the last call. A file that cannot be read makes the session one whose past is not known, and the
 engine refuses what the policy limits.
@@ -114,10 +115,19 @@ def past(text: str) -> Past:
                 for k, c in d.get("counted", {}).items()  # not in one from before ADR-0059
             },
             asked={str(k): str(v) for k, v in d.get("asked", {}).items()},  # nor this before ADR-0069
+            later={str(k): _note(v) for k, v in d.get("later", {}).items()},  # nor this before ADR-0070
         )
         return Past(guard, None if d["user"] is None else str(d["user"]))
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         return _unknown(exc)
+
+
+def _note(d: Mapping[str, Any]) -> dict[str, Any]:
+    if d["state"] not in ("open", "done", "not_done", "unknown"):
+        raise ValueError("a call is noted with a state that is none")
+    texts = {k: str(d[k]) for k in ("tool", "state", "says")}
+    task = None if d["task"] is None else str(d["task"])
+    return {**texts, "args": dict(d["args"]), "at": float(d["at"]), "task": task, "heard": bool(d["heard"])}
 
 
 def _unknown(exc: Exception) -> Past:
@@ -131,7 +141,8 @@ def body(p: Past, limited: dict[str, str], now: float) -> dict[str, Any]:
         for tool, per in limited.items()
         if tool in p.guard.calls
     }
-    more = {k: v for k, v in (("counted", p.guard.counted), ("asked", p.guard.asked)) if v}
+    g = p.guard
+    more = {k: v for k, v in (("counted", g.counted), ("asked", g.asked), ("later", g.later)) if v}
     return {
         "calls": calls,
         "idempotency": p.guard.idempotency,
