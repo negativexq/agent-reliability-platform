@@ -7,12 +7,11 @@ from pathlib import Path
 import httpx
 import pytest
 import yaml
-from agentrel_gateway.service import SAY_RECORD
 from agentrel_guardrails import ExecutionContext, GuardrailEngine, SessionState, contract, load_policy
 from agentrel_guardrails import policy_digest as digest
 from agentrel_guardrails.policy import Constraint
 
-from tests.unit.parcels import OLD, ask, looks, outcomes, parcels, words
+from tests.unit.parcels import OLD, ask, looks, outcomes, parcels, told, words
 from tests.unit.test_contract import _copy
 from tests.unit.test_gateway import run
 from tests.unit.test_gateway_record_decides import slow
@@ -170,7 +169,7 @@ def why(a) -> str:
 async def test_the_label_decides_before_anything_is_changed(tmp_path, monkeypatch, over):
     gw, shop = parcels(tmp_path, monkeypatch, over, DECIDES, RULE, **FRESH)
     a = await ask(gw)
-    assert (a.status, words(a), shop.changes) == (200, SAY_RECORD["committed"], 1)
+    assert (a.status, words(a), shop.changes) == (200, told("committed"), 1)
     shop.order["address"], shop.shipment = OLD, {**PARCEL, "label_printed": True}  # between two calls
     a = await ask(gw)
     assert (a.status, shop.changes, shop.order["address"]) == (403, 1, OLD)
@@ -219,7 +218,7 @@ async def test_a_label_printed_after_the_check_is_seen_by_the_record(tmp_path, m
     shop.before_write = lambda: shop.shipment.update(label_printed=True)
     a = await ask(gw)
     assert shop.changes == 1 and shop.shipment["address"] == OLD
-    assert words(a) == SAY_RECORD["ruled_out"] and outcomes(gw) == ["not_committed"]
+    assert words(a) == told("ruled_out") and outcomes(gw) == ["not_committed"]
 
 
 @BOTH

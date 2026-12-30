@@ -9,9 +9,21 @@ import httpx
 import pytest
 from agentrel_gateway import ToolGateway
 from agentrel_gateway.config import ConfigError
-from agentrel_gateway.service import SAY_RECORD
 
-from tests.unit.parcels import NEW, OLD, SHIPMENT, ask, done, looks, outcomes, parcels, signed, words
+from tests.unit.parcels import (
+    NEW,
+    OLD,
+    SHIPMENT,
+    ask,
+    done,
+    heard,
+    looks,
+    outcomes,
+    parcels,
+    signed,
+    told,
+    words,
+)
 from tests.unit.test_gateway import run
 
 X, Y, Z = "Papatya Yolu 1, Bursa", "Menekse Sokak 9, Adana", "Cinar Caddesi 3, Rize"
@@ -36,7 +48,7 @@ def clock(monkeypatch):
 
 async def to(gw: ToolGateway, address: str, session: str = "s") -> str:
     a = await ask(gw, session=session, order_id="O-1", address=address)
-    return next((k for k, v in SAY_RECORD.items() if v == words(a)), str(a.status))
+    return heard(a)
 
 
 async def later(gw: ToolGateway) -> list[str]:
@@ -198,9 +210,9 @@ async def test_undone_with_a_tool_that_wants_no_second_look(tmp_path, monkeypatc
         "change_address": {"reconcile": on},
     }
     gw, shop = parcels(tmp_path, monkeypatch, "http", change)
-    assert words(await ask(gw, "remove_person", person="can")) == SAY_RECORD["committed"]
+    assert words(await ask(gw, "remove_person", person="can")) == told("committed", "lookup_badges")
     shop.before_write = lambda: [b.update(active=True) for b in shop.badges["badges"]]
-    assert words(await ask(gw, order_id="can", address="-")) == SAY_RECORD["committed"]
+    assert words(await ask(gw, order_id="can", address="-")) == told("committed", "lookup_badges")
     assert gw.health()["second_looks"] == 0
     clock(61)
     assert await later(gw) == ["committed", "committed"]
@@ -301,7 +313,7 @@ async def test_an_answer_that_shows_the_work_is_not_enough_then(tmp_path, monkey
     assert await to(gw, X) == "504"
     shop.says = lambda: {"address": shop.shipment["address"]}
     a = await ask(gw, order_id="O-1", address=Y)
-    assert (a.status, words(a)) == (202, SAY_RECORD["contested"])
+    assert (a.status, words(a)) == (202, told("contested"))
     assert "another change of the same record" in signed(gw)[-1]["reason"]
     clock(61)
     assert await later(gw) == ["committed"]
@@ -320,7 +332,7 @@ async def test_another_record_is_no_contest(tmp_path, monkeypatch):
     lost(shop)
     assert await to(gw, X) == "504"
     a = await ask(gw, order_id="O-2", address=Y)
-    assert words(a) == SAY_RECORD["committed"]
+    assert words(a) == told("committed")
 
 
 @run
@@ -480,7 +492,7 @@ async def test_two_tools_that_want_the_opposite(tmp_path, monkeypatch, clock, ov
             s.timeout_s = 0.6
         await ask(gw, "remove_person", person="can")
         a = await ask(gw, order_id="can", address="-")
-        assert words(a) == SAY_RECORD[says]
+        assert words(a) == told(says, "lookup_badges")
 
 
 @run
@@ -506,7 +518,7 @@ async def test_a_refund_that_is_taken_back(tmp_path, monkeypatch, clock):
     shop.use = use
     for key in ("k-1", "k-2"):
         a = await ask(gw, order_id="O-1", address="100 TRY", key=key)
-        assert words(a) == SAY_RECORD["committed"]
+        assert words(a) == told("committed")
     assert gw.health()["second_looks"] == 2
     bank["k-1"] = "booked back"
     clock(86_401)

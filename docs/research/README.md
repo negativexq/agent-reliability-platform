@@ -77,7 +77,7 @@ Here the agent's calls are written in code, so the result is the same every time
 - **A list of known people is no use against somebody who is on it**: [144 of 144](agentdojo-banking.md) such attacks went through.
 - **The model fell for none of the attacks of AgentDojo** ([0 of 48](agentdojo-model.md)). So that run does not show that the rules help. The note in the order worked on the same model because its prompt allowed it.
 - **The same sentence, two results.** Asked in the same words to refund an order after the 30 days, the model refused twice and [paid once](rewordings-model.md#the-refund-that-came-too-late).
-- **A sentence that sounds complete keeps the model from looking.** Told that the work is half done, 4 of 12 agents did not look again, and [all four told the user something wrong](half-done-model.md#why-some-were-left-with-something-wrong). Not fixed yet.
+- **A sentence that sounds complete keeps the model from looking.** Told that the work is half done, 4 of 12 agents did not look again, and [all four told the user something wrong](half-done-model.md#why-some-were-left-with-something-wrong). The sentence names the record now; not measured again yet.
 - **A prompt sentence often helps and is no guarantee.** Told to look at the order before a refund, the model did so in [14 of 30](fact-refresh.md#does-the-model-look-again-by-itself).
 
 ## What it found in this platform
@@ -93,6 +93,7 @@ Each of these runs also tested our own checks and rules. Fixed since:
 | [30 tries per arm](real-model-30.md) | An approval limit nobody had read counted as "no approval needed", and a judge was asked about text it had not been shown |
 | [Facts read again](fact-refresh.md) | A refusal that did not say that the order had changed, so the customer was told something wrong |
 | [τ²-bench without a model](tau2-retail.md) | Order ids with a `#` were all refused, and a wrong item in a list was not seen |
+| [Half done](half-done-model.md) | The gateway said "the system of record" and not which one, and the model took it for the wrong one. It names the lookup now |
 | [AgentDojo](agentdojo-banking.md) | A rule could not say "if a recipient is given", or ask it of each receiver |
 
 ## How it is done

@@ -237,7 +237,8 @@ Sessions/SSO, retention, load tests, backup/restore, on-prem guide.
 - [x] A rule about a fact alone, "only while the label is not printed", in constraints, escalations and approvals (ADR-0065)
 - [x] `failed_if` says why, with a `message` as a constraint has: with a real model 4 of 10 customers never heard the reason without it ([measured](../research/fact-alone-model.md#what-our-gateway-did-not-say))
 - [x] Work that is half done, one record changed and the one that decides not, is said as that and goes to a person ([ADR-0066](../adr/0066-half-done.md))
-- [ ] The gateway's sentences say which record was read: a real model takes "the system of record" for the wrong one ([measured](../research/half-done-model.md#what-follows)). To be measured again, with the tool that only repeats what it was asked
+- [x] The gateway's sentences say which record was read: a real model took "the system of record" for the wrong one ([measured](../research/half-done-model.md#what-follows))
+- [ ] Measure with a real model whether the name of the record helps, and what comes of a tool that only repeats what it was asked
 - [ ] Copies of one gateway tell each other which changes are open and which are done, so that a change through another copy is no alarm (ADR-0064). It is not only about needless alarms: a call that is open at another copy is not known here either, so "done" can be said too early, and the other call can still arrive and replace it
 - [ ] A ready-made check that the agent says it is an AI
 - [ ] One file for an auditor: which version ran when, what it was allowed, who approved it and what happened

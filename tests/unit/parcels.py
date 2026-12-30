@@ -11,7 +11,7 @@ import httpx
 import httpx2
 import yaml
 from agentrel_gateway import ToolGateway, load_config
-from agentrel_gateway.service import write_signing_key
+from agentrel_gateway.service import SAY_RECORD, say_record, write_signing_key
 from agentrel_guardrails import receipts as rc
 from mcp.server.mcpserver import MCPServer
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
@@ -216,3 +216,13 @@ def done(gw: ToolGateway) -> list[str]:
 
 def words(a: Any) -> str:
     return re.sub(r"\s+", " ", a.headers.get("x-agentrel-note", ""))
+
+
+def told(outcome: Any, lookup: str = "lookup_shipment", half_done: bool = False) -> str:
+    """What the gateway says after it has read a record."""
+    return say_record(outcome, lookup, half_done)
+
+
+def heard(a: Any, lookup: str = "lookup_shipment") -> str:
+    """The outcome that the agent was told, or the status if it was told of no record."""
+    return next((k for k in SAY_RECORD if told(k, lookup) == words(a)), str(a.status))

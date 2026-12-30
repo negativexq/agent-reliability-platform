@@ -6,7 +6,6 @@ import asyncio
 import httpx
 import pytest
 from agentrel_gateway import ToolGateway, load_config
-from agentrel_gateway.service import SAY_HALF_DONE, SAY_RECORD
 
 from tests.unit.parcels import (
     NEW,
@@ -20,6 +19,7 @@ from tests.unit.parcels import (
     over_mcp,
     parcels,
     signed,
+    told,
     words,
 )
 from tests.unit.test_gateway import run
@@ -48,7 +48,7 @@ async def test_the_order_has_the_new_address_and_the_parcel_has_not(tmp_path, mo
     shop.says = order()
     shop.before_write = lambda: shop.shipment.update(label_printed=True)
     a = await ask(gw)
-    assert words(a) == SAY_HALF_DONE["ruled_out"] and a.status == (422 if over == "http" else 200)
+    assert words(a) == told("ruled_out", half_done=True) and a.status == (422 if over == "http" else 200)
     assert outcomes(gw) == ["not_committed"] and half(gw) == [True]
 
 
@@ -76,7 +76,7 @@ async def test_the_order_has_the_new_address_and_the_parcel_has_not(tmp_path, mo
 async def test_everything_else_is_said_as_before(tmp_path, monkeypatch, says, record, outcome):
     gw, shop = parcels(tmp_path, monkeypatch, "http", tool(failed=["lost"]))
     shop.says, shop.sees = says, {"id": "S-1", **record}
-    assert words(await ask(gw)) == SAY_RECORD[outcome]
+    assert words(await ask(gw)) == told(outcome)
     assert not any(half(gw)) and all("half_done" not in p for p in signed(gw))
 
 
@@ -93,7 +93,7 @@ async def test_a_202_shows_only_what_is_planned(tmp_path, monkeypatch):
 async def test_without_answer_in_the_configuration_the_gateway_does_not_know(tmp_path, monkeypatch):
     gw, shop = parcels(tmp_path, monkeypatch, "http", tool(answer=None))
     shop.says, shop.shipment["label_printed"] = order(), True
-    assert words(await ask(gw)) == SAY_RECORD["ruled_out"] and half(gw) == [False]
+    assert words(await ask(gw)) == told("ruled_out") and half(gw) == [False]
 
 
 @BOTH
@@ -126,9 +126,8 @@ async def test_a_person_is_gone_from_the_directory_and_the_badges_open_the_doors
     gw, shop = parcels(tmp_path, monkeypatch, over, how)
     shop.stuck, shop.badges["legal_hold"], shop.says = {0, 1}, True, {"removed": True}
     a = await ask(gw, "remove_person", person="can")
-    assert words(
-        a
-    ) == f"{SAY_HALF_DONE['ruled_out']} The reason: the account is under a legal hold." and half(gw) == [True]
+    said = told("ruled_out", "lookup_badges", half_done=True)
+    assert words(a) == f"{said} The reason: the account is under a legal hold." and half(gw) == [True]
 
 
 @run
@@ -136,7 +135,7 @@ async def test_a_record_that_says_failed_differs_from_the_answer_as_well(tmp_pat
     """Nothing is too late here: the ledger has the refund as failed, and the shop as paid."""
     gw, shop = parcels(tmp_path, monkeypatch, "http", tool(failed=["lost"]))
     shop.says, shop.sees = order(), {"id": "S-1", "address": "lost", "label_printed": False}
-    assert words(await ask(gw)) == SAY_HALF_DONE["not_committed"] and half(gw) == [True]
+    assert words(await ask(gw)) == told("not_committed", half_done=True) and half(gw) == [True]
 
 
 @run
@@ -150,7 +149,7 @@ async def test_the_same_record_read_twice_is_not_two_records(tmp_path, monkeypat
     shop.says = httpx.ReadTimeout("slow")
     await ask(gw, order_id="O-1", address="Third street 3")
     shop.says, shop.sees = order(), httpx.Response(503)
-    assert words(await ask(gw)) == SAY_RECORD["contested"]
+    assert words(await ask(gw)) == told("contested")
     shop.sees = {"id": "S-1", "address": OLD, "label_printed": True}
     await asyncio.sleep(0.4)
     await gw.reconcile()

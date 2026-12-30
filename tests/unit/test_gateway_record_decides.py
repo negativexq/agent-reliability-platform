@@ -9,9 +9,9 @@ import httpx
 import pytest
 from agentrel_gateway import service
 from agentrel_gateway.config import ConfigError
-from agentrel_gateway.service import SAY_ACCEPTED, SAY_HALF_DONE, SAY_NOT_SHOWN, SAY_RECORD
+from agentrel_gateway.service import SAY_ACCEPTED, SAY_NOT_SHOWN, SAY_RECORD
 
-from tests.unit.parcels import NEW, OLD, PRINTED, SHIPMENT, ask, looks, outcomes, parcels, signed, words
+from tests.unit.parcels import NEW, OLD, PRINTED, SHIPMENT, ask, looks, outcomes, parcels, signed, told, words
 from tests.unit.test_gateway import run
 
 BOTH = pytest.mark.parametrize("over", ["http", "mcp"])
@@ -60,7 +60,8 @@ async def test_which_record_says_done(tmp_path, monkeypatch, over, name, printed
     shop.shipment["label_printed"], shop.says = printed, {} if says == "{}" else UPDATED
     a = await ask(gw)
     assert (shop.order["address"], shop.shipment["address"]) == (NEW, OLD if printed else NEW)
-    done = a.status == 200 and words(a) in ("", SAY_RECORD["committed"])
+    looked = "lookup_order" if name.startswith("the order") else "lookup_shipment"
+    done = a.status == 200 and words(a) in ("", told("committed", looked))
     assert done is (not printed or (name, says) in SHIPPED_WRONG)
     if "decides" not in name:
         return
@@ -70,7 +71,7 @@ async def test_which_record_says_done(tmp_path, monkeypatch, over, name, printed
     assert (found["reconciles"], found["lookup"]["tool"]) == (call["receipt_id"], "lookup_shipment")
     assert found["outcome"] == ("not_committed" if printed else "committed")
     half = printed and says == "order" and name.endswith("whatever the answer has")  # ADR-0066
-    assert words(a) == (SAY_HALF_DONE if half else SAY_RECORD)["ruled_out" if printed else "committed"]
+    assert words(a) == told("ruled_out" if printed else "committed", half_done=half)
     assert found.get("half_done", False) is half
     assert a.status == (422 if printed and over == "http" else 200)
     assert over == "http" or json.loads(a.body).get("isError", False) is printed
@@ -88,7 +89,7 @@ async def test_a_label_with_the_new_address_on_it_is_done(tmp_path, monkeypatch,
 
     shop.says = printed_with_it
     a = await ask(gw)
-    assert (a.status, words(a)) == (200, SAY_RECORD["committed"]) and outcomes(gw) == ["committed"]
+    assert (a.status, words(a)) == (200, told("committed")) and outcomes(gw) == ["committed"]
 
 
 # ------------------------------------------------------------------ a record that cannot be read
@@ -108,13 +109,13 @@ async def slow():
         ("http", httpx.Response(200, json={"parcel": {"address": NEW}}), SAY_NOT_SHOWN),
         ("http", httpx.Response(200, content=b"<html>please sign in"), SAY_NOT_SHOWN),
         ("http", httpx.Response(200, json=[{"id": "S-1", "address": NEW}]), SAY_NOT_SHOWN),
-        ("http", httpx.Response(404), SAY_RECORD["undecided"]),
-        ("http", {"id": "S-1", "street": NEW}, SAY_RECORD["undecided"]),
+        ("http", httpx.Response(404), told("undecided")),
+        ("http", {"id": "S-1", "street": NEW}, told("undecided")),
         ("mcp", ValueError("down"), SAY_NOT_SHOWN),
         ("mcp", slow, SAY_NOT_SHOWN),
         ("mcp", {"parcel": {"address": NEW}}, SAY_NOT_SHOWN),
-        ("mcp", {"id": None}, SAY_RECORD["undecided"]),
-        ("mcp", {"id": "S-1", "street": NEW}, SAY_RECORD["undecided"]),
+        ("mcp", {"id": None}, told("undecided")),
+        ("mcp", {"id": "S-1", "street": NEW}, told("undecided")),
     ],
 )
 @run
@@ -155,7 +156,7 @@ async def test_a_tool_that_says_no_is_believed(tmp_path, monkeypatch):
     shop.says = {"ok": False}
     assert (await ask(gw)).status == 422 and shop.calls == ["change_address"]
     shop.says, shop.shipment["label_printed"], shop.shipment["address"] = {"ok": True}, True, OLD
-    assert words(await ask(gw)) == SAY_HALF_DONE["ruled_out"]
+    assert words(await ask(gw)) == told("ruled_out", half_done=True)
 
 
 @run
@@ -206,7 +207,7 @@ async def test_a_retry_hears_what_became_of_the_first(tmp_path, monkeypatch, wit
     shop.shipment["label_printed"] = True
     again = await ask(gw, **given)
     if with_new:
-        assert (again.status, words(again)) == (200, SAY_RECORD["committed"])
+        assert (again.status, words(again)) == (200, told("committed"))
     else:
         assert again.status == 403 and shop.changes == 1
         assert "may have been carried out" in json.loads(again.body)["error"]["reason"]
@@ -219,7 +220,7 @@ async def test_the_label_is_printed_later(tmp_path, monkeypatch, over):
     gw, shop = parcels(tmp_path, monkeypatch, over, how(None, looks()))
     shop.sees = {"id": "S-1", "address": OLD, "label_printed": False}
     a = await ask(gw)
-    assert (a.status, words(a), outcomes(gw)) == (202, SAY_RECORD["undecided"], [])
+    assert (a.status, words(a), outcomes(gw)) == (202, told("undecided"), [])
     shop.sees = {"id": "S-1", "address": OLD, "label_printed": True}
     gw._looked.clear()
     assert await gw.reconcile() == {"committed": 0, "not_committed": 1, "undecided": 0}
@@ -251,7 +252,7 @@ async def test_an_order_in_two_parcels(tmp_path, monkeypatch, record, outcome):
     }
     gw, shop = parcels(tmp_path, monkeypatch, "http", how(None, looks(status=status)))
     shop.sees = record
-    assert words(await ask(gw)) == SAY_RECORD[outcome]
+    assert words(await ask(gw)) == told(outcome)
 
 
 @pytest.mark.parametrize(
@@ -270,7 +271,7 @@ async def test_lists_in_lists(tmp_path, monkeypatch, trips, outcome):
     status = {"field": "trips.parcels.address", "done": ["{address}"], "failed_if": ruled_out}
     gw, shop = parcels(tmp_path, monkeypatch, "http", how(None, looks(status=status)))
     shop.sees = {"id": "O-1", "trips": trips}
-    assert words(await ask(gw)) == SAY_RECORD[outcome]
+    assert words(await ask(gw)) == told(outcome)
 
 
 @run
@@ -282,7 +283,7 @@ async def test_a_lookup_by_the_calls_key_still_needs_one_entry(tmp_path, monkeyp
     ):
         gw, shop = parcels(tmp_path / str(i), monkeypatch, "http", how("x", look))
         shop.sees = {"id": "S-1", "tries": [{"state": s} for s in states]}
-        assert words(await ask(gw)) == SAY_RECORD[outcome]
+        assert words(await ask(gw)) == told(outcome)
 
 
 # ------------------------------------------------------------------ other work than an address
@@ -307,7 +308,7 @@ async def test_somebody_is_removed_and_a_badge_still_opens_the_door(
     gw, shop = parcels(tmp_path, monkeypatch, over, {"remove_person": {"reconcile": look}})
     shop.stuck, shop.says = set(stuck), {"removed": True}
     a = await ask(gw, "remove_person", person="can")
-    assert words(a) == SAY_RECORD[outcome] and a.status == (200 if outcome == "committed" else 202)
+    assert words(a) == told(outcome, "lookup_badges") and a.status == (200 if outcome == "committed" else 202)
 
 
 # ------------------------------------------------------------------ refused before it is sent
@@ -334,7 +335,7 @@ async def test_the_label_is_printed_between_the_check_and_the_change(tmp_path, m
     shop.before_write = lambda: shop.shipment.update(label_printed=True)
     a = await ask(gw)
     assert shop.changes == 1 and shop.shipment["address"] == OLD
-    assert words(a) == SAY_RECORD["ruled_out"] and outcomes(gw) == ["not_committed"]
+    assert words(a) == told("ruled_out") and outcomes(gw) == ["not_committed"]
 
 
 # ------------------------------------------------------------------ the configuration
@@ -378,6 +379,6 @@ def test_the_log_no_longer_names_a_tool_whose_record_decides(tmp_path, monkeypat
 
 
 def test_what_the_model_reads_says_that_something_may_have_changed():
-    said = SAY_RECORD["ruled_out"]
+    said = told("ruled_out")
     assert "not done" in said and "may have changed something else" in said and "again does not help" in said
     assert set(SAY_RECORD) == set(service.Found.__args__)

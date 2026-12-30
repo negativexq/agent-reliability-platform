@@ -28,7 +28,9 @@ The gateway could have known more. If the tool has an `answer`, its answer had s
 
 Only where `decides` is set. Without it the lookup may read the record that the answer came from, and one record read twice is not two.
 
-**1. The agent hears it.** *"The system of record was read after this call: the work was not done, and the record rules it out now. The tool's own answer says that the change was made, so it is half done: the two do not agree now, and a person has to put that right. Making it again does not help."* Then the configured `message`. The status stays an error.
+**1. The agent hears it.** *"The system of record was read after this call, with lookup_kitchen: the work was not done, and the record rules it out now. The tool's own answer says that the change was made, so it is half done: the two do not agree now, and a person has to put that right. Making it again does not help."* Then the configured `message`. The status stays an error.
+
+Every sentence about a record names the lookup it was read with, also the older ones. That came after the run with a real model, see below.
 
 **2. The receipt says it.** The reconcile receipt has `half_done: true` beside `not_committed`. It is kept with the open call on disk, so it is also said when the record could be read only later or after a restart.
 
@@ -54,11 +56,14 @@ The receipt of such a call was read with the model of the commit before this one
 
 **With a real model** ([report](../research/half-done-model.md), 55 conversations): 19 of 21 users hear at once that a person has to do something, 5 of 25 without the sentence. That the first record was changed they do not hear more often, 9 of 21 against 9 of 25. And 4 of 23 were left with a wrong picture at the end, 0 of 30 without it.
 
+The sentence said only "the system of record". That was the kitchen, and the model took it for the booking: "the booking is still for 12". So it names the lookup now. That the name arrives is tested over HTTP and MCP, with 7 more planted faults, all caught. **Whether it helps a model has not been measured.**
+
 Not tried with a model: a tool that only repeats what it was asked. The run reached its limit before.
 
 ## What it does not do
 
-- **It does not say which record was read.** "The system of record" is the kitchen here, and the model takes it for the booking: "the booking is still for 12". This holds for the older sentences too, and is open.
+- **It does not say what is in the first record.** It names the one it has read. That the booking has 20 now is only what the tool said.
+- **The name is the one from the configuration.** `lookup_kitchen` tells a model something, `svc_17` does not.
 - **It does not put anything right**, and it does not see when somebody has. A person resolves the finding.
 - **It needs the tool's `answer`.** Without it the agent hears the old sentence, and no finding opens.
 - **It believes the tool.** One that only repeats what it was asked, without writing it, looks half done. Then the finding is a needless one, and the work is still not done.

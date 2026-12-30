@@ -11,10 +11,10 @@ import httpx
 import pytest
 import yaml
 from agentrel_gateway import ToolGateway, load_config
-from agentrel_gateway.service import SAY_RECORD, write_signing_key
+from agentrel_gateway.service import write_signing_key
 from agentrel_guardrails import receipts as rc
 
-from tests.unit.parcels import KEY, words
+from tests.unit.parcels import KEY, heard
 from tests.unit.test_gateway import run
 
 DAY = 86_400
@@ -46,7 +46,7 @@ class Desk:
     there."""
 
     def __init__(self, folder: Any, monkeypatch: Any, office: Office, looks: dict[str, Any], again=DAY):
-        self.now = 0.0
+        self.now, self.looks = 0.0, looks
         real = time.time
         monkeypatch.setattr(time, "time", lambda: real() + self.now)
         monkeypatch.setenv("OFFICE_AGENT", KEY)
@@ -82,7 +82,7 @@ class Desk:
 
     async def hears(self, tool: str, session: str = "s", **args: Any) -> str:
         a = await self.gw.call(tool, args, {"Authorization": f"Bearer {KEY}", "X-Session-Id": session})
-        return next((k for k, v in SAY_RECORD.items() if v == words(a)), str(a.status))
+        return heard(a, self.looks[tool][0] if tool in self.looks else "")
 
     async def after(self, seconds: float) -> list[tuple[str, str]]:
         """What is signed about the calls once so much time has gone by: (tool, outcome)."""

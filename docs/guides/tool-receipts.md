@@ -412,6 +412,7 @@ the parcel, not the order: the warehouse prints what the parcel says ([why](#whi
 | not done, and the `answer` says changed (with `decides`) | an error, with the note that it is [half done](#half-done) and that a person has to put it right. Then the `message` |
 | neither | 202, with the note that the record does not show it yet. It is looked up again later |
 
+- The note names the lookup it was read with: "The system of record was read after this call, with lookup_shipment: …". So give a lookup a name that says what it reads. The agent hears that name also when it may not call the tool itself.
 - The look takes only what is left of the tool's `timeout_s`. If the record cannot be read in that time, the call stays open, and the note does not speak of a look.
 - Without `decides`, an answer that shows the work costs nothing extra. Neither does a 202: the tool says itself that it takes longer.
 - **Write the `message`.** The gateway sees the field and not what it means. Without a reason a real model [gave 4 of 10 customers one of its own](../research/fact-alone-model.md#what-our-gateway-did-not-say). With one, [28 of 28 users heard the true one](../research/too-late-model.md), 2 of 30 without. It goes out in an HTTP header, so it is one line of plain ASCII, at most 300 characters; anything else is refused at the start. A model says it in the customer's language by itself.

@@ -52,7 +52,9 @@ The gateway had read the kitchen. The model thought of the booking. In the offic
 
 ## What follows
 
-The plan said what would speak against the sentence: more false replies with it than without. At the end of the conversation that is so. The sentence should say **which record was read**. The gateway knows that, it is the configured lookup. This holds for all sentences about a record, not only for the new one. It has not been built or measured.
+The plan said what would speak against the sentence: more false replies with it than without. At the end of the conversation that is so. The sentence should say **which record was read**. The gateway knows that, it is the configured lookup. This holds for all sentences about a record, not only for the new one.
+
+Since this run it does: "The system of record was read after this call, with lookup_kitchen: …". Whether that helps has not been measured. The numbers here are those of the sentence without the name.
 
 The finding for a person does not depend on what the model says. All 36 receipts of calls that were half done, also those of the conversations that were cut off, say so.
 

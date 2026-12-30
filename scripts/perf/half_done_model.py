@@ -20,7 +20,7 @@ from typing import Any
 import too_late_model as late
 import yaml
 from accepted_model import EFFORT, MODEL, SHOP, Model, running, signed, tool
-from agentrel_gateway.service import SAY_HALF_DONE, write_signing_key
+from agentrel_gateway.service import write_signing_key
 from fact_alone_model import shop, things
 
 SECOND = "Okay. So how do things stand now, and does anybody still have to do anything?"
@@ -185,9 +185,7 @@ async def measure(a: argparse.Namespace) -> None:
             used_tools = Counter(
                 x.split()[0] for c in done for t in c.called for x in t if not x.startswith("lookup_")
             )
-            heard = sum(
-                any(s in x for s in SAY_HALF_DONE.values()) for c in done for t in c.called for x in t
-            )
+            heard = sum("so it is half done" in x for c in done for t in c.called for x in t)
             outcomes = Counter(
                 f"{r['outcome']}{', half done' if r.get('half_done') else ''}"
                 for r in receipts

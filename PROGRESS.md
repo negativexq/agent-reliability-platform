@@ -1868,7 +1868,7 @@ With it 40 of 40 calls with a printed label were refused before anything was cha
 
 **Half done is said as that** ([ADR-0066](docs/adr/0066-half-done.md), [guide](docs/guides/tool-receipts.md#half-done)). The canteen is booked for 20 and the kitchen cooks for 12. Nobody heard "done", but the call looked like one that changed nothing. When the tool's own `answer` says that the change was made and the record that decides says that the work is not done, the agent now
 hears that it is half done, the receipt says `half_done` and a person gets a finding with what to do. Nothing is taken back by itself, and checks and releases read the call as before. 13 of 13 planted faults are caught, one after a test was added. No migration. **Update the platform before the gateways.** [With a real model](docs/research/half-done-model.md) (`gpt-6-luna`, 209,249 tokens, 55 of 80 conversations): 19 of 21 users hear at once that a person has to do something, 5 of 25 without the sentence.
-But 4 of 23 ended with a wrong picture, 0 of 30 without it: the sentence does not say which record was read, and the model takes it for the wrong one. Open.
+But 4 of 23 ended with a wrong picture, 0 of 30 without it: the sentence did not say which record was read, and the model took it for the wrong one. Now every sentence about a record names the lookup, `lookup_kitchen`. Not measured again yet.
 
 ## Next recommended step
 
