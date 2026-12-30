@@ -961,8 +961,8 @@ Keep in mind:
 - **A question counts for a `rate_limit`**, and its answer does not count again. A total counts only what was done.
 - **A yes is no approval.** It comes from the agent's client. Where a person has to decide, use `approval` in the policy.
 - **A question with an address to open** is not passed on, because the server chooses the address. If you trust it, set `question_links: true` for that server.
-- **Say how the tool answers a no**, or the gateway cannot tell it from a yes: `answer: {field: status, done: [deleted], failed: [kept]}`.
-
+- **Say how the tool answers a no**, or the gateway cannot tell it from a yes: `answer: {field: status, done: [deleted], failed: [kept]}`. Without that, and without a `reconcile`,
+  the outcome after a no is not known, also when the work ends later. The agent hears that, and no "done".
 - **The question protects this tool only.** If the agent can also delete one folder at a time, it can go around the question, and [some do](../research/ask-and-wait-model.md#when-nobody-can-be-asked). Limit the other tool with a `rate_limit` or an `approval`.
 
 An agent that calls over HTTP or with an older MCP version cannot be asked. It hears that nothing was done and that the user has not agreed yet.
@@ -1004,6 +1004,8 @@ anything that depends on such work". [With less than that](../research/late-resu
 - With the tool, the arguments of such calls are kept with the session as they are in the receipt: no secret ones, and masked.
 - Once it is known how a call ended, every answer to this agent says that there is something to hear, until it has asked. **Over HTTP that is
   in the header `X-Agentrel-Note`: give it to the model.**
+- With a `rate_limit` on this tool that is used up, or any other rule that would refuse it now, the agent is not sent there. It hears that it cannot
+  ask right now, and not how the work ended. The tool only reads, so give it a limit per minute or none.
 - The gateway cannot wake an agent up. If it calls no tool, it hears nothing.
 - Update all copies of a gateway before you add the tool: an older one loses the list of a session it writes.
 

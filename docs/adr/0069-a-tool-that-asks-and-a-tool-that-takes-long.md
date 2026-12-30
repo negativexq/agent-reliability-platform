@@ -45,8 +45,15 @@ Point 4 is needed because of the gateway itself. A server ties its state to whoe
 | The task ends | What is signed |
 |---|---|
 | with a result | what `answer` and `reconcile` say of it. Without them: done, as for an answer at once |
+| with a good result, after the user had said no | what the record says, if there is a `reconcile`. If not: nothing, and the agent hears that it is not known |
 | with an error of the tool, `failed` or `cancelled` | not done. It can have changed something, so it still counts in a total |
 | the server does not know the number any more | nothing. If there is a `reconcile`, the record is asked. If not, it stays open for a person |
+
+**A no goes with the work** (added on 2026-12-31). The user says no, and the tool answers with a number and later with "completed" and `{"status": "kept"}`. That was signed as done, and the agent heard "done", while nothing had been deleted. An answer that came at once was already read with care. The end of a task was not, because nothing kept with the task said that the user had refused. Now the no is written down with the number, on the disk before anything else, and holds over a restart. "Decline" and "cancel" are the same here, and one no among several answers is a no.
+
+- **With a `reconcile` the record is asked**, also one that only says whether the work is there. The tool has not promised anything, so "it is not there" means not done. `settle_s` runs from the end of the work. If the tool did it in spite of the no, the record shows that, and it is signed as done.
+- **Without one the outcome stays unknown.** The agent hears that the user did not agree, that the gateway cannot tell from the answer whether anything was done, and gets the answer itself, so that its model can read "kept".
+- **For a tool with an `answer`, or with a record that `decides`, nothing changes.** There the config already tells a yes from a no.
 
 ## What else could have been done
 
@@ -78,6 +85,8 @@ Against a real MCP server of the SDK, an office archive with folders, badges and
 
 **48 faults were planted in the code, one at a time.** 43 were caught at once. For the other five a test was added or made sharper, and now all are.
 
+**The no and the late end** (`tests/unit/test_gateway_no_and_late.py`): decline and cancel, with and without a record, a restart before the end, a gateway killed before it could answer, a server that forgot the work, a tool that deletes in spite of the no, and a yes, which is still signed as done. The mistake was seen in a test before it was corrected. With the change to [ADR-0070](0070-what-became-of-an-earlier-call.md) of the same day, 31 faults were planted: 23 were caught at once, and the other 8 after tests were added.
+
 **Cost:** 0.02 to 0.04 ms for one call to an MCP tool (median 1.61 ms before, 1.63 after), and nothing that can be measured with 16 at once. The first version cost 0.3 ms, because the MCP client then builds a reader for the answer with every call.
 
 **With a real model** ([78 conversations](../research/ask-and-wait-model.md)). When the user said no and the tool's answer did not show it, 8 of 8 users heard that the folders were deleted, and 1 of 8 with the gateway's sentence. When the question could not be shown, the first sentence was worse than the old error: it did not say whose answer is missing. 2 of 9 agents then deleted the folders one by one, and nobody asked the user to confirm. Both sentences were corrected, and [measured again](../research/ask-and-wait-model.md#again-with-the-corrected-sentences) in 40 conversations: 20 of 20 agents asked their user, and none of 10 users heard "deleted" after a no.
@@ -91,6 +100,7 @@ Not tried: with the client of another maker.
 - **A tool's question protects that tool only.** An agent that has another tool for the same end can use it. The policy has to limit that one.
 - **A question inside running work is not passed on.** The agent hears that the work waits for its user and that this cannot be answered here. The protocol tells servers to ask before they start.
 - **Stopping an agent does not cancel its running work.** Nothing new goes out. What has started goes on, and its end is signed.
-- **A no that the tool answers with a good result is not understood.** Without an `answer` in the config the gateway cannot tell "kept" from "deleted". It does not call that done, tells the agent so, and still counts it in a total.
+- **A no that the tool answers with a good result is not understood.** Without an `answer` in the config the gateway cannot tell "kept" from "deleted". It does not call that done, tells the agent so, and still counts it in a total. That holds for an answer at once and for work that ends later. Only for the late one a `reconcile` that does not `decide` is asked, and what was not done is then given back.
+- **Work that began before this was added has no such note.** If it started after a no and ends after the update, its good end is still signed as done.
 - **Questions for the agent's model (`sampling`) are not passed on.** The agent hears that nothing was done.
 - **An agent that calls over HTTP, or with an older MCP version, cannot be asked.** It hears that too. A yes that the user then gives in the conversation does not reach the tool: 20 of 20 agents tried, and one of them deleted folder by folder after that.

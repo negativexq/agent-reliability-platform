@@ -28,6 +28,8 @@ It is the same for every call whose outcome is open when the agent is answered: 
 6. **Only the agent and the session that made the call hear of it.**
 7. **Once it is known how a call ended, every answer to the agent says that there is something to hear**, until it has asked. The sentence is: "Not about this call: it is known now what became of an earlier one of this conversation, and you have not heard it yet. Call `check_earlier_calls` before you answer."
 
+8. **An agent is not sent to a tool that would refuse it** (added on 2026-12-31). With a `rate_limit` that was used up, every answer still said "call `check_earlier_calls`", the agent did, was refused, and was sent there again. Now the gateway first asks the policy whether it would allow that call at this moment. If not, the agent hears that there is something it has not heard, that it cannot ask right now, and that it must not say that the work is done. The same holds for the sentence that comes with an open outcome (3). It is the policy that is asked, with a copy of what the session has done, so this covers every rule and not only the limit, and nothing is counted or signed.
+
 | What the agent reads | When |
 |---|---|
 | `done`, with the result | the outcome was signed as done |
@@ -43,6 +45,8 @@ An empty list says that it is no proof that nothing was done.
 
 - **Give the outcome with the next call, whatever that is.** The result of another tool is no place for it: a model would take the two for one, and it would be neither decided nor signed. So the next answer only says that there is something to hear (7). At first it did not even say that, and [0 of 6 users](../research/late-result-model.md#again-with-the-new-sentence) heard that their badges had failed after they had asked for a meeting room.
 - **Say it once.** An answer can get lost, and an agent can pass over it. It is repeated until the agent has asked, and asking once ends it.
+- **Say nothing while the agent may not ask.** Then it would tell its user of a meeting room and not that something else is open. It hears that there is something, and not what.
+- **Let the tool through without its limit.** Whoever writes a limit means it.
 - **Wait longer.** `timeout_s` can be raised, and then the user waits.
 - **Pass the number of MCP on to clients that can take it.** That is right once there are such clients. It can be added beside this.
 - **Turn it on for everybody.** A tool that nobody asked for would be new in every agent, and tools are what is pinned and tested before a release.
@@ -70,6 +74,7 @@ Against the MCP server of the SDK, with the badge list of an office (`tests/unit
 ## What it does not do
 
 - **It does not make the agent look.** It says when to, and whether the agent does is up to the model.
+- **An agent that may not ask does not hear how the work ended.** A limit per session that is used up stays so. Give the tool a limit per minute, or none: it only reads, and asks a server at most as often as that one wishes. What a model does with the sentence for this case has not been measured.
 - **It does not wake the agent up.** If the user does not come back, or the agent calls no tool at all, nobody in the conversation hears of it. The platform has it, and a finding calls a person as before.
 - **It is forgotten with the session**, `session_idle_s` (an hour) after the last call or after the end of the work. Raise it if your users come back the next day.
 - **A result is there as long as the tool's server keeps it.** After that the agent hears the outcome and that the result cannot be fetched.
