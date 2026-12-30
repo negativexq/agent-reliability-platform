@@ -44,6 +44,7 @@ log = logging.getLogger("agentrel_gateway")
 CONNECT_S = 3
 ANSWER_S = 5.0  # for one step, longer than a session is waited for
 CONNECTIONS = 10
+THERE_S = 2.0
 SETUP = """
 CREATE TABLE IF NOT EXISTS agentrel_gateway_sessions (
     agent text NOT NULL, key text NOT NULL, body text NOT NULL,
@@ -104,6 +105,7 @@ class SharedDb:
         self.needs += ["agentrel_gateway_totals"] if policy.totals else []
         self.needs += ["agentrel_gateway_changes"] if changes else []
         self.free: list[psycopg.AsyncConnection] = []
+        self.watch: psycopg.AsyncConnection | None = None
         self.slots = asyncio.Semaphore(CONNECTIONS)
         self.store: str | None = None
 
@@ -175,6 +177,26 @@ class SharedDb:
     async def close(self) -> None:
         while self.free:
             await self.free.pop().close()
+        if self.watch is not None:
+            await self.watch.close()
+
+    async def there(self) -> bool:
+        """Asked over a connection of its own: the others can all be waiting for a database that is away. One
+        that is only a copy of the database answers too, and can write nothing."""
+        for _ in range(2):  # one that was open before the database restarted says nothing about it
+            old = self.watch is not None
+            try:
+                async with asyncio.timeout(THERE_S):
+                    self.watch = self.watch or await self._connect()
+                    row = await (await self.watch.execute("SELECT pg_is_in_recovery()")).fetchone()
+                    return row == (False,)
+            except (psycopg.Error, OSError):  # a TimeoutError is an OSError
+                if self.watch is not None:
+                    await self.watch.close()
+                    self.watch = None
+                if not old:
+                    break
+        return False
 
     # ------------------------------------------------------------------ sessions
 

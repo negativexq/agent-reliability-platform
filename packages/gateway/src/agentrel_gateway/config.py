@@ -108,6 +108,8 @@ class Upstream(_Strict):
     # request headers copied from the agent's call (e.g. a sandbox id); Authorization and Cookie never
     forward_headers: list[str] = []
     timeout_s: float = Field(default=10, gt=0, le=120)
+    # calls to it at the same time: more are refused at once, so that one that hangs does not take the others'
+    max_calls: int = Field(default=200, ge=1)
     # the upstream signs its responses: Ed25519 public keys by key id (base64)
     attestation_keys: dict[str, str] = {}
 
@@ -401,6 +403,7 @@ class McpServer(_Strict):
     headers: dict[str, str] = {}  # values may be env:NAME, e.g. a static API key instead of OAuth
     forward_headers: list[str] = []
     timeout_s: float = Field(default=30, gt=0, le=300)
+    max_calls: int = Field(default=200, ge=1)  # as for an upstream
     # a tool's question to the user may send them to an address (ADR-0069). The server chooses it
     question_links: bool = False
     tools: dict[Name, McpTool] = Field(min_length=1)
@@ -479,6 +482,12 @@ class Boundary(_Strict):
     refusals: dict[Name, RefusalTest] = {}
 
 
+class Metrics(_Strict):
+    """`GET /metrics` for Prometheus (ADR-0072). Not for everyone: the agent reaches the gateway too."""
+
+    token: str = Field(description="env:NAME holding the bearer token Prometheus sends")
+
+
 class GatewayConfig(_Strict):
     gateway_id: Name
     agent: str = Field(description="agent slug or id in the platform: the receipt's act.agent_id")
@@ -499,6 +508,8 @@ class GatewayConfig(_Strict):
     max_request_bytes: int = Field(default=5 * 1024 * 1024, gt=0)
     # an answer of a tool with more is not read to the end, and the agent gets a 502 for it
     max_response_bytes: int = Field(default=5 * 1024 * 1024, gt=0)
+    # calls at the same time, to all tools together: more are refused at once, and were not made
+    max_calls: int = Field(default=500, ge=1)
     # how often calls of unknown outcome are looked up in the system of record (`reconcile`)
     reconcile_s: float = Field(default=30, gt=0)
     # what the capability tokens of critical calls are made with: a file with an Ed25519 seed, of which the
@@ -520,6 +531,8 @@ class GatewayConfig(_Strict):
     # caller's identity from upstream answers (ADR-0015: facts come from the system of record)
     observer: str | None = None
     boundary: Boundary | None = None
+    metrics: Metrics | None = None
+    logs: Literal["text", "json"] = "text"
     base_dir: Path = Field(default=Path("."), exclude=True)
 
     @model_validator(mode="after")

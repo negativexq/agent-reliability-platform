@@ -43,6 +43,7 @@ from agentrel_gateway.spool import SpoolError
 from agentrel_gateway.totals import KEEP_S, Ledger, read
 
 log = logging.getLogger("agentrel_gateway")
+NOT_NOW = "what the session did cannot be read or written right now"
 LOCK_WAIT_S = 2.0  # a lock is held for the time it takes to read a small file, decide and write it
 
 
@@ -92,6 +93,10 @@ class Store(Protocol):
         ...
 
     async def sweep(self) -> None: ...
+
+    async def there(self) -> bool:
+        """Whether a call could be decided now."""
+        ...
 
 
 def limits(policy: GuardrailPolicy) -> dict[str, str]:
@@ -258,6 +263,9 @@ class Remembered:
     async def sweep(self) -> None:
         self._sweep_totals()
 
+    async def there(self) -> bool:
+        return self.locks is None or self.folder() is not None  # of its own disk `stopped` tells
+
     def held(self, credential: str, sid: str) -> contextlib.AbstractContextManager[None]:
         return self.locked(self._path(credential, sid).name)
 
@@ -274,7 +282,12 @@ class Remembered:
             yield
             return
         # a fixed set of files that stay: one that is removed could be locked by two at once
-        with open(self.locks / name[:2], "a") as f:
+        try:
+            lock = open(self.locks / name[:2], "a")  # noqa: SIM115
+        except OSError as exc:
+            log.error("the shared folder cannot be used: %s", exc)
+            raise StateUnavailable(NOT_NOW) from exc
+        with lock as f:
             ends = time.monotonic() + LOCK_WAIT_S
             while True:
                 try:
@@ -294,6 +307,8 @@ class Remembered:
         return self.clock() - p.stat().st_mtime > self.idle_s
 
     def load(self, credential: str, sid: str) -> Past:
+        """Raises StateUnavailable. A file that cannot be opened now says nothing about the session; one that
+        does not say what a gateway wrote does, and for good."""
         p = self._path(credential, sid)
         try:
             if self._idle(p):
@@ -302,8 +317,11 @@ class Remembered:
             return past(p.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return Past()
-        except (OSError, ValueError) as exc:
+        except ValueError as exc:
             return _unknown(exc)
+        except OSError as exc:
+            log.error("a session's file cannot be read now: %s", exc)
+            raise StateUnavailable(NOT_NOW) from exc
 
     async def others(self, credentials: Iterable[str], sid: str) -> dict[str, Past]:
         # no lock: a file is replaced whole, and what an agent has seen is in it before its call goes out
@@ -315,8 +333,11 @@ class Remembered:
                     found[c] = past(p.read_text(encoding="utf-8"))
             except FileNotFoundError:
                 continue
-            except (OSError, ValueError) as exc:
+            except ValueError as exc:
                 found[c] = _unknown(exc)
+            except OSError as exc:
+                log.error("a session's file cannot be read now: %s", exc)
+                raise StateUnavailable(NOT_NOW) from exc
         return found
 
     def save(self, credential: str, sid: str, p: Past) -> None:

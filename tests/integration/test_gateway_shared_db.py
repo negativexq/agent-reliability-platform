@@ -11,6 +11,7 @@ import httpx
 import psycopg
 import pytest
 from agentrel_gateway import shared_db
+from agentrel_gateway.app import create_app
 from agentrel_gateway.boundary import forward
 from agentrel_gateway.config import ConfigError, KeyProof
 from agentrel_gateway.proof import BadProof, ProofChecker
@@ -238,6 +239,65 @@ async def test_a_gateway_starts_without_the_database(pair, monkeypatch):
     (a,) = pair(1)
     assert await a.checkpoint()  # it signs, and does not say that it shares
     assert (await call(a, "db-4", "verify_customer", VERIFY)).status == 503
+
+
+@run
+async def test_a_gateway_whose_database_is_away_says_that_it_takes_no_calls(pair, monkeypatch):
+    """ADR-0072: it answered "ok" and refused every call."""
+    way = await forward("127.0.0.1", 0, (HOST, int(PORT)))
+    at = way.sockets[0].getsockname()[1]
+    monkeypatch.setenv("CS_SHARED_DB", URL.replace(f":{PORT}/", f":{at}/"))
+    (a,) = pair(1)
+    app = httpx.ASGITransport(app=create_app(a, background=False))
+    async with httpx.AsyncClient(transport=app, base_url="http://gw") as c:
+
+        async def says(path: str) -> tuple[int, str]:
+            a._there = (0.0, True)  # as if its last answer were old
+            r = await c.get(path)
+            return r.status_code, r.json()["status"]
+
+        assert await says("/ready") == (200, "ok")
+        way.close()
+        sql("SELECT pg_terminate_backend(%s)", a.shared_db.watch.info.backend_pid)
+        assert await says("/ready") == await says("/health") == (503, "sessions_unavailable")
+        assert await says("/live") == (200, "ok")
+        back = await forward("127.0.0.1", at, (HOST, int(PORT)))
+        assert await says("/ready") == (200, "ok")
+        # a restart of the database ends the connection, and is over: that is no outage
+        sql("SELECT pg_terminate_backend(%s)", a.shared_db.watch.info.backend_pid)
+        assert await says("/ready") == (200, "ok")
+    await a.shared_db.close()
+    back.close()
+
+
+@run
+async def test_whether_the_database_is_there_does_not_wait_for_the_calls():
+    d = db()
+    for _ in range(shared_db.CONNECTIONS):
+        await d.slots.acquire()
+    async with asyncio.timeout(1):
+        assert await d.there()
+    await d.close()
+
+
+@run
+async def test_a_database_that_takes_no_changes_or_does_not_answer_is_not_there(monkeypatch):
+    sql("DROP SCHEMA IF EXISTS a_copy CASCADE")
+    sql("CREATE SCHEMA a_copy")
+    sql("CREATE FUNCTION a_copy.pg_is_in_recovery() RETURNS bool LANGUAGE sql AS 'SELECT true'")
+    d = db(url=URL + "?options=-csearch_path%3Da_copy,pg_catalog")
+    try:
+        assert await d.there() is False
+    finally:
+        await d.close()
+        sql("DROP SCHEMA a_copy CASCADE")
+    # one that takes the connection and then says nothing
+    silent = await asyncio.start_server(lambda r, w: asyncio.sleep(30), "127.0.0.1", 0)
+    monkeypatch.setattr(shared_db, "THERE_S", 0.3)
+    d = db(url=URL.replace(f":{PORT}/", f":{silent.sockets[0].getsockname()[1]}/"))
+    began = time.monotonic()
+    assert await d.there() is False and time.monotonic() - began < 1
+    silent.close()
 
 
 @run

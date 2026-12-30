@@ -16,7 +16,6 @@ import argparse
 import asyncio
 import contextlib
 import json
-import logging
 import sys
 from pathlib import Path
 from typing import Any
@@ -195,16 +194,21 @@ def main(argv: list[str] | None = None) -> int:
 
     import uvicorn
 
+    from agentrel_gateway import logs, room
     from agentrel_gateway.app import create_app
+    from agentrel_gateway.remembered import StateUnavailable
     from agentrel_gateway.service import ToolGateway
 
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     try:
-        gw = ToolGateway(load_config(args.config, _overrides(args)))
-    except (ConfigError, KeyFileError, OSError, yaml.YAMLError) as exc:
+        config = load_config(args.config, _overrides(args))
+        logs.configure(config.logs, config.gateway_id)
+        room.allow_files(config.max_calls)
+        gw = ToolGateway(config)
+    except (ConfigError, KeyFileError, StateUnavailable, OSError, yaml.YAMLError) as exc:
         print(f"cannot start: {exc}", file=sys.stderr)
         return 2
-    uvicorn.run(create_app(gw), host=args.host, port=args.port)
+    # uvicorn's own lines go the same way, or a collector would find two kinds of them
+    uvicorn.run(create_app(gw), host=args.host, port=args.port, log_config=None)
     return 0
 
 

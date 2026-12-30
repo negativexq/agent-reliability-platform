@@ -60,6 +60,9 @@ class Spool:
         self.file = self.dir / "spool.jsonl"
         self.file.touch(mode=0o600, exist_ok=True)
         self._set_aside_torn_tail()
+        # open for as long as the process: a flush never fails because no more files can be opened, and a
+        # receipt that is written is never left there without anybody knowing whether it is on the disk
+        self._open = self.file.open("ab")
         if self._acked() > self.file.stat().st_size:
             # a crash during compaction, after the spool was emptied and before its
             # acknowledgement was reset: everything it held was acknowledged
@@ -68,7 +71,8 @@ class Spool:
         self.size = self.file.stat().st_size  # bytes written
         self.durable = self.size  # bytes flushed
         self._flush: asyncio.Future[None] | None = None
-        self.failed: SpoolError | None = None
+        self.failed: SpoolError | None = None  # nobody knows what is on the disk: only a start can tell
+        self.stale_ack = False
 
     def _set_aside_torn_tail(self) -> None:
         """A stop in the middle of a write (killed, power lost, disk full) can leave the last
@@ -102,6 +106,7 @@ class Spool:
         Raises SpoolError."""
         if self.failed:
             raise self.failed
+        self._reset_acked()
         line = (
             json.dumps(
                 {
@@ -120,6 +125,9 @@ class Spool:
                 view = memoryview(line)
                 while view:
                     view = view[os.write(fd, view) :]
+            except OSError:
+                self._cut_back(fd)
+                raise
             finally:
                 os.close(fd)
         except OSError as exc:
@@ -127,9 +135,16 @@ class Spool:
         self.size += len(line)
         return self.size
 
+    def _cut_back(self, fd: int) -> None:
+        """A disk that is full takes a part of a line. The next line would be written behind it."""
+        try:
+            os.ftruncate(fd, self.size)
+        except OSError as exc:  # a start sets it aside (`_set_aside_torn_tail`)
+            self.failed = SpoolError(f"cannot take back half a line: {exc}")
+
     async def flushed(self, offset: int) -> None:
         """Returns once everything up to `offset` is on disk; raises SpoolError if it cannot be.
-        A failed flush fails every later one too: after fsync reports an error, what it did not
+        A failed flush fails every later one too (`failed`): after fsync reports an error, what it did not
         write may be dropped while a retry reports success."""
         while self.durable < offset:
             if self.failed:
@@ -162,11 +177,7 @@ class Spool:
         self.durable = max(self.durable, offset)
 
     def _fsync(self) -> None:
-        fd = os.open(self.file, os.O_WRONLY | os.O_APPEND)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+        os.fsync(self._open.fileno())
 
     # ------------------------------------------------------------------ the chain's head
 
@@ -225,7 +236,7 @@ class Spool:
 
     def backlog(self) -> int:
         """Bytes written but not acknowledged."""
-        return self.file.stat().st_size - self._acked()
+        return 0 if self.stale_ack else self.file.stat().st_size - self._acked()
 
     def _compact(self) -> None:
         """Empties the spool once all of it is acknowledged. The chain's head is on disk first,
@@ -239,7 +250,18 @@ class Spool:
             f.truncate(0)
             os.fsync(f.fileno())
         self.size = self.durable = 0
-        self._write(self.dir / "acked", "0")
+        self.stale_ack = True
+        self._reset_acked()
+
+    def _reset_acked(self) -> None:
+        """The spool was emptied, and how much of it is acknowledged has to say so before the next line is in
+        it, or that line would count as acknowledged and never be sent."""
+        if self.stale_ack:
+            try:
+                self._write(self.dir / "acked", "0")
+            except OSError as exc:
+                raise SpoolError(f"cannot write what is acknowledged: {exc}") from exc
+            self.stale_ack = False
 
     def _write(self, path: Path, text: str) -> None:
         """Replaces a small file atomically and durably: written, flushed, renamed, and the

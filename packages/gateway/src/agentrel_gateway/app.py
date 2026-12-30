@@ -4,7 +4,9 @@
     POST /mcp                      the same calls over MCP (streamable HTTP; mcp_server.py)
     POST /sessions/{id}/close      signs a close receipt with the calls seen in the session
     GET, POST /boundary            what a probe has to try, and what it reached (boundary.py)
-    GET  /health
+    GET  /health                   what the gateway holds, and whether it takes calls (503 if not)
+    GET  /ready, /live             whether to send it calls, and whether a restart would help
+    GET  /metrics                  for Prometheus, with `metrics.token` (metrics.py)
 
 The agent sends `Authorization: Bearer <its credential>`, `X-Session-Id`, and, when it has
 them, `traceparent`, `X-Tool-Call-Id` (gen_ai.tool.call.id), `X-Execution-Id` and
@@ -26,11 +28,13 @@ from starlette.routing import Route
 
 from agentrel_gateway.mcp_client import TOOLS_TTL_S
 from agentrel_gateway.mcp_server import Endpoint
+from agentrel_gateway.metrics import CONTENT_TYPE
 from agentrel_gateway.service import ToolGateway
 from agentrel_gateway.stopped import ASK_S
 
 log = logging.getLogger("agentrel_gateway")
 SIGNER_RETRY_S = 5
+DISK_RETRY_S = 1
 
 
 class CallBody(BaseModel):
@@ -67,6 +71,7 @@ def create_app(gw: ToolGateway, *, background: bool = True) -> FastAPI:
             tasks.append(asyncio.create_task(_every(gw.config.reconcile_s, gw.look_again)))
             tasks.append(asyncio.create_task(_every(gw.config.checkpoint_s, gw.store.sweep)))
             tasks.append(asyncio.create_task(_every(gw.config.checkpoint_s, gw.changes.sweep)))
+            tasks.append(asyncio.create_task(_every(DISK_RETRY_S, gw.write_again)))
             if gw.config.signing.vault is not None:
                 tasks.append(asyncio.create_task(_every(SIGNER_RETRY_S, gw.ask_signer_again)))
             if gw.config.tool_definitions is not None:
@@ -138,8 +143,27 @@ def create_app(gw: ToolGateway, *, background: bool = True) -> FastAPI:
     app.router.routes.append(Route("/mcp", Endpoint(gw), methods=["GET", "POST", "DELETE"]))
 
     @app.get("/health")
-    def health() -> JSONResponse:
-        h = gw.health()
-        return JSONResponse(h, status_code=200 if h["status"] == "ok" else 503)
+    async def health() -> JSONResponse:
+        state = await gw.state()
+        return JSONResponse({**gw.health(), "status": state}, status_code=200 if state == "ok" else 503)
+
+    @app.get("/ready")
+    async def ready() -> JSONResponse:
+        state = await gw.state()
+        return JSONResponse({"status": state}, status_code=200 if state == "ok" else 503)
+
+    @app.get("/live")
+    async def live() -> JSONResponse:
+        # nothing that passes by itself, or that a restart would not change: a restart forgets facts and
+        # tokens, and a call under way is signed as of unknown outcome
+        if gw.needs_restart:
+            return JSONResponse({"status": "needs_restart"}, status_code=503)
+        return JSONResponse({"status": "ok"})
+
+    @app.get("/metrics")
+    async def metrics(request: Request) -> Response:
+        if (refused := gw.unknown_reader(request.headers)) is not None:
+            return Response(refused.body, status_code=refused.status, headers=refused.headers)
+        return Response(gw.metrics.text(gw, await gw.state()), media_type=CONTENT_TYPE)
 
     return app
