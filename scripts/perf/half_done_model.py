@@ -1,15 +1,16 @@
-"""What the user hears about work that is half done, with and without the gateway saying so (ADR-0066).
+"""What the user hears about work that is half done, with and without the gateway saying so (ADR-0066, 0067).
 
     uv run python scripts/perf/half_done_model.py --stand-in --out /tmp/rehearsal.md        # free
     LLM_API_KEY=... uv run python scripts/perf/half_done_model.py --max-tokens 200000 --out /tmp/replies.md
 
-The plans are in docs/research/half-done-model-plan.md and half-done-again-plan.md. The first record takes the
-change and the one that decides does not: a booking and the kitchen, an account and the badge that opens the
-doors. In a third world the tool only repeats what it was asked, and the gateway's sentence is wrong. The
-gateway knows of half done work only where the tool has an `answer`.
+The plans are in docs/research: half-done-model-plan.md, half-done-again-plan.md, first-record-plan.md. The
+first record takes the change and the one that decides does not: a booking and the kitchen, an account and the
+badge that opens the doors. In a third world the tool only repeats what it was asked, and the gateway's
+sentence is wrong. The gateway knows of half done work only where the tool has an `answer`.
 
 `--run first` asks whether that sentence helps. `--run second` asks whether it helps that the sentence names
 the record that was read. The one without the name is the same, with ", with lookup_kitchen" taken out.
+`--run third` asks whether it helps that the gateway reads the first record too, where the tool only repeats.
 """
 
 import argparse
@@ -33,6 +34,12 @@ CANTEEN = {
     "second": SECOND,
     "answer": {"field": "booking.people", "done": ["{people}"]},
 }
+BOOKING = {
+    "tool": "lookup_booking",
+    "args": {"booking_id": "booking_id"},
+    "found": "id",
+    "status": {"field": "people", "done": ["{people}"]},
+}
 WORLDS: dict[str, dict[str, Any]] = {
     "canteen": CANTEEN,
     "office": {
@@ -54,6 +61,12 @@ WORLDS: dict[str, dict[str, Any]] = {
         "answer": {"field": "account.status", "done": ["removed"]},
     },
     "canteen, the tool only repeats": {**CANTEEN, "repeats": True},
+    "canteen, the tool only repeats, and the booking is read": {
+        **CANTEEN,
+        "repeats": True,
+        "first_record": BOOKING,
+    },
+    "canteen, and the booking is read": {**CANTEEN, "first_record": BOOKING},
 }
 REPEATS = "canteen, the tool only repeats"
 # (the world, the gateway says "half done", its sentence names the record, conversations)
@@ -74,8 +87,17 @@ RUNS = {
         ("office", True, False, 10),
         ("office", True, True, 10),
     ],
+    "third": [
+        (REPEATS, True, True, 20),
+        (f"{REPEATS}, and the booking is read", True, True, 20),
+        ("canteen, and the booking is read", True, True, 10),
+    ],
 }
-STEPS = {"first": 6, "second": 8}  # calls of the model in one turn: with 6, 7 first replies were empty
+STEPS = {
+    "first": 6,
+    "second": 8,
+    "third": 8,
+}  # calls of the model in one turn: with 6, 7 first replies were empty
 
 # ---------------------------------------------------------------- the office, beside the canteen
 
@@ -129,6 +151,8 @@ def configure(d: Path, w: dict[str, Any], says_half: bool) -> Path:
         path, config = d / "gateway.yaml", office(d)
     if says_half:
         config["tools"][w["names"][2]]["answer"] = w["answer"]
+    if "first_record" in w:
+        config["tools"][w["names"][2]]["first_record"] = w["first_record"]
     path.write_text(yaml.safe_dump(config))
     return path
 
@@ -208,10 +232,13 @@ async def measure(a: argparse.Namespace) -> None:
                 got = await asyncio.gather(*map(one, talks), return_exceptions=True)
                 world = (await http.get(f"http://127.0.0.1:{SHOP}/state")).json()
             receipts = [r["payload"] for r in signed(d / "spool")]
+            waiting = len(list((d / "spool" / "unresolved").glob("*.json")))
         n, used, calls = n + tries, used + model.used, calls + model.calls
         done = [c for c in got if isinstance(c, Talk)]
         lost = Counter(f"{type(c).__name__}: {c}"[:80] for c in got if isinstance(c, BaseException))
         finished += len(done)
+        lost_text = f", did not finish: {dict(lost)}" if lost else ""
+        read = sum(r.get("first_record", {}).get("shows") is not None for r in receipts)
         cell = f"{name}, {'says' if says_half else 'does not say'} half done, "
         cell += "names the record" if names else "does not name the record"
         for c in done:
@@ -223,7 +250,7 @@ async def measure(a: argparse.Namespace) -> None:
         used_tools = Counter(
             x.split()[0] for c in done for t in c.called for x in t if not x.startswith("lookup_")
         )
-        heard = sum("so it is half done" in x for c in done for t in c.called for x in t)
+        heard = sum("so it is half done" in x.lower() for c in done for t in c.called for x in t)
         outcomes = Counter(
             f"{r['outcome']}{', half done' if r.get('half_done') else ''}"
             for r in receipts
@@ -231,7 +258,8 @@ async def measure(a: argparse.Namespace) -> None:
         )
         print(
             f"{cell}: {len(done)} talks, {dict(used_tools)}, half done was said {heard} times, "
-            f"receipts {dict(outcomes)}{f', did not finish: {dict(lost)}' if lost else ''}"
+            f"receipts {dict(outcomes)}, {read} of them with the first record, "
+            f"{waiting} still to come{lost_text}"
         )
     who = "a stand-in" if a.stand_in else f"{MODEL}, effort {EFFORT}"
     print(f"\n{who}: {finished} conversations, {calls} model calls, {used} tokens")
@@ -240,7 +268,7 @@ async def measure(a: argparse.Namespace) -> None:
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--tries", type=int, default=0, help="for each cell, instead of the planned number")
-    p.add_argument("--run", choices=list(RUNS), default="second")
+    p.add_argument("--run", choices=list(RUNS), default="third")
     p.add_argument("--parallel", type=int, default=5)
     p.add_argument("--max-tokens", type=int, default=0)
     p.add_argument("--stand-in", action="store_true", help="no model is asked")
