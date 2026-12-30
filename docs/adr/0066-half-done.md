@@ -52,10 +52,13 @@ Without a model. At the gateway, over HTTP and MCP: the shop, and an office wher
 
 The receipt of such a call was read with the model of the commit before this one: refused as `invalid_payload`, while one without the field is accepted.
 
-Not tried: whether a real model passes the new sentence on.
+**With a real model** ([report](../research/half-done-model.md), 55 conversations): 19 of 21 users hear at once that a person has to do something, 5 of 25 without the sentence. That the first record was changed they do not hear more often, 9 of 21 against 9 of 25. And 4 of 23 were left with a wrong picture at the end, 0 of 30 without it.
+
+Not tried with a model: a tool that only repeats what it was asked. The run reached its limit before.
 
 ## What it does not do
 
+- **It does not say which record was read.** "The system of record" is the kitchen here, and the model takes it for the booking: "the booking is still for 12". This holds for the older sentences too, and is open.
 - **It does not put anything right**, and it does not see when somebody has. A person resolves the finding.
 - **It needs the tool's `answer`.** Without it the agent hears the old sentence, and no finding opens.
 - **It believes the tool.** One that only repeats what it was asked, without writing it, looks half done. Then the finding is a needless one, and the work is still not done.
