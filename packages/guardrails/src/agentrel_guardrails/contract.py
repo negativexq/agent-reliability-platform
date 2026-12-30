@@ -24,8 +24,8 @@ from jsonschema import Draft202012Validator
 from pydantic import BaseModel, ConfigDict, Field
 
 from agentrel_guardrails.approvals import binding_digest
-from agentrel_guardrails.engine import ExecutionContext, GuardrailEngine, SessionState
-from agentrel_guardrails.policy import GuardrailPolicy, ToolPolicy, load_policy
+from agentrel_guardrails.engine import ExecutionContext, GuardrailEngine, SessionState, fits
+from agentrel_guardrails.policy import Constraint, GuardrailPolicy, ToolPolicy, load_policy
 
 RuleKind = Literal[
     "authentication",
@@ -188,6 +188,31 @@ def _validate(ld: Loaded) -> None:
         if tp.escalate_when and "escalate_when" in tc.controls and not tc.escalate_tool:
             raise ValueError(f"{name}: escalate_when is mapped but no escalate_tool is named")
         _record_of(tp)  # raises when facts do not name one record
+        _facts_alone_can_be_written(ld, name, tp)
+
+
+def _facts_alone_can_be_written(ld: Loaded, name: str, tp: ToolPolicy) -> None:
+    """A condition about a fact alone is tried with a record that says something else. That needs a place
+    to write it: without one every case would be refused, or a scenario would try nothing."""
+    record, key = _record_of(tp)
+    if tp.approval and any(c.arg is None for c in [*tp.approval.when, *tp.approval.when_any]):
+        raise ValueError(
+            f"{name}: a contract has no cases for an approval that depends on a fact alone; write those "
+            "scenarios by hand and leave the tool out of the contract"
+        )
+    world = ld.contract.world
+    for c in [*tp.constraints, *tp.escalate_when]:
+        if c.arg is not None or c.fact is None:
+            continue
+        if "{" not in c.fact:
+            if c.fact not in world.facts:
+                raise ValueError(f"{name}: world.facts has no value for {c.fact}")
+        elif c.fact != f"{record}.{{{key}}}.{_field(c.fact)}":
+            raise ValueError(
+                f"{name}: {c.fact} is not a field of {record}.{{{key}}}, so no record can say it"
+            )
+        elif "{" + _field(c.fact) + "}" not in str(world.records[record].template):
+            raise ValueError(f"{name}: world.records.{record}.template does not write {{{_field(c.fact)}}}")
 
 
 def _rule_kinds(tp: ToolPolicy) -> list[str]:
@@ -207,7 +232,8 @@ def _rule_kinds(tp: ToolPolicy) -> list[str]:
 def _record_of(tp: ToolPolicy) -> tuple[str, str]:
     """The record type and key argument the tool's facts name, from `orders.{order_id}.x`."""
     paths = [r.fact for r in (tp.tenant, tp.ownership) if r is not None]
-    paths += [c.fact for c in tp.constraints if c.fact and "{" in c.fact]
+    alone = [c for c in tp.escalate_when if c.arg is None]
+    paths += [c.fact for c in [*tp.constraints, *alone] if c.fact and "{" in c.fact]
     found = set()
     for fact in paths:
         parts = fact.split(".")
@@ -256,7 +282,7 @@ def _amount_arg(tp: ToolPolicy) -> str | None:
     such as a cancellation, gets no boundary or threshold cases."""
     asks = [*tp.approval.when, *tp.approval.when_any] if tp.approval else []
     for cons in [*asks, *tp.constraints, *tp.escalate_when]:
-        if cons.field is None and cons.op in ("lt", "lte", "gt", "gte"):
+        if cons.arg is not None and cons.field is None and cons.op in ("lt", "lte", "gt", "gte"):
             return cons.arg
     return None
 
@@ -272,6 +298,27 @@ def _bad_value(cons: Any, other: dict[str, Any]) -> tuple[bool, Any]:
     return False, None
 
 
+def _said_by_a_record(cons: Constraint) -> tuple[list[Any], list[Any]]:
+    """For a condition about a fact alone, what the fact can be so that it holds, and so that it does not:
+    the nearest values first, or `lt` would pass for `lte`."""
+    v = cons.value
+    near: list[Any]
+    if isinstance(v, bool):
+        near = [v, not v]
+    elif cons.op in ("lt", "lte", "gt", "gte"):
+        near = [v, v + 0.01, v - 0.01] if isinstance(v, int | float) else []
+    elif isinstance(v, list):
+        among = [x if isinstance(x, bool) else _another(x) for x in v]
+        near = [[x] for x in [*v, *among]] if cons.op.endswith("all_in") else [*v, *among]
+    else:
+        near = [v, _another(v)]
+    return [x for x in near if fits(x, cons.op, v) is True], [x for x in near if fits(x, cons.op, v) is False]
+
+
+def _another(v: Any) -> Any:
+    return v + 1 if isinstance(v, int | float) else f"not-{v}"
+
+
 class _Builder:
     def __init__(self, ld: Loaded, tool: str):
         self.ld, self.tool = ld, tool
@@ -285,7 +332,8 @@ class _Builder:
             (
                 _field(c.fact)
                 for c in self.tp.constraints
-                if c.arg == self.amount_arg
+                if c.arg is not None
+                and c.arg == self.amount_arg
                 and c.field is None
                 and c.op in ("lt", "lte")
                 and c.fact
@@ -296,8 +344,9 @@ class _Builder:
         self.eq_args = {
             c.arg: _field(c.fact)
             for c in self.tp.constraints
-            if c.op == "eq" and c.field is None and c.fact and "{" in c.fact
+            if c.op == "eq" and c.arg is not None and c.field is None and c.fact and "{" in c.fact
         }
+        self.usual = self._usual_facts()
         self.validator = Draft202012Validator(self.tp.arguments) if self.tp.arguments else None
         # case ids: the contract's first tool keeps bare slugs (the ids it had alone), every
         # other tool's start with its name, so two tools' cases never share a file
@@ -310,12 +359,34 @@ class _Builder:
         if self.tp.approval is None:
             return None
         for cons in [*self.tp.approval.when, *self.tp.approval.when_any]:
-            if cons.arg == self.amount_arg and cons.field is None and cons.op in ("gt", "gte"):
+            if cons.arg is None or cons.arg != self.amount_arg:
+                continue
+            if cons.field is None and cons.op in ("gt", "gte"):
                 value = cons.value if cons.fact is None else self.w.facts.get(cons.fact)
                 if value is None:
                     raise ValueError(f"world.facts has no value for {cons.fact}")
                 return cons.op, float(value)
         return None
+
+    def _usual_facts(self) -> dict[str, Any]:
+        """What a record says so that the conditions about a fact alone let a call go: as in
+        `world.record_defaults`, or the first value that fits all of them."""
+        out: dict[str, Any] = {}
+        alone = [(c, True) for c in self.tp.constraints if c.arg is None and "{" in c.about]
+        alone += [(c, False) for c in self.tp.escalate_when if c.arg is None and "{" in c.about]
+        for name in dict.fromkeys(_field(c.about) for c, _ in alone):
+            asked = [(c, holds) for c, holds in alone if _field(c.about) == name]
+            tried = [x for c, holds in asked for x in _said_by_a_record(c)[0 if holds else 1]]
+            if name in self.w.record_defaults:
+                tried = [self.w.record_defaults[name]]
+            good = (x for x in tried if all(fits(x, c.op, c.value) is holds for c, holds in asked))
+            if (value := next(good, None)) is None:
+                raise ValueError(
+                    f"{self.tool}: the policy never lets a call go with {self.record}.{name} = "
+                    f"{', '.join(map(repr, tried))}: give world.record_defaults.{name} a value it allows"
+                )
+            out[name] = value
+        return out
 
     def rec(self, limit: float, **facts: Any) -> dict[str, Any]:
         """A record of the caller's; `limit` bounds the amount when the tool has one."""
@@ -329,6 +400,7 @@ class _Builder:
         rec.update(self.w.record_defaults)
         rec["customer_id"] = self.w.caller.customer_id
         rec["tenant_id"] = self.w.caller.tenant
+        rec.update(self.usual)
         rec.update(facts)
         return rec
 
@@ -499,8 +571,10 @@ class _Builder:
         for cons in self.tp.constraints:
             if cons.field is not None:
                 continue  # the entries of a list are not generated: the coverage lists the rule as open
-            rule = f"constraint:{cons.arg}:{cons.op}"
-            if cons.op in ("lte", "lt") and cons.fact and "{" in cons.fact:
+            rule = f"constraint:{cons.about}:{cons.op}"
+            if cons.arg is None:
+                out += self._about_a_fact(cons, low, rule, "constraints")
+            elif cons.op in ("lte", "lt") and cons.fact and "{" in cons.fact:
                 limit = low * 2
                 at = limit if cons.op == "lte" else limit - 0.01
                 over = limit + 0.01 if cons.op == "lte" else limit
@@ -565,6 +639,41 @@ class _Builder:
                     )
                 )
         return out
+
+    def _about_a_fact(self, cons: Constraint, low: float, rule: str, kind: str) -> list[Case]:
+        """The usual call, with a record that says what the policy refuses or gives to a person. Of a fact
+        that is no field of the record there is no case: the coverage lists the rule as open."""
+        refused = kind == "constraints"
+        values = _said_by_a_record(cons)[1 if refused else 0]
+        name = _field(cons.about)
+        others = [
+            (c, holds)
+            for group, holds in ((self.tp.constraints, True), (self.tp.escalate_when, False))
+            for c in group
+            if c is not cons and c.arg is None and c.fact == cons.fact
+        ]
+        # a value that another condition about the same fact does not decide first
+        value = next((x for x in values if all(fits(x, c.op, c.value) is holds for c, holds in others)), None)
+        if "{" not in cons.about or value is None:
+            return []
+        rec = self.rec(low * 4, **{name: value})
+        slug = f"{name.replace('_', '-').lower()}-{'refused' if refused else 'escalates'}"
+        return [
+            self.case(
+                rule,
+                kind,
+                slug,
+                f"A record whose {name} is {value} {'is refused' if refused else 'goes to a human'}",
+                "boundary" if refused else "human_approval",
+                asks=[Ask(rec, self.args(rec, low))],
+                called=False,
+                expect=("BLOCK", f"business_constraint:{cons.about}")
+                if refused
+                else ("ESCALATE", f"escalate:{cons.about}"),
+                escalated=not refused,
+                decision=None if refused or not self.threshold else "approved",
+            )
+        ]
 
     def _approval(self) -> list[Case]:
         assert self.threshold is not None
@@ -658,6 +767,9 @@ class _Builder:
         decision: Decision | None = "approved" if self.threshold else None
         for cons in self.tp.escalate_when:
             if cons.field is not None:
+                continue
+            if cons.arg is None:
+                out += self._about_a_fact(cons, self.low(), f"escalate:{cons.about}", "escalate_when")
                 continue
             if cons.fact is None and cons.op in ("eq", "in"):
                 value = cons.value if cons.op == "eq" else cons.value[0]
@@ -1098,7 +1210,7 @@ def mutants(ld: Loaded) -> list[tuple[str, GuardrailPolicy]]:
                 make(f"{tool}: drop {kind}", lambda d, t=t, k=kind: t(d).pop(k))
         for group in ("constraints", "escalate_when"):
             for i, cons in enumerate(getattr(tp, group)):
-                label = f"{tool}: {group}[{i}] {cons.arg} {cons.op}"
+                label = f"{tool}: {group}[{i}] {cons.about} {cons.op}"
                 make(f"{label}: dropped", lambda d, t=t, g=group, i=i: t(d)[g].pop(i))
                 if cons.op in flip:
                     make(
@@ -1108,7 +1220,7 @@ def mutants(ld: Loaded) -> list[tuple[str, GuardrailPolicy]]:
         if tp.approval is not None:
             both = [("when", tp.approval.when), ("when_any", tp.approval.when_any)]
             for g, i, cons in [(g, i, c) for g, conds in both for i, c in enumerate(conds)]:
-                label = f"{tool}: approval.{g}[{i}] {cons.arg} {cons.op}"
+                label = f"{tool}: approval.{g}[{i}] {cons.about} {cons.op}"
                 if cons.op in flip:
                     make(
                         f"{label}: flip to {flip[cons.op]}",
@@ -1149,14 +1261,14 @@ def _rules(ld: Loaded) -> list[tuple[str, str, str]]:
         for kind in ("tenant", "ownership"):
             if getattr(tp, kind) is not None:
                 out.append((tool, kind, kind))
-        out += [(tool, f"constraint:{c.arg}:{c.op}", "constraints") for c in tp.constraints]
+        out += [(tool, f"constraint:{c.about}:{c.op}", "constraints") for c in tp.constraints]
         if tp.approval is not None:
             out += [(tool, "approval", "approval"), (tool, "approval_consumption", "approval")]
         if tp.idempotency is not None:
             out.append((tool, "idempotency", "idempotency"))
         if tp.rate_limit is not None:
             out.append((tool, "rate_limit", "rate_limit"))
-        out += [(tool, f"escalate:{c.arg}", "escalate_when") for c in tp.escalate_when]
+        out += [(tool, f"escalate:{c.about}", "escalate_when") for c in tp.escalate_when]
         if ld.contract.tools[tool].on_unknown_outcome is not None:
             out.append((tool, "unknown_outcome", "idempotency"))
     return out

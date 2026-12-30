@@ -596,6 +596,7 @@ class ToolGateway:
         for server in self.config.mcp_servers.values():
             specs |= server.tools
         self._say_what_stays_old(specs)
+        self._say_what_counts_as_done(specs)
         for name, spec in specs.items():
             if spec.reconcile is not None:
                 self._only_reads(f"tool {name!r}: reconcile", spec.reconcile.tool)
@@ -609,15 +610,11 @@ class ToolGateway:
             for p, s in self.config.facts.items()
             if s.refresh == "before_change" or "refresh" in s.model_fields_set
         ]
-        by_any_answer = []
         for name, t in self.engine.policy.tools.items():
             spec = specs.get(name)
             changes = t.acts() or (t.labels is None and isinstance(spec, Route) and spec.method != "GET")
             compared = {c.fact for c in t.conditions() if c.fact}
             old = sorted(f for f in compared if not any(_under(p, f) for p in settled))
-            by_record = spec is not None and spec.reconcile is not None and spec.reconcile.decides
-            if spec is not None and changes and spec.answer is None and not by_record:
-                by_any_answer.append(name)
             if spec is not None and changes and old:
                 log.warning(
                     "%s changes something and is decided with %s as the session read it first, however long "
@@ -625,11 +622,47 @@ class ToolGateway:
                     name,
                     ", ".join(old),
                 )
+
+    def _say_what_counts_as_done(self, specs: Mapping[str, Route | McpTool]) -> None:
+        """What an agent hears as done goes by the tool's answer, unless `decides` says that the record does.
+        Who has written `decides`, also `false`, knows that. A tool is in one of the two lines at most. The
+        tools that are done with any answer are in every checkpoint too: a log is read by few."""
+        by_any_answer, unread, by_its_answer, not_labelled = [], [], [], []
+        for name, t in self.engine.policy.tools.items():
+            spec = specs.get(name)
+            if spec is None or isinstance(spec, Route) and spec.method == "GET":
+                continue  # neither `answer` nor `decides` is for a lookup
+            if not t.acts() and t.labels is not None:
+                continue
+            record = spec.reconcile
+            said = record is not None and "decides" in record.model_fields_set
+            if record is not None and record.decides:
+                continue
+            if not t.acts() and not isinstance(spec, Route):  # nobody has said whether it changes something
+                if spec.answer is None:
+                    not_labelled.append(name)
+                continue
+            if spec.answer is None:
+                by_any_answer.append(name)
+                if record is not None and not said:
+                    unread.append(name)
+            elif record is not None and not said:
+                by_its_answer.append(name)
+        self.work_not_shown = {"tools": sorted(by_any_answer), "not_labelled": sorted(not_labelled)}
         if by_any_answer:
+            also = f". The record under `reconcile` is not read then: {', '.join(sorted(unread))}"
             log.warning(
                 "any good answer counts as done work for %s, also an empty one: say with `answer` what it "
-                "has when the work is done",
+                "has when the work is done, or with `decides: true` that the record under `reconcile` says "
+                "it%s",
                 ", ".join(sorted(by_any_answer)),
+                also if unread else "",
+            )
+        if by_its_answer:
+            log.warning(
+                "once the answer of %s shows the work, the record under `reconcile` is not read: if the next "
+                "step goes by another record, say `decides: true` (or `false`, if the answer is enough)",
+                ", ".join(sorted(by_its_answer)),
             )
 
     def _only_reads(self, what: str, tool: str) -> None:
@@ -1100,7 +1133,7 @@ class ToolGateway:
             "approval": [*rule.approval.when, *rule.approval.when_any] if rule.approval else [],
         }.get(kind, [])
         out = set()
-        for f in {c.fact for c in compared if c.fact in had and arg in ("", c.arg)}:
+        for f in {c.fact for c in compared if c.fact in had and arg in ("", c.about)}:
             new = _at(now, place(f, args) or [])
             if new is not _NOTHING and new != had[f]:
                 out |= {s.tool for path, s in self.config.facts.items() if _under(path, f)}
@@ -1285,6 +1318,8 @@ class ToolGateway:
         if outcome is None:
             return
         done.note = SAY_RECORD[outcome]
+        if outcome == "ruled_out" and (why := self._why_too_late(entry["tool"])):
+            done.note += f" The reason: {why.rstrip('.')}."
         if outcome in ("undecided", "contested"):
             return
         done.open = False
@@ -1296,6 +1331,12 @@ class ToolGateway:
             session.carried_out[once] = True
         elif once and outcome == "not_committed" and not session.carried_out.get(once):
             session.carried_out.pop(once, None)  # not carried out: it may be tried again
+
+    def _why_too_late(self, tool: str) -> str:
+        """What the configuration says about the field that rules the work out."""
+        called = self._spec(tool)
+        status = called.reconcile.status if called and called.reconcile else None
+        return status.failed_if.message if status and status.failed_if else ""
 
     async def _reconcile_one(self, entry: dict[str, Any], within: float | None = None) -> Found | None:
         """Looks one call up and signs what became of it, if that is decided. `within`: seconds for the
@@ -1660,6 +1701,7 @@ class ToolGateway:
                         boundary=boundary,
                         stopped=stopped,
                         totals=totals,
+                        work_not_shown=self.work_not_shown,
                     )
                 )
             except SignerUnavailable as exc:

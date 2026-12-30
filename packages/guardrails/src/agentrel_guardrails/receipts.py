@@ -343,6 +343,19 @@ class TotalHeld(_Strict):
     stopped: int = Field(ge=0)  # calls this process refused for it within the period
 
 
+_ToolNames = Annotated[list[Short], Field(max_length=200)]  # a guardrail policy has no more tools
+
+
+class WorkNotShown(_Strict):
+    """The tools for which every good answer counts as done work, also an empty one: nothing says what shows
+    it (ADR-0065)."""
+
+    tools: _ToolNames  # they change something, and have neither `answer` nor a record that decides
+    # they have neither, too, and the policy does not say whether they change something: MCP tools without
+    # `labels`. Of a route its method says it
+    not_labelled: _ToolNames
+
+
 class Checkpoint(_Strict):
     """The chain's tip at a moment, signed even when there was no traffic."""
 
@@ -373,6 +386,9 @@ class Checkpoint(_Strict):
     stopped: StopHeld | None = None
     # the totals of its policy, and left out when it has none (ADR-0059)
     totals: Annotated[list[TotalHeld], Field(max_length=50)] | None = None
+    # in every checkpoint, with empty lists too: left out means a gateway from before it, which does not
+    # say. A platform from before it refuses the field, so the platform is updated first
+    work_not_shown: WorkNotShown | None = None
 
     def model_post_init(self, _: Any) -> None:
         if (self.seq == 0) != (self.digest is None):
@@ -639,6 +655,7 @@ class ReceiptChain:
         boundary: dict[str, Any] | None = None,
         stopped: dict[str, Any] | None = None,
         totals: list[dict[str, Any]] | None = None,
+        work_not_shown: dict[str, list[str]] | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "v": 1,
@@ -658,5 +675,7 @@ class ReceiptChain:
             payload["stopped"] = stopped
         if totals:
             payload["totals"] = totals
+        if work_not_shown is not None:
+            payload["work_not_shown"] = work_not_shown
         validate_payload(CHECKPOINT_TYPE, payload)
         return sign(CHECKPOINT_TYPE, _serialize(payload), self.key_id, self.key)

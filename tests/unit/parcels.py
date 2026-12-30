@@ -133,6 +133,15 @@ def observe(tool: str, args: dict[str, Any], payload: Any, session: Any) -> None
         session.facts.setdefault("shipments", {})[order] = {"open_for": open_for}
 
 
+def as_it_says(tool: str, args: dict[str, Any], payload: Any, session: Any) -> None:
+    """What the record says, as it says it: the policy's condition is about that and nothing else."""
+    if tool == "lookup_shipment":
+        said = {"label_printed": payload.get("label_printed")}
+        session.facts.setdefault("shipments", {})[args["order_id"]] = said
+    elif tool == "lookup_badges":
+        session.facts.setdefault("people", {})[args["person"]] = {"legal_hold": payload.get("legal_hold")}
+
+
 def parcels(
     folder, monkeypatch, over: str = "http", change: dict[str, Any] | None = None, policy=None, **config
 ) -> tuple[ToolGateway, Shop]:

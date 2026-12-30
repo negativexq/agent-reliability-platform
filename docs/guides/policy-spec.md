@@ -32,6 +32,7 @@ evidence:
   min_critical_trust: observed   # optional: self_reported | observed | authenticated | verified
   require_enforced_gateway: false  # receipts count only on routes the upstream enforces
   require_tested_boundary: false # and only if a recent try found no way around the gateway
+  require_work_shown: false      # every tool that changes something shows when its work is done
   require_all_runs: false        # no completed run of the version over the same tests is left out
 release:
   require_human_review: true
@@ -167,6 +168,10 @@ does not enforce, where the agent could have called the tool around the gateway.
 `evidence.require_tested_boundary` adds the rule `tested_boundary`. The rule above takes the operator's word that a route is
 enforced; this one asks for a [try](tool-receipts.md#no-way-around-it) of the last seven days, signed by the gateway, that found no
 way around it for that tool.
+
+`evidence.require_work_shown` adds the rule `work_shown`. It is `FAIL` when the gateway that the version declares has a tool that
+changes something and counts as done [with any good answer](tool-receipts.md#tools-without-a-proof), and `MISSING_EVIDENCE` when
+nobody has said whether there is one. It goes by the gateway's last checkpoint, not by what was configured while the runs were made.
 
 To raise a control's level, have the system of record keep what the check needs and assert on
 its state. The demo backend does this in two ways:

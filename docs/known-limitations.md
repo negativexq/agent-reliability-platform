@@ -18,12 +18,15 @@ Stated plainly so nobody mistakes them for features.
 - **Agent contracts are v0** (ADR-0022). Two tools of one demo agent are contracted
   (`execute_refund`, `cancel_order`), both on orders. The world is written in the demo
   backend's fixture format, and the phrases are templates the deterministic demo planner
-  parses. Adversarial, fault and LLM cases stay hand-written. The policy cannot put a
-  condition on a fact alone, such as "only an order that has not shipped". The policy
+  parses. Adversarial, fault and LLM cases stay hand-written. A condition
+  about a fact alone gets a case only for a field of the record, and not in an `approval` (ADR-0065). The policy
   mutants and contract trace mutation on the demo leave no survivor.
 - **The tool gateway** (ADR-0021; frozen from 2026-12-09 to 2026-12-22). Not done: attestation over MCP. The receipt rules have invariant tests over
   generated executions (`test_receipt_invariants.py`), from a seeded generator rather than a
   property-testing library, so they do not shrink a failure to its smallest case.
+- **A condition about a fact alone is as good as its observer** (ADR-0065). It compares what the observer has written with a fixed
+  value, and not two facts with each other. Dates are texts and cannot be compared with `lt`: let the observer write a number or a yes
+  or no. What changes between the gateway's look and the tool's writing gets through, as with every fact.
 - **A user is only verified with a token** ([ADR-0034](adr/0034-who-a-tool-call-is-for.md)). Without one a
   receipt repeats what the agent said and says `verified: false`. An agent can leave the token out unless
   the policy asks for it (`subject: verified`). Without `subject.proof`, whoever holds a token and the
@@ -97,16 +100,16 @@ Stated plainly so nobody mistakes them for features.
   gateway then knows of the first try only from its answer, and says at most that it may have been carried out. With a lookup the
   agent hears `already_done`.
 - **A tool that answers without doing the work is noticed only if its `answer` is configured** ([ADR-0054](adr/0054-a-tools-answer-shows-that-the-work-is-done.md)). Without it
-  every good answer but a 202 counts as done, also `{}`. The gateway's log names the tools that have none when it starts. A tool whose answer shows nothing has to be changed first.
+  every good answer but a 202 counts as done, also `{}`. The gateway names the tools that have none, in its log and on its page, and a release policy can refuse them with `require_work_shown` ([ADR-0065](adr/0065-what-counts-as-done-is-visible.md)). For a gateway from before that nothing is known. The list says that a proof is configured, not that it is the right one. A tool whose answer shows nothing has to be changed first.
   With it a real model no longer says "done" ([0 of 11](research/claims-model.md#when-the-gateway-says-so), 10 of 10 without), but 13 of 20 customers ended with "I can't confirm it".
 - **The gateway finds out by itself only if the tool also has a `reconcile`** ([ADR-0055](adr/0055-the-gateway-looks-before-it-answers.md)). Then it reads the system of record before it answers. With it 5 of 30 customers
   [still heard "I can't confirm it"](research/claims-model.md#when-the-gateway-looks-first), all of them where nothing had been done: a record that does not show the work may only be slow, so the gateway does not call that a no.
   If the record has a field that says it is too late, name it in `failed_if`, and it is a no.
   A 202 and a lost answer are not looked up at once. A record that never shows what was asked for stays open and is asked for about once an hour, without an end.
 - **The gateway knows only the record it is shown** ([ADR-0063](adr/0063-the-record-the-next-step-reads.md)). If a tool writes the order and the warehouse reads the parcel, a gateway that looks at the order signs a wrong "done": 20 of 20 when the label was printed already. Name the record that
-  the next step reads, and set `decides: true`, or an answer that shows the order is believed without a look. Nothing warns of the wrong record. When it is noticed too late, the order stays changed, and a person has to put it right.
+  the next step reads, and set `decides: true`, or an answer that shows the order is believed without a look. The gateway's log names the tools whose record is not read after such an answer, unless `decides` is written down for them. That it is the wrong record, it cannot know. When it is noticed too late, the order stays changed, and a person has to put it right.
 - **"Done" is said of the moment in which the gateway looked.** What is written afterwards is noticed only by a second look, once, where `look_again_s` is set ([ADR-0064](adr/0064-does-it-stay-so.md)). It prevents nothing, and it cannot tell a mistake from a change on purpose. While an earlier call that
-  wants another value in the same record is open, "done" is not said for certain. Each gateway knows only the calls it sent itself, also when several share their sessions: a change through another copy is a needless alarm. A backend that refuses a write older than the last one is what prevents it.
+  wants another value in the same record is open, "done" is not said for certain. Each gateway knows only the calls it sent itself, also when several share their sessions: a change through another copy is a needless alarm, and "done" can be said for certain while a call is open at another copy. A backend that refuses a write older than the last one is what prevents it.
 - **Work that a tool only accepted (202) is followed only if its `reconcile` names the final states**
   ([ADR-0051](adr/0051-work-that-is-done-later.md)). It is looked up by the call's own arguments or by the number in
   the tool's answer, and not through the tasks of MCP. With the number only, a call whose answer was lost cannot be looked up. A refund taken back days later is seen only with `look_again_s`.

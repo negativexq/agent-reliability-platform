@@ -94,6 +94,27 @@ It works in `constraints`, `escalate_when`, `approval.when` and `approval.when_a
 hold. An argument that is null or empty is given, and is checked. Use it only where leaving the argument out changes nothing. If
 the tool then picks a recipient by itself, the rule would not see that.
 
+**A condition about a fact alone.** Some rules are about the record and not about anything in the call: only while the label is not printed, only a room that is free, no folder that is under a legal hold. Leave `arg` out and give
+both `fact` and `value`:
+
+```yaml
+  change_address:
+    constraints:
+      - {fact: "shipments.{order_id}.label_printed", op: eq, value: false, message: the label is printed}
+  share_folder:
+    approval:                                    # a private folder: a person decides
+      when: [{fact: "folders.{folder_id}.visibility", op: eq, value: private}]
+      bind: [folder_id, with]                    # `folder_id` is required: it says which folder was approved
+```
+
+- **Yes, no and not known are three answers.** A fact that was not observed or is `null` blocks the call, and so does one of another kind than the value: `0`, `""` and `"false"` are not `false`, and with `op: ne, value: true` a record
+  that says `"true"` does not pass as something else. The reason then says `cannot verify`, and your `message` is shown only when the record really says no.
+- It works in `constraints`, `escalate_when`, `approval.when` and `approval.when_any`, with every operator. `all_in` and `not_all_in` are for a fact that is a list.
+- `if_given`, `every`, `some` and `total` are about an argument. Without `arg` they are refused when the policy is loaded, and so are `value: null`, an empty list, and `lt` or `gt` with something that is no number.
+- In the gateway give the fact a source with `refresh: before_change`. Without it the fact stays as the session read it first, and the log says so at the start.
+- A decision names such a rule by its fact: `business_constraint:shipments.{order_id}.label_printed`.
+- An older gateway, platform or CLI does not load a policy with such a condition. Update them before the policy.
+
 **A list of people, or of items.** `in` looks at one value, so a list of receivers is never `in` a list of known people. For a list
 there are two conditions. `all_in` holds when every entry is known, `not_all_in` when at least one is not:
 

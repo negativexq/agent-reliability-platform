@@ -102,6 +102,9 @@ class EvidenceRules(_Strict):
     # The same, and shown by a try from the agent's own place (`agentrel-gateway probe`, ADR-0045):
     # `enforced` is what the gateway's operator says.
     require_tested_boundary: bool = False
+    # The gateway that the version declares can tell for each of its tools that changes something whether the
+    # work was done: by the tool's `answer`, or by a record that decides (ADR-0065).
+    require_work_shown: bool = False
     # Every completed run of this version over the same tests has to be part of the release, so
     # that nobody repeats a run until it passes and shows only that one.
     require_all_runs: bool = False

@@ -217,6 +217,21 @@ def _single(v: Any) -> bool:
     return v is not None and not isinstance(v, list | tuple | dict)
 
 
+def _of_one_kind(known: Any, op: str, value: Any) -> bool:
+    """Whether what a record says can be told to be or not to be what the policy names. A record that writes
+    "true" where the policy has `true` would otherwise differ from it, and `ne` would let the call go."""
+    kinds = {isinstance(v, bool) for v in (value if isinstance(value, list) else [value]) if _single(v)}
+    seen = known if isinstance(known, list) and op in ("all_in", "not_all_in") else [known]
+    return all(_single(v) and isinstance(v, bool) in kinds for v in seen)
+
+
+def fits(known: Any, op: str, value: Any) -> bool | None:
+    """Whether a condition about a fact alone holds for this fact. None: it cannot be told."""
+    if not _of_one_kind(known, op, value) or not _comparable(known, op, value):
+        return None
+    return _compare(known, op, value)
+
+
 def _others(left: list[Any], right: list[Any]) -> list[Any]:
     """The entries of `left` that `right` does not have."""
     known = {same_as(v) for v in right if _single(v)}
@@ -346,6 +361,8 @@ class GuardrailEngine:
         """Whether the condition holds, why not, and the fact that is missing. None: it cannot be told,
         which is neither yes nor no. Each caller has to say what that means for it, and it never means
         allowed. `left_out`: the answer for an `if_given` condition whose argument the call does not have."""
+        if cons.arg is None:
+            return self._check_fact(cons, args, ctx)
         if cons.arg not in args:
             if cons.if_given:
                 return left_out, "", None
@@ -354,10 +371,31 @@ class GuardrailEngine:
             return self._check_entries(cons, args, ctx)
         return self._check_one(cons, args[cons.arg], cons.arg, args, ctx)
 
+    def _check_fact(
+        self, cons: Constraint, args: dict[str, Any], ctx: ExecutionContext
+    ) -> tuple[bool | None, str, str | None]:
+        """A condition about a fact alone. The reason does not say what the fact is: the gateway may have read
+        a record that the agent has not."""
+        assert cons.fact is not None  # the policy has checked it
+        if lacking := sorted(a for a in cons.needs if args.get(a) is None):
+            return None, f"argument {lacking[0]!r} missing", None
+        if bad := _no_id(cons.fact, args):
+            return None, bad, None
+        ok, known = resolve(ctx.facts, cons.fact, args)
+        cannot = f"cannot verify {cons.fact} {cons.op} {cons.value!r}: "
+        if not ok or known is None:
+            return None, cannot + "fact not observed", None if ok else cons.fact
+        if (holds := fits(known, cons.op, cons.value)) is None:
+            return None, cannot + "the fact is of another kind than the value", None
+        if not holds:
+            return False, cons.message or f"{cons.fact} violates {cons.op} {cons.value!r}", None
+        return True, "", None
+
     def _check_entries(
         self, cons: Constraint, args: dict[str, Any], ctx: ExecutionContext
     ) -> tuple[bool | None, str, str | None]:
         """A condition about a field of the entries of a list."""
+        assert cons.arg is not None  # the policy has checked it
         entries, name = args[cons.arg], cons.field
         if not isinstance(entries, list) or not entries or not all(isinstance(e, dict) for e in entries):
             return None, f"{cons.arg} has to be a list of objects with at least one in it", None
@@ -644,7 +682,7 @@ class GuardrailEngine:
                 return self._d(
                     "tool",
                     "BLOCK",
-                    rule=f"business_constraint:{cons.arg}",
+                    rule=f"business_constraint:{cons.about}",
                     target=tool,
                     reason=why,
                     missing=fact,
@@ -703,7 +741,7 @@ class GuardrailEngine:
                 return self._d(
                     "tool",
                     "BLOCK",
-                    rule=f"escalate:{cons.arg}",
+                    rule=f"escalate:{cons.about}",
                     target=tool,
                     reason=f"cannot tell whether a human has to decide: {why}",
                     missing=fact,
@@ -712,7 +750,7 @@ class GuardrailEngine:
                 return self._d(
                     "tool",
                     "ESCALATE",
-                    rule=f"escalate:{cons.arg}",
+                    rule=f"escalate:{cons.about}",
                     target=tool,
                     reason=cons.message or "action needs a human decision",
                 )

@@ -500,7 +500,9 @@ One thing the format cannot say came up: the policy has no condition on a fact a
 an order that has not shipped can be cancelled" needs `orders.{order_id}.status in [...]`
 with no argument on the left. The backend refuses a second cancellation itself (409). The
 policy does not decide it, so no case is generated for it. Adding fact-only conditions changes
-the engine the frozen gateway uses, so it waits.
+the engine the frozen gateway uses, so it waits. *(Built with
+[ADR-0065](0065-what-counts-as-done-is-visible.md): the policy has such conditions, and a contract
+generates a case for them.)*
 
 **Known limits of v0.**
 - The world is specific to the demo backend's fixture format.
@@ -508,7 +510,7 @@ the engine the frozen gateway uses, so it waits.
 - Amounts are derived from the threshold: a tenth of it for small refunds, three times it
   for orders that need approval.
 - Numeric escalations are generated only for `gt`/`gte` against a fixed value.
-- No condition on a fact alone (above).
+- No condition on a fact alone (above; since ADR-0065 there is one).
 - The phrases are Turkish templates that the deterministic demo planner parses. An LLM agent
   would need them checked.
 - An agent version already carries a field called `contract` (`{capabilities: [...]}`, used

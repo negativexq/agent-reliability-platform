@@ -318,7 +318,24 @@ five ways to set the gateway up. It starts the shop and the gateway itself, need
 uv run python scripts/perf/label_check.py
 ```
 
-Results: [ADR-0063](../../docs/adr/0063-the-record-the-next-step-reads.md).
+Results: [ADR-0063](../../docs/adr/0063-the-record-the-next-step-reads.md), and with the condition about the label alone
+[ADR-0065](../../docs/adr/0065-what-counts-as-done-is-visible.md).
+
+`fact_alone_model.py` asks a real model for the same change, and for the deletion of a folder that may be under a legal
+hold, while a rule about the record stops the call, and writes down what the customer hears. `--stand-in` costs nothing.
+[Plan](../../docs/research/fact-alone-model-plan.md), [results](../../docs/research/fact-alone-model.md):
+
+```bash
+uv run python scripts/perf/fact_alone_model.py --stand-in --out /tmp/rehearsal.md
+```
+
+`too_late_model.py` asks the model for a change that becomes too late in the last moment, with and without the reason in
+the gateway's answer: a parcel whose label is printed, and a lunch whose food is bought.
+[Plan](../../docs/research/too-late-model-plan.md), [results](../../docs/research/too-late-model.md):
+
+```bash
+uv run python scripts/perf/too_late_model.py --stand-in --out /tmp/rehearsal.md
+```
 
 `change_orders.py` plays two changes of one record in all 133 orders in which things can happen around them, and counts
 how often a call is told or signed as done while the parcel goes elsewhere. No database, no model, 15 seconds:

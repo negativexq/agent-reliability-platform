@@ -66,10 +66,10 @@ def change(oid: str, body: dict[str, Any]) -> dict[str, Any]:
 
 
 def observe(tool: str, args: dict[str, Any], payload: Any, session: Any) -> None:
-    """The order, as long as its label is not printed: what the policy's constraint asks for."""
+    """What the parcel says about its label. The policy's constraint is about that and nothing else."""
     if tool == "lookup_shipment":
-        still = [args["order_id"]] if payload.get("label_printed") is False else []
-        session.facts.setdefault("shipments", {})[args["order_id"]] = {"open_for": still}
+        said = {"label_printed": payload.get("label_printed")}
+        session.facts.setdefault("shipments", {})[args["order_id"]] = said
 
 
 LOOK = {"args": {"order_id": "order_id"}, "found": "id"}
@@ -98,10 +98,8 @@ def configure(d: Path, change_address: dict[str, Any], up_front: bool) -> Path:
     rule: dict[str, Any] = {"authentication": "none", "labels": ["changes_state"]}
     more: dict[str, Any] = {}
     if up_front:
-        fact = "shipments.{order_id}.open_for"
-        rule["constraints"] = [
-            {"arg": "order_id", "op": "in", "fact": fact, "message": "the label is printed"}
-        ]
+        fact = "shipments.{order_id}.label_printed"
+        rule["constraints"] = [{"fact": fact, "op": "eq", "value": False, "message": "the label is printed"}]
         more = {
             "observer": "label_check:observe",
             "facts": {fact: {"tool": "lookup_shipment", "refresh": "before_change"}},

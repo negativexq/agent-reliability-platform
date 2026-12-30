@@ -56,6 +56,19 @@ function Boundary({ b }: { b: any }) {
   );
 }
 
+/** The tools for which any good answer counts as done (ADR-0065). A gateway that does not say it is not one without such tools. */
+function WorkNotShown({ w, started }: { w: any; started: boolean }) {
+  if (!w) return <span className="text-muted">{started ? "it does not say: a gateway from before this check" : "not known yet: the gateway has not started sending"}</span>;
+  const names = (list: string[]) => <span className="mono [overflow-wrap:anywhere]">{list.join(", ")}</span>;
+  return (
+    <div className="space-y-0.5">
+      {w.tools.length > 0 && <div className="text-warn">any good answer counts as done, also an empty one: {names(w.tools)}</div>}
+      {w.not_labelled.length > 0 && <div className="text-muted">the policy does not say whether these change something: {names(w.not_labelled)}</div>}
+      {w.tools.length + w.not_labelled.length === 0 && <span className="text-pass">shown for every tool that changes something</span>}
+    </div>
+  );
+}
+
 export function GatewaysPage() {
   const q = useQuery({ queryKey: ["gateways"], queryFn: () => api("/gateways") });
   const isAdmin = useIsAdmin();
@@ -220,6 +233,7 @@ export function GatewayDetail() {
                     ...(c.stopped ? [["Agent stopped", <span className="text-fail">it refuses every call{c.stopped.under_way ? `; ${c.stopped.under_way} had already left` : ""}{c.stopped.open ? `; ${c.stopped.open} without a known outcome` : ""}</span>] as [string, ReactNode]] : []),
                     ...(g.copy_of || c.sessions_in ? [["Shares sessions", c.sessions_in ? <span>yes, folder <span className="mono" title={c.sessions_in}>{c.sessions_in.slice(0, 8)}</span></span> : <span className="text-warn">it does not say so: set <span className="mono">shared_dir</span></span>] as [string, ReactNode]] : []),
                     ["Way around it", <Boundary b={c.boundary} />],
+                    ["Done work", <WorkNotShown w={c.work_not_shown} started={!!c.checkpoint_received_at} />],
                     ...(c.gaps.length ? [["Missing", <span className="tabular-nums">{c.gaps.map((x: any) => x.from_seq === x.to_seq ? `${x.from_seq}` : `${x.from_seq}–${x.to_seq}`).join(", ")}</span>] as [string, ReactNode]] : []),
                   ]} />
                   {c.events.length > 0 && (

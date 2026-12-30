@@ -58,6 +58,11 @@ never sent, so the gateway also signs a **checkpoint** every minute (payload typ
 `application/vnd.agentrel.gateway-checkpoint+json`) naming its last `seq` and digest. Receipts
 missing up to the checkpoint are listed as gaps.
 
+**Update the platform before the gateways.** Every checkpoint of this version also says for which tools [any good answer counts as
+done](#tools-without-a-proof), and a platform from before migration 0064 refuses a checkpoint with a field it does not know
+(`invalid_payload`). Calls go on and receipts arrive, but the platform hears no checkpoint and calls the gateway silent after five
+minutes. An older gateway with a newer platform works.
+
 The platform keeps, per gateway:
 
 - `verified_seq`: receipts 1..n are all present and each links to the one before;
@@ -391,7 +396,10 @@ the parcel, not the order: the warehouse prints what the parcel says ([why](#whi
       status:
         field: address
         done: ["{address}"]                                     # is it the address this call asked for?
-        failed_if: {field: label_printed, one_of: ["true"]}     # if not, and this: it is too late
+        failed_if:                                              # if not, and this: it is too late
+          field: label_printed
+          one_of: ["true"]
+          message: the label is printed, so the parcel goes to the old address    # the agent hears why
       decides: true                                             # only this record says "done"
 ```
 
@@ -399,11 +407,12 @@ the parcel, not the order: the warehouse prints what the parcel says ([why](#whi
 |---|---|
 | done | the tool's answer and its own status, with the note "it shows that the work is done" |
 | failed | an error, as above |
-| not done, and `failed_if` | an error, with the note that the call may have changed something else and that making it again does not help |
+| not done, and `failed_if` | an error, with the note that the call may have changed something else and that making it again does not help. Then the `message` |
 | neither | 202, with the note that the record does not show it yet. It is looked up again later |
 
 - The look takes only what is left of the tool's `timeout_s`. If the record cannot be read in that time, the call stays open, and the note does not speak of a look.
 - Without `decides`, an answer that shows the work costs nothing extra. Neither does a 202: the tool says itself that it takes longer.
+- **Write the `message`.** The gateway sees the field and not what it means. Without a reason a real model [gave 4 of 10 customers one of its own](../research/fact-alone-model.md#what-our-gateway-did-not-say). With one, [28 of 28 users heard the true one](../research/too-late-model.md), 2 of 30 without. It goes out in an HTTP header, so it is one line of plain ASCII, at most 300 characters; anything else is refused at the start. A model says it in the customer's language by itself.
 - `"{address}"` works in `done` and `failed`. Its value is kept on disk until the call is decided, so it cannot be a `secret_args` argument.
 - A record that shows the wanted state says "done" whoever wrote it. To know about *this* call, look it up by its idempotency key.
 
@@ -421,34 +430,35 @@ The label is printed, and the customer changes the address. The order takes the 
 
 - **Ask who acts on it next, and what that one reads.** The warehouse reads the parcel, the door reads the badge and not the directory, the payroll run reads the payroll and not the HR form. The gateway cannot find that out. With the wrong record it signs a wrong "done".
 - **The second row is a trap.** The right record is there and nobody looks at it, because the answer already "shows" the work. If the tool writes one record and the next step reads another, set `decides: true`. Then the tool's answer alone is never "done": the record is read first, and if it cannot be read the call stays open.
+- **The gateway names such tools when it starts.** A tool that changes something, has an `answer` and a `reconcile` that could decide, and does not say `decides`, is in the log: its record is not read once the answer shows the work. If the answer is enough, write `decides: false`, and the line is gone. For a tool without `answer` the log says that any good answer counts, and that its record is not read either.
 - `decides` costs one read of that record per call. An `answer` beside it still counts for its `failed`.
 - With `decides`, through a list, every entry has to show it: an order in two parcels is done when both are. `failed_if` is looked at for each entry by itself, and only after `done`.
 - After a `failed_if` the call counts as failed, and what it counted towards a [total](guardrails.md#how-much-in-a-day) stays counted, because something may have been changed.
 
-**Better still, do not let it out.** What is too late can be refused before anything is changed, with a [fact that is read again](#running-the-gateway) and a constraint. The observer turns the parcel into a list that has the order as long as it can be changed:
+**Better still, do not let it out.** What is too late can be refused before anything is changed, with a [fact that is read again](#running-the-gateway) and a constraint [about that fact alone](guardrails.md#policy). The observer only passes on what the parcel says:
 
 ```python
 def observe(tool, args, result, session):
     if tool == "lookup_shipment":
-        still = [args["order_id"]] if result.get("label_printed") is False else []
-        session.facts.setdefault("shipments", {})[args["order_id"]] = {"open_for": still}
+        said = {"label_printed": result.get("label_printed")}
+        session.facts.setdefault("shipments", {})[args["order_id"]] = said
 ```
 
 ```yaml
 # gateway.yaml
 observer: my_shop.hooks:observe
 facts:
-  "shipments.{order_id}.open_for": {tool: lookup_shipment, refresh: before_change}
+  "shipments.{order_id}.label_printed": {tool: lookup_shipment, refresh: before_change}
 # policy.yaml
 tools:
   lookup_shipment: {labels: [reads_private]}
   change_address:
     labels: [changes_state]
     constraints:
-      - {arg: order_id, op: in, fact: "shipments.{order_id}.open_for", message: the label is printed}
+      - {fact: "shipments.{order_id}.label_printed", op: eq, value: false, message: the label is printed}
 ```
 
-If the parcel cannot be read, the call is refused too. **Keep `decides` as well:** a label printed between the gateway's look and the tool's writing gets through, in 40 of 40 tries that were made so.
+If the parcel cannot be read, does not have the field, or says `null` or `"false"`, the call is refused too, and the reason says that it cannot be verified and not that the label is printed. **Keep `decides` as well:** a label printed between the gateway's look and the tool's writing gets through, in 40 of 40 tries that were made so.
 
 #### Does it stay so?
 
@@ -491,6 +501,21 @@ If-Match: "7"
 
 Then an old call that arrives late changes nothing, whoever sent it. In a count of 133 orders of events the gateway alone said and signed "done" in 27 while the parcel went elsewhere and nobody heard of it; with both rules in none
 ([what was tried](../adr/0064-does-it-stay-so.md#tried)). They notice it. Only the backend can stop it.
+
+### Tools without a proof
+
+A tool that changes something and has neither an `answer` nor a record with `decides` is done with every good answer, also with `{}`. The gateway says so in its log when it starts, and signs their names into each checkpoint. Its page in the console shows them under **Done work**:
+
+| The page says | It means |
+|---|---|
+| any good answer counts as done, also an empty one: `cancel_meeting` | the tool has no proof |
+| the policy does not say whether these change something: `share_file` | an MCP tool without `labels`, and without a proof. A route is known by its method |
+| shown for every tool that changes something | there is none of either |
+| it does not say: a gateway from before this check | nothing is known. That is not "none" |
+
+A tool leaves the list with the first checkpoint after the gateway was started with its `answer` or `decides`. That a proof is there does not say that it is [the right one](#which-record-to-ask).
+
+A release policy can ask for it with `evidence.require_work_shown: true` (off by default). The rule `work_shown` then fails the release if the gateway that the version declares, or a running copy of it, has such a tool. It is `MISSING_EVIDENCE` if the version declares no gateway, if the gateway or a running copy has not reported, or if the policy leaves the labels of a tool open. Why: [ADR-0065](../adr/0065-what-counts-as-done-is-visible.md).
 
 ### Work that is done later
 
@@ -1005,7 +1030,7 @@ evidence:
 
 `require_enforced_gateway` adds the rule `enforced_gateway`: `MISSING_EVIDENCE` when a critical
 control is `authenticated` only through a gateway the agent could have gone around. That goes by what the operator says of
-the route. `require_tested_boundary` adds `tested_boundary`, which goes by [what was tried](#no-way-around-it).
+the route. `require_tested_boundary` adds `tested_boundary`, which goes by [what was tried](#no-way-around-it). Whether a receipt's "done" rests on more than an answer is asked by [`require_work_shown`](#tools-without-a-proof).
 
 ### Upstream attestations
 

@@ -17,9 +17,10 @@ from agentrel_api.modules.audit.service import record
 from agentrel_api.modules.datasets.models import DatasetVersion
 from agentrel_api.modules.deployments.service import run_provenance
 from agentrel_api.modules.evaluations.models import EvaluationRun, ScenarioExecution
-from agentrel_api.modules.evaluations.service import run_metrics
+from agentrel_api.modules.evaluations.service import declared_gateway, run_metrics
 from agentrel_api.modules.experiments.compare import comparability
 from agentrel_api.modules.experiments.service import bundle
+from agentrel_api.modules.gateways.health import work_shown
 from agentrel_api.modules.identity.models import Workspace
 from agentrel_api.modules.judges.service import calibration_for_versions
 from agentrel_api.modules.model_proxy import tools as proxy_tools
@@ -224,6 +225,11 @@ def _evaluate(
         },
         # likewise: otherwise a run started after the review would undo it
         other_runs=others if policy.evidence.require_all_runs else None,
+        work_shown=(
+            work_shown(db, p.workspace_id, declared_gateway(av.guardrail_config))
+            if policy.evidence.require_work_shown
+            else None
+        ),
         withdrawal=reference(last_withdrawals(db, p.workspace_id, [release_digest]).get(release_digest)),
     )
     rules = evaluate_policy(policy, metrics, ctx)

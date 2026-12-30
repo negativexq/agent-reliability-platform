@@ -1,0 +1,128 @@
+"""The tools for which any good answer counts as done (ADR-0065), from the gateway's checkpoint to the API
+and the release rule: named, none, and not said are three different things."""
+
+import asyncio
+
+import pytest
+
+from tests.integration.test_gateway_monitoring import copy, prod
+from tests.integration.test_receipt_evidence import _run, _setup, router
+from tests.support.demo import register_demo_gateway
+
+pytestmark = pytest.mark.integration
+__all__ = ["copy", "prod", "router"]
+NONE = {"tools": [], "not_labelled": []}
+POLICY = """
+id: shown
+risk_level: high
+evidence: {require_work_shown: ASKED}
+"""
+
+
+def _says(at, said):
+    out = at["gw"].post("/tool-receipts", {"envelopes": [at["chain"].checkpoint(work_not_shown=said)]})
+    assert [x["status"] for x in out["results"]] == ["accepted"], out
+
+
+def _simulate(api, run, asked="true"):
+    body = {"yaml": POLICY.replace("ASKED", asked), "evaluation_run_ids": [run["id"]]}
+    out = api.post("/policies/simulate", body)
+    return out, {x["rule"]: x for x in out["rule_results"]}.get("work_shown")
+
+
+def test_the_page_tells_none_from_not_said(prod):
+    api, page = prod["api"], f"/gateways/{prod['reg']['id']}"
+
+    def shown():
+        return api.get(page)["chain"]["work_not_shown"]
+
+    assert shown() is None  # it has not started
+    _says(prod, None)
+    assert shown() is None  # a gateway from before it
+    named = {"tools": ["execute_refund"], "not_labelled": ["search"]}
+    _says(prod, named)
+    assert shown() == named
+    _says(prod, NONE)
+    assert shown() == NONE
+    _says(prod, None)  # the older version is back: what the newer one said is no longer known
+    assert shown() is None
+
+
+def test_a_release_can_ask_for_it(prod, worker, copy):
+    """Off, the rule is not there. On, a tool without proof fails it, and what nobody said is missing."""
+    api = prod["api"]
+    suite = api.post("/test-suites", {"slug": "one", "name": "one", "scenario_slugs": ["cs-normal-refund"]})
+    run, _ = _run(api, worker, suite["id"])
+    assert _simulate(api, run, "false")[1] is None
+
+    def rule():
+        return _simulate(api, run)[1]
+
+    _says(copy, NONE)
+    assert rule()["status"] == "PASS"  # the gateway itself has never started, so it answered nobody
+    _says(prod, None)
+    silent = rule()
+    assert silent["status"] == "MISSING_EVIDENCE" and "cs-gateway has not reported" in silent["explanation"]
+    _says(prod, {"tools": [], "not_labelled": ["search_knowledge_base"]})
+    unsure = rule()
+    assert unsure["status"] == "MISSING_EVIDENCE" and "search_knowledge_base" in unsure["explanation"]
+    _says(copy, {"tools": ["execute_refund"], "not_labelled": []})  # another configuration than the first
+    out, named = _simulate(api, run)
+    assert named["status"] == "FAIL" and "execute_refund" in named["explanation"]
+    assert out["decision"] == "BLOCK"
+    _says(prod, NONE)
+    assert rule()["status"] == "FAIL"
+    _says(copy, NONE)
+    assert rule()["status"] == "PASS"
+    _says(copy, None)
+    assert rule()["status"] == "MISSING_EVIDENCE"
+
+
+def test_without_a_gateway_nobody_can_say_it(prod, worker):
+    api = prod["api"]
+    suite = api.post("/test-suites", {"slug": "one", "name": "one", "scenario_slugs": ["cs-normal-refund"]})
+    _says(prod, NONE)
+    direct, _ = _run(api, worker, suite["id"], version="4.2.0")  # it calls its tools itself
+    out = _simulate(api, direct)[1]
+    assert out["status"] == "MISSING_EVIDENCE" and "declares no tool gateway" in out["explanation"]
+
+
+def test_a_gateway_that_never_started_has_not_said_it(prod, worker):
+    api = prod["api"]
+    suite = api.post("/test-suites", {"slug": "one", "name": "one", "scenario_slugs": ["cs-normal-refund"]})
+    run, _ = _run(api, worker, suite["id"])
+    out = _simulate(api, run)[1]
+    assert out["status"] == "MISSING_EVIDENCE" and "not started" in out["explanation"]
+
+
+def test_what_the_demo_gateway_itself_says(api, worker, router):
+    """The gateway as it runs: its own configuration, its own signature, sent by itself."""
+    suite = _setup(api)
+    reg = register_demo_gateway(api, router)
+    run, _ = _run(api, worker, suite["id"])
+
+    async def report():
+        assert await router.gateway.checkpoint()
+        await router.gateway.ship()
+
+    asyncio.run(report())
+    said = api.get(f"/gateways/{reg['id']}")["chain"]["work_not_shown"]
+    assert "lookup_order" not in said["tools"] and "cancel_order" in said["tools"]
+    out = _simulate(api, run)[1]
+    assert out["status"] == "FAIL" and out["evidence"]["said_by"] == ["cs-gateway"]
+
+
+def test_a_gateway_of_the_same_name_in_another_workspace_says_nothing_here(prod):
+    from agentrel_api.core.db import session_scope
+    from agentrel_api.modules.gateways.health import work_shown
+    from agentrel_api.modules.identity.models import Workspace
+    from sqlalchemy import select
+
+    _says(prod, NONE)
+    with session_scope() as s:
+        here = s.scalar(select(Workspace))
+        there = Workspace(slug="other-tenant", name="Other tenant")
+        s.add(there)
+        s.flush()
+        assert work_shown(s, here.id, "cs-gateway")["said_by"] == ["cs-gateway"]
+        assert work_shown(s, there.id, "cs-gateway")["said_by"] == []

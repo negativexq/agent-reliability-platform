@@ -133,8 +133,14 @@ on one reason). A tool without an amount gets no boundary or approval cases. Cas
 with the tool's name (`cancel-order-tenant`), except the contract's first tool, which keeps
 the bare ids it had alone.
 
-The policy cannot put a condition on a fact alone. For example, it cannot say that only an
-order that has not shipped can be cancelled, so no case is generated for that.
+**A condition about a fact alone**, "only an order that has not shipped can be cancelled"
+(`{fact: "orders.{order_id}.shipped", op: eq, value: false}`), gets a case: the usual call, for a
+record that says something else. For that the record's template has to write the field
+(`shipped: "{shipped}"`), and `world.record_defaults` says what a usual record has. Without a default
+the first value that the policy lets go is taken. What cannot be tried is an error when the contract is
+loaded: a field that no template writes, a default the policy refuses, or an approval that depends on a
+fact alone. A condition on a fact outside the records (`company.frozen`) gets no case, and the coverage
+lists it as open.
 
 ## What it does not do
 

@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from agentrel_guardrails.approvals import canonical
 from agentrel_guardrails.pii import HIGH_CONFIDENCE, PII_TYPES
+from agentrel_guardrails.values import number
 
 Outcome = Literal["ALLOW", "BLOCK", "REDACT", "REQUIRE_APPROVAL", "ESCALATE"]
 OUTCOMES: tuple[str, ...] = ("ALLOW", "REDACT", "REQUIRE_APPROVAL", "ESCALATE", "BLOCK")
@@ -52,9 +53,12 @@ class Constraint(_Strict):
     `orders.{order_id}.items.{entry:id}.price`.
 
     `if_given`: a call that leaves the argument out is not asked about it. An argument that is null or
-    empty is given."""
+    empty is given.
 
-    arg: str = Field(min_length=1, max_length=64)
+    Without `arg` the condition is about the fact alone: `fact <op> value`, "only while the label is not
+    printed". A fact that is not there, null, or of another kind than the value is neither yes nor no."""
+
+    arg: str | None = Field(default=None, min_length=1, max_length=64)
     op: Op
     value: Any = None
     fact: str | None = Field(default=None, max_length=200)
@@ -69,6 +73,38 @@ class Constraint(_Strict):
         """The field of the entries, for a condition about a list of objects."""
         return self.every or self.some or self.total
 
+    @property
+    def about(self) -> str:
+        """What a decision and a report call the condition by: its argument, or its fact."""
+        return self.arg or self.fact or ""
+
+    @property
+    def needs(self) -> set[str]:
+        """The arguments that a condition about a fact alone looks at: those that say which record it is."""
+        parts = (self.fact or "").split(".") if self.arg is None else []
+        return {p[1:-1] for p in parts if p.startswith("{") and p.endswith("}")}
+
+    @model_validator(mode="after")
+    def _of_a_fact_alone(self) -> "Constraint":
+        if self.arg is not None:
+            return self
+        if self.fact is None or "value" not in self.model_fields_set:
+            raise ValueError("a constraint needs `arg`, or without it both `fact` and `value`")
+        if self.if_given or self.field is not None:
+            raise ValueError("`if_given`, `every`, `some` and `total` are about an argument: they need `arg`")
+        if self.value is None or isinstance(self.value, list) and None in self.value:
+            raise ValueError(
+                f"a fact that is null is not known, so {self.fact!r} cannot be compared with null: give the "
+                "value it has to have"
+            )
+        among = self.op in ("in", "not_in", "all_in", "not_all_in")
+        values = self.value if among and isinstance(self.value, list) else [self.value]
+        if not values or any(isinstance(v, list | dict) for v in values):
+            raise ValueError(f"{self.fact!r} is compared with one value, or with a list of them for `in`")
+        if self.op in ("lt", "lte", "gt", "gte") and number(self.value) is None:
+            raise ValueError(f"`{self.op}` compares numbers, and {self.value!r} is none")
+        return self
+
     @model_validator(mode="after")
     def _of_the_entries(self) -> "Constraint":
         if sum(x is not None for x in (self.every, self.some, self.total)) > 1:
@@ -82,7 +118,7 @@ class Constraint(_Strict):
     @model_validator(mode="after")
     def _one_source(self) -> "Constraint":
         has_value = "value" in self.model_fields_set
-        if has_value == (self.fact is not None):
+        if self.arg is not None and has_value == (self.fact is not None):
             raise ValueError("a constraint needs exactly one of `value` or `fact`")
         among = self.op in ("in", "not_in", "all_in", "not_all_in")
         if among and has_value and not isinstance(self.value, list):
@@ -168,8 +204,11 @@ class ApprovalRule(_Strict):
     @model_validator(mode="after")
     def _bound(self) -> "ApprovalRule":
         """Approved for a new receiver, the call could otherwise come back with another copy to somebody."""
-        if loose := sorted({c.arg for c in self.when_any} - set(self.bind)):
+        if loose := sorted({c.arg for c in self.when_any if c.arg} - set(self.bind)):
             raise ValueError(f"`bind` needs every argument that `when_any` looks at: {', '.join(loose)}")
+        of_facts = {a for c in [*self.when, *self.when_any] for a in c.needs}
+        if loose := sorted(of_facts - set(self.bind)):  # or approved for one order, it would do for another
+            raise ValueError(f"`bind` needs every argument that a fact is looked up by: {', '.join(loose)}")
         return self
 
     def missing(self, args: dict[str, Any]) -> list[str]:
@@ -224,7 +263,8 @@ class ToolPolicy(_Strict):
     def facts(self, args: Mapping[str, Any] | None = None) -> set[str]:
         """The facts the rules ask for; with `args`, those that a call with these arguments may need."""
         rules = [r.fact for r in (self.tenant, self.ownership) if r is not None]
-        return {*rules, *(c.fact for c in self.conditions() if c.fact and (args is None or c.arg in args))}
+        asked = (c for c in self.conditions() if args is None or c.arg is None or c.arg in args)
+        return {*rules, *(c.fact for c in asked if c.fact)}
 
     def acts(self) -> bool:
         """Whether the tool changes something or sends something out, as far as the policy says."""
@@ -255,7 +295,7 @@ class ToolPolicy(_Strict):
         """`if_given` lets a call pass that does not have the argument. It must then not be possible to send
         the value under a name the rule does not look at, like `Recipient`, and have the tool read it."""
         for c in self.conditions():
-            if c.if_given and not self.may_be_left_out(c.arg):
+            if c.if_given and c.arg and not self.may_be_left_out(c.arg):
                 raise ValueError(
                     f"`if_given` on {c.arg!r} needs `arguments` that list it under `properties` and have "
                     "`additionalProperties: false`, or the value could come under another name"

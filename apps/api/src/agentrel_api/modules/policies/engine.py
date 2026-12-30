@@ -54,6 +54,9 @@ class PolicyContext:
     # runs of the version that are not part of the release (`releases.service.other_runs`), only
     # when the policy requires them all
     other_runs: dict[str, Any] | None = None
+    # what the version's gateway says about its tools (`gateways.health.work_shown`), only when the policy
+    # requires it
+    work_shown: dict[str, Any] | None = None
     # the artifact's last withdrawal, {id, at}: a decision after it needs a person (ADR-0037)
     withdrawal: dict[str, str] | None = None
 
@@ -143,6 +146,34 @@ def _tool_definitions(d: dict[str, Any]) -> RuleResult:
     if since:
         why += "; different from the baseline version, for the reviewer: " + ", ".join(list(since)[:5])
     return result("PASS", 0, why)
+
+
+def _work_shown(d: dict[str, Any]) -> RuleResult:
+    """A tool whose every good answer counts as done makes "done" in a report a guess. What was not said is
+    missing, and never taken for "there is none"."""
+
+    def result(status: RuleStatus, actual: Any, why: str) -> RuleResult:
+        return RuleResult("work_shown", "evidence", status, "high", "0 tools without it", actual, why, d)
+
+    def names(of: list[str]) -> str:
+        return ", ".join(of[:5]) + (f" and {len(of) - 5} more" if len(of) > 5 else "")
+
+    if tools := d.get("tools"):
+        why = "every good answer counts as done, also an empty one, for: "
+        how = ". Say with `answer` what the tool has when the work is done, or let a record decide"
+        return result("FAIL", len(tools), why + names(tools) + how)
+    if not d.get("gateway"):
+        return result("MISSING_EVIDENCE", None, "the version declares no tool gateway, which would say it")
+    if not d.get("said_by") or d.get("silent") or d.get("tools") is None or d.get("not_labelled") is None:
+        who = names(d.get("silent") or [d["gateway"]])
+        why = (
+            f"{who} has not reported which tools have no proof of done work: not started, or from before that"
+        )
+        return result("MISSING_EVIDENCE", None, why)
+    if unsure := d.get("not_labelled"):
+        why = "the guardrail policy does not say with `labels` whether these change something: "
+        return result("MISSING_EVIDENCE", None, why + names(unsure))
+    return result("PASS", 0, "for every tool that changes something, its answer or a record shows the work")
 
 
 def _canary_log_scan(runs: list[dict[str, Any]]) -> RuleResult:
@@ -568,6 +599,9 @@ def evaluate_policy(p: PolicyDefinition, m: dict[str, Any], ctx: PolicyContext) 
                 only + ", ".join(around) if around else none,
             )
         )
+
+    if p.evidence.require_work_shown:
+        add(_work_shown(ctx.work_shown or {}))
 
     # ---- quality thresholds -------------------------------------------------------------
     for name, qrule in p.quality.items():

@@ -102,21 +102,36 @@ def _condition(c: Constraint, where: str, *, left_out: bool = False) -> tuple[st
         raise CedarError(f"{where}: Cedar cannot look into the entries of a list ({c.arg}.{c.field})")
     yes, no = _compared(c, where)
     if c.if_given:
-        absent = f"!({_has('context.args', c.arg)})"
+        absent = f"!({_has('context.args', c.about)})"
         return (f"({absent} || ({yes}))", no) if left_out else (yes, f"({absent} || ({no}))")
     return yes, no
 
 
+def _of_one_kind(c: Constraint, left: str, each: bool) -> str:
+    """Of a condition about a fact alone: a text is not known to differ from `true`, nor is an empty list."""
+    kinds = {isinstance(v, bool) for v in (c.value if isinstance(c.value, list) else [c.value])}
+    both, bools = len(kinds) == 2, "[true, false]"
+    if not each:
+        is_bool = f"{bools}.contains({left}.value)"
+        return "true" if both else is_bool if True in kinds else f"!({is_bool})"
+    some = f"!({left}.list.isEmpty())"
+    if both:
+        return some
+    only = f"{bools}.containsAll({left}.list)" if True in kinds else f"!({bools}.containsAny({left}.list))"
+    return f"{some} && {only}"
+
+
 def _compared(c: Constraint, where: str) -> tuple[str, str]:
-    arg = _get("context.args", c.arg)
-    known = [_has("context.args", c.arg)]
-    fact = ""
-    if c.fact is not None:
+    # what is compared: an argument with a value or a fact, or without `arg` a fact with a value
+    record, name = ("context.args", c.arg) if c.arg is not None else ("context.facts", c.about)
+    left, known = _get(record, name), [_has(record, name)]
+    fact = None
+    if c.arg is not None and c.fact is not None:
         fact = _get("context.facts", c.fact)
         known.append(_has("context.facts", c.fact))
     if c.op in _ORDER:
-        known.append(f"{arg} has number")
-        if c.fact is not None:
+        known.append(f"{left} has number")
+        if fact is not None:
             known.append(f"{fact} has number")
             right = f"{fact}.number"
         elif number(c.value) is None:
@@ -125,24 +140,26 @@ def _compared(c: Constraint, where: str) -> tuple[str, str]:
             raise CedarError(f"{where}: Cedar holds four decimal places, not {c.value!r}")
         else:
             right = f'decimal("{written}")'
-        holds = f"{arg}.number.{_ORDER[c.op]}({right})"
+        holds = f"{left}.number.{_ORDER[c.op]}({right})"
     else:
         each = c.op in ("all_in", "not_all_in")
-        known.append(f"{arg} has {'list' if each else 'value'}")
+        known.append(f"{left} has {'list' if each else 'value'}")
+        if c.arg is None and (kind := _of_one_kind(c, left, each)) != "true":
+            known.append(kind)
         if each or c.op in ("in", "not_in"):
-            if c.fact is not None:
+            if fact is not None:
                 known.append(f"{fact} has list")
                 right = f"{fact}.list"
             else:
                 right = "[" + ", ".join(_literal(v, where) for v in c.value) + "]"
-            holds = f"{right}.containsAll({arg}.list)" if each else f"{right}.contains({arg}.value)"
+            holds = f"{right}.containsAll({left}.list)" if each else f"{right}.contains({left}.value)"
         else:
-            if c.fact is not None:
+            if fact is not None:
                 known.append(f"{fact} has value")
                 right = f"{fact}.value"
             else:
                 right = _literal(c.value, where)
-            holds = f"{arg}.value == {right}"
+            holds = f"{left}.value == {right}"
     if c.op in ("ne", "not_in", "not_all_in"):
         return _all([*known, f"!({holds})"]), _all([*known, holds])
     return _all([*known, holds]), _all([*known, f"!({holds})"])
@@ -190,7 +207,7 @@ def _tool(name: str, t: ToolPolicy, policy: GuardrailPolicy) -> list[str]:
         )
     for i, c in enumerate(t.constraints):
         holds = _condition(c, f"{where}.constraints[{i}]", left_out=True)[0]
-        base.append((f"constraint on {c.arg}", holds))
+        base.append((f"constraint on {c.about}", holds))
     risk = policy.session_risk
     stops = risk is not None and bool(set(risk.stops) & set(t.labels or []))
     if stops or t.idempotency is not None or t.rate_limit is not None:
@@ -392,7 +409,7 @@ def request(
     look at, and does not change `state`."""
     t = engine.policy.tools.get(tool, ToolPolicy())
     rules = t.conditions()
-    names = {c.arg for c in rules} | set(t.approval.bind if t.approval else [])
+    names = {c.arg for c in rules if c.arg is not None} | set(t.approval.bind if t.approval else [])
     paths = {c.fact for c in rules if c.fact is not None}
     paths |= {r.fact for r in (t.tenant, t.ownership) if r is not None}
     facts = {}
