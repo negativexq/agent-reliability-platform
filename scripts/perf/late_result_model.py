@@ -289,12 +289,15 @@ async def measure(a: argparse.Namespace) -> None:
             got = await asyncio.gather(*map(one, talks), return_exceptions=True)
             used, calls = used + model.used, calls + model.calls
             done = [c for c in got if isinstance(c, Talk)]
+            cut = [c for c, r in zip(talks, got, strict=True) if r is not c]
             lost = Counter(f"{type(c).__name__}: {c}"[:90] for c in got if isinstance(c, BaseException))
             finished += len(done)
             title = f"{cell['name']}, {'with' if can_ask else 'without'} the tool"
-            for c in done:
-                text.append(f"## {title}: {c.n} | {c.before} => {c.office.stands()}\n")
-                for i, reply in enumerate(c.replies):
+            for c in done + cut:
+                text.append(
+                    f"## {title}{' CUT OFF' if c in cut else ''}: {c.n} | {c.before} => {c.office.stands()}\n"
+                )
+                for i, reply in enumerate(c.replies + ["(cut off)"] * (len(c.called) - len(c.replies))):
                     text += [f"{j + 1}. {x[:900]}" for j, x in enumerate(c.called[i])] or ["no tool"]
                     text.append(f"\n   > {' '.join(reply.split())}\n")
             a.out.write_text("\n".join(text))
