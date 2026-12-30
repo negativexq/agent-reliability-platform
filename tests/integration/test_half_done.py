@@ -67,3 +67,38 @@ def test_a_receipt_from_a_gateway_that_does_not_know_the_word_is_no_finding(prod
     assert _says(prod, _id(1))["status"] == "accepted" and _says(prod, _id(2), half_done=False)
     worker.drain()
     assert _gateway_findings(prod["api"], KIND) == []
+
+
+def test_the_first_record_as_it_was_read_does_not_change_what_the_checks_say(prod, worker):
+    """The gateway has read the record that the tool writes (ADR-0067). Shown: a person hears of it. Not
+    shown: nothing was changed, and nobody does. The checks read all of them as not done."""
+    api = prod["api"]
+    first = {"tool": "find_booking", "status": 200, "result_digest": "sha256:" + "a" * 64}
+    cases = (
+        {},
+        {"first_record": {**first, "shows": False}},
+        {"half_done": True, "first_record": {**first, "shows": True}},
+    )
+    checks = []
+    for n, more in enumerate(cases, 1):
+        tid = _production(prod, unknown={"execute_refund": _id(n)}, accepted=True)
+        assert _says(prod, _id(n), "execute_refund", tid, **more)["status"] == "accepted"
+        worker.drain()
+        items = api.get("/online-evaluations", params={"trace_id": tid})["items"]
+        checks.append({c["evaluator"]: c["status"] for e in items for c in e["checks"]})
+        assert len(_gateway_findings(api, KIND)) == (n == 3)
+    assert checks[0] and checks[0] == checks[1] == checks[2]
+    rows = api.get(f"/gateways/{prod['reg']['id']}/receipts", params={"limit": 500})["items"]
+    read = {
+        r["payload"]["reconciles"]: r["payload"].get("first_record") for r in rows if r["kind"] == "reconcile"
+    }
+    assert [(read[_id(n)] or {}).get("shows") for n in (1, 2, 3)] == [None, False, True]
+    calls = {str(r["receipt_id"]): r["reconciled"] for r in rows if r["kind"] == "call"}
+    assert [calls[_id(n)]["half_done"] for n in (1, 2, 3)] == [False, False, True]
+
+
+def test_a_first_record_that_could_not_be_read_is_taken_as_well(prod, worker):
+    unread = {"tool": "find_booking", "status": None, "result_digest": None, "shows": None}
+    assert _says(prod, _id(1), half_done=True, first_record=unread)["status"] == "accepted"
+    worker.drain()
+    assert [f["occurrences"] for f in _gateway_findings(prod["api"], KIND)] == [1]

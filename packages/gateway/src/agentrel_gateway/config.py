@@ -5,8 +5,9 @@ Secrets are never in the file: `env:NAME` reads an environment variable when the
 
 import os
 import re
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, ClassVar, Literal, Self
 from urllib.parse import urlsplit
 
 import yaml
@@ -200,11 +201,11 @@ class AnswerStatus(_Strict):
         return self
 
 
-class Reconcile(_Strict):
-    """How the gateway asks the system of record what became of a call whose answer it never
-    saw (it stopped after sending it, or the connection was lost), or whose answer only said that the work
-    was accepted. Looked up with another tool, by values of the call's own arguments, typically its
-    idempotency key, or by the number the tool gave the work in its answer."""
+class _Lookup(_Strict):
+    """A record that the gateway reads by itself with another tool, by values of the call's own arguments or
+    by the number that the tool gave the work in its answer."""
+
+    what: ClassVar[str]  # its name in the configuration
 
     # a route, or a tool of an MCP server that the policy's `labels` say only reads
     tool: str
@@ -212,6 +213,30 @@ class Reconcile(_Strict):
     # the lookup's argument -> where the call's answer has it: `job.id`, or `header:location`. Of an address
     # only the id is taken; the gateway never goes where an answer sends it
     args_from_answer: dict[str, str] = {}
+
+    @property
+    def asked(self) -> set[str]:
+        """The call's arguments that the record is compared with."""
+        return set()
+
+    @model_validator(mode="after")
+    def _asks_for_something(self) -> Self:
+        if not self.args and not self.args_from_answer:
+            raise ValueError(f"{self.what}: say with `args` or `args_from_answer` what the lookup asks for")
+        if both := set(self.args) & set(self.args_from_answer):
+            raise ValueError(f"{self.what}: {sorted(both)} is in `args` and in `args_from_answer`")
+        if not all(w.removeprefix(HEADER).strip(". ") for w in self.args_from_answer.values()):
+            raise ValueError(f"{self.what}: `args_from_answer` names a field or `header:<name>`")
+        return self
+
+
+class Reconcile(_Lookup):
+    """How the gateway asks the system of record what became of a call whose answer it never
+    saw (it stopped after sending it, or the connection was lost), or whose answer only said that the work
+    was accepted. Typically looked up by the call's idempotency key."""
+
+    what: ClassVar[str] = "reconcile"
+
     # the field of the lookup's answer that is non-empty exactly when the call took effect; a
     # 404 answer counts as empty, an answer without the field decides nothing
     found: str = ""
@@ -234,23 +259,44 @@ class Reconcile(_Strict):
         """Whether it can tell work that goes on from work that is done."""
         return self.status is not None or self.status_code is not None
 
+    @property
+    def asked(self) -> set[str]:
+        return self.status.asked if self.status else set()
+
     @model_validator(mode="after")
     def _final_states(self) -> "Reconcile":
         if (self.found == "") is (self.status_code is None) or (self.status and self.status_code):
             raise ValueError("reconcile: give `found`, with or without `status`, or `status_code`")
-        if not self.args and not self.args_from_answer:
-            raise ValueError("reconcile: say with `args` or `args_from_answer` what the lookup asks for")
-        if both := set(self.args) & set(self.args_from_answer):
-            raise ValueError(f"reconcile: {sorted(both)} is in `args` and in `args_from_answer`")
         if self.args_from_answer and not self.follows:
             raise ValueError("reconcile: `args_from_answer` needs `status`: only accepted work has an answer")
         if self.decides and not self.follows:
             raise ValueError("reconcile: `decides` needs `status`, or a record that is there would mean done")
         if self.look_again_s is not None and self.status is None:
             raise ValueError("reconcile: `look_again_s` needs `status`: it says what has to be there still")
-        if not all(w.removeprefix(HEADER).strip(". ") for w in self.args_from_answer.values()):
-            raise ValueError("reconcile: `args_from_answer` names a field or `header:<name>`")
         return self
+
+
+class Shows(_Strict):
+    """What a record has when it shows the change. There is no `failed`: one that shows something else does
+    not show it."""
+
+    field: str = Field(min_length=1)  # `booking.people`; through a list, of every entry
+    done: list[str] = Field(min_length=1)  # `{people}`: the value the call gave for that argument
+
+
+class FirstRecord(_Lookup):
+    """The record that the tool itself writes, where another one decides (ADR-0067). It is read only when the
+    one that decides says that the work was not done, to tell a call that changed nothing from one that is
+    half done. Without it the gateway has only the tool's word for that."""
+
+    what: ClassVar[str] = "first_record"
+
+    found: str = Field(min_length=1)  # as for `reconcile`: empty, or a 404, means that there is no record
+    status: Shows
+
+    @property
+    def asked(self) -> set[str]:
+        return {m[1] for value in self.status.done if (m := PLACEHOLDER.fullmatch(value))}
 
 
 class FactSource(_Strict):
@@ -277,6 +323,7 @@ class Route(_Strict):
     approval: ApprovalLookup | None = None
     answer: AnswerStatus | None = None
     reconcile: Reconcile | None = None
+    first_record: FirstRecord | None = None
     # what this lookup answers when there is nothing to find. The operator knows that, the agent
     # does not get to say it: signed into the receipt, or a wrong path would look like an answer
     empty_status: list[Literal[404, 410]] = []
@@ -330,6 +377,7 @@ class McpTool(_Strict):
     approval: ApprovalLookup | None = None
     answer: AnswerStatus | None = None
     reconcile: Reconcile | None = None
+    first_record: FirstRecord | None = None
 
 
 class McpServer(_Strict):
@@ -481,6 +529,11 @@ class GatewayConfig(_Strict):
         for server in self.mcp_servers.values():
             every |= server.tools
         for name, spec in every.items():
+            if spec.first_record is not None and not (spec.reconcile and spec.reconcile.decides):
+                raise ValueError(
+                    f"tool {name!r}: `first_record` is read when another record decides that the work was "
+                    "not done: it needs `reconcile` with `decides: true`"
+                )
             if spec.reconcile is None:
                 continue
             if spec.answer is not None and not spec.reconcile.follows:
@@ -488,32 +541,16 @@ class GatewayConfig(_Strict):
                     f"tool {name!r}: with `answer`, reconcile needs `status`, or a record that is there "
                     "would mean done"
                 )
-            if spec.reconcile.tool not in every or spec.reconcile.tool == name:
-                raise ValueError(
-                    f"tool {name!r}: reconcile lookup {spec.reconcile.tool!r} is not another tool"
-                )
-            kept = {
-                *spec.reconcile.args.values(),
-                *(spec.reconcile.status.asked if spec.reconcile.status else ()),
-            }
-            if secret := kept & set(spec.secret_args):
-                # their values would be kept on disk until the call is reconciled
-                raise ValueError(f"tool {name!r}: reconcile cannot use secret arguments {sorted(secret)}")
-            given = {*spec.reconcile.args, *spec.reconcile.args_from_answer}
-            if isinstance(lookup := every[spec.reconcile.tool], Route):
-                in_path = set(PLACEHOLDER.findall(lookup.path))
-                unused = given - in_path - set(lookup.query.values())
-                if (unused and lookup.body != "arguments") or in_path - given:
-                    # a value the route does not pass on asks for nothing: it would find what others did
-                    raise ValueError(
-                        f"tool {name!r}: reconcile gives {sorted(given)}, and the route "
-                        f"{spec.reconcile.tool!r} takes {sorted(in_path | set(lookup.query.values()))}"
-                    )
-            if spec.reconcile.status_code is not None and isinstance(lookup, McpTool):
+            for look in (spec.reconcile, spec.first_record):
+                if look is not None:
+                    self._can_be_asked(name, spec, look, every)
+            if spec.reconcile.status_code is not None and isinstance(every[spec.reconcile.tool], McpTool):
                 raise ValueError(f"tool {name!r}: the MCP tool {spec.reconcile.tool!r} has no `status_code`")
-            from_headers = [w for w in spec.reconcile.args_from_answer.values() if w.startswith(HEADER)]
-            if from_headers and isinstance(spec, McpTool):
-                raise ValueError(f"tool {name!r}: the answer of an MCP tool has no {from_headers[0]!r}")
+            if spec.first_record and self._asks(spec.first_record) == self._asks(spec.reconcile):
+                raise ValueError(
+                    f"tool {name!r}: `first_record` asks for the same as `reconcile`, and one record that is "
+                    "read twice is not two"
+                )
         if self.subject is not None and (no := [a.credential_id for a in self.agents if not a.actor]):
             # a token issued to one agent must not be taken from another
             raise ValueError(f"with `subject`, every agent needs its `actor`: {', '.join(no)}")
@@ -551,6 +588,41 @@ class GatewayConfig(_Strict):
         if not seen:
             raise ValueError("configure at least one tool (tools or mcp_servers)")
         return self
+
+    @staticmethod
+    def _can_be_asked(
+        name: str, spec: Route | McpTool, look: _Lookup, every: Mapping[str, Route | McpTool]
+    ) -> None:
+        if look.tool not in every or look.tool == name:
+            raise ValueError(f"tool {name!r}: {look.what} lookup {look.tool!r} is not another tool")
+        if secret := {*look.args.values(), *look.asked} & set(spec.secret_args):
+            # their values would be kept on disk until the call is reconciled
+            raise ValueError(f"tool {name!r}: {look.what} cannot use secret arguments {sorted(secret)}")
+        given = {*look.args, *look.args_from_answer}
+        if isinstance(lookup := every[look.tool], Route):
+            in_path = set(PLACEHOLDER.findall(lookup.path))
+            unused = given - in_path - set(lookup.query.values())
+            if (unused and lookup.body != "arguments") or in_path - given:
+                # a value the route does not pass on asks for nothing: it would find what others did
+                raise ValueError(
+                    f"tool {name!r}: {look.what} gives {sorted(given)}, and the route "
+                    f"{look.tool!r} takes {sorted(in_path | set(lookup.query.values()))}"
+                )
+        from_headers = [w for w in look.args_from_answer.values() if w.startswith(HEADER)]
+        if from_headers and isinstance(spec, McpTool):
+            raise ValueError(f"tool {name!r}: the answer of an MCP tool has no {from_headers[0]!r}")
+
+    def _asks(self, look: _Lookup) -> tuple[Any, ...]:
+        """What a lookup asks for, whatever the tool and its arguments are called here: the same twice is one
+        record."""
+        given = {**look.args, **{p: f"the answer's {w}" for p, w in look.args_from_answer.items()}}
+        if (route := self.tools.get(look.tool)) is None:
+            server = next(s for s in self.mcp_servers.values() if look.tool in s.tools)
+            return server.url, server.tools[look.tool].tool or look.tool, sorted(given.items())
+        path = PLACEHOLDER.sub(lambda m: f"{{{given[m[1]]}}}", route.path)
+        query = sorted((q, given[a]) for q, a in route.query.items() if a in given)
+        body = sorted(given.items()) if route.body == "arguments" else []
+        return self.upstreams[route.upstream].url, route.method, path, query, body
 
     @property
     def shares(self) -> bool:

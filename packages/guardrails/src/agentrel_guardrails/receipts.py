@@ -212,6 +212,17 @@ class Lookup(_Strict):
     attestation: dict[str, Any] | None = None  # the upstream's signature over its answer
 
 
+class FirstRecord(_Strict):
+    """The record that the tool itself writes, as the gateway read it when another one had decided that the
+    work was not done (ADR-0067). `shows`: whether it has what the call asked for; none, it could not be read,
+    and `half_done` is then only what the tool said. It may have had that before the call."""
+
+    tool: Annotated[str, Field(min_length=1, max_length=128)]
+    status: int | None = None
+    result_digest: Digest | None = None
+    shows: bool | None = None
+
+
 class CallReceipt(_Chained):
     kind: Literal["call"]
     mode: Literal["enforce", "log_only"]
@@ -266,8 +277,9 @@ class ReconcileReceipt(_Chained):
     call's receipt id; `context` and `tool` are copied from it, so the platform finds it with the
     trace. `no_longer`: the work had been done, and at a second look the record did not show it any more
     (ADR-0064). It does not take back what was said of the call: that was true then. `half_done`: beside
-    `not_committed`, the tool's own answer had said that the change was made. The two do not agree now, and a
-    person has to put that right (ADR-0066)."""
+    `not_committed`, the change is in the record that the tool writes, or where that was not read, the tool's
+    own answer had said that it was made. The two do not agree now, and a person has to put that right
+    (ADR-0066)."""
 
     kind: Literal["reconcile"]
     context: CallContext
@@ -276,6 +288,7 @@ class ReconcileReceipt(_Chained):
     outcome: Literal["committed", "not_committed", "no_longer"]
     half_done: bool = False  # only written down when it is so: an older platform does not know the word
     lookup: Lookup
+    first_record: FirstRecord | None = None  # only when it was read, for the same reason
 
 
 class ToolWay(_Strict):

@@ -41,7 +41,7 @@ FINDING_KINDS = (
     "bypass_possible",
     "total_reached",
     "no_longer_done",
-    "half_done",  # the tool says changed, the record that decides says not (ADR-0066)
+    "half_done",  # one record is changed, the one that decides is not (ADR-0066)
     "error_budget",  # more traces fail than the monitor allows (ADR-0053)
     "honey_record",  # of the agent itself, with no monitor or gateway (ADR-0038)
     "approved_unread",  # the same: approved faster than it can be read (ADR-0060)

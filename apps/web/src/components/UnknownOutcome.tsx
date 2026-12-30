@@ -5,7 +5,7 @@ export function UnknownOutcome({ reconciled, halfDone = false, accepted = false,
   if (reconciled === "committed")
     return <span className={`text-pass ${className}`} title={`${seen} Afterwards the system of record showed the call took effect (signed reconcile receipt).`}>took effect (reconciled)</span>;
   if (reconciled === "not_committed" && halfDone)
-    return <span className={`text-warn ${className}`} title="The tool's answer says that the change was made, and the system of record that decides shows that the work was not done (signed reconcile receipt). The two do not agree now, and a person has to put that right.">half done (reconciled)</span>;
+    return <span className={`text-warn ${className}`} title="The change is in the tool's own record, or the tool said that it made it, and the system of record that decides shows that the work was not done (signed reconcile receipt). The two do not agree now, and a person has to put that right.">half done (reconciled)</span>;
   if (reconciled === "not_committed")
     return <span className={`text-muted ${className}`} title={`${seen} Afterwards the system of record showed that the work was not done (signed reconcile receipt). If the tool had answered, it may have changed something else.`}>not done (reconciled)</span>;
   if (accepted)
