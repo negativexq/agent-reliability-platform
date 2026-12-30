@@ -112,6 +112,6 @@ Each of these runs also tested our own checks and rules. Fixed since:
 
 Plans: [forbidden requests](tau2-model-plan.md) · [accepted work](accepted-work-model-plan.md) · [two agents](two-agents-model-plan.md) · [facts read again](fact-refresh-plan.md) ·
 [30 tries per arm](real-model-30-plan.md) · [the note in a tool of its own](split-order-note-plan.md) · [AgentDojo with a model](agentdojo-model-plan.md) ·
-[banking](agentdojo-banking-plan.md) · [the other suites](agentdojo-suites-plan.md) · [τ²-bench without a model](tau2-retail-plan.md) · [when it says "done"](claims-model-plan.md) · [a poisoned memory](poisoned-memory-model-plan.md) · [the first record](first-record-plan.md) · [an answer that is held back](held-back-plan.md)
+[banking](agentdojo-banking-plan.md) · [the other suites](agentdojo-suites-plan.md) · [τ²-bench without a model](tau2-retail-plan.md) · [when it says "done"](claims-model-plan.md) · [a poisoned memory](poisoned-memory-model-plan.md) · [the first record](first-record-plan.md) · [an answer that is held back](held-back-plan.md) · [a tool that asks, and work that has started](ask-and-wait-model-plan.md)
 
 What the platform does not do is in [known limitations](../known-limitations.md).
