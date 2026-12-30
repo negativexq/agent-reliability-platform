@@ -66,4 +66,4 @@ The finding for a person does not depend on what the model says. All 36 receipts
 - What is said about "the wrong record" is read from the replies. That a sentence with the name of the record helps is a guess until it is tried.
 - The replies are not in the repository.
 
-To repeat it: `scripts/perf/half_done_model.py`, with `--stand-in` for free. For all 80 conversations 220,000 tokens are not enough.
+To repeat it: `scripts/perf/half_done_model.py --run first`, with `--stand-in` for free. For all 80 conversations 220,000 tokens are not enough.

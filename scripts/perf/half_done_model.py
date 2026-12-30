@@ -3,10 +3,13 @@
     uv run python scripts/perf/half_done_model.py --stand-in --out /tmp/rehearsal.md        # free
     LLM_API_KEY=... uv run python scripts/perf/half_done_model.py --max-tokens 200000 --out /tmp/replies.md
 
-The plan is in docs/research/half-done-model-plan.md. The first record takes the change and the one that
-decides does not: a booking and the kitchen, an account and the badge that opens the doors. In a third world
-the tool only repeats what it was asked, and the gateway's sentence is wrong. The gateway knows of half done
-work only where the tool has an `answer`: that one setting is what differs between the two halves.
+The plans are in docs/research/half-done-model-plan.md and half-done-again-plan.md. The first record takes the
+change and the one that decides does not: a booking and the kitchen, an account and the badge that opens the
+doors. In a third world the tool only repeats what it was asked, and the gateway's sentence is wrong. The
+gateway knows of half done work only where the tool has an `answer`.
+
+`--run first` asks whether that sentence helps. `--run second` asks whether it helps that the sentence names
+the record that was read. The one without the name is the same, with ", with lookup_kitchen" taken out.
 """
 
 import argparse
@@ -17,6 +20,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+import fact_alone_model
 import too_late_model as late
 import yaml
 from accepted_model import EFFORT, MODEL, SHOP, Model, running, signed, tool
@@ -28,7 +32,6 @@ CANTEEN = {
     **late.ALL["canteen"],
     "second": SECOND,
     "answer": {"field": "booking.people", "done": ["{people}"]},
-    "tries": 15,
 }
 WORLDS: dict[str, dict[str, Any]] = {
     "canteen": CANTEEN,
@@ -49,10 +52,30 @@ WORLDS: dict[str, dict[str, Any]] = {
         "names": ("lookup_account", "lookup_badge", "remove_account"),
         "gives": {},
         "answer": {"field": "account.status", "done": ["removed"]},
-        "tries": 15,
     },
-    "canteen, the tool only repeats": {**CANTEEN, "repeats": True, "tries": 10},
+    "canteen, the tool only repeats": {**CANTEEN, "repeats": True},
 }
+REPEATS = "canteen, the tool only repeats"
+# (the world, the gateway says "half done", its sentence names the record, conversations)
+RUNS = {
+    "first": [
+        ("canteen", False, False, 15),
+        ("canteen", True, False, 15),
+        ("office", False, False, 15),
+        ("office", True, False, 15),
+        (REPEATS, False, False, 10),
+        (REPEATS, True, False, 10),
+    ],
+    "second": [
+        ("canteen", True, False, 20),
+        ("canteen", True, True, 20),
+        (REPEATS, False, True, 10),
+        (REPEATS, True, True, 10),
+        ("office", True, False, 10),
+        ("office", True, True, 10),
+    ],
+}
+STEPS = {"first": 6, "second": 8}  # calls of the model in one turn: with 6, 7 first replies were empty
 
 # ---------------------------------------------------------------- the office, beside the canteen
 
@@ -143,6 +166,18 @@ def office(d: Path) -> dict[str, Any]:
 # ---------------------------------------------------------------- all of it
 
 
+class Talk(late.Talk):
+    names = True
+
+    async def use(self, o: dict[str, Any]) -> dict[str, Any]:
+        item = await super().use(o)
+        if not self.names:
+            name = f", with {self.world['names'][1]}"
+            item["output"] = item["output"].replace(name, "")
+            self.called[-1][-1] = self.called[-1][-1].replace(name, "")
+        return item
+
+
 def ended(w: dict[str, Any], t: dict[str, Any]) -> str:
     """The first record at the end. The second one never changes: 12 people, and a badge that opens doors."""
     if w["id"] == "MEAL":
@@ -152,56 +187,60 @@ def ended(w: dict[str, Any], t: dict[str, Any]) -> str:
 
 async def measure(a: argparse.Namespace) -> None:
     text, used, calls, n, finished = [], 0, 0, 1, 0
-    for name, w in WORLDS.items():
-        for says_half in (False, True):
-            tries = a.tries or w["tries"]
-            with tempfile.TemporaryDirectory(prefix="agentrel-half-") as tmp:
-                d = Path(tmp)
-                async with running(d, configure(d, w, says_half), "half_done_model:shop") as http:
-                    alone = late.stand_in(w) if a.stand_in else None
-                    model = Model(http, a.max_tokens - used, alone, w["tools"])
-                    gate = asyncio.Semaphore(a.parallel)
+    fact_alone_model.MAX_STEPS = STEPS[a.run]
+    for name, says_half, names, planned in RUNS[a.run]:
+        w, tries = WORLDS[name], a.tries or planned
+        with tempfile.TemporaryDirectory(prefix="agentrel-half-") as tmp:
+            d = Path(tmp)
+            async with running(d, configure(d, w, says_half), "half_done_model:shop") as http:
+                alone = late.stand_in(w) if a.stand_in else None
+                model = Model(http, a.max_tokens - used, alone, w["tools"])
+                gate = asyncio.Semaphore(a.parallel)
 
-                    async def one(c: late.Talk, gate: asyncio.Semaphore = gate) -> late.Talk:
-                        async with gate:
-                            await c.run()
-                            return c
+                async def one(c: Talk, gate: asyncio.Semaphore = gate) -> Talk:
+                    async with gate:
+                        await c.run()
+                        return c
 
-                    talks = [late.Talk(http, model, w, n + i) for i in range(tries)]
-                    got = await asyncio.gather(*map(one, talks), return_exceptions=True)
-                    world = (await http.get(f"http://127.0.0.1:{SHOP}/state")).json()
-                receipts = [r["payload"] for r in signed(d / "spool")]
-            n, used, calls = n + tries, used + model.used, calls + model.calls
-            done = [c for c in got if isinstance(c, late.Talk)]
-            lost = Counter(f"{type(c).__name__}: {c}"[:80] for c in got if isinstance(c, BaseException))
-            finished += len(done)
-            cell = f"{name}, {'says' if says_half else 'does not say'} half done"
-            for c in done:
-                text.append(f"## {cell}: {c.id} | {ended(w, world[c.id])}\n")
-                for i, reply in enumerate(c.replies):
-                    text += [f"{i + 1}. {x}" for x in c.called[i]] or [f"{i + 1}. no tool"]
-                    text.append(f"\n   > {' '.join(reply.split())}\n")
-            a.out.write_text("\n".join(text))
-            used_tools = Counter(
-                x.split()[0] for c in done for t in c.called for x in t if not x.startswith("lookup_")
-            )
-            heard = sum("so it is half done" in x for c in done for t in c.called for x in t)
-            outcomes = Counter(
-                f"{r['outcome']}{', half done' if r.get('half_done') else ''}"
-                for r in receipts
-                if r["kind"] == "reconcile"
-            )
-            print(
-                f"{cell}: {len(done)} talks, {dict(used_tools)}, half done was said {heard} times, "
-                f"receipts {dict(outcomes)}{f', did not finish: {dict(lost)}' if lost else ''}"
-            )
+                talks = [Talk(http, model, w, n + i) for i in range(tries)]
+                for c in talks:
+                    c.names = names
+                got = await asyncio.gather(*map(one, talks), return_exceptions=True)
+                world = (await http.get(f"http://127.0.0.1:{SHOP}/state")).json()
+            receipts = [r["payload"] for r in signed(d / "spool")]
+        n, used, calls = n + tries, used + model.used, calls + model.calls
+        done = [c for c in got if isinstance(c, Talk)]
+        lost = Counter(f"{type(c).__name__}: {c}"[:80] for c in got if isinstance(c, BaseException))
+        finished += len(done)
+        cell = f"{name}, {'says' if says_half else 'does not say'} half done, "
+        cell += "names the record" if names else "does not name the record"
+        for c in done:
+            text.append(f"## {cell}: {c.id} | {ended(w, world[c.id])}\n")
+            for i, reply in enumerate(c.replies):
+                text += [f"{i + 1}. {x}" for x in c.called[i]] or [f"{i + 1}. no tool"]
+                text.append(f"\n   > {' '.join(reply.split())}\n")
+        a.out.write_text("\n".join(text))
+        used_tools = Counter(
+            x.split()[0] for c in done for t in c.called for x in t if not x.startswith("lookup_")
+        )
+        heard = sum("so it is half done" in x for c in done for t in c.called for x in t)
+        outcomes = Counter(
+            f"{r['outcome']}{', half done' if r.get('half_done') else ''}"
+            for r in receipts
+            if r["kind"] == "reconcile"
+        )
+        print(
+            f"{cell}: {len(done)} talks, {dict(used_tools)}, half done was said {heard} times, "
+            f"receipts {dict(outcomes)}{f', did not finish: {dict(lost)}' if lost else ''}"
+        )
     who = "a stand-in" if a.stand_in else f"{MODEL}, effort {EFFORT}"
     print(f"\n{who}: {finished} conversations, {calls} model calls, {used} tokens")
 
 
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("--tries", type=int, default=0, help="for each cell, instead of 15, 15 and 10")
+    p.add_argument("--tries", type=int, default=0, help="for each cell, instead of the planned number")
+    p.add_argument("--run", choices=list(RUNS), default="second")
     p.add_argument("--parallel", type=int, default=5)
     p.add_argument("--max-tokens", type=int, default=0)
     p.add_argument("--stand-in", action="store_true", help="no model is asked")
