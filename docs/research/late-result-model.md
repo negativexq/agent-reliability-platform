@@ -47,7 +47,7 @@ Four conversations do not show that it is better: with the first sentence four i
 
 **No number is needed.** With two orders of the same tool all eight agents told them apart by their arguments. The two differed there. Two orders with the same arguments were not tried.
 
-**The last row is the gap that is left.** What the user wants does not depend on the badges, so the agent is right not to look, and still nobody tells the user. All six had just called another tool through the gateway, which knew by then that the order had failed and did not say so.
+**The last row is the gap that is left.** What the user wants does not depend on the badges, so the agent is right not to look, and still nobody tells the user. All six had just called another tool through the gateway, which knew by then that the order had failed and did not say so. **Since then it does:** each answer to such an agent says that there is something to hear, and not what ([ADR-0070](../adr/0070-what-became-of-an-earlier-call.md)). Whether that is enough is not measured yet.
 
 ## What else we saw
 

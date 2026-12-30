@@ -26,6 +26,7 @@ It is the same for every call whose outcome is open when the agent is answered: 
 4. **It looks before it answers**, if the server's wish allows that. A round can be an hour away. The agent waits 10 seconds at most for it.
 5. **A result is an answer like any other.** The policy's `answer` rule is applied to it, and what it brings (private data, text from outside) counts for the session. It is fetched from the tool's server and not kept here. Where the outcome was signed as not done, a result that says "done" is not passed on.
 6. **Only the agent and the session that made the call hear of it.**
+7. **Once it is known how a call ended, every answer to the agent says that there is something to hear**, until it has asked. The sentence is: "Not about this call: it is known now what became of an earlier one of this conversation, and you have not heard it yet. Call `check_earlier_calls` before you answer."
 
 | What the agent reads | When |
 |---|---|
@@ -40,7 +41,8 @@ An empty list says that it is no proof that nothing was done.
 
 ## What else could have been done
 
-- **Say it with the next call, whatever that is.** The result of another tool is no place for it: a model would take the two for one. And if there is no next call, nobody hears it.
+- **Give the outcome with the next call, whatever that is.** The result of another tool is no place for it: a model would take the two for one, and it would be neither decided nor signed. So the next answer only says that there is something to hear (7). At first it did not even say that, and [0 of 6 users](../research/late-result-model.md#again-with-the-new-sentence) heard that their badges had failed after they had asked for a meeting room.
+- **Say it once.** An answer can get lost, and an agent can pass over it. It is repeated until the agent has asked, and asking once ends it.
 - **Wait longer.** `timeout_s` can be raised, and then the user waits.
 - **Pass the number of MCP on to clients that can take it.** That is right once there are such clients. It can be added beside this.
 - **Turn it on for everybody.** A tool that nobody asked for would be new in every agent, and tools are what is pinned and tested before a release.
@@ -53,23 +55,26 @@ Against the MCP server of the SDK, with the badge list of an office (`tests/unit
 - **Who asks:** another agent under the same session id, the same agent in another conversation, a stopped agent, one that asks in a loop, two that ask while the gateway is looking itself.
 - **What breaks:** a restart before and after the end, a gateway killed in the middle of the call, a shared store that is away when the work ends, a session that was idle for longer than it is remembered.
 
-**The tests found two real mistakes.** The end of work was written to a session that had been idle for an hour, and the next call threw the session away with it. And work that had come to wait for its user was still told as work that goes on.
+- **What is heard:** through one copy and asked at another, over HTTP, with a refused call and with a failed one, a second call that ends after the agent has asked about the first, a change that comes while the agent is being told, a tool taken out of the policy meanwhile.
 
-**45 faults were planted in the code, one at a time.** 12 were not caught at first. Tests were added for them, and now all are.
+**The tests found three real mistakes.** The end of work was written to a session that had been idle for an hour, and the next call threw the session away with it. And work that had come to wait for its user was still told as work that goes on. The third was older: where the first record is behind ([ADR-0067](0067-the-first-record.md)), the agent hears "not done, and nothing else was changed", and a minute later it can turn out to be half done. The platform got the correction, and the agent did not. Now it is on the list and is something to hear.
 
-**Cost:** 0.2 ms for a call that stays open (median 2.26 ms without the tool, 2.46 with it), and nothing for all others. The question itself takes 0.8 ms with one call on the list and 9 ms with 100, without the look at the tool's server.
+**66 faults were planted in the code, one at a time.** 20 were not caught at first. Tests were added for them, and now all are.
+
+**Cost:** 0.2 ms for a call that stays open (median 2.26 ms without the tool, 2.46 with it), and nothing for all others while there is nothing on the list. With something to hear on it a call takes 0.25 ms more, with 100 calls on it 1 ms. The question itself takes 0.8 ms with one call on the list and 9 ms with 100, without the look at the tool's server.
 
 **With a real model** ([84 conversations](../research/late-result-model.md)). Asked whether the badges can be fetched, 10 of 10 looked first and said that the order had failed. Lunch whose answer was lost was ordered twice in 6 of 6 without the tool and in 0 of 8 with it. But 4 of 8 wrote a colleague a note without looking, and 2 of these notes were false: the gateway had said to look "before you tell the user". It now says "before you say or do anything that depends on this work", and in a second run 14 of 15 looked. Two orders at once were told apart in 8 of 8, an empty list was not taken for "nothing was ordered" in 6 of 6, and lunch that never arrived was ordered once in 5 of 5.
 
-**When the user speaks of something else, nobody hears of it: 0 of 6.** The agent has no reason to look. It did call another tool through the gateway, which knew.
+**When the user speaks of something else, nobody hears of it: 0 of 6.** The agent has no reason to look. It did call another tool through the gateway, which knew. That is why there is rule 7. It came after this trial, and what a model makes of it is not measured yet.
 
 ## What it does not do
 
 - **It does not make the agent look.** It says when to, and whether the agent does is up to the model.
-- **It does not wake the agent up.** If the user does not come back, or speaks of something else, nobody in the conversation hears of it. The platform has it, and a finding calls a person as before.
+- **It does not wake the agent up.** If the user does not come back, or the agent calls no tool at all, nobody in the conversation hears of it. The platform has it, and a finding calls a person as before.
 - **It is forgotten with the session**, `session_idle_s` (an hour) after the last call or after the end of the work. Raise it if your users come back the next day.
 - **A result is there as long as the tool's server keeps it.** After that the agent hears the outcome and that the result cannot be fetched.
 - **Another copy can only say what is written down.** The one that made the call does the asking.
+- **What is to be heard is said beside the answer**, as a text block of its own over MCP and in the header `X-Agentrel-Note` over HTTP. A client that gives its model only the structured result, or drops the header, does not pass it on.
 - **Work that was undone later is still listed as done.** The second look ([ADR-0064](0064-does-it-stay-so.md)) goes to the platform only.
 - **All copies need this version.** An older one that shares the sessions writes them without the list, and then it is gone.
 - **A call that was signed just before the gateway was killed is not listed**, although its agent got no answer. The receipt has its outcome.

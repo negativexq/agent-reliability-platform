@@ -45,7 +45,7 @@ If the tool did not say that it changed something, the sentence does not say so 
 
 **The sentence says what the record shows, and not who wrote it.** The booking may have had 20 before the call. Then the booking and the kitchen do not agree all the same.
 
-**"Not half done" is not signed at once.** A record can be a moment behind. The agent hears what is there now, and the call is kept on disk until `settle_s` has passed since it was sent. Then both records are read once more and the receipt is signed, once. A restart does not lose it. Nothing else waits: the agent gets the same error and the same sentence about trying again, and a total gets back at once what it got back before.
+**"Not half done" is not signed at once.** A record can be a moment behind. The agent hears what is there now, and the call is kept on disk until `settle_s` has passed since it was sent. Then both records are read once more and the receipt is signed, once. A restart does not lose it. Nothing else waits: the agent gets the same error and the same sentence about trying again, and a total gets back at once what it got back before. If it is half done after all, an agent that can ask [what became of its earlier calls](0070-what-became-of-an-earlier-call.md) hears that too.
 
 - At that last look the first record has the change: half done, and a person hears of it.
 - By then the record that decides shows the work as well: the agent tried again, or a person put it right. That says nothing about this call, so it is not half done.

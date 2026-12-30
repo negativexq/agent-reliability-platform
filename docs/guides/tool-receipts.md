@@ -988,7 +988,9 @@ anything that depends on such work". [With less than that](../research/late-resu
 - A result goes through the policy's `answer` rule, and its labels count for the session.
 - The list is forgotten with the session. Raise `session_idle_s` if your users come back after more than an hour.
 - With the tool, the arguments of such calls are kept with the session as they are in the receipt: no secret ones, and masked.
-- The gateway cannot wake an agent up. It has to ask.
+- Once it is known how a call ended, every answer to this agent says that there is something to hear, until it has asked. **Over HTTP that is
+  in the header `X-Agentrel-Note`: give it to the model.**
+- The gateway cannot wake an agent up. If it calls no tool, it hears nothing.
 - Update all copies of a gateway before you add the tool: an older one loses the list of a session it writes.
 
 Why it is built so: [ADR-0070](../adr/0070-what-became-of-an-earlier-call.md).

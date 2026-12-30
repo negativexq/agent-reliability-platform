@@ -103,7 +103,7 @@ Each of these runs also tested our own checks and rules. Fixed since:
 | [τ²-bench without a model](tau2-retail.md) | Order ids with a `#` were all refused, and a wrong item in a list was not seen |
 | [Half done](half-done-model.md) | The gateway said "the system of record" and not which one, and the model took it for the wrong one. It names the lookup now |
 | [A tool that asks](ask-and-wait-model.md) | Our new sentence did worse than the error it replaced: it did not say that it is the user who has to agree. It does now, and [20 of 20](ask-and-wait-model.md#again-with-the-corrected-sentences) agents ask the user |
-| [What became of an earlier call](late-result-model.md) | We told agents to look "before you tell the user", and 2 of 8 sent a colleague a false note without looking. It says "before you say or do anything that depends on it" now, and 14 of 15 look. Still open: when the user speaks of something else, 0 of 6 hear that the work has failed |
+| [What became of an earlier call](late-result-model.md) | We told agents to look "before you tell the user", and 2 of 8 sent a colleague a false note without looking. It says "before you say or do anything that depends on it" now, and 14 of 15 look. When the user spoke of something else, 0 of 6 heard that the work had failed: the gateway knew and did not say that there is something to hear. It does now, not measured yet |
 | [AgentDojo](agentdojo-banking.md) | A rule could not say "if a recipient is given", or ask it of each receiver |
 
 ## How it is done
