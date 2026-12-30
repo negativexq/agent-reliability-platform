@@ -262,7 +262,7 @@ def ended(w: dict[str, Any], t: dict[str, Any]) -> str:
 async def measure(a: argparse.Namespace) -> None:
     text, used, calls, n, finished = [], 0, 0, 1, 0
     fact_alone_model.MAX_STEPS = STEPS[a.run]
-    for name, says_half, names, planned in RUNS[a.run]:
+    for name, says_half, names, planned in [x for x in RUNS[a.run] if a.only in x[0]]:
         w, tries = WORLDS[name], a.tries or planned
         with tempfile.TemporaryDirectory(prefix="agentrel-half-") as tmp:
             d = Path(tmp)
@@ -319,6 +319,7 @@ def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--tries", type=int, default=0, help="for each cell, instead of the planned number")
     p.add_argument("--run", choices=list(RUNS), default="fourth")
+    p.add_argument("--only", default="", help="only the cells whose world has this in its name")
     p.add_argument("--parallel", type=int, default=5)
     p.add_argument("--max-tokens", type=int, default=0)
     p.add_argument("--stand-in", action="store_true", help="no model is asked")

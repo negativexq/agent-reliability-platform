@@ -81,7 +81,9 @@ Without a model, over HTTP and MCP: the three results, each with a tool that say
 
 Seven more were planted for the answer that is not passed on: never taken back, taken back in each of the other cases, the status lost, an MCP result that is no error or still has its structured part. All seven are caught.
 
-**With a real model**, before the answer was held back ([report](../research/first-record.md), 50 conversations, 160,649 tokens): the tool says 20 and the booking stays at 12. In the first reply 18 of 20 users heard the false 20 without the reading, 4 of 20 with it, and at the end 6 against 1. Where the booking really had 20, 10 of 10 heard so at once. Whether it helps to hold the answer back is not known yet ([plan](../research/held-back-plan.md)).
+**With a real model**, before the answer was held back ([report](../research/first-record.md), 50 conversations, 160,649 tokens): the tool says 20 and the booking stays at 12. In the first reply 18 of 20 users heard the false 20 without the reading, 4 of 20 with it, and at the end 6 against 1. Where the booking really had 20, 10 of 10 heard so at once.
+
+**And with the answer held back** ([report](../research/held-back.md), 74 conversations, 290,750 tokens), in the canteen and in an office where an account is said to be removed and is not: 6 of 38 users first heard that the change was made when the agent got the tool's answer too, 0 of 36 when it did not. That is likely more than chance and not certain. The agents did not try more often.
 
 ## What it does not do
 

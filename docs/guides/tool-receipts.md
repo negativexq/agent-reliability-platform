@@ -470,7 +470,7 @@ Nothing is taken back by itself. Checks and releases read the call as not done, 
 | cannot be read | half done if the tool said that it made the change | that only the tool says so |
 
 - With a real model [4 of 20 users](../research/first-record.md) first heard the false 20 with it, 18 of 20 without. Those four saw the tool's answer beside the gateway's sentence.
-- **So an answer that this record contradicts is not passed on.** The agent gets a 422 `not_done` (over MCP an error result) and the sentence. That needs an `answer`: without one the gateway does not know what the tool claims. An [observer](#running-the-gateway) sees the tool's answer before that.
+- **So an answer that this record contradicts is not passed on.** The agent gets a 422 `not_done` (over MCP an error result) and the sentence. Then [0 of 36 users](../research/held-back.md) were told that the change was made, and 6 of 38 when the answer was passed on. That needs an `answer`: without one the gateway does not know what the tool claims. An [observer](#running-the-gateway) sees the tool's answer before that.
 - Better: let the tool return what it has written, and not what it was asked.
 - It is read only when the record that decides says that the work was not done. Work that is done costs no extra read.
 - It needs `reconcile` with `decides: true`, and it must ask for something else than `reconcile` does. The same record under another name is refused at the start.

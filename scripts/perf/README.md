@@ -344,7 +344,8 @@ repeats what it was asked. [Plan](../../docs/research/half-done-model-plan.md),
 record that was read, [plan](../../docs/research/half-done-again-plan.md), [results](../../docs/research/half-done-again.md).
 `--run third` lets the gateway read the first record too, [plan](../../docs/research/first-record-plan.md),
 [results](../../docs/research/first-record.md). `--run fourth` keeps an answer from the agent that this record
-contradicts, or puts it back, [plan](../../docs/research/held-back-plan.md):
+contradicts, or puts it back, [plan](../../docs/research/held-back-plan.md),
+[results](../../docs/research/held-back.md):
 
 ```bash
 uv run python scripts/perf/half_done_model.py --stand-in --out /tmp/rehearsal.md

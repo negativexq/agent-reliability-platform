@@ -242,7 +242,7 @@ Sessions/SSO, retention, load tests, backup/restore, on-prem guide.
 - [x] The gateway reads the record that the tool itself writes, and no longer takes the tool's word for it (`first_record`, [ADR-0067](../adr/0067-the-first-record.md))
 - [x] The same with a real model: 4 of 20 users instead of 18 first hear "the booking has 20" when it does not ([report](../research/first-record.md))
 - [x] The last 4 of 20: an answer that the record contradicts is no longer passed on to the agent ([ADR-0067](../adr/0067-the-first-record.md))
-- [ ] Whether that helps, with a real model and in a second kind of work ([plan](../research/held-back-plan.md))
+- [x] The same with a real model and in a second kind of work: 0 of 36 users instead of 6 of 38 first hear that the change was made ([report](../research/held-back.md))
 - [ ] Copies of one gateway tell each other which changes are open and which are done, so that a change through another copy is no alarm (ADR-0064). It is not only about needless alarms: a call that is open at another copy is not known here either, so "done" can be said too early, and the other call can still arrive and replace it
 - [ ] A ready-made check that the agent says it is an AI
 - [ ] One file for an auditor: which version ran when, what it was allowed, who approved it and what happened
