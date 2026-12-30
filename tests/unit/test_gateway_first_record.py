@@ -65,6 +65,61 @@ def down(over: str) -> Any:
     return httpx.Response(503) if over == "http" else ValueError("down")
 
 
+# ------------------------------------------------------------------ the tool writes the record that decides
+
+
+@BOTH
+@pytest.mark.parametrize("claims", [True, False])
+@run
+async def test_one_record_cannot_be_half_done(tmp_path, monkeypatch, over, claims):
+    """The tool answers that it was changed, and the only record there is has the old value. That was half
+    done by the tool's own word, and a person was called for nothing."""
+    gw, shop = parcels(tmp_path, monkeypatch, over, setting(first="same"))
+    shop.says, shop.shipment, shop.writes = says() if claims else {}, dict(TOO_LATE), False
+    a = await ask(gw)
+    same = " The tool's own answer says that the change was made, and this record does not show it."
+    assert words(a) == RULED_OUT + (same if claims else "") + " Making it again does not help."
+    assert (CONTRADICTED in body(a)) is claims and NEW not in body(a)
+    assert results(gw) == [("not_committed", False, "-")]  # signed at once: there is no other to wait for
+    assert shop.calls == ["change_address", "lookup_shipment"]
+
+
+@BOTH
+@pytest.mark.parametrize("first", ["same", None])
+@run
+async def test_nor_when_it_is_known_only_later(tmp_path, monkeypatch, over, first):
+    """The label is printed after the agent has its answer. Without the setting there is only the tool's
+    word, and by that it is half done."""
+    change = setting(first="same")
+    change["change_address"]["first_record"] = first
+    gw, shop = parcels(tmp_path, monkeypatch, over, change)
+    shop.says, shop.shipment, shop.writes = says(), {**TOO_LATE, "label_printed": False}, False
+    shop.sees = dict(shop.shipment)
+    assert "does not show it yet" in words(await ask(gw)) and results(gw) == []
+    shop.sees = dict(TOO_LATE)
+    gw._looked.clear()
+    await gw.reconcile()
+    assert results(gw) == [("not_committed", first is None, "-")]
+
+
+@run
+async def test_it_does_not_wait_for_a_record_that_has_been_read(tmp_path, monkeypatch):
+    """`settle_s` is for a record that can be behind. This one has ruled the work out already."""
+    gw, shop = parcels(tmp_path, monkeypatch, "http", setting(first="same", settle_s=60))
+    shop.says, shop.shipment, shop.writes = says(), dict(TOO_LATE), False
+    a = await ask(gw)
+    assert a.status == 422 and results(gw) == [("not_committed", False, "-")]
+    assert gw.health()["unresolved"] == 0
+
+
+@run
+async def test_and_when_it_is_done_it_is_done(tmp_path, monkeypatch):
+    gw, shop = parcels(tmp_path, monkeypatch, "http", setting(first="same"))
+    shop.says = says()
+    a = await ask(gw)
+    assert a.status == 200 and NEW in body(a) and "not" not in words(a)
+
+
 # ------------------------------------------------------------------ the three results
 
 

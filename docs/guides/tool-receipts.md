@@ -493,6 +493,23 @@ Nothing is taken back by itself. Checks and releases read the call as not done, 
 
 Without a `first_record`, and without an `answer` or after one that was lost, the gateway cannot know, and says only that something else may have changed ([ADR-0067](../adr/0067-the-first-record.md)).
 
+**Does the tool itself write the record that decides?** Many do: `move_meeting` writes the meeting, and everybody looks there. Then nothing can be half done. Say so:
+
+```yaml
+  move_meeting:
+    answer: {field: starts, done: ["{starts}"]}
+    reconcile:
+      tool: lookup_meeting
+      decides: true
+      status: {field: starts, done: ["{starts}"], failed_if: {field: cancelled, one_of: ["true"]}}
+      # …
+    first_record: same
+```
+
+Without it a tool that says "moved" of a cancelled meeting looks half done, and a person is called for nothing. With it the agent hears that the record does not show what the tool says, without the tool's own answer, and there is no finding. It costs no extra read.
+
+**Which tools have neither?** The gateway names them at its start, and on its page in the console under *Done work*: "only the tool's own word says whether it is half done". Only those are named whose record can say no, with `failed`, `failed_if` or the `failed` codes: otherwise a call that the record does not show stays open, and is never half done. That is no error and stops no release. Update the platform before the gateways: an older one refuses a checkpoint with this list.
+
 **Better still, do not let it out.** What is too late can be refused before anything is changed, with a [fact that is read again](#running-the-gateway) and a constraint [about that fact alone](guardrails.md#policy). The observer only passes on what the parcel says:
 
 ```python

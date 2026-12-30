@@ -244,6 +244,7 @@ Sessions/SSO, retention, load tests, backup/restore, on-prem guide.
 - [x] The last 4 of 20: an answer that the record contradicts is no longer passed on to the agent ([ADR-0067](../adr/0067-the-first-record.md))
 - [x] The same with a real model and in a second kind of work: 0 of 36 users instead of 6 of 38 first hear that the change was made ([report](../research/held-back.md))
 - [x] Copies of one gateway tell each other which changes are open and which are done: "done" is not said too early, and a change through another copy is no alarm ([ADR-0068](../adr/0068-copies-know-each-others-changes.md))
+- [x] The console names the tools of which nobody said what record they write themselves, and `first_record: same` says that it is the one that decides ([ADR-0067](../adr/0067-the-first-record.md#when-there-is-only-one-record))
 - [ ] A ready-made check that the agent says it is an AI
 - [ ] One file for an auditor: which version ran when, what it was allowed, who approved it and what happened
 - [ ] The judge does not see what a retriever returned: only tool calls are in its evidence. Then retrieval and answer measured apart on public data with human labels

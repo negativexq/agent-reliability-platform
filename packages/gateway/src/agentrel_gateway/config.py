@@ -260,6 +260,13 @@ class Reconcile(_Lookup):
         return self.status is not None or self.status_code is not None
 
     @property
+    def can_say_no(self) -> bool:
+        """Whether it can say of a call that was answered that the work was not done. Otherwise that stays
+        open for as long as the record does not show it."""
+        s = self.status_code or self.status
+        return s is not None and bool(s.failed or getattr(s, "failed_if", None))
+
+    @property
     def asked(self) -> set[str]:
         return self.status.asked if self.status else set()
 
@@ -323,7 +330,7 @@ class Route(_Strict):
     approval: ApprovalLookup | None = None
     answer: AnswerStatus | None = None
     reconcile: Reconcile | None = None
-    first_record: FirstRecord | None = None
+    first_record: FirstRecord | Literal["same"] | None = None  # `same`: it writes the record that decides
     # what this lookup answers when there is nothing to find. The operator knows that, the agent
     # does not get to say it: signed into the receipt, or a wrong path would look like an answer
     empty_status: list[Literal[404, 410]] = []
@@ -377,7 +384,7 @@ class McpTool(_Strict):
     approval: ApprovalLookup | None = None
     answer: AnswerStatus | None = None
     reconcile: Reconcile | None = None
-    first_record: FirstRecord | None = None
+    first_record: FirstRecord | Literal["same"] | None = None  # `same`: it writes the record that decides
 
 
 class McpServer(_Strict):
@@ -542,14 +549,15 @@ class GatewayConfig(_Strict):
                     "would mean done"
                 )
             for look in (spec.reconcile, spec.first_record):
-                if look is not None:
+                if isinstance(look, _Lookup):
                     self._can_be_asked(name, spec, look, every)
             if spec.reconcile.status_code is not None and isinstance(every[spec.reconcile.tool], McpTool):
                 raise ValueError(f"tool {name!r}: the MCP tool {spec.reconcile.tool!r} has no `status_code`")
-            if spec.first_record and self._asks(spec.first_record) == self._asks(spec.reconcile):
+            first = spec.first_record
+            if isinstance(first, FirstRecord) and self._asks(first) == self._asks(spec.reconcile):
                 raise ValueError(
                     f"tool {name!r}: `first_record` asks for the same as `reconcile`, and one record that is "
-                    "read twice is not two"
+                    "read twice is not two: say `first_record: same`"
                 )
         if self.subject is not None and (no := [a.credential_id for a in self.agents if not a.actor]):
             # a token issued to one agent must not be taken from another

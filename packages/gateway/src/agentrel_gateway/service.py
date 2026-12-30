@@ -131,6 +131,7 @@ class FirstRead:
     # None: it could not be read
     shows: bool | None = None
     evidence: dict[str, Any] | None = None  # for the receipt; None when nobody asked
+    same: bool = False  # the tool itself writes the record that decides, and that one has been read
 
 
 @dataclass(frozen=True)
@@ -424,6 +425,8 @@ SAY_FIRST = {
     (None, False): "{first} could not be read, so it is not known whether the call changed anything there.",
 }
 SAY_FIRST[True, False] = SAY_FIRST[True, True]
+# the tool itself writes the record that decides, so there is nothing else that it could have changed
+SAY_SAME = " The tool's own answer says that the change was made, and this record does not show it."
 
 
 def say_record(
@@ -434,7 +437,8 @@ def say_record(
     if first is None or outcome not in _NOT_DONE:
         return (SAY_HALF_DONE if half_done else SAY_RECORD)[outcome].format(lookup=lookup)
     before, after = _NOT_DONE[outcome]
-    text = f"{before} {SAY_FIRST[first.shows, said]}{after}"
+    also = (SAY_SAME if said else "") if first.same else f" {SAY_FIRST[first.shows, said]}"
+    text = f"{before}{also}{after}"
     return text.format(lookup=lookup, first=first.tool)
 
 
@@ -676,7 +680,7 @@ class ToolGateway:
         for name, spec in specs.items():
             if spec.reconcile is not None:
                 self._only_reads(f"tool {name!r}: reconcile", spec.reconcile.tool)
-            if spec.first_record is not None:
+            if isinstance(spec.first_record, FirstRecord):
                 self._only_reads(f"tool {name!r}: first_record", spec.first_record.tool)
 
     def _say_what_stays_old(self, specs: Mapping[str, Route | McpTool]) -> None:
@@ -706,6 +710,7 @@ class ToolGateway:
         Who has written `decides`, also `false`, knows that. A tool is in one of the two lines at most. The
         tools that are done with any answer are in every checkpoint too: a log is read by few."""
         by_any_answer, unread, by_its_answer, not_labelled = [], [], [], []
+        first_not_said = []
         for name, t in self.engine.policy.tools.items():
             spec = specs.get(name)
             if spec is None or isinstance(spec, Route) and spec.method == "GET":
@@ -715,6 +720,8 @@ class ToolGateway:
             record = spec.reconcile
             said = record is not None and "decides" in record.model_fields_set
             if record is not None and record.decides:
+                if spec.first_record is None and record.can_say_no:
+                    first_not_said.append(name)
                 continue
             if not t.acts() and not isinstance(spec, Route):  # nobody has said whether it changes something
                 if spec.answer is None:
@@ -726,7 +733,18 @@ class ToolGateway:
                     unread.append(name)
             elif record is not None and not said:
                 by_its_answer.append(name)
-        self.work_not_shown = {"tools": sorted(by_any_answer), "not_labelled": sorted(not_labelled)}
+        self.work_not_shown = {
+            "tools": sorted(by_any_answer),
+            "not_labelled": sorted(not_labelled),
+            "first_not_said": sorted(first_not_said),
+        }
+        if first_not_said:
+            log.warning(
+                "when the record that decides says that the work of %s was not done, only the tool's own "
+                "word says whether something else was changed: name with `first_record` the record that the "
+                "tool itself writes, or say `first_record: same` if it is the one that decides",
+                ", ".join(sorted(first_not_said)),
+            )
         if by_any_answer:
             also = f". The record under `reconcile` is not read then: {', '.join(sorted(unread))}"
             log.warning(
@@ -1344,7 +1362,10 @@ class ToolGateway:
             }
 
         first = called.first_record
-        return {**kept(called.reconcile), **({"first": kept(first)} if first else {})}
+        return {
+            **kept(called.reconcile),
+            **({"first": kept(first)} if isinstance(first, FirstRecord) else {}),
+        }
 
     async def reconcile(self) -> dict[str, int]:
         """Looks up each call of unknown outcome in the system of record, with its tool's
@@ -1450,8 +1471,9 @@ class ToolGateway:
         if outcome in _NOT_DONE:
             left = None if within is None else within - (time.monotonic() - began)
             first = await self._read_first(entry, left)
-        if first is not None and first.shows is False and (until := self._settles(entry)) > time.time():
-            await self._wait_for_first(entry, outcome, lookup, first, until)
+        behind = first if first is not None and first.shows is False and not first.same else None
+        if behind and (until := self._settles(entry)) > time.time():
+            await self._wait_for_first(entry, outcome, lookup, behind, until)
             return Looked(outcome, first)
         half_done = _half_done(outcome, entry, first)
         await self._sign(_reconciled(entry, outcome, lookup, half_done, first), None, rid)
@@ -1479,8 +1501,11 @@ class ToolGateway:
         then it counts as not read. None: the tool has no `first_record`."""
         called = self._spec(str(entry.get("tool")))
         spec = called.first_record if called else None
-        if spec is None:
+        if called is None or spec is None:
             return None
+        if spec == "same":
+            assert called.reconcile is not None  # the config asks for it
+            return FirstRead(called.reconcile.tool, shows=False, same=True)
         unread, asked = FirstRead(spec.tool), entry.get("first")
         by = (*spec.args, *spec.args_from_answer)
         if not asked or not all(_names_one(asked["args"].get(p)) for p in by):
@@ -2574,7 +2599,7 @@ class ToolGateway:
         spec = self._spec(tool)
         if spec is None or spec.reconcile is None:
             return lookup
-        if spec.first_record is not None and "first" in lookup:
+        if isinstance(spec.first_record, FirstRecord) and "first" in lookup:
             first = lookup["first"]
             args = self._args_with_answer(tool, spec.first_record, first["args"], done)
             lookup = {**lookup, "first": {**first, "args": args or first["args"]}}

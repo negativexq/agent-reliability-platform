@@ -85,9 +85,22 @@ Seven more were planted for the answer that is not passed on: never taken back, 
 
 **And with the answer held back** ([report](../research/held-back.md), 74 conversations, 290,750 tokens), in the canteen and in an office where an account is said to be removed and is not: 6 of 38 users first heard that the change was made when the agent got the tool's answer too, 0 of 36 when it did not. That is likely more than chance and not certain. The agents did not try more often.
 
+## When there is only one record
+
+Added later on the same day. Many tools write the record that decides themselves. `move_meeting` writes the meeting, and there is no second one. Nothing can be half done there, and the gateway did not know that: a tool that said "moved" of a cancelled meeting was signed as `half_done`, and a person was called for nothing.
+
+- **`first_record: same`** says that the tool itself writes the record that decides. That one has been read already, so it costs nothing more. The call is not half done. The agent hears "The tool's own answer says that the change was made, and this record does not show it", without the tool's answer.
+- **The tools with neither are named**, in the log at the start and in every checkpoint (`work_not_shown.first_not_said`), and the console shows them on the gateway's page. Named are only those whose record can say "not done" of a call that was answered (`failed`, `failed_if`). For the others such a call stays open and is never half done, so the line would ask for something without an effect.
+- It is a line and no error, and no release is stopped by it. A gateway cannot know which records a tool writes. Somebody has to say it, and until then only the tool's word counts.
+
+The receipt has no new field. The checkpoint has, so the platform is updated before the gateways, as before.
+
+Tried over HTTP and MCP, with a record that rules the work out at once and with one that does so only after the agent has its answer. 11 more faults were planted, and all were caught.
+
 ## What it does not do
 
-- **Without a `first_record` the gateway still believes the tool.** It does not name the tools that have none.
+- **Without a `first_record` the gateway still believes the tool.** It names the tools for which nobody has said it.
+- **`first_record: same` is taken as it is said.** If the tool does write a second record, what is half done is not found.
 - **Without an `answer` nothing is held back.** The gateway then does not know what the tool claims, and cannot say that a record contradicts it. The sentence is there all the same.
 - **The deployment's `observer` has read the answer by then.** It is asked when the answer comes, before any record is read. A fact taken from the answer of a tool that changes something is that tool's word.
 - **It does not make sure that the model tells the user.** It only takes away what contradicts the sentence.
