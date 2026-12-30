@@ -341,7 +341,7 @@ uv run python scripts/perf/too_late_model.py --stand-in --out /tmp/rehearsal.md
 lunch whose food is bought, somebody whose account is gone and whose badge still opens the doors, and a tool that only
 repeats what it was asked. [Plan](../../docs/research/half-done-model-plan.md),
 [results](../../docs/research/half-done-model.md). `--run second` compares the sentence with and without the name of the
-record that was read, [plan](../../docs/research/half-done-again-plan.md):
+record that was read, [plan](../../docs/research/half-done-again-plan.md), [results](../../docs/research/half-done-again.md):
 
 ```bash
 uv run python scripts/perf/half_done_model.py --stand-in --out /tmp/rehearsal.md

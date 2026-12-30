@@ -56,9 +56,9 @@ The receipt of such a call was read with the model of the commit before this one
 
 **With a real model** ([report](../research/half-done-model.md), 55 conversations): 19 of 21 users hear at once that a person has to do something, 5 of 25 without the sentence. That the first record was changed they do not hear more often, 9 of 21 against 9 of 25. And 4 of 23 were left with a wrong picture at the end, 0 of 30 without it.
 
-The sentence said only "the system of record". That was the kitchen, and the model took it for the booking: "the booking is still for 12". So it names the lookup now. That the name arrives is tested over HTTP and MCP, with 7 more planted faults, all caught. **Whether it helps a model has not been measured.**
+The sentence said only "the system of record". That was the kitchen, and the model took it for the booking: "the booking is still for 12". So it names the lookup now. That the name arrives is tested over HTTP and MCP, with 7 more planted faults, all caught. [Measured again](../research/half-done-again.md), 75 conversations: 8 of 30 users heard something false about the first record without the name, 0 of 25 with it.
 
-Not tried with a model: a tool that only repeats what it was asked. The run reached its limit before.
+A tool that only repeats what it was asked misleads the model too: 13 of 20 users first heard of a change that was not there, and 6 of 20 still believed it at the end. Whether the gateway called it half done made no difference that could be seen.
 
 ## What it does not do
 

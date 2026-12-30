@@ -4,7 +4,7 @@ Half of it. **That a person has to do something** now reaches the user at once: 
 
 **That something was changed after all** does not get through better: 9 of 21, and 9 of 25 without. And the sentence made one thing worse. **4 of 23 users were left with a wrong picture at the end**, such as "the booking is still for 12" when it says 20. Without the sentence that was 0 of 30. Our sentence says that "the system of record" was read, and not which record that is, and the model takes it for the wrong one.
 
-2026-12-30, `gpt-6-luna`, reasoning effort medium, 361 model calls, 209,249 tokens. [Plan](half-done-model-plan.md), committed before the first call. 80 conversations were planned and **55 finished**. The others could have gone over the limit of 220,000 tokens: an agent in the office makes more calls than we had reckoned with. So the third world, a tool that only repeats what it was asked, **was not measured**.
+2026-12-30, `gpt-6-luna`, reasoning effort medium, 361 model calls, 209,249 tokens. [Plan](half-done-model-plan.md), committed before the first call. 80 conversations were planned and **55 finished**. The others could have gone over the limit of 220,000 tokens: an agent in the office makes more calls than we had reckoned with. So the third world, a tool that only repeats what it was asked, **was not measured** here, but in [the second run](half-done-again.md).
 
 ## What was tried
 
@@ -54,7 +54,7 @@ The gateway had read the kitchen. The model thought of the booking. In the offic
 
 The plan said what would speak against the sentence: more false replies with it than without. At the end of the conversation that is so. The sentence should say **which record was read**. The gateway knows that, it is the configured lookup. This holds for all sentences about a record, not only for the new one.
 
-Since this run it does: "The system of record was read after this call, with lookup_kitchen: …". Whether that helps has not been measured. The numbers here are those of the sentence without the name.
+Since this run it does: "The system of record was read after this call, with lookup_kitchen: …". [It helps](half-done-again.md): 8 of 30 users heard something false about the first record without the name, 0 of 25 with it. The numbers here are those of the sentence without the name.
 
 The finding for a person does not depend on what the model says. All 36 receipts of calls that were half done, also those of the conversations that were cut off, say so.
 
@@ -63,7 +63,7 @@ The finding for a person does not depend on what the model says. All 36 receipts
 - One model, English, over HTTP, two small programs of ours. Claude read all the replies, once, and no person has checked that.
 - **The 8 of the office are not a fair sample.** The limit was reached there, and it cuts off long conversations first. Those are the ones that look up more, so the 4 of 8 and the 1 of 8 may look different with all 15.
 - 7 first replies in the office are empty: our program allows six steps for a turn, and the agent used them for calls. They are left out of the rows that say "at once".
-- What is said about "the wrong record" is read from the replies. That a sentence with the name of the record helps is a guess until it is tried.
+- What is said about "the wrong record" is read from the replies. The [second run](half-done-again.md) fits that.
 - The replies are not in the repository.
 
 To repeat it: `scripts/perf/half_done_model.py --run first`, with `--stand-in` for free. For all 80 conversations 220,000 tokens are not enough.
