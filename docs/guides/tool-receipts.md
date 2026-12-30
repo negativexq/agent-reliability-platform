@@ -239,7 +239,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON agentrel_gateway_sessions, agentrel_gate
 
 `agentrel_gateway_changes` is new with [ADR-0068](../adr/0068-copies-know-each-others-changes.md): make it before you update the gateways. Without it every call is refused, and the log names the missing table.
 
-The tables hold counters and hashes, no arguments and no answers. While the database is away calls are refused with 503
+The tables hold counters and hashes, no answers, and arguments only of [calls that were left open](#what-became-of-an-earlier-call). While the database is away calls are refused with 503
 `sessions_unavailable`, and the gateway goes on by itself when it is back. Connect directly or through a pooler in session mode, not in
 transaction mode.
 
@@ -310,7 +310,7 @@ refuses until the agent has looked them up again. How often a tool was called, w
 used, what the session has seen (`session_risk`) and whose session it is are kept in
 `<spool_dir>/sessions`, because without them the session would get a clean start. A file there that cannot be
 read does not count as empty: what the policy limits is refused in that session (`session_state`). The files
-hold no arguments and no answers. They are written before the call goes out but not flushed, so a power loss,
+hold no answers, and arguments only of [calls that were left open](#what-became-of-an-earlier-call). They are written before the call goes out but not flushed, so a power loss,
 unlike a stop, can lose the last call. Keep `spool_dir` on a volume.
 
 ## Reconciliation
@@ -959,10 +959,38 @@ An agent that calls over HTTP or with an older MCP version cannot be asked. It h
 configure here either. The gateway asks for the work as often as the server wishes, for the server's `timeout_s`. If it ends in
 time, the agent gets the result as usual. If not, the agent hears that the work has started and is not done (202 over HTTP), and
 the gateway goes on asking and signs what became of it. `answer` and `reconcile` are read when the work ends.
-Set `timeout_s` to what the agent can wait: a result that comes later does not reach it.
+Set `timeout_s` to what the agent can wait. For what ends later, [let the agent ask](#what-became-of-an-earlier-call).
 
 Update the platform before the gateways: an older one refuses receipts with the new fields
 ([ADR-0069](../adr/0069-a-tool-that-asks-and-a-tool-that-takes-long.md)).
+
+#### What became of an earlier call
+
+Work can end after the agent was answered. It started and took an hour, it was only accepted, or the tool did not answer in time.
+The gateway finds out what became of it. Let the agent ask, with one line in the policy:
+
+```yaml
+tools:
+  check_earlier_calls: {authentication: none, labels: []}
+```
+
+The gateway answers this tool itself, and it needs no route. Over MCP it is in the list of tools. **Over HTTP give it to your agent
+yourself**: `POST /tools/check_earlier_calls` with `{"arguments": {}}`. An answer that leaves the outcome open then says where to ask.
+
+```json
+{"calls": [{"tool": "order_badges", "arguments": {"event": "open day", "number": 25}, "sent": "2026-12-30T10:00:00+00:00",
+            "outcome": "not done", "says": "The work ended with an error or was given up. …", "result": "the printer has no blank badges left"}]}
+```
+
+- `outcome` is `done`, `not done`, `not known yet` (it is still asked for) or `not known` (a person has to look).
+- The agent hears only of its own calls in this session. It needs no number, so it cannot use a wrong one.
+- A result goes through the policy's `answer` rule, and its labels count for the session.
+- The list is forgotten with the session. Raise `session_idle_s` if your users come back after more than an hour.
+- With the tool, the arguments of such calls are kept with the session as they are in the receipt: no secret ones, and masked.
+- The gateway cannot wake an agent up. It has to ask.
+- Update all copies of a gateway before you add the tool: an older one loses the list of a session it writes.
+
+Why it is built so: [ADR-0070](../adr/0070-what-became-of-an-earlier-call.md).
 
 `--mcp-server NAME=URL` and `--mcp-issuer NAME=URL` override the file for one deployment.
 
