@@ -1,6 +1,6 @@
 # ADR-0066: Half done is said as that
 
-**Status:** accepted, built 2026-12-30 · **Date:** 2026-12-30 · **Extends:** ADR-0063, ADR-0065
+**Status:** accepted, built 2026-12-30 · **Date:** 2026-12-30 · **Extends:** ADR-0063, ADR-0065 · **Changed by:** [ADR-0067](0067-the-first-record.md), the gateway can read the first record too
 
 ## Context
 
@@ -43,7 +43,7 @@ An older platform does not know the field and refuses that receipt, and the gate
 ## What else could have been done
 
 - **Take the change back.** The gateway does not know how, does not know what else has happened to the record since, and would make a change that nobody asked for. A person can phone the kitchen.
-- **Read the first record too**, to be sure that it has the new value. One more lookup to configure and one more read per call, for what the tool has said already.
+- **Read the first record too**, to be sure that it has the new value. One more lookup to configure and one more read per call, for what the tool has said already. *Changed by [ADR-0067](0067-the-first-record.md): measured, that word misled 13 of 20 users where the tool had written nothing.*
 - **Say "two records differ".** That was the first wording. A test with a tool that answers only `ok: true` showed that it says too much: the tool claims the change, and nobody has looked at its record. So the sentence names who says what.
 
 ## Tried
@@ -66,5 +66,5 @@ A tool that only repeats what it was asked misleads the model too: 13 of 20 user
 - **The name is the one from the configuration.** `lookup_kitchen` tells a model something, `svc_17` does not.
 - **It does not put anything right**, and it does not see when somebody has. A person resolves the finding.
 - **It needs the tool's `answer`.** Without it the agent hears the old sentence, and no finding opens.
-- **It believes the tool.** One that only repeats what it was asked, without writing it, looks half done. Then the finding is a needless one, and the work is still not done.
-- **A call whose answer was lost** cannot be half done: nobody saw what the tool said.
+- **It believes the tool.** One that only repeats what it was asked, without writing it, looks half done. Then the finding is a needless one, and the work is still not done. With a `first_record` the gateway looks ([ADR-0067](0067-the-first-record.md)).
+- **A call whose answer was lost** cannot be half done: nobody saw what the tool said. With a `first_record` it can.

@@ -569,10 +569,10 @@ function GatewayEvidence({ f }: { f: any }) {
     bypass_possible: "Somebody tried it from where the agent runs. A call that goes around the gateway meets no rule, and no receipt says that it was made.",
     total_reached: "These calls no longer fit into what the policy allows within the period, so the gateway did not make them. Each may have been fine by itself; together they are more than somebody expected.",
     no_longer_done: "The work of these calls was done, and the customer or user may have been told so. When the gateway read the system of record again later, it showed something else. The gateway cannot tell a mistake from a change that somebody made on purpose.",
-    half_done: "The tool said that it made the change, and the record that the next step goes by does not have it. It is like a table that is booked for 20 people while the kitchen still cooks for 12. The gateway changes nothing back by itself.",
+    half_done: "The change is in the tool's own record, or the tool said that it made it, and the record that the next step goes by does not have it. It is like a table that is booked for 20 people while the kitchen still cooks for 12. The gateway changes nothing back by itself.",
   };
   return (
-    <Panel title={f.kind === "tool_changed" ? "What the gateway saw" : f.kind === "sessions_not_shared" ? "What the gateways said" : f.kind === "bypass_possible" ? "What the agent can reach" : f.kind === "total_reached" ? "What the gateway counted" : f.kind === "no_longer_done" ? "What the second look found" : f.kind === "half_done" ? "What the tool and the record say" : "What the receipt chain showed"}>
+    <Panel title={f.kind === "tool_changed" ? "What the gateway saw" : f.kind === "sessions_not_shared" ? "What the gateways said" : f.kind === "bypass_possible" ? "What the agent can reach" : f.kind === "total_reached" ? "What the gateway counted" : f.kind === "no_longer_done" ? "What the second look found" : f.kind === "half_done" ? "What the records say" : "What the receipt chain showed"}>
       {help[f.kind] && <p className="mb-3 text-[12.5px] text-muted">{help[f.kind]}</p>}
       <KV items={[...items, ...(ev.cleared_at ? ([["Cleared", <span className="text-pass">{dt(ev.cleared_at)}: resolve it once you know why</span>]] as [string, ReactNode][]) : [])]} />
     </Panel>
@@ -804,7 +804,7 @@ export function FindingDetail() {
                     </ol>
                   ) : f.kind === "half_done" && f.gateway ? (
                     <ol className="list-decimal space-y-1.5 pl-4 text-[12.5px] text-muted">
-                      <li>Open the trace of each call to see what was asked for. The <Link className="text-info hover:underline" to={`/gateways/${f.gateway.id}`}>gateway's</Link> receipt says which record was read.</li>
+                      <li>Open the trace of each call to see what was asked for. The <Link className="text-info hover:underline" to={`/gateways/${f.gateway.id}`}>gateway's</Link> receipt says which records were read. One without a first record has only the tool's word for the change.</li>
                       <li>Look at what both records say now. Somebody may have put it right already.</li>
                       <li>If they still differ, take the change back where it was made, or make it by hand where it is missing.</li>
                       <li>Tell whoever asked for it what is true now. Then resolve the finding.</li>

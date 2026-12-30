@@ -28,8 +28,9 @@ alerts, a person resolves them):
 - `no_longer_done`: a call had been done, and when the gateway read the system of record again the work was
   not there any more (ADR-0064): another system wrote the old value back, a call that was given up arrived
   late, or somebody changed it on purpose, which only a person can tell. Each is counted once.
-- `half_done`: a tool said that it made a change, and the record that decides says that the work is not done
-  (ADR-0066). The two do not agree, and only a person can put that right. Counted in the same way.
+- `half_done`: a tool made a change, as its own record shows (ADR-0067) or as it said, and the record that
+  decides says that the work is not done (ADR-0066). The two do not agree, and only a person can put that
+  right. Counted in the same way.
 
 When the condition clears (the receipts arrive, checkpoints resume) the finding records
 `cleared_at` and stays for a person to resolve. The periodic sweep runs every few minutes.

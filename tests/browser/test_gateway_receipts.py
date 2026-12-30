@@ -302,7 +302,7 @@ def test_half_done_work_reaches_a_person(admin_page, client, api, worker):
         page.screenshot(path=Path(folder) / "half-done-gateway.png", full_page=True)
 
     page.get_by_text("1 call(s) are half done").first.click()
-    expect(page.get_by_text("What the tool and the record say")).to_be_visible()
+    expect(page.get_by_text("What the records say")).to_be_visible()
     expect(page.get_by_text("Somebody may have put it right already.")).to_be_visible()
     expect(page.get_by_role("link", name="trace aaaaaaaaaaaa")).to_be_visible()
     for name, size in (("wide", (1280, 900)), ("phone", (390, 844))):

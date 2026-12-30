@@ -19,7 +19,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 
 KEY = "parcels-agent-credential-0123456789"
 OLD, NEW = "Lale Caddesi 12, Ankara", "Gul Sokak 5, Izmir"
-READS = ("lookup_order", "lookup_shipment", "lookup_badges")
+READS = ("lookup_order", "lookup_shipment", "lookup_badges", "lookup_directory")
 SHIPMENT = {
     "tool": "lookup_shipment",
     "args": {"order_id": "order_id"},
@@ -40,6 +40,9 @@ class Shop:
         self.order = {"id": "O-1", "address": OLD}
         self.shipment: dict[str, Any] = {"id": "S-1", "address": OLD, "label_printed": False}
         self.badges: dict[str, Any] = {"person": "can", "badges": [{"active": True}, {"active": True}]}
+        self.directory: dict[str, Any] = {"person": "can", "active": True}
+        self.writes = True  # whether a change changes the record that the tool itself writes
+        self.first_sees: Any = None  # as `sees`, for the order and the directory
         self.says: Any = {}  # what a change answers; a function is asked, and may take its time
         self.sees: Any = None  # instead of the record: an answer, an exception or a function
         self.before_write: Any = None  # what happens between the gateway's check and the change
@@ -49,16 +52,19 @@ class Shop:
     async def use(self, tool: str, args: dict[str, Any]) -> Any:
         self.calls.append(tool)
         if tool in READS:
-            if self.sees is not None and tool != "lookup_order":
-                return await self._of(self.sees)
-            return {"lookup_order": self.order, "lookup_shipment": self.shipment}.get(tool, self.badges)
+            first = {"lookup_order": self.order, "lookup_directory": self.directory}
+            if (sees := self.first_sees if tool in first else self.sees) is not None:
+                return await self._of(sees)
+            return {**first, "lookup_shipment": self.shipment}.get(tool, self.badges)
         if self.before_write:
             self.before_write()
         if tool == "change_address":
-            self.order["address"] = args["address"]
+            if self.writes:
+                self.order["address"] = args["address"]
             if not self.shipment["label_printed"]:
                 self.shipment["address"] = args["address"]
         else:
+            self.directory["active"] = not self.writes
             for i, b in enumerate(self.badges["badges"]):
                 b["active"] = i in self.stuck
         return await self._of(self.says)
@@ -103,6 +109,10 @@ def over_mcp(shop: Shop) -> httpx2.ASGITransport:
     @server.tool()
     async def lookup_badges(person: str) -> dict[str, Any]:
         return await shop.use("lookup_badges", {})
+
+    @server.tool()
+    async def lookup_directory(person: str) -> dict[str, Any]:
+        return await shop.use("lookup_directory", {})
 
     @server.tool()
     async def change_address(order_id: str, address: str, key: str = "") -> dict[str, Any]:
@@ -163,6 +173,7 @@ def parcels(
         "lookup_order": {"query": order},
         "lookup_shipment": {"query": order},
         "lookup_badges": {"query": person},
+        "lookup_directory": {"query": person},
         "change_address": {"method": "POST", "body": "arguments"},
         "remove_person": {"method": "POST", "body": "arguments"},
     }

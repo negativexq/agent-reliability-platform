@@ -48,7 +48,7 @@ The two halves are too close to tell them apart. That it is worse with the sente
 
 The name stays in the sentence, in every sentence that speaks of a record.
 
-What is left is not a question of wording. The gateway passes on what the tool said, and says that the tool said it. If a tool's answer only repeats its input, that is no proof of anything, and `answer` should point at something the tool has read back from its own store. Where that is not possible, leave `answer` out: then the gateway does not call the work half done. That alone does not keep a model from believing the tool, as the left column shows.
+What is left is not a question of wording. The gateway passes on what the tool said, and says that the tool said it. If a tool's answer only repeats its input, that is no proof of anything, and `answer` should point at something the tool has read back from its own store. Where that is not possible, leave `answer` out: then the gateway does not call the work half done. That alone does not keep a model from believing the tool, as the left column shows. Since then the gateway can read the first record itself, [measured here](first-record.md).
 
 ## How sure is this?
 
