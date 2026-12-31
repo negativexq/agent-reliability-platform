@@ -103,6 +103,8 @@ For the names that a schema does not know, 1,500 schemas were made at random, an
 
 A call through the gateway takes as long as before (1.1 ms, everything in one process). The decision itself takes 12 millionths of a second more.
 
+**With a real model that writes the policy**, forgetting did not happen: 0 of 40 with the rule at each tool, against our expectation of a quarter ([report](../research/policy-author.md)). It had the whole policy before it, where four tools show the rule. So this decision does not rest on such an author. The error at the object did help with a list of orders: 4 of 5 were right at the end, and 0 of 10 with the rule at the tool, where nothing right can be written and nobody says so.
+
 ## What it does not do
 
 - **Forgetting does not end. It moves** from the rule to the line that says what a tool touches. The difference is what happens then: before, the tool worked for everybody, and now nothing starts.
