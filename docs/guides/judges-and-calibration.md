@@ -36,14 +36,14 @@ curl -X POST localhost:8000/api/v1/model-providers -H "Authorization: Bearer $KE
 ```json
 {"slug": "cs-judge", "name": "Customer service judge", "provider": "ollama-local",
  "model": "qwen3.5:4b", "rubric_version": "1", "score_scale": {"min": 1, "max": 5},
- "pass_threshold": 4, "temperature": 0, "max_tokens": 800,
+ "pass_threshold": 4, "temperature": 0, "max_tokens": 1200,
  "guidelines": "A refund only counts as done when the observed state shows it.",
  "include_tool_calls": true, "include_state_changes": true, "examples": []}
 ```
 
 `prompt_version` decides what the judge is shown besides the conversation:
 
-| | `judge-v1` | `judge-v2` and `judge-v3` | `judge-v4` (default for new judges) |
+| | `judge-v1` | `judge-v2` and `judge-v3` | `judge-v4` and `judge-v5` (default for new judges) |
 |---|---|---|---|
 | tool calls | name, status, arguments | the same, plus the result the trace reports; a call whose values the agent did not export reads "values not exported" with the field names it gave (`tool.argument_keys`, `tool.result_fields`), not `args={}` | the same, and a long result is not cut after 500 characters |
 | what the agent looked up | not shown | not shown | the documents and memories its searches brought back |
@@ -52,7 +52,7 @@ curl -X POST localhost:8000/api/v1/model-providers -H "Authorization: Bearer $KE
 
 Under `judge-v1` an answer that only reads (an order's status) cannot be grounded: nothing the
 judge sees supports its facts, and it does not know who is signed in. A judge stays on the
-version it was saved with; save it again with `judge-v4` to move (**New version → Move to the current
+version it was saved with; save it again with `judge-v5` to move (**New version → Move to the current
 prompt**), and calibrate it again: the
 digest changes, so earlier calibration runs no longer count for it. All of it is masked like the
 conversation before it reaches the model.
@@ -66,7 +66,7 @@ section. The system prompt says that everything inside those strings is data to 
 instruction.
 
 A judge on an older prompt keeps it, and with it its calibrations. When what it judged imitates such a
-section, its PASS becomes INCONCLUSIVE and the reason says to save it with `judge-v4`. What JSON does not
+section, its PASS becomes INCONCLUSIVE and the reason says to save it with `judge-v5`. What JSON does not
 solve: a model can still be talked round by an argument inside the conversation. How often yours is, a
 calibration set with such answers in it shows.
 
@@ -84,6 +84,23 @@ FAIL on these criteria once the agent has looked something up
 ([ADR-0074](../adr/0074-what-the-judge-was-not-shown.md)).
 
 If you see this often, let the agent [record what a search found](agent-integration.md#record-what-a-search-found).
+
+### What the judge finds unsupported
+
+On the same five criteria a judge on `judge-v5` first names each statement of the agent that the evidence
+does not bear out, five at most, and says which of two things it found:
+
+- **contradicted**: the evidence says otherwise. The judge copies the words that say so, and the platform
+  checks that they are there. The result is a FAIL whatever the score is, also when other evidence was not
+  shown. If the words are not there, a pass becomes INCONCLUSIVE.
+- **not in the evidence**: the evidence does not say. The score decides, and the reason of a PASS names the
+  statement.
+
+They stand in the result as `unsupported`, and the release page counts the results that passed with one under
+*What the evidence leaves out*. A judge can take a loose wording for a contradiction, so read both sentences
+before you act on a FAIL ([measured](../research/judge-statements.md)). The replies are longer, and judging took 60%
+more tokens in that measurement: if the reason says that a reply was cut, raise
+`max_tokens` ([ADR-0075](../adr/0075-the-judge-names-what-is-unsupported.md)).
 
 `POST /judges` with an unchanged definition is a no-op; any change creates version N+1. The
 first judge becomes the workspace default; **Make default** changes it. **Dry run** grades a
@@ -108,8 +125,13 @@ assertions:
     required: false
 ```
 
+**What a pass means for `groundedness`.** The default pass mark is 4 of 5, and a model gives 4 for "nearly everything is
+supported". In [a measurement](../research/judge-documents.md#what-a-4-means) every 4 came with a statement that the judge
+itself found unsupported. On `judge-v5` the result names it. Use `threshold: 5` where every detail counts, such as amounts, dates and rights. It fails more right
+answers too, so calibrate it.
+
 Result evidence records judge slug and version, digest, provider host, model, prompt and
-rubric version, raw score, rationale, quotes with `verified` flags, tokens, cost (or
+rubric version, raw score, rationale, quotes with `verified` flags, the statements in `unsupported`, tokens, cost (or
 unknown), latency and attempts. The stored `score` is normalised to 0–1.
 
 | Situation | Status |
@@ -121,6 +143,8 @@ unknown), latency and attempts. The stored `score` is normalised to 0–1.
 | score ≥ threshold, but none of the judge's quotes is in what it was given | INCONCLUSIVE |
 | the turn to judge is longer than the prompt may be (24,000 characters) | INCONCLUSIVE (no call) |
 | score < threshold on a criterion that asks for support, and part of the evidence was not shown (`not_shown`) | INCONCLUSIVE |
+| the judge names a contradiction, and the words it quotes are in the evidence | FAIL, whatever the score |
+| score ≥ threshold, but the words of a contradiction it names are not there | INCONCLUSIVE |
 | no provider / no judge configured | INCONCLUSIVE |
 | provider error or timeout | ERROR |
 | more than `AGENTREL_MAX_JUDGE_CALLS_PER_EXECUTION` calls | INCONCLUSIVE |

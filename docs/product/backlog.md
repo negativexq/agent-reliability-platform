@@ -258,5 +258,8 @@ Sessions/SSO, retention, load tests, backup/restore, on-prem guide.
 - [ ] A ready-made check that the agent says it is an AI
 - [ ] One file for an auditor: which version ran when, what it was allowed, who approved it and what happened
 - [x] The judge sees what a retriever returned, and what it was not shown is said ([ADR-0074](../adr/0074-what-the-judge-was-not-shown.md))
-- [ ] Retrieval and answer measured apart, on public data with human labels
+- [x] The judge names each statement that it finds no support for, and whether the evidence is silent or says otherwise ([ADR-0075](../adr/0075-the-judge-names-what-is-unsupported.md))
+- [x] `judge-v5` measured with a real model ([report](../research/judge-statements.md))
+- [ ] The judge counts "I searched the handbook" as unsupported, though the trace shows the search ([3 of 5](../research/judge-statements.md#nine-cases-of-our-own); it passes all the same). For the next change of the prompt, since every change ends the calibrations
+- [ ] Retrieval measured apart from the answer (the answer: [measured](../research/judge-documents.md))
 - [ ] A public benchmark adapter for τ²-bench. Needs a real model for the agent and the user simulator

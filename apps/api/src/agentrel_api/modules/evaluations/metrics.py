@@ -119,6 +119,7 @@ def aggregate(
     judged = 0
     unread: list[str] = []
     misquoted: list[str] = []
+    unsupported: list[str] = []  # passed, though the judge names a statement that nothing supports
 
     def where(r: ResultLike) -> str:
         ex = exec_by_id.get(r.execution_id)
@@ -133,10 +134,15 @@ def aggregate(
             vid = ev.get("judge_version_id")
             if vid:
                 judged += 1
-                if ev.get("turns_left_out"):
+                calls = [ev, *(ev.get("turns") or [])]  # with scope: each_turn there is one for each
+                if any(e.get("turns_left_out") for e in calls):
                     unread.append(f"{where(r)} {r.evaluator}")
-                if ev.get("evidence_verified") is False:
+                if any(e.get("evidence_verified") is False for e in calls):
                     misquoted.append(f"{where(r)} {r.evaluator}")
+                if r.status == "PASS" and any(
+                    x.get("verified") for e in calls for x in e.get("unsupported") or []
+                ):
+                    unsupported.append(f"{where(r)} {r.evaluator}")
                 j = judges_used.setdefault(
                     vid,
                     {
@@ -229,6 +235,7 @@ def aggregate(
             "results": judged,
             "turns_left_out": sorted(unread),
             "unverified_quotes": sorted(misquoted),
+            "unsupported_statements": sorted(unsupported),
         },
         "controls": {k: dict(v) for k, v in controls.items()},
         "control_required_conclusive": dict(control_required_conclusive),

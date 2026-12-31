@@ -89,7 +89,7 @@ release:
   corrected since does not count. Without the rule nothing changes in the decision, but it still
   records these runs with their results (`other_runs` in the evidence), and the release page shows them
   under *What the evidence leaves out*, next to conversations a judge did not read whole, quotes
-  nobody said and checks without a verdict.
+  nobody said, passes with a statement that nothing supports and checks without a verdict.
 - `required_suites` are matched against the union of executed scenario `tags` and `category`.
 - `p95_latency_ms` needs ≥ 20 samples, `p99_latency_ms` ≥ 100; otherwise the rule is
   `MISSING_EVIDENCE`, not a guessed value.

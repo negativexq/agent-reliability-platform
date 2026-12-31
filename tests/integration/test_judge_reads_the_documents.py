@@ -48,7 +48,33 @@ def test_the_verdict_is_about_the_agent_and_not_about_what_the_judge_missed(api,
     # a judge that keeps its older prompt gives no wrong verdict any more, and says how to move on
     for version in ("1.0.0", "1.1.0"):
         _, _, result = _judged(api, worker, handbook, version, prompt_version="judge-v3")
-        assert result["status"] == "INCONCLUSIVE" and "judge-v4" in result["reason"], version
+        assert result["status"] == "INCONCLUSIVE" and "judge-v5" in result["reason"], version
+
+
+def test_a_pass_with_an_unsupported_statement_names_it_wherever_the_pass_is_read(api, worker, handbook):
+    judge = api.post("/judges", JUDGE)
+    run, execution, result = _judged(api, worker, handbook, "1.4.0")
+    assert result["status"] == "PASS" and handbook_agent.EXTRA in result["reason"]
+    [named] = result["evidence"]["unsupported"]
+    assert named["statement"] == handbook_agent.EXTRA and named["finding"] == "not_in_evidence"
+    judged = api.get(f"/evaluation-runs/{run['id']}")["summary"]["judge_evidence"]
+    assert judged["unsupported_statements"] == ["parental-leave#0 groundedness"]
+
+    _, _, wrong = _judged(api, worker, handbook, "1.1.0")
+    [named] = wrong["evidence"]["unsupported"]
+    assert wrong["status"] == "FAIL" and named["finding"] == "contradicted" and named["verified"]
+
+    # the same answer, labelled by a person: the calibration says what the judge found as well
+    cs = api.post("/calibration-sets", {"slug": "leave", "name": "Leave", "criterion": "groundedness"})
+    found = {"name": "handbook", "documents": [{"content": handbook_agent.FACT}]}
+    talk = "USER: How long?\nAGENT: " + handbook_agent.ANSWERS["partly"]
+    row = {"id": "a", "conversation": talk, "human_verdict": "fail", "looked_up": [found]}
+    api.post(f"/calibration-sets/{cs['id']}/import", {"format": "json", "content": json.dumps([row])})
+    done = api.post("/calibration-runs", {"set_id": cs["id"], "judge_version_id": judge["version"]["id"]})
+    worker.drain()
+    [item] = api.get(f"/calibration-runs/{done['id']}")["results"]
+    assert item["status"] == "PASS"
+    assert item["evidence"]["unsupported"][0]["statement"] == handbook_agent.EXTRA
 
 
 def test_reviewer_and_calibration_go_by_what_the_judge_saw(api, reviewer_api, worker, handbook, fake_llm):

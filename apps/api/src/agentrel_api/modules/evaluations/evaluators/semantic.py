@@ -197,6 +197,8 @@ async def run_semantic(
             if status == "PASS"
             else f"{cls.criterion}: turns {bad} did not pass ({status})"
         )
+        if named := [t.focus_turn for t, v in verdicts if any(x["verified"] for x in v.unsupported or [])]:
+            reason += f"; the judge names statements without support in turns {named}"
     s = cfg.score_scale
     normalized = None if score is None else round((score - s.min) / (s.max - s.min), 4)
     return result(status, reason, version, score=normalized, evidence=evidence)

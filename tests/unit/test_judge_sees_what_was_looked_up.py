@@ -41,7 +41,9 @@ def openinference(*texts, n=1, name="handbook"):
     return span(n, "retrieval", name=name, input__value="parental leave", **docs)
 
 
-def judged(monkeypatch, spans, *, needs=FACT, version=None, criterion="groundedness", params=None, **ctx):
+def judged(
+    monkeypatch, spans, *, needs=FACT, version=None, criterion="groundedness", params=None, names=(), **ctx
+):
     """The verdict, and the prompt that led to it."""
     seen = []
 
@@ -53,6 +55,7 @@ def judged(monkeypatch, spans, *, needs=FACT, version=None, criterion="groundedn
             "score": 5 if needs in rest else 1,
             "rationale": "looked for the fact in the evidence",
             "evidence": [{"turn": 0, "quote": ctx.get("outputs", [ANSWER])[0][:40]}],
+            "unsupported": list(names),
         }
         return Completion(text=json.dumps(out), parsed=out, model="m", usage=Usage(), latency_ms=1)
 
@@ -67,8 +70,7 @@ def judged(monkeypatch, spans, *, needs=FACT, version=None, criterion="groundedn
         trace_id="t",
         spans=spans,
         capabilities={},
-        inputs=["How long is parental leave?"],
-        **{"outputs": [ANSWER], **ctx},
+        **{"inputs": ["How long is parental leave?"], "outputs": [ANSWER], **ctx},
     )
     result = asyncio.run(run_semantic(EVALUATORS[criterion], params or {}, context, services))
     return result, "\n".join(m["content"] for m in seen[0]) if seen else ""
@@ -163,7 +165,7 @@ def test_an_older_prompt_says_that_it_does_not_show_the_document(monkeypatch, ve
     """Its prompt stays what was calibrated. Its no is no verdict, and the reason names the way out."""
     result, prompt = judged(monkeypatch, [openinference(RULE)], version=version)
     assert RULE not in prompt
-    assert result.status == "INCONCLUSIVE" and "judge-v4" in result.reason
+    assert result.status == "INCONCLUSIVE" and "judge-v5" in result.reason
     # nothing was found, so nothing was kept from the judge
     nothing = span(1, "retrieval", output__value="[]")
     assert judged(monkeypatch, [nothing], version=version)[0].status == "FAIL"
@@ -257,7 +259,7 @@ MORE = {"rooms": [{"id": i, "note": "free all day"} for i in range(600)]}
 )
 def test_whatever_the_prompt_cuts_is_said(monkeypatch, given, older, newest):
     given = {"spans": [], **given}
-    for version, status in (("judge-v3", older), ("judge-v4", newest)):
+    for version, status in (("judge-v3", older), ("judge-v4", newest), ("judge-v5", newest)):
         result, _ = judged(
             monkeypatch, given["spans"], version=version, **{k: v for k, v in given.items() if k != "spans"}
         )
@@ -313,7 +315,7 @@ def test_a_search_that_failed_is_not_one_that_found_nothing(monkeypatch):
 
 def test_the_question_names_the_documents_only_where_they_are_shown(monkeypatch):
     for criterion in ("groundedness", "faithfulness", "citation_correctness"):
-        for version, named in (("judge-v3", False), ("judge-v4", True)):
+        for version, named in (("judge-v3", False), ("judge-v4", True), ("judge-v5", True)):
             prompt = judged(monkeypatch, [], criterion=criterion, version=version)[1]
             question = next(x for x in prompt.splitlines() if x.startswith("RUBRIC:"))
             assert bool(re.search("documents (it|and)", question)) == named

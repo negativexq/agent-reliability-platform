@@ -61,7 +61,7 @@ export function EvidenceGaps({ gaps }: { gaps: any }) {
     );
   }
   const { other_runs: others, judges, undecided, incomplete_traces: traces } = gaps;
-  const none = !others.runs.length && !judges?.turns_left_out.total && !judges?.unverified_quotes.total && !undecided.total && !traces;
+  const none = !others.runs.length && !judges?.turns_left_out.total && !judges?.unverified_quotes.total && !judges?.unsupported_statements?.total && !undecided.total && !traces;
   return (
     <Panel title="What the evidence leaves out" pad={false}>
       {none ? (
@@ -76,6 +76,7 @@ export function EvidenceGaps({ gaps }: { gaps: any }) {
           )}
           {judges?.turns_left_out.total > 0 && <Gap n={judges.turns_left_out.total} title={`of ${judges.results} judge results did not read every turn`}>The conversation was longer than a judge can be given.<Where x={judges.turns_left_out} /></Gap>}
           {judges?.unverified_quotes.total > 0 && <Gap n={judges.unverified_quotes.total} title={`of ${judges.results} judge results quote something nobody said`}>Read these before you rely on them.<Where x={judges.unverified_quotes} /></Gap>}
+          {judges?.unsupported_statements?.total > 0 && <Gap n={judges.unsupported_statements.total} title={`of ${judges.results} judge results passed with a statement that nothing supports`}>The score was high enough. Each result names the statement.<Where x={judges.unsupported_statements} /></Gap>}
           {undecided.total > 0 && <Gap n={undecided.total} title={undecided.total === 1 ? "required check without a verdict" : "required checks without a verdict"}><Where x={undecided} /></Gap>}
           {traces > 0 && <Gap n={traces} title={traces === 1 ? "execution without a complete trace" : "executions without a complete trace"}>What the agent did there is only partly recorded.</Gap>}
         </div>
