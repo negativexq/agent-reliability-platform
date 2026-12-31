@@ -191,7 +191,7 @@ def _whose(name: str, policy: GuardrailPolicy) -> list[tuple[str, str, str | Non
     if t.ownership is not None:
         out.append(("ownership", t.ownership.fact, t.ownership.principal))
     for b in policy.bound(name):
-        if "." in b.arg:
+        if any("." in path for _, path in b.parts):
             raise CedarError(f"tools.{name}.touches: Cedar cannot look into the entries of a list ({b.arg})")
         out.append((b.kind, b.fact, getattr(b.rule, "principal", None)))
     return sorted(out, key=lambda r: r[0] != "tenant")  # in the order of the engine
@@ -455,7 +455,7 @@ def request(
         "totals": _totals(engine, tool, args, ctx, state),
     }
     if engine.policy.objects:
-        named = known and all(b.ids(args) for b in engine.policy.bound(tool))
+        named = known and all(b.records(args) for b in engine.policy.bound(tool))
         context["objects_said"] = named and engine.policy.not_said(tool, names_in(args)) is None
     if ctx.scopes is not None:
         context["scopes"] = sorted(ctx.scopes)

@@ -135,6 +135,18 @@ def test_a_tool_that_lacks_the_rule_others_have_has_a_line_too(admin_page, gatew
     assert fits(page)
     shot(page, "not-closed-phone")
     page.set_viewport_size(DESK)
+    tools = ["add_issue_comment", "assign_somebody_to_an_issue", "close_issue"]
+    says(told_by_less=[{"object": "issue", "beside": ["owner", "repo"], "tools": tools}])
+    line = (
+        "issue is told without owner, repo, which add_issue_comment, assign_somebody_to_an_issue, close_issue"
+    )
+    expect(page.get_by_text(f"{line} cannot be called without")).to_be_visible()
+    expect(fine).to_have_count(0)
+    shot(page, "told-by-less")
+    page.set_viewport_size(PHONE)
+    assert fits(page)
+    shot(page, "told-by-less-phone")
+    page.set_viewport_size(DESK)
     says(not_closed=[])
     expect(fine).to_be_visible()
     says(lacking=[])

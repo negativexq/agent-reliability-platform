@@ -691,10 +691,11 @@ The form of the arguments, who may call and `idempotency` are no such rules: the
 | `change_address` takes `order_id` without the rules `tenant`, `ownership` that the policy has for it elsewhere | give the tool the rules, or better, write them [once at the object](guardrails.md#whose-record-a-tool-may-touch) |
 | not known which arguments these take: `share_file` | give the tool its `arguments` in the policy. Those of an MCP tool are known once an agent has listed the tools, or from the start with [pins](../adr/0039-tool-definitions-a-person-has-read.md) |
 | `move_items` may be called with a name that nobody looks at, for a second record, in the call itself, `items.*` | with `objects`: the policy checks `order_id`, and a call may have an `Order_ID` beside it. Give the tool `arguments` with `additionalProperties: false`, also for the objects inside them |
+| `issue` is told without `owner`, `repo`, which `close_issue` cannot be called without | with `objects`: if there is an issue 12 in every repository, another one's passes for the caller's own. Give the object an [`id` with every part](guardrails.md#a-record-that-takes-several-arguments). If the number is enough, there is nothing to do |
 | no tool is without a rule that others have for the same argument | nothing. If no tool has the rule, it says this too |
 | it does not say: a gateway from before this check | update the gateway |
 
-**Update the platform and run its migration before you update the gateways.** The line about names came later and needs no migration, but an older platform refuses its field too. Why: [ADR-0073](../adr/0073-rules-belong-to-the-object.md).
+**Update the platform and run its migration before you update the gateways.** The lines about names and about parts came later and need no migration, but an older platform refuses their fields too. Why: [ADR-0073](../adr/0073-rules-belong-to-the-object.md).
 
 ### Work that is done later
 

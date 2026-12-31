@@ -198,7 +198,7 @@ tools:
 With `objects`, every tool has to say what it touches. Otherwise the policy does not load, and the error names the tool.
 
 - **A list is bound here, and not at the tool.** A rule at the tool such as `orders.{order_ids}.customer_id` looks up one record. If `order_ids` is a list by the tool's `arguments`, the policy does not load.
-- **An object is one argument with one id.** If a record takes several (GitHub's `owner`, `repo` and `issue_number`), write the rule at the tool, `fact: "issues.{owner}.{repo}.{issue_number}.user_id"`. Bound by the number alone, issue 12 of one repository passes for issue 12 of another ([how common that is](../research/mcp-objects.md)).
+- **If one value does not say which record it is, give the object its parts** ([below](#a-record-that-takes-several-arguments)).
 - **A tool that makes something new touches nothing yet, and acts in somebody's name.** Make the user an object as well, or [nobody asks whose name it is](../research/forgotten-rule-airline.md#the-tools-that-name-no-reservation).
 - **`{}` is checked.** If the tool takes an argument that is in `args`, the policy does not load. If only a call shows it, the call is refused with the rule `touches`.
 - **Every record of a call is checked.** One that is somebody else's or not known refuses the whole call, and so does an empty list. At most 20 records in one call.
@@ -207,6 +207,32 @@ With `objects`, every tool has to say what it touches. Otherwise the policy does
 - **Close the `arguments` of these tools** with `additionalProperties: false`, also those of an object inside them. Beside `order_id` a call could otherwise have an `Order_ID` that no rule looks at. The gateway [names the tools](tool-receipts.md#tools-that-nobody-asks-whose-record-it-is) where that is possible, and lets the call through.
 - **`args` can be `[]`** for a name that means different things, such as `id`. Then a tool that says `{}` by mistake is not noticed.
 - **Read `{}` as a sentence somebody wrote.** A tool that calls the order `ref` and says `{}` is believed.
+
+### A record that takes several arguments
+
+There is an issue 12 in every repository. Say what makes one:
+
+```yaml
+objects:
+  issue:
+    id: [owner, repo, issue_number]                  # all of it. The last one counts within the others
+    args: [issue_number]
+    ownership: {fact: "issues.{owner}.{repo}.{issue_number}.author", principal: login}
+tools:
+  close_issue: {touches: {issue: issue_number}, ...}           # owner and repo are beside it, under these names
+  close_many:  {touches: {issue: "issue_numbers.*"}, ...}      # one repository, several numbers
+  move_many:   {touches: {issue: "items.*.issue_number"}, ...} # owner and repo from the same entry
+  link_issue:                                                  # other names: say each part
+    touches:
+      issue:
+        - issue_number
+        - {owner: related_owner, repo: related_repo, issue_number: related_issue_number}
+```
+
+- **A call without one of the parts, or with an empty one, is refused.** A tool that does not say each part does not load.
+- **The fact has a step for each part**, and so has what your observer writes: `facts["issues"]["acme"]["web"]["12"]`.
+- **Do not leave a part out.** With `args: [issue_number]` alone the policy loads, and issue 12 of another repository passes for the caller's own. The gateway [warns](tool-receipts.md#tools-that-nobody-asks-whose-record-it-is) if the tools' schemas show it, which [they do not always](../research/mcp-objects.md#is-the-dangerous-one-noticed).
+- **A record that can be named in two ways** (`issueId` or `issueUrl`) can be tied by one of them. A call with the other one is refused.
 
 A policy without `objects` works as before. If one tool takes an `order_id` without the rule that others have for it, the gateway
 [names it](tool-receipts.md#tools-that-nobody-asks-whose-record-it-is).

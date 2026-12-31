@@ -17,10 +17,11 @@ from pathlib import Path
 from typing import Any
 
 from agentrel_guardrails.engine import ExecutionContext, GuardrailEngine, SessionState
-from agentrel_guardrails.policy import load_policy
+from agentrel_guardrails.policy import can_be_an_id, load_policy
 
 Tools = dict[str, dict[str, str]]  # tool -> path of an argument -> what is said about it
 must: set[tuple[str, str]] = set()  # (tool, argument) without which there is no call
+schemas: dict[str, dict[str, Any]] = {}  # the tool's own, of the servers that have them as a file
 
 
 def leaves(schema: Any, root: Any, at: str = "", depth: int = 0) -> Iterator[tuple[str, str]]:
@@ -61,6 +62,7 @@ def github(d: Path) -> Tools:
     for f in sorted((d / "github").glob("*.snap")):
         t = json.loads(f.read_text())
         said = merged(leaves(t.get("inputSchema"), t.get("inputSchema")))
+        schemas.setdefault(t["name"], t.get("inputSchema") or {})
         must.update((t["name"], r) for r in (t.get("inputSchema") or {}).get("required") or [])
         out[t["name"]] = {**said, **out.get(t["name"], {})}
     return out
@@ -69,6 +71,7 @@ def github(d: Path) -> Tools:
 def sentry(d: Path) -> Tools:
     read = json.loads((d / "sentry/toolDefinitions.json").read_text())
     must.update((t["name"], r) for t in read for r in t["inputSchema"].get("required") or [])
+    schemas.update({t["name"]: t["inputSchema"] for t in read})
     return {t["name"]: merged(leaves(t["inputSchema"], t["inputSchema"])) for t in read}
 
 
@@ -151,6 +154,8 @@ class Server:
     no_record: set[str] = field(default_factory=set)
     # also may hold the name of another record, in a text
     text: set[str] = field(default_factory=set)
+    must: set[tuple[str, str]] = field(default_factory=set)
+    schemas: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 PART = "a part of its repository, and has the owner that has"
@@ -627,11 +632,185 @@ def forced() -> None:
         print(f"| {name} | {said[0]} | {said[1]} |")
 
 
+def as_schema(args: dict[str, str]) -> dict[str, Any]:
+    """For the servers whose schema is not a file: the places alone, where anything may be."""
+    out: dict[str, Any] = {"type": "object"}
+    for path in args:
+        at = out
+        for step in path.split("."):
+            at.pop("type", None) if step == "*" else None
+            at = (
+                at.setdefault("items", {})
+                if step == "*"
+                else at.setdefault("properties", {}).setdefault(step, {})
+            )
+    return out
+
+
+def bound(s: Server, tool: str, found: list[Named], args: dict[str, str]) -> tuple[Any, list[str]]:
+    """The tool, tied to every record that it names by all its parts, or why it cannot be: (policy, why)."""
+    why = {of(s.form, tool, x.arg) for x in found} - {None}
+    objects = Counter(x.object for x in found)
+    if any((x.arg in s.or_ or f"{tool}:{x.arg}" in s.or_) and objects[x.object] > 1 for x in found):
+        why.add("the same record two ways, and one is left out")
+    if any(two_shapes(x, found) for x in found):
+        why.add("the same argument in two shapes, as the agent likes")
+    if why:
+        return None, sorted(why)
+    kinds: dict[str, Any] = {}
+    touches: dict[str, list[Any]] = defaultdict(list)
+    for x in found:
+        # one kind has one way to say which: an issue by its number and one by its own id are two
+        parts = [f"p{i}" for i in range(len(x.needs) + 1)] if x.needs else ["id"]
+        kind = f"{x.object.replace(' ', '-')}-{len(parts)}"
+        rule = {"fact": f"{kind}." + ".".join(f"{{{p}}}" for p in parts) + ".who", "principal": "me"}
+        kinds[kind] = {"args": [], "ownership": rule, **({"id": parts} if x.needs else {})}
+        touches[kind].append(dict(zip(parts, [*x.needs, x.arg], strict=True)) if x.needs else x.arg)
+    t = {
+        "labels": ["changes_state"],
+        "touches": dict(touches),
+        "arguments": s.schemas.get(tool) or as_schema(args),
+    }
+    raw = {"id": "x", "objects": kinds, "tools": {tool: t}}
+    try:
+        return load_policy(raw), []
+    except ValueError as exc:
+        return None, [str(exc).splitlines()[2].strip()]
+
+
+def two_shapes(x: Named, found: list[Named]) -> bool:
+    """`project` beside `project.*`: a value or a list of them, as the agent likes."""
+    return any(y.arg.startswith(f"{x.arg}.") for y in found)
+
+
+def warned(read: dict[str, Tools], found: dict[str, dict[str, list[Named]]]) -> None:
+    """A policy with all tools of the server and one kind of object, tied by the argument that names it and
+    nothing else: is it said that something is left out?"""
+    print(
+        "\n| Server | Takes several, told by one | Said | Takes one | Said all the same |"
+        "\n|---|---|---|---|---|"
+    )
+    silent, wrong = [], []
+    for name, s in SERVERS.items():
+        c: Counter[str] = Counter()
+        base: dict[str, Any] = {}
+        for t, args in read[name].items():
+            schema = s.schemas.get(t) or {
+                **as_schema(args),
+                "required": sorted(a for t_, a in s.must if t_ == t),
+            }
+            base[t] = {"labels": ["reads_private"], "touches": {}, "arguments": schema}
+        for kind in sorted({x.object for f in found[name].values() for x in f}):
+            ties = {
+                t: [x for x in f if x.object == kind and not two_shapes(x, f)] for t, f in found[name].items()
+            }
+            tools = {
+                t: {**base[t], "touches": {"it": heads}}
+                if (heads := [x.arg for x in xs if can_be_an_id(base[t]["arguments"], x.arg)])
+                else base[t]
+                for t, xs in ties.items()
+            }
+            rule = {"fact": "its.{id}.who", "principal": "me"}
+            policy = load_policy(
+                {"id": "x", "objects": {"it": {"args": [], "ownership": rule}}, "tools": tools}
+            )
+            said = [x.beside for x in policy.told_by_less()]
+            several = any(x.needs for xs in ties.values() for x in xs)
+            c["several" if several else "one"] += 1
+            c["said" if several else "wrong"] += bool(said)
+            if several and not said:
+                silent.append(f"{kind} ({name})")
+            if said and not several:
+                wrong.append(f"{kind} ({name}): {', '.join(f'`{b}`' for b in said[0])}")
+        print(f"| {name} | {c['several']} | {c['said']} | {c['one']} | {c['wrong']} |")
+    print(f"\nNot said of: {', '.join(silent)}\n\nSaid all the same of: {', '.join(wrong)}")
+
+
+def fill(paths: list[str], change: str | None = None, drop: str | None = None) -> dict[str, Any]:
+    """A call with one value at each place, `change` with another and `drop` without."""
+    out: dict[str, Any] = {}
+    for path in paths:
+        if path == drop:
+            continue
+        at: Any = out
+        steps = path.split(".")
+        for i, step in enumerate(steps):
+            value = "other" if path == change else "ours"
+            inner: Any = value if i == len(steps) - 1 else [] if steps[i + 1] == "*" else {}
+            if step != "*":
+                at = at.setdefault(step, inner) if inner != value else at.update({step: value})
+            elif inner == value:
+                at.append(value)
+            else:
+                at = at[0] if at else (at.append(inner), at[0])[1]
+    return out
+
+
+def tried(policy: Any, tool: str) -> None:
+    """Whether it does what it says: our record passes, and with any part another or missing it does not."""
+    policy = policy.model_copy(
+        update={"tools": {tool: policy.tools[tool].model_copy(update={"arguments": None})}}
+    )
+    engine = GuardrailEngine(policy)
+    places = policy.places(tool)
+    paths = sorted({path for p in places for _, path in p.parts})
+    facts: dict[str, Any] = {}
+    for kind, o in policy.objects.items():
+        at = facts.setdefault(kind, {})
+        for _ in (o.id or ["id"])[:-1]:
+            at = at.setdefault("ours", {})
+        at["ours"] = {"who": "ann"}
+    ctx = ExecutionContext(session="s", authenticated=True, principal={"me": "ann"}, facts=facts)
+    ask = lambda args: engine.check_tool(tool, args, ctx, SessionState())  # noqa: E731
+    assert (d := ask(fill(paths))).allowed, (tool, d.reason, fill(paths))
+    for path in paths:
+        assert not ask(fill(paths, change=path)).allowed, (tool, path)
+        assert not ask(fill(paths, drop=path)).allowed, (tool, path)
+
+
+def can_be_said(read: dict[str, Tools], found: dict[str, dict[str, list[Named]]]) -> None:
+    print("\n| Server | Tools with several arguments | Can be tied | And no honest call is refused for it |")
+    print("|---|---|---|---|")
+    all_, left = Counter[str](), defaultdict(list)
+    for name, s in SERVERS.items():
+        c: Counter[str] = Counter()
+        for t, f in found[name].items():
+            several = any(x.needs for x in f)
+            c["several"] += several
+            if not f:
+                continue
+            policy, why = bound(s, t, f, read[name][t])
+            if policy is None:
+                if several:
+                    left[" and ".join(why)].append(t)
+                continue
+            tried(policy, t)
+            c["any"] += 1
+            if several:
+                c["tied"] += 1
+                c["whole"] += all((t, n.split(".")[0]) in s.must for x in f for n in (*x.needs, x.arg))
+        all_ += c
+        print(f"| {name} | {c['several']} | {c['tied']} | {c['whole']} |")
+        all_[f"{name} any"] = c["any"]
+    print(f"| **all** | {all_['several']} | {all_['tied']} | {all_['whole']} |")
+    print("\nOf all tools that name something, also by one argument:")
+    for name in SERVERS:
+        print(f"- {name}: {all_[f'{name} any']} of {len(read[name])}")
+    print("\n| Of those with several, not to be tied, because | Tools |\n|---|---|")
+    for reason, which in sorted(left.items(), key=lambda kv: -len(kv[1])):
+        print(f"| {reason} | {len(which)}: {', '.join(f'`{t}`' for t in which)} |")
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--schemas", type=Path, required=True)
     a = p.parse_args()
-    read = {name: s.read(a.schemas) for name, s in SERVERS.items()}
+    read = {}
+    for name, s in SERVERS.items():  # two servers may have a tool of the same name
+        must.clear()
+        schemas.clear()
+        read[name] = s.read(a.schemas)
+        s.must, s.schemas = {*must}, {**schemas}
     found = {name: {t: named(s, t, args) for t, args in read[name].items()} for name, s in SERVERS.items()}
     groups = {name: Counter(group(s, t, found[name][t]) for t in read[name]) for name, s in SERVERS.items()}
 
@@ -717,10 +896,14 @@ def main() -> None:
 
     print("\nEvery argument that names an object may be left out:")
     for name, tools in found.items():
-        may = [t for t, f in tools.items() if f and not any((t, x.arg.split(".*")[0]) in must for x in f)]
+        may = [
+            t
+            for t, f in tools.items()
+            if f and not any((t, x.arg.split(".*")[0]) in SERVERS[name].must for x in f)
+        ]
         print(f"- {name}: {len(may)}: {', '.join(may)}")
 
-    print("\nWhat `{id}` can say today: tools whose objects all take one argument, one plain id each")
+    print("\nWhat `{id}` can say: tools whose objects all take one argument, one plain id each")
     for name, s in SERVERS.items():
         plain = [
             t for t, f in found[name].items() if f and not any(x.needs or of(s.form, t, x.arg) for x in f)
@@ -741,6 +924,8 @@ def main() -> None:
         for reason, which in reasons.items():
             print(f"| {name} | {', '.join(which)} | {reason} |")
     forced()
+    can_be_said(read, found)
+    warned(read, found)
 
     used = {
         (n, k)

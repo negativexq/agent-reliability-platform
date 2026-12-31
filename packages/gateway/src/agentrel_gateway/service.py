@@ -54,7 +54,15 @@ from agentrel_guardrails import (
 from agentrel_guardrails import receipts as rc
 from agentrel_guardrails.approvals import effective_status
 from agentrel_guardrails.engine import UNKNOWN_TENANT, place
-from agentrel_guardrails.policy import MOST_RECORDS, TAINTS, Lacking, ToolPolicy, arguments_in
+from agentrel_guardrails.policy import (
+    MOST_RECORDS,
+    TAINTS,
+    ByLess,
+    Lacking,
+    ToolPolicy,
+    arguments_in,
+    placeholders,
+)
 from agentrel_guardrails.tokens import IssuerKey
 from agentrel_guardrails.tokens import issue as issue_token
 from agentrel_guardrails.values import same_as
@@ -646,6 +654,14 @@ class ToolGateway:
                 "also inside an argument that is an object",
                 ", ".join(f"{tool} ({', '.join(p or 'the call itself' for p in at)})" for tool, at in loose),
             )
+        for less in self.told_by_less():
+            log.warning(
+                "nothing in the policy says that %s belongs to what makes one %s, and %s cannot be called "
+                "without it: if each has one of the same name, give the object an `id` with every part",
+                ", ".join(less.beside),
+                less.object,
+                ", ".join(less.tools),
+            )
         self.observer = _load_observer(config.observer)
         self.boundary = BoundaryCheck(self, config.boundary) if config.boundary else None
         self.probe_token = resolve(config.boundary.token) if config.boundary else None
@@ -902,6 +918,30 @@ class ToolGateway:
         Only the policy's own schema counts: it is the one that a call is held to here."""
         return [x for x in self.engine.policy.not_closed().items() if self._spec(x[0]) is not None]
 
+    def told_by_less(self) -> list[ByLess]:
+        """The objects of which more than the policy says may say which one is meant: what most tools
+        that name one demand beside it, and what a fact about one is read with here and not kept by."""
+        policy = self.engine.policy
+        schemas: dict[str, dict[str, Any]] = {}
+        for name in policy.tools:
+            if (route := self.config.tools.get(name)) is not None:
+                inside = PLACEHOLDER.findall(route.path)
+                schemas[name] = {"properties": {n: {} for n in inside}, "required": inside}
+            elif name in self.mcp_tools:
+                schemas[name] = self.mcp_tools[name][0].takes(name) or {}
+        found = {x.object: (set(x.beside), set(x.tools)) for x in policy.told_by_less(schemas)}
+        for name in policy.tools:
+            for b in policy.bound(name):
+                for path, source in self.config.facts.items():
+                    if _binds(path, b.rule.fact.split(".")) is None:
+                        continue
+                    kept = placeholders(path) | policy.accounted_for(name)
+                    if more := set((source.args or {}).values()) - kept:
+                        beside, tools = found.setdefault(b.object, (set(), set()))
+                        beside |= more
+                        tools.add(source.tool)
+        return [ByLess(kind, *(tuple(sorted(x)) for x in both)) for kind, both in sorted(found.items())]
+
     def nobody_asks(self) -> dict[str, Any]:
         """`receipts.NobodyAsks`."""
         policy, lacking = self.engine.policy, self.lacking()
@@ -919,7 +959,16 @@ class ToolGateway:
             {"tool": tool, "places": [p[:200] for p in at[: rc.MOST_PLACES]]}
             for tool, at in self.not_closed()
         ]
-        return {"lacking": named[: rc.MOST_LACKING], "not_known": unknown, "not_closed": loose}
+        out = {"lacking": named[: rc.MOST_LACKING], "not_known": unknown, "not_closed": loose}
+        less = [
+            {
+                "object": x.object,
+                "beside": [n[:200] for n in x.beside[: rc.MOST_PLACES]],
+                "tools": [*x.tools],
+            }
+            for x in self.told_by_less()
+        ]
+        return out | ({"told_by_less": less} if less else {})
 
     def _says_what_it_touches(self) -> None:
         """The policy knows only the arguments it names itself. A route's path, and an MCP tool that a person
@@ -1361,8 +1410,8 @@ class ToolGateway:
         """The facts that say whose the records are that the call names, for the rules of `objects`."""
         out: dict[Spot, None] = {}
         for b in self.engine.policy.bound(tool):
-            for one in b.ids(args)[:MOST_RECORDS]:
-                keys = place(b.rule.fact, {"id": one})
+            for one in b.records(args)[:MOST_RECORDS]:
+                keys = place(b.rule.fact, one)
                 if keys and (spot := self._source_at(keys, args)):
                     out[spot] = None
         return [*out]

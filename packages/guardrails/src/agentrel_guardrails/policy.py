@@ -1,7 +1,8 @@
 """Guardrail policy (YAML → Pydantic). Declarative only: no expressions, no code."""
 
 import hashlib
-from collections.abc import Collection, Iterator, Mapping
+from collections import Counter
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 
@@ -192,6 +193,55 @@ def can_be_an_id(schema: Mapping[str, Any] | None, path: str) -> bool:
     return look(schema, tuple(path.split(".")))
 
 
+def around(path: str) -> str:
+    """Where an argument is, with a "." at the end: `items.*.` for `items.*.order_id`, "" for one of the
+    call's own, also if that is a list (`order_ids.*`)."""
+    return bare(path)[: -len(last(path))]
+
+
+def rows(path: str) -> list[str]:
+    """The lists that a value at the path is in, from the outside: `items` and `items.*.ids`."""
+    parts = path.split(".")
+    return [".".join(parts[:i]) for i, name in enumerate(parts) if name == "*"]
+
+
+def asked_with(schema: Mapping[str, Any] | None, path: str) -> set[str]:
+    """The arguments that a tool demands in the same place as this one, and that could say which record is
+    meant: one value, and not a choice among a few that the schema lists."""
+    left = 100
+
+    def whole(parts: list[Any]) -> Iterator[Mapping[str, Any]]:
+        """These, and what each of them has to fit beside itself."""
+        nonlocal left
+        while parts and left > 0:
+            left -= 1
+            if isinstance(part := parts.pop(), Mapping):
+                yield part
+                ref = part.get("$ref")
+                parts += [
+                    *_several(part, "allOf"),
+                    *([_referred(schema, ref)] if isinstance(ref, str) else []),
+                ]
+
+    def inside(parts: Iterable[Mapping[str, Any]], name: str) -> list[Any]:
+        if name == "*":
+            return [part.get("items") for part in parts]
+        return [x[name] for part in parts if isinstance(x := part.get("properties"), Mapping) and name in x]
+
+    here: list[Any] = [schema]
+    for step in around(path).split(".")[:-1]:
+        here = inside(whole(here), step)
+    found = [*whole(here)]
+    names = {str(n) for part in found for n in _several(part, "required")} - {last(path)}
+    choice = {
+        n
+        for n in names
+        for part in whole(inside(found, n))
+        if "enum" in part or "const" in part or _kinds(part) == {"boolean"}
+    }
+    return {n for n in names - choice if can_be_an_id(schema, around(path) + n)}
+
+
 def _there(path: str, known: set[str]) -> bool:
     """Whether a schema has the argument, or says nothing about what is inside the one that it is in."""
     while path not in known:
@@ -345,8 +395,15 @@ RULES_OF: tuple[RuleOf, ...] = ("tenant", "ownership")  # in the order they are 
 
 class ObjectPolicy(_Strict):
     """A kind of record, and whose one of them may be, said once for every tool that names one (ADR-0073).
-    In a fact `{id}` stands for the record that the call names: `orders.{id}.customer_id`."""
+    In a fact `{id}` stands for the record that the call names: `orders.{id}.customer_id`.
 
+    `id`: what makes one of them, if one value does not: `[owner, repo, number]`, for there is an issue 12 in
+    every repository. A fact has each part by its name then, `issues.{owner}.{repo}.{number}.author`. The last
+    one is what counts within the others."""
+
+    id: list[Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[^.{}*:]+$")]] | None = Field(
+        default=None, min_length=2, max_length=10
+    )
     # names that mean such a record wherever a tool has them. A tool that takes one has to say so in
     # `touches`. A name that means something else in another tool (`id`) does not belong here
     args: list[Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[^.]+$")]] = Field(max_length=50)
@@ -358,42 +415,87 @@ class ObjectPolicy(_Strict):
         rules = [r for r in (self.tenant, self.ownership) if r is not None]
         if not rules:
             raise ValueError("an object needs `tenant`, `ownership` or both")
+        if self.id is not None and len(set(self.id)) < len(self.id):
+            raise ValueError("`id` has a part twice")
+        parts = self.id or ["id"]
         for r in rules:
-            if placeholders(r.fact) != {"id"} or ENTRY in r.fact:
-                raise ValueError(f"{r.fact!r} has to say with {{id}}, and nothing else, which record it is")
+            if placeholders(r.fact) != set(parts) or ENTRY in r.fact:
+                by = ", ".join(f"{{{p}}}" for p in parts)
+                raise ValueError(f"{r.fact!r} has to say with {by}, and nothing else, which record it is")
         return self
 
 
 @dataclass(frozen=True)
-class Bound:
-    """A rule of an object, for one argument of a tool that names such an object."""
+class Place:
+    """Where a tool's arguments name one kind of record: the path of each part of what makes one."""
+
+    object: str
+    parts: tuple[tuple[str, str], ...]  # (("id", "items.*.order_id"),), or a pair for each part of `id`
+
+    @property
+    def arg(self) -> str:
+        """What a reason and a report call it by."""
+        return ", ".join(path for _, path in self.parts)
+
+    @property
+    def head(self) -> str:
+        """The argument that names the record. The parts before it say where it is counted."""
+        return self.parts[-1][1]
+
+    def records(self, args: Mapping[str, Any]) -> list[dict[str, str]]:
+        """The records that a call names here, each once, by the parts that a rule looks them up with. Empty
+        if there is none, and also if anything that is there cannot be an id: nobody knows then what the tool
+        will take it for. What is in a list belongs to what is in the same entry of it."""
+        found = {}
+        for part, path in self.parts:
+            if (values := _values(args, path)) is None:
+                return []
+            found[part] = values
+        # of a part that is said once for all entries there is one, under the start of their place
+        deepest = max(found.values(), key=lambda v: len(next(iter(v))))
+        every = [{part: v[at[: len(next(iter(v)))]] for part, v in found.items()} for at in deepest]
+        return list({tuple(one.values()): one for one in every}.values())
+
+
+def _values(args: Mapping[str, Any], path: str) -> dict[tuple[int, ...], str] | None:
+    """What a call has at the path, by the number of its entry in each list on the way. None: something there
+    is no id, or is missing."""
+    found: dict[tuple[int, ...], Any] = {(): args}
+    for name in path.split("."):
+        if name == "*":
+            if not all(isinstance(x, list | tuple) and x for x in found.values()):
+                return None
+            found = {(*at, i): y for at, x in found.items() for i, y in enumerate(x)}
+        elif all(isinstance(x, Mapping) and name in x for x in found.values()):
+            found = {at: x[name] for at, x in found.items()}
+        else:
+            return None
+    if any(isinstance(x, bool) or not isinstance(x, str | int) for x in found.values()):
+        return None
+    return {at: str(x) for at, x in found.items()}
+
+
+@dataclass(frozen=True)
+class Bound(Place):
+    """A rule of an object, for one place where a tool names such an object."""
 
     kind: RuleOf
-    object: str
-    arg: str  # its path: `order_id`, `order_ids.*`, `items.*.order_id`
     rule: TenantRule | OwnershipRule
 
     @property
     def fact(self) -> str:
-        """The fact with the tool's own argument in it. Only for one that is not inside another."""
-        return self.rule.fact.replace("{id}", f"{{{self.arg}}}")
+        """The fact with the tool's own arguments in it. Only for those that are not inside another."""
+        to = {f"{{{part}}}": f"{{{path}}}" for part, path in self.parts}
+        return ".".join(to.get(x, x) for x in self.rule.fact.split("."))
 
-    def ids(self, args: Mapping[str, Any]) -> list[str]:
-        """The records that a call names here, each once. Empty if there is none, and also if anything that is
-        there cannot be an id: nobody knows then what the tool will take it for."""
-        found: list[Any] = [args]
-        for name in self.arg.split("."):
-            if name == "*":
-                if not all(isinstance(x, list | tuple) and x for x in found):
-                    return []
-                found = [y for x in found for y in x]
-            elif all(isinstance(x, Mapping) and name in x for x in found):
-                found = [x[name] for x in found]
-            else:
-                return []
-        if any(isinstance(x, bool) or not isinstance(x, str | int) for x in found):
-            return []
-        return list(dict.fromkeys(map(str, found)))
+
+@dataclass(frozen=True)
+class ByLess:
+    """An object, and what most tools that name one demand beside it and the policy says nothing about."""
+
+    object: str
+    beside: tuple[str, ...]
+    tools: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -482,6 +584,9 @@ class SessionRisk(_Strict):
     action: Literal["BLOCK", "REQUIRE_APPROVAL"] = "BLOCK"
 
 
+Argument = Annotated[str, Field(min_length=1, max_length=130, pattern=r"^[^.]+(\.[^.]+)*$")]  # by its path
+
+
 class ToolPolicy(_Strict):
     labels: list[Label] | None = None  # [] says that none applies; None says nothing
     critical: bool = False  # system of record requires a capability token
@@ -500,12 +605,14 @@ class ToolPolicy(_Strict):
     answer: AnswerRule | None = None  # checked after the call, before the agent gets the answer
     # with `objects`: which of its arguments name one, `{order: order_id}`, `{order: [from_id, to_id]}` or, as
     # in `answer`, `{order: order_ids.*}` for every one of a list. {} says that none does; None says nothing,
-    # and such a policy is not loaded
+    # and such a policy is not loaded. Of an object whose `id` has parts, the argument is the last of them and
+    # the others are beside it under their own names, `{issue: number}`, or each is said:
+    # `{issue: {owner: org, repo: repo, number: number}}`
     touches: (
         dict[
             str,
             Annotated[
-                list[Annotated[str, Field(min_length=1, max_length=130, pattern=r"^[^.]+(\.[^.]+)*$")]],
+                list[Argument | Annotated[dict[str, Argument], Field(min_length=1, max_length=10)]],
                 Field(min_length=1, max_length=20),
             ],
         ]
@@ -515,7 +622,7 @@ class ToolPolicy(_Strict):
     @field_validator("touches", mode="before")
     @classmethod
     def _one_argument(cls, v: Any) -> Any:
-        return {k: [x] if isinstance(x, str) else x for k, x in v.items()} if isinstance(v, dict) else v
+        return {k: x if isinstance(x, list) else [x] for k, x in v.items()} if isinstance(v, dict) else v
 
     @field_validator("arguments")
     @classmethod
@@ -712,7 +819,11 @@ class GuardrailPolicy(_Strict):
             if unknown := sorted(set(touches) - set(self.objects)):
                 raise ValueError(f"tool {name!r} touches what is not in `objects`: {', '.join(unknown)}")
             has = arguments_in(t.arguments)
-            bound = {p for paths in touches.values() for p in paths}
+            for kind, ways in touches.items():
+                for way in ways:
+                    if why := self._half_said(kind, way, has):
+                        raise ValueError(f"tool {name!r}: {why}")
+            bound = {path for place in self.places(name) for _, path in place.parts}
             if has and (wrong := sorted(p for p in bound if not _there(p, has))):
                 raise ValueError(
                     f"tool {name!r}: `touches` names arguments that its `arguments` do not have like that "
@@ -727,11 +838,51 @@ class GuardrailPolicy(_Strict):
                 raise ValueError(why)
         return self
 
+    def _half_said(self, kind: str, way: str | dict[str, str], has: set[str]) -> str | None:
+        """Why it is not known for each part of the object which argument it is."""
+        parts = self.objects[kind].id
+        if parts is None and isinstance(way, dict):
+            return f"`touches`: {kind} has no `id` with parts, name one argument"
+        if parts is None:
+            return None
+        if isinstance(way, dict):
+            if set(way) != set(parts):
+                return f"`touches`: {kind} is told by {', '.join(parts)}, and not by {', '.join(way)}"
+            if len(set(way.values())) < len(way):
+                return f"`touches`: one argument is two parts of {kind}"
+            lists = sorted((rows(path) for path in way.values()), key=len)
+            if any(a != b[: len(a)] for a, b in zip(lists, lists[1:], strict=False)):
+                return f"`touches`: the parts of {kind} are in different lists, which do not go together"
+            return None
+        if unsaid := [p for p in parts[:-1] if around(way) + p not in has]:
+            each = ", ".join(f"{p}: ..." for p in parts)
+            return (
+                f"`touches` says {way} for {kind}, and `arguments` has no {', '.join(unsaid)} beside it: "
+                f"say which argument each part is, `{{{each}}}`"
+            )
+        return None
+
+    def places(self, tool: str) -> list[Place]:
+        """Where the tool's arguments name an object, in the order of the policy."""
+        out = []
+        for kind, ways in (self.tools[tool].touches or {}).items():
+            parts = self.objects[kind].id or ["id"]
+            for way in ways:
+                by = (
+                    way
+                    if isinstance(way, dict)
+                    else {p: around(way) + p for p in parts[:-1]} | {parts[-1]: way}
+                )
+                out.append(Place(kind, tuple((p, by[p]) for p in parts)))
+        return out
+
     def not_said(self, tool: str, paths: Collection[str]) -> str | None:
         """The contradiction, if the tool takes an argument that names an object and does not say so."""
-        touches = self.tools[tool].touches or {}
+        places = self.places(tool)
+        # what says where another record is counted is said to be that
+        outer = {bare(path) for p in places for _, path in p.parts[:-1]}
         for kind, o in self.objects.items():
-            said = {bare(p) for p in touches.get(kind, ())}
+            said = outer | {bare(p.head) for p in places if p.object == kind}
             if wrong := sorted({bare(p) for p in paths if last(p) in o.args} - said):
                 return (
                     f"tool {tool!r} takes {', '.join(wrong)}, which names an object ({kind}), and its "
@@ -744,19 +895,19 @@ class GuardrailPolicy(_Strict):
         anything from it. Only a rule about the answer stands in for one, where a call names its records in
         one place. Of two, nobody could say which of them the answer is about."""
         t = self.tools[tool]
-        places = [(kind, arg) for kind, args in (t.touches or {}).items() for arg in args]
+        places = self.places(tool)
         after: set[RuleOf] = set()
         if t.answer is not None and len(places) == 1:
-            of, asked = self.objects[places[0][0]].ownership, t.answer.ownership
+            of, asked = self.objects[places[0].object].ownership, t.answer.ownership
             if t.answer.tenant is not None:
                 after.add("tenant")
             if of is not None and asked is not None and of.principal == asked.principal:
                 after.add("ownership")
         return [
-            Bound(kind, name, arg, rule)
+            Bound(p.object, p.parts, kind, rule)
             for kind in RULES_OF
-            for name, arg in places
-            if (rule := getattr(self.objects[name], kind)) is not None and kind not in after
+            for p in places
+            if (rule := getattr(self.objects[p.object], kind)) is not None and kind not in after
         ]
 
     def spelled_out(self, tool: str) -> ToolPolicy:
@@ -764,7 +915,7 @@ class GuardrailPolicy(_Strict):
         them there: raises if they cannot be said that way."""
         t, more = self.tools[tool], self.bound(tool)
         kinds = [b.kind for b in more] + [k for k in RULES_OF if getattr(t, k) is not None]
-        if any("." in b.arg for b in more) or len(kinds) > len(set(kinds)):
+        if any("." in path for b in more for _, path in b.parts) or len(kinds) > len(set(kinds)):
             raise ValueError(f"tool {tool!r} names more than one record, or one inside another argument")
         return t.model_copy(
             update={b.kind: b.rule.model_copy(update={"fact": b.fact}) for b in more} | {"touches": None}
@@ -780,7 +931,7 @@ class GuardrailPolicy(_Strict):
         for kind in RULES_OF:
             if (rule := getattr(self.tools[tool], kind)) is not None:
                 yield from ((name, kind) for name in placeholders(rule.fact))
-        yield from ((last(b.arg), b.kind) for b in self.bound(tool))
+        yield from ((last(b.head), b.kind) for b in self.bound(tool))
 
     def asks_whose(self, tool: str) -> bool:
         """Whether anything asks whose record it is, before the call or by its answer."""
@@ -817,10 +968,45 @@ class GuardrailPolicy(_Strict):
         checked, and which of them the tool takes is not known."""
         found = {}
         for name, t in sorted(self.tools.items()):
-            ids = {b.arg for b in self.bound(name)}  # a call with anything but an id there is refused
+            # a call with anything but an id there is refused
+            ids = {path for b in self.bound(name) for _, path in b.parts}
             if t.touches and (places := [p for p in open_places(t.arguments) if p not in ids]):
                 found[name] = places
         return found
+
+    def accounted_for(self, tool: str) -> set[str]:
+        """The arguments of the tool by which it says what it touches, or that a rule of it looks at."""
+        t = self.tools[tool]
+        out = {last(path) for p in self.places(tool) for _, path in p.parts}
+        out |= {c.arg for c in t.conditions() if c.arg}
+        return out | ({t.idempotency.key_arg} if t.idempotency else set())
+
+    def told_by_less(self, also: Mapping[str, Mapping[str, Any]] | None = None) -> list[ByLess]:
+        """The objects of which most tools that name one demand more than the policy tells them by. If that
+        says where it is counted, issue 12 of one repository passes for issue 12 of another. Most and not all:
+        one tool that lets it be left out does not make a number enough. An argument that the policy says
+        something else about is not meant, and one that no other tool of the policy demands says nothing.
+        `also`: schemas that the policy does not know of, by the tool."""
+
+        def demanded(tool: str, path: str) -> set[str]:
+            known = (self.tools[tool].arguments, (also or {}).get(tool))
+            return {n for schema in known if schema for n in asked_with(schema, path)}
+
+        anywhere: Counter[str] = Counter(n for tool in self.tools for n in demanded(tool, ""))
+        out = []
+        for kind in self.objects:
+            found: dict[str, set[str]] = {}
+            for tool, t in self.tools.items():
+                heads = [p.head for p in self.places(tool) if p.object == kind]
+                if heads and (t.arguments or (also or {}).get(tool)):
+                    more = {n for head in heads for n in demanded(tool, head)}
+                    found[tool] = more - self.accounted_for(tool)
+            by = Counter(n for names in found.values() for n in names)
+            beside = {n for n, c in by.items() if 2 * c > len(found) and max(c, anywhere[n]) > 1}
+            if beside:
+                tools = sorted(tool for tool, names in found.items() if names & beside)
+                out.append(ByLess(kind, tuple(sorted(beside)), tuple(tools)))
+        return out
 
     @model_validator(mode="after")
     def _tools_of_totals(self) -> "GuardrailPolicy":

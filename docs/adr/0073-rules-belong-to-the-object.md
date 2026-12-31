@@ -105,6 +105,37 @@ A call through the gateway takes as long as before (1.1 ms, everything in one pr
 
 **With a real model that writes the policy**, forgetting did not happen: 0 of 40 with the rule at each tool, against our expectation of a quarter ([report](../research/policy-author.md)). It had the whole policy before it, where four tools show the rule. So this decision does not rest on such an author. The error at the object did help with a list of orders: 4 of 5 were right at the end, and 0 of 10 with the rule at the tool, where nothing right can be written and nobody said so.
 
+### An object of several parts
+
+The first version took one argument with one id. [Counted on five public MCP servers](../research/mcp-objects.md), 221 of 377 tools name a record by several: a GitHub issue is an owner, a repository and a number.
+
+```yaml
+objects:
+  issue:
+    id: [owner, repo, issue_number]        # the last one is what counts within the others
+    args: [issue_number]
+    ownership: {fact: "issues.{owner}.{repo}.{issue_number}.user_id"}
+tools:
+  close_issue: {touches: {issue: issue_number}}          # the others are beside it, under these names
+  link_issue:
+    touches:
+      issue:
+        - issue_number
+        - {owner: related_owner, repo: related_repo, issue_number: related_issue_number}
+```
+
+- **A part that is missing or empty in a call refuses it.** A tool whose `touches` leaves a part out does not load, and neither does a rule whose fact leaves one out. The short form needs the tool's `arguments`, since otherwise nobody knows whether `owner` is there.
+- **The parts are never joined to one text.** They are separate steps to the fact, and separate where records are counted and compared. Joined, `a:b` with `c` would be `a` with `b:c`.
+- **Parts from a list come from the same entry.** Of two entries, the owner of the first and the number of the second are not a record. Parts from two different lists do not load.
+- **`{id}` stays what it was.** Three policies, one of them our example, have the same digest as before, and 39,000 calls made at random were decided the same by the old and the new code, with the same reasons.
+
+**The dangerous one is the part that nobody mentions.** Tied by `issue_number` alone the policy loads, and issue 12 of another repository passes for the caller's own. That cannot be an error: `PROJ-123` is enough in Jira. So the gateway warns, in its log, in the checkpoint (`told_by_less` in `nobody_asks`) and on its page. It goes by structure and has no list of names:
+
+- Most tools that name such a record demand another argument beside it, one value and not a choice or yes/no, and the policy says nothing about it.
+- Or the gateway reads the fact with an argument that the fact's path does not have. Then answers about two records are kept in one place, and this is certain.
+
+**Tried** (`tests/unit/test_objects_of_several_parts.py`): an issue tracker over HTTP and MCP, where `acme/web` 1 is the caller's and `acme/api` 1 is not. Which records a call names was compared with a plain loop for 240,000 calls with lists inside lists, and the Cedar export with the engine. 40 faults were planted in the code: 33 were caught at once, and seven after tests were added.
+
 ### A rule that no call can pass
 
 `ownership: {fact: "orders.{order_ids}.customer_id"}` loaded with a list of orders, and refused each call, also those of the right customer. It looks like protection and is a tool that nobody can use. The contradiction is in the policy itself: the rule looks a record up by one id, and the tool's `arguments` say that there is never one.
@@ -123,7 +154,9 @@ To see that no policy is refused by mistake, 4,000 schemas were made at random, 
 - **A tool that calls the order `ref` and says `touches: {}` is believed.** All 165 calls of another customer went through then, and nobody was warned. The schema does not say that `ref` is an order. `{}` is a sentence that somebody has to read.
 - **A tool with an open schema can be given a second order under a name that nobody looks at**, `Order_ID` beside `order_id`. The gateway names such tools and lets the call through. Only the policy's `arguments` count: what an MCP server says of its own schema is not something that the gateway holds a call to. A tool that says `touches: {}` is not named for it.
 - **If every tool forgets the rule, the warning is silent**, since no tool has it.
-- **An object has one id, in one argument.** That holds for our example and for τ²-bench. Of 377 tools of five public MCP servers it does not hold for [221](../research/mcp-objects.md): a GitHub issue is an owner, a repository and a number. The report has a proposal, which is not decided. Until then such a rule belongs at the tool, which can use all three. **Do not bind such a tool by the number alone**: issue 12 of one repository then passes for issue 12 of another.
+- **An object that one argument does not name can still be tied by one.** The gateway warns, and it goes by what the tools demand: 39 of 48 kinds of records on five public MCP servers, and not Sentry's issue, whose organization may be left out. [Details](../research/mcp-objects.md#is-the-dangerous-one-noticed).
+- **One record that can be named in two ways is not covered**, by its id or by its URL. That is why 41 of 221 tools with several arguments [cannot be tied](../research/mcp-objects.md#what-can-be-said-now).
+- **A contract has no cases for a tool whose object has parts.** It says so and does not compile. Its records have one key.
 - **A tool that makes a new record touches none.** `book_reservation` says `touches: {}`, truthfully, and books in the name of a user. If the user is no object, [nobody asks whose name it is](../research/forgotten-rule-airline.md#the-tools-that-name-no-reservation), and nobody warns.
 - **What a tool reaches behind the call is not seen.** A comment on one issue can change another one. [OverReach](https://arxiv.org/abs/2612.04826) (2026) measures that: calls that were allowed, and showed or changed something outside the grant.
 - **It is as good as the lookup that says whose the record is**, as every rule about a fact.

@@ -2,7 +2,7 @@
 
 For [ADR-0073](../adr/0073-rules-belong-to-the-object.md). [Plan](mcp-objects-plan.md), committed as `386383b` before anything was sorted or counted.
 
-**In short:** on five public MCP servers with 377 tools, **221 tools (59%) name a record by several arguments**, such as `owner`, `repo` and `issue_number`. Our `objects` takes one argument with one id, so it cannot say whose those are. It depends on the server: 86% of GitHub's tools and 89% of Sentry's, 3% of Jira's and Confluence's, none of Notion's. A rule written at the tool can already use several arguments. So for GitHub and Sentry, moving the rule from the tool to the object would today mean losing it.
+**In short:** on five public MCP servers with 377 tools, **221 tools (59%) name a record by several arguments**, such as `owner`, `repo` and `issue_number`. When this was counted, our `objects` took one argument with one id and could not say whose those are. **Now an object can have several parts, and 180 of the 221 can be tied to it** ([below](#what-can-be-said-now)). It depends on the server: 86% of GitHub's tools and 89% of Sentry's, 3% of Jira's and Confluence's, none of Notion's. A rule written at the tool can already use several arguments. So for GitHub and Sentry, moving the rule from the tool to the object would have meant losing it.
 
 ## What was read
 
@@ -65,7 +65,7 @@ That is 5%, fewer than the tenth to a third that we expected. But it is not all:
 - **Six tools of Jira and Confluence take a list as one text**, `PROJ-1,PROJ-2`. `touches` reads a list and not a text with commas, and refuses the call. That is safe, and the honest call is refused as well.
 - **In 38 tools of the five the value may be a name or an address instead of an id** (`dashboardIdOrTitle`, `issueUrl`, a page's id or its URL).
 
-## What `{id}` can say today
+## What `{id}` can say
 
 | Server | Tools whose records all take one argument with one plain id |
 |---|---|
@@ -84,7 +84,7 @@ That is 5%, fewer than the tenth to a third that we expected. But it is not all:
 | at the tool, `issues.{owner}.{repo}.{issue_number}.user_id` | ALLOW | **BLOCK** |
 | at the object, `issues.{id}.user_id` with the number | ALLOW | **ALLOW** |
 
-The facts are ours here, filed the way each rule asks for them. The gateway cannot know that 12 is not a whole name.
+The facts are ours here, filed the way each rule asks for them. That 12 is not a whole name cannot be known for certain, but it can be guessed from the schemas, and the gateway [warns of it now](#is-the-dangerous-one-noticed).
 
 ## What was expected, and what came out
 
@@ -102,14 +102,14 @@ Different from the plan:
 - The counts of what may be left out, of lists in a text, of names that mean two things and of the account were not planned. They came up while the schemas were read.
 - `search_issues` and `search_pull_requests` were first put under "a search". They have `owner` and `repo`, so by the plan's own rule they name a repository.
 
-## A proposal, and nothing is built
+## What can be said now
 
-Several arguments are common, so `{id}` is too little. Proposed, **and not decided**:
+An object can have parts since the same day ([ADR-0073](../adr/0073-rules-belong-to-the-object.md#an-object-of-several-parts)):
 
 ```yaml
 objects:
   issue:
-    id: [owner, repo, issue_number]        # what makes one issue; without it, one id as today
+    id: [owner, repo, issue_number]        # what makes one issue; without it, one id as before
     args: [issue_number]
     ownership: {fact: "issues.{owner}.{repo}.{issue_number}.user_id"}
 tools:
@@ -121,14 +121,52 @@ tools:
         - {owner: related_owner, repo: related_repo, issue_number: related_issue_number}
 ```
 
-- **A part that is missing in a call refuses it**, as a missing id does today. A tool whose `touches` leaves a part out does not load.
-- **The parts stay apart in the fact's path** and are not joined to one text. Otherwise `a/b` with `c` and `a` with `b/c` would be one record.
-- **The parts of one record come from one entry of a list**, `items.*.owner` and `items.*.number` from the same `*`.
-- **A policy with `{id}` stays as it is**, with the same digest.
+Then the tools were gone through again. For each one the script writes a policy that ties it to **every** record it names, by all their parts, with the tool's own schema where the server has one as a file. It loads the policy and tries it: our own record passes, and with any one part changed or left out the call is refused.
 
-What it would not solve: a search, a list in a text, a URL, a name that means two things.
+| Server | Tools with several arguments | **Can be tied** | Of these, everything tied is required anyway |
+|---|---|---|---|
+| GitHub | 136 | **133** | 96 |
+| Sentry | 79 | **42** | 19 |
+| Jira and Confluence | 3 | **2** | 2 |
+| Slack | 3 | **3** | 3 |
+| Notion | 0 | | |
+| **all** | 221 | **180 (81%)** | 120 |
 
-**The other way is to leave it.** Rules at the tool can already say this, and the warning names a tool that takes `issue_number` and does not ask. Then `objects` is for servers whose ids are unique, and the guide has to say so.
+**The last column matters.** In the other 60 tools something that is tied may be left out, such as the `assignee` of a new issue, and an honest call without it is refused. There the policy has to tie less: the issue and not the assignee.
+
+**All tools that name something, by one argument or several:** GitHub 146 of 158, Sentry 46 of 89, Notion 21 of 24, Jira and Confluence 77 of 98, Slack 6 of 8.
+
+The 41 that cannot be tied. The parts are not the reason for any of them:
+
+| Because | Tools |
+|---|---|
+| an id, or a name or an address instead of it (`issueUrl`, `dashboardIdOrTitle`) | 33, all but two at Sentry |
+| a kind and an id in one text (`team:42`) | 8, all at Sentry. In 2 of them the first reason holds as well |
+| the same record two ways, and one is left out | 1: `projects_write` |
+| the same argument in two shapes, a list of names or of objects | 1: `update_issue_assignees` |
+
+Many of Sentry's tools take an issue by its id **or** its URL. A policy that ties the id refuses each call with the URL. That is safe, and nobody would use it.
+
+### Is the dangerous one noticed?
+
+A policy that ties an issue by its number alone loads, and it has to: in many systems the number is enough. The gateway warns if most tools that name such a record demand something else beside it that the policy says nothing about. To see how good that is, each kind of object was tied by its one argument, with all tools of its server in the policy:
+
+| Server | Kinds that take several arguments | **Warned of** | Kinds that take one | Warned of all the same |
+|---|---|---|---|---|
+| GitHub | 25 | **22** | 10 | 1 |
+| Sentry | 19 | **14** | 2 | 1 |
+| Jira and Confluence | 3 | **2** | 14 | 3 |
+| Slack | 1 | **1** | 2 | 0 |
+| Notion | 0 | | 5 | 0 |
+| **all** | 48 | **39** | 33 | 5 |
+
+- **The first rule was "every tool demands it", and it was silent on GitHub's issues**, the very example. One tool of 158, `projects_write`, lets the repository be left out. With "most tools" it is 39 instead of 34, and 5 false ones instead of 3.
+- **Not warned of:** project item, rule suite and ruleset (GitHub), event, issue, profile, release and replay (Sentry), page (Confluence). Their tools mostly let the other part be left out, so the schema does not say that it matters. **Sentry's issue is one of them.**
+- **Warned of for nothing:** GitHub's user (`owner`, `repo`), Sentry's user or team (`organizationSlug`), Jira's form and attachment (`issue_key`), Confluence's comment (`body`).
+
+The rule was chosen on these same servers, so elsewhere it may do worse. In a policy with few tools it is worse: with ten tools of GitHub picked at random, about nine of ten are warned of, and also about a quarter of the kinds for which one argument is enough.
+
+**What is still not solved:** a search, a list in a text, a URL, a name that means two things.
 
 ## The decisions
 

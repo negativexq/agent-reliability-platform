@@ -96,7 +96,10 @@ function NobodyAsks({ w, started }: { w: any; started: boolean }) {
       {w.not_closed?.map((x: any) => (
         <div key={x.tool} className="text-warn">{name(x.tool)} may be called with a name that nobody looks at, for a second record{x.places.some(Boolean) && <>, in {name(x.places.map((p: string) => p || "the call itself").join(", "))}</>}</div>
       ))}
-      {w.lacking.length + w.not_known.length + (w.not_closed?.length ?? 0) === 0 && <span className="text-pass">no tool is without a rule that others have for the same argument</span>}
+      {w.told_by_less?.map((x: any) => (
+        <div key={x.object} className="text-warn">{name(x.object)} is told without {name(x.beside.join(", "))}, which {name(x.tools.join(", "))} cannot be called without: one with the same name elsewhere may pass for it</div>
+      ))}
+      {w.lacking.length + w.not_known.length + (w.not_closed?.length ?? 0) + (w.told_by_less?.length ?? 0) === 0 && <span className="text-pass">no tool is without a rule that others have for the same argument</span>}
     </div>
   );
 }
