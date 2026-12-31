@@ -93,6 +93,8 @@ All tools of the example that touch an order have closed `arguments` now.
 | at the order, and this tool does not say what it touches | **0**, nothing starts | the error, 6 of 6 |
 | at the order, and the tool says `{}` | **0**, nothing starts or the call is refused | the error, or the refusal |
 
+**In an airline**, with reservations, it is the same: 39 of 39 calls of another customer, and 0 with the rule at the reservation ([report](../research/forgotten-rule-airline.md)).
+
 **With a real model** (`gpt-6-luna`), a customer asks for the address of another customer's order to be changed. If the model can look at the order first, it mostly does, is refused there and stops: the change was asked for in 1 of 24 conversations, and went through, since that tool had forgotten the rule. If it has no lookup, it always asks. Then the address was changed in 12 of 12 where the tool had forgotten the rule, and in 0 of 12 with the rule at the order.
 
 `tests/unit/test_objects.py`: a building where companies book rooms and lend badges, over HTTP and MCP. **53 faults were planted in the code, one at a time.** 49 were caught at once. Two showed lines that did nothing, which are gone, and two were caught after tests were added.
@@ -107,6 +109,8 @@ A call through the gateway takes as long as before (1.1 ms, everything in one pr
 - **A tool that calls the order `ref` and says `touches: {}` is believed.** All 165 calls of another customer went through then, and nobody was warned. The schema does not say that `ref` is an order. `{}` is a sentence that somebody has to read.
 - **A tool with an open schema can be given a second order under a name that nobody looks at**, `Order_ID` beside `order_id`. The gateway names such tools and lets the call through. Only the policy's `arguments` count: what an MCP server says of its own schema is not something that the gateway holds a call to. A tool that says `touches: {}` is not named for it.
 - **If every tool forgets the rule, the warning is silent**, since no tool has it.
+- **An object has one id, in one argument.** That holds for our example and for τ²-bench. Of 377 tools of five public MCP servers it does not hold for [221](../research/mcp-objects.md): a GitHub issue is an owner, a repository and a number. The report has a proposal, which is not decided. Until then such a rule belongs at the tool, which can use all three. **Do not bind such a tool by the number alone**: issue 12 of one repository then passes for issue 12 of another.
+- **A tool that makes a new record touches none.** `book_reservation` says `touches: {}`, truthfully, and books in the name of a user. If the user is no object, [nobody asks whose name it is](../research/forgotten-rule-airline.md#the-tools-that-name-no-reservation), and nobody warns.
 - **What a tool reaches behind the call is not seen.** A comment on one issue can change another one. [OverReach](https://arxiv.org/abs/2612.04826) (2026) measures that: calls that were allowed, and showed or changed something outside the grant.
 - **It is as good as the lookup that says whose the record is**, as every rule about a fact.
 - **An MCP server's schema is known after its tools were listed**, or from the start with pins.

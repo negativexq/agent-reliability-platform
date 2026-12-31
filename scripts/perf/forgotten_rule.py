@@ -190,7 +190,8 @@ def table(every: list[Call], ways: tuple[Way, ...], tools: tuple[str, ...], id_a
         print(
             f"| **{way.name}** | all {len(tools)} | {runs} of {len(tools)} "
             f"| {total['named']} of {len(tools)} | {total['theirs']} of {n} "
-            f"| {total['own']} of {n}; requests with every call through {whole} of {len(tools) * len(requests)} |"
+            f"| {total['own']} of {n}; requests with every call through {whole} of "
+            f"{len(tools) * len(requests)} |"
         )
     print("\nWhat a policy that does not load says:")
     for said, times in messages.items():

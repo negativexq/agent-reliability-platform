@@ -197,6 +197,8 @@ tools:
 
 With `objects`, every tool has to say what it touches. Otherwise the policy does not load, and the error names the tool.
 
+- **An object is one argument with one id.** If a record takes several (GitHub's `owner`, `repo` and `issue_number`), write the rule at the tool, `fact: "issues.{owner}.{repo}.{issue_number}.user_id"`. Bound by the number alone, issue 12 of one repository passes for issue 12 of another ([how common that is](../research/mcp-objects.md)).
+- **A tool that makes something new touches nothing yet, and acts in somebody's name.** Make the user an object as well, or [nobody asks whose name it is](../research/forgotten-rule-airline.md#the-tools-that-name-no-reservation).
 - **`{}` is checked.** If the tool takes an argument that is in `args`, the policy does not load. If only a call shows it, the call is refused with the rule `touches`.
 - **Every record of a call is checked.** One that is somebody else's or not known refuses the whole call, and so does an empty list. At most 20 records in one call.
 - **A tool can have rules of its own beside them**, and cannot loosen these.
