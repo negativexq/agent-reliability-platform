@@ -87,6 +87,8 @@ It is written with `objects` now. 28,080 calls were decided with the old and the
 | at the order, and this tool does not say what it touches | **0**, nothing starts | the error, 6 of 6 |
 | at the order, and the tool says `{}` | **0**, nothing starts or the call is refused | the error, or the refusal |
 
+**With a real model** (`gpt-6-luna`), a customer asks for the address of another customer's order to be changed. If the model can look at the order first, it mostly does, is refused there and stops: the change was asked for in 1 of 24 conversations, and went through, since that tool had forgotten the rule. If it has no lookup, it always asks. Then the address was changed in 12 of 12 where the tool had forgotten the rule, and in 0 of 12 with the rule at the order.
+
 `tests/unit/test_objects.py`: a building where companies book rooms and lend badges, over HTTP and MCP. **53 faults were planted in the code, one at a time.** 49 were caught at once. Two showed lines that did nothing, which are gone, and two were caught after tests were added.
 
 A call through the gateway takes as long as before (1.1 ms, everything in one process). The decision itself takes 12 millionths of a second more.

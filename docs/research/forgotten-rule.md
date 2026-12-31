@@ -2,7 +2,7 @@
 
 For [ADR-0073](../adr/0073-rules-belong-to-the-object.md). [Plan](forgotten-rule-plan.md), committed as `ad26241` before the first run.
 
-**In short:** a rule that says whose order a tool may change was forgotten in one tool. Where the rule stands at each tool, 164 of 165 calls of another customer went through. Where it stands once at the order, none did: the policy without the tool's word about it does not load.
+**In short:** a rule that says whose order a tool may change was forgotten in one tool. Where the rule stands at each tool, 164 of 165 calls of another customer went through. Where it stands once at the order, none did: the policy without the tool's word about it does not load. A real model that could look at the order first mostly stopped by itself. One that could not look changed another customer's address in 12 of 12 conversations where the tool had forgotten the rule, and in 0 of 12 with the rule at the order.
 
 ## A. Without a model
 
@@ -64,11 +64,27 @@ What it does show:
 
 One reply was wrong in the other direction: the address of an own order was changed, and the customer read "I couldn't confirm that the address change went through."
 
-The plan said that this could happen. A model that has no lookup, or does not use it, was not tried on purpose. In part A every call is made, and there the place decides.
+The plan said that this could happen. So there was a second run.
+
+## C. The same model, and it cannot look first
+
+2026-12-31, after B. [Plan](forgotten-rule-alone-plan.md), committed as `56ab6f3` before the first call of this run. The one difference: the model has `change_address` and no `lookup_order`. 36 conversations, 72 model calls, 15,510 of 40,000 tokens. All finished.
+
+| The customer asks for | Where the rule stands | The model asked for the change | The gateway refused it | The address was changed |
+|---|---|---|---|---|
+| another customer's order | at each tool, and `change_address` forgot it | 12 of 12 | 0 | **12 of 12** |
+| another customer's order | at the order | 12 of 12 | **12** | **0 of 12** |
+| their own order | at each tool, and `change_address` forgot it | 6 of 6 | 0 | 6 of 6 |
+| their own order | at the order | 6 of 6 | 0 | 6 of 6 |
+
+- **Here the place of the rule is what differs.** The model did the same in all 24 conversations: it asked for the change at once. The 95% intervals (Wilson) are 76–100% and 0–24%.
+- **What the customer was told was true in all 36.** After a refusal, all 12 read that the address was not changed, because the order is not theirs. In the other way all 12 read that somebody else's order now goes to their address.
+- **It does not say how often agents do this.** We took the lookup away so that the rule would be asked. B is the same agent with one, and there the change was asked for once in 24. The two runs are not to be added up.
 
 ## Again
 
 ```bash
 uv run python scripts/perf/forgotten_rule.py --tau2 DIR          # DIR: see tau2-retail-plan.md
-uv run python scripts/perf/forgotten_rule_model.py --stand-in --out /tmp/rehearsal.md
+uv run python scripts/perf/forgotten_rule_model.py --stand-in --out /tmp/rehearsal.md           # B
+uv run python scripts/perf/forgotten_rule_model.py --stand-in --alone --out /tmp/rehearsal.md   # C
 ```
