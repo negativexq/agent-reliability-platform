@@ -24,6 +24,7 @@ import tests.unit.archive as archive
 import tests.unit.test_gateway_earlier_calls as work
 import tests.unit.test_gateway_proof as dpop
 from tests.conftest import DB_OK, TEST_DB
+from tests.support.waits import WAIT_S
 from tests.unit.office import ask, last_receipt, office
 from tests.unit.test_gateway import call, receipts, reset, run
 from tests.unit.test_gateway_mcp import env, helpdesk, make  # noqa: F401 - fixtures
@@ -156,7 +157,7 @@ def _racer(start, results) -> None:
 
 
 def test_of_four_processes_one_makes_the_only_call_a_session_has():
-    start, results = fork.Barrier(4), fork.Queue()
+    start, results = fork.Barrier(4, timeout=WAIT_S), fork.Queue()
     ps = [fork.Process(target=_racer, args=(start, results)) for _ in range(4)]
     for p in ps:
         p.start()
@@ -481,7 +482,7 @@ def _counter(start, results, i: int) -> None:
 
 
 def test_four_processes_with_sessions_of_their_own_have_one_total():
-    start, results = fork.Barrier(4), fork.Queue()
+    start, results = fork.Barrier(4, timeout=WAIT_S), fork.Queue()
     ps = [fork.Process(target=_counter, args=(start, results, i)) for i in range(4)]
     for p in ps:
         p.start()

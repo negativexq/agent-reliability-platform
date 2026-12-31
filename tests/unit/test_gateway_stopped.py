@@ -13,6 +13,7 @@ from agentrel_gateway.service import AGENT_STOPPED
 from agentrel_gateway.stopped import FILE
 from agentrel_guardrails import receipts as rc
 
+from tests.support.waits import soon
 from tests.unit.test_gateway import (  # noqa: F401 - env is a fixture
     AUTH,
     _pub,
@@ -328,12 +329,12 @@ async def test_what_was_under_way_is_said_and_then_that_it_is_done(env, monkeypa
 
     async def slow(request):
         arrived.set()
-        await answer.wait()
+        await soon(answer.wait())
         return await inner(request)
 
     monkeypatch.setattr(backend, "handle_async_request", slow)
     under_way = asyncio.create_task(call(gw, "st-11", "get_session"))
-    await arrived.wait()
+    await soon(arrived.wait())
     sid = await stop(gw, platform)
     assert held(gw)[-1] == {"stop_id": sid, "under_way": 1, "open": 0}
     said = len(held(gw))

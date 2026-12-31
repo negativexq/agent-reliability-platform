@@ -9,6 +9,7 @@ from typing import Any
 import httpx
 import pytest
 
+from tests.support.waits import soon
 from tests.unit.parcels import OLD, ask, done, heard, looks, outcomes, parcels
 from tests.unit.test_gateway import run
 
@@ -115,7 +116,7 @@ async def test_two_people_at_the_same_moment(tmp_path, monkeypatch):
     async def together(tool: str, args: dict[str, Any]) -> Any:
         out = await use(tool, args)
         if tool == "change_address":
-            await both.wait()
+            await soon(both.wait())
         return out
 
     shop.use = together

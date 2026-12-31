@@ -11,6 +11,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 30 # it takes 11 to 14. A test that hangs ends before that, by name (tests/support/waits.py)
     services:
       postgres:
         image: postgres:17-alpine
@@ -66,6 +67,7 @@ jobs:
     # CRITICAL findings that have a fix; all findings go to the Security tab as SARIF. Every action is pinned to
     # a commit: trivy-action tags were hijacked in 2026 (CVE-2026-33634).
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       security-events: write
@@ -117,6 +119,7 @@ jobs:
     # deployment, and the release gate decides. A BLOCKed release can never be promoted.
     needs: test
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:17-alpine

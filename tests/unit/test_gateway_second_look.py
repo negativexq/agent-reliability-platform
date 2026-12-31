@@ -10,6 +10,7 @@ import pytest
 from agentrel_gateway import ToolGateway
 from agentrel_gateway.config import ConfigError
 
+from tests.support.waits import soon
 from tests.unit.parcels import (
     NEW,
     OLD,
@@ -187,12 +188,12 @@ async def test_changed_while_the_second_look_reads(tmp_path, monkeypatch, clock)
 
     async def slow() -> Any:
         asked.set()
-        await go.wait()
+        await soon(go.wait())
         return dict(shop.shipment)
 
     shop.sees = slow
     look = asyncio.create_task(gw.look_again())
-    await asked.wait()
+    await soon(asked.wait())
     shop.sees = None
     assert await to(gw, Y) == "committed"
     go.set()
@@ -355,7 +356,7 @@ async def test_one_that_is_being_made_counts_too(tmp_path, monkeypatch, clock):
 
     async def held(tool: str, args: dict[str, Any]) -> Any:
         if args.get("address") == X:
-            await go.wait()
+            await soon(go.wait())
         return await use(tool, args)
 
     shop.use = held

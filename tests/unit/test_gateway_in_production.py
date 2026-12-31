@@ -25,6 +25,7 @@ from agentrel_gateway.service import ToolGateway
 from agentrel_gateway.spool import Record, Spool, SpoolError
 from agentrel_guardrails import receipts as rc
 
+from tests.support.waits import soon
 from tests.unit.archive import agent
 from tests.unit.archive import office as archive
 from tests.unit.office import AGENTS, POLICY, ask, last_receipt, office
@@ -324,7 +325,7 @@ async def test_a_lost_answer_on_a_full_disk_is_still_looked_up(tmp_path, monkeyp
 async def test_a_call_that_ends_while_the_gateway_comes_back_is_signed_too(tmp_path, monkeypatch):
     gw, shop = office(tmp_path, monkeypatch)
     go = asyncio.Event()
-    shop.fails = lambda tool, _: go.wait() if tool == "move" else None
+    shop.fails = lambda tool, _: soon(go.wait()) if tool == "move" else None
     slow = asyncio.create_task(gw.call("move", {"items": [{"quantity": 1}]}, heads(session="s-2")))
     while not gw.under_way:
         await asyncio.sleep(0.001)
@@ -373,7 +374,7 @@ async def test_an_agent_that_leaves_does_not_keep_the_gateway_stopped(tmp_path, 
 
     monkeypatch.setattr(gw, "_sign", sign)
     task = asyncio.create_task(gw.call("send_once", {"to": "a@x.test", "key": "k-1"}, heads()))
-    await held.wait()
+    await soon(held.wait())
     assert gw.unlisted
     task.cancel()
     with contextlib.suppress(asyncio.CancelledError):
@@ -499,7 +500,7 @@ async def hanging(gw: ToolGateway, shop, n: int) -> tuple[asyncio.Event, list[as
     go = asyncio.Event()
 
     async def wait() -> None:
-        await go.wait()
+        await soon(go.wait())
 
     shop.fails = lambda tool, _: wait() if tool == "send_mail" else None
     sent = [asyncio.create_task(ask(gw, f"h-{i}", "send_mail", to="a@x.test")) for i in range(n)]

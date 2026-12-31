@@ -13,6 +13,7 @@ from agentrel_gateway.totals import PERIOD_S, SLOTS, Ledger, read
 from agentrel_guardrails import ExecutionContext, GuardrailEngine, SessionState, load_policy
 from agentrel_guardrails import receipts as rc
 
+from tests.support.waits import soon
 from tests.unit.office import POLICY, ask, last_receipt, office, on_disk
 from tests.unit.test_gateway import run
 
@@ -303,12 +304,12 @@ async def test_two_tries_at_once_and_the_first_is_refused(tmp_path, monkeypatch)
 
     async def slow() -> httpx.Response:
         there.set()
-        await second_done.wait()
+        await soon(second_done.wait())
         return httpx.Response(422)
 
     shop.fails = lambda *_: slow() if next(tries) else None
     first = asyncio.create_task(ask(gw, "s", "send_once", to=["a@a.test"] * 10, key="k"))
-    await asyncio.wait_for(there.wait(), 5)
+    await soon(there.wait())
     assert await ask(gw, "s", "send_once", to=["a@a.test"] * 10, key="k") == "ok"
     second_done.set()
     assert await first == "422"

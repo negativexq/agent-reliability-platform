@@ -13,6 +13,7 @@ from agentrel_guardrails import tokens
 from agentrel_guardrails.tokens import GatewayTokens, TokenError
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from tests.support.waits import WAIT_S
 from tests.unit.test_gateway import CONFIG, env, make, receipts, reset, run, verify_and_refund  # noqa: F401
 
 ARGS = {"order_id": "ORD-1", "amount": 10}
@@ -76,7 +77,7 @@ def test_a_key_is_replaced_without_a_gap():
 def test_threads_with_one_token_get_one_call_and_what_expired_is_forgotten():
     now = [1_000.0]
     backend = GatewayTokens([PUBLIC], clock=lambda: now[0])
-    t, took, gate = tokens.issue(KEY, **CALL, now=now[0]), [], threading.Barrier(16)
+    t, took, gate = tokens.issue(KEY, **CALL, now=now[0]), [], threading.Barrier(16, timeout=WAIT_S)
 
     def one() -> None:
         gate.wait()

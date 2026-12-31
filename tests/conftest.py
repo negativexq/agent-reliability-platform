@@ -47,6 +47,30 @@ def pytest_collection_modifyitems(config, items):
         items[:] = rest[i - 1 :: n] + (alone if i == n else [])
 
 
+def _at_most(item):
+    from tests.support.waits import TEST_S, at_most
+
+    return at_most(TEST_S, item.nodeid)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_setup(item):
+    with _at_most(item):
+        return (yield)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_call(item):
+    with _at_most(item):
+        return (yield)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_teardown(item):
+    with _at_most(item):
+        return (yield)
+
+
 ADMIN = os.environ["AGENTREL_BOOTSTRAP_ADMIN_KEY"]
 REVIEWER = os.environ["AGENTREL_BOOTSTRAP_REVIEWER_KEY"]
 

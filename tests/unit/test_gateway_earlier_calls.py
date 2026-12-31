@@ -22,6 +22,7 @@ from agentrel_gateway.earlier import (
 )
 from agentrel_gateway.service import SAY_STARTED
 
+from tests.support.waits import WAIT_S, soon
 from tests.unit.archive import SLOW, again, agent, ended, office, over_http, signed, task, text
 from tests.unit.test_gateway import run
 from tests.unit.test_gateway_subject import ACTOR, subject_config, token
@@ -36,6 +37,12 @@ def shop(tmp_path, monkeypatch, policy: dict[str, Any] | None = None, **kw: Any)
     archive.starts = SLOW
     archive.work["w-1"] = ["working"]
     return gw, archive
+
+
+def patient(tmp_path, monkeypatch):
+    """Nobody gives up while the test holds the server's answer back, also on a slow machine."""
+    monkeypatch.setattr(earlier, "LOOK_S", WAIT_S)
+    return shop(tmp_path, monkeypatch, server={"timeout_s": WAIT_S})
 
 
 async def start(gw, args: dict[str, Any] = FLOOR, **kw: Any) -> Any:
@@ -749,7 +756,7 @@ async def test_a_gateway_that_was_killed_in_the_middle_of_the_call(tmp_path, mon
     archive.call = call  # type: ignore
     gw = again(tmp_path, archive)
     sent = asyncio.create_task(gw.call("list_badges", FLOOR, over_http()))
-    await came.wait()
+    await soon(came.wait())
     sent.cancel()
     with pytest.raises(asyncio.CancelledError):
         await sent
@@ -850,33 +857,43 @@ async def test_what_could_not_be_written_down_is_written_later(tmp_path, monkeyp
 # ------------------------------------------------------------------ at the same time, and too much
 
 
+@pytest.mark.parametrize("first", ["the round", "a question"])
 @run
-async def test_the_round_and_two_questions_at_once_sign_it_once(tmp_path, monkeypatch):
-    gw, archive = shop(tmp_path, monkeypatch)
+async def test_the_round_and_two_questions_at_once_sign_it_once(tmp_path, monkeypatch, first):
+    """Who is first asks the server. The others wait for that, or leave it alone: a round that comes while an
+    agent's question is asking has nothing to do, and does not wait."""
+    gw, archive = patient(tmp_path, monkeypatch)
     await start(gw)
     archive.work["w-1"] = [ended(READY)]
-    real, may_look = archive.look, asyncio.Event()
+    real, looks_now, may_look = archive.look, asyncio.Event(), asyncio.Event()
 
     async def held(ctx: Any, p: Any) -> Any:
-        await may_look.wait()
+        looks_now.set()
+        await soon(may_look.wait())
         return await real(ctx, p)
 
     archive.look = held  # type: ignore
     gw = again(tmp_path, archive)
-    lock, came, all_there = gw.earlier.lock, [], asyncio.Event()
+    lock, came, both_asked = gw.earlier.lock, [], asyncio.Event()
 
     def seen(call: str) -> asyncio.Lock:
         came.append(call)
-        if len(came) == 3:
-            all_there.set()
+        if len(came) == (3 if first == "the round" else 2):
+            both_asked.set()
         return lock(call)
 
     gw.earlier.lock = seen  # type: ignore
-    asked = [asyncio.create_task(x) for x in (asks(gw), asks(gw), gw.reconcile())]
-    await all_there.wait()  # one of them looks, and the two others wait for it
+    begun = asyncio.create_task(gw.reconcile() if first == "the round" else asks(gw))
+    await soon(looks_now.wait())
+    questions = [asyncio.create_task(asks(gw)) for _ in range(2 if first == "the round" else 1)]
+    await soon(both_asked.wait())
+    if first == "a question":
+        assert await soon(gw.reconcile()) == {"committed": 0, "not_committed": 0, "undecided": 1}
+        questions.append(begun)
     may_look.set()
-    first, second, _ = await asyncio.gather(*asked)
-    assert [c["outcome"] for c in (*first, *second)] == ["done", "done"]
+    heard = await asyncio.gather(*questions)
+    await begun
+    assert [c["outcome"] for calls in heard for c in calls] == ["done", "done"]
     assert len(signed(gw, "reconcile")) == 1 and len(archive.looks) == 3  # one look, and two for the result
 
 
@@ -884,14 +901,14 @@ async def test_the_round_and_two_questions_at_once_sign_it_once(tmp_path, monkey
 async def test_a_question_waits_for_the_round_that_begins_to_look_at_that_moment(tmp_path, monkeypatch):
     """The agent heard "not finished when it was last asked" of work that had ended, while the round was
     asking for it: the round had begun between the two steps of the question."""
-    gw, archive = shop(tmp_path, monkeypatch)
+    gw, archive = patient(tmp_path, monkeypatch)
     await start(gw)
     archive.work["w-1"] = [ended(READY)]
     real, looks_now, may_look = archive.look, asyncio.Event(), asyncio.Event()
 
     async def held(ctx: Any, p: Any) -> Any:
         looks_now.set()
-        await may_look.wait()
+        await soon(may_look.wait())
         return await real(ctx, p)
 
     archive.look = held  # type: ignore
@@ -902,19 +919,19 @@ async def test_a_question_waits_for_the_round_that_begins_to_look_at_that_moment
     def entry(call: str) -> Any:
         if not reads.is_set():  # the question, and not the round
             loop.call_soon_threadsafe(reads.set)
-            assert may_read.wait(30)
+            assert may_read.wait(WAIT_S)
         return get(call)
 
     monkeypatch.setattr(gw.unresolved, "get", entry)
     question = asyncio.create_task(asks(gw))
-    await reads.wait()
+    await soon(reads.wait())
     first = gw.earlier.lock(call).locked()  # then the round has to wait for the question
     the_round = asyncio.create_task(gw.reconcile())
     if not first:
-        await looks_now.wait()
+        await soon(looks_now.wait())
     may_read.set()
     if first:
-        await looks_now.wait()
+        await soon(looks_now.wait())
     may_look.set()
     ((c,), _) = await asyncio.gather(question, the_round)
     assert (c["outcome"], c.get("result")) == ("done", READY)
@@ -942,7 +959,7 @@ async def test_a_look_that_takes_too_long_does_not_hold_the_agent(tmp_path, monk
     real, on = archive.look, asyncio.Event()
 
     async def slow(ctx: Any, p: Any) -> Any:
-        await on.wait()
+        await soon(on.wait())
         return await real(ctx, p)
 
     archive.look = slow  # type: ignore
