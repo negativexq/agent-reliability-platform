@@ -25,7 +25,7 @@ from agentrel_gateway.service import ToolGateway
 from agentrel_gateway.spool import Record, Spool, SpoolError
 from agentrel_guardrails import receipts as rc
 
-from tests.support.waits import soon
+from tests.support.waits import WAIT_S, soon
 from tests.unit.archive import agent
 from tests.unit.archive import office as archive
 from tests.unit.office import AGENTS, POLICY, ask, last_receipt, office
@@ -696,8 +696,21 @@ def test_a_label_can_hold_every_character():
     assert metrics._line("a", 1, b='x"y\\z\n') == 'a{b="x\\"y\\\\z\\n"} 1'
 
 
+def until_it_answers(p: subprocess.Popen, url: str) -> None:
+    ends = time.monotonic() + WAIT_S
+    while p.poll() is None and time.monotonic() < ends:
+        with contextlib.suppress(httpx.TransportError):
+            assert httpx.get(f"{url}/ready").json() == {"status": "ok"}
+            return
+        time.sleep(0.1)
+    why = f"no answer within {WAIT_S:g} s" if p.returncode is None else f"it ended with {p.returncode}"
+    p.kill()
+    pytest.fail(f"the gateway did not start, {why}:\n{p.communicate()[1]}")
+
+
 def test_every_line_of_a_running_gateway_is_json_and_none_has_what_a_tool_was_asked(tmp_path, monkeypatch):
-    office(tmp_path, monkeypatch, logs="json", upstreams={"office": {"url": "http://127.0.0.1:9"}})
+    here, _ = office(tmp_path, monkeypatch, logs="json", upstreams={"office": {"url": "http://127.0.0.1:9"}})
+    here.spool._held.close()  # this one only wrote the files, and two do not get one folder
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
@@ -705,16 +718,13 @@ def test_every_line_of_a_running_gateway_is_json_and_none_has_what_a_tool_was_as
     p = subprocess.Popen([*serve, "--port", str(port)], stderr=subprocess.PIPE, text=True)
     try:
         url = f"http://127.0.0.1:{port}"
-        for _ in range(100):
-            with contextlib.suppress(httpx.TransportError):
-                assert httpx.get(f"{url}/ready").json() == {"status": "ok"}
-                break
-            time.sleep(0.1)
-        r = httpx.post(f"{url}/tools/find_mail", json={"arguments": {"key": "of-ann"}}, headers=heads())
+        until_it_answers(p, url)
+        asked = {"json": {"arguments": {"key": "of-ann"}}, "headers": heads(), "timeout": WAIT_S}
+        r = httpx.post(f"{url}/tools/find_mail", **asked)
         assert r.status_code == 502
     finally:
         p.terminate()
-        err = p.communicate(timeout=10)[1]
+        err = p.communicate(timeout=WAIT_S)[1]
     lines = [json.loads(line) for line in err.splitlines()]
     assert {"uvicorn.error", "uvicorn.access", "agentrel_gateway"} <= {x["logger"] for x in lines}
     assert "of-ann" not in err
