@@ -415,6 +415,16 @@ class NotClosed(_Strict):
     ]
 
 
+class ToldByLess(_Strict):
+    """An object of the policy, and arguments that may say which one is meant and that it knows nothing of."""
+
+    object: Annotated[str, Field(min_length=1, max_length=64)]
+    beside: Annotated[
+        list[Annotated[str, Field(min_length=1, max_length=200)]], Field(min_length=1, max_length=MOST_PLACES)
+    ]
+    tools: _ToolNames
+
+
 class NobodyAsks(_Strict):
     """The tools that take an argument by which other tools are asked whose record it is, and that are not
     asked themselves (ADR-0073)."""
@@ -424,6 +434,8 @@ class NobodyAsks(_Strict):
     not_known: _ToolNames
     # None: a gateway from before it, which does not say
     not_closed: Annotated[list[NotClosed], Field(max_length=200)] | None = None
+    # Left out when there are none: a platform from before it refuses the field
+    told_by_less: Annotated[list[ToldByLess], Field(max_length=50)] | None = None
 
 
 class Checkpoint(_Strict):

@@ -63,6 +63,8 @@ Against the MCP server of the SDK, with the badge list of an office (`tests/unit
 
 **The tests found three real mistakes.** The end of work was written to a session that had been idle for an hour, and the next call threw the session away with it. And work that had come to wait for its user was still told as work that goes on. The third was older: where the first record is behind ([ADR-0067](0067-the-first-record.md)), the agent hears "not done, and nothing else was changed", and a minute later it can turn out to be half done. The platform got the correction, and the agent did not. Now it is on the list and is something to hear.
 
+**A question that came just before the gateway's own round heard "not known yet"** although the work had ended (found on 2026-12-31, by a test that failed in CI now and then). Looking whether somebody was asking already and asking were two steps, and the round began between them. Now the question waits for the round and hears what it found. The work was signed once in either case.
+
 **66 faults were planted in the code, one at a time.** 20 were not caught at first. Tests were added for them, and now all are.
 
 **Cost:** 0.2 ms for a call that stays open (median 2.26 ms without the tool, 2.46 with it), and nothing for all others while there is nothing on the list. With something to hear on it a call takes 0.25 ms more, with 100 calls on it 1 ms. The question itself takes 0.8 ms with one call on the list and 9 ms with 100, without the look at the tool's server.

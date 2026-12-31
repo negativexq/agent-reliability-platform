@@ -159,18 +159,27 @@ def observe(tool: str, args: dict[str, Any], payload: Any, session: Any) -> None
 def building(
     folder: Any, monkeypatch: Any, over: str = "http", rules: Any = None, routes: Any = None, **config: Any
 ) -> tuple[ToolGateway, Building]:
-    monkeypatch.setenv("BOOKINGS_AGENT", KEY)
-    folder.mkdir(exist_ok=True)
-    if not (folder / "key").exists():
-        write_signing_key(folder / "key")
-    given = rules or policy()
-    (folder / "policy.yaml").write_text(yaml.safe_dump(given))
+    there = Building()
     by: dict[str, Any] = {
         "whoami": {},
         "lookup_booking": {"query": {"booking_id": "booking_id"}},
         "lookup_badge": {"query": {"badge_id": "badge_id"}},
         "door_code": {"query": {"booking_id": "booking_id"}},
     }
+    mcp = over_mcp(there) if over == "mcp" else None
+    config = {"observer": "tests.unit.bookings:observe", **config}
+    return gateway(folder, monkeypatch, there, mcp, rules or policy(), by, routes, **config), there
+
+
+def gateway(
+    folder: Any, monkeypatch: Any, there: Any, mcp: Any, given: Any, by: Any, routes: Any, **config: Any
+) -> ToolGateway:
+    """In front of a server, over HTTP or MCP. `by`: the tools that only read, and their query."""
+    monkeypatch.setenv("BOOKINGS_AGENT", KEY)
+    folder.mkdir(exist_ok=True)
+    if not (folder / "key").exists():
+        write_signing_key(folder / "key")
+    (folder / "policy.yaml").write_text(yaml.safe_dump(given))
     tools = {
         t: {
             "upstream": "building",
@@ -181,7 +190,7 @@ def building(
         for t in given["tools"]
     }
     where: dict[str, Any] = {"upstreams": {"building": {"url": "http://building"}}, "tools": tools}
-    if over == "mcp":
+    if mcp is not None:
         server = {"url": "http://building/mcp", "tools": {t: {} for t in given["tools"]}}
         where = {"mcp_servers": {"building": server}}
     raw = {
@@ -191,18 +200,15 @@ def building(
         "policy": "policy.yaml",
         "signing": {"key_id": "bookings-gw/1", "key_file": "key"},
         "spool_dir": "spool",
-        "observer": "tests.unit.bookings:observe",
         **where,
         **config,
     }
     (folder / "gateway.yaml").write_text(yaml.safe_dump(raw))
-    there = Building()
-    gw = ToolGateway(
+    return ToolGateway(
         load_config(folder / "gateway.yaml"),
         upstream_transport=httpx.MockTransport(there),
-        mcp_transport=over_mcp(there),
+        mcp_transport=mcp,
     )
-    return gw, there
 
 
 async def ask(gw: ToolGateway, tool: str, session: str = "s", **args: Any) -> Any:

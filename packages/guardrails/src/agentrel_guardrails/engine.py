@@ -104,7 +104,7 @@ class Decision:
     # the fact of the policy that nobody has observed, when that is why: `orders.{order_id}.currency`
     missing: str | None = None
     # what that fact is looked up by, when it is not the call's arguments: `{"id": "ORD-1"}` for the rule of
-    # an object, whose record the call may name in a list
+    # an object, whose record the call may name in a list, or each part of what makes one
     missing_by: dict[str, str] | None = None
     # the call is allowed but for the totals, and `ExecutionContext.totals` did not say what they are
     wants_totals: bool = False
@@ -617,13 +617,13 @@ class GuardrailEngine:
         """The refusal, unless every record that the call names is known to be the caller's: by the tool's own
         rules, and by those of the objects it touches."""
         refused = partial(self._d, "tool", "BLOCK", target=tool)
-        named: dict[str, list[str]] = {}
+        named: dict[tuple[Any, ...], list[dict[str, str]]] = {}
         bound = self.policy.bound(tool)
         if self.policy.objects:
             if why := self.policy.not_said(tool, names_in(args)):
                 return refused(rule="touches", reason=f"{why}: nobody can say whose it is")
-            named = {b.arg: b.ids(args) for b in bound}
-            if len({i for ids in named.values() for i in ids}) > MOST_RECORDS:
+            named = {(b.object, b.parts): b.records(args) for b in bound}
+            if len({tuple(one.values()) for found in named.values() for one in found}) > MOST_RECORDS:
                 return refused(rule="touches", reason=f"one call may name {MOST_RECORDS} records at most")
         for kind in RULES_OF:
             check = self._check_tenant if kind == "tenant" else self._check_owner
@@ -631,16 +631,16 @@ class GuardrailEngine:
             if own is not None and (d := check(own, args, ctx, refused)) is not None:
                 return d
             for b in (b for b in bound if b.kind == kind):
-                if not (ids := named[b.arg]):
+                if not (records := named[b.object, b.parts]):
                     rule = "tenant_boundary" if kind == "tenant" else "authorization"
                     return refused(rule=rule, reason=f"{b.arg} does not say which {b.object} it is")
-                for i, one in enumerate(ids):
-                    if (d := check(b.rule, {"id": one}, ctx, refused)) is None:
+                for i, one in enumerate(records):
+                    if (d := check(b.rule, one, ctx, refused)) is None:
                         continue
-                    if len(ids) > 1:  # which one, or the agent could only try them one by one
-                        d.reason = f"{b.arg}, number {i + 1} of {len(ids)}: {d.reason}"
+                    if len(records) > 1:  # which one, or the agent could only try them one by one
+                        d.reason = f"{b.arg}, number {i + 1} of {len(records)}: {d.reason}"
                     if d.missing is not None:
-                        d.missing_by = {"id": one}
+                        d.missing_by = one
                     return d
         return None
 

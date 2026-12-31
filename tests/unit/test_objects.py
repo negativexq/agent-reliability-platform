@@ -879,7 +879,7 @@ def last_checkpoint(gw):
 
 
 def nobody_asks(gw):
-    return last_checkpoint(gw).nobody_asks.model_dump(exclude={"not_closed"})
+    return last_checkpoint(gw).nobody_asks.model_dump(exclude={"not_closed", "told_by_less"})
 
 
 def lacks(tool, arg="booking_id", rules=BOTH_RULES):

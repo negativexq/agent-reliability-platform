@@ -85,6 +85,12 @@ def test_the_tools_that_lack_a_rule_others_have_are_kept_too(prod):
     loose = {**named, "not_closed": [{"tool": "change_address", "places": ["", "items.*"]}]}
     _says(prod, NONE, nobody_asks=loose)  # the gateway from before it says nothing of these
     assert shown() == loose
+    less = {
+        **loose,
+        "told_by_less": [{"object": "issue", "beside": ["owner", "repo"], "tools": ["close_issue"]}],
+    }
+    _says(prod, NONE, nobody_asks=less)
+    assert shown() == less
     none = {"lacking": [], "not_known": [], "not_closed": []}
     _says(prod, nobody_asks=none)
     assert shown() == none
