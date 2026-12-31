@@ -638,6 +638,7 @@ class ToolGateway:
                     "` and no `".join(one.rules),
                     ", ".join(one.others),
                 )
+        self._says_what_is_never_found()
         if loose := self.not_closed():
             log.warning(
                 "a call may name a second record under a name that nobody looks at, such as `Order_ID` "
@@ -928,6 +929,19 @@ class ToolGateway:
             takes = self._takes(name)[0] if self._spec(name) is not None else ()
             if why := policy.not_said(name, takes):
                 raise ConfigError(why)
+
+    def _says_what_is_never_found(self) -> None:
+        """A rule about a record that no call can name does not load, by the policy's own `arguments`. What an
+        MCP server says of its tool is only said: a call is not held to that here."""
+        for name, t in self.engine.policy.tools.items():
+            said = self.mcp_tools[name][0].takes(name) if name in self.mcp_tools else None
+            for fact, arg in t.never_found(said):
+                log.warning(
+                    "%s: by what its server says, %s is never one id, so no call can say the record of %s",
+                    name,
+                    arg,
+                    fact,
+                )
 
     def _only_reads(self, what: str, tool: str) -> None:
         """The gateway calls it by itself. A route's method says what it does; of an MCP tool only the policy

@@ -247,6 +247,12 @@ Sessions/SSO, retention, load tests, backup/restore, on-prem guide.
 - [x] The console names the tools of which nobody said what record they write themselves, and `first_record: same` says that it is the one that decides ([ADR-0067](../adr/0067-the-first-record.md#when-there-is-only-one-record))
 - [x] A rule about whose record it is belongs to the object and not to each tool, and a tool that does not say what it touches does not load ([ADR-0073](../adr/0073-rules-belong-to-the-object.md))
 - [x] The same with a real model: it stopped by itself in 23 of 24 conversations. Without a lookup it always asked, and changed 12 of 12 with the rule forgotten at the tool and 0 of 12 with the rule at the order ([report](../research/forgotten-rule.md#c-the-same-model-and-it-cannot-look-first))
+- [x] The same in an airline: 39 of 39 and 0 of 39. A tool that makes a new record names none, and needs the user as an object ([report](../research/forgotten-rule-airline.md))
+- [x] Counted on five public MCP servers: 221 of 377 tools name a record by several arguments, which `objects` cannot say ([report](../research/mcp-objects.md))
+- [ ] To be decided: an object with several arguments, `id: [owner, repo, issue_number]` ([proposal](../research/mcp-objects.md#a-proposal-and-nothing-is-built))
+- [x] Does a real model forget the rule when it adds a tool? No, 0 of 40, also at the tool ([report](../research/policy-author.md))
+- [x] A rule at the tool that looks up a record under a list (`orders.{order_ids}.customer_id`) loaded and refused every call ([10 of 10](../research/policy-author.md#what-the-place-of-the-rule-did-change-a-list)). It does not load any more ([ADR-0073](../adr/0073-rules-belong-to-the-object.md#a-rule-that-no-call-can-pass))
+- [ ] To be decided: the warning "any good answer counts as done work" names all tools, and a model took it for a question about its own work ([report](../research/policy-author.md#the-warning-in-b-was-not-tested))
 - [ ] A ready-made check that the agent says it is an AI
 - [ ] One file for an auditor: which version ran when, what it was allowed, who approved it and what happened
 - [ ] The judge does not see what a retriever returned: only tool calls are in its evidence. Then retrieval and answer measured apart on public data with human labels

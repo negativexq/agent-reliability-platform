@@ -13,7 +13,14 @@ from agentrel_gateway.config import ConfigError
 from agentrel_guardrails import cedar
 from agentrel_guardrails import receipts as rc
 from agentrel_guardrails.engine import ExecutionContext, GuardrailEngine, SessionState
-from agentrel_guardrails.policy import arguments_in, load_policy, names_in, open_places, policy_digest
+from agentrel_guardrails.policy import (
+    arguments_in,
+    can_be_an_id,
+    load_policy,
+    names_in,
+    open_places,
+    policy_digest,
+)
 from jsonschema import Draft202012Validator
 
 from tests.unit.bookings import ACTS, FACTS, FRESH, OBJECTS, READS, TOOLS, ask, building, policy, signed
@@ -341,6 +348,149 @@ def test_cedar_says_the_same_as_the_engine_or_says_that_it_cannot():
         assert said.allowed is d.allowed, (tool, args, ctx.tenant, d)
         seen[d.outcome] += 1
     assert min(seen.values()) > 400, seen
+
+
+# ------------------------------------------------------------------ a rule about a record no call can name
+
+IDS = {"type": "array", "items": {"type": "string"}}
+
+
+def at_the_tool(schema: Any, arg: str = "booking_ids", **rules: Any) -> dict[str, Any]:
+    """As a model wrote it for a list of orders, 10 of 10 times (docs/research/policy-author.md)."""
+    rules = rules or {"ownership": {"fact": f"bookings.{{{arg}}}.person", "principal": "person"}}
+    return {"id": "bookings", "tools": {"cancel_many": {**ACTS, "arguments": schema, **rules}}}
+
+
+@pytest.mark.parametrize(
+    ("schema", "a_list"),
+    [
+        (takes(booking_ids=IDS), True),
+        (takes(booking_ids={**IDS, "type": ["array", "null"]}), True),
+        (takes(booking_ids={"anyOf": [IDS, {"type": "null"}]}), True),
+        (takes(booking_ids={"oneOf": [IDS, {"type": "null"}]}), True),
+        ({**takes(booking_ids={"$ref": "#/$defs/Ids"}), "$defs": {"Ids": IDS}}, True),
+        ({"allOf": [takes("reason"), takes(booking_ids=IDS)]}, True),
+        ({"type": "object", "additionalProperties": IDS}, True),
+        # a list of what is no id either, one record in an object, and a name that no call can have
+        (takes(booking_ids={"type": "array", "items": takes("booking_id")}), False),
+        (takes(booking_ids=takes("booking_id")), False),
+        ({**takes("booking_id"), "additionalProperties": False}, False),
+    ],
+)
+def test_a_rule_that_no_call_could_pass_does_not_load(schema, a_list):
+    with pytest.raises(ValueError) as no:
+        load_policy(at_the_tool(schema))
+    said = str(no.value)
+    assert "tools.cancel_many" in said and "'booking_ids' is never one id" in said
+    # the way out is named only where it is one
+    assert ("`touches: {<object>: booking_ids.*}`" in said) is a_list
+
+
+def test_the_way_out_that_the_error_names_works():
+    def let_through(*ids: str) -> bool:
+        return decide("cancel_many", {"booking_ids": [*ids]}).allowed
+
+    assert let_through("B-1", "B-2") and not let_through("B-1", "B-can")
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        None,  # nobody has said what it takes
+        takes("booking_id"),  # and what else a call may have is not known
+        takes("booking_ids"),
+        takes(booking_ids={}),
+        takes(booking_ids={"type": "integer"}),
+        takes(booking_ids={"type": ["string", "array"]}),
+        takes(booking_ids={"anyOf": [IDS, {"type": "string"}]}),
+        {"type": "object", "additionalProperties": False, "patternProperties": {"^booking": {}}},
+        {"$ref": "#"},
+    ],
+)
+def test_a_rule_that_some_call_could_pass_loads(schema):
+    assert load_policy(at_the_tool(schema))
+
+
+@pytest.mark.parametrize(
+    "rules",
+    [
+        {"tenant": {"fact": "bookings.{booking_ids}.company"}},
+        {"constraints": [{"arg": "seats", "op": "lte", "fact": "bookings.{booking_ids}.seats"}]},
+        {"constraints": [{"fact": "bookings.{booking_ids}.paid", "op": "eq", "value": False}]},
+        # asks a person each time, whatever the number is
+        {"escalate_when": [{"arg": "seats", "op": "gt", "fact": "rooms.{room}.{booking_ids}.seats"}]},
+        {
+            "approval": {
+                "action": "cancel",
+                "bind": ["booking_ids"],
+                "when": [{"arg": "seats", "op": "gt", "fact": "bookings.{booking_ids}.seats"}],
+            }
+        },
+    ],
+)
+def test_it_holds_for_every_rule_that_looks_a_record_up(rules):
+    form = takes("room", booking_ids=IDS, seats={"type": "integer"})
+    with pytest.raises(ValueError, match="'booking_ids' is never one id"):
+        load_policy(at_the_tool(form, **rules))
+    one = json.loads(json.dumps(rules).replace("booking_ids", "booking_id"))
+    assert load_policy(at_the_tool(takes("room", "booking_id", seats={"type": "integer"}), **one))
+
+
+def test_a_rule_about_the_entries_of_a_list_is_not_meant():
+    """`{entry:item}` is looked up for each of them."""
+    form = closed("booking_id", items={"type": "array", "items": closed("item")})
+    each = {"arg": "items", "op": "lte", "every": "price", "fact": "bookings.{booking_id}.{entry:item}.price"}
+    assert load_policy(at_the_tool(form, constraints=[each]))
+
+
+def test_an_object_is_not_bound_to_what_is_no_id():
+    form = takes(booking=takes("booking_id"), many={"type": "array", "items": IDS})
+    cancel = {**ACTS, "touches": {"booking": "booking"}, "arguments": form}
+    assert "never one id by its `arguments`: booking" in refused(tools={"cancel": cancel})
+    form["properties"]["pair"] = {"type": "array", "prefixItems": [{"type": "string"}] * 2, "items": False}
+    places = ["booking.booking_id", "many.*.*", "pair.*"]
+    bound = {**ACTS, "touches": {"booking": places}, "arguments": form}
+    assert load_policy(policy({"cancel": bound}))
+
+
+def test_no_call_has_an_id_where_there_never_is_one():
+    """A policy that worked must not be refused: the validator, which knows nothing of this, is asked."""
+    r = random.Random(73)
+    never = had_one = 0
+    for _ in range(1500):
+        whole = {"$defs": {"A": some_schema(r), "B": some_schema(r)}, "allOf": [some_schema(r)]}
+        cannot = {p for p in ("a", "b", "a.b", "b.*", "a.*.b") if not can_be_an_id(whole, p)}
+        never += len(cannot)
+        check = Draft202012Validator(whole)
+        for _ in range(12):
+            call = {n: some_value(r) for n in "abX" if r.random() < 0.6}
+            ids = {p for p in names_in(call) | {f"{x}.*" for x in names_in(call)} if "t" in found(call, p)}
+            try:
+                fits = bool(ids) and check.is_valid(call)
+            except RecursionError:
+                continue
+            had_one += fits
+            assert not (fits and ids & cannot), (whole, call)
+    assert never > 1000 and had_one > 1000
+
+
+def found(value: Any, path: str) -> list[Any]:
+    values = [value]
+    for name in path.split("."):
+        if name == "*":
+            values = [y for x in values if isinstance(x, list) for y in x]
+        else:
+            values = [x[name] for x in values if isinstance(x, dict) and name in x]
+    return [x for x in values if isinstance(x, str)]
+
+
+def test_a_schema_that_grows_without_end_is_not_followed():
+    twice = {f"d{i}": {"allOf": [{"$ref": f"#/$defs/d{i + 1}"}] * 2} for i in range(200)}
+    assert can_be_an_id({"$defs": twice, "properties": {"a": {"$ref": "#/$defs/d0"}}}, "a")
+    deep: dict[str, Any] = IDS
+    for _ in range(900):
+        deep = {"anyOf": [deep]}
+    assert can_be_an_id({"properties": {"a": deep}}, "a")
 
 
 # ----------------------------------------------------------------------------------------- the gateway
@@ -787,6 +937,27 @@ def test_with_pins_it_does_not_start(tmp_path, monkeypatch):
     server.pins["post_note"]["inputSchema"] = FORM
     with pytest.raises(ConfigError, match="'post_note' takes booking_id"):
         gw._says_what_it_touches()
+
+
+def test_what_a_server_says_of_a_list_is_a_warning(tmp_path, monkeypatch, caplog):
+    """A call is held to the policy's `arguments` and not to the server's, so one with an id could still go
+    out. That the rule never fits the tool is said, once the server's schema is known."""
+    rule = {"ownership": {"fact": "bookings.{booking_ids}.person", "principal": "person"}}
+    gw, _ = building(tmp_path, monkeypatch, "mcp", rules=old_way(cancel_many={**ACTS, **rule}))
+    server = gw.mcp["building"]
+    for schema, said in ((takes(booking_ids=IDS), 1), (takes("booking_ids"), 0), ({"properties": 3}, 0)):
+        caplog.clear()
+        server.pins = {t: {"name": t, "inputSchema": takes()} for t in TOOLS}
+        server.pins["cancel_many"]["inputSchema"] = schema
+        gw._says_what_is_never_found()
+        assert caplog.text.count("booking_ids is never one id") == said, schema
+    server.pins = None  # and nobody has asked the server yet
+    gw._says_what_is_never_found()
+    assert "never one id" not in caplog.text
+    # and it is said at the start
+    monkeypatch.setattr(type(server), "takes", lambda self, tool: takes(booking_ids=IDS))
+    building(tmp_path / "again", monkeypatch, "mcp", rules=old_way(cancel_many={**ACTS, **rule}))
+    assert "cancel_many: by what its server says, booking_ids is never one id" in caplog.text
 
 
 def test_a_gateway_from_before_it_says_nothing(tmp_path, monkeypatch):

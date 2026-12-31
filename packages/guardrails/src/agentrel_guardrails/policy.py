@@ -151,6 +151,47 @@ def open_places(schema: Mapping[str, Any] | None) -> list[str]:
     return sorted(look("", schema, {}))
 
 
+def can_be_an_id(schema: Mapping[str, Any] | None, path: str) -> bool:
+    """Whether a call that fits the schema can have one value at the path, by which a record can be looked up:
+    not a list or an object, and not a name that the schema has no room for. What cannot be told can be."""
+    left = 100  # parts that are looked at: one can lead to itself, and a server may have written the schema
+
+    def look(part: Any, path: tuple[str, ...]) -> bool:
+        nonlocal left
+        left -= 1
+        if part is False:
+            return False
+        if not isinstance(part, Mapping) or left < 0:
+            return True
+        ref = part.get("$ref")
+        # a value has to fit each of these, and one of the alternatives
+        return (
+            own(part, path)
+            and (not isinstance(ref, str) or look(_referred(schema, ref), path))
+            and all(look(x, path) for x in _several(part, "allOf"))
+            and all(
+                any(look(x, path) for x in either)
+                for word in ("anyOf", "oneOf")
+                if (either := _several(part, word))
+            )
+        )
+
+    def own(part: Mapping[str, Any], path: tuple[str, ...]) -> bool:
+        kinds, name = _kinds(part), path[0] if path else None
+        if name is None:
+            return not kinds or bool(kinds - {"array", "object", "null"})
+        if kinds and ("array" if name == "*" else "object") not in kinds:
+            return False
+        if name == "*":
+            return bool(_several(part, "prefixItems")) or look(part.get("items"), path[1:])
+        inside = part.get("properties")
+        if isinstance(inside, Mapping) and name in inside:
+            return look(inside[name], path[1:])
+        return bool(part.get("patternProperties")) or look(part.get("additionalProperties"), path[1:])
+
+    return look(schema, tuple(path.split(".")))
+
+
 def _there(path: str, known: set[str]) -> bool:
     """Whether a schema has the argument, or says nothing about what is inside the one that it is in."""
     while path not in known:
@@ -501,6 +542,29 @@ class ToolPolicy(_Strict):
             found |= {p for p in placeholders(fact) if not p.startswith(ENTRY[1:])}
         return found
 
+    def never_found(self, schema: Mapping[str, Any] | None) -> list[tuple[str, str]]:
+        """The facts that no call of this schema can say the record of, each with the argument: a list of
+        orders is not the order that `orders.{order_ids}.customer_id` asks for."""
+        return [
+            (fact, name)
+            for fact in sorted(self.facts())
+            for name in sorted(placeholders(fact))
+            if not name.startswith(ENTRY[1:]) and not can_be_an_id(schema, name)
+        ]
+
+    @model_validator(mode="after")
+    def _of_a_record_that_can_be_named(self) -> "ToolPolicy":
+        """Such a rule refuses each call, or asks a person each time, and looks like protection."""
+        for fact, name in self.never_found(self.arguments):
+            why = f"no call can say the record of {fact!r}: by `arguments`, {name!r} is never one id"
+            if can_be_an_id(self.arguments, f"{name}.*"):
+                why += (
+                    ". For each one of a list, write the rule at an object and bind the list to it: "
+                    f"`touches: {{<object>: {name}.*}}`"
+                )
+            raise ValueError(why)
+        return self
+
     def acts(self) -> bool:
         """Whether the tool changes something or sends something out, as far as the policy says."""
         return self.critical or bool({"changes_state", "external_comms"} & set(self.labels or []))
@@ -653,6 +717,11 @@ class GuardrailPolicy(_Strict):
                 raise ValueError(
                     f"tool {name!r}: `touches` names arguments that its `arguments` do not have like that "
                     f"(a list is `name.*`): {', '.join(wrong)}"
+                )
+            if never := sorted(p for p in bound if not can_be_an_id(t.arguments, p)):
+                raise ValueError(
+                    f"tool {name!r}: `touches` names what is never one id by its `arguments`: "
+                    f"{', '.join(never)}"
                 )
             if why := self.not_said(name, t.takes()):
                 raise ValueError(why)

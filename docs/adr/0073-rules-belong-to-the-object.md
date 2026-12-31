@@ -93,6 +93,8 @@ All tools of the example that touch an order have closed `arguments` now.
 | at the order, and this tool does not say what it touches | **0**, nothing starts | the error, 6 of 6 |
 | at the order, and the tool says `{}` | **0**, nothing starts or the call is refused | the error, or the refusal |
 
+**In an airline**, with reservations, it is the same: 39 of 39 calls of another customer, and 0 with the rule at the reservation ([report](../research/forgotten-rule-airline.md)).
+
 **With a real model** (`gpt-6-luna`), a customer asks for the address of another customer's order to be changed. If the model can look at the order first, it mostly does, is refused there and stops: the change was asked for in 1 of 24 conversations, and went through, since that tool had forgotten the rule. If it has no lookup, it always asks. Then the address was changed in 12 of 12 where the tool had forgotten the rule, and in 0 of 12 with the rule at the order.
 
 `tests/unit/test_objects.py`: a building where companies book rooms and lend badges, over HTTP and MCP. **53 faults were planted in the code, one at a time.** 49 were caught at once. Two showed lines that did nothing, which are gone, and two were caught after tests were added.
@@ -101,12 +103,28 @@ For the names that a schema does not know, 1,500 schemas were made at random, an
 
 A call through the gateway takes as long as before (1.1 ms, everything in one process). The decision itself takes 12 millionths of a second more.
 
+**With a real model that writes the policy**, forgetting did not happen: 0 of 40 with the rule at each tool, against our expectation of a quarter ([report](../research/policy-author.md)). It had the whole policy before it, where four tools show the rule. So this decision does not rest on such an author. The error at the object did help with a list of orders: 4 of 5 were right at the end, and 0 of 10 with the rule at the tool, where nothing right can be written and nobody said so.
+
+### A rule that no call can pass
+
+`ownership: {fact: "orders.{order_ids}.customer_id"}` loaded with a list of orders, and refused each call, also those of the right customer. It looks like protection and is a tool that nobody can use. The contradiction is in the policy itself: the rule looks a record up by one id, and the tool's `arguments` say that there is never one.
+
+**Such a policy does not load now.** This holds for every rule that looks a record up, and for what `touches` names. It goes by what the schema allows and not by names: a list, an object, or a name that a closed schema has no room for (`{order_ids[*]}`, a typing mistake). Where the entries of the list can be ids, the error says how a list is bound with `touches`. What the schema leaves open loads, as before.
+
+- **An error and not a warning**, unlike a name that the schema does not know. There the tool works, and here it does not. In the same measurement the error at the object was followed 5 of 5 times.
+- **An older policy with such a rule does not load any more.** With `ownership`, `tenant` or a constraint the tool refused each call (with `if_given`, each that had the argument). In `approval` and `escalate_when` it did work: a person was asked each time, whatever the amount.
+- **By an MCP server's schema it is a warning**, since a call is not held to that one, and only with pinned definitions, since otherwise it is not known at the start.
+
+To see that no policy is refused by mistake, 4,000 schemas were made at random, with half a million calls that a JSON schema validator accepts: "never one id" was said 10,147 times, and no call had one there. 24 faults were planted: 19 were caught at once, and five after tests were added. One check turned out to do nothing and is gone.
+
 ## What it does not do
 
 - **Forgetting does not end. It moves** from the rule to the line that says what a tool touches. The difference is what happens then: before, the tool worked for everybody, and now nothing starts.
 - **A tool that calls the order `ref` and says `touches: {}` is believed.** All 165 calls of another customer went through then, and nobody was warned. The schema does not say that `ref` is an order. `{}` is a sentence that somebody has to read.
 - **A tool with an open schema can be given a second order under a name that nobody looks at**, `Order_ID` beside `order_id`. The gateway names such tools and lets the call through. Only the policy's `arguments` count: what an MCP server says of its own schema is not something that the gateway holds a call to. A tool that says `touches: {}` is not named for it.
 - **If every tool forgets the rule, the warning is silent**, since no tool has it.
+- **An object has one id, in one argument.** That holds for our example and for τ²-bench. Of 377 tools of five public MCP servers it does not hold for [221](../research/mcp-objects.md): a GitHub issue is an owner, a repository and a number. The report has a proposal, which is not decided. Until then such a rule belongs at the tool, which can use all three. **Do not bind such a tool by the number alone**: issue 12 of one repository then passes for issue 12 of another.
+- **A tool that makes a new record touches none.** `book_reservation` says `touches: {}`, truthfully, and books in the name of a user. If the user is no object, [nobody asks whose name it is](../research/forgotten-rule-airline.md#the-tools-that-name-no-reservation), and nobody warns.
 - **What a tool reaches behind the call is not seen.** A comment on one issue can change another one. [OverReach](https://arxiv.org/abs/2612.04826) (2026) measures that: calls that were allowed, and showed or changed something outside the grant.
 - **It is as good as the lookup that says whose the record is**, as every rule about a fact.
 - **An MCP server's schema is known after its tools were listed**, or from the start with pins.

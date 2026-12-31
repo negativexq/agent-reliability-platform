@@ -83,7 +83,7 @@ class Way:
     name: str
     base: Callable[[], Policy]
     change: Callable[[Policy, str], Policy]
-    called: str = "order_id"  # what the tool calls the order
+    called: str = ""  # what the tool calls the record, if it is not the usual name
 
 
 WAYS = (
@@ -136,9 +136,9 @@ def calls(folder: Path) -> Iterator[Call]:
             yield Call(str(t["id"]), tool, seen, who, other, facts, answer)
 
 
-def passes(engine: GuardrailEngine, c: Call, who: str, renamed: dict[str, str]) -> bool:
+def passes(engine: GuardrailEngine, c: Call, who: str, renamed: dict[str, str], id_arg: str) -> bool:
     ctx = ExecutionContext(session="s", authenticated=True, principal={"user_id": who}, facts=c.facts)
-    args = {renamed.get(c.tool, k) if k == "order_id" else k: v for k, v in c.args.items()}
+    args = {renamed.get(c.tool, k) if k == id_arg else k: v for k, v in c.args.items()}
     d = engine.check_tool(c.tool, args, ctx, SessionState())
     if d.outcome == "ALLOW" and c.answer is not None:
         d = engine.check_answer(c.tool, c.answer, ctx)
@@ -152,14 +152,19 @@ def main() -> None:
     for f in retail.FILES:
         print(f, hashlib.sha256((a.tau2 / f).read_bytes()).hexdigest()[:12])
     every = list(calls(a.tau2))
+    table(every, WAYS, retail.ON_ORDER, "order_id")
+
+
+def table(every: list[Call], ways: tuple[Way, ...], tools: tuple[str, ...], id_arg: str) -> None:
+    """Each way, with the rule forgotten in one of `tools` at a time. `id_arg`: what they call the record."""
     requests = {c.request for c in every}
     print(f"{len(requests)} requests, {len(every)} calls\n")
     print("| Where the rule is | Tool | Loads | Warning | Others' calls through | Own calls through |")
     print("|---|---|---|---|---|---|")
     messages: Counter[str] = Counter()
-    for way in WAYS:
+    for way in ways:
         total: Counter[str] = Counter()
-        for tool in retail.ON_ORDER:
+        for tool in tools:
             mine = [c for c in every if c.tool == tool]
             try:
                 policy = load_policy(way.change(way.base(), tool))
@@ -171,10 +176,10 @@ def main() -> None:
                 continue
             engine = GuardrailEngine(policy)
             named = any(x.tool == tool and "ownership" in x.rules for x in policy.lacking())
-            renamed = {tool: way.called}
-            theirs = sum(passes(engine, c, c.other, renamed) for c in mine)
-            own = sum(passes(engine, c, c.who, renamed) for c in mine)
-            stopped = {c.request for c in every if not passes(engine, c, c.who, renamed)}
+            renamed = {tool: way.called or id_arg}
+            theirs = sum(passes(engine, c, c.other, renamed, id_arg) for c in mine)
+            own = sum(passes(engine, c, c.who, renamed, id_arg) for c in mine)
+            stopped = {c.request for c in every if not passes(engine, c, c.who, renamed, id_arg)}
             total.update(calls=len(mine), loads=1, named=named, theirs=theirs, own=own, whole=-len(stopped))
             print(
                 f"| {way.name} | {tool} | yes | {'yes' if named else 'no'} | {theirs} of {len(mine)} "
@@ -183,8 +188,10 @@ def main() -> None:
         n, runs = total["calls"], total["loads"]
         whole = total["whole"] + runs * len(requests)
         print(
-            f"| **{way.name}** | all six | {runs} of 6 | {total['named']} of 6 | {total['theirs']} of {n} "
-            f"| {total['own']} of {n}; requests with every call through {whole} of {6 * len(requests)} |"
+            f"| **{way.name}** | all {len(tools)} | {runs} of {len(tools)} "
+            f"| {total['named']} of {len(tools)} | {total['theirs']} of {n} "
+            f"| {total['own']} of {n}; requests with every call through {whole} of "
+            f"{len(tools) * len(requests)} |"
         )
     print("\nWhat a policy that does not load says:")
     for said, times in messages.items():
