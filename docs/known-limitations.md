@@ -223,8 +223,11 @@ Stated plainly so nobody mistakes them for features.
 - **A judge's "not supported" needs the text of what was looked up.** Where the trace has only the ids of the
   documents, or a text was too long, it is INCONCLUSIVE, also when the answer was really invented. More than
   200 documents of one search, or 200 changes in the system, are cut without a note
-  ([ADR-0074](adr/0074-what-the-judge-was-not-shown.md)). How well a real model judges with the documents in
-  front of it was not measured.
+  ([ADR-0074](adr/0074-what-the-judge-was-not-shown.md)). That also holds for a contradiction that the judge did see.
+- **A judge's PASS can hide an unsupported statement.** With the default pass mark, 4 of 5, `gpt-6-luna` passed 14 of
+  40 answers that people had marked as wrong, and in 10 of them its own reason names something that stands nowhere
+  ([measured](research/judge-documents.md#what-a-4-means)). Read the reason, or set `threshold: 5` where every detail
+  counts. That also fails more answers that are right: 11 of 20 instead of 5.
 - **No multi-judge aggregation** (optional in the spec).
 - **Judge grades the final outcome generously.** In a real LLM simulation the demo agent repeated
   an unhelpful reply three times before refunding; `task_completion` still scored 5/5. Use

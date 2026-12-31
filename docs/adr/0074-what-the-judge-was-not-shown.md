@@ -73,7 +73,7 @@ Without a model that costs money. The judge in these tests is a few lines of cod
 - 18,000 random tasks give the same prompt as before on `judge-v1`, `judge-v2` and `judge-v3`.
 - A prompt with 200 long documents takes 56 ms to build.
 
-**Not measured:** how well a real model judges with the documents in front of it. That is what a calibration is for.
+**With a real model** (the same day, [report](../research/judge-documents.md)), on answers that people had labelled: 0 of 10 supported answers pass without the documents, 15 of 20 with them. The judge said yes to 0 of 30 whose documents it had not seen, so "a PASS stands" holds. Two things came out that this decision does not solve. 14 of 40 wrong answers pass, most of them with a 4 of 5 and a reason that names what is unsupported. And a plain contradiction gives no verdict when another document is missing: 5 of 5.
 
 ## What we did not do
 

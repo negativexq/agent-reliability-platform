@@ -108,6 +108,11 @@ assertions:
     required: false
 ```
 
+**What a pass means for `groundedness`.** The default pass mark is 4 of 5, and a model gives 4 for "nearly everything is
+supported". In [a measurement](../research/judge-documents.md#what-a-4-means) every 4 came with a statement that the judge
+itself found unsupported. Use `threshold: 5` where every detail counts, such as amounts, dates and rights. It fails more right
+answers too, so calibrate it.
+
 Result evidence records judge slug and version, digest, provider host, model, prompt and
 rubric version, raw score, rationale, quotes with `verified` flags, tokens, cost (or
 unknown), latency and attempts. The stored `score` is normalised to 0–1.
