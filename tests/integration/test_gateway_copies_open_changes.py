@@ -16,6 +16,7 @@ from agentrel_gateway.remembered import Remembered, StateUnavailable
 from agentrel_guardrails import load_policy
 
 from tests.conftest import DB_OK, TEST_DB
+from tests.support.waits import WAIT_S, soon
 from tests.unit.parcels import KEY
 from tests.unit.test_gateway import run
 from tests.unit.test_gateway_office_races import DAY, Desk, Office
@@ -93,7 +94,7 @@ def held(office: Office, iban: str) -> asyncio.Event:
 
     async def slow(request: httpx.Request) -> httpx.Response:
         if iban.encode() in await request.aread():
-            await go.wait()
+            await soon(go.wait())
         return await use(request)
 
     office.handle_async_request = slow  # type: ignore[method-assign]
@@ -408,7 +409,7 @@ def _opens(folder: str, start: Any, i: int, locked: bool) -> None:
         if not locked:
             shared.locked = lambda *_: contextlib.nullcontext()  # type: ignore[method-assign]
         changes = InFolder(shared, b"k" * 32)
-        start.wait()
+        assert start.wait(WAIT_S)
         for n in range(60):
             await changes.open(Change(f"{i}-{n}", "one place", str(i), time.time()), time.time() + 60)
 

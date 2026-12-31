@@ -109,6 +109,7 @@ def test_a_rule_at_the_object_makes_the_cases_and_mutants_of_a_rule_at_the_tool(
     policy = yaml.safe_load((ROOT / "examples/customer-service/src/cs_demo/guardrails.yaml").read_text())
     del policy["objects"]
     for t in policy["tools"].values():
+        t.pop("touches_nothing", None)
         if t.pop("touches") and "answer" not in t:
             t["tenant"] = {"fact": "orders.{order_id}.tenant_id"}
             t["ownership"] = {"fact": "orders.{order_id}.customer_id"}

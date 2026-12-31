@@ -12,6 +12,7 @@ from agentrel_cli.client import ApiError
 from sqlalchemy import text
 
 from tests.conftest import ADMIN, REVIEWER, api_for
+from tests.support.waits import WAIT_S
 
 pytestmark = pytest.mark.integration
 
@@ -309,7 +310,7 @@ def test_many_at_once_are_one_after_the_other(client, api, office, monkeypatch):
     asked = [report(api, i) for i in range(8)]
     with get_engine().begin() as c:
         c.execute(text("UPDATE approval_requests SET created_at = created_at - interval '1 hour'"))
-    gate, failed, noted = threading.Barrier(8), [], pace.note
+    gate, failed, noted = threading.Barrier(8, timeout=WAIT_S), [], pace.note
 
     def slowly(*args):  # so that they meet, whatever the machine does
         noted(*args)

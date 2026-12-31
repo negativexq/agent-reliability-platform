@@ -9,6 +9,7 @@ from agentrel_api.core.fair_use import SENT_BY_MACHINES, FairUse
 from starlette.responses import PlainTextResponse
 
 from tests.conftest import ADMIN, REVIEWER
+from tests.support.waits import soon
 
 pytestmark = pytest.mark.integration
 
@@ -28,7 +29,7 @@ class Slow:
         try:
             if who.endswith("breaks"):
                 raise RuntimeError("the handler broke")
-            await self.go.wait()
+            await soon(self.go.wait())
             await PlainTextResponse("ok", 401 if who.endswith("made-up") else 200)(scope, receive, send)
         finally:
             self.now[who] -= 1

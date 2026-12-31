@@ -15,6 +15,7 @@ from sqlalchemy import func, select, update
 
 from tests.conftest import api_for
 from tests.integration.test_agents_share_a_trace import CALL, REFUND, ROOT, register, send, span
+from tests.support.waits import WAIT_S
 
 pytestmark = pytest.mark.integration
 
@@ -295,7 +296,7 @@ def test_two_new_models_at_once_are_one_finding(api, client, worker, tried):
     from agentrel_api.workers.queue import ClaimedJob
 
     trace = seen(client, worker, (ALIAS, OLD))
-    start = threading.Barrier(4)
+    start = threading.Barrier(4, timeout=WAIT_S)
     errors = []
 
     def look(name):

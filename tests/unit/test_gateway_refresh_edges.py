@@ -11,6 +11,7 @@ from agentrel_gateway.service import _trusted
 from cs_demo import backend as cs_backend
 from cs_demo.gateway_hooks import observe
 
+from tests.support.waits import soon
 from tests.unit.test_gateway import CONFIG, call, receipts, reset, run
 from tests.unit.test_gateway_mcp import agent, env, helpdesk, make  # noqa: F401 - fixtures
 from tests.unit.test_gateway_refresh import (
@@ -60,7 +61,7 @@ async def test_two_refunds_at_once_are_the_gap_the_backend_has_to_close(env):  #
             async def handle_async_request(self, request, inner=inner, both_read=both_read):
                 r = await inner.handle_async_request(request)
                 if request.url.path == "/tools/orders/ORD-100":
-                    await both_read.wait()
+                    await soon(both_read.wait())
                 return r
 
         gw.upstream_transport.inner = Together()
@@ -84,7 +85,7 @@ async def test_an_agent_that_hangs_up_leaves_the_session_as_it_was(env):  # noqa
     before = json.dumps(session.facts)
     gw.upstream_transport.inner = Slow()
     task = asyncio.create_task(call(gw, "edge-4", "execute_refund", refund()))
-    await waiting.wait()
+    await soon(waiting.wait())
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task

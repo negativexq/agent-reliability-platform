@@ -147,6 +147,22 @@ def test_a_tool_that_lacks_the_rule_others_have_has_a_line_too(admin_page, gatew
     assert fits(page)
     shot(page, "told-by-less-phone")
     page.set_viewport_size(DESK)
+    why = "opens a ticket for whoever is on duty, and takes no number of an order or of a shipment"
+    ticket = {"tool": "escalate_to_human", "why": why}
+    silent = [{"tool": t} for t in ("change_address_by_ref", "book_for_somebody")]
+    line = "the policy says that these name no record, and not why: change_address_by_ref, book_for_somebody"
+    says(touches_nothing=[*silent, ticket])
+    expect(page.get_by_text(line, exact=True)).to_be_visible()
+    expect(page.get_by_text(f"escalate_to_human names no record, by the policy: {why}")).to_be_visible()
+    expect(fine).to_have_count(0)
+    shot(page, "touches-nothing")
+    page.set_viewport_size(PHONE)
+    assert fits(page)
+    shot(page, "touches-nothing-phone")
+    page.set_viewport_size(DESK)
+    says(touches_nothing=[ticket])  # a reason is shown, and is nothing to be warned of
+    expect(page.get_by_text(why)).to_be_visible()
+    expect(fine).to_be_visible()
     says(not_closed=[])
     expect(fine).to_be_visible()
     says(lacking=[])

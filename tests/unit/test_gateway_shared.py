@@ -19,6 +19,7 @@ from agentrel_guardrails import SessionState, load_policy
 from agentrel_guardrails import receipts as rc
 
 import tests.unit.test_gateway_proof as dpop
+from tests.support.waits import WAIT_S
 from tests.unit.test_gateway import call, receipts, reset, run
 from tests.unit.test_gateway_mcp import env, helpdesk, make  # noqa: F401 - fixtures
 
@@ -121,7 +122,7 @@ def _pay(folder: str, sid: str, start, results, locked: bool) -> None:
 
 
 def _race(tmp_path, locked: bool) -> list[int]:
-    start, results = fork.Barrier(4), fork.Queue()
+    start, results = fork.Barrier(4, timeout=WAIT_S), fork.Queue()
     ps = [fork.Process(target=_pay, args=(str(tmp_path), "s", start, results, locked)) for _ in range(4)]
     for p in ps:
         p.start()
@@ -152,7 +153,7 @@ def _count(folder: str, start, results, locked: bool, i: int) -> None:
 
 
 def _counted_by_four(tmp_path, locked: bool) -> Decimal:
-    start, results = fork.Barrier(4), fork.Queue()
+    start, results = fork.Barrier(4, timeout=WAIT_S), fork.Queue()
     ps = [fork.Process(target=_count, args=(str(tmp_path), start, results, locked, i)) for i in range(4)]
     for p in ps:
         p.start()
@@ -304,12 +305,12 @@ async def test_a_checkpoint_says_which_folder_the_sessions_are_in(pair, env):  #
 def _names(folder, together, out):
     token = rem.secrets.token_hex
     rem.secrets.token_hex = lambda n: (time.sleep(0.2), token(n))[1]  # between the look and the write
-    together.wait(30)
+    together.wait()
     out.put(Remembered(folder, load_policy(json.dumps(POLICY)), 60, shared=True).folder())
 
 
 def test_gateways_that_start_together_give_the_folder_one_id(tmp_path):
-    together, out = fork.Barrier(6), fork.Queue()
+    together, out = fork.Barrier(6, timeout=WAIT_S), fork.Queue()
     started = [fork.Process(target=_names, args=(tmp_path, together, out)) for _ in range(6)]
     for p in started:
         p.start()

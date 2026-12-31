@@ -9,6 +9,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from agentrel_cli.client import ApiError
 
+from tests.support.waits import WAIT_S
+
 pytestmark = pytest.mark.integration
 
 T0 = datetime.now(UTC) - timedelta(hours=1)
@@ -96,7 +98,7 @@ def test_a_read_can_name_its_revision(api):
 def test_concurrent_ingests_of_one_trace_take_revisions_in_turn(client, api):
     tid = secrets.token_hex(16)
     errors: list[BaseException] = []
-    start = threading.Barrier(8)
+    start = threading.Barrier(8, timeout=WAIT_S)
 
     def send(i):
         try:
@@ -124,7 +126,7 @@ def test_concurrent_ingests_of_one_trace_take_revisions_in_turn(client, api):
 def _together(*batches):
     """Send the batches at the same moment, one thread each; the errors they raised."""
     errors: list[BaseException] = []
-    start = threading.Barrier(len(batches))
+    start = threading.Barrier(len(batches), timeout=WAIT_S)
 
     def send(fn):
         try:

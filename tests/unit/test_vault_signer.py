@@ -24,6 +24,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption,
 from cryptography.x509.oid import NameOID
 
 from tests.support.vault import FakeVault
+from tests.support.waits import soon
 from tests.unit.test_gateway import AUTH, CONFIG, call, reset, run
 from tests.unit.test_gateway_accepted import Bank, later
 from tests.unit.test_gateway_already_done import with_status
@@ -359,7 +360,7 @@ def all_under_way(gw, n: int) -> None:
 
     class Together(httpx.AsyncBaseTransport):
         async def handle_async_request(self, request):
-            await out.wait()
+            await soon(out.wait())
             return await inner.handle_async_request(request)
 
     gw.upstream_transport.inner = Together()

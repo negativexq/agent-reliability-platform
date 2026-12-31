@@ -192,7 +192,9 @@ tools:
   swap_orders:    {touches: {order: [from_id, to_id]}, ...}
   cancel_orders:  {touches: {order: "order_ids.*"}, ...}        # each one of a list
   move_items:     {touches: {order: "items.*.order_id"}, ...}   # or of its entries
-  send_email:     {touches: {}, ...}                            # none
+  send_email:                                                   # none, and why
+    touches: {}
+    touches_nothing: "writes to an address, and names no order"
 ```
 
 With `objects`, every tool has to say what it touches. Otherwise the policy does not load, and the error names the tool.
@@ -206,7 +208,7 @@ With `objects`, every tool has to say what it touches. Otherwise the policy does
 - **A tool that finds the record** has an [`answer`](#whose-record-came-back) instead, as before. Only that can stand in for the check before the call, and only for what it asks.
 - **Close the `arguments` of these tools** with `additionalProperties: false`, also those of an object inside them. Beside `order_id` a call could otherwise have an `Order_ID` that no rule looks at. The gateway [names the tools](tool-receipts.md#tools-that-nobody-asks-whose-record-it-is) where that is possible, and lets the call through.
 - **`args` can be `[]`** for a name that means different things, such as `id`. Then a tool that says `{}` by mistake is not noticed.
-- **Read `{}` as a sentence somebody wrote.** A tool that calls the order `ref` and says `{}` is believed.
+- **Say why with `touches_nothing`** if a tool with `{}` changes something, sends something out or reads private data. A tool that calls the order `ref` and says `{}` is believed, and so is one that books in another person's name. Without a reason the policy loads, and the gateway [names the tool](tool-receipts.md#tools-that-nobody-asks-whose-record-it-is). The reason is shown on its page and checked by nobody: write what the tool does take.
 
 ### A record that takes several arguments
 

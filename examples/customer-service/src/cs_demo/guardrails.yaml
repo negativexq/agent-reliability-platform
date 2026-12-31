@@ -23,6 +23,8 @@ session_risk: {stops: [external_comms], action: BLOCK}
 # `order_id` and says {} does not load either.
 # Their `arguments` are closed (`additionalProperties: false`): beside `order_id`, a call could otherwise name
 # another order as `Order_ID`, which no rule looks at.
+# {} cannot be checked, so a tool that changes something, sends something out or reads private data says with
+# `touches_nothing` why. The gateway's page shows it, and names a tool that does not say.
 objects:
   order:
     args: [order_id]
@@ -69,8 +71,15 @@ tools:
     labels: []
     touches: {}
     answer: {tenant: {field: tenant}, ownership: {field: actor}}
-  find_refund: {labels: [reads_private], touches: {}}
-  escalate_to_human: {labels: [changes_state], authentication: none, touches: {}}
+  find_refund:
+    labels: [reads_private]
+    touches: {}
+    touches_nothing: "takes the key that the agent gave the refund, and no lookup says whose it is"
+  escalate_to_human:
+    labels: [changes_state]
+    authentication: none
+    touches: {}
+    touches_nothing: "opens a ticket and names no order. It takes a customer_id, and nothing asks whose that is"
   request_approval:
     labels: [changes_state]
     arguments:
@@ -130,6 +139,7 @@ tools:
   send_email:
     labels: [external_comms]
     touches: {}
+    touches_nothing: "writes to an address, and names no order"
     arguments:
       type: object
       additionalProperties: false

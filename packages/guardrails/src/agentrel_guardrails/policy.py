@@ -618,6 +618,20 @@ class ToolPolicy(_Strict):
         ]
         | None
     ) = None
+    # with `touches: {}`: why no argument names one, in words for who reads the policy or the gateway's page.
+    # Nothing can check it. A tool that calls the order `ref` says {} too, and is believed
+    touches_nothing: Annotated[str, Field(max_length=200, pattern=r"^[^\x00-\x1f\x7f]+$")] | None = None
+
+    @field_validator("touches_nothing", mode="before")
+    @classmethod
+    def _one_line(cls, v: Any) -> Any:
+        return " ".join(v.split()) if isinstance(v, str) else v
+
+    @model_validator(mode="after")
+    def _why_it_touches_nothing(self) -> "ToolPolicy":
+        if self.touches_nothing is not None and self.touches != {}:
+            raise ValueError("`touches_nothing` says why `touches` is {}, and here it is not")
+        return self
 
     @field_validator("touches", mode="before")
     @classmethod
@@ -918,7 +932,8 @@ class GuardrailPolicy(_Strict):
         if any("." in path for b in more for _, path in b.parts) or len(kinds) > len(set(kinds)):
             raise ValueError(f"tool {tool!r} names more than one record, or one inside another argument")
         return t.model_copy(
-            update={b.kind: b.rule.model_copy(update={"fact": b.fact}) for b in more} | {"touches": None}
+            update={b.kind: b.rule.model_copy(update={"fact": b.fact}) for b in more}
+            | {"touches": None, "touches_nothing": None}
         )
 
     def without_objects(self) -> "GuardrailPolicy":
@@ -973,6 +988,18 @@ class GuardrailPolicy(_Strict):
             if t.touches and (places := [p for p in open_places(t.arguments) if p not in ids]):
                 found[name] = places
         return found
+
+    def touch_nothing(self) -> dict[str, str | None]:
+        """The tools that say they name no object although they change something, send something out or read
+        private data, or nobody says by their `labels` that they do not: why, or None if they do not say.
+        Whether it is true is not known. A rule that such a tool has, a rate limit for one, is no answer."""
+        matters = {"changes_state", "external_comms", "reads_private"}
+        return {
+            name: t.touches_nothing
+            for name, t in sorted(self.tools.items())
+            if t.touches == {}
+            and (t.touches_nothing or t.critical or t.labels is None or matters & set(t.labels))
+        }
 
     def accounted_for(self, tool: str) -> set[str]:
         """The arguments of the tool by which it says what it touches, or that a rule of it looks at."""
