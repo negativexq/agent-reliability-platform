@@ -55,6 +55,7 @@ class Item:
     spans: tuple[dict[str, Any], ...]
     way: str
     marked: tuple[str, ...] = ()
+    state: dict[str, Any] | None = None  # of the system, the same before and after the run
 
 
 def search(documents: list[dict[str, Any]] | None, n: int = 1, **more: Any) -> dict[str, Any]:
@@ -178,8 +179,8 @@ class Budget:
         self.limit, self.used, self.held = limit, 0, 0
 
     def take(self, characters: int) -> int | None:
-        # a token has more than two characters on average; an answer may have 4,800; a judge may ask twice
-        most = 2 * (characters // 2 + 4_800)
+        # a token has more than two characters on average; an answer may have 5,200; a judge may ask twice
+        most = 2 * (characters // 2 + 5_200)
         if self.used + self.held + most > self.limit:
             return None
         self.held += most
@@ -196,13 +197,19 @@ def stand_in(request: httpx.Request) -> httpx.Response:
     talk, _, evidence = said.split("CONVERSATION", 1)[1].partition("\n\n")
     answer = json.loads(talk.splitlines()[-1])["text"]
     good = all(re.search(rf"\b{n}\b", evidence) for n in re.findall(r"\d+", answer))
-    verdict = {"score": 5 if good else 1, "rationale": "stand-in", "evidence": [{"turn": 0, "quote": answer}]}
+    named = {"turn": 0, "statement": answer, "finding": "not_in_evidence", "evidence_quote": ""}
+    verdict = {
+        "unsupported": [] if good else [named],  # since judge-v5, and nothing to an older prompt
+        "score": 5 if good else 1,
+        "rationale": "stand-in",
+        "evidence": [{"turn": 0, "quote": answer}],
+    }
     usage = {"prompt_tokens": len(said) // 4, "completion_tokens": 50}
     choice = {"message": {"content": json.dumps(verdict)}}
     return httpx.Response(200, json={"model": "stand-in", "choices": [choice], "usage": usage})
 
 
-async def judge(item: Item, budget: Budget) -> dict[str, Any]:
+async def judge(item: Item, budget: Budget, prompt: str = "judge-v4") -> dict[str, Any]:
     spec = providers.ProviderSpec(
         slug="openai",
         kind="openai_compatible",
@@ -213,14 +220,21 @@ async def judge(item: Item, budget: Budget) -> dict[str, Any]:
         reasoning_effort=EFFORT,
         request_style="reasoning",
     )
-    prompt = WAYS[item.way][0] if item.way in WAYS else "judge-v4"
     cfg = JudgeDefinition(slug="docs", name="Docs", provider="openai", prompt_version=prompt)
     snap = JudgeSnapshot("docs", 1, "local", "local", cfg.model_dump(), spec)
     context = EvaluationContext(
-        trace_id="t", spans=list(item.spans), capabilities={}, inputs=[item.question], outputs=[item.answer]
+        trace_id="t",
+        spans=list(item.spans),
+        capabilities={},
+        inputs=[item.question],
+        outputs=[item.answer],
+        state_before=item.state,
+        state_after=item.state,
     )
     shown = min(sum(len(json.dumps(s)) for s in item.spans), 24_000)
-    held = budget.take(4_000 + len(item.question) + len(item.answer) + shown)
+    size = 6_000 + len(item.question) + len(item.answer) + shown
+    while (held := budget.take(size)) is None and budget.held:  # what others hold comes back
+        await asyncio.sleep(0.5)
     if held is None:
         return {"status": "no tokens left"}
     services = LlmServices(judges={"docs": snap}, default_judge="docs")
@@ -234,6 +248,7 @@ async def judge(item: Item, budget: Budget) -> dict[str, Any]:
         "score": r.evidence.get("score"),
         "reason": r.reason,
         "not_shown": r.evidence.get("not_shown"),
+        "unsupported": r.evidence.get("unsupported"),
         "model": r.evidence.get("model"),
         "tokens": spent,
     }
@@ -249,7 +264,18 @@ def table(items: list[Item], got: list[dict[str, Any]]) -> dict[str, Any]:
     return {k: dict(v) for k, v in out.items()}
 
 
-async def main() -> None:
+def write(out: Path, items: list[Item], got: list[dict[str, Any]]) -> None:
+    order = sorted(range(len(items)), key=lambda i: (items[i].way, items[i].kind, items[i].name))
+    with out.open("w") as f:
+        for i in order:
+            item, v = items[i], got[i]
+            f.write(
+                f"## {item.way} | {item.kind} | {item.name}\n\nQ: {item.question}\n\nA: {item.answer}\n\n"
+            )
+            f.write(f"Marked by people: {list(item.marked)}\n\n{json.dumps(v, ensure_ascii=False)}\n\n")
+
+
+def arguments() -> argparse.Namespace:
     p = argparse.ArgumentParser()
     p.add_argument("--data", type=Path, required=True)
     p.add_argument("--stand-in", action="store_true")
@@ -265,7 +291,11 @@ async def main() -> None:
     else:
         os.environ["AGENTREL_SECRET_PERF_LLM"] = key
     os.environ["AGENTREL_ALLOWED_MODEL_HOSTS"] = urlsplit(API).hostname or ""
+    return a
 
+
+async def main() -> None:
+    a = arguments()
     items = [*ragtruth(a.data), *edges()]
     # shuffled, so that a limit that is reached does not take one kind alone
     random.Random(SEED).shuffle(items)  # noqa: S311
@@ -274,17 +304,11 @@ async def main() -> None:
 
     async def one(i: int) -> None:
         async with gate:
-            got[i] = await judge(items[i], budget)
+            got[i] = await judge(items[i], budget, WAYS.get(items[i].way, ("judge-v4",))[0])
 
     await asyncio.gather(*(one(i) for i in range(len(items))))
+    write(a.out, items, got)
     order = sorted(range(len(items)), key=lambda i: (items[i].way, items[i].kind, items[i].name))
-    with a.out.open("w") as f:
-        for i in order:
-            item, v = items[i], got[i]
-            f.write(
-                f"## {item.way} | {item.kind} | {item.name}\n\nQ: {item.question}\n\nA: {item.answer}\n\n"
-            )
-            f.write(f"Marked by people: {list(item.marked)}\n\n{json.dumps(v, ensure_ascii=False)}\n\n")
     result = table([items[i] for i in order], [got[i] for i in order])
     print(json.dumps(result, indent=1, ensure_ascii=False))
     print(json.dumps({"judged": len(items), "tokens": budget.used, "limit": a.max_tokens}))
