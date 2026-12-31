@@ -425,6 +425,14 @@ class ToldByLess(_Strict):
     tools: _ToolNames
 
 
+class TouchesNothing(_Strict):
+    """A tool that by the policy names no object. `why`: what the policy says about it. Left out if it
+    says nothing."""
+
+    tool: Short
+    why: Annotated[str, Field(min_length=1, max_length=200)] | None = None
+
+
 class NobodyAsks(_Strict):
     """The tools that take an argument by which other tools are asked whose record it is, and that are not
     asked themselves (ADR-0073)."""
@@ -436,6 +444,9 @@ class NobodyAsks(_Strict):
     not_closed: Annotated[list[NotClosed], Field(max_length=200)] | None = None
     # Left out when there are none: a platform from before it refuses the field
     told_by_less: Annotated[list[ToldByLess], Field(max_length=50)] | None = None
+    touches_nothing: Annotated[list[TouchesNothing], Field(max_length=200)] | None = (
+        None  # the same goes for it
+    )
 
 
 class Checkpoint(_Strict):

@@ -91,6 +91,10 @@ def test_the_tools_that_lack_a_rule_others_have_are_kept_too(prod):
     }
     _says(prod, NONE, nobody_asks=less)
     assert shown() == less
+    named = [{"tool": "send_email"}, {"tool": "open_ticket", "why": "it opens one"}]
+    said = {**less, "touches_nothing": named}
+    _says(prod, NONE, nobody_asks=said)
+    assert shown() == said
     none = {"lacking": [], "not_known": [], "not_closed": []}
     _says(prod, nobody_asks=none)
     assert shown() == none
@@ -158,7 +162,11 @@ def test_what_the_demo_gateway_itself_says(api, worker, router):
     asyncio.run(report())
     chain = api.get(f"/gateways/{reg['id']}")["chain"]
     said = chain["work_not_shown"]
-    assert chain["nobody_asks"] == {"lacking": [], "not_known": [], "not_closed": []}
+    asks = chain["nobody_asks"]
+    # the policy says why of each tool that names no order
+    whys = {x["tool"]: x["why"] for x in asks.pop("touches_nothing")}
+    assert set(whys) == {"escalate_to_human", "find_refund", "send_email"} and all(whys.values())
+    assert asks == {"lacking": [], "not_known": [], "not_closed": []}
     assert "lookup_order" not in said["tools"] and "cancel_order" in said["tools"]
     out = _simulate(api, run)[1]
     assert out["status"] == "FAIL" and out["evidence"]["said_by"] == ["cs-gateway"]

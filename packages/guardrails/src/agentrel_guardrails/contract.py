@@ -1201,6 +1201,7 @@ def mutants(ld: Loaded) -> list[tuple[str, GuardrailPolicy]]:
         del base["objects"]
         for t in base["tools"].values():
             del t["touches"]
+            t.pop("touches_nothing", None)
         for tool in ld.contract.tools:
             for b in ld.policy.bound(tool):
                 base["tools"][tool][b.kind] = getattr(ld.tool(tool), b.kind).model_dump(mode="json")

@@ -662,6 +662,13 @@ class ToolGateway:
                 less.object,
                 ", ".join(less.tools),
             )
+        if unsaid := [tool for tool, why in self.touch_nothing() if why is None]:
+            log.warning(
+                "%s: the policy says `touches: {}`, that no argument names one of its `objects`, and not "
+                "why. A tool that has another name for it says the same. Look at each, and write "
+                "`touches_nothing: <why>` beside it, or what it touches",
+                ", ".join(unsaid),
+            )
         self.observer = _load_observer(config.observer)
         self.boundary = BoundaryCheck(self, config.boundary) if config.boundary else None
         self.probe_token = resolve(config.boundary.token) if config.boundary else None
@@ -942,6 +949,10 @@ class ToolGateway:
                         tools.add(source.tool)
         return [ByLess(kind, *(tuple(sorted(x)) for x in both)) for kind, both in sorted(found.items())]
 
+    def touch_nothing(self) -> list[tuple[str, str | None]]:
+        """The tools that say they name none of the policy's objects, each with why, or None."""
+        return [x for x in self.engine.policy.touch_nothing().items() if self._spec(x[0]) is not None]
+
     def nobody_asks(self) -> dict[str, Any]:
         """`receipts.NobodyAsks`."""
         policy, lacking = self.engine.policy, self.lacking()
@@ -968,7 +979,8 @@ class ToolGateway:
             }
             for x in self.told_by_less()
         ]
-        return out | ({"told_by_less": less} if less else {})
+        none = [{"tool": tool} | ({"why": why} if why else {}) for tool, why in self.touch_nothing()]
+        return out | ({"told_by_less": less} if less else {}) | ({"touches_nothing": none} if none else {})
 
     def _says_what_it_touches(self) -> None:
         """The policy knows only the arguments it names itself. A route's path, and an MCP tool that a person

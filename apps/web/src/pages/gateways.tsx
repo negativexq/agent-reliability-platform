@@ -87,6 +87,8 @@ function NoRule({ w, started }: { w: any; started: boolean }) {
 function NobodyAsks({ w, started }: { w: any; started: boolean }) {
   if (!w) return <span className="text-muted">{started ? "it does not say: a gateway from before this check" : "not known yet: the gateway has not started sending"}</span>;
   const name = (n: string) => <span className="mono [overflow-wrap:anywhere]">{n}</span>;
+  const none: any[] = w.touches_nothing ?? [];
+  const unsaid = none.filter((x) => !x.why).map((x) => x.tool);
   return (
     <div className="space-y-0.5">
       {w.lacking.map((x: any) => (
@@ -99,7 +101,11 @@ function NobodyAsks({ w, started }: { w: any; started: boolean }) {
       {w.told_by_less?.map((x: any) => (
         <div key={x.object} className="text-warn">{name(x.object)} is told without {name(x.beside.join(", "))}, which {name(x.tools.join(", "))} cannot be called without: one with the same name elsewhere may pass for it</div>
       ))}
-      {w.lacking.length + w.not_known.length + (w.not_closed?.length ?? 0) + (w.told_by_less?.length ?? 0) === 0 && <span className="text-pass">no tool is without a rule that others have for the same argument</span>}
+      {unsaid.length > 0 && <div className="text-warn">the policy says that these name no record, and not why: {name(unsaid.join(", "))}</div>}
+      {none.filter((x) => x.why).map((x) => (
+        <div key={x.tool} className="text-muted [overflow-wrap:anywhere]">{name(x.tool)} names no record, by the policy: {x.why}</div>
+      ))}
+      {w.lacking.length + w.not_known.length + (w.not_closed?.length ?? 0) + (w.told_by_less?.length ?? 0) + unsaid.length === 0 && <span className="text-pass">no tool is without a rule that others have for the same argument</span>}
     </div>
   );
 }

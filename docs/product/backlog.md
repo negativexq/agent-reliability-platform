@@ -250,6 +250,8 @@ Sessions/SSO, retention, load tests, backup/restore, on-prem guide.
 - [x] The same in an airline: 39 of 39 and 0 of 39. A tool that makes a new record names none, and needs the user as an object ([report](../research/forgotten-rule-airline.md))
 - [x] Counted on five public MCP servers: 221 of 377 tools name a record by several arguments, which `objects` could not say ([report](../research/mcp-objects.md))
 - [x] An object of several parts, `id: [owner, repo, issue_number]`: 180 of the 221 can be tied now, and an object tied by one of its parts is warned of ([ADR-0073](../adr/0073-rules-belong-to-the-object.md#an-object-of-several-parts))
+- [x] A tool that says `touches: {}` says why, and one that does not is named, also if it has a rate limit ([ADR-0073](../adr/0073-rules-belong-to-the-object.md#touches--says-why))
+- [ ] To be decided: `escalate_to_human` of the example takes a `customer_id`, and nothing asks whose that is
 - [x] Does a real model forget the rule when it adds a tool? No, 0 of 40, also at the tool ([report](../research/policy-author.md))
 - [x] A rule at the tool that looks up a record under a list (`orders.{order_ids}.customer_id`) loaded and refused every call ([10 of 10](../research/policy-author.md#what-the-place-of-the-rule-did-change-a-list)). It does not load any more ([ADR-0073](../adr/0073-rules-belong-to-the-object.md#a-rule-that-no-call-can-pass))
 - [ ] To be decided: the warning "any good answer counts as done work" names all tools, and a model took it for a question about its own work ([report](../research/policy-author.md#the-warning-in-b-was-not-tested))

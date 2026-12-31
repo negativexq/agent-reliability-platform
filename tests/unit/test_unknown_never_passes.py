@@ -746,7 +746,8 @@ def test_every_control_of_a_tool_has_a_case():
     # `critical` adds a token, it refuses nothing; `labels` say what a tool does, for `session_risk`
     # `answer` looks at what came back, not at the call: tests/unit/test_answer_rule.py
     # `touches` is one half of a rule, its other half is in `objects`: tests/unit/test_objects.py
-    described = {"description", "critical", "labels", "answer", "touches"}
+    # `touches_nothing` is a sentence for a person: tests/unit/test_touches_nothing.py
+    described = {"description", "critical", "labels", "answer", "touches", "touches_nothing"}
     fields = set(guardrail_policy.ToolPolicy.model_fields) - described
     assert fields - {g.split()[0] for g in GUARDS} == set()
 

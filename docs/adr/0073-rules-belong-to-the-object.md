@@ -136,6 +136,28 @@ tools:
 
 **Tried** (`tests/unit/test_objects_of_several_parts.py`): an issue tracker over HTTP and MCP, where `acme/web` 1 is the caller's and `acme/api` 1 is not. Which records a call names was compared with a plain loop for 240,000 calls with lists inside lists, and the Cedar export with the engine. 40 faults were planted in the code: 33 were caught at once, and seven after tests were added.
 
+### `touches: {}` says why
+
+`{}` was believed without a word. A tool that calls the order `ref` says it, and so does one that makes a new record in somebody else's name. If such a tool had a rate limit, it was on no list at all: "free to act" looks for any rule, and a rate limit is one.
+
+```yaml
+escalate_to_human:
+  labels: [changes_state]
+  touches: {}
+  touches_nothing: "opens a ticket and names no order. It takes a customer_id, and nothing asks whose that is"
+```
+
+- **Asked for where it matters:** a tool that changes something, sends something out or reads private data. One without `labels` counts too, or leaving them off would be the way out. Its other rules do not count, since none of them asks whose record it is.
+- **Without a reason the policy loads.** The gateway names the tool in its log, in the checkpoint (`touches_nothing` in `nobody_asks`) and on its page. With one, the page shows the sentence.
+- **A policy without reasons keeps its digest and its decisions** (three policies, 21,000 calls at random, by the old and the new code). A reason changes the digest, because it is part of what somebody approved, and no decision.
+- **Why no error:** every policy with `objects` that is in use would stop loading. And an error that wants a sentence gets one, whatever it says.
+
+**This does not close the gap. It makes it visible.** Nobody checks the sentence, and the call for another customer's order still goes through. What changes is that a person sees which tools nobody asks about, and what somebody claimed about them.
+
+It showed something in our own example at once. The reason for `escalate_to_human` could not be written as "names no record": the tool takes a `customer_id`, and nothing asks whose that is.
+
+**Tried** (`tests/unit/test_touches_nothing.py`): a tool that takes the booking as `ref` and one that books in another person's name, both with a rate limit, over HTTP and MCP. Both are named, and both calls go through. 18 faults were planted in the code, and all were caught.
+
 ### A rule that no call can pass
 
 `ownership: {fact: "orders.{order_ids}.customer_id"}` loaded with a list of orders, and refused each call, also those of the right customer. It looks like protection and is a tool that nobody can use. The contradiction is in the policy itself: the rule looks a record up by one id, and the tool's `arguments` say that there is never one.
@@ -151,13 +173,13 @@ To see that no policy is refused by mistake, 4,000 schemas were made at random, 
 ## What it does not do
 
 - **Forgetting does not end. It moves** from the rule to the line that says what a tool touches. The difference is what happens then: before, the tool worked for everybody, and now nothing starts.
-- **A tool that calls the order `ref` and says `touches: {}` is believed.** All 165 calls of another customer went through then, and nobody was warned. The schema does not say that `ref` is an order. `{}` is a sentence that somebody has to read.
+- **A tool that calls the order `ref` and says `touches: {}` is believed.** All 165 calls of another customer went through then. The schema does not say that `ref` is an order. The gateway [names the tool](#touches--says-why) if nobody wrote why, and a wrong reason is believed like the `{}` before it.
 - **A tool with an open schema can be given a second order under a name that nobody looks at**, `Order_ID` beside `order_id`. The gateway names such tools and lets the call through. Only the policy's `arguments` count: what an MCP server says of its own schema is not something that the gateway holds a call to. A tool that says `touches: {}` is not named for it.
 - **If every tool forgets the rule, the warning is silent**, since no tool has it.
-- **An object that one argument does not name can still be tied by one.** The gateway warns, and it goes by what the tools demand: 39 of 48 kinds of records on five public MCP servers, and not Sentry's issue, whose organization may be left out. [Details](../research/mcp-objects.md#is-the-dangerous-one-noticed).
+- **An object that one argument does not name can still be tied by one.** The gateway warns, and it goes by what the tools demand: 39 of 48 kinds of records on five public MCP servers, and not Sentry's issue, whose organization may be left out. **It is silent where a single tool names the object**, unless another tool of the policy demands the same argument or the gateway reads the fact with it: one tool alone could mean anything by what it demands. [Details](../research/mcp-objects.md#is-the-dangerous-one-noticed).
 - **One record that can be named in two ways is not covered**, by its id or by its URL. That is why 41 of 221 tools with several arguments [cannot be tied](../research/mcp-objects.md#what-can-be-said-now).
 - **A contract has no cases for a tool whose object has parts.** It says so and does not compile. Its records have one key.
-- **A tool that makes a new record touches none.** `book_reservation` says `touches: {}`, truthfully, and books in the name of a user. If the user is no object, [nobody asks whose name it is](../research/forgotten-rule-airline.md#the-tools-that-name-no-reservation), and nobody warns.
+- **A tool that makes a new record touches none.** `book_reservation` says `touches: {}`, truthfully, and books in the name of a user. If the user is no object, [nobody asks whose name it is](../research/forgotten-rule-airline.md#the-tools-that-name-no-reservation). The gateway names the tool only if no reason is written.
 - **What a tool reaches behind the call is not seen.** A comment on one issue can change another one. [OverReach](https://arxiv.org/abs/2612.04826) (2026) measures that: calls that were allowed, and showed or changed something outside the grant.
 - **It is as good as the lookup that says whose the record is**, as every rule about a fact.
 - **An MCP server's schema is known after its tools were listed**, or from the start with pins.

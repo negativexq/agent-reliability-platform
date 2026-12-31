@@ -1,6 +1,6 @@
 # PROGRESS
 
-_Last updated: 2026-12-29_
+_Last updated: 2026-12-31_
 
 ## Current phase
 
@@ -1907,6 +1907,9 @@ In τ²-bench's shop [164 of 165](docs/research/forgotten-rule.md) calls of anot
 **An object of several parts** ([ADR-0073](docs/adr/0073-rules-belong-to-the-object.md#an-object-of-several-parts), [guide](docs/guides/guardrails.md#a-record-that-takes-several-arguments)). There is an issue 12 in every repository. An object can now say `id: [owner, repo, issue_number]`: a call without one of the parts is refused, a tool that leaves one out does not load, and the parts are never joined to one text. [180 of the 221 tools](docs/research/mcp-objects.md#what-can-be-said-now) can be tied; the other 41 can name the same record in two ways or have two things in one text.
 Tied by the number alone a policy still loads, and another repository's issue passes. The gateway warns of that now, for 39 of 48 kinds of records on these servers. Policies with `{id}` keep their digest, and 39,000 calls are decided the same. 40 planted faults: 33 caught at once, seven after tests were added. No migration, and the platform before the gateways.
 **Two tests that failed in CI hoped for the right moment**, and now wait for it. One of them had found something: a question about an earlier call that came just before the gateway's own round was told "not known yet" although the work had ended ([ADR-0070](docs/adr/0070-what-became-of-an-earlier-call.md)). It waits for the round now. The work was signed once in either case.
+
+**`touches: {}` says why** ([ADR-0073](docs/adr/0073-rules-belong-to-the-object.md#touches--says-why)). A tool that takes the order as `ref`, or opens something in another customer's name, could say that it names no record, and with a rate limit it was on no list. Now it can say why (`touches_nothing`), and the gateway names it in its log, in the checkpoint and on its page if it does not. This makes the gap visible and does not close it: nobody checks the sentence. Policies without reasons keep their digest and their decisions. No migration, and the platform before the gateways.
+**CI hung for six hours** on the test of the round and two questions: if a question looked first, the round had nothing to do, and the test waited for it for ever. Both orders have a test of their own now. Every event and barrier in the tests has a time limit, each test has one of five minutes and fails with its name, and each CI job ends after 30 minutes.
 
 ## Next recommended step
 
