@@ -64,7 +64,12 @@ Without a model that costs money: a stand-in gives each reply, and the tests loo
 - 31 of 31 planted faults are caught, one of them after a test was added. Another showed code that did nothing, which was removed.
 - 10,000 random tasks give the same prompt as before on `judge-v1` to `judge-v4`.
 
-**Not measured yet: a real model on `judge-v5`.** Whether it names the right statements, and how often it calls something a contradiction that is none, is open. The second matters most, because a contradiction now decides alone.
+**With a real model** (the same day, [report](../research/judge-statements.md)), 139 answers, most of them labelled by people:
+
+- 16 of 54 wrong answers passed. In 13 the result names a statement, and in the other three we find at most the number of a passage wrong. On the 60 answers of the last measurement 11 of 40 wrong ones pass and not 14, which can be chance.
+- A contradiction beside another page that was missing: FAIL 5 of 5, and 0 of 5 before.
+- In four answers a contradiction decided against a passing score. By our reading two of the four are none or hair-splitting, both in answers that people had marked as supported (2 of 40). The plan had set the limit at 2 of 50, so this is close to it. The rule stays: one of the other two was "300 years ago" for "300 years BC", with a score of 4.
+- An answer costs 60% more tokens to judge, 2,385 and not 1,491.
 
 ## What we did not do
 
@@ -74,8 +79,9 @@ Without a model that costs money: a stand-in gives each reply, and the tests loo
 
 ## Limits
 
-- The platform checks that the words are there and not that they contradict the statement. That is the judge's opinion.
+- The platform checks that the words are there and not that they contradict the statement. That is the judge's opinion, and in the measurement it was too strict in 2 of the 4 cases that it decided alone.
 - A judge that shortens a quote with dots, or puts two places together, gives no verdict where it might have been a FAIL.
+- An honest "I searched the handbook and found nothing" passes, but in 3 of 5 the judge names "I searched the handbook" as unsupported. The prompt does not say that a search in the trace also shows that somebody searched.
 - The judge names five statements at most. A long answer may have more.
 - The reply is longer. The limit for new judges is 1,200 tokens and was 800. An older judge that moves to `judge-v5` keeps its own limit. If a reply is cut, the reason says so.
 - The list is only as good as the evidence. A page that is out of date contradicts a right answer.

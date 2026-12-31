@@ -97,7 +97,9 @@ does not bear out, five at most, and says which of two things it found:
   statement.
 
 They stand in the result as `unsupported`, and the release page counts the results that passed with one under
-*What the evidence leaves out*. The replies are longer: if the reason says that a reply was cut, raise
+*What the evidence leaves out*. A judge can take a loose wording for a contradiction, so read both sentences
+before you act on a FAIL ([measured](../research/judge-statements.md)). The replies are longer, and judging took 60%
+more tokens in that measurement: if the reason says that a reply was cut, raise
 `max_tokens` ([ADR-0075](../adr/0075-the-judge-names-what-is-unsupported.md)).
 
 `POST /judges` with an unchanged definition is a no-op; any change creates version N+1. The

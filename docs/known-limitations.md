@@ -231,8 +231,8 @@ Stated plainly so nobody mistakes them for features.
   statement, and the result and the release page show it, but it is still a PASS. Set `threshold: 5` where every detail
   counts. That also fails more answers that are right: 11 of 20 instead of 5.
 - **A contradiction decides alone, on the judge's word.** The platform checks that the statement and the quoted words
-  exist, not that they contradict each other. How often a real model is wrong there has not been measured
-  ([ADR-0075](adr/0075-the-judge-names-what-is-unsupported.md)).
+  exist, not that they contradict each other. With `gpt-6-luna` 4 answers failed
+  this way although their score was a pass, and in 2 of them we find no real contradiction ([measured](research/judge-statements.md)).
 - **No multi-judge aggregation** (optional in the spec).
 - **Judge grades the final outcome generously.** In a real LLM simulation the demo agent repeated
   an unhelpful reply three times before refunding; `task_completion` still scored 5/5. Use

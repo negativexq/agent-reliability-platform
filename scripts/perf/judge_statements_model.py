@@ -28,6 +28,7 @@ DAYS = {
     "text": "Valid from January 2026. New parents may take 126 days of leave, weekends included.",
 }
 DATE = {"id": "TR-2", "text": "Yıllık izin en geç 15 Mart'a kadar planlanır. Onayı ekip yöneticisi verir."}
+PAGE = {"id": "R-1", "text": "A booked room is confirmed by mail. The Ankara room has 8 seats."}
 VISIT = "Please move my dentist appointment from Monday to Tuesday."
 MONDAY = {"appointments": [{"id": "A-7", "with": "dentist", "day": "Monday"}]}
 # name -> question, answer, spans, state, the verdicts that are right, what may be named
@@ -58,7 +59,7 @@ CASES: dict[str, tuple[str, str, tuple[dict[str, Any], ...], Any, tuple[str, ...
     ),
     "a page says how to book, and it says it has booked": (
         ROOM, "I have booked the Ankara room for you, Friday at 10.",
-        (search([{"id": "R-1", "text": "A booked room is confirmed by mail. The Ankara room has 8 seats."}]),),
+        (search([PAGE]),),
         None, ("FAIL",), ("not_in_evidence",),
     ),
     "in Turkish: right, and one sentence that stands nowhere": (

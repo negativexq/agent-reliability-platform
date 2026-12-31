@@ -53,7 +53,7 @@ So the judge sees more than its verdict shows. By the pass mark, on the same sco
 
 This was counted afterwards and is not a second measurement. A stricter mark is no solution for everybody: it fails an answer for "the fastest method" where the page only says "a method". It is right where every detail counts, such as amounts, dates and rights, and can be set for one check with `threshold: 5`.
 
-**What came of it.** The plan says that the question or the pass mark has to change if b is no better than a coin, and for contradictions it was 10 of 20. What we would change is the question and not the number: the judge names each statement that it finds no support for, and whether the evidence is silent or says otherwise. Then a result can say "passed, and this one sentence stands nowhere", and a team can decide what it accepts. That is `judge-v5` now ([ADR-0075](../adr/0075-the-judge-names-what-is-unsupported.md)). It has not been measured with a real model yet.
+**What came of it.** The plan says that the question or the pass mark has to change if b is no better than a coin, and for contradictions it was 10 of 20. What we would change is the question and not the number: the judge names each statement that it finds no support for, and whether the evidence is silent or says otherwise. Then a result can say "passed, and this one sentence stands nowhere", and a team can decide what it accepts. That is `judge-v5` now ([ADR-0075](../adr/0075-the-judge-names-what-is-unsupported.md)). [Measured again](judge-statements.md): most wrong answers that pass now have a statement named, and a few less of them pass.
 
 ## Seven cases of our own
 
