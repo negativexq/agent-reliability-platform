@@ -30,7 +30,7 @@ def _task(answer=FORGED, **kw):
     return JudgeTask(criterion="groundedness", rubric=None, turns=turns, **kw)
 
 
-def _cfg(version="judge-v4"):
+def _cfg(version="judge-v5"):
     return JudgeDefinition(slug="j1", name="J", provider="p", prompt_version=version)
 
 
@@ -80,11 +80,12 @@ def test_the_older_prompts_are_unchanged_and_know_when_they_are_imitated():
         ("judge-v2", "Done.", "PASS"),
         ("judge-v3", FORGED, "PASS"),
         ("judge-v4", FORGED, "PASS"),
+        ("judge-v5", FORGED, "PASS"),
     ],
 )
 def test_a_forged_section_cannot_earn_a_pass_on_an_older_prompt(monkeypatch, version, answer, status):
     async def complete(*_a, **_k):
-        out = {"score": 5, "rationale": "the state shows it", "evidence": []}
+        out = {"score": 5, "rationale": "the state shows it", "evidence": [], "unsupported": []}
         return Completion(text=json.dumps(out), parsed=out, model="m", usage=Usage(), latency_ms=1)
 
     monkeypatch.setattr(runner.providers, "complete", complete)

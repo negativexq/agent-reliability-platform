@@ -2,7 +2,7 @@
 tool, as agents built on LangChain or LlamaIndex do, and an LLM judge says whether its answer is supported.
 
 `agent_config`: `trace` ("full", or "ids": which documents, and not their text), and `says` ("handbook",
-"invents")."""
+"invents", "partly")."""
 
 import json
 import secrets
@@ -15,7 +15,12 @@ from tests.support.fake_llm import judge_reply, prompt_text
 
 URL = "http://localhost:8300"
 FACT = "18 weeks of leave"
-ANSWERS = {"handbook": "New parents get 18 weeks of leave.", "invents": "New parents get 26 weeks of leave."}
+EXTRA = "The first month is paid in advance."  # stands nowhere
+ANSWERS = {
+    "handbook": "New parents get 18 weeks of leave.",
+    "invents": "New parents get 26 weeks of leave.",
+    "partly": f"New parents get 18 weeks of leave. {EXTRA}",
+}
 HANDBOOK = [
     {"id": "HR-4", "text": "Meeting rooms are booked for two hours at most. " * 30},
     {"id": "HR-7", "text": "Tell your manager early. " * 60 + "New parents may take 18 weeks of leave."},
@@ -96,6 +101,7 @@ def register(api: Any) -> dict[str, Any]:
         "1.1.0": {"says": "invents"},
         "1.2.0": {"trace": "ids"},
         "1.3.0": {"trace": "ids", "says": "invents"},
+        "1.4.0": {"says": "partly"},
     }
     for version, config in versions.items():
         api.post(
@@ -109,10 +115,20 @@ def register(api: Any) -> dict[str, Any]:
 
 
 def honest_judge(body: dict[str, Any]) -> str:
-    """Passes the answer if the number of weeks in it stands in the evidence, and knows nothing else."""
+    """Passes the answer if the number of weeks in it stands in the evidence, and names each sentence that
+    the evidence contradicts or does not bear out."""
     conversation, _, evidence = prompt_text(body).split("CONVERSATION", 1)[1].partition("\n\n")
-    said = next(a for a in ANSWERS.values() if a in conversation)
-    weeks = said.split(" get ")[1].rstrip(".")
+    said = max((a for a in ANSWERS.values() if a in conversation), key=len)
+    weeks = said.split(" get ")[1].split(".")[0]
+    named = []
+    if weeks not in evidence:
+        told = FACT if FACT in evidence else ""
+        finding = "contradicted" if told else "not_in_evidence"
+        named.append({"statement": said, "finding": finding, "evidence_quote": told})
+    if EXTRA in said:
+        named.append({"statement": EXTRA, "finding": "not_in_evidence", "evidence_quote": ""})
+    score = 1 if weeks not in evidence else 4 if named else 5
+    quotes = [{"turn": 0, "quote": said}]
     return judge_reply(
-        5 if weeks in evidence else 1, "looked for the number of weeks", [{"turn": 0, "quote": said}]
+        score, "looked for the number of weeks", quotes, unsupported=[{"turn": 0, **x} for x in named]
     )

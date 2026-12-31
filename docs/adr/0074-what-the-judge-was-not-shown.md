@@ -73,7 +73,7 @@ Without a model that costs money. The judge in these tests is a few lines of cod
 - 18,000 random tasks give the same prompt as before on `judge-v1`, `judge-v2` and `judge-v3`.
 - A prompt with 200 long documents takes 56 ms to build.
 
-**With a real model** (the same day, [report](../research/judge-documents.md)), on answers that people had labelled: 0 of 10 supported answers pass without the documents, 15 of 20 with them. The judge said yes to 0 of 30 whose documents it had not seen, so "a PASS stands" holds. Two things came out that this decision does not solve. 14 of 40 wrong answers pass, most of them with a 4 of 5 and a reason that names what is unsupported. And a plain contradiction gives no verdict when another document is missing: 5 of 5.
+**With a real model** (the same day, [report](../research/judge-documents.md)), on answers that people had labelled: 0 of 10 supported answers pass without the documents, 15 of 20 with them. The judge said yes to 0 of 30 whose documents it had not seen, so "a PASS stands" holds. Two things came out that this decision does not solve. 14 of 40 wrong answers pass, most of them with a 4 of 5 and a reason that names what is unsupported. And a plain contradiction gives no verdict when another document is missing: 5 of 5. [ADR-0075](0075-the-judge-names-what-is-unsupported.md) takes up both.
 
 ## What we did not do
 
@@ -83,7 +83,7 @@ Without a model that costs money. The judge in these tests is a few lines of cod
 
 ## Limits
 
-- **More INCONCLUSIVE.** An invented answer is not called one when the trace does not say what was found. That also holds for a real contradiction that the judge saw: its "no" does not say which of the two it means. Recording the text of the documents is what helps ([how](../guides/agent-integration.md#record-what-a-search-found)).
+- **More INCONCLUSIVE.** An invented answer is not called one when the trace does not say what was found. On `judge-v4` and before that also holds for a real contradiction that the judge saw: its "no" does not say which of the two it means. Recording the text of the documents is what helps ([how](../guides/agent-integration.md#record-what-a-search-found)).
 - What a retriever returned is what the agent says it returned.
 - A document may have fields that neither convention names. They count as its text, so a document with an id and a title counts as recorded.
 - A trace keeps 200 entries of a list. More documents than that are cut when the trace comes in, and nothing says so. The same goes for more than 200 changes in the system.

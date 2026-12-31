@@ -217,7 +217,7 @@ function ProviderDialog({ value, presets, onClose }: { value: any; presets: any[
 
 const JUDGE_TEMPLATE = {
   slug: "", name: "", provider: "", model: "", rubric_version: "1",
-  score_scale: { min: 1, max: 5 }, pass_threshold: 4, temperature: 0, max_tokens: 800,
+  score_scale: { min: 1, max: 5 }, pass_threshold: 4, temperature: 0, max_tokens: 1200,
   guidelines: "", include_tool_calls: true, include_state_changes: true, examples: [],
 };
 
@@ -271,6 +271,16 @@ export function JudgesPage() {
     </>
   );
 }
+
+/** What the current prompt does and an older one does not. */
+function promptLacks(version: string): string[] {
+  return [
+    ...(["judge-v1", "judge-v2", "judge-v3"].includes(version) ? ["shows the judge the documents the agent looked up", "shows long tool results whole"] : []),
+    "names each statement that nothing supports",
+  ];
+}
+
+const inWords = (list: string[]) => (list.length < 2 ? list.join("") : `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`);
 
 /** The prompt a new judge gets. */
 function useCurrentPrompt(): string | undefined {
@@ -352,7 +362,7 @@ function JudgeDialog({ initial, onClose, locked }: { initial: any; onClose: () =
           {current && initial.prompt_version && initial.prompt_version !== current && (
             <div>
               <Check checked={d.prompt_version === current} onChange={(on) => set({ prompt_version: on ? current : initial.prompt_version })}>Move to the current prompt, {current}</Check>
-              <p className="mt-1 text-[12px] text-muted">This judge uses {initial.prompt_version}. The current prompt also shows the documents the agent looked up, and long tool results whole.</p>
+              <p className="mt-1 text-[12px] text-muted">This judge uses {initial.prompt_version}. The current prompt also {inWords(promptLacks(initial.prompt_version))}.</p>
             </div>
           )}
           <details className="rounded-lg border border-line">
@@ -426,7 +436,7 @@ export function JudgeDetail() {
                   ["Provider / model", <span><span className="mono">{v.definition.provider}</span>{v.definition.model ? <span className="mono"> · {v.definition.model}</span> : <span className="text-muted"> · the provider's default model</span>}</span>],
                   ["Prompt / rubric", <span>
                     <span className="mono">{v.definition.prompt_version} / rubric {v.definition.rubric_version}</span>
-                    {current && v.definition.prompt_version !== current && <span className="block text-xs text-muted">An older prompt: it does not show the judge the documents the agent looked up, and cuts long tool results. Where that matters, a failed check of support has no verdict. Move with New version, then calibrate it again.</span>}
+                    {current && v.definition.prompt_version !== current && <span className="block text-xs text-muted">An older prompt. The current one also {inWords(promptLacks(v.definition.prompt_version))}. Move with New version, then calibrate it again.</span>}
                   </span>],
                   ["Scale", `${v.definition.score_scale.min}–${v.definition.score_scale.max}, pass ≥ ${v.definition.pass_threshold}`],
                   ["Temperature", v.definition.temperature],
@@ -481,9 +491,38 @@ function DryRunDialog({ judgeId, versionId, onClose }: { judgeId: string; versio
   );
 }
 
+function UnsupportedStatement({ x }: { x: any }) {
+  const contradicted = x.finding === "contradicted";
+  return (
+    <li className="space-y-1 text-xs">
+      <span className="flex items-center gap-2">
+        <Badge tone={!x.verified ? "neutral" : contradicted ? "fail" : "warn"}>{contradicted ? "contradicted" : "not in the evidence"}</Badge>
+        <span className="text-faint">turn {String(x.turn)}</span>
+      </span>
+      <span className="block break-words">
+        <span className="italic">“{x.statement}”</span>
+        {contradicted && x.evidence_quote && <span className="block text-muted">{x.verified ? "The evidence says" : "The judge quotes"} “{x.evidence_quote}”</span>}
+        {!x.verified && <span className="block text-faint">{x.in_other_turn ? "Not counted: another reply says this, and only one was judged." : "The platform did not find these words where the judge says they are."}</span>}
+      </span>
+    </li>
+  );
+}
+
 /** Human-readable rendering of an LLM-judge evidence record. */
 export function JudgeEvidence({ status, reason, evidence, hideRationale }: { status?: string; reason?: string; evidence: any; hideRationale?: boolean }) {
   if (!evidence) return null;
+  if (evidence.turns) {  // scope: each_turn, one call of the judge for each reply
+    return (
+      <div className="space-y-2">
+        {evidence.turns.map((t: any, i: number) => (
+          <div key={i}>
+            <div className="mb-1 text-xs text-faint">Reply in turn {t.focus_turn ?? i}</div>
+            <JudgeEvidence evidence={t} />
+          </div>
+        ))}
+      </div>
+    );
+  }
   return (
     <div className="space-y-2 rounded-md border border-line p-2.5">
       <div className="flex flex-wrap items-center gap-2">
@@ -495,16 +534,27 @@ export function JudgeEvidence({ status, reason, evidence, hideRationale }: { sta
       </div>
       {reason && <div className="text-xs text-muted">{reason}</div>}
       {evidence.rationale && !hideRationale && <div className="text-[13px]">{evidence.rationale}</div>}
+      {evidence.unsupported?.length > 0 && (
+        <section aria-label="Statements without support" className="space-y-1">
+          <div className="text-xs text-muted">Statements the judge found no support for</div>
+          <ul className="space-y-1.5">
+            {evidence.unsupported.map((x: any, i: number) => <UnsupportedStatement key={i} x={x} />)}
+          </ul>
+        </section>
+      )}
       {evidence.quotes?.length > 0 && (
+        <div className="space-y-1">
+        <div className="text-xs text-muted">What the judge quotes from the conversation</div>
         <ul className="space-y-1">
           {evidence.quotes.map((q: any, i: number) => (
             <li key={i} className="flex items-start gap-2 text-xs">
               <Badge tone={q.verified ? "pass" : "warn"}>{q.verified ? "verified" : q.found_in_other_turn ? "other turn" : "not found"}</Badge>
-              <span className="text-faint">turn {String(q.turn)}</span>
+              <span className="shrink-0 text-faint">turn {String(q.turn)}</span>
               <span className="italic">“{q.quote}”</span>
             </li>
           ))}
         </ul>
+        </div>
       )}
       <div className="text-xs text-faint">
         tokens {evidence.usage?.prompt_tokens ?? "?"} in / {evidence.usage?.completion_tokens ?? "?"} out · cost {evidence.cost_usd == null ? "unknown" : `$${evidence.cost_usd.toFixed(5)}`} · {evidence.latency_ms}ms · attempts {evidence.attempts}

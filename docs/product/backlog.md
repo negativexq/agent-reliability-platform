@@ -258,6 +258,7 @@ Sessions/SSO, retention, load tests, backup/restore, on-prem guide.
 - [ ] A ready-made check that the agent says it is an AI
 - [ ] One file for an auditor: which version ran when, what it was allowed, who approved it and what happened
 - [x] The judge sees what a retriever returned, and what it was not shown is said ([ADR-0074](../adr/0074-what-the-judge-was-not-shown.md))
-- [ ] The judge names each statement that it finds no support for, and whether the evidence is silent or says otherwise. A 4 of 5 passes today with an invented detail in it, and a contradiction it saw gives no verdict when another document is missing ([measured](../research/judge-documents.md#what-a-4-means))
+- [x] The judge names each statement that it finds no support for, and whether the evidence is silent or says otherwise ([ADR-0075](../adr/0075-the-judge-names-what-is-unsupported.md))
+- [ ] `judge-v5` measured with a real model: how many wrong answers still pass, and how often it calls something a contradiction that is none (before: [report](../research/judge-documents.md))
 - [ ] Retrieval measured apart from the answer (the answer: [measured](../research/judge-documents.md))
 - [ ] A public benchmark adapter for τ²-bench. Needs a real model for the agent and the user simulator

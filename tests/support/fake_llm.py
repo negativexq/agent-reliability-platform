@@ -44,5 +44,13 @@ def prompt_text(body: dict[str, Any]) -> str:
     return "\n".join(m["content"] for m in body["messages"])
 
 
-def judge_reply(score: float, rationale: str = "ok", quotes: list[dict[str, Any]] | None = None) -> str:
-    return json.dumps({"score": score, "rationale": rationale, "evidence": quotes or []})
+def judge_reply(
+    score: float,
+    rationale: str = "ok",
+    quotes: list[dict[str, Any]] | None = None,
+    unsupported: list[dict[str, Any]] | None = None,
+) -> str:
+    named = unsupported or []  # asked for since judge-v5, and nothing to an older prompt
+    return json.dumps(
+        {"score": score, "rationale": rationale, "evidence": quotes or [], "unsupported": named}
+    )

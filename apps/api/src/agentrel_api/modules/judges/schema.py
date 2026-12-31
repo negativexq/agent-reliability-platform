@@ -35,9 +35,10 @@ class JudgeDefinition(BaseModel):
     # judge-v2 also shows the judge the tool results the trace reports and the system state the
     # platform observed after the run. judge-v3 shows the same with everything the agent, the user
     # and the tools wrote as JSON, so none of it can pass for the platform's words. judge-v4 also shows
-    # what the agent looked up, and cuts nothing at 500 characters. A judge keeps the prompt its
+    # what the agent looked up, and cuts nothing at 500 characters. judge-v5 also asks for each statement
+    # that nothing supports, where a criterion asks for support. A judge keeps the prompt its
     # calibrations measured until it is saved with another.
-    prompt_version: Literal["judge-v1", "judge-v2", "judge-v3", "judge-v4"] = "judge-v4"
+    prompt_version: Literal["judge-v1", "judge-v2", "judge-v3", "judge-v4", "judge-v5"] = "judge-v5"
     rubric_version: str = Field(default="1", max_length=32)
     guidelines: str = Field(
         default="", max_length=8000, description="house rubric applied to every criterion"
@@ -45,7 +46,7 @@ class JudgeDefinition(BaseModel):
     score_scale: ScoreScale = Field(default_factory=ScoreScale)
     pass_threshold: float = 4
     temperature: float = Field(default=0.0, ge=0, le=2)
-    max_tokens: int = Field(default=800, ge=64, le=8000)
+    max_tokens: int = Field(default=1200, ge=64, le=8000)
     examples: list[JudgeExample] = Field(default_factory=list, max_length=10)
     include_tool_calls: bool = True
     include_state_changes: bool = True

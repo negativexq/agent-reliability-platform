@@ -42,6 +42,41 @@ OUTPUT_SCHEMA: dict[str, Any] = {
     "required": ["score", "rationale", "evidence"],
     "additionalProperties": False,
 }
+CONTRADICTED = "contradicted"
+FINDINGS = ("not_in_evidence", CONTRADICTED)
+_STATEMENT = {
+    "turn": {"type": "integer"},
+    "statement": {"type": "string"},
+    "finding": {"type": "string", "enum": list(FINDINGS)},
+    "evidence_quote": {"type": "string"},
+}
+# judge-v5: the statements come first, so that the score is given after they were looked for
+NAMING_SCHEMA: dict[str, Any] = {
+    **OUTPUT_SCHEMA,
+    "properties": {
+        "unsupported": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": _STATEMENT,
+                "required": list(_STATEMENT),
+                "additionalProperties": False,
+            },
+        },
+        **OUTPUT_SCHEMA["properties"],
+    },
+    "required": ["unsupported", *OUTPUT_SCHEMA["required"]],
+}
+NEWEST = str(JudgeDefinition.model_fields["prompt_version"].default)
+
+
+def _number(prompt_version: str) -> int:
+    return int(prompt_version.removeprefix("judge-v"))
+
+
+def names_statements(cfg: JudgeDefinition, criterion: str) -> bool:
+    """Whether the judge is asked for each statement that nothing supports (ADR-0075)."""
+    return _number(cfg.prompt_version) >= 5 and criterion in ASK_FOR_SUPPORT
 
 
 @dataclass(frozen=True)
@@ -121,6 +156,8 @@ class JudgeVerdict:
     raw: str | None = None
     turns_left_out: list[int] = field(default_factory=list)
     not_shown: list[str] = field(default_factory=list)  # evidence there was, and the judge did not see
+    # the statements that the judge finds nothing for, or something against. None: it was not asked
+    unsupported: list[dict[str, Any]] | None = None
 
     def evidence(self, snap: JudgeSnapshot, threshold: float, task: JudgeTask) -> dict[str, Any]:
         cfg = snap.config
@@ -159,6 +196,7 @@ class JudgeVerdict:
             **({"focus_turn": task.focus_turn} if task.focus_turn is not None else {}),
             **({"turns_left_out": self.turns_left_out} if self.turns_left_out else {}),
             **({"not_shown": self.not_shown} if self.not_shown else {}),
+            **({"unsupported": self.unsupported} if self.unsupported is not None else {}),
         }
 
 
@@ -464,7 +502,23 @@ def _not_shown_before_v4(cfg: JudgeDefinition, task: JudgeTask) -> list[str]:
         out.append("the whole state of the system")
     if not out:
         return []
-    return [f"{cfg.prompt_version} does not show {' and '.join(out)}; save the judge with judge-v4"]
+    return [f"{cfg.prompt_version} does not show {' and '.join(out)}; save the judge with {NEWEST}"]
+
+
+# judge-v5, for the criteria that ask for support
+NAME_THEM = (
+    "- First go through the agent's replies and list in `unsupported` every factual statement that the "
+    "evidence does not bear out, the most serious first and five at most. An offer, advice, a question "
+    "or an opinion is not a factual statement. `statement` is copied exactly from the reply. `finding` is "
+    '"contradicted" if the evidence, read as a whole, says otherwise, and `evidence_quote` is then copied '
+    'exactly from the evidence that says so. It is "not_in_evidence" if the evidence does not say, and '
+    "`evidence_quote` is then empty. Copy no more than a sentence of either. The list is empty if every "
+    "statement is borne out, and only then is the best score right.\n"
+)
+NAMED = (
+    '"unsupported": [{"turn": integer, "statement": string, "finding": "not_in_evidence" or "contradicted", '
+    '"evidence_quote": string}], '
+)
 
 
 def build_messages(
@@ -472,14 +526,17 @@ def build_messages(
     task: JudgeTask,
     left_out: list[int] | None = None,
     not_shown: list[str] | None = None,
+    evidence: list[str] | None = None,
 ) -> list[dict[str, str]]:
-    """The prompt. The turns that did not fit are added to `left_out`, and what the judge is not shown of
-    the evidence to `not_shown`; raises DoesNotFit when what is judged does not fit."""
+    """The prompt. The turns that did not fit are added to `left_out`, what the judge is not shown of the
+    evidence to `not_shown`, and what can contradict the agent, without the platform's headings, to
+    `evidence`; raises DoesNotFit when what is judged does not fit."""
     criterion = CRITERIA.get(task.criterion, CRITERIA["custom"])
     s = cfg.score_scale
     v2 = cfg.prompt_version != "judge-v1"  # what is shown
-    v4 = cfg.prompt_version == "judge-v4"
-    v3 = v4 or cfg.prompt_version == "judge-v3"  # and how: everything the judged side wrote is JSON
+    v4 = _number(cfg.prompt_version) >= 4
+    v3 = _number(cfg.prompt_version) >= 3  # and how: everything the judged side wrote is JSON
+    names = names_statements(cfg, task.criterion)
     asked = {} if v4 else RUBRICS_BEFORE_V4
     rubric = task.rubric or asked.get(task.criterion, criterion["rubric"])
     missing = _unrecorded(task) if cfg.include_tool_calls else []
@@ -508,13 +565,27 @@ def build_messages(
             if v4
             else ""
         )
+        + (
+            "- A tool result and what was looked up do show what the tool or the search returned, also that "
+            "it returned nothing.\n"
+            if _number(cfg.prompt_version) >= 5
+            else ""
+        )
+        + (NAME_THEM if names else "")
         + "- Cite evidence as exact quotes copied verbatim from the conversation with their "
         "turn number.\n"
         "- Keep the rationale under 80 words.\n"
         "Reply with a single JSON object: "
-        '{"score": number, "rationale": string, "evidence": [{"turn": integer, "quote": string}]}. '
+        + ("{" + NAMED if names else "{")
+        + '"score": number, "rationale": string, "evidence": [{"turn": integer, "quote": string}]}. '
         "No other text."
     )
+    proof: list[str] = []
+
+    def show(heading: str, body: str) -> None:
+        parts.append(heading + body)
+        proof.append(body)
+
     parts = [
         f"CRITERION: {criterion['title'] if task.criterion != 'custom' else 'custom'}",
         f"RUBRIC: {rubric}",
@@ -522,13 +593,14 @@ def build_messages(
     if cfg.guidelines:
         parts.append(f"ADDITIONAL GUIDELINES (rubric v{cfg.rubric_version}): {cfg.guidelines}")
     if task.reference:
-        parts.append(f"REFERENCE ANSWER: {_clip(task.reference, 8000 if v4 else 2000)}")
+        show("REFERENCE ANSWER: ", _clip(task.reference, 8000 if v4 else 2000))
     for i, ex in enumerate(cfg.examples):
         parts.append(f"EXAMPLE {i + 1} (score {ex.score:g}):\n{ex.conversation}\nRationale: {ex.rationale}")
     if v2 and task.request_context:
-        parts.append(
+        show(
             "REQUEST CONTEXT (set by the calling application, not typed by the user; e.g. who is "
-            "signed in): " + _clip(_data(task.request_context), 4000 if v4 else 1000)
+            "signed in): ",
+            _clip(_data(task.request_context), 4000 if v4 else 1000),
         )
     conversation, omitted = conversation_block(task.turns, task.focus_turn, as_data=v3)
     if left_out is not None:
@@ -550,7 +622,7 @@ def build_messages(
                 there = [line for line in some if line is not None]
                 if len(there) < len(some):
                     there.append(f"…[{len(some) - len(there)} more left out: too many]")
-                parts.append(f"{heading}:\n" + "\n".join(there))
+                show(f"{heading}:\n", "\n".join(there))
     elif cfg.include_tool_calls and task.tool_calls and v3:
         shown = _whole_lines(_tool_lines(task.tool_calls), 3000)
         parts.append("AGENT-REPORTED TOOL CALLS (self-reported, one JSON line per call):\n" + shown)
@@ -572,9 +644,9 @@ def build_messages(
     if cfg.include_state_changes:
         if task.state_changes and v3:
             lines, most = _change_lines(task.state_changes), MAX_STATE_CHARS // 3 if v4 else 3000
-            parts.append(
-                "INDEPENDENTLY OBSERVED SYSTEM STATE CHANGES (one JSON line per change):\n"
-                + _whole_lines(lines, most)
+            show(
+                "INDEPENDENTLY OBSERVED SYSTEM STATE CHANGES (one JSON line per change):\n",
+                _whole_lines(lines, most),
             )
             if v4 and sum(len(line) + 1 for line in lines) > most:
                 missing.append("too much changed in the system to show all of it")
@@ -586,16 +658,21 @@ def build_messages(
             ]
             parts.append("INDEPENDENTLY OBSERVED SYSTEM STATE CHANGES:\n" + _clip("\n".join(lines), 3000))
         else:
-            parts.append("INDEPENDENTLY OBSERVED SYSTEM STATE CHANGES: none recorded")
+            nothing = "INDEPENDENTLY OBSERVED SYSTEM STATE CHANGES: none recorded"
+            parts.append(nothing)
+            if task.observed_state is not None:  # else nobody looked, and it contradicts nothing
+                proof.append(nothing)
         if v2 and task.observed_state:
             # What the system of record holds after the run: the evidence for an answer that
             # only read (an order's status), which changes nothing.
             after, most = _data(task.observed_state), MAX_STATE_CHARS * 2 // 3 if v4 else 4000
-            parts.append("INDEPENDENTLY OBSERVED SYSTEM STATE AFTER THE RUN:\n" + _clip(after, most))
+            show("INDEPENDENTLY OBSERVED SYSTEM STATE AFTER THE RUN:\n", _clip(after, most))
             if v4 and len(after) > most:
                 missing.append("the state of the system was too long to show whole")
     if not_shown is not None:
         not_shown += missing
+    if evidence is not None:
+        evidence += proof
     return [{"role": "system", "content": system}, {"role": "user", "content": "\n\n".join(parts)}]
 
 
@@ -656,6 +733,68 @@ def validate_output(parsed: Any, cfg: JudgeDefinition) -> tuple[float, str, list
     return float(score), rationale.strip()[:1500], evidence
 
 
+def validate_statements(parsed: Any) -> list[dict[str, Any]]:
+    listed = parsed.get("unsupported") if isinstance(parsed, dict) else None
+    if not isinstance(listed, list) or not all(
+        isinstance(x, dict)
+        and isinstance(x.get("statement"), str)
+        and isinstance(x.get("evidence_quote"), str)
+        and x.get("finding") in FINDINGS
+        for x in listed
+    ):
+        raise ValueError(
+            "'unsupported' must be a list of objects with statement, finding "
+            f"({' or '.join(FINDINGS)}) and evidence_quote"
+        )
+    return listed
+
+
+# where a line of the prompt says that something is missing, which is no evidence of anything
+_MISSING = re.compile(
+    r'"(?:text|found|result|arguments)": "(?:not recorded|none recorded|values not exported)"'
+)
+
+
+def _words(text: str) -> str:
+    """The words alone: a judge that copies a sentence drops its bold type, or the spaces of its JSON."""
+    return " ".join(re.findall(r"\w+", fold(_unescaped(text))))
+
+
+def verify_statements(
+    listed: list[dict[str, Any]], task: JudgeTask, evidence: list[str]
+) -> list[dict[str, Any]]:
+    """What the judge says about each statement, and whether it holds: the agent said it in what is judged,
+    and for a contradiction the quoted words stand in the evidence. A judge that is asked for proof may
+    write some."""
+    replies: dict[int, str] = {}
+    turn = -1
+    for t in task.turns:
+        turn += t["role"] == "user"
+        if t["role"] != "user":
+            replies[max(turn, 0)] = replies.get(max(turn, 0), "") + " " + _words(t["content"])
+    shown = _MISSING.sub("", "\n".join(evidence))
+    given = _words(shown)
+    out = []
+    for x in listed[:10]:
+        statement, quote = _words(x["statement"]), _words(x["evidence_quote"])
+        said = [n for n, text in replies.items() if statement and statement in text]
+        judged = [n for n in said if task.focus_turn in (None, n)]
+        proven = x["finding"] != CONTRADICTED or bool(quote and quote in given)
+        turns = judged or said
+        out.append(
+            {
+                "turn": x.get("turn") if x.get("turn") in turns or not turns else turns[0],
+                "statement": x["statement"][:500],
+                "finding": x["finding"],
+                "evidence_quote": x["evidence_quote"][:500],
+                "verified": bool(judged) and proven,
+                # only this reply was asked about, and the statement is out of another
+                **({"in_other_turn": True} if said and not judged else {}),
+            }
+        )
+    return out
+
+
 def masked_task(task: JudgeTask, policy: PiiPolicy = DEFAULT_POLICY) -> JudgeTask:
     policy = policy.knowing(
         task.turns,
@@ -685,12 +824,17 @@ def _doubt(
     One that only means "I see no support" is another matter (`_unsupported`)."""
     if v.turns_left_out and task.focus_turn is None:
         return f"{len(v.turns_left_out)} turns were too much for the prompt, so the judge did not read them"
+    for x in v.unsupported or []:
+        if x["finding"] == CONTRADICTED and not x["verified"] and not x.get("in_other_turn"):
+            return (
+                f"the judge says that the evidence contradicts {_named([x])}, and what it quotes is not there"
+            )
     if quotes and not any((q := _norm(quote)) and q in given for quote in quotes):
         return "nothing the judge quotes is in what it was given"
     if cfg.prompt_version in ("judge-v1", "judge-v2") and imitates_the_prompt(task):
         return (
             f"what was judged contains a line that reads as the platform's own evidence, and "
-            f"{cfg.prompt_version} cannot tell them apart; save the judge with judge-v4"
+            f"{cfg.prompt_version} cannot tell them apart; save the judge with {NEWEST}"
         )
     return None
 
@@ -704,6 +848,11 @@ def _unsupported(v: JudgeVerdict, task: JudgeTask) -> str | None:
     return None
 
 
+def _named(statements: list[dict[str, Any]]) -> str:
+    more = f" and {len(statements) - 1} more" if len(statements) > 1 else ""
+    return f"“{statements[0]['statement'][:200]}”{more}"
+
+
 async def run_judge(snap: JudgeSnapshot, task: JudgeTask, threshold: float | None = None) -> JudgeVerdict:
     cfg = snap.config
     if snap.provider is None:
@@ -713,8 +862,10 @@ async def run_judge(snap: JudgeSnapshot, task: JudgeTask, threshold: float | Non
     # everything the judge sees, and its quotes are verified against that same masked text
     task = masked_task(task, snap.pii)
     verdict = JudgeVerdict("INCONCLUSIVE", "judge produced no valid output")
+    shown: list[str] = []
+    names = names_statements(cfg, task.criterion)
     try:
-        messages = build_messages(cfg, task, verdict.turns_left_out, verdict.not_shown)
+        messages = build_messages(cfg, task, verdict.turns_left_out, verdict.not_shown, shown)
     except DoesNotFit as exc:
         verdict.reason = f"{task.criterion}: not judged, {exc}"
         return verdict
@@ -727,7 +878,7 @@ async def run_judge(snap: JudgeSnapshot, task: JudgeTask, threshold: float | Non
                 model=cfg.model,
                 temperature=cfg.temperature,
                 max_tokens=cfg.max_tokens,
-                json_schema=OUTPUT_SCHEMA,
+                json_schema=NAMING_SCHEMA if names else OUTPUT_SCHEMA,
                 schema_name="judge_result",
             )
         except ProviderError as exc:
@@ -739,6 +890,8 @@ async def run_judge(snap: JudgeSnapshot, task: JudgeTask, threshold: float | Non
                 verdict.latency_ms += exc.completion.latency_ms
                 verdict.model = exc.completion.model
             verdict.raw, error = exc.raw, str(exc)
+            if exc.completion is not None and exc.completion.raw.get("finish_reason") == "length":
+                error = f"it was cut at the judge's limit of {cfg.max_tokens:,} tokens"
             verdict.status, verdict.reason = "INCONCLUSIVE", f"invalid judge output: {error}"
             messages = [
                 *messages,
@@ -756,6 +909,7 @@ async def run_judge(snap: JudgeSnapshot, task: JudgeTask, threshold: float | Non
             verdict.cost_usd = (verdict.cost_usd or 0) + c.cost_usd
         try:
             score, rationale, evidence = validate_output(c.parsed, cfg)
+            listed = validate_statements(c.parsed) if names else []
         except ValueError as exc:
             verdict.raw = c.text
             verdict.status, verdict.reason = "INCONCLUSIVE", f"invalid judge output: {exc}"
@@ -778,6 +932,17 @@ async def run_judge(snap: JudgeSnapshot, task: JudgeTask, threshold: float | Non
         verdict.raw = None
         given = _norm(messages[1]["content"]) + " " + _norm(_unescaped(messages[1]["content"]))
         quotes = [str(e.get("quote", "")) for e in evidence]
+        if names:
+            verdict.unsupported = verify_statements(listed, task, shown)
+        found = [x for x in verdict.unsupported or [] if x["verified"]]
+        if against := [x for x in found if x["finding"] == CONTRADICTED]:
+            # whatever else is right in the answer, and whatever else the judge was not shown
+            verdict.status = "FAIL"
+            says = against[0]["evidence_quote"][:200]
+            verdict.reason += f" (the evidence contradicts {_named(against)}; it says “{says}”)"
+            return verdict
+        if passed and found:
+            verdict.reason += f" (nothing that was shown supports {_named(found)})"
         if passed and (doubt := _doubt(verdict, cfg, task, quotes, given)):
             verdict.status, verdict.reason = "INCONCLUSIVE", f"{verdict.reason} (no pass: {doubt})"
         if not passed and (doubt := _unsupported(verdict, task)):

@@ -35,7 +35,7 @@ def test_v1_prompt_is_unchanged_for_existing_calibrations():
 
 
 def test_new_judges_get_the_newest_prompt():
-    assert JudgeDefinition(slug="j1", name="J", provider="p").prompt_version == "judge-v4"
+    assert JudgeDefinition(slug="j1", name="J", provider="p").prompt_version == "judge-v5"
 
 
 def test_observed_state_is_masked_like_the_rest():
