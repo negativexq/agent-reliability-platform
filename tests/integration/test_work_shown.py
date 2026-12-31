@@ -82,7 +82,10 @@ def test_the_tools_that_lack_a_rule_others_have_are_kept_too(prod):
     named = {"lacking": [one, {**one, "arg": "to_id", "rules": ["ownership"]}], "not_known": ["share_file"]}
     _says(prod, NONE, nobody_asks=named)
     assert shown() == named
-    none = {"lacking": [], "not_known": []}
+    loose = {**named, "not_closed": [{"tool": "change_address", "places": ["", "items.*"]}]}
+    _says(prod, NONE, nobody_asks=loose)  # the gateway from before it says nothing of these
+    assert shown() == loose
+    none = {"lacking": [], "not_known": [], "not_closed": []}
     _says(prod, nobody_asks=none)
     assert shown() == none
     _says(prod, NONE)
@@ -149,7 +152,7 @@ def test_what_the_demo_gateway_itself_says(api, worker, router):
     asyncio.run(report())
     chain = api.get(f"/gateways/{reg['id']}")["chain"]
     said = chain["work_not_shown"]
-    assert chain["nobody_asks"] == {"lacking": [], "not_known": []}
+    assert chain["nobody_asks"] == {"lacking": [], "not_known": [], "not_closed": []}
     assert "lookup_order" not in said["tools"] and "cancel_order" in said["tools"]
     out = _simulate(api, run)[1]
     assert out["status"] == "FAIL" and out["evidence"]["said_by"] == ["cs-gateway"]

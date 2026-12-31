@@ -13,7 +13,8 @@ from agentrel_gateway.config import ConfigError
 from agentrel_guardrails import cedar
 from agentrel_guardrails import receipts as rc
 from agentrel_guardrails.engine import ExecutionContext, GuardrailEngine, SessionState
-from agentrel_guardrails.policy import arguments_in, load_policy, policy_digest
+from agentrel_guardrails.policy import arguments_in, load_policy, names_in, open_places, policy_digest
+from jsonschema import Draft202012Validator
 
 from tests.unit.bookings import ACTS, FACTS, FRESH, OBJECTS, READS, TOOLS, ask, building, policy, signed
 
@@ -538,12 +539,197 @@ def test_a_schema_that_grows_without_end_is_given_up():
     assert 0 < len(arguments_in(schema)) < 200_000
 
 
-def nobody_asks(gw):
-    """What the next checkpoint says, as the platform reads it."""
+# ------------------------------------------------------- a second record under a name that nobody looks at
+
+
+def closed(*names: str, **more: Any) -> dict[str, Any]:
+    return {**takes(*names, **more), "additionalProperties": False}
+
+
+ID = closed("booking_id")
+LIST = {"type": "array", "items": closed("booking_id")}
+LOOSE = {"type": "array", "items": takes("booking_id")}
+CHAIN = {
+    "$ref": "#/$defs/One",
+    "$defs": {"One": closed("booking_id", next={"$ref": "#/$defs/One"})},
+}
+
+
+@pytest.mark.parametrize(
+    ("schema", "places"),
+    [
+        (None, [""]),
+        ({}, [""]),
+        (takes("booking_id"), [""]),
+        ({**ID, "additionalProperties": True}, [""]),
+        ({**ID, "additionalProperties": {"type": "string"}}, [""]),
+        ({**ID, "patternProperties": {"(?i)^booking": {}}}, [""]),
+        (ID, []),
+        ({k: v for k, v in ID.items() if k != "type"}, []),  # the arguments are an object anyhow
+        # closed itself, and something inside it is not
+        (closed("booking_id", meta={"type": "object"}), ["meta"]),
+        (closed("booking_id", meta={}), ["meta"]),
+        (closed("booking_id", meta=True), ["meta"]),
+        (closed("booking_id", tags={"type": "array"}), ["tags.*"]),
+        (closed(items=LOOSE), ["items.*"]),
+        (takes(items=LOOSE), ["", "items.*"]),
+        (closed("booking_id", tags={"type": ["array", "null"], "items": {"type": "string"}}), []),
+        (closed(items=LIST), []),
+        (closed("booking_id", kind={"enum": ["a", "b"]}, fixed={"const": 1}, no=False), []),
+        # one of several has to be closed where all of them hold, and each where any of them may
+        ({"allOf": [takes("booking_id"), ID]}, []),
+        ({"allOf": [takes("booking_id"), takes("room")]}, [""]),
+        ({"anyOf": [ID, closed("room")]}, []),
+        ({"oneOf": [ID, takes("room")]}, [""]),
+        ({"oneOf": [ID, closed("room")]}, []),
+        (closed(room={"anyOf": [{"type": "string"}, {"type": "null"}]}), []),
+        # by a reference, also one that comes back to itself
+        (CHAIN, []),
+        ({"$ref": "#/$defs/One", "$defs": {"One": closed(meta={"type": "object"})}}, ["meta"]),
+        ({"$ref": "#/$defs/One", "$defs": {"One": {"$ref": "#/$defs/One"}}}, [""]),
+        ({"$ref": "#/nowhere"}, [""]),
+        ({"$ref": "https://example.test/schema"}, [""]),
+    ],
+)
+def test_where_a_name_nobody_knows_fits(schema, places):
+    assert open_places(schema) == places
+
+
+def some_schema(r: random.Random, deep: int = 3) -> Any:
+    one = r.choice(["text", "any", "enum", "object", "object", "object", "array", "allOf", "anyOf", "ref"])
+    if deep == 0 or one == "text":
+        return {"type": r.choice(["string", ["string", "null"]])}
+    if one in ("any", "enum"):
+        return r.choice([{}, True, False]) if one == "any" else {"enum": ["t"]}
+    if one == "ref":
+        return {"$ref": r.choice(["#/$defs/A", "#/$defs/B"])}
+    if one == "array":
+        return {"type": "array", **({"items": some_schema(r, deep - 1)} if r.random() < 0.8 else {})}
+    if one != "object":
+        return {one: [some_schema(r, deep - 1) for _ in range(2)]}
+    names = {n: some_schema(r, deep - 1) for n in "ab" if r.random() < 0.7}
+    shut = {"additionalProperties": False} if r.random() < 0.7 else {}
+    return {**({"type": "object"} if r.random() < 0.8 else {}), "properties": names, **shut}
+
+
+def some_value(r: random.Random, deep: int = 3) -> Any:
+    kind = r.choice(["object", "object", "array", "text"]) if deep else "text"
+    if kind == "object":
+        return {n: some_value(r, deep - 1) for n in "abX" if r.random() < 0.4}
+    return [some_value(r, deep - 1) for _ in range(r.randint(1, 2))] if kind == "array" else "t"
+
+
+def test_no_name_gets_past_a_schema_that_is_called_closed():
+    """`X` is in no schema. Where the validator, which knows nothing of this, lets a call with it through, the
+    place is named."""
+    r = random.Random(73)
+    got_through = shut = 0
+    for _ in range(1500):
+        defs = {"A": some_schema(r), "B": some_schema(r)}
+        whole = {"$defs": defs, "allOf": [some_schema(r)]}
+        places = open_places(whole)
+        shut += not places
+        check = Draft202012Validator(whole)
+        for _ in range(12):
+            call = {n: some_value(r) for n in "abX" if r.random() < 0.5}
+            hidden = [p.rpartition(".")[0] for p in names_in(call) if p.endswith("X")]
+            try:
+                fits = bool(hidden) and check.is_valid(call)
+            except RecursionError:  # a reference that only leads to itself
+                continue
+            for at in hidden if fits else ():
+                got_through += 1
+                assert any(p == "" or at == p or at.startswith(f"{p}.") for p in places), (whole, call)
+    assert got_through > 500 and shut > 100  # it was asked often enough, and not everything is called open
+
+
+def test_a_schema_that_grows_without_end_is_open():
+    many = {f"p{i}": {"$ref": f"#/$defs/d{i}"} for i in range(12)}
+    shut = {"properties": many, "additionalProperties": False}
+    assert open_places({"$defs": {f"d{i}": shut for i in range(12)}, **shut})
+
+
+SNEAKY = {"booking_id": "B-1", "Booking_ID": "B-can"}
+
+
+@both
+def test_a_second_record_under_another_name_is_warned_of_and_a_closed_schema_refuses_it(
+    tmp_path, monkeypatch, caplog, over
+):
+    rules = policy({"cancel": {**TOOLS["cancel"], "arguments": takes("booking_id")}})
+    gw, _ = building(tmp_path, monkeypatch, over, rules=rules, facts=FACTS)
+    assert go(gw, ("cancel", SNEAKY)) == [200]  # nothing is refused for it: `B-1` is ayse's
+    said = {x["tool"]: x["places"] for x in not_closed(gw)}
+    # all that touch something, and only those. Of `{}` the policy says that it is about no booking
+    assert said == {t: [""] for t in TOOLS if TOOLS[t]["touches"]}
+    [line] = [m for r in caplog.records if "under a name that nobody looks at" in (m := r.getMessage())]
+    assert "cancel (the call itself)" in line and "post_note" not in line and "whoami" not in line
+    assert "additionalProperties: false" in line
+
+    caplog.clear()
+    rules["tools"]["cancel"]["arguments"] = ID
+    gw, there = building(tmp_path / "closed", monkeypatch, over, rules=rules, facts=FACTS)
+    assert "cancel" not in {x["tool"] for x in not_closed(gw)}
+    assert go(gw, ("cancel", SNEAKY), ("cancel", {"booking_id": "B-1"})) == [403, 200]
+    assert there.done == [("cancel", {"booking_id": "B-1"})]
+
+
+def test_nothing_is_said_where_all_of_them_are_closed(tmp_path, monkeypatch, caplog):
+    move = {**TOOLS["move"], "arguments": closed(items=LIST)}
+    few = {t: TOOLS[t] if t in ("whoami", "post_note") else None for t in TOOLS}
+    rules = policy({**few, "move": move})
+    gw, _ = building(tmp_path, monkeypatch, rules=rules)
+    assert not_closed(gw) == [] and "nobody looks at" not in caplog.text
+    move["arguments"] = closed(items=LOOSE)
+    gw, _ = building(tmp_path / "inside", monkeypatch, rules=rules)
+    assert not_closed(gw) == [{"tool": "move", "places": ["items.*"]}] and "move (items.*)" in caplog.text
+
+
+def test_where_an_id_is_expected_nothing_can_hide():
+    """What is no id is refused there, so it does not matter that the schema would let it through. With
+    `answer` nobody looks before the call."""
+    any_id = {"type": "object", "additionalProperties": False, "properties": {"booking_id": {}}}
+    rules = {t: {**TOOLS[t], "arguments": any_id} for t in ("cancel", "lookup_booking")}
+    said = load_policy(policy(rules)).not_closed()
+    assert "cancel" not in said and said["lookup_booking"] == ["booking_id"]
+
+
+def test_a_schema_of_the_servers_closes_nothing(tmp_path, monkeypatch):
+    """The gateway holds a call to the policy's schema. What the server does with its own is not known."""
+    gw, _ = building(tmp_path, monkeypatch, "mcp")
+    gw.mcp["building"].pins = {t: {"name": t, "inputSchema": closed()} for t in TOOLS}
+    assert {"tool": "cancel", "places": [""]} in not_closed(gw)
+
+
+def test_a_tool_that_nobody_can_call_is_not_named(tmp_path, monkeypatch):
+    gw, _ = building(tmp_path, monkeypatch)
+    gw.config.tools.pop("cancel")
+    assert "cancel" in gw.engine.policy.not_closed() and "cancel" not in dict(gw.not_closed())
+
+
+def test_a_policy_without_objects_and_a_very_loose_one(tmp_path, monkeypatch):
+    gw, _ = building(tmp_path, monkeypatch, rules=old_way())
+    assert not_closed(gw) == []
+    many = closed("booking_id", **{f"m{i:02}{'x' * 300}": {"type": "object"} for i in range(30)})
+    rules = policy({"cancel": {**TOOLS["cancel"], "arguments": many}})
+    gw, _ = building(tmp_path / "many", monkeypatch, rules=rules)
+    [cancel] = [x for x in not_closed(gw) if x["tool"] == "cancel"]  # the platform takes the checkpoint
+    assert len(cancel["places"]) == 20 and len(cancel["places"][0]) == 200
+
+
+def not_closed(gw):
+    return last_checkpoint(gw).nobody_asks.model_dump()["not_closed"]
+
+
+def last_checkpoint(gw):
+    """The next checkpoint, as the platform reads it."""
     assert asyncio.run(gw.checkpoint())
     last = [r for r in gw.spool.pending(100)[0] if r.kind == "checkpoint"][-1]
-    opened = rc.open_envelope(last.envelope, {"bookings-gw/1": gw.chain.key.public_key()})
-    return opened.model.nobody_asks.model_dump()
+    return rc.open_envelope(last.envelope, {"bookings-gw/1": gw.chain.key.public_key()}).model
+
+
+def nobody_asks(gw):
+    return last_checkpoint(gw).nobody_asks.model_dump(exclude={"not_closed"})
 
 
 def lacks(tool, arg="booking_id", rules=BOTH_RULES):
@@ -607,3 +793,7 @@ def test_a_gateway_from_before_it_says_nothing(tmp_path, monkeypatch):
     gw, _ = building(tmp_path, monkeypatch)
     old = rc.open_envelope(gw.chain.checkpoint(), {"bookings-gw/1": gw.chain.key.public_key()})
     assert old.model.nobody_asks is None and "nobody_asks" not in json.dumps(old.payload)
+    # and one that knows of the missing rules, and not of the names
+    said = gw.chain.checkpoint(nobody_asks={"lacking": [], "not_known": []})
+    opened = rc.open_envelope(said, {"bookings-gw/1": gw.chain.key.public_key()})
+    assert opened.model.nobody_asks.not_closed is None

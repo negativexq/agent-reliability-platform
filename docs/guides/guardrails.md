@@ -188,7 +188,7 @@ objects:
     tenant: {fact: "orders.{id}.tenant_id"}          # {id}: the one that the call names
     ownership: {fact: "orders.{id}.customer_id", principal: customer_id}
 tools:
-  execute_refund: {touches: {order: order_id}, ...}
+  execute_refund: {touches: {order: order_id}, ...}             # `arguments` with additionalProperties: false
   swap_orders:    {touches: {order: [from_id, to_id]}, ...}
   cancel_orders:  {touches: {order: "order_ids.*"}, ...}        # each one of a list
   move_items:     {touches: {order: "items.*.order_id"}, ...}   # or of its entries
@@ -201,6 +201,7 @@ With `objects`, every tool has to say what it touches. Otherwise the policy does
 - **Every record of a call is checked.** One that is somebody else's or not known refuses the whole call, and so does an empty list. At most 20 records in one call.
 - **A tool can have rules of its own beside them**, and cannot loosen these.
 - **A tool that finds the record** has an [`answer`](#whose-record-came-back) instead, as before. Only that can stand in for the check before the call, and only for what it asks.
+- **Close the `arguments` of these tools** with `additionalProperties: false`, also those of an object inside them. Beside `order_id` a call could otherwise have an `Order_ID` that no rule looks at. The gateway [names the tools](tool-receipts.md#tools-that-nobody-asks-whose-record-it-is) where that is possible, and lets the call through.
 - **`args` can be `[]`** for a name that means different things, such as `id`. Then a tool that says `{}` by mistake is not noticed.
 - **Read `{}` as a sentence somebody wrote.** A tool that calls the order `ref` and says `{}` is believed.
 

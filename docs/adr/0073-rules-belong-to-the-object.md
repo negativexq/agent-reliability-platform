@@ -57,6 +57,8 @@ If only the call shows it, also deep inside another argument, the call is refuse
 
 **The tool's own rules are added to the object's.** It cannot take anything from them.
 
+**A name that the policy does not know is not checked, and the gateway says where one fits** (added the same day). `{"order_id": "ORD-1", "Order_ID": "ORD-2"}` was allowed: `ORD-1` is the caller's, and nobody looked at `Order_ID`. Which of the two the tool takes is not known. A closed schema (`additionalProperties: false`) refuses such a call. So the gateway names each tool that touches an object and has no `arguments`, or some that leave room for another name, also inside an argument (`meta`, `items.*`). It says so in its log at the start, in every checkpoint as `not_closed` in `nobody_asks`, and on its page. What cannot be told to be closed counts as open. It is a warning and stops nothing: in many policies a tool has no schema, and those go on working.
+
 **Every record that a call names is checked.** One that is somebody else's, or whose owner is not known, refuses the whole call, and the reason says which one ("order_ids.*, number 2 of 3"). An empty list, an empty id, or anything that is no id is refused: nobody knows what the tool makes of it. One call may name 20 records.
 
 **Only `answer` can stand in for the check before the call.** A tool that finds an order cannot be asked before whose it is. That holds only for what the `answer` rule asks, for the same principal, and if the call names its records in one place. Without its `answer`, such a tool is checked before the call.
@@ -68,13 +70,17 @@ If only the call shows it, also deep inside another argument, the call is refuse
 It is written with `objects` now. 28,080 calls were decided with the old and the new policy, and none came out differently. Two tools needed thought:
 
 - **`find_refund`** takes the key of a refund, and **`check_approval`** the number of an approval. Both have to do with an order and name none. No lookup says whose they are before the call, so they have `touches: {}`.
-- **That is true, and it does not make them harmless.** Approval numbers are counted up, so an agent can read an approval that is not its customer's. Its answer names the customer and the tenant, so `answer` could check it. It is as it was before, since the example was to decide the same.
+- **That is true, and it does not make them harmless.** Approval numbers are counted up, so an agent can read an approval that is not its customer's. Its answer names the customer and the tenant, so it has an `answer` rule now: another customer's approval, or one about an order that nobody knows, is not passed on. When the example was first written with `objects`, this was left as it was, so that the 28,080 decisions could be compared. `find_refund` has no such rule: its key is chosen by the agent and is not counted up.
+
+All tools of the example that touch an order have closed `arguments` now.
 
 ## What else could have been done
 
 - **Guess from the name of an argument, without `objects`, and refuse.** That is only the warning. `id` is an order in one tool and a person in another.
 - **Let a tool without `touches` load and be named.** Then a forgotten line is a line in a log again.
 - **Require `objects` in every policy.** Every policy there is would stop loading. The warning tells people that they need it.
+- **Look for names that are like `order_id`, such as `Order_ID`.** The next one is `orderId`, `order` or `ref`. A closed schema refuses them all, and nobody has to think of them.
+- **Do not load a policy with an open schema.** Then `objects` could only be used by those who have written down every argument of every tool. The gap is named, and whoever wants it closed can close it.
 - **Take a list for `order_id` if one is given.** A tool that expects one number does something of its own with two. A list has to be called one.
 
 ## Tried
@@ -91,12 +97,15 @@ It is written with `objects` now. 28,080 calls were decided with the old and the
 
 `tests/unit/test_objects.py`: a building where companies book rooms and lend badges, over HTTP and MCP. **53 faults were planted in the code, one at a time.** 49 were caught at once. Two showed lines that did nothing, which are gone, and two were caught after tests were added.
 
+For the names that a schema does not know, 1,500 schemas were made at random, and the calls that a JSON schema validator lets through were looked at: 3,750 times a name was in one that no schema had, and each time the place was named. 28 more faults were planted: 25 were caught at once, and three after tests were added.
+
 A call through the gateway takes as long as before (1.1 ms, everything in one process). The decision itself takes 12 millionths of a second more.
 
 ## What it does not do
 
 - **Forgetting does not end. It moves** from the rule to the line that says what a tool touches. The difference is what happens then: before, the tool worked for everybody, and now nothing starts.
 - **A tool that calls the order `ref` and says `touches: {}` is believed.** All 165 calls of another customer went through then, and nobody was warned. The schema does not say that `ref` is an order. `{}` is a sentence that somebody has to read.
+- **A tool with an open schema can be given a second order under a name that nobody looks at**, `Order_ID` beside `order_id`. The gateway names such tools and lets the call through. Only the policy's `arguments` count: what an MCP server says of its own schema is not something that the gateway holds a call to. A tool that says `touches: {}` is not named for it.
 - **If every tool forgets the rule, the warning is silent**, since no tool has it.
 - **What a tool reaches behind the call is not seen.** A comment on one issue can change another one. [OverReach](https://arxiv.org/abs/2612.04826) (2026) measures that: calls that were allowed, and showed or changed something outside the grant.
 - **It is as good as the lookup that says whose the record is**, as every rule about a fact.
