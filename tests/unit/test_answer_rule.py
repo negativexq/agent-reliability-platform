@@ -326,7 +326,12 @@ async def test_an_error_of_a_tool_without_the_rule_and_in_log_only_stays_as_it_i
     a = await call(gw, "ans-12", "lookup_order", {"order_id": "ORD-100"})
     assert (a.status, a.body) == (500, body)
     assert "not passed on" in receipts(gw)[-1].payload["reason"]  # what enforce would have done
-    gw, _ = make(env, **own_policy(env, lookup_order={"answer": None}))
+    # as from before `objects`, which would ask before the call instead (ADR-0073)
+    demo = load_policy((CONFIG.parent / "../src/cs_demo/guardrails.yaml").read_text()).without_objects()
+    policy = demo.model_dump(mode="json", by_alias=True, exclude_defaults=True)
+    del policy["tools"]["lookup_order"]["answer"]
+    (env["dir"] / "policy.yaml").write_text(yaml.safe_dump(policy))
+    gw, _ = make(env, policy=str(env["dir"] / "policy.yaml"))
     await signed_in(gw, "ans-13")
     Says(gw, 500, body)
     a = await call(gw, "ans-13", "lookup_order", {"order_id": "ORD-100"})

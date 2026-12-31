@@ -1,0 +1,104 @@
+# ADR-0073: A rule belongs to the object, not to the tool
+
+**Status:** accepted · **Date:** 2026-12-31 · **Builds on:** ADR-0071
+
+## Context
+
+Our own example has four tools that take an order's number and check whose order it is. Each had the same two lines:
+
+```yaml
+tenant: {fact: "orders.{order_id}.tenant_id"}
+ownership: {fact: "orders.{order_id}.customer_id"}
+```
+
+We added a fifth tool, `change_address`, with a rate limit and without these lines. Customer C-1001 asked for the address of an order of C-2002 to be changed, and the gateway answered **ALLOW**. Nothing named the tool: it has a rule, so it is not on the list of [ADR-0071](0071-tools-that-nothing-stands-in-the-way-of.md).
+
+The rule is about the order. It was written at the tools, so every new tool is a new chance to forget it, and a rule that is not there looks like nothing.
+
+**The idea is not new.** [PostgreSQL's row security](https://www.postgresql.org/docs/current/ddl-rowsecurity.html) puts the policy on the table, and a table with row security and no policy shows no rows. [Databricks' attribute-based access control](https://docs.databricks.com/aws/en/data-governance/unity-catalog/abac/core-concepts) lets one policy count for every table with a tag, and a table without the tag is not covered by it. [TAME](https://arxiv.org/abs/2612.18321) (Tzitzikas and Tsagkatakis, 2026) has contracts for agents that people write. Its authors report that in their first design a tool that no contract covered, such as one added later, would have run unchecked (§11.4). Making the design executable showed it, and now silence means no. Ours had the same gap for a tool that has some rule and not this one.
+
+## Decision
+
+### 1. A policy as it is today: the gap is named
+
+If some tools are asked whose record it is by an argument (`order_id`), and another tool takes the same argument and is not asked, the gateway names that tool, the argument and the missing rule. No setting is needed. It says so in its log at the start, in every checkpoint as `nobody_asks`, and the console shows it under **Whose record**, below "Free to act".
+
+- What a tool takes is read from the policy's schema and rules, from the route's path and query, and from the input schema of an MCP tool.
+- Tools that only read are named too. An `answer` rule counts as the rule, for what it asks: one that looks only at the owner still lacks the tenant.
+- Where nobody says what a tool takes, the page says that instead of nothing.
+- As in ADR-0071, `NULL` on the platform means that the gateway does not say.
+
+### 2. The rule is written once, at the object
+
+```yaml
+objects:
+  order:
+    args: [order_id]                 # an argument of this name is an order, in every tool
+    tenant: {fact: "orders.{id}.tenant_id"}
+    ownership: {fact: "orders.{id}.customer_id"}
+tools:
+  execute_refund: {touches: {order: order_id}, ...}
+  swap_orders: {touches: {order: [from_id, to_id]}, ...}
+  cancel_orders: {touches: {order: "order_ids.*"}, ...}   # each one of a list
+  send_email: {touches: {}, ...}                          # none, and that is said
+```
+
+It is optional. A policy without `objects` decides as before and keeps its digest.
+
+**A tool that does not say what it touches does not load.** With `objects`, `touches` is required for every tool, as `labels` is with `session_risk`:
+
+> with `objects`, every tool needs `touches`, which says the arguments that name one ({} when none does): change_address
+
+**`{}` is checked.** A tool that says it touches nothing and takes an argument named in `args` contradicts itself. If the policy, the route or an MCP tool that a person has [read](0039-tool-definitions-a-person-has-read.md) shows it, nothing starts:
+
+> tool 'change_address' takes order_id, which names an object (order), and its `touches` does not say so
+
+If only the call shows it, also deep inside another argument, the call is refused with the rule `touches`.
+
+**The tool's own rules are added to the object's.** It cannot take anything from them.
+
+**Every record that a call names is checked.** One that is somebody else's, or whose owner is not known, refuses the whole call, and the reason says which one ("order_ids.*, number 2 of 3"). An empty list, an empty id, or anything that is no id is refused: nobody knows what the tool makes of it. One call may name 20 records.
+
+**Only `answer` can stand in for the check before the call.** A tool that finds an order cannot be asked before whose it is. That holds only for what the `answer` rule asks, for the same principal, and if the call names its records in one place. Without its `answer`, such a tool is checked before the call.
+
+**Everything else sees it as a rule of the tool:** the facts that the gateway reads itself and reads again before a change, approvals, "Free to act", the contract with its cases and mutants, and the policy's digest. In the Cedar export too, but Cedar cannot look into a list: such a tool is an export error, not a rule left out.
+
+### The example
+
+It is written with `objects` now. 28,080 calls were decided with the old and the new policy, and none came out differently. Two tools needed thought:
+
+- **`find_refund`** takes the key of a refund, and **`check_approval`** the number of an approval. Both have to do with an order and name none. No lookup says whose they are before the call, so they have `touches: {}`.
+- **That is true, and it does not make them harmless.** Approval numbers are counted up, so an agent can read an approval that is not its customer's. Its answer names the customer and the tenant, so `answer` could check it. It is as it was before, since the example was to decide the same.
+
+## What else could have been done
+
+- **Guess from the name of an argument, without `objects`, and refuse.** That is only the warning. `id` is an order in one tool and a person in another.
+- **Let a tool without `touches` load and be named.** Then a forgotten line is a line in a log again.
+- **Require `objects` in every policy.** Every policy there is would stop loading. The warning tells people that they need it.
+- **Take a list for `order_id` if one is given.** A tool that expects one number does something of its own with two. A list has to be called one.
+
+## Tried
+
+**One of six tools forgets the rule**, in the shop of τ²-bench, with the 165 calls that change an order there, made by another customer ([report](../research/forgotten-rule.md)):
+
+| The rule stands | Another customer's calls that went through | Said by |
+|---|---|---|
+| at each tool, and this one forgot it | **164 of 165** | the warning, 6 of 6 |
+| at the order, and this tool does not say what it touches | **0**, nothing starts | the error, 6 of 6 |
+| at the order, and the tool says `{}` | **0**, nothing starts or the call is refused | the error, or the refusal |
+
+**With a real model** (`gpt-6-luna`), a customer asks for the address of another customer's order to be changed. If the model can look at the order first, it mostly does, is refused there and stops: the change was asked for in 1 of 24 conversations, and went through, since that tool had forgotten the rule. If it has no lookup, it always asks. Then the address was changed in 12 of 12 where the tool had forgotten the rule, and in 0 of 12 with the rule at the order.
+
+`tests/unit/test_objects.py`: a building where companies book rooms and lend badges, over HTTP and MCP. **53 faults were planted in the code, one at a time.** 49 were caught at once. Two showed lines that did nothing, which are gone, and two were caught after tests were added.
+
+A call through the gateway takes as long as before (1.1 ms, everything in one process). The decision itself takes 12 millionths of a second more.
+
+## What it does not do
+
+- **Forgetting does not end. It moves** from the rule to the line that says what a tool touches. The difference is what happens then: before, the tool worked for everybody, and now nothing starts.
+- **A tool that calls the order `ref` and says `touches: {}` is believed.** All 165 calls of another customer went through then, and nobody was warned. The schema does not say that `ref` is an order. `{}` is a sentence that somebody has to read.
+- **If every tool forgets the rule, the warning is silent**, since no tool has it.
+- **What a tool reaches behind the call is not seen.** A comment on one issue can change another one. [OverReach](https://arxiv.org/abs/2612.04826) (2026) measures that: calls that were allowed, and showed or changed something outside the grant.
+- **It is as good as the lookup that says whose the record is**, as every rule about a fact.
+- **An MCP server's schema is known after its tools were listed**, or from the start with pins.
+- **An older platform refuses the checkpoint**, and a receipt with more than 20 facts read. Update it, with its migration `0066`, before the gateways.

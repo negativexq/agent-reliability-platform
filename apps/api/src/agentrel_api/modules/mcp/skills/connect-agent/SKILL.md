@@ -92,6 +92,8 @@ policy and signs a receipt for it.
 
 1. Write the policy (`guardrails.yaml`) and `gateway.yaml` with a route per tool. Start with `mode: log_only`: it decides and
    signs, and lets everything through.
+   If tools take the number of somebody's record, an order for example, say whose it may be once, under `objects`. Each tool then
+   says what it `touches`, and one that does not say it stops the policy from loading.
 2. `agentrel-gateway keygen --out gateway.key` prints the public key. An admin registers it: **Gateways → Register gateway**.
 3. `agentrel-gateway serve --config gateway.yaml --port 8300 --platform <api>`, with the gateway key in `AGENTREL_GATEWAY_KEY`.
 4. Point the agent's tools at `POST /tools/{tool}` of the gateway, and take the tools' own credentials away from the agent.

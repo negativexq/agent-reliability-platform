@@ -25,7 +25,7 @@ def test_the_gateways_page_names_them_and_tells_none_from_not_said(admin_page, g
     page.goto(f"/gateways/{gateway['id']}")
     expect(page.get_by_text("the gateway has not started sending").last).to_be_visible()
     says(None)
-    expect(page.get_by_text("it does not say: a gateway from before this check")).to_have_count(2)
+    expect(page.get_by_text("it does not say: a gateway from before this check")).to_have_count(3)
     says({"tools": ["cancel_meeting", "remove_person"], "not_labelled": ["share_file"]})
     named = page.get_by_text("any good answer counts as done, also an empty one")
     expect(named).to_contain_text("cancel_meeting, remove_person")
@@ -56,7 +56,9 @@ def test_the_tools_without_a_rule_have_a_line_of_their_own(admin_page, gateway):
 
     def says(**said):
         no_rule = {**dict.fromkeys(("tools", "not_labelled", "said_to_read"), []), **said}
-        envelope = gateway["chain"].checkpoint(work_not_shown=NONE, no_rule=no_rule if said else None)
+        asked = {"lacking": [], "not_known": []}
+        chain = gateway["chain"]
+        envelope = chain.checkpoint(work_not_shown=NONE, no_rule=no_rule if said else None, nobody_asks=asked)
         out = gateway["send"].post("/tool-receipts", {"envelopes": [envelope]})
         assert out["results"][0]["status"] == "accepted"
         page.reload()
@@ -84,6 +86,46 @@ def test_the_tools_without_a_rule_have_a_line_of_their_own(admin_page, gateway):
     says(tools=[])
     expect(fine).to_be_visible()
     shot(page, "no-rule-none")
+
+
+def test_a_tool_that_lacks_the_rule_others_have_has_a_line_too(admin_page, gateway):  # noqa: F811
+    """ADR-0073."""
+    page = admin_page
+
+    def says(**said):
+        asks = {"lacking": [], "not_known": [], **said}
+        none = dict.fromkeys(("tools", "not_labelled", "said_to_read"), [])
+        chain = gateway["chain"]
+        envelope = chain.checkpoint(work_not_shown=NONE, no_rule=none, nobody_asks=asks if said else None)
+        out = gateway["send"].post("/tool-receipts", {"envelopes": [envelope]})
+        assert out["results"][0]["status"] == "accepted"
+        page.reload()
+
+    page.goto(f"/gateways/{gateway['id']}")
+    fine = page.get_by_text("no tool is without a rule that others have for the same argument")
+    says()
+    expect(page.get_by_text("it does not say: a gateway from before this check")).to_be_visible()
+    expect(fine).to_have_count(0)
+    both = {"tool": "change_address_of_a_shipment", "arg": "order_id", "rules": ["tenant", "ownership"]}
+    one = {"tool": "read_note", "arg": "booking_id", "rules": ["ownership"]}
+    says(lacking=[both, one], not_known=["share_file", "post_message"])
+    line = "takes order_id without the rules tenant, ownership that the policy has for it elsewhere"
+    expect(page.get_by_text(f"change_address_of_a_shipment {line}")).to_be_visible()
+    expect(page.get_by_text("read_note takes booking_id without the rule ownership that")).to_be_visible()
+    unsure = page.get_by_text("not known which arguments these take")
+    expect(unsure).to_contain_text("share_file, post_message")
+    expect(fine).to_have_count(0)
+    shot(page, "nobody-asks")
+    page.set_viewport_size(PHONE)
+    assert fits(page)
+    shot(page, "nobody-asks-phone")
+    page.set_viewport_size(DESK)
+    says(not_known=["share_file"])
+    expect(unsure).to_be_visible()
+    expect(fine).to_have_count(0)
+    says(lacking=[])
+    expect(fine).to_be_visible()
+    shot(page, "nobody-asks-none")
 
 
 def test_a_release_policy_asks_for_it(admin_page, prod, worker):  # noqa: F811

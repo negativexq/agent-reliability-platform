@@ -21,6 +21,7 @@ import copy
 import hashlib
 import hmac
 import importlib
+import itertools
 import json
 import logging
 import os
@@ -53,7 +54,7 @@ from agentrel_guardrails import (
 from agentrel_guardrails import receipts as rc
 from agentrel_guardrails.approvals import effective_status
 from agentrel_guardrails.engine import UNKNOWN_TENANT, place
-from agentrel_guardrails.policy import TAINTS, ToolPolicy
+from agentrel_guardrails.policy import MOST_RECORDS, TAINTS, Lacking, ToolPolicy, arguments_in
 from agentrel_guardrails.tokens import IssuerKey
 from agentrel_guardrails.tokens import issue as issue_token
 from agentrel_guardrails.values import same_as
@@ -106,6 +107,7 @@ ATTESTATION_HEADER = "X-Agentrel-Attestation"
 # upstream to bind its attestation to (rc.attestation_message)
 RECEIPT_ID_HEADER = "X-Agentrel-Receipt-Id"
 PREVIEW_CHARS = 200
+READ_AT_ONCE = 10  # facts of one call
 MAX_ID = 512  # of an id taken from an answer; longer is no id
 PREVIEW_PII = ["credit_card", "tr_national_id", "iban", "email", "phone"]
 # `_meta` keys of an MCP call, beside `traceparent` (SEP-414); each has a header for HTTP calls
@@ -278,7 +280,7 @@ class Session:
     known: bool = True  # False: what it did before a restart cannot be read
     # by tool and idempotency key: the facts read anew for a call that was let out. Its retry is about the
     # same thing, and by then they may show what the first try did
-    decided_with: dict[str, dict[str, Any]] = field(default_factory=dict)
+    decided_with: dict[str, dict["Spot", Any]] = field(default_factory=dict)
     # by the same: True if the tool answered that it did it, False if only that it accepted it
     carried_out: dict[str, bool] = field(default_factory=dict)
 
@@ -625,6 +627,17 @@ class ToolGateway:
                 "is made, and no approval. The policy can have `approval`, `constraints` or `rate_limit`",
                 ", ".join(free),
             )
+        self._says_what_it_touches()
+        for one in self.lacking():
+            if one.others:
+                log.warning(
+                    "%s takes %s and nothing asks whose it is: the policy has no `%s` for it there, and "
+                    "it has for %s",
+                    one.tool,
+                    one.arg,
+                    "` and no `".join(one.rules),
+                    ", ".join(one.others),
+                )
         self.observer = _load_observer(config.observer)
         self.boundary = BoundaryCheck(self, config.boundary) if config.boundary else None
         self.probe_token = resolve(config.boundary.token) if config.boundary else None
@@ -719,7 +732,12 @@ class ToolGateway:
     def _facts_make_sense(self) -> None:
         policy = self.engine.policy
         for path, source in self.config.facts.items():
-            asking = [name for name, t in policy.tools.items() if any(_under(path, f) for f in t.facts())]
+            asking = [
+                name
+                for name, t in policy.tools.items()
+                if any(_under(path, f) for f in t.facts())
+                or any(_binds(path, b.rule.fact.split(".")) is not None for b in policy.bound(name))
+            ]
             if not asking:
                 raise ConfigError(f"fact {path!r}: no rule of the policy asks for it")
             self._only_reads(f"fact {path!r}", source.tool)
@@ -853,6 +871,47 @@ class ToolGateway:
             elif t.labels is None and by_method is None:
                 not_labelled.append(name)
         return {"tools": free, "not_labelled": not_labelled, "said_to_read": said_to_read}
+
+    def _takes(self, tool: str) -> tuple[set[str], bool]:
+        """The arguments of a tool that the policy need not know of, by their paths, and whether these and the
+        policy's are all of them: those in a route's path and query, or in what the MCP server says."""
+        by_policy = bool(arguments_in(self.engine.policy.tools[tool].arguments))
+        if (route := self.config.tools.get(tool)) is not None:
+            named = {*PLACEHOLDER.findall(route.path), *route.query.values()}
+            return named, by_policy or route.body == "none"
+        said = self.mcp_tools[tool][0].takes(tool)
+        return arguments_in(said), by_policy or said is not None
+
+    def lacking(self) -> list[Lacking]:
+        """The tools that take an argument by which others are asked whose record it is, and are not."""
+        there = [name for name in self.engine.policy.tools if self._spec(name) is not None]
+        return [
+            x for x in self.engine.policy.lacking({n: self._takes(n)[0] for n in there}) if x.tool in there
+        ]
+
+    def nobody_asks(self) -> dict[str, Any]:
+        """`receipts.NobodyAsks`."""
+        policy, lacking = self.engine.policy, self.lacking()
+        # what they take is not known, so it is not known either whether something is lacking. With `objects`
+        # the policy has said it, and a call that shows otherwise is refused
+        asks = [n for n in policy.tools if policy.asks_whose(n)]
+        unknown = [
+            n
+            for n in sorted(policy.tools)
+            if asks and not policy.objects and n not in asks
+            if self._spec(n) is not None and not self._takes(n)[1]
+        ]
+        named = [{"tool": x.tool, "arg": x.arg[:200], "rules": [*x.rules]} for x in lacking]
+        return {"lacking": named[: rc.MOST_LACKING], "not_known": unknown}
+
+    def _says_what_it_touches(self) -> None:
+        """The policy knows only the arguments it names itself. A route's path, and an MCP tool that a person
+        has read, can show one that it says nothing about."""
+        policy = self.engine.policy
+        for name in policy.tools if policy.objects else ():
+            takes = self._takes(name)[0] if self._spec(name) is not None else ()
+            if why := policy.not_said(name, takes):
+                raise ConfigError(why)
 
     def _only_reads(self, what: str, tool: str) -> None:
         """The gateway calls it by itself. A route's method says what it does; of an MCP tool only the policy
@@ -1260,17 +1319,45 @@ class ToolGateway:
             "expires_at": a.get("expires_at"),
         }
 
+    def _source_at(self, keys: list[str], args: Mapping[str, Any]) -> "Spot | None":
+        """Where a fact is read that the call does not name by the source's own argument: the source's
+        placeholder can be called anything."""
+        for source in self.config.facts:
+            if (by := _binds(source, keys)) is not None:
+                return Spot(source, tuple(keys[: source.count(".") + 1]), {**args, **by})
+        return None
+
+    def _whose(self, tool: str, args: Mapping[str, Any]) -> "list[Spot]":
+        """The facts that say whose the records are that the call names, for the rules of `objects`."""
+        out: dict[Spot, None] = {}
+        for b in self.engine.policy.bound(tool):
+            for one in b.ids(args)[:MOST_RECORDS]:
+                keys = place(b.rule.fact, {"id": one})
+                if keys and (spot := self._source_at(keys, args)):
+                    out[spot] = None
+        return [*out]
+
+    def _spot_of(self, d: Decision, args: Mapping[str, Any], whose: "list[Spot]") -> "Spot | None":
+        """Which source has the fact that a decision is missing."""
+        if d.missing is None:
+            return None
+        if d.missing_by is not None:
+            at = tuple(place(d.missing, d.missing_by) or ())
+            return next((s for s in whose if s.keys == at[: len(s.keys)]), None)
+        source = next((p for p in self.config.facts if _under(p, str(d.missing))), None)
+        return Spot(source, tuple(place(source, args) or ()), args) if source else None
+
     async def _read_fact(
         self,
-        path: str,
-        args: Mapping[str, Any],
+        spot: "Spot",
         headers: Mapping[str, str],
         session: Session,
-        fresh: dict[str, Any],
+        fresh: dict["Spot", Any],
     ) -> dict[str, Any]:
         """Asks the system of record for a fact, as the agent could have. The answer goes to the observer
         and not to the agent. What cannot be read stays unknown, and the policy refuses as before.
         `fresh` gets the value itself, for the one decision it is read for."""
+        path, args = spot.source, spot.args
         source = self.config.facts[path]
         wanted = source.args or {name: name for name in PLACEHOLDER.findall(path)}
         given = {param: args.get(arg) for param, arg in wanted.items()}
@@ -1299,8 +1386,8 @@ class ToolGateway:
             log.warning("a fact could not be read with %s: %s", source.tool, type(exc).__name__)
             return out
         if payload is not None:
-            keys = place(path, args)
-            if source.refresh == "never" or keys is None:
+            keys = [*spot.keys]
+            if source.refresh == "never" or not keys:
                 self._observe(source.tool, given, payload, session)
                 return out
             # nothing is awaited here, so no other call of the session sees it without the old value
@@ -1308,7 +1395,7 @@ class ToolGateway:
             session.facts = _with(session.facts, keys, _NOTHING)
             self._observe(source.tool, given, payload, session)
             if (new := _at(session.facts, keys)) is not _NOTHING:
-                fresh[path] = copy.deepcopy(new)
+                fresh[spot] = copy.deepcopy(new)
             elif old is not _NOTHING:  # not for this decision, but the session may go on with it
                 session.facts = _with(session.facts, keys, old)
         return out
@@ -2207,6 +2294,7 @@ class ToolGateway:
                         totals=totals,
                         work_not_shown=self.work_not_shown,
                         no_rule=self.no_rule(),
+                        nobody_asks=self.nobody_asks(),
                     )
                 )
             except SignerUnavailable as exc:
@@ -2383,13 +2471,21 @@ class ToolGateway:
 
         rule_of = self.engine.policy.tools.get(tool)
         # where the facts are that this call may not take from the session as they are
-        anew = {
-            p: keys
-            for p, source in self.config.facts.items()
-            if source.refresh == "before_change" and rule_of is not None and rule_of.acts()
-            if (keys := place(p, arguments)) is not None
-        }
-        fresh: dict[str, Any] = {}  # those of them that were read for this call
+        spots = [
+            Spot(p, tuple(keys), arguments)
+            for p in self.config.facts
+            if rule_of is not None and (keys := place(p, arguments)) is not None
+        ]
+        # and those that say whose the records are that the call names
+        whose = self._whose(tool, arguments) if rule_of is not None else []
+        anew = [
+            s
+            for s in dict.fromkeys([*spots, *whose])
+            if self.config.facts[s.source].refresh == "before_change"
+            and rule_of is not None
+            and rule_of.acts()
+        ]
+        fresh: dict[Spot, Any] = {}  # those of them that were read for this call
         had = {  # what the session knew when the call came
             f: old
             for f in (rule_of.facts(arguments) if rule_of and anew else ())
@@ -2403,9 +2499,9 @@ class ToolGateway:
         def facts_now() -> dict[str, Any]:
             """The session's facts for this one decision. The session keeps its own."""
             out = session.facts
-            for p, keys in anew.items():
-                if p in fresh or not retried:
-                    out = _with(out, keys, fresh.get(p, _NOTHING))
+            for s in anew:
+                if s in fresh or not retried:
+                    out = _with(out, [*s.keys], fresh.get(s, _NOTHING))
             return out
 
         rid = uuid4()  # chosen now: what is counted, the upstream and the intent all name the call by it
@@ -2486,7 +2582,7 @@ class ToolGateway:
 
         has_rule = self.engine.policy.session_risk is not None
         enforce = self.config.mode == "enforce"
-        read: dict[str, dict[str, Any]] = {}  # by the fact's path, each asked for once
+        read: dict[Spot | None, dict[str, Any]] = {}  # each asked for once
         before: bool | None = False  # whether an earlier try of this very call was carried out
         checked = False
         try:
@@ -2496,29 +2592,31 @@ class ToolGateway:
                 await self._seen_by_others(cred, session, subject)
                 decision = await decide()
             while spec and decision.missing:
-                path_of = next((p for p in self.config.facts if _under(p, decision.missing)), None)
-                if path_of is None or path_of in read:
+                spot = self._spot_of(decision, arguments, whose)
+                if spot is None or spot in read:
                     break
-                if path_of in anew and not checked and self.engine.is_retry(tool, arguments, session.guard):
+                if spot in anew and not checked and self.engine.is_retry(tool, arguments, session.guard):
                     checked = True
                     answered = session.carried_out.get(once)
                     before, looked = await self._took_effect(tool, arguments, headers, answered)
                     if looked is not None:
-                        read[""] = looked  # not a fact's path, and listed like one
+                        read[None] = looked  # not a fact, and listed like one
                     if before:
                         retried = True
                         fresh |= session.decided_with.get(once, {})
                         decision = await decide()
                         continue
-                paths = [path_of]
-                if path_of in anew and rule_of is not None and not retried:
-                    # the others that this call will need are read at the same time, not one after the other
+                # the others that this call will need are read at the same time, not one after the other
+                needed = [spot]
+                if spot in anew and rule_of is not None and not retried:
                     needs = rule_of.facts(arguments)
-                    paths += [
-                        p for p in anew if p not in (path_of, *read) and any(_under(p, f) for f in needs)
-                    ]
-                answers = (self._read_fact(p, arguments, headers, session, fresh) for p in paths)
-                read |= zip(paths, await asyncio.gather(*answers), strict=True)
+                    needed += [s for s in anew if s in whose or any(_under(s.source, f) for f in needs)]
+                elif spot in whose:
+                    needed += [s for s in whose if _at(session.facts, [*s.keys]) is _NOTHING]
+                needed = [s for s in dict.fromkeys(needed) if s not in read]
+                for some in itertools.batched(needed, READ_AT_ONCE):
+                    answers = (self._read_fact(s, headers, session, fresh) for s in some)
+                    read |= zip(some, await asyncio.gather(*answers), strict=True)
                 decision = await decide()
             if spec and decision.outcome == "REQUIRE_APPROVAL":
                 # looked up only for a call that is allowed but for its approval
@@ -2556,7 +2654,7 @@ class ToolGateway:
             # facts of now do not fit a call that has changed them itself
             before, looked = await self._took_effect(tool, arguments, headers, session.carried_out.get(once))
             if looked is not None:
-                read[""] = looked
+                read[None] = looked
         done_before = bool(before) and refused_now
         changed = self._changed(rule_of, decision, arguments, had, facts_now()) if rule_of else []
         if changed and not done_before:
@@ -3516,6 +3614,29 @@ def _with(facts: dict[str, Any], keys: list[str], value: Any) -> dict[str, Any]:
         out.pop(first, None)
     else:
         out[first] = value
+    return out
+
+
+@dataclass(frozen=True)
+class Spot:
+    """Where a fact of this call is, and which source of the configuration has it."""
+
+    source: str  # as the configuration names it: `orders.{order_id}`
+    keys: tuple[str, ...]  # `("orders", "ORD-1")`. Empty: the call names nothing it could be under
+    args: Mapping[str, Any] = field(compare=False)  # what the source is asked with
+
+
+def _binds(source: str, keys: list[str]) -> dict[str, str] | None:
+    """What a source has to be asked with to read what is there: of `orders.{order_id}` for
+    `orders / ORD-1 / tenant_id` that `order_id` is ORD-1. None: it is not under this source."""
+    parts = source.split(".")
+    out: dict[str, str] = {}
+    if len(parts) > len(keys):
+        return None
+    for part, key in zip(parts, keys, strict=False):
+        name = part[1:-1] if part.startswith("{") and part.endswith("}") else None
+        if name is None and part != key or name is not None and out.setdefault(name, key) != key:
+            return None
     return out
 
 

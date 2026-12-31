@@ -144,6 +144,7 @@ lists its limits, and the scripts are in [`scripts/perf`](scripts/perf).
 | Question | Control | Guide |
 |---|---|---|
 | May the agent make this call? | Deny-by-default tool policy with argument, tenant and ownership checks. What is not known is refused | [Guardrails](docs/guides/guardrails.md) |
+| What if somebody forgets the rule for a new tool? | The rule about whose order it is stands once, at the order. A tool that does not say what it touches does not load. In [a shop somebody else wrote](docs/research/forgotten-rule.md), 164 of 165 calls of another customer went through when one tool had forgotten its rule, and 0 with the rule at the order. An older policy keeps working, and the gateway names the tool that lacks it | [Guardrails](docs/guides/guardrails.md#whose-record-a-tool-may-touch), [ADR-0073](docs/adr/0073-rules-belong-to-the-object.md) |
 | Whose record did the tool return? | The gateway reads the owner in the answer first. Another customer's record does not reach the agent | [Guardrails](docs/guides/guardrails.md#whose-record-came-back) |
 | Did a person approve exactly this? | Single-use approvals bound to the actor, tenant, action and the parameters the policy names | [Approvals](docs/guides/approvals.md) |
 | Which user is it for, and who passed the rights on? | Verified user tokens, with the delegation chain kept in the receipt | [ADR-0034](docs/adr/0034-who-a-tool-call-is-for.md) |

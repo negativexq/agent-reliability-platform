@@ -245,6 +245,8 @@ def test_the_cedar_export_says_that_it_cannot(rule):
 
 # ------------------------------------------------------------------ behind the gateway
 
+VERIFY = {"customer_id": "C-1001", "code": "4321"}
+
 
 @run
 async def test_the_gateway_reads_the_prices_itself(env):  # noqa: F811
@@ -255,9 +257,13 @@ async def test_the_gateway_reads_the_prices_itself(env):  # noqa: F811
         "op": "lte",
         "fact": "orders.{order_id}.lines.{entry:id}.price",
     }
-    policy = {"escalate_to_human": {"authentication": "none", "constraints": [rule]}}
+    touches = {"order": "order_id"}
+    policy = {"escalate_to_human": {"authentication": "none", "constraints": [rule], "touches": touches}}
     gw, _ = make(env, policy_tools=policy)
     await reset("list-1")
+    assert (
+        await call(gw, "list-1", "verify_customer", VERIFY)
+    ).status == 200  # whose order it is, is asked too
     inner, asked = gw.upstream_transport.inner, []
 
     class Shop(httpx.AsyncBaseTransport):

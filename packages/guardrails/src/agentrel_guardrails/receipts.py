@@ -244,8 +244,9 @@ class CallReceipt(_Chained):
     # what the session had seen before this call (`reads_private`, `untrusted_input`), when the policy
     # has a `session_risk` rule; [] is nothing, None is no rule
     session_taint: Annotated[list[Short], Field(max_length=8)] | None = None
-    # facts the policy needed and the session had not seen, read by the gateway for this decision
-    facts_read: Annotated[list[Lookup], Field(max_length=20)] | None = None
+    # facts the policy needed and the session had not seen, read by the gateway for this decision. A call can
+    # name 20 records, and each may have several sources. A platform from before ADR-0073 takes 20 in all
+    facts_read: Annotated[list[Lookup], Field(max_length=100)] | None = None
     # the call whose question (`upstream.asked`) this one brings the answer to
     answers: UUID | None = None
 
@@ -392,6 +393,24 @@ class NoRule(_Strict):
     said_to_read: _ToolNames
 
 
+MOST_LACKING = 1000
+
+
+class Lacks(_Strict):
+    tool: Short
+    arg: Annotated[str, Field(min_length=1, max_length=200)]
+    rules: Annotated[list[Literal["tenant", "ownership"]], Field(min_length=1, max_length=2)]
+
+
+class NobodyAsks(_Strict):
+    """The tools that take an argument by which other tools are asked whose record it is, and that are not
+    asked themselves (ADR-0073)."""
+
+    lacking: Annotated[list[Lacks], Field(max_length=MOST_LACKING)]
+    # nobody has said yet which arguments these take
+    not_known: _ToolNames
+
+
 class Checkpoint(_Strict):
     """The chain's tip at a moment, signed even when there was no traffic."""
 
@@ -426,6 +445,7 @@ class Checkpoint(_Strict):
     # say. A platform from before it refuses the field, so the platform is updated first
     work_not_shown: WorkNotShown | None = None
     no_rule: NoRule | None = None  # the same goes for it
+    nobody_asks: NobodyAsks | None = None  # and for this one
 
     def model_post_init(self, _: Any) -> None:
         if (self.seq == 0) != (self.digest is None):
@@ -694,6 +714,7 @@ class ReceiptChain:
         totals: list[dict[str, Any]] | None = None,
         work_not_shown: dict[str, list[str]] | None = None,
         no_rule: dict[str, list[str]] | None = None,
+        nobody_asks: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "v": 1,
@@ -717,5 +738,7 @@ class ReceiptChain:
             payload["work_not_shown"] = work_not_shown
         if no_rule is not None:
             payload["no_rule"] = no_rule
+        if nobody_asks is not None:
+            payload["nobody_asks"] = nobody_asks
         validate_payload(CHECKPOINT_TYPE, payload)
         return sign(CHECKPOINT_TYPE, _serialize(payload), self.key_id, self.key)

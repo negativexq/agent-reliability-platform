@@ -84,6 +84,20 @@ function NoRule({ w, started }: { w: any; started: boolean }) {
   );
 }
 
+function NobodyAsks({ w, started }: { w: any; started: boolean }) {
+  if (!w) return <span className="text-muted">{started ? "it does not say: a gateway from before this check" : "not known yet: the gateway has not started sending"}</span>;
+  const name = (n: string) => <span className="mono [overflow-wrap:anywhere]">{n}</span>;
+  return (
+    <div className="space-y-0.5">
+      {w.lacking.map((x: any) => (
+        <div key={`${x.tool} ${x.arg}`} className="text-warn">{name(x.tool)} takes {name(x.arg)} without {x.rules.length > 1 ? "the rules" : "the rule"} {name(x.rules.join(", "))} that the policy has for it elsewhere</div>
+      ))}
+      {w.not_known.length > 0 && <div className="text-muted">not known which arguments these take: {name(w.not_known.join(", "))}</div>}
+      {w.lacking.length + w.not_known.length === 0 && <span className="text-pass">no tool is without a rule that others have for the same argument</span>}
+    </div>
+  );
+}
+
 export function GatewaysPage() {
   const q = useQuery({ queryKey: ["gateways"], queryFn: () => api("/gateways") });
   const isAdmin = useIsAdmin();
@@ -249,6 +263,7 @@ export function GatewayDetail() {
                     ...(g.copy_of || c.sessions_in ? [["Shares sessions", c.sessions_in ? <span>yes, folder <span className="mono" title={c.sessions_in}>{c.sessions_in.slice(0, 8)}</span></span> : <span className="text-warn">it does not say so: set <span className="mono">shared_dir</span></span>] as [string, ReactNode]] : []),
                     ["Way around it", <Boundary b={c.boundary} />],
                     ["Free to act", <NoRule w={c.no_rule} started={!!c.checkpoint_received_at} />],
+                    ["Whose record", <NobodyAsks w={c.nobody_asks} started={!!c.checkpoint_received_at} />],
                     ["Done work", <WorkNotShown w={c.work_not_shown} started={!!c.checkpoint_received_at} />],
                     ...(c.gaps.length ? [["Missing", <span className="tabular-nums">{c.gaps.map((x: any) => x.from_seq === x.to_seq ? `${x.from_seq}` : `${x.from_seq}–${x.to_seq}`).join(", ")}</span>] as [string, ReactNode]] : []),
                   ]} />

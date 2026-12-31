@@ -421,7 +421,7 @@ def test_a_tool_that_does_not_say_whether_it_acts_is_no_configuration(env):  # n
     def policy(**refund) -> str:
         tools = {**POLICY["tools"], "execute_refund": {**REFUND, **refund}}
         path = env["dir"] / "p.yaml"  # a policy without `session_risk`, which would ask for labels itself
-        path.write_text(yaml.safe_dump({"id": "p", "tools": tools}))
+        path.write_text(yaml.safe_dump({"id": "p", "objects": POLICY["objects"], "tools": tools}))
         return str(path)
 
     with pytest.raises(ConfigError, match="whether 'execute_refund' changes something"):

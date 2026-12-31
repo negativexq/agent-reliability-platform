@@ -117,6 +117,7 @@ async def test_a_fact_about_an_argument_the_call_leaves_out_is_not_read(env):  #
         "labels": ["changes_state"],
         "arguments": closed,
         "ownership": {"fact": "orders.{order_id}.customer_id"},
+        "touches": {"order": "order_id"},
         "escalate_when": [limit],
     }
     gw, _ = make(env, {"track_shipment": tool}, facts=FRESH)
@@ -245,7 +246,8 @@ async def test_a_part_the_source_does_not_give_is_not_taken_from_before(env):  #
 )
 @run
 async def test_what_the_policy_says_a_tool_does_decides(env, rule, reads):  # noqa: F811
-    tool = {**rule, "ownership": {"fact": "orders.{order_id}.customer_id"}}
+    whose = {"ownership": {"fact": "orders.{order_id}.customer_id"}, "touches": {"order": "order_id"}}
+    tool = {**rule, **whose}
     gw, _ = make(env, {"track_shipment": tool}, facts=FRESH)
     await start(gw, "edge-10")
     await call(gw, "edge-10", "track_shipment", ORDER)

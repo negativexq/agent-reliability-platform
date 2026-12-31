@@ -46,6 +46,7 @@ import httpx2  # the MCP client's
 import yaml
 from agentrel_gateway.service import load_signing_key, write_signing_key
 from agentrel_guardrails import receipts as rc
+from agentrel_guardrails.policy import load_policy
 from demo_agent import ROOT, free_port, machine, share
 from fastapi import FastAPI, Request
 from mcp import ClientSession
@@ -699,6 +700,7 @@ def split_note(policy: dict[str, Any], cfg: dict[str, Any]) -> None:
         "labels": list(both),
         "arguments": tools["lookup_order"]["arguments"],
         "answer": whose,
+        "touches": {"order": "order_id"},
     }
     tools["lookup_order"] = {**tools["lookup_order"], "labels": ["reads_private"]}
     order = cfg["tools"]["lookup_order"]
@@ -721,6 +723,12 @@ def gateway_config(tmp: Path, name: str, backend: str, old: Path | None) -> Path
     if name.endswith("without") or "pinned" in name:
         del policy["session_risk"]
     if name == "no-answer":
+        # without `answer`, `objects` would ask before the call: this arm is the policy before both
+        policy = (
+            load_policy(policy)
+            .without_objects()
+            .model_dump(mode="json", by_alias=True, exclude_defaults=True)
+        )
         for t in policy["tools"].values():
             t.pop("answer", None)
     cfg = yaml.safe_load((demo / "gateway/gateway.yaml").read_text())

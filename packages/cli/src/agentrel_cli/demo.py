@@ -370,11 +370,18 @@ def governance_adapter_config(agent_url: str, backend_url: str) -> dict[str, Any
 
 def guardrail_config(root: Path, variant: str = "v7-governed") -> dict[str, Any]:
     import yaml
+    from agentrel_guardrails.policy import load_policy
 
     policy = yaml.safe_load((root / "examples/customer-service/src/cs_demo/guardrails.yaml").read_text())
     if variant == "v18-mail-no-session-rule":
         del policy["session_risk"]
     if variant in NO_ANSWER_RULE:
+        # what the agent runs with: without `answer`, `objects` would ask before the call instead (ADR-0073)
+        policy = (
+            load_policy(policy)
+            .without_objects()
+            .model_dump(mode="json", by_alias=True, exclude_defaults=True)
+        )
         for tool in policy["tools"].values():
             tool.pop("answer", None)
     critical = sorted(name for name, tool in (policy.get("tools") or {}).items() if tool.get("critical"))

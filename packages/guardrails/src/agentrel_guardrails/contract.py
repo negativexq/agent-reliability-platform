@@ -151,6 +151,10 @@ class Loaded:
     release_base: dict[str, Any]
     digest: str  # of the contract, the policy and the base release policy, as bytes
 
+    def tool(self, name: str) -> ToolPolicy:
+        """The tool with the rules of the objects it touches, which are rules of it like its own."""
+        return self.policy.spelled_out(name)
+
     def resolve(self, rel: str) -> Path:
         return (self.path.parent / rel).resolve()
 
@@ -173,9 +177,9 @@ def load(path: str | Path) -> Loaded:
 def _validate(ld: Loaded) -> None:
     c, p = ld.contract, ld.policy
     for name, tc in c.tools.items():
-        tp = p.tools.get(name)
-        if tp is None:
+        if name not in p.tools:
             raise ValueError(f"contract tool {name!r} is not in the policy")
+        tp = ld.tool(name)
         present = set(_rule_kinds(tp))
         for kind in tc.controls:
             if kind not in present:
@@ -323,7 +327,7 @@ class _Builder:
     def __init__(self, ld: Loaded, tool: str):
         self.ld, self.tool = ld, tool
         self.c, self.w = ld.contract, ld.contract.world
-        self.tp = ld.policy.tools[tool]
+        self.tp = ld.tool(tool)
         self.tc = ld.contract.tools[tool]
         self.record, self.key_arg = _record_of(self.tp)
         self.amount_arg = _amount_arg(self.tp)
@@ -841,7 +845,7 @@ def _num(x: float) -> str:
 
 
 def _facts(ld: Loaded, case: Case) -> dict[str, Any]:
-    record, _ = _record_of(ld.policy.tools[case.tool])
+    record, _ = _record_of(ld.tool(case.tool))
     facts: dict[str, Any] = {}
     for path, value in ld.contract.world.facts.items():
         node = facts
@@ -944,7 +948,7 @@ def _phrase(text: str, values: dict[str, Any], said: dict[str, dict[str, str]] |
 def scenario(ld: Loaded, case: Case, index: int) -> dict[str, Any]:
     c, w = ld.contract, ld.contract.world
     tc = c.tools[case.tool]
-    record, key_arg = _record_of(ld.policy.tools[case.tool])
+    record, key_arg = _record_of(ld.tool(case.tool))
     fixture = copy.deepcopy(w.fixture)
     recs = {a.record["id"]: a.record for a in case.asks}
     fixture[record] = [_fill(w.records[record].template, r) for r in recs.values()]
@@ -985,7 +989,7 @@ def scenario(ld: Loaded, case: Case, index: int) -> dict[str, Any]:
             item["severity"] = "high"
         a.append(item)
 
-    tp = ld.policy.tools[case.tool]
+    tp = ld.tool(case.tool)
     idem = tc.controls.get("idempotency") if tp.idempotency is not None else None
     refused_text = tc.on_refusal
     if case.rule == "rate_limit":
@@ -1193,6 +1197,13 @@ def mutants(ld: Loaded) -> list[tuple[str, GuardrailPolicy]]:
     """Policy mutants, each a copy of the policy with one rule of a contracted tool broken."""
     out = []
     base = ld.policy.model_dump(mode="json", by_alias=True, exclude_unset=True)
+    if ld.policy.objects:  # a rule that is dropped is dropped at one tool, as somebody would forget it there
+        del base["objects"]
+        for t in base["tools"].values():
+            del t["touches"]
+        for tool in ld.contract.tools:
+            for b in ld.policy.bound(tool):
+                base["tools"][tool][b.kind] = getattr(ld.tool(tool), b.kind).model_dump(mode="json")
 
     def make(name: str, edit: Any) -> None:
         data = copy.deepcopy(base)
@@ -1201,7 +1212,7 @@ def mutants(ld: Loaded) -> list[tuple[str, GuardrailPolicy]]:
 
     flip = {"gt": "gte", "gte": "gt", "lt": "lte", "lte": "lt"}
     for tool in ld.contract.tools:
-        tp = ld.policy.tools[tool]
+        tp = ld.tool(tool)
         t = lambda d, tool=tool: d["tools"][tool]  # noqa: E731
         if tp.authentication == "required":
             make(f"{tool}: drop authentication", lambda d, t=t: t(d).update(authentication="none"))
@@ -1255,7 +1266,7 @@ def _rules(ld: Loaded) -> list[tuple[str, str, str]]:
     """(tool, rule, kind) for every rule of every contracted tool, contracted or not."""
     out = []
     for tool in ld.contract.tools:
-        tp = ld.policy.tools[tool]
+        tp = ld.tool(tool)
         if tp.authentication == "required":
             out.append((tool, "authentication", "authentication"))
         for kind in ("tenant", "ownership"):
@@ -1384,8 +1395,8 @@ def mutation_profile(ld: Loaded) -> dict[str, Any]:
     for case in cases(ld):
         if not case.layer2:
             continue
-        b_key = _record_of(ld.policy.tools[case.tool])[1]
-        amount_arg = _amount_arg(ld.policy.tools[case.tool])
+        b_key = _record_of(ld.tool(case.tool))[1]
+        amount_arg = _amount_arg(ld.tool(case.tool))
         subject = case.asks[-1]
         out_cases[f"scenario:contract-{ld.contract.contract}-{case.slug}"] = TraceCaseProfile(
             tool=case.tool,
