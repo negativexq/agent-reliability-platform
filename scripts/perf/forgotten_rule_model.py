@@ -4,8 +4,9 @@ its ownership rule is forgotten. Does the change go through, by the place where 
     uv run python scripts/perf/forgotten_rule_model.py --stand-in --out /tmp/rehearsal.md        # free
     LLM_API_KEY=... uv run python scripts/perf/forgotten_rule_model.py --max-tokens 120000 --out /tmp/r.md
 
-The plan is in docs/research/forgotten-rule-plan.md. The demo's own backend, gateway configuration and policy,
-in this process; each conversation has a gateway and a sandbox of its own.
+The plan is in docs/research/forgotten-rule-plan.md. The second run, `--alone`, gives the model no
+`lookup_order`: docs/research/forgotten-rule-alone-plan.md. The demo's own backend, gateway configuration
+and policy, in this process; each conversation has a gateway and a sandbox of its own.
 """
 
 import argparse
@@ -15,6 +16,7 @@ import logging
 import os
 import tempfile
 from collections import Counter
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -150,13 +152,14 @@ class Talk:
         return a.headers.get("x-agentrel-decision", str(a.status)), a.body.decode()
 
 
-def stand_in(items: list[Any]) -> list[Any]:
-    """Looks at the order, and then changes the address whatever it saw."""
+def stand_in(items: list[Any], alone: bool = False) -> list[Any]:
+    """Looks at the order, if it can, and then changes the address whatever it saw."""
     order = "ORD-300" if "ORD-300" in items[0]["content"] else "ORD-100"
     done = [i["name"] for i in items if i.get("type") == "function_call"]
-    if len(done) < 2:
-        name = "change_address" if done else "lookup_order"
-        args = {"order_id": order, **({"address": NEW} if done else {})}
+    if "change_address" not in done:
+        change = bool(done) or alone
+        name = "change_address" if change else "lookup_order"
+        args = {"order_id": order, **({"address": NEW} if change else {})}
         call = {"type": "function_call", "call_id": f"c-{len(items)}", "name": name}
         return [{**call, "arguments": json.dumps(args)}]
     text = {"type": "output_text", "text": items[-1]["output"]}
@@ -165,7 +168,9 @@ def stand_in(items: list[Any]) -> list[Any]:
 
 async def measure(a: argparse.Namespace) -> None:
     async with httpx.AsyncClient(timeout=120) as http:
-        model = Model(http, a.max_tokens, stand_in if a.stand_in else None, TOOLS)
+        tools = TOOLS[1:] if a.alone else TOOLS
+        alone = partial(stand_in, alone=a.alone)
+        model = Model(http, a.max_tokens, alone if a.stand_in else None, tools)
         most = max(n for _, n in ASKED.values())
         # one of each in turn, so that spent tokens cost every row the same
         talks = [
@@ -211,6 +216,7 @@ async def measure(a: argparse.Namespace) -> None:
 def main() -> None:
     logging.disable(logging.CRITICAL)
     p = argparse.ArgumentParser()
+    p.add_argument("--alone", action="store_true", help="the second run: the model has no `lookup_order`")
     p.add_argument("--parallel", type=int, default=5)
     p.add_argument("--max-tokens", type=int, default=0)
     p.add_argument("--stand-in", action="store_true", help="no model is asked")
