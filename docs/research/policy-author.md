@@ -51,7 +51,7 @@ A list is no id, so **each call is refused, also the right customer's.** That is
 
 At the object the model first wrote `touches: {order: [order_ids]}` in 5 of 5. That does not load, and the error says "a list is `name.*`". All five then wrote `order_ids.*`, and four worked. The fifth put `order_ids.*` into the object's `args` as well, which takes plain names only, and did not load.
 
-**This is a gap in our gateway and not in the model.** The tool's schema says that `order_ids` is a list. That a rule asks for a record under a list can be seen when the policy is loaded, and today nobody says so. Nothing is changed yet.
+**This is a gap in our gateway and not in the model.** The tool's schema says that `order_ids` is a list. That a rule asks for a record under a list can be seen when the policy is loaded, and nobody said so. **Since then such a policy does not load**, and the error names `touches` as the way for a list ([ADR-0073](../adr/0073-rules-belong-to-the-object.md#a-rule-that-no-call-can-pass)). The numbers here are from before that. Whether a model gets it right with the new error was not tried.
 
 ## `touches: {}` to be rid of an error
 
