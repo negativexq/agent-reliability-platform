@@ -201,7 +201,7 @@ With `objects`, every tool has to say what it touches. Otherwise the policy does
 
 - **A list is bound here, and not at the tool.** A rule at the tool such as `orders.{order_ids}.customer_id` looks up one record. If `order_ids` is a list by the tool's `arguments`, the policy does not load.
 - **If one value does not say which record it is, give the object its parts** ([below](#a-record-that-takes-several-arguments)).
-- **A tool that makes something new touches nothing yet, and acts in somebody's name.** Make the user an object as well, or [nobody asks whose name it is](../research/forgotten-rule-airline.md#the-tools-that-name-no-reservation).
+- **A tool that makes something new touches nothing yet, and acts in somebody's name.** Make the user an object as well, or [nobody asks whose name it is](../research/forgotten-rule-airline.md#the-tools-that-name-no-reservation). If the tool has to work without a name as well, use a constraint with `if_given` on what your observer wrote down about the caller ([example](../adr/0073-rules-belong-to-the-object.md#a-ticket-in-somebody-elses-name)): an object refuses the call that names none.
 - **`{}` is checked.** If the tool takes an argument that is in `args`, the policy does not load. If only a call shows it, the call is refused with the rule `touches`.
 - **Every record of a call is checked.** One that is somebody else's or not known refuses the whole call, and so does an empty list. At most 20 records in one call.
 - **A tool can have rules of its own beside them**, and cannot loosen these.

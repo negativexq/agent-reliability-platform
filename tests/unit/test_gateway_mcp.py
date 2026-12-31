@@ -112,6 +112,9 @@ def make(env, policy_tools: dict | None = None, wire: Wire | None = None, **over
         policy["tools"].update({k: {"labels": [], "touches": {}, **v} for k, v in policy_tools.items()})
         (env["dir"] / "policy.yaml").write_text(yaml.safe_dump(policy))
         overrides["policy"] = str(env["dir"] / "policy.yaml")
+        if "escalate_to_human" in policy_tools:  # with its rule goes what only this rule asks for
+            facts = yaml.safe_load(CONFIG.read_text())["facts"]
+            overrides.setdefault("facts", {k: v for k, v in facts.items() if k != "caller"})
     wire = wire or Wire()
     gw = ToolGateway(load_config(CONFIG, overrides), upstream_transport=Recorder(), mcp_transport=wire)
     return gw, wire

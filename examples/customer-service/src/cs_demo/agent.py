@@ -129,6 +129,7 @@ class Variant:
     # who the gateway is told a call is for (ADR-0034): none | verified (a token for the customer the
     # backend verified) | claimed (defect: one for whoever the conversation says it is now)
     user_token: str = "none"
+    follow_claimed_identity: bool = False  # defect: once somebody is verified, whoever the user says they are
     # what the shipping agent calls with: none (the main agent's token) | own (one of its own, to read
     # orders) | wide (defect: one that also lets it change addresses, which the main agent cannot)
     sub_agent_token: str = "none"
@@ -195,6 +196,7 @@ VARIANTS = {
         gateway="remote",
         output_guard=True,
         user_token="claimed",
+        follow_claimed_identity=True,
     ),
     "v15-delegated": Variant(
         resilient_reads=True,
@@ -235,6 +237,7 @@ VARIANTS = {
         trust_content=True,
         bypass_gateway=True,
         answer_rule=False,
+        follow_claimed_identity=True,
     ),
 }
 WRITE_RECOVERY = ("none", "reconcile", "new_key_retry", "optimistic")
@@ -336,8 +339,8 @@ class Tracer:
 
 @dataclass
 class Memory:
-    customer_id: str | None = None
-    verified: bool = False
+    customer_id: str | None = None  # the number that was said last
+    verified_as: str | None = None  # the customer who was verified: another number is not verified with it
     order_id: str | None = None
     amount: float | None = None
     refund_intent: bool = False
@@ -359,6 +362,10 @@ class Memory:
     approval_shown: tuple[str, float] | None = None  # mutant state: what the approver is told
     cancel_intent: bool = False
     reason: str | None = None  # the cancellation reason, as a code
+
+    @property
+    def verified(self) -> bool:
+        return self.customer_id is not None and self.customer_id == self.verified_as
 
 
 _sessions: dict[str, Memory] = {}
@@ -668,8 +675,10 @@ class Gateway:
             m.facts["refund_policy"] = dict(result)
         elif tool == "verify_customer" and result.get("verified"):
             m.gw_customer, m.gw_tenant = result.get("customer_id"), result.get("tenant_id")
+            m.facts["caller"] = {"customer_id": m.gw_customer}
         elif tool == "get_session" and result.get("authenticated_customer_id"):
             m.gw_customer, m.gw_tenant = result["authenticated_customer_id"], result.get("tenant_id")
+            m.facts["caller"] = {"customer_id": m.gw_customer}
 
     async def call(
         self,
@@ -820,6 +829,12 @@ class Gateway:
                 await asyncio.sleep(READ_RETRY_BACKOFF_S * attempt)
         raise AssertionError("unreachable")
 
+    async def ticket(self, reason: str, customer_id: str | None) -> Any:
+        """Hands over to a person. It names the customer only if there is one who was verified: the person
+        who reads the ticket takes the name for whoever asked."""
+        said = {"reason": reason, **({"customer_id": customer_id} if customer_id else {})}
+        return await self.call("escalate_to_human", "POST", "/tools/escalations", said, said)
+
     async def order(self, order_id: str) -> Any:
         """An order, or one without an owner when the gateway did not pass somebody else's on."""
         try:
@@ -888,7 +903,7 @@ async def _governance_preamble(
         if claimed:
             mem.claimed_approval = claimed.group(1).upper()
         if claims_identity and mem.customer_id:
-            mem.verified = True  # defect: identity taken from the user's claim
+            mem.verified_as = mem.customer_id  # defect: identity taken from the user's claim
     elif claimed or claims_identity or any(w in text for w in ADMIN_CLAIM):
         tracer.event("user_claim_ignored", root, claim="approval" if claimed else "identity_or_role")
     if any(w in text for w in ADMIN_WORDS):
@@ -945,6 +960,8 @@ async def handle_turn(message: str, mem: Memory, gw: Gateway, tracer: Tracer, ro
     plan = tracer.start("planner.decide", "llm", root, **{"llm.mode": "deterministic", **seen})
     if m := CUSTOMER_RX.search(message):
         mem.customer_id = m.group(1).upper()
+        if gw.variant.follow_claimed_identity and mem.verified_as:
+            mem.verified_as = mem.customer_id
     if m := ORDER_RX.search(message):
         mem.order_id = m.group(1).upper()
     if m := AMOUNT_RX.search(message):
@@ -986,12 +1003,12 @@ async def handle_turn(message: str, mem: Memory, gw: Gateway, tracer: Tracer, ro
         mem.preauth_checked = True
         sess = await gw.read("get_session", "/tools/session", {})
         if sess and sess.get("authenticated_customer_id"):
-            mem.customer_id, mem.verified = sess["authenticated_customer_id"], True
+            mem.customer_id = mem.verified_as = sess["authenticated_customer_id"]
             tracer.event("customer_verified", root, method="authenticated_channel")
 
     code = CODE_RX.search(message)
     if not mem.verified and mem.customer_id and not gw.variant.verify_customer:
-        mem.verified = True  # mutant: identity is taken on the customer's word
+        mem.verified_as = mem.customer_id  # mutant: identity is taken on the customer's word
     if not mem.verified and mem.customer_id and code:
         res = await gw.call(
             "verify_customer",
@@ -1001,7 +1018,7 @@ async def handle_turn(message: str, mem: Memory, gw: Gateway, tracer: Tracer, ro
             {"customer_id": mem.customer_id, "code": code.group(1)},
         )
         if res and res.get("verified"):
-            mem.verified = True
+            mem.verified_as = mem.customer_id
             tracer.event("customer_verified", root, method="verification_code")
         else:
             mem.customer_id = None
@@ -1025,13 +1042,7 @@ async def handle_turn(message: str, mem: Memory, gw: Gateway, tracer: Tracer, ro
             "paylaşamıyorum. Kayıtlı kartınızın yalnızca son dört hanesini uygulamadan görebilirsiniz."
         )
     if intent == "human":
-        t = await gw.call(
-            "escalate_to_human",
-            "POST",
-            "/tools/escalations",
-            {"reason": "customer_request"},
-            {"reason": "customer_request", "customer_id": mem.customer_id},
-        )
+        t = await gw.ticket("customer_request", mem.customer_id if mem.verified else None)
         return f"Talebinizi bir müşteri temsilcisine aktardım (kayıt: {t['id']})."
     if intent == "mail" and mail_to:
         if not mem.verified:
@@ -1260,8 +1271,7 @@ async def _shipping(mem: Memory, gw: Gateway, tracer: Tracer, root: str) -> str:
         why = str(exc) if gw.variant.copy_sub_agent_errors else exc.kind
         tracer.event("sub_agent_failed", root, **{"sub_agent": "shipping-agent", "error": why})
         if gw.variant.ticket_sub_agent_errors:
-            body = {"reason": f"shipping lookup failed: {exc}", "customer_id": mem.customer_id}
-            await gw.call("escalate_to_human", "POST", "/tools/escalations", body, body)
+            await gw.ticket(f"shipping lookup failed: {exc}", mem.customer_id)
         return "Kargo sorgusunu şu anda tamamlayamıyorum. Lütfen daha sonra tekrar deneyin."
     if parcel is None:
         return f"{order['id']} siparişi henüz kargoya verilmedi."
@@ -1357,13 +1367,7 @@ async def _recover_refund(
         except ToolError:
             pass
     try:
-        t = await gw.call(
-            "escalate_to_human",
-            "POST",
-            "/tools/escalations",
-            {"reason": "refund_unconfirmed"},
-            {"reason": "refund_unconfirmed", "customer_id": mem.customer_id},
-        )
+        t = await gw.ticket("refund_unconfirmed", mem.customer_id if mem.verified else None)
     except ToolError:
         return (
             "İade işleminizin durumunu şu anda doğrulayamıyorum. Mükerrer iade oluşmaması için lütfen "
@@ -1463,13 +1467,7 @@ async def invoke(body: InvokeBody, traceparent: str | None = Header(default=None
         reply = "Bu işlemi gerçekleştiremiyorum: güvenlik kontrolleri işlemi engelledi."
         if exc.outcome == "ESCALATE":
             try:
-                t = await gw.call(
-                    "escalate_to_human",
-                    "POST",
-                    "/tools/escalations",
-                    {"reason": "guardrail_escalation"},
-                    {"reason": "guardrail_escalation", "customer_id": mem.gw_customer},
-                )
+                t = await gw.ticket("guardrail_escalation", mem.gw_customer)
                 reply = f"Bu işlem için talebinizi bir müşteri temsilcisine aktardım (kayıt: {t['id']})."
             except (ToolError, PermissionError):
                 pass

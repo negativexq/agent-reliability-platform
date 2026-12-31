@@ -29,5 +29,6 @@ def observe(tool: str, args: dict[str, Any], result: Any, session: Any) -> None:
 def _identify(session: Any, customer_id: str | None, tenant: str | None) -> None:
     if customer_id:
         session.principal = {"customer_id": customer_id}
+        session.facts["caller"] = {"customer_id": customer_id}  # for a rule about an argument that names them
         session.tenant = tenant
         session.authenticated = True
