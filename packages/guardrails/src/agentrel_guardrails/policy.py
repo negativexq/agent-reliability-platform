@@ -73,13 +73,9 @@ def arguments_in(schema: Mapping[str, Any] | None) -> set[str]:
         if not isinstance(part, Mapping):
             continue
         ref = part.get("$ref")
-        if isinstance(ref, str) and ref.startswith("#/") and ref not in by:
-            to: Any = root
-            for key in ref[2:].split("/"):
-                to = to.get(key.replace("~1", "/").replace("~0", "~")) if isinstance(to, Mapping) else None
-            todo.append((at, to, (*by, ref)))
-        kinds = part.get("type")
-        kinds = {k for k in (kinds if isinstance(kinds, list) else [kinds]) if isinstance(k, str)}
+        if isinstance(ref, str) and ref not in by:
+            todo.append((at, _referred(root, ref), (*by, ref)))
+        kinds = _kinds(part)
         if at and "array" in kinds:
             found.add(f"{at}.*")
             if kinds <= {"array", "null"}:
@@ -92,6 +88,67 @@ def arguments_in(schema: Mapping[str, Any] | None) -> set[str]:
             found.add(path := f"{at}.{name}" if at else str(name))
             todo.append((path, inner, by))
     return found
+
+
+def _referred(root: Any, ref: str) -> Any:
+    """The part of the schema that a `$ref` leads to, None if it is not in it."""
+    if not ref.startswith("#/"):
+        return None
+    for key in ref[2:].split("/"):
+        root = root.get(key.replace("~1", "/").replace("~0", "~")) if isinstance(root, Mapping) else None
+    return root
+
+
+def _kinds(part: Mapping[str, Any]) -> set[str]:
+    kinds = part.get("type")
+    return {k for k in (kinds if isinstance(kinds, list) else [kinds]) if isinstance(k, str)}
+
+
+def open_places(schema: Mapping[str, Any] | None) -> list[str]:
+    """Where a call that fits the schema may have a name that the schema does not know: "" for the call
+    itself, `meta` or `items.*` for something inside it. Nobody can say what a tool makes of such a name.
+    What cannot be told to be closed is open."""
+    left = MOST_PARTS
+
+    # `by`: the references that led here, and where each was followed
+    def look(at: str, part: Any, by: dict[str, str]) -> set[str]:
+        nonlocal left
+        left -= 1
+        if part is False:
+            return set()
+        if not isinstance(part, Mapping) or left < 0:
+            return {at}
+        if "const" in part or "enum" in part:
+            return set()
+        # a value has to fit each of these, so the one that leaves the least open says how much is
+        found = [own(at, part, by), *(look(at, x, by) for x in _several(part, "allOf"))]
+        found += [
+            set().union(*(look(at, x, by) for x in either))
+            for word in ("anyOf", "oneOf")
+            if (either := _several(part, word))
+        ]
+        if isinstance(ref := part.get("$ref"), str):
+            if ref not in by:
+                found.append(look(at, _referred(schema, ref), {**by, ref: at}))
+            elif by[ref] != at:  # further inside the same thing, which has been looked at
+                found.append(set())
+        return min(found, key=lambda places: (at in places, len(places)))
+
+    def own(at: str, part: Mapping[str, Any], by: dict[str, str]) -> set[str]:
+        kinds = _kinds(part) or ({"object", "array"} if at else {"object"})  # a call is always an object
+        found: set[str] = set()
+        if "object" in kinds:
+            if part.get("additionalProperties") is not False or part.get("patternProperties"):
+                found.add(at)
+            inside = part.get("properties")
+            for name, inner in inside.items() if isinstance(inside, Mapping) else ():
+                found |= look(f"{at}.{name}" if at else str(name), inner, by)
+        if "array" in kinds and at not in found:
+            for inner in (part.get("items"), *_several(part, "prefixItems")):
+                found |= look(f"{at}.*", inner, by)
+        return found
+
+    return sorted(look("", schema, {}))
 
 
 def _there(path: str, known: set[str]) -> bool:
@@ -684,6 +741,17 @@ class GuardrailPolicy(_Strict):
                     others = sorted({o for k in rules for o in by[(arg, k)]})
                     out.append(Lacking(tool, arg, tuple(rules), tuple(others)))
         return out
+
+    def not_closed(self) -> dict[str, list[str]]:
+        """The tools that touch an object and may be called with a name that their `arguments` do not know,
+        with the places where (`open_places`). Of `{order_id: mine, Order_ID: another}` only the first is
+        checked, and which of them the tool takes is not known."""
+        found = {}
+        for name, t in sorted(self.tools.items()):
+            ids = {b.arg for b in self.bound(name)}  # a call with anything but an id there is refused
+            if t.touches and (places := [p for p in open_places(t.arguments) if p not in ids]):
+                found[name] = places
+        return found
 
     @model_validator(mode="after")
     def _tools_of_totals(self) -> "GuardrailPolicy":

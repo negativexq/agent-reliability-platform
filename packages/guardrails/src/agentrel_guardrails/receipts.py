@@ -402,6 +402,19 @@ class Lacks(_Strict):
     rules: Annotated[list[Literal["tenant", "ownership"]], Field(min_length=1, max_length=2)]
 
 
+MOST_PLACES = 20
+
+
+class NotClosed(_Strict):
+    """A tool that touches an object, and where a call of it may have a name that the policy does not know."""
+
+    tool: Short
+    # "" for the call itself, `items.*` for something inside it. The first ones, if there are more
+    places: Annotated[
+        list[Annotated[str, Field(max_length=200)]], Field(min_length=1, max_length=MOST_PLACES)
+    ]
+
+
 class NobodyAsks(_Strict):
     """The tools that take an argument by which other tools are asked whose record it is, and that are not
     asked themselves (ADR-0073)."""
@@ -409,6 +422,8 @@ class NobodyAsks(_Strict):
     lacking: Annotated[list[Lacks], Field(max_length=MOST_LACKING)]
     # nobody has said yet which arguments these take
     not_known: _ToolNames
+    # None: a gateway from before it, which does not say
+    not_closed: Annotated[list[NotClosed], Field(max_length=200)] | None = None
 
 
 class Checkpoint(_Strict):

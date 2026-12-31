@@ -123,6 +123,20 @@ def test_a_tool_that_lacks_the_rule_others_have_has_a_line_too(admin_page, gatew
     says(not_known=["share_file"])
     expect(unsure).to_be_visible()
     expect(fine).to_have_count(0)
+    loose = {"tool": "change_address_of_a_shipment", "places": [""]}
+    inside = {"tool": "move_items", "places": ["", "items.*"]}
+    says(not_closed=[loose, inside])
+    name = "may be called with a name that nobody looks at, for a second record"
+    expect(page.get_by_text(f"change_address_of_a_shipment {name}", exact=True)).to_be_visible()
+    expect(page.get_by_text(f"move_items {name}, in the call itself, items.*")).to_be_visible()
+    expect(fine).to_have_count(0)
+    shot(page, "not-closed")
+    page.set_viewport_size(PHONE)
+    assert fits(page)
+    shot(page, "not-closed-phone")
+    page.set_viewport_size(DESK)
+    says(not_closed=[])
+    expect(fine).to_be_visible()
     says(lacking=[])
     expect(fine).to_be_visible()
     shot(page, "nobody-asks-none")

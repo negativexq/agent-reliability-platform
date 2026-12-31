@@ -376,3 +376,86 @@ def test_the_platform_reads_it_as_a_call_the_gateway_refused():
     for status, verdict in said.items():
         ev = match_receipts(TRACE, [span("1" * 16, "lookup_order", args, status)], {}, [held, close(2, 1)])
         assert ev.result().status == verdict
+
+
+# ------------------------------------------------------------------- an approval has only its number
+
+
+async def the_next_number(gw, sandbox, **fixture):
+    """Mehmet asks for a refund of his order and gets an approval's number. Then Ayşe, in a session of her
+    own in the same shop, has an approval of hers, whose number is the next one."""
+    await reset(sandbox, **fixture)
+
+    async def of(session, who, code, order):
+        h = {"X-Session-Id": session}
+        assert (
+            await call(gw, sandbox, "verify_customer", {"customer_id": who, "code": code}, **h)
+        ).status == 200
+        asked = {"order_id": order, "amount": 700.0, "currency": "TRY", "reason": "broken"}
+        a = await call(gw, sandbox, "request_approval", asked, **h)
+        assert a.status == 200, a.body
+        return json.loads(a.body)["id"]
+
+    return await of("mehmet", "C-2002", "8765", "ORD-300"), await of("ayse", "C-1001", "4321", "ORD-100")
+
+
+@run
+async def test_an_approval_of_somebody_else_does_not_reach_the_agent(env):  # noqa: F811
+    gw, backend = make(env)
+    his, hers = await the_next_number(gw, "apr-1")
+    assert int(hers[4:]) == int(his[4:]) + 1  # to count down by one is all it takes
+    a = await call(gw, "apr-1", "check_approval", {"approval_id": his}, **{"X-Session-Id": "ayse"})
+    assert a.status == 403 and json.loads(a.body)["error"]["rule"] == "answer_ownership"
+    assert not any(x in a.body for x in (b"ORD-300", b"C-2002", b"700", b"approved", b"broken"))
+    assert backend.requests[-1].url.path == f"/tools/approvals/{his}"
+    r = receipts(gw)[-1].payload
+    assert r["decision"] == "BLOCK" and r["reason"].startswith("answer_ownership: ")
+    # each of them still reads the own one
+    for who, number in (("ayse", hers), ("mehmet", his)):
+        a = await call(gw, "apr-1", "check_approval", {"approval_id": number}, **{"X-Session-Id": who})
+        assert a.status == 200 and json.loads(a.body)["status"] == "approved"
+    a = await call(gw, "apr-1", "check_approval", {"approval_id": "APR-0"}, **{"X-Session-Id": "ayse"})
+    assert a.status == 404  # there is none, and that is an answer
+    chain_ok(gw)
+
+
+@pytest.mark.parametrize(
+    ("order", "rule"),
+    [
+        ({"tenant_id": "globex"}, "answer_tenant"),  # hers, in another shop
+        ({"customer_id": "C-2002", "tenant_id": "globex"}, "answer_tenant"),
+        ({"id": "ORD-other"}, "answer_tenant"),  # about an order that is not there: nobody knows whose
+        ({}, None),
+    ],
+)
+@run
+async def test_whose_an_approval_is_goes_by_its_order(env, order, rule):  # noqa: F811
+    gw, _ = make(env)
+    one = {"id": "ORD-900", "customer_id": "C-1001", "amount": 9.0, "currency": "TRY", "refunded_amount": 0}
+    seeded = [{"id": "APR-9", "order_id": "ORD-900", "amount": 9.0, "state": "APPROVED"}]
+    await signed_in(gw, "apr-2", orders=[{**one, **order}], approvals=seeded)
+    a = await call(gw, "apr-2", "check_approval", {"approval_id": "APR-9"})
+    assert (a.status, rule and json.loads(a.body)["error"]["rule"]) == (403 if rule else 200, rule)
+
+
+@run
+async def test_the_refund_that_needs_an_approval_goes_through_with_ones_own_only(env):  # noqa: F811
+    """The gateway reads the approval itself for a refund. That is not an answer to the agent, and an
+    approval is good for what it was given for, as before."""
+    gw, _ = make(env)
+    await signed_in(gw, "apr-3")
+    big = {"order_id": "ORD-200", "amount": 6000.0, "currency": "TRY"}
+    mine = json.loads((await call(gw, "apr-3", "request_approval", {**big, "reason": "x"})).body)["id"]
+    refund = {**big, "idempotency_key": "idem-0009"}
+    his = await approval_of_mehmet(gw, "apr-3")
+    assert (await call(gw, "apr-3", "execute_refund", {**refund, "approval_id": his})).status == 403
+    assert (await call(gw, "apr-3", "execute_refund", {**refund, "approval_id": mine})).status == 200
+
+
+async def approval_of_mehmet(gw, sandbox):
+    """Mehmet's approval for the same amount, in the shop as it is."""
+    h = {"X-Session-Id": "mehmet"}
+    who = {"customer_id": "C-2002", "code": "8765"}
+    assert (await call(gw, sandbox, "verify_customer", who, **h)).status == 200
+    asked = {"order_id": "ORD-300", "amount": 6000.0, "currency": "TRY"}
+    return json.loads((await call(gw, sandbox, "request_approval", asked, **h)).body)["id"]

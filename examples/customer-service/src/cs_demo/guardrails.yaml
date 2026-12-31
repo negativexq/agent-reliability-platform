@@ -21,6 +21,8 @@ session_risk: {stops: [external_comms], action: BLOCK}
 # Whose an order may be, once for every tool that names one (ADR-0073). Each tool says with `touches` which of
 # its arguments does, {} for none: without a word about it the policy does not load. A tool that takes an
 # `order_id` and says {} does not load either.
+# Their `arguments` are closed (`additionalProperties: false`): beside `order_id`, a call could otherwise name
+# another order as `Order_ID`, which no rule looks at.
 objects:
   order:
     args: [order_id]
@@ -42,6 +44,7 @@ tools:
     labels: [reads_private, untrusted_input]
     arguments:
       type: object
+      additionalProperties: false
       required: [order_id]
       properties: {order_id: {type: string, pattern: "^ORD-\\d{1,10}$"}}
     touches: {order: order_id}
@@ -52,6 +55,7 @@ tools:
     labels: [reads_private]
     arguments:
       type: object
+      additionalProperties: false
       required: [order_id]
       properties: {order_id: {type: string, pattern: "^ORD-\\d{1,10}$"}}
     touches: {order: order_id}
@@ -60,11 +64,24 @@ tools:
   # These two are about an order and name none: they take the approval's number and the refund's key. Whose
   # those are cannot be asked before the call, because no lookup answers it. {} says that no argument is an
   # order's number, and not that the answer is harmless: it has an order's number and an amount in it.
-  check_approval: {labels: [], touches: {}}
+  # Approvals are counted up, so the next number is somebody else's: only the answer says whose it is.
+  check_approval:
+    labels: []
+    touches: {}
+    answer: {tenant: {field: tenant}, ownership: {field: actor}}
   find_refund: {labels: [reads_private], touches: {}}
   escalate_to_human: {labels: [changes_state], authentication: none, touches: {}}
   request_approval:
     labels: [changes_state]
+    arguments:
+      type: object
+      additionalProperties: false
+      required: [order_id]
+      properties:
+        order_id: {type: string}
+        amount: {type: number}
+        currency: {type: string}
+        reason: {type: string}
     touches: {order: order_id}
   execute_refund:
     labels: [changes_state]

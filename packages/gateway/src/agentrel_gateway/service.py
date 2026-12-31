@@ -638,6 +638,13 @@ class ToolGateway:
                     "` and no `".join(one.rules),
                     ", ".join(one.others),
                 )
+        if loose := self.not_closed():
+            log.warning(
+                "a call may name a second record under a name that nobody looks at, such as `Order_ID` "
+                "beside `order_id`: %s. Give these tools `arguments` with `additionalProperties: false`, "
+                "also inside an argument that is an object",
+                ", ".join(f"{tool} ({', '.join(p or 'the call itself' for p in at)})" for tool, at in loose),
+            )
         self.observer = _load_observer(config.observer)
         self.boundary = BoundaryCheck(self, config.boundary) if config.boundary else None
         self.probe_token = resolve(config.boundary.token) if config.boundary else None
@@ -889,6 +896,11 @@ class ToolGateway:
             x for x in self.engine.policy.lacking({n: self._takes(n)[0] for n in there}) if x.tool in there
         ]
 
+    def not_closed(self) -> list[tuple[str, list[str]]]:
+        """The tools that touch an object and may be called with a name the policy does not know, and where.
+        Only the policy's own schema counts: it is the one that a call is held to here."""
+        return [x for x in self.engine.policy.not_closed().items() if self._spec(x[0]) is not None]
+
     def nobody_asks(self) -> dict[str, Any]:
         """`receipts.NobodyAsks`."""
         policy, lacking = self.engine.policy, self.lacking()
@@ -902,7 +914,11 @@ class ToolGateway:
             if self._spec(n) is not None and not self._takes(n)[1]
         ]
         named = [{"tool": x.tool, "arg": x.arg[:200], "rules": [*x.rules]} for x in lacking]
-        return {"lacking": named[: rc.MOST_LACKING], "not_known": unknown}
+        loose = [
+            {"tool": tool, "places": [p[:200] for p in at[: rc.MOST_PLACES]]}
+            for tool, at in self.not_closed()
+        ]
+        return {"lacking": named[: rc.MOST_LACKING], "not_known": unknown, "not_closed": loose}
 
     def _says_what_it_touches(self) -> None:
         """The policy knows only the arguments it names itself. A route's path, and an MCP tool that a person
