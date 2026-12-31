@@ -345,17 +345,16 @@ class EarlierCalls:
         """Asks now what the round would ask later, if that was not done a moment ago."""
         gw = self.gw
         async with self.lock(call):  # somebody may be asking at this moment: then that is what it hears
-            pass
-        entry = await asyncio.to_thread(gw.unresolved.get, call)
-        if entry is None or call in gw._in_call:
-            return
-        every = max(float((entry.get("task") or {}).get("every_s", 0)), ASKED_AGAIN_S)
-        if 0 <= time.time() - gw._looked.get(call, 0.0) < every:
-            return
-        try:
-            await gw._reconcile_one(entry, gw._timeout(entry["tool"]))
-        except Exception as exc:  # noqa: BLE001 - then it stays open, and the round asks again
-            log.warning("call %s could not be looked up for its agent: %s", call, type(exc).__name__)
+            entry = await asyncio.to_thread(gw.unresolved.get, call)
+            if entry is None or call in gw._in_call:
+                return
+            every = max(float((entry.get("task") or {}).get("every_s", 0)), ASKED_AGAIN_S)
+            if 0 <= time.time() - gw._looked.get(call, 0.0) < every:
+                return
+            try:
+                await gw._reconcile_now(entry, gw._timeout(entry["tool"]))
+            except Exception as exc:  # noqa: BLE001 - then it stays open, and the round asks again
+                log.warning("call %s could not be looked up for its agent: %s", call, type(exc).__name__)
 
     async def _result(
         self, note: Mapping[str, Any], asked: ExecutionContext, headers: Mapping[str, str]

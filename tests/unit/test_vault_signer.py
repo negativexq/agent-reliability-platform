@@ -8,6 +8,7 @@ import threading
 import time
 from datetime import UTC, datetime, timedelta
 
+import httpx
 import pytest
 import yaml
 from agentrel_gateway import __main__ as cli
@@ -351,6 +352,19 @@ async def test_a_stop_while_receipts_wait_loses_none(with_vault, vault):
     assert lost["upstream"]["unknown"] is True and again.health()["status"] == "ok"
 
 
+def all_under_way(gw, n: int) -> None:
+    """No call gets its answer before all of them are out. Otherwise the first can be back, and the gateway
+    have stopped, before the last has left."""
+    inner, out = gw.upstream_transport.inner, asyncio.Barrier(n)
+
+    class Together(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request):
+            await out.wait()
+            return await inner.handle_async_request(request)
+
+    gw.upstream_transport.inner = Together()
+
+
 @run
 async def test_every_call_under_way_when_the_vault_goes_away_is_signed(with_vault, vault, monkeypatch):
     gw = with_vault()
@@ -365,10 +379,10 @@ async def test_every_call_under_way_when_the_vault_goes_away_is_signed(with_vaul
         return real(data)
 
     monkeypatch.setattr(gw.chain.key, "sign", sign)
-    got = await asyncio.gather(*(call(gw, "v-7", "get_session") for _ in range(12)))
+    all_under_way(gw, made := 12)
+    got = await asyncio.gather(*(call(gw, "v-7", "get_session") for _ in range(made)))
     assert {code(a) for a in got} == {"signer_unavailable"}
-    made = len([r for r in gw.upstream_transport.requests if r.url.path == "/tools/session"])
-    assert 1 <= gw.health()["unsigned"] == made == len(gw.intents.pending())
+    assert gw.health()["unsigned"] == made == len(gw.intents.pending())
     # a close would not count them yet
     assert code(await gw.close("v-7", AUTH)) == "signer_unavailable"
     away.clear()
@@ -392,9 +406,9 @@ async def test_a_vault_that_goes_away_again_in_between_signs_the_rest_later(with
         return real(data)
 
     monkeypatch.setattr(gw.chain.key, "sign", sign)
-    await asyncio.gather(*(call(gw, "v-8", "get_session") for _ in range(6)))
-    waiting = gw.health()["unsigned"]
-    assert waiting >= 2, "nothing was under way together"
+    all_under_way(gw, waiting := 6)
+    await asyncio.gather(*(call(gw, "v-8", "get_session") for _ in range(waiting)))
+    assert gw.health()["unsigned"] == waiting
     left[0] = 1
     await gw.ask_signer_again()
     assert gw.health()["unsigned"] == waiting - 1 and gw.health()["status"] == "no_signer"
