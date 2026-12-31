@@ -145,6 +145,7 @@ def test_a_policy_without_such_a_condition_keeps_its_digest():
     )
     tools = demo["tools"]
     del tools["request_approval"]["arguments"], tools["check_approval"]["answer"]
+    del tools["escalate_to_human"]["arguments"], tools["escalate_to_human"]["constraints"]
     for closed in ("lookup_order", "track_shipment"):
         del tools[closed]["arguments"]["additionalProperties"]
     assert digest(load_policy(demo).without_objects()) == DEMO_DIGEST

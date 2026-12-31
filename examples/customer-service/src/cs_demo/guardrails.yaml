@@ -75,11 +75,22 @@ tools:
     labels: [reads_private]
     touches: {}
     touches_nothing: "takes the key that the agent gave the refund, and no lookup says whose it is"
+  # Everybody may ask for a person, also who is not verified: such a ticket is in nobody's name. A ticket that
+  # names a customer is read as "this customer asked", so it can only be the one who was verified here.
   escalate_to_human:
     labels: [changes_state]
     authentication: none
+    arguments:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: {type: string, minLength: 1}
+        customer_id: {type: string}
+    constraints:
+      - {arg: customer_id, op: eq, fact: caller.customer_id, if_given: true, message: "a ticket can only name the verified customer"}
     touches: {}
-    touches_nothing: "opens a ticket and names no order. It takes a customer_id, and nothing asks whose that is"
+    touches_nothing: "opens a ticket and names no order. If it names a customer, that has to be the caller"
   request_approval:
     labels: [changes_state]
     arguments:

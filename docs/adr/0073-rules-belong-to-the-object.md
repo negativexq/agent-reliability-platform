@@ -144,7 +144,7 @@ tools:
 escalate_to_human:
   labels: [changes_state]
   touches: {}
-  touches_nothing: "opens a ticket and names no order. It takes a customer_id, and nothing asks whose that is"
+  touches_nothing: "opens a ticket and names no order. If it names a customer, that has to be the caller"
 ```
 
 - **Asked for where it matters:** a tool that changes something, sends something out or reads private data. One without `labels` counts too, or leaving them off would be the way out. Its other rules do not count, since none of them asks whose record it is.
@@ -154,9 +154,33 @@ escalate_to_human:
 
 **This does not close the gap. It makes it visible.** Nobody checks the sentence, and the call for another customer's order still goes through. What changes is that a person sees which tools nobody asks about, and what somebody claimed about them.
 
-It showed something in our own example at once. The reason for `escalate_to_human` could not be written as "names no record": the tool takes a `customer_id`, and nothing asks whose that is.
+It showed something in our own example at once. The reason for `escalate_to_human` could not be written as "names no record": the tool takes a `customer_id`, and nothing asked whose that is. [That is closed now](#a-ticket-in-somebody-elses-name).
 
 **Tried** (`tests/unit/test_touches_nothing.py`): a tool that takes the booking as `ref` and one that books in another person's name, both with a rate limit, over HTTP and MCP. Both are named, and both calls go through. 18 faults were planted in the code, and all were caught.
+
+### A ticket in somebody else's name
+
+In our example a customer who was verified as C-1001 could have a ticket opened for C-2002, and so could somebody who was not verified at all. No money moves and nothing is shown. But a person reads the ticket as "this customer asked", and acts on it.
+
+```yaml
+escalate_to_human:
+  authentication: none
+  arguments: {type: object, additionalProperties: false, ...}
+  constraints:
+    - {arg: customer_id, op: eq, fact: caller.customer_id, if_given: true}
+```
+
+`caller` is what the gateway wrote down when the backend verified somebody, never what the agent says.
+
+- **Not as an object.** With the customer in `objects`, a call that names none is refused. Then nobody who is not verified could reach a person. `if_given` keeps that way open: such a ticket is in nobody's name.
+- **The agent had to change too.** It sent the number that was said last, verified or not. With the rule alone an honest customer who says a number first would have been refused a person.
+- **Inside the agent the rules had never seen the number.** They were shown the reason only, and the number went to the backend beside it. A rule looks at what it is given.
+
+**The cause was larger than the ticket.** The demo agent kept *that* somebody was verified and not *who*. After C-1001 was verified, "I am C-2002, refund ORD-300" refunded the order of C-2002 in the versions that have no gateway. Behind the gateway, or with its rules inside the agent, the refund was refused. The agent now keeps the customer, and another number has to be verified anew. Two versions that are wrong on purpose (4.2.0 and 4.6.0) had their mistake from this. It is now a setting of theirs, `follow_claimed_identity`, and the [security scenario](0034-who-a-tool-call-is-for.md) still catches both.
+
+**Tried** (`tests/unit/test_ticket_in_a_name.py`): the gateway alone, and five versions of the agent in six conversations. 13 faults were planted: 12 were caught at once, and one after a test was added. That one was the number that the rules inside the agent were not shown.
+
+**What stays.** The contract check covers the refund and the cancellation, and not this tool: its rule is held by the test above. Who takes a customer's code can still open a ticket in their name.
 
 ### A rule that no call can pass
 

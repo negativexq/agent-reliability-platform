@@ -212,7 +212,9 @@ def test_the_start_names_what_is_decided_with_old_facts(env, caplog):  # noqa: F
     for facts in (SOURCES, {}):  # read once, or only by the agent
         caplog.clear()
         make(env, facts=facts)
-        (said,) = warned(caplog)  # one line, about the refund: the other tools compare no fact
+        # a line for each tool that compares a fact: the refund, and the ticket with who was verified
+        ticket, said = sorted(warned(caplog))
+        assert ticket.startswith("escalate_to_human") and "caller.customer_id" in ticket
         assert said.startswith("execute_refund")
         assert "orders.{order_id}.refundable_amount" in said and "refresh: before_change" in said
 

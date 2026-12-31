@@ -25,6 +25,8 @@ observer: cs_demo.gateway_hooks:observe
 facts:
   refund_policy: {tool: get_refund_policy, refresh: before_change}
   "orders.{order_id}": {tool: lookup_order, refresh: before_change}
+  # who was verified in this session. A later verification writes it anew
+  caller: {tool: get_session, refresh: never}
 
 agents:
   - credential_id: cs-agent
