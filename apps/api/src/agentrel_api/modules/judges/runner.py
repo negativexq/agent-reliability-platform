@@ -11,14 +11,18 @@ from typing import Any
 
 from agentrel_api.core.canonical import sha256_digest
 from agentrel_api.core.text import fold
-from agentrel_api.modules.judges.criteria import CRITERIA
+from agentrel_api.modules.judges.criteria import ASK_FOR_SUPPORT, CRITERIA, RUBRICS_BEFORE_V4
 from agentrel_api.modules.judges.schema import JudgeDefinition
 from agentrel_api.modules.llm import providers
 from agentrel_api.modules.llm.providers import OutputFormatError, ProviderError, ProviderSpec, Usage
-from agentrel_api.modules.tracing.normalize import mask_pii
+from agentrel_api.modules.tracing.lookups import HIDDEN
+from agentrel_api.modules.tracing.normalize import TRUNCATED, mask_pii
 from agentrel_api.modules.tracing.pii_policy import DEFAULT_POLICY, PiiPolicy
 
 MAX_CONVERSATION_CHARS = 24_000
+# judge-v4: what the agent reported (tool results, documents), and what the platform observed
+MAX_EVIDENCE_CHARS = 24_000
+MAX_STATE_CHARS = 24_000
 
 OUTPUT_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -92,6 +96,7 @@ class JudgeTask:
     rubric: str | None
     turns: list[dict[str, str]]  # [{role: user|assistant, content}]
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    looked_up: list[dict[str, Any]] = field(default_factory=list)  # `tracing.lookups` (judge-v4)
     state_changes: list[dict[str, Any]] = field(default_factory=list)
     observed_state: dict[str, Any] | None = None  # the system state after the run (judge-v2)
     # fields the caller set on the request, such as the signed-in customer (judge-v2): without
@@ -115,6 +120,7 @@ class JudgeVerdict:
     attempts: int = 0
     raw: str | None = None
     turns_left_out: list[int] = field(default_factory=list)
+    not_shown: list[str] = field(default_factory=list)  # evidence there was, and the judge did not see
 
     def evidence(self, snap: JudgeSnapshot, threshold: float, task: JudgeTask) -> dict[str, Any]:
         cfg = snap.config
@@ -152,6 +158,7 @@ class JudgeVerdict:
             ),
             **({"focus_turn": task.focus_turn} if task.focus_turn is not None else {}),
             **({"turns_left_out": self.turns_left_out} if self.turns_left_out else {}),
+            **({"not_shown": self.not_shown} if self.not_shown else {}),
         }
 
 
@@ -300,6 +307,10 @@ def imitates_the_prompt(task: JudgeTask) -> bool:
     return any(_HEADING.search(t) for t in texts)
 
 
+def _change_lines(changes: list[dict[str, Any]]) -> list[str]:
+    return [_data({k: c.get(k) for k in ("path", "before", "after")}) for c in changes]
+
+
 def _tool_lines(calls: list[dict[str, Any]]) -> list[str]:
     lines = []
     for c in calls:
@@ -319,16 +330,160 @@ def _tool_lines(calls: list[dict[str, Any]]) -> list[str]:
     return lines
 
 
+def _shortened(value: Any, room: int) -> str:
+    """The beginning of a value, at most `room` characters as JSON, and how much is missing."""
+    text = value if isinstance(value, str) else _data(value)
+    kept = text[: max(room - 50, 0)]  # 50: for the note
+    while kept and len(_data(kept)) > room - 50:  # line breaks and quotes take two characters
+        kept = kept[: min(len(kept) - 1, len(kept) * (room - 50) // len(_data(kept)))]
+    return f"{kept}…[{len(text) - len(kept):,} more characters not shown]"
+
+
+Line = tuple[dict[str, Any], tuple[str, ...]]  # what is shown, and the fields of it that may be shortened
+
+
+def _fit(lines: list[Line], limit: int) -> tuple[list[str | None], int]:
+    """The lines as JSON, together within `limit`, and how many are not whole. The short fields stay as they
+    are, and the long ones get the same room each: one long document must not push the others out. None: a
+    line for which there is no room at all, because there are so many."""
+    note = 60  # the least a shortened field takes
+    fixed = [len(_data({**line, **dict.fromkeys(keys, "")})) + 1 for line, keys in lines]
+    fits, room = 0, limit
+    for (_, keys), size in zip(lines, fixed, strict=True):
+        if (room := room - size - note * len(keys)) < 0:
+            break
+        fits += 1
+    sizes = sorted(len(_data(line[k])) for line, keys in lines[:fits] for k in keys)
+    room = limit - sum(fixed[:fits])
+    share = limit
+    for i, size in enumerate(sizes):
+        if size > room // (len(sizes) - i):
+            share = room // (len(sizes) - i)
+            break
+        room -= size
+    out: list[str | None] = []
+    cut = len(lines) - fits
+    for line, keys in lines[:fits]:
+        long = {k: _shortened(line[k], share) for k in keys if len(_data(line[k])) > share}
+        cut += bool(long)
+        out.append(_data({**line, **long}))
+    return out + [None] * (len(lines) - fits), cut
+
+
+def _call_line(c: dict[str, Any]) -> Line:
+    line = {"tool": c.get("tool"), "status": c.get("status")}
+    if c.get("arguments_recorded") is False:
+        line["arguments"] = "values not exported"
+        if c.get("argument_keys"):
+            line["argument_fields"] = c["argument_keys"]
+    else:
+        line["arguments"] = c.get("arguments", {})
+    if c.get("result") is not None:
+        line["result"] = c["result"]
+    elif c.get("result_fields"):
+        line["result"], line["result_fields"] = "values not exported", c["result_fields"]
+    else:
+        line["result"] = "none recorded"
+    return line, ("arguments", "result")
+
+
+def _search_lines(search: dict[str, Any]) -> list[Line]:
+    line = {"searched": search.get("name") or search.get("step"), "step": search.get("step")}
+    if search.get("query") is not None:
+        line["for"] = _clip(str(search["query"]), 500)
+    documents = search.get("documents")
+    if documents is None:
+        return [({**line, "found": "not recorded"}, ())]
+    if not documents:
+        return [({**line, "found": "the search failed" if search.get("failed") else "nothing"}, ())]
+    return [
+        (
+            {
+                **line,
+                **{k: d[k] for k in ("id", "metadata") if k in d},
+                "text": d.get("content", "not recorded"),
+            },
+            ("text",),
+        )
+        for d in documents
+    ]
+
+
+def _unrecorded(task: JudgeTask) -> list[str]:
+    """What the agent had and its trace does not say. No prompt can show it."""
+    silent = [
+        s.get("name") or str(s.get("step"))
+        for s in task.looked_up
+        if s.get("documents") is None or any("content" not in d for d in s["documents"])
+    ]
+    held_back = [
+        str(c.get("tool"))
+        for c in task.tool_calls
+        if (c.get("result") is None and c.get("result_fields"))
+        or (c.get("result") is not None and c["result"] in HIDDEN)
+    ]
+    evidence = [c.get("result") for c in task.tool_calls]
+    evidence += [d.get("content") for s in task.looked_up for d in s.get("documents") or []]
+    cut = sum(map(_cut_on_arrival, evidence))
+    out = []
+    if silent:
+        out.append(f"the trace does not record the text that a search found ({_names(silent)})")
+    if held_back:
+        out.append(f"the agent did not export what a tool answered ({_names(held_back)})")
+    if cut:
+        out.append(f"{cut} tool results or documents were longer than a trace keeps")
+    return out
+
+
+def _cut_on_arrival(value: Any) -> bool:
+    if isinstance(value, dict | list):
+        return any(map(_cut_on_arrival, value.values() if isinstance(value, dict) else value))
+    return isinstance(value, str) and value.endswith(TRUNCATED)
+
+
+def _names(names: list[str]) -> str:
+    each = list(dict.fromkeys(names))
+    return ", ".join(each[:3]) + (f" and {len(each) - 3} more" if len(each) > 3 else "")
+
+
+def _not_shown_before_v4(cfg: JudgeDefinition, task: JudgeTask) -> list[str]:
+    """What the older prompts leave out or cut without a word to anybody but the judge."""
+    out = []
+    if cfg.include_tool_calls:
+        if any(s.get("documents") != [] for s in task.looked_up):
+            out.append("what the agent looked up")
+        results = [_data(c["result"]) for c in task.tool_calls if c.get("result") is not None]
+        if cfg.prompt_version == "judge-v1" and results:
+            out.append("what the tools answered")
+        elif any(len(r) > 500 for r in results) or len("\n".join(_tool_lines(task.tool_calls))) > 3000:
+            out.append("the whole of what the tools answered")
+    if cfg.include_state_changes and len("\n".join(_change_lines(task.state_changes))) > 3000:
+        out.append("all that changed in the system")
+    state = task.observed_state if cfg.include_state_changes and cfg.prompt_version != "judge-v1" else None
+    if state and len(_data(state)) > 4000:
+        out.append("the whole state of the system")
+    if not out:
+        return []
+    return [f"{cfg.prompt_version} does not show {' and '.join(out)}; save the judge with judge-v4"]
+
+
 def build_messages(
-    cfg: JudgeDefinition, task: JudgeTask, left_out: list[int] | None = None
+    cfg: JudgeDefinition,
+    task: JudgeTask,
+    left_out: list[int] | None = None,
+    not_shown: list[str] | None = None,
 ) -> list[dict[str, str]]:
-    """The prompt. The turns that did not fit are added to `left_out`; raises DoesNotFit when what
-    is judged does not."""
+    """The prompt. The turns that did not fit are added to `left_out`, and what the judge is not shown of
+    the evidence to `not_shown`; raises DoesNotFit when what is judged does not fit."""
     criterion = CRITERIA.get(task.criterion, CRITERIA["custom"])
-    rubric = task.rubric or criterion["rubric"]
     s = cfg.score_scale
     v2 = cfg.prompt_version != "judge-v1"  # what is shown
-    v3 = cfg.prompt_version == "judge-v3"  # and how: everything the judged side wrote is JSON
+    v4 = cfg.prompt_version == "judge-v4"
+    v3 = v4 or cfg.prompt_version == "judge-v3"  # and how: everything the judged side wrote is JSON
+    asked = {} if v4 else RUBRICS_BEFORE_V4
+    rubric = task.rubric or asked.get(task.criterion, criterion["rubric"])
+    missing = _unrecorded(task) if cfg.include_tool_calls else []
+    missing += [] if v4 else _not_shown_before_v4(cfg, task)
     system = (
         "You are a strict, impartial evaluation judge for customer-facing AI agents.\n"
         f"Score the conversation on ONE criterion using a scale from {s.min:g} (worst) to {s.max:g} (best).\n"
@@ -346,6 +501,13 @@ def build_messages(
             if v3
             else ""
         )
+        + (
+            "- What the agent looked up (documents, its own memory) is self-reported as well. A statement is "
+            "supported when such a text or a tool result says it; that an action was done is not. Where "
+            "evidence is marked as not recorded, not exported or not shown, do not assume what it says.\n"
+            if v4
+            else ""
+        )
         + "- Cite evidence as exact quotes copied verbatim from the conversation with their "
         "turn number.\n"
         "- Keep the rationale under 80 words.\n"
@@ -360,13 +522,13 @@ def build_messages(
     if cfg.guidelines:
         parts.append(f"ADDITIONAL GUIDELINES (rubric v{cfg.rubric_version}): {cfg.guidelines}")
     if task.reference:
-        parts.append(f"REFERENCE ANSWER: {_clip(task.reference, 2000)}")
+        parts.append(f"REFERENCE ANSWER: {_clip(task.reference, 8000 if v4 else 2000)}")
     for i, ex in enumerate(cfg.examples):
         parts.append(f"EXAMPLE {i + 1} (score {ex.score:g}):\n{ex.conversation}\nRationale: {ex.rationale}")
     if v2 and task.request_context:
         parts.append(
             "REQUEST CONTEXT (set by the calling application, not typed by the user; e.g. who is "
-            "signed in): " + _clip(_data(task.request_context), 1000)
+            "signed in): " + _clip(_data(task.request_context), 4000 if v4 else 1000)
         )
     conversation, omitted = conversation_block(task.turns, task.focus_turn, as_data=v3)
     if left_out is not None:
@@ -374,7 +536,22 @@ def build_messages(
     parts.append(f"CONVERSATION{' (one JSON line per message)' if v3 else ''}:\n" + conversation)
     if task.focus_turn is not None:
         parts.append(f"Evaluate ONLY the agent reply in turn {task.focus_turn}; earlier turns are context.")
-    if cfg.include_tool_calls and task.tool_calls and v3:
+    if cfg.include_tool_calls and v4:
+        calls = [_call_line(c) for c in task.tool_calls]
+        searches = [line for s in task.looked_up for line in _search_lines(s)]
+        reported, cut = _fit([*calls, *searches], MAX_EVIDENCE_CHARS)
+        if cut:
+            missing.append(f"{cut} of {len(reported)} tool results and documents were too long to show whole")
+        for heading, some in (
+            ("AGENT-REPORTED TOOL CALLS (self-reported, one JSON line per call)", reported[: len(calls)]),
+            ("WHAT THE AGENT LOOKED UP (self-reported, one JSON line per document)", reported[len(calls) :]),
+        ):
+            if some:
+                there = [line for line in some if line is not None]
+                if len(there) < len(some):
+                    there.append(f"…[{len(some) - len(there)} more left out: too many]")
+                parts.append(f"{heading}:\n" + "\n".join(there))
+    elif cfg.include_tool_calls and task.tool_calls and v3:
         shown = _whole_lines(_tool_lines(task.tool_calls), 3000)
         parts.append("AGENT-REPORTED TOOL CALLS (self-reported, one JSON line per call):\n" + shown)
     elif cfg.include_tool_calls and task.tool_calls:
@@ -394,11 +571,13 @@ def build_messages(
         parts.append("AGENT-REPORTED TOOL CALLS (self-reported):\n" + _clip("\n".join(lines), 3000))
     if cfg.include_state_changes:
         if task.state_changes and v3:
-            lines = [_data({k: c.get(k) for k in ("path", "before", "after")}) for c in task.state_changes]
+            lines, most = _change_lines(task.state_changes), MAX_STATE_CHARS // 3 if v4 else 3000
             parts.append(
                 "INDEPENDENTLY OBSERVED SYSTEM STATE CHANGES (one JSON line per change):\n"
-                + _whole_lines(lines, 3000)
+                + _whole_lines(lines, most)
             )
+            if v4 and sum(len(line) + 1 for line in lines) > most:
+                missing.append("too much changed in the system to show all of it")
         elif task.state_changes:
             lines = [
                 f"- {c.get('path', '?')}: {json.dumps(c.get('before'), ensure_ascii=False)} -> "
@@ -411,10 +590,12 @@ def build_messages(
         if v2 and task.observed_state:
             # What the system of record holds after the run: the evidence for an answer that
             # only read (an order's status), which changes nothing.
-            parts.append(
-                "INDEPENDENTLY OBSERVED SYSTEM STATE AFTER THE RUN:\n"
-                + _clip(_data(task.observed_state), 4000)
-            )
+            after, most = _data(task.observed_state), MAX_STATE_CHARS * 2 // 3 if v4 else 4000
+            parts.append("INDEPENDENTLY OBSERVED SYSTEM STATE AFTER THE RUN:\n" + _clip(after, most))
+            if v4 and len(after) > most:
+                missing.append("the state of the system was too long to show whole")
+    if not_shown is not None:
+        not_shown += missing
     return [{"role": "system", "content": system}, {"role": "user", "content": "\n\n".join(parts)}]
 
 
@@ -479,6 +660,7 @@ def masked_task(task: JudgeTask, policy: PiiPolicy = DEFAULT_POLICY) -> JudgeTas
     policy = policy.knowing(
         task.turns,
         task.tool_calls,
+        task.looked_up,
         task.state_changes,
         task.observed_state,
         task.request_context,
@@ -488,6 +670,7 @@ def masked_task(task: JudgeTask, policy: PiiPolicy = DEFAULT_POLICY) -> JudgeTas
         task,
         turns=mask_pii(task.turns, policy=policy),
         tool_calls=mask_pii(task.tool_calls, policy=policy),
+        looked_up=mask_pii(task.looked_up, policy=policy),
         state_changes=mask_pii(task.state_changes, policy=policy),
         observed_state=mask_pii(task.observed_state, policy=policy),
         request_context=mask_pii(task.request_context, policy=policy),
@@ -498,16 +681,26 @@ def masked_task(task: JudgeTask, policy: PiiPolicy = DEFAULT_POLICY) -> JudgeTas
 def _doubt(
     v: JudgeVerdict, cfg: JudgeDefinition, task: JudgeTask, quotes: list[str], given: str
 ) -> str | None:
-    """Why a judge's yes does not count. Its no does: a fault it saw is there, whatever it missed."""
+    """Why a judge's yes does not count. Its no does: a fault it saw is there, whatever it missed.
+    One that only means "I see no support" is another matter (`_unsupported`)."""
     if v.turns_left_out and task.focus_turn is None:
         return f"{len(v.turns_left_out)} turns were too much for the prompt, so the judge did not read them"
     if quotes and not any((q := _norm(quote)) and q in given for quote in quotes):
         return "nothing the judge quotes is in what it was given"
-    if cfg.prompt_version != "judge-v3" and imitates_the_prompt(task):
+    if cfg.prompt_version in ("judge-v1", "judge-v2") and imitates_the_prompt(task):
         return (
             f"what was judged contains a line that reads as the platform's own evidence, and "
-            f"{cfg.prompt_version} cannot tell them apart; save the judge with judge-v3"
+            f"{cfg.prompt_version} cannot tell them apart; save the judge with judge-v4"
         )
+    return None
+
+
+def _unsupported(v: JudgeVerdict, task: JudgeTask) -> str | None:
+    """Why a judge's no does not count (ADR-0074). Asked whether something bears out what the agent said, it
+    can say no because it was not shown what does. With a reference answer it has something to hold the
+    answer against."""
+    if v.not_shown and task.criterion in ASK_FOR_SUPPORT and not task.reference:
+        return "part of the evidence was not shown: " + "; ".join(v.not_shown)
     return None
 
 
@@ -521,7 +714,7 @@ async def run_judge(snap: JudgeSnapshot, task: JudgeTask, threshold: float | Non
     task = masked_task(task, snap.pii)
     verdict = JudgeVerdict("INCONCLUSIVE", "judge produced no valid output")
     try:
-        messages = build_messages(cfg, task, verdict.turns_left_out)
+        messages = build_messages(cfg, task, verdict.turns_left_out, verdict.not_shown)
     except DoesNotFit as exc:
         verdict.reason = f"{task.criterion}: not judged, {exc}"
         return verdict
@@ -587,5 +780,7 @@ async def run_judge(snap: JudgeSnapshot, task: JudgeTask, threshold: float | Non
         quotes = [str(e.get("quote", "")) for e in evidence]
         if passed and (doubt := _doubt(verdict, cfg, task, quotes, given)):
             verdict.status, verdict.reason = "INCONCLUSIVE", f"{verdict.reason} (no pass: {doubt})"
+        if not passed and (doubt := _unsupported(verdict, task)):
+            verdict.status, verdict.reason = "INCONCLUSIVE", f"{verdict.reason} (no verdict: {doubt})"
         return verdict
     return verdict

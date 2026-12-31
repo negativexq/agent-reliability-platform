@@ -242,7 +242,8 @@ def promote(db: Session, p: Principal, task_id: UUID, set_id: UUID) -> dict[str,
         "turns": mat["turns"],
         "tool_calls": mat["tool_calls"],
         "state_changes": mat["state_changes"],
-        # judge-v2 evidence: without it a promoted item calibrates a judge on less than it saw
+        # without what the prompts since judge-v2 show, the item would measure a judge on less than it saw
+        "looked_up": mat["looked_up"],
         "observed_state": mat["observed_state"],
         "request_context": mat["request_context"],
         "human_verdict": task.final_verdict,

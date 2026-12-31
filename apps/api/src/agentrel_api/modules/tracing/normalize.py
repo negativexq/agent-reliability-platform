@@ -56,6 +56,9 @@ def _parse_time(v: Any) -> datetime | None:
     raise SpanFormatError(f"bad timestamp {str(v)[:40]!r}")
 
 
+TRUNCATED = "…[truncated]"  # at the end of a text that was longer than the platform keeps
+
+
 def redact(value: Any) -> Any:
     """Redact secrets before durable persistence (§29). Truncates oversized strings."""
     if isinstance(value, dict):
@@ -66,7 +69,7 @@ def redact(value: Any) -> Any:
     if isinstance(value, list):
         return [redact(v) for v in value[:200]]
     if isinstance(value, str) and len(value) > MAX_ATTR_BYTES:
-        return value[:MAX_ATTR_BYTES] + "…[truncated]"
+        return value[:MAX_ATTR_BYTES] + TRUNCATED
     return value
 
 

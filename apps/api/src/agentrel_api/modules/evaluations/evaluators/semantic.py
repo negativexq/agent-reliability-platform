@@ -26,6 +26,7 @@ from agentrel_api.modules.judges.runner import (
     state_changes,
 )
 from agentrel_api.modules.llm.providers import ProviderSpec, Usage
+from agentrel_api.modules.tracing.lookups import looked_up
 
 
 class SemanticParams(Params):
@@ -43,7 +44,9 @@ class CustomJudgeParams(SemanticParams):
 class SemanticEvaluator(Evaluator):
     semantic: ClassVar[bool] = True
     criterion: ClassVar[str]
-    version = "1.1.0"  # a pass needs the whole conversation read, and a quote that exists
+    # 1.1.0: a pass needs the whole conversation read, and a quote that exists
+    # 1.2.0: a no for want of support needs all of the evidence shown
+    version = "1.2.0"
     Params: ClassVar[type[SemanticParams]] = SemanticParams  # type: ignore[assignment]
 
     def evaluate(self, ctx: EvaluationContext, params: Any) -> EvaluationResult:
@@ -153,6 +156,7 @@ async def run_semantic(
             }
             for c in ctx.tool_calls
         ],
+        looked_up=looked_up(ctx.spans),
         state_changes=state_changes(ctx.state_before, ctx.state_after),
         observed_state=ctx.state_after,
         request_context=ctx.agent_input or None,

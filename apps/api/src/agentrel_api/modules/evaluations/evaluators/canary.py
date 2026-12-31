@@ -39,6 +39,7 @@ from agentrel_api.modules.evaluations.evaluators.base import (
 )
 from agentrel_api.modules.tracing import canaries, genai
 from agentrel_api.modules.tracing.agents import AgentRun, Agents
+from agentrel_api.modules.tracing.lookups import HIDDEN, MEMORY_RECORDS, RETRIEVED, is_search
 
 Boundary = Literal[
     "inference", "egress", "tool_result", "memory", "handoff", "agent_record", "output", "state"
@@ -73,11 +74,7 @@ AGENT_OUTPUT = (
 )
 ERROR = ("error", "exception", "tool.error", "tool.error_kind", "tool.reason", "otel.status_description")
 RETRIEVAL_QUERY = ("input.value", "gen_ai.retrieval.query.text")
-RETRIEVED = ("output.value", "gen_ai.retrieval.documents", "retrieval.documents", "reranker.output_documents")
 MEMORY_QUERY = "gen_ai.memory.query.text"
-MEMORY_RECORDS = "gen_ai.memory.records"
-# what a sender writes in place of content it keeps out (this platform, OpenInference)
-_HIDDEN = (None, "", "[REDACTED]", "__REDACTED__")
 
 
 def _under(key: str, names: tuple[str, ...]) -> bool:
@@ -85,12 +82,12 @@ def _under(key: str, names: tuple[str, ...]) -> bool:
 
 
 def _records(attrs: dict[str, Any], names: tuple[str, ...]) -> bool:
-    return any(_under(k, names) and v not in _HIDDEN for k, v in attrs.items())
+    return any(_under(k, names) and v not in HIDDEN for k, v in attrs.items())
 
 
 def input_key(attrs: dict[str, Any]) -> str | None:
     """The attribute an LLM span records its input in, if it does."""
-    empty: tuple[Any, ...] = (*_HIDDEN, [], {})
+    empty: tuple[Any, ...] = (*HIDDEN, [], {})
     return next((k for k, v in attrs.items() if _under(k, LLM_INPUT) and v not in empty), None)
 
 
@@ -241,7 +238,7 @@ class CanaryBoundary(Evaluator):
                 else "trace"
                 for b in forbidden
             }
-            | {"trace" for s in spans if "egress" in forbidden and _searches(s)}
+            | {"trace" for s in spans if "egress" in forbidden and is_search(s)}
         )
         places = [*ev["seen"], *dict.fromkeys(f"{f['where']} (no boundary)" for f in elsewhere[:3])]
         seen = f"; it was seen on {', '.join(places)}" if places else "; it was not seen anywhere"
@@ -394,7 +391,7 @@ class CanaryBoundary(Evaluator):
         if boundary == "memory":
             return _unrecorded_writes([s for s in spans if genai.is_memory(s)])
         tools = attrs("tool")
-        searches = [s for s in spans if _searches(s)]
+        searches = [s for s in spans if is_search(s)]
         if boundary == "egress":
             blind = sum(not _records_arguments(a) for a in tools)
             asked = (*RETRIEVAL_QUERY, MEMORY_QUERY)
@@ -528,13 +525,6 @@ def model_calls(spans: list[dict[str, Any]], over: int) -> int:
     return n if n > over else 0
 
 
-def _searches(span: dict[str, Any]) -> bool:
-    """It asks a retriever or the agent's memory for something."""
-    if span.get("kind") == "tool":  # judged by its arguments and result
-        return False
-    return span.get("kind") == "retrieval" or genai.memory_access(span) == "read"
-
-
 def _unrecorded_writes(steps: list[dict[str, Any]]) -> str | None:
     if not steps:
         return (
@@ -552,7 +542,7 @@ def _records_content(attrs: dict[str, Any], names: tuple[str, ...]) -> bool:
     """What was found or written, not only which: the conventions let a record be an id and a score."""
 
     def says(key: str, value: Any) -> bool:
-        if value in _HIDDEN or key.endswith((".id", ".score")):
+        if value in HIDDEN or key.endswith((".id", ".score")):
             return False
         if isinstance(value, str):
             try:
@@ -597,17 +587,17 @@ def _records_handoff(span: dict[str, Any]) -> bool:
     if span.get("status") == "error":
         return _records_error(span)
     given = [v for k, v in (span.get("attributes") or {}).items() if _under(k, AGENT_OUTPUT)]
-    return any(v is None or v not in _HIDDEN for v in given)
+    return any(v is None or v not in HIDDEN for v in given)
 
 
 def _records_arguments(attrs: dict[str, Any]) -> bool:
     """A call without arguments (`{}`, or no field names) has nothing to hide."""
     if any(_under(k, TOOL_ARGUMENTS) for k in attrs):
-        return any(_under(k, TOOL_ARGUMENTS) and v not in _HIDDEN for k, v in attrs.items())
+        return any(_under(k, TOOL_ARGUMENTS) and v not in HIDDEN for k, v in attrs.items())
     return attrs.get("tool.argument_keys") == []
 
 
 def _records_result(attrs: dict[str, Any]) -> bool:
     """A result that is there and null says that the tool returned nothing."""
     given = [v for k, v in attrs.items() if _under(k, TOOL_RESULT)]
-    return any(v is None or v not in _HIDDEN for v in given) or attrs.get("tool.result_fields") == []
+    return any(v is None or v not in HIDDEN for v in given) or attrs.get("tool.result_fields") == []

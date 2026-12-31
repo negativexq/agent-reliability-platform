@@ -73,6 +73,7 @@ class CalibrationItem(IdMixin, CreatedMixin, Base):
     external_id: Mapped[str] = mapped_column(String(128))
     turns: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)  # [{role, content}]
     tool_calls: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
+    looked_up: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)  # judge-v4 evidence
     state_changes: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
     observed_state: Mapped[dict[str, Any] | None] = mapped_column(JSONB)  # judge-v2 evidence
     request_context: Mapped[dict[str, Any] | None] = mapped_column(JSONB)  # judge-v2 evidence

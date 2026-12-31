@@ -5,7 +5,7 @@ import csv
 import io
 import json
 import logging
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -38,6 +38,7 @@ from agentrel_api.modules.judges.schema import JudgeDefinition
 from agentrel_api.modules.llm.models import ModelProvider
 from agentrel_api.modules.llm.providers import ProviderSpec
 from agentrel_api.modules.tracing import pii_policy
+from agentrel_api.modules.tracing.lookups import looked_up
 from agentrel_api.modules.tracing.pii_policy import PiiPolicy
 from agentrel_api.workers import queue
 from agentrel_api.workers.queue import ClaimedJob
@@ -190,12 +191,35 @@ def llm_services(db: Session, ws: UUID, run_config: dict[str, Any]) -> LlmServic
 # ------------------------------------------------------------------------------ calibration sets
 
 
+class FoundIn(BaseModel):
+    """A document or a record of the memory. Without `content` the judge hears that it was not recorded."""
+
+    model_config = ConfigDict(extra="forbid")
+    id: str | int | None = None
+    score: float | None = None
+    metadata: Any = None
+    content: Any = None
+
+
+class LookedUpIn(BaseModel):
+    """A search the agent made, as `tracing.lookups` reads it from a trace. `documents`: [] when it found
+    nothing, null when the trace does not say."""
+
+    model_config = ConfigDict(extra="forbid")
+    step: Literal["retrieval", "memory"] = "retrieval"
+    name: str = ""
+    query: Any = None
+    documents: list[FoundIn] | None
+    failed: bool = False
+
+
 class CalibrationItemIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str = Field(min_length=1, max_length=128)
     turns: list[dict[str, str]] | None = None
     conversation: str | None = None  # "USER: ...\nAGENT: ..." convenience format
     tool_calls: list[dict[str, Any]] = Field(default_factory=list)
+    looked_up: list[LookedUpIn] = Field(default_factory=list)
     state_changes: list[dict[str, Any]] = Field(default_factory=list)
     observed_state: dict[str, Any] | None = None
     request_context: dict[str, Any] | None = None
@@ -344,6 +368,7 @@ def add_items(
                 "external_id": item.id,
                 "turns": turns,
                 "tool_calls": item.tool_calls,
+                "looked_up": [x.model_dump(exclude_unset=True) for x in item.looked_up],
                 "state_changes": item.state_changes,
                 "observed_state": item.observed_state,
                 "request_context": item.request_context,
@@ -432,6 +457,7 @@ def _item_task(cs: CalibrationSet, item: CalibrationItem) -> JudgeTask:
         rubric=cs.rubric,
         turns=item.turns,
         tool_calls=item.tool_calls or [],
+        looked_up=item.looked_up or [],
         state_changes=item.state_changes or [],
         observed_state=item.observed_state,
         request_context=item.request_context,
@@ -623,7 +649,8 @@ def compare_runs(db: Session, p: Principal, a_id: UUID, b_id: UUID) -> dict[str,
 
 
 def execution_material(db: Session, ex: Any) -> dict[str, Any]:
-    """Conversation, agent-reported tool calls and observed state changes of an execution."""
+    """What a judge or a reviewer goes by: the conversation, what the agent reports of its tool calls and
+    searches, and what the platform observed."""
     from agentrel_api.modules.judges.runner import state_changes
     from agentrel_api.modules.tracing.models import Span
 
@@ -637,14 +664,25 @@ def execution_material(db: Session, ex: Any) -> dict[str, Any]:
             name = f"[{whose[i]}] " if i < len(whose) else ""
             turns.append({"role": "user", "content": name + inputs[i]})
         turns.append({"role": "assistant", "content": out})
-    tool_calls = []
+    tool_calls, searches = [], []
     if ex.trace_id:
         spans = db.scalars(
             select(Span)
-            .where(Span.workspace_id == ex.workspace_id, Span.trace_id == ex.trace_id, Span.kind == "tool")
+            .where(
+                Span.workspace_id == ex.workspace_id,
+                Span.trace_id == ex.trace_id,
+                Span.kind.in_(("tool", "retrieval", "memory")),
+            )
             .order_by(Span.start_time)
         ).all()
-        for s in spans:
+        searches = looked_up(
+            [
+                {"kind": s.kind, "name": s.name, "status": s.status, "attributes": s.attributes}
+                | {"start_time": s.start_time.isoformat()}
+                for s in spans
+            ]
+        )
+        for s in (s for s in spans if s.kind == "tool"):
             a = s.attributes or {}
             tool_calls.append(
                 {
@@ -658,6 +696,7 @@ def execution_material(db: Session, ex: Any) -> dict[str, Any]:
     return {
         "turns": turns,
         "tool_calls": tool_calls,
+        "looked_up": searches,
         "state_changes": state_changes(ex.state_before, ex.state_after),
         "observed_state": ex.state_after,
         "request_context": (ex.case_snapshot or {}).get("agent_input") or None,
